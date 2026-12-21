@@ -316955,3 +316955,2185 @@ index 8613d216777..049d3ccebb4 100644
      } else {
          ret = ::mount(mDevPath.c_str(), mRawPath.c_str(), mFsType.c_str(), 0, NULL);
      }
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
+new file mode 100644
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
+@@ -0,0 +1,590 @@
++// Merge Controllers and player numbers: which player every controller is.
++// player_slots_plan.md §5 (owner56-1, req 6/7/8/13, Q6/Q7/Q8), extending the
++// linux-next OA-76/OA-77 planner. Header only and plain C++, so Nano (the
++// External Controllers screen), thimsy-padd on Linux and gammapad on Android
++// share one rule, held to the same cases (test/fixtures/players/cases.json,
++// T-M1..T-M19 and T-M22 in §20.1).
++//
++// The rule (§5):
++//   - 16 players. The built-in controls are always player 1 (req 13): they
++//     join slot 1 on arrival in both Merge modes, whatever else is there,
++//     are never waiting and never remembered, and assign() naming them
++//     changes nothing. The Merge toggle moves only external controllers.
++//   - Merge Controllers on (the default): one automatic external controller
++//     joins slot 1 with the built-in controls (the merged pad); every other
++//     external is its own player, 2 and up. Merge off: the built-in
++//     controls are player 1 alone (plus any controller set to Player 1 by
++//     hand) and externals are numbered from 2.
++//   - An arriving external takes, in order: its remembered number from
++//     earlier in this boot (below); slot 1 if isFree(1); else the lowest
++//     free number in 2..16; else it waits (player 0, Q8). Adding a
++//     controller never moves anyone else. A departure frees only its own
++//     number: nobody is renumbered, and the earliest waiting controller
++//     takes the lowest free number at once.
++//   - Remembered numbers (Q6/Q7), per controller key, until the handheld
++//     restarts (newBoot() forgets them; a gammapad restart re-seeds them
++//     from the slots file's `seen` lines via remember()): a hand-set number
++//     is taken back even if another controller has it now (they share it)
++//     and stays manual; an automatic number is taken back only if free
++//     (isFree), else the arrival falls through to the lowest free number.
++//     Either way the entry is consumed. At most kMaxRemembered (64) keys
++//     are kept, oldest forgotten first (T-M19). A waiting controller's
++//     departure remembers nothing, and neither does the built-in member's.
++//     An empty key is never remembered (the caller could not tell two such
++//     controllers apart on return).
++//   - Reassignment by hand (assign, externals only): Player 1..16 in both
++//     Merge modes, overlap allowed (anyone already there stays; no swap),
++//     marked manual. Player 0 is "Automatic": the manual mark drops and the
++//     controller takes the lowest free number now, counting its own number
++//     as free only if nobody else shares it (so it may keep its number, or
++//     wait if every number is taken by someone else). Assigning the number
++//     a controller already has emits no Change but still marks it manual.
++//     Numbers outside 0..16, unknown ids and the built-in member change
++//     nothing. A waiting controller can be given any number by hand.
++//   - Merge toggled (OA-77, §5.6): On -> Off, the merged pad (the automatic
++//     external in slot 1) takes the lowest free number from 2, or waits if
++//     2..16 are all taken; hand-set Player 1 controllers stay. Off -> On,
++//     the pad that was merged when Merge went off, if still connected and
++//     still automatic, else the earliest connected automatic external,
++//     joins slot 1 and frees its number (a waiting controller may then
++//     take the freed number). Nobody else moves either way.
++//   - Defensive (§5.10, T-M5): if no built-in member is present, isFree(1)
++//     counts slot 1 as free while it has no member at all, in both Merge
++//     modes, so the first external takes slot 1 alone; the Merge toggle
++//     then moves nobody into or out of slot 1. This is a fault state (a
++//     profile that does not name its built-in pad), not a configuration.
++//   - Boot (§5.8): arriveBoot() plans the built-in member first, then
++//     externals sorted by (bus: USB before Bluetooth, phys, uniq), so the
++//     plan is the same on every boot whatever readdir order was.
++//   - A gammapad restart within one boot (§5.8) restores present
++//     controllers exactly with restore() (player and manual mark as
++//     published, built-in forced to slot 1) and departed ones' numbers
++//     with remember(); a slots file from an earlier boot is ignored by
++//     the caller, which is newBoot() here.
++//   - Change replaces OA-77's Mirror/Unmirror/Merge/Unmerge with Join and
++//     Part of a player (a slot is a per-player device any number of
++//     members can feed) and Wait for a controller with no number. A move
++//     is Part of the old player then Join of the new one (or Wait); a
++//     departure is Part (player 0 for a waiting controller).
++//
++// The Merge Controllers setting is one key, kMergeKey, on unless set to 0
++// (OA-77 F3). The older persist.gammaos.gamepad.merge stays retired:
++// nothing reads it, so a value an older build left there does not count.
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace android {
++namespace padmerge {
++
++// Merge Controllers ("1" on, "0" off; unset: on). Name proposed (OA-77 F3),
++// after the External Controllers sub-section it lives in.
++inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
++inline constexpr bool kMergeDefault = true;
++// Players 1..16 (owner56-1 req 6; was 8). A 17th controller waits (Q8).
++inline constexpr int kMaxPlayers = 16;
++// Remembered controller keys kept per boot, oldest forgotten first (T-M19).
++inline constexpr std::size_t kMaxRemembered = 64;
++// Member::bus values, in boot-arrival order (§5.8: USB before Bluetooth).
++inline constexpr int kBusUsb = 0;
++inline constexpr int kBusBluetooth = 1;
++inline constexpr int kBusOther = 2;
++
++// A stored switch: 1/0, true/false, on/off, yes/no, y/n; anything else
++// (unset) is def.
++inline bool boolValue(std::string_view v, bool def) {
++    if (v == "0" || v == "n" || v == "no" || v == "false" || v == "off") return false;
++    if (v == "1" || v == "y" || v == "yes" || v == "true" || v == "on") return true;
++    return def;
++}
++
++// Whether the pads merge now. get: a store read (the key's value, "" when
++// unset).
++template <class Get>
++bool mergeOn(Get&& get) {
++    return boolValue(std::string(get(std::string(kMergeKey))), kMergeDefault);
++}
++
++// The lowest number the External Controllers picker offers: Player 1 in
++// both Merge modes (§5.5; OA-77 offered 1 only with Merge on).
++inline int firstChoice(bool /*merge*/) { return 1; }
++
++// One connected controller (all of its nodes are one member; the caller
++// groups companions, §5.9). arrive() ignores player/manual and computes
++// them; restore() trusts them (clamped to 0..kMaxPlayers, built-in to 1).
++struct Member {
++    int id = -1;              // caller's handle; never reused while the service runs
++    std::string key;          // controller key (uniq, else vid:pid:name:usb-path)
++    bool builtIn = false;     // the device profile's built-in pad / key-only companion
++    int64_t arrivedMs = 0;    // monotonic arrival time (boot pads: see bus/phys/uniq)
++    int player = 0;           // 1..16; 0 = waiting
++    bool manual = false;      // number set by hand in External Controllers
++    int bus = kBusOther;      // kBusUsb / kBusBluetooth / kBusOther (boot order)
++    std::string phys;         // boot order (§5.8)
++    std::string uniq;         // boot order (§5.8)
++};
++
++// A departed external's number, kept until restart (§5.4).
++struct Remembered {
++    int player = 0;     // its number when it left (1..16)
++    bool manual = false;  // hand-set: taken back even if taken (Q6);
++                          // automatic: only if free (Q7)
++};
++
++// Boot arrival order (§5.8): built-in first, then externals by
++// (bus, phys, uniq), arrival time and id breaking any remaining tie, so
++// shuffled readdir order plans identically (T-M15).
++inline std::vector<Member> bootOrder(std::vector<Member> members) {
++    std::stable_sort(members.begin(), members.end(), [](const Member& a, const Member& b) {
++        if (a.builtIn != b.builtIn) return a.builtIn;
++        if (a.bus != b.bus) return a.bus < b.bus;
++        if (a.phys != b.phys) return a.phys < b.phys;
++        if (a.uniq != b.uniq) return a.uniq < b.uniq;
++        if (a.arrivedMs != b.arrivedMs) return a.arrivedMs < b.arrivedMs;
++        return a.id < b.id;
++    });
++    return members;
++}
++
++// A reassignment preview for the picker: players holds every connected
++// external controller's number (id to number, 0 = waiting; the built-in
++// member is not in the map). Returns the numbers after `id` takes `player`
++// (1..16, overlap: nobody else moves; 0 = Automatic: the lowest free
++// number, its own counting as free only if unshared, 0 if none). Nothing
++// (no change) for an unknown id, a number outside 0..kMaxPlayers, or the
++// number it already has. Pure: PlayerPlan::assign makes its changes from
++// the same rule, and Nano shows this answer at once. The manual mark is
++// not in the map, so assign() marking a same-number controller manual has
++// no preview here.
++inline std::optional<std::map<int, int>> reassigned(const std::map<int, int>& players, int id,
++                                                     int player, bool merge) {
++    auto self = players.find(id);
++    if (self == players.end() || player < 0 || player > kMaxPlayers) return std::nullopt;
++    int target = player;
++    if (player == 0) {  // Automatic
++        target = 0;
++        for (int n = 1; n <= kMaxPlayers; ++n) {
++            bool taken = false;
++            for (const auto& p : players) taken = taken || (p.first != id && p.second == n);
++            if (!taken && (n > 1 || merge)) {
++                target = n;
++                break;
++            }
++        }
++    }
++    if (target == self->second) return std::nullopt;
++    std::map<int, int> out = players;
++    out[id] = target;
++    return out;
++}
++
++// The players of the controllers, as they come, go, are reassigned and the
++// Merge switch changes. Pure: no I/O, no clock.
++class PlayerPlan {
++ public:
++    static constexpr int kBuiltIn = 1;  // the built-in controls' number, always
++
++    // What the caller does, in the order given: Join feeds the member into
++    // that player's slot, Part takes it out, Wait leaves it with no number
++    // (grabbed, silent, listed as Waiting).
++    struct Change {
++        enum class Kind { Join, Part, Wait };
++        Kind kind = Kind::Wait;
++        int id = -1;
++        int player = 0;  // Join/Part: the player; Wait: 0
++        bool operator==(const Change& o) const {
++            return kind == o.kind && id == o.id && player == o.player;
++        }
++    };
++
++    PlayerPlan() = default;
++    explicit PlayerPlan(bool merge) : merge_(merge) {}
++
++    bool merge() const { return merge_; }
++    bool has(int id) const { return find(id) != members_.end(); }
++    // Connected members, earliest arrival first.
++    const std::vector<Member>& members() const { return members_; }
++    std::optional<Member> member(int id) const {
++        auto it = find(id);
++        if (it == members_.end()) return std::nullopt;
++        return *it;
++    }
++    // The connected ids, earliest first.
++    std::vector<int> order() const {
++        std::vector<int> out;
++        for (const Member& m : members_) out.push_back(m.id);
++        return out;
++    }
++    // Every connected member's player (id to number, 0 = waiting), the
++    // built-in member included.
++    std::map<int, int> players() const {
++        std::map<int, int> out;
++        for (const Member& m : members_) out[m.id] = m.player;
++        return out;
++    }
++    // A member's player: 1..16, 0 waiting or unknown (has() tells apart).
++    // Always 1 for the built-in member while it exists (req 13).
++    int playerOf(int id) const {
++        auto it = find(id);
++        return it == members_.end() ? 0 : it->player;
++    }
++    bool manualOf(int id) const {
++        auto it = find(id);
++        return it != members_.end() && it->manual;
++    }
++    bool isWaiting(int id) const {
++        auto it = find(id);
++        return it != members_.end() && !it->builtIn && it->player == 0;
++    }
++    // The waiting ids, earliest arrival first (the promotion order).
++    std::vector<int> waiting() const {
++        std::vector<int> out;
++        for (const Member& m : members_)
++            if (!m.builtIn && m.player == 0) out.push_back(m.id);
++        return out;
++    }
++    // The members of a player, earliest first; several = shared (overlap).
++    std::vector<int> membersOf(int player) const {
++        std::vector<int> out;
++        for (const Member& m : members_)
++            if (m.player == player) out.push_back(m.id);
++        return out;
++    }
++    bool hasBuiltIn() const {
++        for (const Member& m : members_)
++            if (m.builtIn) return true;
++        return false;
++    }
++    std::optional<int> builtInId() const {
++        for (const Member& m : members_)
++            if (m.builtIn) return m.id;
++        return std::nullopt;
++    }
++    // The merged pad: the automatic external in slot 1, if any.
++    std::optional<int> merged() const {
++        for (const Member& m : members_)
++            if (!m.builtIn && !m.manual && m.player == kBuiltIn) return m.id;
++        return std::nullopt;
++    }
++    // May an arriving external take this number? (§5.2, §5.10) Slot 1: with
++    // a built-in member, Merge on and no external member there (the
++    // built-in controls do not make it taken); with none, no member at
++    // all, in both modes. 2..16: no member.
++    bool isFree(int player) const { return isFreeExcluding(player, /*excludeId=*/-1, false); }
++    // The lowest number an arriving external would take, or 0 if it waits.
++    int lowestFree() const {
++        for (int n = 1; n <= kMaxPlayers; ++n)
++            if (isFree(n)) return n;
++        return 0;
++    }
++    // Departed externals' remembered numbers, by controller key (§5.4);
++    // gammapad publishes these as the slots file's `seen` lines (§7.8).
++    const std::map<std::string, Remembered>& remembered() const { return remembered_; }
++
++    // A controller connected (§5.2). The built-in member joins slot 1 at
++    // once; an external takes its remembered number (Q6/Q7), else the
++    // lowest free number, else waits. An id already known changes nothing.
++    std::vector<Change> arrive(Member m) {
++        std::vector<Change> out;
++        if (has(m.id)) return out;
++        if (m.builtIn) {
++            m.player = kBuiltIn;
++            m.manual = false;
++            members_.push_back(std::move(m));
++            out.push_back({Change::Kind::Join, members_.back().id, kBuiltIn});
++            promoteWaiting(out);
++            return out;
++        }
++        // A waiting controller has first claim on any free number (in
++        // normal running there is none while one waits; restore() can
++        // leave that state behind).
++        promoteWaiting(out);
++        m.player = 0;
++        m.manual = false;
++        int target = 0;
++        if (std::optional<Remembered> rem = takeRemembered(m.key)) {
++            if (rem->manual) {
++                target = rem->player;  // taken back even if taken (Q6)
++                m.manual = true;
++            } else if (isFree(rem->player)) {
++                target = rem->player;  // its old number, if free (Q7)
++            }
++        }
++        if (target == 0) target = lowestFree();
++        m.player = target;
++        const int id = m.id;
++        members_.push_back(std::move(m));
++        out.push_back(target > 0 ? Change{Change::Kind::Join, id, target}
++                                 : Change{Change::Kind::Wait, id, 0});
++        return out;
++    }
++
++    // The controllers present at boot, planned in boot order (§5.8).
++    std::vector<Change> arriveBoot(std::vector<Member> members) {
++        std::vector<Change> out;
++        for (Member& m : bootOrder(std::move(members))) {
++            std::vector<Change> cs = arrive(std::move(m));
++            out.insert(out.end(), cs.begin(), cs.end());
++        }
++        return out;
++    }
++
++    // A controller present across a gammapad restart, restored exactly as
++    // published (§5.8): its player (0 = waiting) and manual mark stand,
++    // the built-in member is forced to slot 1 whatever the file said.
++    // Consumes no remembered entry and promotes nobody.
++    std::vector<Change> restore(Member m) {
++        std::vector<Change> out;
++        if (has(m.id)) return out;
++        if (m.builtIn) {
++            m.player = kBuiltIn;
++            m.manual = false;
++        } else if (m.player < 0 || m.player > kMaxPlayers) {
++            m.player = 0;
++        }
++        const int id = m.id;
++        const int player = m.player;
++        members_.push_back(std::move(m));
++        out.push_back(player > 0 ? Change{Change::Kind::Join, id, player}
++                                 : Change{Change::Kind::Wait, id, 0});
++        return out;
++    }
++
++    // A controller went away (§5.3): its number is free at once, nobody
++    // else moves, the earliest waiting controller takes the lowest free
++    // number, and an external's number is remembered for its return
++    // (§5.4). The built-in member and a waiting controller remember
++    // nothing. An unknown id changes nothing.
++    std::vector<Change> leave(int id) {
++        std::vector<Change> out;
++        auto it = find(id);
++        if (it == members_.end()) return out;
++        const Member gone = *it;
++        members_.erase(it);
++        if (lastMerged_ && *lastMerged_ == id) lastMerged_.reset();
++        if (!gone.builtIn && gone.player > 0) remember(gone.key, gone.player, gone.manual);
++        out.push_back({Change::Kind::Part, id, gone.player});
++        promoteWaiting(out);
++        return out;
++    }
++
++    // The player gives external `id` the number `player` (§5.5): 1..16 in
++    // both Merge modes, overlap allowed, marked manual; 0 = Automatic
++    // (manual mark dropped, lowest free number now). The built-in member,
++    // an unknown id and a number outside 0..16 change nothing.
++    std::vector<Change> assign(int id, int player) {
++        std::vector<Change> out;
++        auto it = find(id);
++        if (it == members_.end() || it->builtIn || player < 0 || player > kMaxPlayers)
++            return out;
++        if (player > 0) {
++            it->manual = true;
++            if (it->player == player) return out;
++            move(it, player, out);
++        } else {
++            it->manual = false;
++            int target = 0;
++            for (int n = 1; n <= kMaxPlayers; ++n) {
++                if (isFreeExcluding(n, id, true)) {
++                    target = n;
++                    break;
++                }
++            }
++            if (target == it->player) return out;
++            move(it, target, out);
++        }
++        promoteWaiting(out);
++        return out;
++    }
++
++    // Merge Controllers turned on or off (§5.6). Externals only; with no
++    // built-in member present nobody moves into or out of slot 1 (§5.10).
++    std::vector<Change> setMerge(bool on) {
++        std::vector<Change> out;
++        if (on == merge_) return out;
++        merge_ = on;
++        if (!hasBuiltIn()) return out;
++        if (!on) {
++            auto it = std::find_if(members_.begin(), members_.end(), [](const Member& m) {
++                return !m.builtIn && !m.manual && m.player == kBuiltIn;
++            });
++            if (it == members_.end()) return out;
++            lastMerged_ = it->id;
++            int target = 0;
++            for (int n = kBuiltIn + 1; n <= kMaxPlayers; ++n) {
++                if (isFree(n)) {
++                    target = n;
++                    break;
++                }
++            }
++            move(it, target, out);  // waits if 2..16 are all taken
++            return out;
++        }
++        if (merged()) return out;  // an automatic external is already in slot 1
++        auto it = members_.end();
++        if (lastMerged_) {
++            auto cand = find(*lastMerged_);
++            if (cand != members_.end() && !cand->builtIn && !cand->manual &&
++                cand->player != kBuiltIn)
++                it = cand;
++        }
++        if (it == members_.end()) {
++            it = std::find_if(members_.begin(), members_.end(), [](const Member& m) {
++                return !m.builtIn && !m.manual && m.player != kBuiltIn;
++            });
++        }
++        lastMerged_.reset();
++        if (it == members_.end()) return out;
++        move(it, kBuiltIn, out);
++        promoteWaiting(out);  // its old number is free
++        return out;
++    }
++
++    // Waiting controllers take free numbers, earliest arrival first
++    // (§5.7). Every operation that frees a number does this itself; the
++    // caller calls it once after a bulk restore(), when a waiting
++    // controller may face a number its fellow restorees did not take.
++    std::vector<Change> promoteWaiting() {
++        std::vector<Change> out;
++        promoteWaiting(out);
++        return out;
++    }
++
++    // Seed a remembered number (§5.4): leave() does this for a departing
++    // external; gammapad does it from the slots file's `seen` lines after
++    // a restart. Empty keys and numbers outside 1..16 are ignored. Past
++    // kMaxRemembered keys the oldest is forgotten first.
++    void remember(const std::string& key, int player, bool manual) {
++        if (key.empty() || player < 1 || player > kMaxPlayers) return;
++        auto it = remembered_.find(key);
++        if (it != remembered_.end()) {
++            rememberedOrder_.erase(
++                std::remove(rememberedOrder_.begin(), rememberedOrder_.end(), key),
++                rememberedOrder_.end());
++        }
++        remembered_[key] = Remembered{player, manual};
++        rememberedOrder_.push_back(key);
++        while (remembered_.size() > kMaxRemembered) {
++            remembered_.erase(rememberedOrder_.front());
++            rememberedOrder_.erase(rememberedOrder_.begin());
++        }
++    }
++
++    // The handheld restarted (§5.8): every remembered number is forgotten,
++    // hand-set ones included, so every controller starts fresh. Members
++    // and the Merge setting are the caller's to rebuild; this forgets
++    // only what a boot carries.
++    void newBoot() {
++        remembered_.clear();
++        rememberedOrder_.clear();
++        lastMerged_.reset();
++    }
++
++ private:
++    using Members = std::vector<Member>;
++    Members::iterator find(int id) {
++        return std::find_if(members_.begin(), members_.end(),
++                            [id](const Member& m) { return m.id == id; });
++    }
++    Members::const_iterator find(int id) const {
++        return std::find_if(members_.begin(), members_.end(),
++                            [id](const Member& m) { return m.id == id; });
++    }
++
++    // isFree, optionally ignoring one member (Automatic counts its own
++    // number as free only if nobody else shares it).
++    bool isFreeExcluding(int player, int excludeId, bool exclude) const {
++        if (player < 1 || player > kMaxPlayers) return false;
++        if (player > kBuiltIn) {
++            for (const Member& m : members_)
++                if (m.player == player && !(exclude && m.id == excludeId)) return false;
++            return true;
++        }
++        bool builtIn = false;
++        bool external = false;
++        bool any = false;
++        for (const Member& m : members_) {
++            if (exclude && m.id == excludeId) continue;
++            if (m.builtIn) builtIn = true;
++            if (m.player == kBuiltIn) {
++                any = true;
++                if (!m.builtIn) external = true;
++            }
++        }
++        if (!builtIn) return !any;             // defensive (§5.10)
++        return merge_ && !external;            // the merged place (§5.2)
++    }
++
++    // Consume a key's remembered entry, if any (§5.4: used once).
++    std::optional<Remembered> takeRemembered(const std::string& key) {
++        if (key.empty()) return std::nullopt;
++        auto it = remembered_.find(key);
++        if (it == remembered_.end()) return std::nullopt;
++        Remembered rem = it->second;
++        remembered_.erase(it);
++        rememberedOrder_.erase(
++            std::remove(rememberedOrder_.begin(), rememberedOrder_.end(), key),
++            rememberedOrder_.end());
++        return rem;
++    }
++
++    void move(Members::iterator it, int target, std::vector<Change>& out) {
++        const int old = it->player;
++        if (old == target) return;
++        if (old > 0) out.push_back({Change::Kind::Part, it->id, old});
++        it->player = target;
++        out.push_back(target > 0 ? Change{Change::Kind::Join, it->id, target}
++                                 : Change{Change::Kind::Wait, it->id, 0});
++    }
++
++    // Waiting controllers take free numbers, earliest arrival first,
++    // until none waits or no number is free (§5.7).
++    void promoteWaiting(std::vector<Change>& out) {
++        for (;;) {
++            auto it = std::find_if(members_.begin(), members_.end(), [](const Member& m) {
++                return !m.builtIn && m.player == 0;
++            });
++            if (it == members_.end()) return;
++            const int target = lowestFree();
++            if (target == 0) return;
++            it->manual = false;
++            move(it, target, out);
++        }
++    }
++
++    bool merge_ = kMergeDefault;
++    Members members_;  // connected, earliest arrival first
++    std::optional<int> lastMerged_;  // merged when Merge last went off, while connected
++    std::map<std::string, Remembered> remembered_;
++    std::vector<std::string> rememberedOrder_;  // oldest first, for the cap
++};
++
++using Change = PlayerPlan::Change;
++
++// The exact reassignment preview, from the connected members in arrival
++// order (PlayerPlan::members()): the numbers after assign(id, player),
++// waiting-pad promotion included, or nothing if the assignment changes no
++// number. Prefer this over the map form above, which cannot see arrival
++// order (which waiting pad is earliest) or the built-in member (slot 1's
++// defensive rule).
++inline std::optional<std::map<int, int>> reassigned(const std::vector<Member>& members, int id,
++                                                     int player, bool merge) {
++    PlayerPlan plan(merge);
++    for (const Member& m : members) plan.restore(m);
++    const std::map<int, int> before = plan.players();
++    plan.assign(id, player);
++    std::map<int, int> after = plan.players();
++    if (after == before) return std::nullopt;
++    return after;
++}
++
++}  // namespace padmerge
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
+@@ -0,0 +1,656 @@
++// Merge Controllers and player numbers (NanoPadMerge.h, player_slots_plan.md
++// §5) on the shared cases (cases.json, T-M1..T-M19 and T-M22 in §20.1) that
++// gammapad's and thimsy-padd's suites run too, plus direct checks of the
++// parts a table cannot say (boot-order and sleep/wake permutations, the
++// reassignment preview, accessors, bounds).
++//
++// Standalone host test, no test framework: build and run with
++//   g++ -std=c++17 -Wall -Wextra NanoPadMerge_test.cpp -o NanoPadMerge_test
++//   ./NanoPadMerge_test [path/to/cases.json]   (default: cases.json)
++// Exit status is non-zero if any check fails.
++
++#include <algorithm>
++#include <cstdio>
++#include <fstream>
++#include <map>
++#include <sstream>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "NanoPadMerge.h"
++
++using namespace android::padmerge;
++
++namespace {
++
++int gChecks = 0;
++int gFailures = 0;
++
++void fail(const char* file, int line, const std::string& what) {
++    ++gFailures;
++    std::printf("FAIL %s:%d: %s\n", file, line, what.c_str());
++}
++
++#define CHECK(cond)                                       \
++    do {                                                  \
++        ++gChecks;                                        \
++        if (!(cond)) fail(__FILE__, __LINE__, #cond);     \
++    } while (0)
++
++#define CHECK_EQ(got, want)                                                            \
++    do {                                                                               \
++        ++gChecks;                                                                     \
++        auto got_ = (got);                                                             \
++        auto want_ = (want);                                                           \
++        if (!(got_ == want_))                                                          \
++            fail(__FILE__, __LINE__,                                                   \
++                 std::string(#got " == " #want " (got ") + show(got_) + ", want " +   \
++                     show(want_) + ")");                                               \
++    } while (0)
++
++std::string show(int v) { return std::to_string(v); }
++std::string show(bool v) { return v ? "true" : "false"; }
++std::string show(std::size_t v) { return std::to_string(v); }
++std::string show(const std::string& v) { return "\"" + v + "\""; }
++std::string show(const std::vector<int>& v) {
++    std::string out = "[";
++    for (int n : v) out += std::to_string(n) + " ";
++    return out + "]";
++}
++
++std::string kindName(Change::Kind k) {
++    switch (k) {
++        case Change::Kind::Join: return "join";
++        case Change::Kind::Part: return "part";
++        case Change::Kind::Wait: return "wait";
++    }
++    return "?";
++}
++
++std::string fmt(const std::vector<Change>& cs) {
++    std::string out;
++    for (const Change& c : cs)
++        out += kindName(c.kind) + " " + std::to_string(c.id) + " " +
++               std::to_string(c.player) + "; ";
++    return out;
++}
++std::string show(const std::vector<Change>& v) { return fmt(v); }
++
++Member ext(int id, const std::string& key) {
++    Member m;
++    m.id = id;
++    m.key = key;
++    return m;
++}
++Member ext(int id) { return ext(id, "pad" + std::to_string(id)); }
++Member builtIn(int id = 1) {
++    Member m = ext(id, "builtin");
++    m.builtIn = true;
++    return m;
++}
++
++// --- A minimal JSON reader, just enough for cases.json. ---
++struct Value {
++    enum class Type { Null, Bool, Num, Str, Arr, Obj };
++    Type type = Type::Null;
++    bool boolean = false;
++    double num = 0;
++    std::string str;
++    std::vector<Value> arr;
++    std::map<std::string, Value> obj;
++
++    const Value* find(const std::string& key) const {
++        if (type != Type::Obj) return nullptr;
++        auto it = obj.find(key);
++        return it == obj.end() ? nullptr : &it->second;
++    }
++    std::string getString(const std::string& key, const std::string& def = "") const {
++        const Value* v = find(key);
++        return v && v->type == Type::Str ? v->str : def;
++    }
++    int getInt(const std::string& key, int def = 0) const {
++        const Value* v = find(key);
++        return v && v->type == Type::Num ? static_cast<int>(v->num) : def;
++    }
++    bool getBool(const std::string& key, bool def = false) const {
++        const Value* v = find(key);
++        return v && v->type == Type::Bool ? v->boolean : def;
++    }
++};
++
++struct Parser {
++    const char* p;
++    const char* end;
++    bool ok = true;
++
++    void ws() {
++        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
++    }
++    bool eat(char c) {
++        ws();
++        if (p < end && *p == c) {
++            ++p;
++            return true;
++        }
++        return false;
++    }
++    Value value() {
++        ws();
++        Value v;
++        if (p >= end) {
++            ok = false;
++            return v;
++        }
++        if (*p == '{') {
++            ++p;
++            v.type = Value::Type::Obj;
++            if (eat('}')) return v;
++            for (;;) {
++                Value k = value();
++                if (!ok || k.type != Value::Type::Str || !eat(':')) {
++                    ok = false;
++                    return v;
++                }
++                v.obj[k.str] = value();
++                if (eat('}')) return v;
++                if (!eat(',')) {
++                    ok = false;
++                    return v;
++                }
++            }
++        }
++        if (*p == '[') {
++            ++p;
++            v.type = Value::Type::Arr;
++            if (eat(']')) return v;
++            for (;;) {
++                v.arr.push_back(value());
++                if (eat(']')) return v;
++                if (!eat(',')) {
++                    ok = false;
++                    return v;
++                }
++            }
++        }
++        if (*p == '"') {
++            ++p;
++            v.type = Value::Type::Str;
++            while (p < end && *p != '"') {
++                char c = *p++;
++                if (c == '\\' && p < end) {
++                    char e = *p++;
++                    switch (e) {
++                        case 'n': v.str += '\n'; break;
++                        case 't': v.str += '\t'; break;
++                        case 'r': v.str += '\r'; break;
++                        case 'b': v.str += '\b'; break;
++                        case 'f': v.str += '\f'; break;
++                        case 'u': {
++                            unsigned cp = 0;
++                            for (int i = 0; i < 4 && p < end; ++i) {
++                                cp <<= 4;
++                                char h = *p++;
++                                cp += h >= '0' && h <= '9'   ? unsigned(h - '0')
++                                      : h >= 'a' && h <= 'f' ? unsigned(h - 'a' + 10)
++                                      : h >= 'A' && h <= 'F' ? unsigned(h - 'A' + 10)
++                                                             : 0;
++                            }
++                            if (cp < 0x80) {
++                                v.str += char(cp);
++                            } else if (cp < 0x800) {
++                                v.str += char(0xC0 | (cp >> 6));
++                                v.str += char(0x80 | (cp & 0x3F));
++                            } else {
++                                v.str += char(0xE0 | (cp >> 12));
++                                v.str += char(0x80 | ((cp >> 6) & 0x3F));
++                                v.str += char(0x80 | (cp & 0x3F));
++                            }
++                            break;
++                        }
++                        default: v.str += e; break;
++                    }
++                } else {
++                    v.str += c;
++                }
++            }
++            if (p >= end) {
++                ok = false;
++                return v;
++            }
++            ++p;  // closing quote
++            return v;
++        }
++        if (end - p >= 4 && std::string(p, p + 4) == "true") {
++            p += 4;
++            v.type = Value::Type::Bool;
++            v.boolean = true;
++            return v;
++        }
++        if (end - p >= 5 && std::string(p, p + 5) == "false") {
++            p += 5;
++            v.type = Value::Type::Bool;
++            return v;
++        }
++        if (end - p >= 4 && std::string(p, p + 4) == "null") {
++            p += 4;
++            return v;
++        }
++        char* stop = nullptr;
++        v.num = std::strtod(p, &stop);
++        if (stop == p) {
++            ok = false;
++            return v;
++        }
++        p = stop;
++        v.type = Value::Type::Num;
++        return v;
++    }
++};
++
++bool parseJson(const std::string& text, Value* out) {
++    Parser parser{text.data(), text.data() + text.size(), true};
++    *out = parser.value();
++    parser.ws();
++    return parser.ok && parser.p == parser.end;
++}
++
++Member memberFrom(const Value& v) {
++    Member m;
++    m.id = v.getInt("id", -1);
++    m.key = v.getString("key");
++    m.builtIn = v.getBool("built_in");
++    m.player = v.getInt("player");
++    m.manual = v.getBool("manual");
++    m.bus = v.getInt("bus", kBusOther);
++    m.phys = v.getString("phys");
++    m.uniq = v.getString("uniq");
++    m.arrivedMs = v.getInt("arrived_ms");
++    return m;
++}
++
++std::string fmtWant(const Value& want) {
++    std::string out;
++    for (const Value& w : want.arr)
++        out += w.arr[0].str + " " + std::to_string(static_cast<int>(w.arr[1].num)) + " " +
++               std::to_string(static_cast<int>(w.arr[2].num)) + "; ";
++    return out;
++}
++
++// Every step of cases.json through PlayerPlan, each reassignment through
++// reassigned() as well (what Nano shows at once), and req 13 after every
++// step: the built-in member, while present, is player 1 (T-M22).
++void sharedCases(const Value& doc) {
++    CHECK_EQ(doc.getInt("version"), 2);
++    CHECK_EQ(doc.getInt("max_players"), kMaxPlayers);
++    const Value* list = doc.find("cases");
++    CHECK(list && list->type == Value::Type::Arr && !list->arr.empty());
++    if (!list) return;
++    int steps = 0;
++    for (const Value& c : list->arr) {
++        const std::string name = c.getString("name");
++        PlayerPlan plan(c.getBool("merge", true));
++        int n = 0;
++        for (const Value& st : c.find("steps")->arr) {
++            const std::string what = st.getString("do");
++            const std::string where = name + ", step " + std::to_string(n) + " (" + what + ")";
++            std::vector<Change> got;
++            if (what == "arrive") {
++                got = plan.arrive(memberFrom(st));
++            } else if (what == "arrive_boot") {
++                std::vector<Member> members;
++                for (const Value& mv : st.find("members")->arr) members.push_back(memberFrom(mv));
++                got = plan.arriveBoot(members);
++            } else if (what == "restore") {
++                got = plan.restore(memberFrom(st));
++            } else if (what == "remember") {
++                plan.remember(st.getString("key"), st.getInt("player"), st.getBool("manual"));
++            } else if (what == "promote") {
++                got = plan.promoteWaiting();
++            } else if (what == "leave") {
++                got = plan.leave(st.getInt("id"));
++            } else if (what == "merge") {
++                got = plan.setMerge(st.getBool("on"));
++            } else if (what == "new_boot") {
++                plan.newBoot();
++            } else if (what == "assign") {
++                // The picker preview (what Nano shows at once) must agree
++                // with the plan, waiting-pad promotion included.
++                const std::map<int, int> before = plan.players();
++                const auto next =
++                    reassigned(plan.members(), st.getInt("id"), st.getInt("player"), plan.merge());
++                got = plan.assign(st.getInt("id"), st.getInt("player"));
++                ++gChecks;
++                if (next && *next != plan.players())
++                    fail(__FILE__, __LINE__, where + ": preview disagrees with assign");
++                ++gChecks;
++                if (!next && plan.players() != before)
++                    fail(__FILE__, __LINE__, where + ": preview says no move, assign moved");
++            } else {
++                ++gChecks;
++                fail(__FILE__, __LINE__, where + ": unknown step");
++            }
++            ++gChecks;
++            if (fmt(got) != fmtWant(*st.find("want")))
++                fail(__FILE__, __LINE__,
++                     where + ": changes got [" + fmt(got) + "] want [" +
++                         fmtWant(*st.find("want")) + "]");
++            std::vector<std::vector<int>> players, want;
++            for (const Member& m : plan.members())
++                players.push_back({m.id, m.player, m.manual ? 1 : 0});
++            for (const Value& p : st.find("players")->arr)
++                want.push_back({static_cast<int>(p.arr[0].num), static_cast<int>(p.arr[1].num),
++                                static_cast<int>(p.arr[2].num)});
++            ++gChecks;
++            if (players != want) fail(__FILE__, __LINE__, where + ": players differ");
++            CHECK_EQ(plan.merged() ? *plan.merged() : -1, st.getInt("merged", -1));
++            // Req 13, after every step (T-M22).
++            if (plan.hasBuiltIn()) CHECK_EQ(plan.playerOf(*plan.builtInId()), 1);
++            for (const Member& m : plan.members()) {
++                CHECK(m.player >= 0 && m.player <= kMaxPlayers);
++                if (m.builtIn) CHECK(!m.manual);
++            }
++            // Nobody waits while a number is free, except mid-restore.
++            if (what != "restore" && what != "remember" && !plan.waiting().empty())
++                CHECK_EQ(plan.lowestFree(), 0);
++            ++n;
++            ++steps;
++        }
++    }
++    CHECK(steps >= 100);
++    std::printf("shared cases: %zu cases, %d steps\n", list->arr.size(), steps);
++}
++
++// One key, on unless set to 0; the retired persist.gammaos.gamepad.merge is
++// never read.
++void mergeKeyCases(const Value& doc) {
++    const Value* list = doc.find("merge_on");
++    CHECK(list && list->type == Value::Type::Arr && !list->arr.empty());
++    if (!list) return;
++    for (const Value& c : list->arr) {
++        std::map<std::string, std::string> store;
++        store[kMergeKey] = c.getString("value");
++        // The retired key, made from the new one so that no literal names it.
++        const std::string key = kMergeKey;
++        store[key.substr(0, key.size() - std::string("_external").size())] =
++            c.getString("old_value");
++        std::vector<std::string> read;
++        auto get = [&](const std::string& k) {
++            read.push_back(k);
++            return store[k];
++        };
++        CHECK_EQ(mergeOn(get), c.getBool("want"));
++        CHECK_EQ(read.size(), std::size_t(1));
++        CHECK_EQ(read.empty() ? std::string() : read[0], std::string(kMergeKey));
++    }
++}
++
++void directChecks() {
++    CHECK_EQ(kMaxPlayers, 16);
++    CHECK_EQ(firstChoice(true), 1);   // Player 1 offered in both modes (§5.5)
++    CHECK_EQ(firstChoice(false), 1);
++    for (const char* on : {"1", "true", "on", "yes", "y"}) CHECK(boolValue(on, false));
++    for (const char* off : {"0", "false", "off", "no", "n"}) CHECK(!boolValue(off, true));
++    CHECK(boolValue("", true));
++    CHECK(!boolValue("maybe", false));
++
++    // Accessors and isFree (§5.2): slot 1 free for an external only under
++    // Merge on with no external there; the built-in member never makes it
++    // taken, a hand-set Player 1 pad does.
++    {
++        PlayerPlan plan;
++        CHECK(plan.merge());
++        CHECK(!plan.hasBuiltIn());
++        CHECK(plan.isFree(1));  // defensive: no member at all
++        plan.arrive(builtIn());
++        CHECK(plan.isFree(1));
++        CHECK_EQ(plan.lowestFree(), 1);
++        plan.arrive(ext(10));
++        CHECK(!plan.isFree(1));
++        CHECK(plan.isFree(2));
++        CHECK_EQ(plan.membersOf(1), std::vector<int>({1, 10}));
++        CHECK_EQ(plan.merged().value_or(-1), 10);
++        plan.assign(10, 4);
++        CHECK(plan.isFree(1));
++        CHECK_EQ(plan.membersOf(4), std::vector<int>({10}));
++        CHECK(plan.manualOf(10));
++        plan.setMerge(false);
++        CHECK(!plan.isFree(1));  // merge off: built-in alone
++        CHECK_EQ(plan.lowestFree(), 2);
++        CHECK_EQ(plan.playerOf(1), 1);
++        CHECK(!plan.isFree(0));
++        CHECK(!plan.isFree(17));
++        CHECK_EQ(plan.playerOf(99), 0);
++        CHECK(!plan.has(99));
++    }
++
++    // Assigning the number a pad already has marks it manual with no
++    // Change; Automatic on an automatic pad at the lowest free number is
++    // likewise silent. Unknown ids and out-of-range numbers change nothing.
++    {
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));
++        plan.arrive(ext(11));
++        CHECK(plan.assign(11, 2).empty());
++        CHECK(plan.manualOf(11));
++        CHECK(plan.assign(11, 0).empty());
++        CHECK(!plan.manualOf(11));
++        CHECK_EQ(plan.playerOf(11), 2);
++        CHECK(plan.assign(99, 3).empty());
++        CHECK(plan.assign(11, 17).empty());
++        CHECK(plan.assign(11, -1).empty());
++        CHECK_EQ(plan.playerOf(11), 2);
++    }
++
++    // Remembered entries: visible for the slots file, consumed on return,
++    // capped oldest-first, cleared by newBoot (members and Merge stand).
++    {
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));
++        plan.assign(10, 6);
++        plan.leave(10);
++        CHECK_EQ(plan.remembered().size(), std::size_t(1));
++        CHECK_EQ(plan.remembered().at("pad10").player, 6);
++        CHECK(plan.remembered().at("pad10").manual);
++        plan.arrive(ext(20, "pad10"));
++        CHECK(plan.remembered().empty());
++        CHECK_EQ(plan.playerOf(20), 6);
++        CHECK(plan.manualOf(20));
++        plan.leave(20);
++        plan.setMerge(false);
++        plan.newBoot();
++        CHECK(plan.remembered().empty());
++        CHECK(!plan.merge());
++        CHECK_EQ(plan.playerOf(1), 1);
++        plan.arrive(ext(21, "pad10"));
++        CHECK_EQ(plan.playerOf(21), 2);  // fresh: lowest free from 2, automatic
++        CHECK(!plan.manualOf(21));
++    }
++    {
++        PlayerPlan plan;
++        for (int i = 0; i < 65; ++i)
++            plan.remember("key" + std::to_string(i), 3, i % 2 == 0);
++        CHECK_EQ(plan.remembered().size(), kMaxRemembered);
++        CHECK(plan.remembered().count("key0") == 0);  // oldest forgotten
++        CHECK(plan.remembered().count("key64") == 1);
++        plan.remember("", 3, false);   // empty key ignored
++        plan.remember("bad", 17, false);
++        CHECK_EQ(plan.remembered().size(), kMaxRemembered);
++        // Re-remembering a key refreshes its place in the queue.
++        plan.remember("key1", 4, true);
++        plan.remember("new", 5, false);
++        CHECK(plan.remembered().count("key1") == 1);
++        CHECK(plan.remembered().count("key2") == 0);
++    }
++
++    // Restore: exact numbers and marks, built-in forced to 1, out-of-range
++    // waits, duplicates ignored.
++    {
++        PlayerPlan plan;
++        Member b = builtIn();
++        b.player = 9;
++        b.manual = true;
++        CHECK_EQ(plan.restore(b), std::vector<Change>({{Change::Kind::Join, 1, 1}}));
++        Member m = ext(10);
++        m.player = 99;
++        CHECK_EQ(plan.restore(m), std::vector<Change>({{Change::Kind::Wait, 10, 0}}));
++        CHECK(plan.restore(m).empty());
++        CHECK(plan.arrive(ext(10)).empty());
++        CHECK_EQ(plan.promoteWaiting(), std::vector<Change>({{Change::Kind::Join, 10, 1}}));
++    }
++
++    // Returns while every number is taken: a hand-set number is shared
++    // (Q6) even with a pad waiting; an automatic one waits (Q7/Q8).
++    {
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        for (int id = 10; id < 26; ++id) plan.arrive(ext(id));
++        plan.assign(12, 3);
++        plan.leave(12);                 // remembered manual 3
++        plan.arrive(ext(26));           // takes the freed 3
++        plan.arrive(ext(27));           // waits
++        plan.arrive(ext(32, "pad12"));  // shares 3 by hand
++        CHECK_EQ(plan.playerOf(32), 3);
++        CHECK(plan.manualOf(32));
++        CHECK_EQ(plan.waiting(), std::vector<int>({27}));
++    }
++    {
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));
++        plan.arrive(ext(11));  // 2
++        plan.leave(11);        // remembered automatic 2
++        for (int id = 12; id < 27; ++id) plan.arrive(ext(id));
++        plan.arrive(ext(31, "pad11"));  // 2 taken, nothing free: waits
++        CHECK_EQ(plan.playerOf(31), 0);
++        CHECK(plan.isWaiting(31));
++    }
++
++    // Merge on with only hand-set externals: nobody is moved into slot 1.
++    {
++        PlayerPlan plan(false);
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));
++        plan.assign(10, 4);
++        CHECK(plan.setMerge(true).empty());
++        CHECK_EQ(plan.playerOf(10), 4);
++        CHECK_EQ(plan.playerOf(1), 1);
++    }
++
++    // The reassignment preview: overlap, Automatic, waiting, refusals.
++    {
++        const std::map<int, int> players{{10, 1}, {11, 2}, {12, 3}};
++        auto overlap = reassigned(players, 12, 2, true);
++        CHECK(overlap.has_value());
++        CHECK_EQ(overlap->at(12), 2);
++        CHECK_EQ(overlap->at(11), 2);  // holder unmoved, no swap
++        auto p1off = reassigned(players, 11, 1, false);
++        CHECK(p1off.has_value() && p1off->at(11) == 1);
++        CHECK(!reassigned(players, 11, 17, true).has_value());
++        CHECK(!reassigned(players, 99, 3, true).has_value());
++        CHECK(!reassigned(players, 11, 2, true).has_value());  // already there
++        const std::map<int, int> gap{{10, 1}, {11, 5}};
++        auto automatic = reassigned(gap, 11, 0, true);
++        CHECK(automatic.has_value() && automatic->at(11) == 2);
++        const std::map<int, int> waiting{{10, 1}, {11, 0}};
++        auto promoted = reassigned(waiting, 11, 0, true);
++        CHECK(promoted.has_value() && promoted->at(11) == 2);
++    }
++}
++
++// T-M15: every readdir order of the same boot pads plans identically.
++void bootOrderPermutations() {
++    std::vector<Member> pads;
++    pads.push_back(builtIn());
++    Member usbB = ext(11, "usb-b");
++    usbB.bus = kBusUsb;
++    usbB.phys = "usb2/input0";
++    Member usbA = ext(12, "usb-a");
++    usbA.bus = kBusUsb;
++    usbA.phys = "usb1/input0";
++    Member btLate = ext(13, "bt-late");
++    btLate.bus = kBusBluetooth;
++    btLate.phys = "aa:bb";
++    btLate.uniq = "aa:bb";
++    Member btEarly = ext(10, "bt-early");
++    btEarly.bus = kBusBluetooth;
++    btEarly.phys = "00:11";
++    btEarly.uniq = "00:11";
++    pads.insert(pads.end(), {usbB, usbA, btLate, btEarly});
++    const std::vector<int> wantOrder{1, 12, 11, 10, 13};
++    std::sort(pads.begin(), pads.end(),
++              [](const Member& a, const Member& b) { return a.id < b.id; });
++    int permutations = 0;
++    do {
++        std::vector<int> order;
++        for (const Member& m : bootOrder(pads)) order.push_back(m.id);
++        CHECK_EQ(order, wantOrder);
++        PlayerPlan plan;
++        plan.arriveBoot(pads);
++        CHECK_EQ(plan.playerOf(1), 1);
++        CHECK_EQ(plan.playerOf(12), 1);  // first external merges
++        CHECK_EQ(plan.playerOf(11), 2);
++        CHECK_EQ(plan.playerOf(10), 3);
++        CHECK_EQ(plan.playerOf(13), 4);
++        ++permutations;
++    } while (std::next_permutation(pads.begin(), pads.end(),
++                                    [](const Member& a, const Member& b) { return a.id < b.id; }));
++    CHECK_EQ(permutations, 120);
++}
++
++// T-M18: sleep/wake return order does not change the plan.
++void sleepWakePermutations() {
++    std::vector<int> wake{10, 11, 12};  // A merged, B 2, C 3 manual
++    int permutations = 0;
++    do {
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));
++        plan.arrive(ext(11));
++        plan.arrive(ext(12));
++        plan.assign(12, 3);
++        plan.leave(10);
++        plan.leave(11);
++        plan.leave(12);
++        int nextId = 20;
++        std::map<int, int> returned;  // original id -> new id
++        for (int id : wake) {
++            returned[id] = nextId;
++            plan.arrive(ext(nextId++, "pad" + std::to_string(id)));
++        }
++        CHECK_EQ(plan.playerOf(returned[10]), 1);
++        CHECK_EQ(plan.playerOf(returned[11]), 2);
++        CHECK_EQ(plan.playerOf(returned[12]), 3);
++        CHECK(plan.manualOf(returned[12]));
++        CHECK_EQ(plan.playerOf(1), 1);
++        ++permutations;
++    } while (std::next_permutation(wake.begin(), wake.end()));
++    CHECK_EQ(permutations, 6);
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++    const std::string path = argc > 1 ? argv[1] : "cases.json";
++    std::ifstream f(path, std::ios::binary);
++    if (!f) {
++        std::printf("cannot open %s (pass the cases.json path)\n", path.c_str());
++        return 2;
++    }
++    std::ostringstream ss;
++    ss << f.rdbuf();
++    Value doc;
++    if (!parseJson(ss.str(), &doc)) {
++        std::printf("%s: not valid JSON\n", path.c_str());
++        return 2;
++    }
++    sharedCases(doc);
++    mergeKeyCases(doc);
++    directChecks();
++    bootOrderPermutations();
++    sleepWakePermutations();
++    std::printf("%d checks, %d failures\n", gChecks, gFailures);
++    return gFailures == 0 ? 0 : 1;
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json
+new file mode 100644
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json
+@@ -0,0 +1,719 @@
++{
++  "note": "Player numbers and Merge Controllers (NanoPadMerge.h padmerge::PlayerPlan; player_slots_plan.md section 5, owner56-1, Q6/Q7/Q8): 16 players; the built-in controls are always player 1 (req 13); merge on (the default) one automatic external joins slot 1, merge off externals number from 2; an arrival takes its remembered number from this boot (hand-set: back even if taken, shared, still manual, Q6; automatic: back only if free, Q7; consumed either way, at most 64 keys, oldest forgotten), else the lowest free number, else it waits (player 0) until a number frees; a departure frees only its own number and renumbers nobody; reassignment is Player 1..16 in both merge modes with overlap (no swap) or 0 = Automatic (lowest free now, manual mark dropped); the merge toggle moves only the merged pad / the last merged or earliest automatic external; with no built-in member the first external takes slot 1 in both modes and the toggle moves nobody (defensive, 5.10); new_boot forgets every remembered number. NanoPadMerge_test runs this table on the header; gammapad and thimsy-padd suites run the same cases. A case starts with merge on unless \"merge\": false, and no controllers. Steps: arrive (id, key, built_in), arrive_boot (members with bus 0=USB 1=Bluetooth 2=other, phys, uniq), restore (id, key, built_in, player, manual: a gammapad restart), remember (key, player, manual: a seen line), promote (waiting pads take free numbers, after a bulk restore), leave (id), assign (id, player; 0 = Automatic), merge (on), new_boot. want: the changes in order, [kind, id, player] with kind join/part/wait. players: every connected member afterwards, earliest first, [id, player, manual]. merged: the automatic external in slot 1, or -1. merge_on: the Merge Controllers key value (and the retired key value) and whether the pads merge.",
++  "version": 2,
++  "max_players": 16,
++  "cases": [
++    {"name": "T-M1 merge on arrivals: A joins slot 1 with the built-in controls, B is 2, C is 3", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10}
++    ]},
++    {"name": "T-M2 merge off arrivals: A is 2, B is 3, slot 1 is the built-in controls alone", "merge": false, "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 2]], "players": [[1, 1, 0], [10, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 3]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 0]], "merged": -1}
++    ]},
++    {"name": "T-M3 lowest free after a departure: B (2) leaves, C stays 3, D takes 2", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0], [13, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M4 the merged pad leaves: slot 1 keeps the built-in controls, the next arrival joins slot 1", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 1]], "players": [[1, 1, 0], [11, 2, 0], [12, 1, 0]], "merged": 12}
++    ]},
++    {"name": "T-M5 defensive, no built-in pad found, merge on: first external is 1, second is 2, merge toggled either way moves nobody, slot 1 leaving promotes nobody and the next arrival takes 1", "steps": [
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "merge", "on": true, "want": [], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[11, 2, 0], [12, 3, 0]], "merged": -1},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 1]], "players": [[11, 2, 0], [12, 3, 0], [13, 1, 0]], "merged": 13}
++    ]},
++    {"name": "T-M5 defensive, no built-in pad found, merge off: first external is still 1, second is 2", "merge": false, "steps": [
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "merge", "on": true, "want": [], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M6 overlap: C assigned to 2 where D is, both are 2, C manual, 3 is free, no swap", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 2, "want": [["part", 12, 3], ["join", 12, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 2, 1], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 2, 1], [13, 4, 0], [14, 3, 0]], "merged": 10}
++    ]},
++    {"name": "T-M7 assign Player 1 under merge on: slot 1 is built-in, A and C", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 1, "want": [["part", 12, 3], ["join", 12, 1]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 1, 1]], "merged": 10}
++    ]},
++    {"name": "T-M8 assign Player 1 under merge off: slot 1 is built-in and A, A manual, its old number freed", "merge": false, "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 2]], "players": [[1, 1, 0], [10, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 3]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 0]], "merged": -1},
++      {"do": "assign", "id": 10, "player": 1, "want": [["part", 10, 2], ["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 1], [11, 3, 0]], "merged": -1},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 2]], "players": [[1, 1, 0], [10, 1, 1], [11, 3, 0], [12, 2, 0]], "merged": -1}
++    ]},
++    {"name": "T-M9 Automatic drops the manual mark and gives the lowest free number; the same number is kept when it is the lowest", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 5, "want": [["part", 12, 3], ["join", 12, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 5, 1]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 5, 1], [13, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 0, "want": [["part", 12, 5], ["join", 12, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 4, 0], [13, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 2, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 1], [12, 4, 0], [13, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 0, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 4, 0], [13, 3, 0]], "merged": 10}
++    ]},
++    {"name": "T-M9 Automatic from a shared number with every number taken: the controller waits", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 3, "want": [["part", 11, 2], ["join", 11, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 3, 1], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 26, "key": "pad26", "want": [["join", 26, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 3, 1], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 2, 0]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 0, "want": [["part", 11, 3], ["wait", 11, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 0, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 2, 0]], "merged": 10},
++      {"do": "leave", "id": 14, "want": [["part", 14, 5], ["join", 11, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 5, 0], [12, 3, 0], [13, 4, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M10 merge on to off: the merged pad takes the lowest free from 2, a manual Player 1 pad stays in 1, nobody else moves; merge back on rejoins the merged pad beside it", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 1, "want": [["part", 12, 3], ["join", 12, 1]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 1, 1]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["part", 10, 1], ["join", 10, 3]], "players": [[1, 1, 0], [10, 3, 0], [11, 2, 0], [12, 1, 1]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["part", 10, 3], ["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 1, 1]], "merged": 10}
++    ]},
++    {"name": "T-M11 merge off to on: the pad that was merged joins 1 again, its number freed", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["part", 10, 1], ["join", 10, 3]], "players": [[1, 1, 0], [10, 3, 0], [11, 2, 0]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["part", 10, 3], ["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10}
++    ]},
++    {"name": "T-M11 merge off to on with no last merged pad: the earliest automatic pad joins 1", "merge": false, "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 2]], "players": [[1, 1, 0], [10, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 3]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 0]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["part", 10, 2], ["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0], [11, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 3, 0], [12, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M11 merge off to on after the last merged pad left: the earliest automatic pad joins 1", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["part", 10, 1], ["join", 10, 4]], "players": [[1, 1, 0], [10, 4, 0], [11, 2, 0], [12, 3, 0]], "merged": -1},
++      {"do": "leave", "id": 10, "want": [["part", 10, 4]], "players": [[1, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["part", 11, 2], ["join", 11, 1]], "players": [[1, 1, 0], [11, 1, 0], [12, 3, 0]], "merged": 11}
++    ]},
++    {"name": "T-M11 merge off to on when the last merged pad was set by hand meanwhile: the earliest automatic pad joins 1 instead", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["part", 10, 1], ["join", 10, 4]], "players": [[1, 1, 0], [10, 4, 0], [11, 2, 0], [12, 3, 0]], "merged": -1},
++      {"do": "assign", "id": 10, "player": 6, "want": [["part", 10, 4], ["join", 10, 6]], "players": [[1, 1, 0], [10, 6, 1], [11, 2, 0], [12, 3, 0]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["part", 11, 2], ["join", 11, 1]], "players": [[1, 1, 0], [10, 6, 1], [11, 1, 0], [12, 3, 0]], "merged": 11}
++    ]},
++    {"name": "T-M12 the 17th external waits; a departure from 5 gives 5 to the earliest waiting, the 18th waits behind it and takes the next freed number", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 26, "key": "pad26", "want": [["wait", 26, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": 10},
++      {"do": "arrive", "id": 27, "key": "pad27", "want": [["wait", 27, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0], [27, 0, 0]], "merged": 10},
++      {"do": "leave", "id": 14, "want": [["part", 14, 5], ["join", 26, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 5, 0], [27, 0, 0]], "merged": 10},
++      {"do": "leave", "id": 15, "want": [["part", 15, 6], ["join", 27, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 5, 0], [27, 6, 0]], "merged": 10}
++    ]},
++    {"name": "T-M13 a waiting pad assigned by hand shares that number", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 26, "key": "pad26", "want": [["wait", 26, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": 10},
++      {"do": "assign", "id": 26, "player": 2, "want": [["join", 26, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 2, 1]], "merged": 10}
++    ]},
++    {"name": "assigning a sole occupant away frees its number for the earliest waiting pad", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 26, "key": "pad26", "want": [["wait", 26, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 3, "want": [["part", 11, 2], ["join", 11, 3], ["join", 26, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 3, 1], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M14 automatic reconnect (Q7): B (2) leaves and returns with 2 free, back to 2", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0], [21, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M14 automatic reconnect: C was 3, 2 came free meanwhile and 3 stayed free, C returns to 3 not 2", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [10, 1, 0], [22, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 2]], "players": [[1, 1, 0], [10, 1, 0], [22, 3, 0], [21, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M14 automatic reconnect: B leaves, D takes 2, B returns to the lowest free number", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0], [13, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 4]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0], [13, 2, 0], [21, 4, 0]], "merged": 10}
++    ]},
++    {"name": "T-M14 remembered automatic 1 under merge off (left as the merged pad, then merge turned off): lowest free from 2", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 2, 0]], "merged": -1},
++      {"do": "merge", "on": false, "want": [], "players": [[1, 1, 0], [11, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 3]], "players": [[1, 1, 0], [11, 2, 0], [20, 3, 0]], "merged": -1}
++    ]},
++    {"name": "T-M14 the remembered entry is consumed: B returns to a new number, leaves again, that number is the one remembered", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0], [13, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 4]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0], [13, 2, 0], [21, 4, 0]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [13, 2, 0], [21, 4, 0]], "merged": 10},
++      {"do": "leave", "id": 21, "want": [["part", 21, 4]], "players": [[1, 1, 0], [10, 1, 0], [13, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 31, "key": "pad11", "want": [["join", 31, 4]], "players": [[1, 1, 0], [10, 1, 0], [13, 2, 0], [31, 4, 0]], "merged": 10}
++    ]},
++    {"name": "T-M15 boot order: shuffled readdir plans by bus (USB before Bluetooth), phys, uniq, built-in first", "steps": [
++      {"do": "arrive_boot", "members": [{"id": 13, "key": "bt-pad", "bus": 1, "phys": "aa:bb", "uniq": "aa:bb"}, {"id": 11, "key": "usb-b", "bus": 0, "phys": "usb2/input0", "uniq": ""}, {"id": 1, "key": "builtin", "built_in": true, "bus": 2, "phys": "gpio", "uniq": ""}, {"id": 12, "key": "usb-a", "bus": 0, "phys": "usb1/input0", "uniq": ""}, {"id": 10, "key": "bt-early", "bus": 1, "phys": "00:11", "uniq": "00:11"}], "want": [["join", 1, 1], ["join", 12, 1], ["join", 11, 2], ["join", 10, 3], ["join", 13, 4]], "players": [[1, 1, 0], [12, 1, 0], [11, 2, 0], [10, 3, 0], [13, 4, 0]], "merged": 12}
++    ]},
++    {"name": "T-M15 boot order: the same pads in the opposite readdir order plan identically", "steps": [
++      {"do": "arrive_boot", "members": [{"id": 10, "key": "bt-early", "bus": 1, "phys": "00:11", "uniq": "00:11"}, {"id": 12, "key": "usb-a", "bus": 0, "phys": "usb1/input0", "uniq": ""}, {"id": 1, "key": "builtin", "built_in": true, "bus": 2, "phys": "gpio", "uniq": ""}, {"id": 11, "key": "usb-b", "bus": 0, "phys": "usb2/input0", "uniq": ""}, {"id": 13, "key": "bt-pad", "bus": 1, "phys": "aa:bb", "uniq": "aa:bb"}], "want": [["join", 1, 1], ["join", 12, 1], ["join", 11, 2], ["join", 10, 3], ["join", 13, 4]], "players": [[1, 1, 0], [12, 1, 0], [11, 2, 0], [10, 3, 0], [13, 4, 0]], "merged": 12}
++    ]},
++    {"name": "T-M16 hand-set number lifetime (Q6): C set to 3 by hand leaves and returns to 3, still manual", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 3, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [22, 3, 1]], "merged": 10}
++    ]},
++    {"name": "T-M16 hand-set return with D on 3 meanwhile: C shares 3 with D, D unmoved", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 3, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [13, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [13, 3, 0], [22, 3, 1]], "merged": 10}
++    ]},
++    {"name": "T-M16 hand-set Player 1 under merge off returns to share slot 1 with the built-in controls", "merge": false, "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 2]], "players": [[1, 1, 0], [10, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 3]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 0]], "merged": -1},
++      {"do": "assign", "id": 10, "player": 1, "want": [["part", 10, 2], ["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 1], [11, 3, 0]], "merged": -1},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 3, 0]], "merged": -1},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 1]], "players": [[1, 1, 0], [11, 3, 0], [20, 1, 1]], "merged": -1}
++    ]},
++    {"name": "T-M16 after newBoot a hand-set controller is new: lowest free, automatic", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 7, "want": [["part", 12, 3], ["join", 12, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 7, 1]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "new_boot", "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [22, 3, 0]], "merged": 10}
++    ]},
++    {"name": "T-M16 after Automatic in the picker, leave and return follows the automatic rule", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 7, "want": [["part", 12, 3], ["join", 12, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 7, 1]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 0, "want": [["part", 12, 7], ["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [10, 1, 0], [22, 3, 0]], "merged": 10}
++    ]},
++    {"name": "T-M17 OA-77 swap cases as overlap: assigned to a held number shares it, the holder keeps its number; 9 and 16 accepted, 17 refused", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 2, "want": [["part", 12, 3], ["join", 12, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 2, 1]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 9, "want": [["part", 11, 2], ["join", 11, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 9, 1], [12, 2, 1]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 16, "want": [["part", 11, 9], ["join", 11, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 16, 1], [12, 2, 1]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 17, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 16, 1], [12, 2, 1]], "merged": 10},
++      {"do": "assign", "id": 11, "player": -1, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 16, 1], [12, 2, 1]], "merged": 10},
++      {"do": "assign", "id": 99, "player": 3, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 16, 1], [12, 2, 1]], "merged": 10},
++      {"do": "assign", "id": 11, "player": 16, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 16, 1], [12, 2, 1]], "merged": 10}
++    ]},
++    {"name": "T-M17 the merged pad moved by hand to a free number: slot 1 is the built-in controls alone until a controller connects", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "assign", "id": 10, "player": 3, "want": [["part", 10, 1], ["join", 10, 3]], "players": [[1, 1, 0], [10, 3, 1], [11, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 1]], "players": [[1, 1, 0], [10, 3, 1], [11, 2, 0], [12, 1, 0]], "merged": 12}
++    ]},
++    {"name": "T-M18 sleep and wake: A (merged), B (2), C (3 manual) all leave, return C, B, A", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 3, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": -1},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [12, 3, 1]], "merged": -1},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [22, 3, 1]], "merged": -1},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 2]], "players": [[1, 1, 0], [22, 3, 1], [21, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 1]], "players": [[1, 1, 0], [22, 3, 1], [21, 2, 0], [20, 1, 0]], "merged": 20}
++    ]},
++    {"name": "T-M18 sleep and wake: the same three return A, C, B, same plan", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 3, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": -1},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [12, 3, 1]], "merged": -1},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 1]], "players": [[1, 1, 0], [20, 1, 0]], "merged": 20},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [20, 1, 0], [22, 3, 1]], "merged": 20},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 2]], "players": [[1, 1, 0], [20, 1, 0], [22, 3, 1], [21, 2, 0]], "merged": 20}
++    ]},
++    {"name": "T-M18 a fourth pad E arriving between the waking three takes the lowest free number; the remembered automatic number it took is not given back", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "assign", "id": 12, "player": 3, "want": [], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 2, 0], [12, 3, 1]], "merged": -1},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [12, 3, 1]], "merged": -1},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 22, "key": "pad12", "want": [["join", 22, 3]], "players": [[1, 1, 0], [22, 3, 1]], "merged": -1},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 1]], "players": [[1, 1, 0], [22, 3, 1], [13, 1, 0]], "merged": 13},
++      {"do": "arrive", "id": 21, "key": "pad11", "want": [["join", 21, 2]], "players": [[1, 1, 0], [22, 3, 1], [13, 1, 0], [21, 2, 0]], "merged": 13},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 4]], "players": [[1, 1, 0], [22, 3, 1], [13, 1, 0], [21, 2, 0], [20, 4, 0]], "merged": 13}
++    ]},
++    {"name": "T-M22 built-in arrives last, after 16 externals: it joins slot 1, nobody waits or moves; assign naming it changes nothing; merge off sends the automatic slot 1 pad to wait (2..16 full) and merge on brings it back", "steps": [
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [1, 1, 0]], "merged": 10},
++      {"do": "assign", "id": 1, "player": 3, "want": [], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [1, 1, 0]], "merged": 10},
++      {"do": "assign", "id": 1, "player": 0, "want": [], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [1, 1, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["part", 10, 1], ["wait", 10, 0]], "players": [[10, 0, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [1, 1, 0]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["join", 10, 1]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [1, 1, 0]], "merged": 10}
++    ]},
++    {"name": "T-M22 built-in leaves and returns in the same boot: slot 1 at once, no remembered entry", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "leave", "id": 1, "want": [["part", 1, 1]], "players": [[10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 2, "key": "builtin", "built_in": true, "want": [["join", 2, 1]], "players": [[10, 1, 0], [11, 2, 0], [12, 3, 0], [2, 1, 0]], "merged": 10}
++    ]},
++    {"name": "T-M22 every external moved off player 1: slot 1 is the built-in controls alone, in both merge modes, and the toggle moves only externals", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "assign", "id": 10, "player": 4, "want": [["part", 10, 1], ["join", 10, 4]], "players": [[1, 1, 0], [10, 4, 1], [11, 2, 0]], "merged": -1},
++      {"do": "assign", "id": 11, "player": 1, "want": [["part", 11, 2], ["join", 11, 1]], "players": [[1, 1, 0], [10, 4, 1], [11, 1, 1]], "merged": -1},
++      {"do": "assign", "id": 11, "player": 5, "want": [["part", 11, 1], ["join", 11, 5]], "players": [[1, 1, 0], [10, 4, 1], [11, 5, 1]], "merged": -1},
++      {"do": "merge", "on": false, "want": [], "players": [[1, 1, 0], [10, 4, 1], [11, 5, 1]], "merged": -1},
++      {"do": "merge", "on": true, "want": [], "players": [[1, 1, 0], [10, 4, 1], [11, 5, 1]], "merged": -1}
++    ]},
++    {"name": "T-M22 newBoot: remembered numbers forgotten, the built-in controls are player 1 from the first plan", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "assign", "id": 10, "player": 6, "want": [["part", 10, 1], ["join", 10, 6]], "players": [[1, 1, 0], [10, 6, 1]], "merged": -1},
++      {"do": "leave", "id": 10, "want": [["part", 10, 6]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "new_boot", "want": [], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "leave", "id": 1, "want": [["part", 1, 1]], "players": [], "merged": -1},
++      {"do": "arrive", "id": 2, "key": "builtin", "built_in": true, "want": [["join", 2, 1]], "players": [[2, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 1]], "players": [[2, 1, 0], [20, 1, 0]], "merged": 20}
++    ]},
++    {"name": "T-M19 the merged pad remembered 1 under merge on with another external merged meanwhile: lowest free from 2", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "leave", "id": 10, "want": [["part", 10, 1]], "players": [[1, 1, 0], [11, 2, 0]], "merged": -1},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 1]], "players": [[1, 1, 0], [11, 2, 0], [12, 1, 0]], "merged": 12},
++      {"do": "arrive", "id": 20, "key": "pad10", "want": [["join", 20, 3]], "players": [[1, 1, 0], [11, 2, 0], [12, 1, 0], [20, 3, 0]], "merged": 12}
++    ]},
++    {"name": "T-M19 a waiting pad departure remembers nothing: it waits again on return while every number is taken, then takes the freed number", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 26, "key": "pad26", "want": [["wait", 26, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": 10},
++      {"do": "leave", "id": 26, "want": [["part", 26, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 36, "key": "pad26", "want": [["wait", 36, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [36, 0, 0]], "merged": 10},
++      {"do": "leave", "id": 14, "want": [["part", 14, 5], ["join", 36, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [36, 5, 0]], "merged": 10}
++    ]},
++    {"name": "T-M19 a USB pad with an empty uniq on another port is a new key: lowest free, not its old number; the same port would have kept it", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "045e:0b13:Xbox:usb1", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 11, "want": [["part", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [12, 3, 0]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["part", 12, 3]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "045e:0b13:Xbox:usb2", "want": [["join", 21, 2]], "players": [[1, 1, 0], [10, 1, 0], [21, 2, 0]], "merged": 10}
++    ]},
++    {"name": "T-M19 more than 64 departed keys: the oldest remembered number is forgotten first (pad1001 returns automatic to the lowest free, pad1065 returns manual to 7)", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 100, "key": "pad1001", "want": [["join", 100, 1]], "players": [[1, 1, 0], [100, 1, 0]], "merged": 100},
++      {"do": "assign", "id": 100, "player": 7, "want": [["part", 100, 1], ["join", 100, 7]], "players": [[1, 1, 0], [100, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 100, "want": [["part", 100, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 101, "key": "pad1002", "want": [["join", 101, 1]], "players": [[1, 1, 0], [101, 1, 0]], "merged": 101},
++      {"do": "assign", "id": 101, "player": 7, "want": [["part", 101, 1], ["join", 101, 7]], "players": [[1, 1, 0], [101, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 101, "want": [["part", 101, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 102, "key": "pad1003", "want": [["join", 102, 1]], "players": [[1, 1, 0], [102, 1, 0]], "merged": 102},
++      {"do": "assign", "id": 102, "player": 7, "want": [["part", 102, 1], ["join", 102, 7]], "players": [[1, 1, 0], [102, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 102, "want": [["part", 102, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 103, "key": "pad1004", "want": [["join", 103, 1]], "players": [[1, 1, 0], [103, 1, 0]], "merged": 103},
++      {"do": "assign", "id": 103, "player": 7, "want": [["part", 103, 1], ["join", 103, 7]], "players": [[1, 1, 0], [103, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 103, "want": [["part", 103, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 104, "key": "pad1005", "want": [["join", 104, 1]], "players": [[1, 1, 0], [104, 1, 0]], "merged": 104},
++      {"do": "assign", "id": 104, "player": 7, "want": [["part", 104, 1], ["join", 104, 7]], "players": [[1, 1, 0], [104, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 104, "want": [["part", 104, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 105, "key": "pad1006", "want": [["join", 105, 1]], "players": [[1, 1, 0], [105, 1, 0]], "merged": 105},
++      {"do": "assign", "id": 105, "player": 7, "want": [["part", 105, 1], ["join", 105, 7]], "players": [[1, 1, 0], [105, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 105, "want": [["part", 105, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 106, "key": "pad1007", "want": [["join", 106, 1]], "players": [[1, 1, 0], [106, 1, 0]], "merged": 106},
++      {"do": "assign", "id": 106, "player": 7, "want": [["part", 106, 1], ["join", 106, 7]], "players": [[1, 1, 0], [106, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 106, "want": [["part", 106, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 107, "key": "pad1008", "want": [["join", 107, 1]], "players": [[1, 1, 0], [107, 1, 0]], "merged": 107},
++      {"do": "assign", "id": 107, "player": 7, "want": [["part", 107, 1], ["join", 107, 7]], "players": [[1, 1, 0], [107, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 107, "want": [["part", 107, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 108, "key": "pad1009", "want": [["join", 108, 1]], "players": [[1, 1, 0], [108, 1, 0]], "merged": 108},
++      {"do": "assign", "id": 108, "player": 7, "want": [["part", 108, 1], ["join", 108, 7]], "players": [[1, 1, 0], [108, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 108, "want": [["part", 108, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 109, "key": "pad1010", "want": [["join", 109, 1]], "players": [[1, 1, 0], [109, 1, 0]], "merged": 109},
++      {"do": "assign", "id": 109, "player": 7, "want": [["part", 109, 1], ["join", 109, 7]], "players": [[1, 1, 0], [109, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 109, "want": [["part", 109, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 110, "key": "pad1011", "want": [["join", 110, 1]], "players": [[1, 1, 0], [110, 1, 0]], "merged": 110},
++      {"do": "assign", "id": 110, "player": 7, "want": [["part", 110, 1], ["join", 110, 7]], "players": [[1, 1, 0], [110, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 110, "want": [["part", 110, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 111, "key": "pad1012", "want": [["join", 111, 1]], "players": [[1, 1, 0], [111, 1, 0]], "merged": 111},
++      {"do": "assign", "id": 111, "player": 7, "want": [["part", 111, 1], ["join", 111, 7]], "players": [[1, 1, 0], [111, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 111, "want": [["part", 111, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 112, "key": "pad1013", "want": [["join", 112, 1]], "players": [[1, 1, 0], [112, 1, 0]], "merged": 112},
++      {"do": "assign", "id": 112, "player": 7, "want": [["part", 112, 1], ["join", 112, 7]], "players": [[1, 1, 0], [112, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 112, "want": [["part", 112, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 113, "key": "pad1014", "want": [["join", 113, 1]], "players": [[1, 1, 0], [113, 1, 0]], "merged": 113},
++      {"do": "assign", "id": 113, "player": 7, "want": [["part", 113, 1], ["join", 113, 7]], "players": [[1, 1, 0], [113, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 113, "want": [["part", 113, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 114, "key": "pad1015", "want": [["join", 114, 1]], "players": [[1, 1, 0], [114, 1, 0]], "merged": 114},
++      {"do": "assign", "id": 114, "player": 7, "want": [["part", 114, 1], ["join", 114, 7]], "players": [[1, 1, 0], [114, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 114, "want": [["part", 114, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 115, "key": "pad1016", "want": [["join", 115, 1]], "players": [[1, 1, 0], [115, 1, 0]], "merged": 115},
++      {"do": "assign", "id": 115, "player": 7, "want": [["part", 115, 1], ["join", 115, 7]], "players": [[1, 1, 0], [115, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 115, "want": [["part", 115, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 116, "key": "pad1017", "want": [["join", 116, 1]], "players": [[1, 1, 0], [116, 1, 0]], "merged": 116},
++      {"do": "assign", "id": 116, "player": 7, "want": [["part", 116, 1], ["join", 116, 7]], "players": [[1, 1, 0], [116, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 116, "want": [["part", 116, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 117, "key": "pad1018", "want": [["join", 117, 1]], "players": [[1, 1, 0], [117, 1, 0]], "merged": 117},
++      {"do": "assign", "id": 117, "player": 7, "want": [["part", 117, 1], ["join", 117, 7]], "players": [[1, 1, 0], [117, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 117, "want": [["part", 117, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 118, "key": "pad1019", "want": [["join", 118, 1]], "players": [[1, 1, 0], [118, 1, 0]], "merged": 118},
++      {"do": "assign", "id": 118, "player": 7, "want": [["part", 118, 1], ["join", 118, 7]], "players": [[1, 1, 0], [118, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 118, "want": [["part", 118, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 119, "key": "pad1020", "want": [["join", 119, 1]], "players": [[1, 1, 0], [119, 1, 0]], "merged": 119},
++      {"do": "assign", "id": 119, "player": 7, "want": [["part", 119, 1], ["join", 119, 7]], "players": [[1, 1, 0], [119, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 119, "want": [["part", 119, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 120, "key": "pad1021", "want": [["join", 120, 1]], "players": [[1, 1, 0], [120, 1, 0]], "merged": 120},
++      {"do": "assign", "id": 120, "player": 7, "want": [["part", 120, 1], ["join", 120, 7]], "players": [[1, 1, 0], [120, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 120, "want": [["part", 120, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 121, "key": "pad1022", "want": [["join", 121, 1]], "players": [[1, 1, 0], [121, 1, 0]], "merged": 121},
++      {"do": "assign", "id": 121, "player": 7, "want": [["part", 121, 1], ["join", 121, 7]], "players": [[1, 1, 0], [121, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 121, "want": [["part", 121, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 122, "key": "pad1023", "want": [["join", 122, 1]], "players": [[1, 1, 0], [122, 1, 0]], "merged": 122},
++      {"do": "assign", "id": 122, "player": 7, "want": [["part", 122, 1], ["join", 122, 7]], "players": [[1, 1, 0], [122, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 122, "want": [["part", 122, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 123, "key": "pad1024", "want": [["join", 123, 1]], "players": [[1, 1, 0], [123, 1, 0]], "merged": 123},
++      {"do": "assign", "id": 123, "player": 7, "want": [["part", 123, 1], ["join", 123, 7]], "players": [[1, 1, 0], [123, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 123, "want": [["part", 123, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 124, "key": "pad1025", "want": [["join", 124, 1]], "players": [[1, 1, 0], [124, 1, 0]], "merged": 124},
++      {"do": "assign", "id": 124, "player": 7, "want": [["part", 124, 1], ["join", 124, 7]], "players": [[1, 1, 0], [124, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 124, "want": [["part", 124, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 125, "key": "pad1026", "want": [["join", 125, 1]], "players": [[1, 1, 0], [125, 1, 0]], "merged": 125},
++      {"do": "assign", "id": 125, "player": 7, "want": [["part", 125, 1], ["join", 125, 7]], "players": [[1, 1, 0], [125, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 125, "want": [["part", 125, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 126, "key": "pad1027", "want": [["join", 126, 1]], "players": [[1, 1, 0], [126, 1, 0]], "merged": 126},
++      {"do": "assign", "id": 126, "player": 7, "want": [["part", 126, 1], ["join", 126, 7]], "players": [[1, 1, 0], [126, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 126, "want": [["part", 126, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 127, "key": "pad1028", "want": [["join", 127, 1]], "players": [[1, 1, 0], [127, 1, 0]], "merged": 127},
++      {"do": "assign", "id": 127, "player": 7, "want": [["part", 127, 1], ["join", 127, 7]], "players": [[1, 1, 0], [127, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 127, "want": [["part", 127, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 128, "key": "pad1029", "want": [["join", 128, 1]], "players": [[1, 1, 0], [128, 1, 0]], "merged": 128},
++      {"do": "assign", "id": 128, "player": 7, "want": [["part", 128, 1], ["join", 128, 7]], "players": [[1, 1, 0], [128, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 128, "want": [["part", 128, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 129, "key": "pad1030", "want": [["join", 129, 1]], "players": [[1, 1, 0], [129, 1, 0]], "merged": 129},
++      {"do": "assign", "id": 129, "player": 7, "want": [["part", 129, 1], ["join", 129, 7]], "players": [[1, 1, 0], [129, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 129, "want": [["part", 129, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 130, "key": "pad1031", "want": [["join", 130, 1]], "players": [[1, 1, 0], [130, 1, 0]], "merged": 130},
++      {"do": "assign", "id": 130, "player": 7, "want": [["part", 130, 1], ["join", 130, 7]], "players": [[1, 1, 0], [130, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 130, "want": [["part", 130, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 131, "key": "pad1032", "want": [["join", 131, 1]], "players": [[1, 1, 0], [131, 1, 0]], "merged": 131},
++      {"do": "assign", "id": 131, "player": 7, "want": [["part", 131, 1], ["join", 131, 7]], "players": [[1, 1, 0], [131, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 131, "want": [["part", 131, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 132, "key": "pad1033", "want": [["join", 132, 1]], "players": [[1, 1, 0], [132, 1, 0]], "merged": 132},
++      {"do": "assign", "id": 132, "player": 7, "want": [["part", 132, 1], ["join", 132, 7]], "players": [[1, 1, 0], [132, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 132, "want": [["part", 132, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 133, "key": "pad1034", "want": [["join", 133, 1]], "players": [[1, 1, 0], [133, 1, 0]], "merged": 133},
++      {"do": "assign", "id": 133, "player": 7, "want": [["part", 133, 1], ["join", 133, 7]], "players": [[1, 1, 0], [133, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 133, "want": [["part", 133, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 134, "key": "pad1035", "want": [["join", 134, 1]], "players": [[1, 1, 0], [134, 1, 0]], "merged": 134},
++      {"do": "assign", "id": 134, "player": 7, "want": [["part", 134, 1], ["join", 134, 7]], "players": [[1, 1, 0], [134, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 134, "want": [["part", 134, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 135, "key": "pad1036", "want": [["join", 135, 1]], "players": [[1, 1, 0], [135, 1, 0]], "merged": 135},
++      {"do": "assign", "id": 135, "player": 7, "want": [["part", 135, 1], ["join", 135, 7]], "players": [[1, 1, 0], [135, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 135, "want": [["part", 135, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 136, "key": "pad1037", "want": [["join", 136, 1]], "players": [[1, 1, 0], [136, 1, 0]], "merged": 136},
++      {"do": "assign", "id": 136, "player": 7, "want": [["part", 136, 1], ["join", 136, 7]], "players": [[1, 1, 0], [136, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 136, "want": [["part", 136, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 137, "key": "pad1038", "want": [["join", 137, 1]], "players": [[1, 1, 0], [137, 1, 0]], "merged": 137},
++      {"do": "assign", "id": 137, "player": 7, "want": [["part", 137, 1], ["join", 137, 7]], "players": [[1, 1, 0], [137, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 137, "want": [["part", 137, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 138, "key": "pad1039", "want": [["join", 138, 1]], "players": [[1, 1, 0], [138, 1, 0]], "merged": 138},
++      {"do": "assign", "id": 138, "player": 7, "want": [["part", 138, 1], ["join", 138, 7]], "players": [[1, 1, 0], [138, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 138, "want": [["part", 138, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 139, "key": "pad1040", "want": [["join", 139, 1]], "players": [[1, 1, 0], [139, 1, 0]], "merged": 139},
++      {"do": "assign", "id": 139, "player": 7, "want": [["part", 139, 1], ["join", 139, 7]], "players": [[1, 1, 0], [139, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 139, "want": [["part", 139, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 140, "key": "pad1041", "want": [["join", 140, 1]], "players": [[1, 1, 0], [140, 1, 0]], "merged": 140},
++      {"do": "assign", "id": 140, "player": 7, "want": [["part", 140, 1], ["join", 140, 7]], "players": [[1, 1, 0], [140, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 140, "want": [["part", 140, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 141, "key": "pad1042", "want": [["join", 141, 1]], "players": [[1, 1, 0], [141, 1, 0]], "merged": 141},
++      {"do": "assign", "id": 141, "player": 7, "want": [["part", 141, 1], ["join", 141, 7]], "players": [[1, 1, 0], [141, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 141, "want": [["part", 141, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 142, "key": "pad1043", "want": [["join", 142, 1]], "players": [[1, 1, 0], [142, 1, 0]], "merged": 142},
++      {"do": "assign", "id": 142, "player": 7, "want": [["part", 142, 1], ["join", 142, 7]], "players": [[1, 1, 0], [142, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 142, "want": [["part", 142, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 143, "key": "pad1044", "want": [["join", 143, 1]], "players": [[1, 1, 0], [143, 1, 0]], "merged": 143},
++      {"do": "assign", "id": 143, "player": 7, "want": [["part", 143, 1], ["join", 143, 7]], "players": [[1, 1, 0], [143, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 143, "want": [["part", 143, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 144, "key": "pad1045", "want": [["join", 144, 1]], "players": [[1, 1, 0], [144, 1, 0]], "merged": 144},
++      {"do": "assign", "id": 144, "player": 7, "want": [["part", 144, 1], ["join", 144, 7]], "players": [[1, 1, 0], [144, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 144, "want": [["part", 144, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 145, "key": "pad1046", "want": [["join", 145, 1]], "players": [[1, 1, 0], [145, 1, 0]], "merged": 145},
++      {"do": "assign", "id": 145, "player": 7, "want": [["part", 145, 1], ["join", 145, 7]], "players": [[1, 1, 0], [145, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 145, "want": [["part", 145, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 146, "key": "pad1047", "want": [["join", 146, 1]], "players": [[1, 1, 0], [146, 1, 0]], "merged": 146},
++      {"do": "assign", "id": 146, "player": 7, "want": [["part", 146, 1], ["join", 146, 7]], "players": [[1, 1, 0], [146, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 146, "want": [["part", 146, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 147, "key": "pad1048", "want": [["join", 147, 1]], "players": [[1, 1, 0], [147, 1, 0]], "merged": 147},
++      {"do": "assign", "id": 147, "player": 7, "want": [["part", 147, 1], ["join", 147, 7]], "players": [[1, 1, 0], [147, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 147, "want": [["part", 147, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 148, "key": "pad1049", "want": [["join", 148, 1]], "players": [[1, 1, 0], [148, 1, 0]], "merged": 148},
++      {"do": "assign", "id": 148, "player": 7, "want": [["part", 148, 1], ["join", 148, 7]], "players": [[1, 1, 0], [148, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 148, "want": [["part", 148, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 149, "key": "pad1050", "want": [["join", 149, 1]], "players": [[1, 1, 0], [149, 1, 0]], "merged": 149},
++      {"do": "assign", "id": 149, "player": 7, "want": [["part", 149, 1], ["join", 149, 7]], "players": [[1, 1, 0], [149, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 149, "want": [["part", 149, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 150, "key": "pad1051", "want": [["join", 150, 1]], "players": [[1, 1, 0], [150, 1, 0]], "merged": 150},
++      {"do": "assign", "id": 150, "player": 7, "want": [["part", 150, 1], ["join", 150, 7]], "players": [[1, 1, 0], [150, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 150, "want": [["part", 150, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 151, "key": "pad1052", "want": [["join", 151, 1]], "players": [[1, 1, 0], [151, 1, 0]], "merged": 151},
++      {"do": "assign", "id": 151, "player": 7, "want": [["part", 151, 1], ["join", 151, 7]], "players": [[1, 1, 0], [151, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 151, "want": [["part", 151, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 152, "key": "pad1053", "want": [["join", 152, 1]], "players": [[1, 1, 0], [152, 1, 0]], "merged": 152},
++      {"do": "assign", "id": 152, "player": 7, "want": [["part", 152, 1], ["join", 152, 7]], "players": [[1, 1, 0], [152, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 152, "want": [["part", 152, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 153, "key": "pad1054", "want": [["join", 153, 1]], "players": [[1, 1, 0], [153, 1, 0]], "merged": 153},
++      {"do": "assign", "id": 153, "player": 7, "want": [["part", 153, 1], ["join", 153, 7]], "players": [[1, 1, 0], [153, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 153, "want": [["part", 153, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 154, "key": "pad1055", "want": [["join", 154, 1]], "players": [[1, 1, 0], [154, 1, 0]], "merged": 154},
++      {"do": "assign", "id": 154, "player": 7, "want": [["part", 154, 1], ["join", 154, 7]], "players": [[1, 1, 0], [154, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 154, "want": [["part", 154, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 155, "key": "pad1056", "want": [["join", 155, 1]], "players": [[1, 1, 0], [155, 1, 0]], "merged": 155},
++      {"do": "assign", "id": 155, "player": 7, "want": [["part", 155, 1], ["join", 155, 7]], "players": [[1, 1, 0], [155, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 155, "want": [["part", 155, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 156, "key": "pad1057", "want": [["join", 156, 1]], "players": [[1, 1, 0], [156, 1, 0]], "merged": 156},
++      {"do": "assign", "id": 156, "player": 7, "want": [["part", 156, 1], ["join", 156, 7]], "players": [[1, 1, 0], [156, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 156, "want": [["part", 156, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 157, "key": "pad1058", "want": [["join", 157, 1]], "players": [[1, 1, 0], [157, 1, 0]], "merged": 157},
++      {"do": "assign", "id": 157, "player": 7, "want": [["part", 157, 1], ["join", 157, 7]], "players": [[1, 1, 0], [157, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 157, "want": [["part", 157, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 158, "key": "pad1059", "want": [["join", 158, 1]], "players": [[1, 1, 0], [158, 1, 0]], "merged": 158},
++      {"do": "assign", "id": 158, "player": 7, "want": [["part", 158, 1], ["join", 158, 7]], "players": [[1, 1, 0], [158, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 158, "want": [["part", 158, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 159, "key": "pad1060", "want": [["join", 159, 1]], "players": [[1, 1, 0], [159, 1, 0]], "merged": 159},
++      {"do": "assign", "id": 159, "player": 7, "want": [["part", 159, 1], ["join", 159, 7]], "players": [[1, 1, 0], [159, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 159, "want": [["part", 159, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 160, "key": "pad1061", "want": [["join", 160, 1]], "players": [[1, 1, 0], [160, 1, 0]], "merged": 160},
++      {"do": "assign", "id": 160, "player": 7, "want": [["part", 160, 1], ["join", 160, 7]], "players": [[1, 1, 0], [160, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 160, "want": [["part", 160, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 161, "key": "pad1062", "want": [["join", 161, 1]], "players": [[1, 1, 0], [161, 1, 0]], "merged": 161},
++      {"do": "assign", "id": 161, "player": 7, "want": [["part", 161, 1], ["join", 161, 7]], "players": [[1, 1, 0], [161, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 161, "want": [["part", 161, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 162, "key": "pad1063", "want": [["join", 162, 1]], "players": [[1, 1, 0], [162, 1, 0]], "merged": 162},
++      {"do": "assign", "id": 162, "player": 7, "want": [["part", 162, 1], ["join", 162, 7]], "players": [[1, 1, 0], [162, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 162, "want": [["part", 162, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 163, "key": "pad1064", "want": [["join", 163, 1]], "players": [[1, 1, 0], [163, 1, 0]], "merged": 163},
++      {"do": "assign", "id": 163, "player": 7, "want": [["part", 163, 1], ["join", 163, 7]], "players": [[1, 1, 0], [163, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 163, "want": [["part", 163, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 164, "key": "pad1065", "want": [["join", 164, 1]], "players": [[1, 1, 0], [164, 1, 0]], "merged": 164},
++      {"do": "assign", "id": 164, "player": 7, "want": [["part", 164, 1], ["join", 164, 7]], "players": [[1, 1, 0], [164, 7, 1]], "merged": -1},
++      {"do": "leave", "id": 164, "want": [["part", 164, 7]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 200, "key": "pad1001", "want": [["join", 200, 1]], "players": [[1, 1, 0], [200, 1, 0]], "merged": 200},
++      {"do": "arrive", "id": 201, "key": "pad1065", "want": [["join", 201, 7]], "players": [[1, 1, 0], [200, 1, 0], [201, 7, 1]], "merged": 200}
++    ]},
++    {"name": "merge off with 2..16 full: the merged pad waits when merge goes off, and rejoins slot 1 when it goes on", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 2]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0]], "merged": 10},
++      {"do": "arrive", "id": 12, "key": "pad12", "want": [["join", 12, 3]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0]], "merged": 10},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 4]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0]], "merged": 10},
++      {"do": "arrive", "id": 14, "key": "pad14", "want": [["join", 14, 5]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0]], "merged": 10},
++      {"do": "arrive", "id": 15, "key": "pad15", "want": [["join", 15, 6]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0]], "merged": 10},
++      {"do": "arrive", "id": 16, "key": "pad16", "want": [["join", 16, 7]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0]], "merged": 10},
++      {"do": "arrive", "id": 17, "key": "pad17", "want": [["join", 17, 8]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0]], "merged": 10},
++      {"do": "arrive", "id": 18, "key": "pad18", "want": [["join", 18, 9]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0]], "merged": 10},
++      {"do": "arrive", "id": 19, "key": "pad19", "want": [["join", 19, 10]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0]], "merged": 10},
++      {"do": "arrive", "id": 20, "key": "pad20", "want": [["join", 20, 11]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0]], "merged": 10},
++      {"do": "arrive", "id": 21, "key": "pad21", "want": [["join", 21, 12]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0]], "merged": 10},
++      {"do": "arrive", "id": 22, "key": "pad22", "want": [["join", 22, 13]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0]], "merged": 10},
++      {"do": "arrive", "id": 23, "key": "pad23", "want": [["join", 23, 14]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0]], "merged": 10},
++      {"do": "arrive", "id": 24, "key": "pad24", "want": [["join", 24, 15]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0]], "merged": 10},
++      {"do": "arrive", "id": 25, "key": "pad25", "want": [["join", 25, 16]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0]], "merged": 10},
++      {"do": "arrive", "id": 26, "key": "pad26", "want": [["wait", 26, 0]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["part", 10, 1], ["wait", 10, 0]], "players": [[1, 1, 0], [10, 0, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0], [11, 2, 0], [12, 3, 0], [13, 4, 0], [14, 5, 0], [15, 6, 0], [16, 7, 0], [17, 8, 0], [18, 9, 0], [19, 10, 0], [20, 11, 0], [21, 12, 0], [22, 13, 0], [23, 14, 0], [24, 15, 0], [25, 16, 0], [26, 0, 0]], "merged": 10}
++    ]},
++    {"name": "a pad already known, one never seen, and merge turned on while on change nothing", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "leave", "id": 99, "want": [], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "merge", "on": true, "want": [], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10}
++    ]},
++    {"name": "an empty controller key is never remembered", "steps": [
++      {"do": "arrive", "id": 1, "key": "builtin", "built_in": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 10, "key": "pad10", "want": [["join", 10, 1]], "players": [[1, 1, 0], [10, 1, 0]], "merged": 10},
++      {"do": "assign", "id": 10, "player": 5, "want": [["part", 10, 1], ["join", 10, 5]], "players": [[1, 1, 0], [10, 5, 1]], "merged": -1},
++      {"do": "leave", "id": 10, "want": [["part", 10, 5]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "arrive", "id": 11, "key": "pad11", "want": [["join", 11, 1]], "players": [[1, 1, 0], [11, 1, 0]], "merged": 11}
++    ]},
++    {"name": "gammapad restart restore: present controllers keep number and manual mark, the built-in member is forced to slot 1, a seen line seeds a remembered number", "steps": [
++      {"do": "restore", "id": 1, "key": "builtin", "built_in": true, "player": 3, "manual": true, "want": [["join", 1, 1]], "players": [[1, 1, 0]], "merged": -1},
++      {"do": "restore", "id": 10, "key": "pad10", "player": 2, "manual": false, "want": [["join", 10, 2]], "players": [[1, 1, 0], [10, 2, 0]], "merged": -1},
++      {"do": "restore", "id": 11, "key": "pad11", "player": 3, "manual": true, "want": [["join", 11, 3]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 1]], "merged": -1},
++      {"do": "restore", "id": 12, "key": "pad12", "player": 0, "manual": false, "want": [["wait", 12, 0]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 1], [12, 0, 0]], "merged": -1},
++      {"do": "remember", "key": "pad13", "player": 3, "manual": true, "want": [], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 1], [12, 0, 0]], "merged": -1},
++      {"do": "promote", "want": [["join", 12, 1]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 1], [12, 1, 0]], "merged": 12},
++      {"do": "arrive", "id": 13, "key": "pad13", "want": [["join", 13, 3]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 1], [12, 1, 0], [13, 3, 1]], "merged": 12},
++      {"do": "merge", "on": false, "want": [["part", 12, 1], ["join", 12, 4]], "players": [[1, 1, 0], [10, 2, 0], [11, 3, 1], [12, 4, 0], [13, 3, 1]], "merged": -1}
++    ]}
++  ],
++  "merge_on": [
++    {"value": "", "old_value": "", "want": true},
++    {"value": "1", "old_value": "0", "want": true},
++    {"value": "0", "old_value": "1", "want": false},
++    {"value": "off", "old_value": "", "want": false},
++    {"value": "true", "old_value": "", "want": true},
++    {"value": "garbage", "old_value": "", "want": true},
++    {"value": "", "old_value": "0", "want": true}
++  ]
++}
+diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
+new file mode 100644
+--- /dev/null
++++ b/frameworks/native/services/gammapad/PadSlots.h
+@@ -0,0 +1,161 @@
++// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
++// Header-only, no Android dependency: gammapad includes it, host tests run it.
++#pragma once
++#include <array>
++#include <cstdint>
++#include <map>
++#include <set>
++#include <sstream>
++#include <string>
++#include <vector>
++
++namespace android::padslots {
++
++inline constexpr int kMaxPlayers = 16;
++inline constexpr uint16_t kVendor = 0x045e;
++inline constexpr uint16_t kProduct = 0x0b13;
++
++inline bool validSlot(int n) { return n >= 1 && n <= kMaxPlayers; }
++inline std::string slotName(int n) { return "Thimsy Player " + std::to_string(n); }
++inline std::string slotPhys(int n) { return "gammapad-virtual:p" + std::to_string(n); }
++inline std::string slotUniqueId(int n) { return "thimsy-player-" + std::to_string(n); }
++
++// §6.4: phys "gammapad-virtual:p<N>" + 045e:0b13 -> slot, else 0.
++inline int slotFromPhys(const std::string& phys, uint16_t vid, uint16_t pid) {
++    if (vid != kVendor || pid != kProduct) return 0;
++    const std::string prefix = "gammapad-virtual:p";
++    if (phys.rfind(prefix, 0) != 0) return 0;
++    std::string rest = phys.substr(prefix.size());
++    if (rest.empty() || rest.size() > 2) return 0;
++    int n = 0;
++    for (char c : rest) {
++        if (c < '0' || c > '9') return 0;
++        n = n * 10 + (c - '0');
++    }
++    // Reject leading zeros ("p01") so one slot has one spelling.
++    if (std::to_string(n) != rest) return 0;
++    return validSlot(n) ? n : 0;
++}
++
++// §6.2 descriptors: sha1(":045e:0b13:uniqueId:thimsy-player-N"), EventHub format.
++inline const char* slotDescriptor(int n) {
++    static const char* kTable[kMaxPlayers] = {
++        "13295b2d080291d8e751f037f844c0226cd17f35", "63a73400230e9f5a500c46059b938258c80a3140",
++        "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "70f9eb3877ee4ad33378289473a93ebe27780933",
++        "88882a4173241e5d01a4c24d05e68d94a8ed0d76", "f3eb4ca48921c091cbd8a982f766884e4050b445",
++        "8476319db368efedb66818de40440dd68ded1d15", "8bde232fb1da0b8b9c087033d36f4f1ec246196a",
++        "5d7de25a1edacc66d9dce7def04aa2d2791e7954", "451ac7d44f2341a9760d7beec231d86f3ab38374",
++        "912b995a688c1aff7a6a168c0b27438b639d52ec", "c95066383fc7d40b21dd318dcab1ac587d680fec",
++        "a97885464dc99a4c1ed6aa1ddfdfedc82ad3eaff", "e96e086b49d297a9c3f55ea04f1daccfe6fde3a0",
++        "69df08d33687b3b5ae8bc14548641f6390f9d6ce", "5ce6775943e63058ab871d3e36db917ec0aad75c",
++    };
++    return validSlot(n) ? kTable[n - 1] : "";
++}
++
++// Linux input codes used by the gate (linux/input-event-codes.h values).
++namespace key {
++inline constexpr int kBack = 158, kHome = 102, kMenu = 139, kMode = 0x13c, kF10 = 68,
++                     kDashboard = 204, kHomepage = 172, kF9 = 67, kPower = 116,
++                     kVolumeUp = 115, kVolumeDown = 114, kRecord = 167, kSelect = 0x13a;
++}  // namespace key
++
++// §7.5 rule 1: system/function keys only ever come from slot 1.
++inline bool playerOneOnlyKey(int code) {
++    switch (code) {
++        case key::kBack: case key::kHome: case key::kMenu: case key::kMode:
++        case key::kF10: case key::kDashboard: case key::kHomepage: case key::kF9:
++        case key::kPower: case key::kVolumeUp: case key::kVolumeDown: case key::kRecord:
++            return true;
++        default: return false;
++    }
++}
++
++// §7.5 View-as-KEY_BACK: outside slot 1 it becomes BTN_SELECT.
++inline int sourceKeyForSlot(int code, int slot) {
++    if (code == key::kBack && slot != 1) return key::kSelect;
++    return code;
++}
++
++// §7.3 ABXY Swap applies to slot 1 only.
++inline bool abxySwapped(bool sourceNintendo, bool abxySwapSetting, int slot) {
++    return sourceNintendo != (abxySwapSetting && slot == 1);
++}
++
++struct GateContext {
++    bool menuContext = true;   // no game/app has the pad (§8.1)
++    int appLimit = kMaxPlayers;  // players.txt limit for the foreground app
++};
++
++// §7.5: may slot n send input at all right now?
++inline bool slotPassesGate(int n, const GateContext& ctx) {
++    if (!validSlot(n)) return false;
++    if (n == 1) return true;
++    if (ctx.menuContext) return false;
++    return n <= ctx.appLimit;
++}
++
++inline bool keyPassesGate(int n, int code, const GateContext& ctx) {
++    if (!slotPassesGate(n, ctx)) return false;
++    if (n != 1 && playerOneOnlyKey(code)) return false;
++    return true;
++}
++
++// §7.4 merger: OR of members' held buttons; write only when the OR changes.
++class SlotMerger {
++  public:
++    // Returns true when the merged output for `code` changed.
++    bool setHeld(int memberId, int code, bool held) {
++        auto& set = mHeld[memberId];
++        bool before = merged(code);
++        if (held) set.insert(code); else set.erase(code);
++        return merged(code) != before;
++    }
++    bool merged(int code) const {
++        for (const auto& [id, set] : mHeld) if (set.count(code)) return true;
++        return false;
++    }
++    std::vector<int> releaseMember(int memberId) {  // codes whose OR falls
++        std::vector<int> fell;
++        auto it = mHeld.find(memberId);
++        if (it == mHeld.end()) return fell;
++        std::vector<int> codes(it->second.begin(), it->second.end());
++        mHeld.erase(it);
++        for (int c : codes) if (!merged(c)) fell.push_back(c);
++        return fell;
++    }
++    std::vector<int> heldCodes() const {
++        std::vector<int> out;
++        for (const auto& [id, set] : mHeld)
++            for (int c : set) if (!mergedAlready(out, c)) out.push_back(c);
++        return out;
++    }
++  private:
++    static bool mergedAlready(const std::vector<int>& v, int c) {
++        for (int x : v) if (x == c) return true;
++        return false;
++    }
++    std::map<int, std::set<int>> mHeld;
++};
++
++// §15.0 players.txt: "<package> <limit> [standby=<n>] [menu]"
++struct PlayerLimit { int limit = kMaxPlayers; int standby = 0; bool menu = false; };
++inline bool parsePlayersLine(const std::string& line, std::string& pkg, PlayerLimit& out) {
++    std::istringstream in(line);
++    if (!(in >> pkg)) return false;
++    if (pkg[0] == '#') return false;
++    int limit;
++    if (!(in >> limit) || limit < 1 || limit > kMaxPlayers) return false;
++    out = PlayerLimit{};
++    out.limit = limit;
++    std::string tok;
++    while (in >> tok) {
++        if (tok == "menu") out.menu = true;
++        else if (tok.rfind("standby=", 0) == 0) {
++            try { out.standby = std::stoi(tok.substr(8)); } catch (...) { return false; }
++            if (out.standby < 0 || out.standby > kMaxPlayers) return false;
++        } else return false;
++    }
++    return true;
++}
++
++}  // namespace android::padslots
+diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
+@@ -0,0 +1,31 @@
++#include "PadSlots.h"
++#include <cassert>
++#include <cstdio>
++#include <cstring>
++using namespace android::padslots;
++int main(){
++ assert(slotFromPhys("gammapad-virtual:p1",0x045e,0x0b13)==1);
++ assert(slotFromPhys("gammapad-virtual:p16",0x045e,0x0b13)==16);
++ assert(slotFromPhys("gammapad-virtual:p17",0x045e,0x0b13)==0);
++ assert(slotFromPhys("gammapad-virtual:p01",0x045e,0x0b13)==0);
++ assert(slotFromPhys("gammapad-virtual:p2",0x045e,0x02fd)==0);
++ assert(slotFromPhys("gammapad-virtual",0x045e,0x0b13)==0);
++ assert(slotName(2)=="Thimsy Player 2");
++ assert(std::strlen(slotDescriptor(1))==40 && std::strlen(slotDescriptor(16))==40);
++ assert(playerOneOnlyKey(key::kBack)&&playerOneOnlyKey(key::kMode)&&!playerOneOnlyKey(0x130));
++ assert(sourceKeyForSlot(key::kBack,2)==key::kSelect);
++ assert(sourceKeyForSlot(key::kBack,1)==key::kBack);
++ assert(abxySwapped(true,true,1)==false); assert(abxySwapped(true,true,2)==true);
++ GateContext menu{true,16}; assert(slotPassesGate(1,menu)&&!slotPassesGate(2,menu));
++ GateContext game{false,4}; assert(slotPassesGate(4,game)&&!slotPassesGate(5,game));
++ assert(!keyPassesGate(2,key::kHome,game)); assert(keyPassesGate(2,0x130,game));
++ SlotMerger m; assert(m.setHeld(1,0x130,true)); assert(!m.setHeld(2,0x130,true));
++ assert(!m.setHeld(1,0x130,false)); assert(m.merged(0x130));
++ auto fell=m.releaseMember(2); assert(fell.size()==1&&!m.merged(0x130));
++ std::string pkg; PlayerLimit pl;
++ assert(parsePlayersLine("org.example 4 standby=4",pkg,pl)&&pl.limit==4&&pl.standby==4);
++ assert(parsePlayersLine("com.menu 1 menu",pkg,pl)&&pl.menu);
++ assert(!parsePlayersLine("# comment",pkg,pl));
++ assert(!parsePlayersLine("bad 99",pkg,pl));
++ puts("PadSlots_test OK");
++}

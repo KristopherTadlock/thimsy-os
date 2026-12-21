@@ -299,6 +299,48 @@ else:
     print("%s: no trigger key binds" % name)
 PY
 
+# Player slots (player_slots_plan.md section 15.1.2): the shipped cfg
+# reserves players 1-8 for Thimsy Players 1-8 by name (type 1, Preferred, so
+# with Controller Enable off the built-in pad stays player 1), allows 8
+# users, gives players 2-8 player 1's analog D-pad mode, and turns the
+# disconnect workaround on so a re-created slot device is recovered by name
+# onto its old port. Existing installs get the same keys once from Nano
+# (mods/hotkeys/retroarch.json, onceIfDefault). No hotkey or menu key is
+# touched: the menu combo, the Select hotkey binds and all_users_control_menu
+# stay as shipped (req 10), and input_playerN_joypad_index is left to
+# RetroArch's exit save.
+python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PYEOF'
+import re, sys
+path = sys.argv[1]
+text = open(path).read()
+want = {}
+for n in range(1, 9):
+    want["input_player%d_reserved_device" % n] = "Thimsy Player %d" % n
+    want["input_player%d_device_reservation_type" % n] = "1"
+for n in range(2, 9):
+    want["input_player%d_analog_dpad_mode" % n] = "1"
+want["input_max_users"] = "8"
+want["android_input_disconnect_workaround"] = "true"
+for key, value in want.items():
+    line = '%s = "%s"' % (key, value)
+    text, count = re.subn(r'^%s = ".*"$' % re.escape(key), line, text, flags=re.M)
+    if count == 0:
+        if not text.endswith("\n"):
+            text += "\n"
+        text += line + "\n"
+open(path, "w").write(text)
+print("retroarch.cfg: players 1-8 reserved for Thimsy Players 1-8")
+PYEOF
+
+# The slots' autoconfig profile (mods/retroarch/Thimsy Player.cfg): players
+# 1-8 by name, each alt with its own VID/PID so it out-scores the stock Xbox
+# profile, Select fixed to 109, and no menu or hotkey bind, as the stock
+# profile has none. Existing installs get it once from Nano (onceFile).
+mkdir -p "$work/tree/$RA_DATA/autoconfig/android"
+install -m 600 "$MODS/retroarch/Thimsy Player.cfg" \
+  "$work/tree/$RA_DATA/autoconfig/android/Thimsy Player.cfg"
+echo "added the Thimsy Player autoconfig profile"
+
 # The payload's app folder already holds what the APK bundles, and the core info
 # files pinned above: marked as extracted for this APK, RetroArch's first start
 # from its icon doesn't extract the APK's assets over them.
@@ -329,6 +371,11 @@ if [[ -e "$mame_opt" ]]; then
   while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
   grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/config/MAME/MAME.opt" >>"$work/roots"
 fi
+# So is the Thimsy Player autoconfig profile.
+c="$RA_DATA/autoconfig/android/Thimsy Player.cfg"
+while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
+grep -qxF "$c" "$work/roots" || grep -q "^$RA_DATA/autoconfig/android/Thimsy Player.cfg" "$work/roots" ||
+  echo "$RA_DATA/autoconfig/android/Thimsy Player.cfg" >>"$work/roots"
 (cd "$work/tree" && tar -cpf "$work/out.tar" --owner=u0_a188:10188 --group=u0_a188:10188 -T "$work/roots")
 tar_to_payload "$work/out.tar" "$work/${pack##*/}"
 echo "${pack##*/}: $(stat -c %s "$pack") -> $(stat -c %s "$work/${pack##*/}") bytes"

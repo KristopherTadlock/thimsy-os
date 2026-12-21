@@ -99,6 +99,8 @@ Android's convention is the Xbox one: `BUTTON_A` bottom, `BUTTON_B` right, `BUTT
 
 ### 1.3 gammapad (Controller Enable)
 
+> Audit as of 2026-11-15, kept for its evidence. Superseded by owner56-1 (`player_slots_plan.md`): Controller Enable is on by default where nothing is stored (a stored Off is kept), gammapad makes one virtual device per player slot ("Thimsy Player N", fixed identity), Merge fills the slots, and ABXY Swap applies to player 1 only.
+
 - **Off by default** on the Cube: `persist.gammaos.gamepad.enable` default `0` (`nano/NanoMenuPS3Menu.cpp:9711`), started by `gammapad/gammapad.rc` on `enable=1`. The Cube's vendor `build.prop` sets no gamepad property (checked in `/tmp/devbtn/cv/cube/vendor/build.prop`). Other handhelds turn it on in their vendor `build.prop` (`work/device-buttons-research.md`, cross-cutting finding 2).
 - **What it grabs:** every device with `EV_ABS` + `EV_KEY`, a stick or hat, and `BTN_A` or `BTN_GAMEPAD`, plus any name listed in `persist.gammaos.gamepad.devices` (`gammapad/GamepadManager.cpp:478-528`). External pads included. It skips its own virtual devices by `phys` prefix `gammapad-` (`:455-464`). It takes them with `EVIOCGRAB` (`:541-542`), so Nano and drastic-nano see only the virtual pad while it runs.
 - **Merging:** one `VirtualGamepad` (`gammapad/GamepadManager.h:164`). All grabbed pads feed one transformer (`gammapad/GamepadManager.cpp:1097`). `merge` is read and logged, nothing else (`:235`, `:289`). **No player 2 is possible** while gammapad runs.
@@ -262,7 +264,7 @@ Worked example (the brief's): RG Cube, setting On, external Xbox pad. Right (Xbo
 - Accept is on the right when the handheld is Nintendo-layout and ABXY Swap is Off, or Xbox-layout and ABXY Swap is On. Because the swap is relative to the handheld, a card moved to another handheld follows that handheld.
 - The old `persist.gammaos.gamepad.abxy_swap` value is not carried over: users turned it on to fix game buttons, not to choose a menu layout (§11).
 - Description for ABXY Swap: "Swaps accept and back in Thimsy's menus. Off: the handheld's own layout (RG Cube: A, the right button, accepts). Game buttons always follow position and are not affected."
-- Description for Merge: *superseded by owner56-1.* The old text ("On: a connected controller and the built-in controls both play as player 1. Off: the connected controller is player 2.") is replaced by the one in `player_slots_plan.md` §6. Merge now picks how gammapad fills player slots (`player_slots_plan.md` §5.2): On, the first external joins the built-in pad as player 1 and later ones are players 2..N; Off, the built-in pad is player 1 and externals are players 2..N.
+- Description for Merge: *superseded by owner56-1.* The old text ("On: a connected controller and the built-in controls both play as player 1. Off: the connected controller is player 2.") is replaced by the one in `player_slots_plan.md` §10.3. Merge now picks how gammapad fills player slots (`player_slots_plan.md` §5.2): On, the first external joins the built-in pad as player 1 and later ones are players 2..N; Off, the built-in pad is player 1 and externals are players 2..N.
 - Both strings go through `trDyn()`.
 
 ### 3.2 Readers
@@ -421,6 +423,8 @@ New `nano/NanoPads.h/.cpp` (pure, host-testable):
 
 ### 6.6 gammapad
 
+> Superseded in part by owner56-1 (`player_slots_plan.md` §7): per-player slot devices in both Merge modes, ABXY Swap on player 1 only (not removed), the Merge key is `persist.gammaos.gamepad.merge_external` with the old key as fallback. The key-layout fixes below still stand.
+
 `gammapad/KeyLayoutParser.cpp`:
 - `kBaseDirs` (`:17-20`): add `/product/usr/keylayout` first.
 - `parse` (`:23-70`): take the version and try `Vendor_%04x_Product_%04x_Version_%04x.kl` first.
@@ -477,6 +481,8 @@ The **Button Prompts** setting stops being a free choice (the user's decision 4:
 
 ## 8. Primary-controller tracking
 
+> Superseded by owner56-1 (`player_slots_plan.md` §5, §10): there is no primary controller; player numbers come from gammapad's planner, the built-in controls are always player 1, and External Controllers shows and reassigns them. Kept for its evidence.
+
 ### 8.1 Where
 
 **PhoneWindowManager**, as `ThimsyPadTracker` (new file next to `ThimsyDeviceKeys.java`). system_server is up before Nano, survives Nano restarts, gets `InputDeviceListener` callbacks for every add and remove, and has each device's Android **descriptor**, which Flycast and ARMSX2 key player assignment by (§9). It publishes:
@@ -508,7 +514,7 @@ Nano and drastic-nano match `primary` to their evdev fds by VID, PID, version an
 
 ## 9. Merge Controllers
 
-> **Superseded by owner56-1 (2026-12-20), see `player_slots_plan.md`.** The Merge On/Off meanings below ("every pad is player 1" / "primary = player 1") and the per-emulator merge provisioning (§9.1-§9.3, including the RetroArch `.rmp` port remaps) are replaced. Merge is now done in gammapad by routing real pads into per-player slot devices (`player_slots_plan.md` §5), and each emulator binds port N to slot N once, statically (`player_slots_plan.md` §8). The table is kept for its source evidence; `player_slots_plan.md` §7-§8 have the corrected per-emulator facts (Flycast ports come from first input, ARMSX2 2.9.2 has descriptor pins, hakuX slot rules are known).
+> **Superseded by owner56-1 (2026-12-20), see `player_slots_plan.md`.** The Merge On/Off meanings below ("every pad is player 1" / "primary = player 1") and the per-emulator merge provisioning (§9.1-§9.3, including the RetroArch `.rmp` port remaps) are replaced. Merge is now done in gammapad by routing real pads into per-player slot devices (`player_slots_plan.md` §5), and each emulator binds port N to slot N once, statically (`player_slots_plan.md` §15). The table is kept for its source evidence; `player_slots_plan.md` §15 has the corrected per-emulator facts (Flycast ports come from first input, ARMSX2 2.9.2 has descriptor pins, hakuX slot rules are known).
 
 ### 9.1 What each emulator needs
 
@@ -684,7 +690,7 @@ Defaults chosen pending objection:
 ## 16. Decisions (2026-11-16)
 User: "The button assignments should be based on position and the abxy swap should really only control the menus." Today the Cube needs ABXY Swap On for games to be right by position, and a Bluetooth Xbox pad needs it Off.
 - **Game buttons by position for every pad, always.** gammapad drops its input swap and normalises each source by the layout table (§6.6). Nothing the user sets moves game buttons.
-- *Superseded for game buttons: the owner's controller position rule (2026-11-29, test 37) made ABXY Swap swap every pad; owner56-1 (2026-12-20) then limited it to player 1 only, players 2-16 always by position (`player_slots_plan.md` §7).*
+- *Superseded for game buttons: the owner's controller position rule (2026-11-29, test 37) made ABXY Swap swap every pad; owner56-1 (2026-12-20) then limited it to player 1 only, players 2-16 always by position (`player_slots_plan.md` §7.3).*
 - **ABXY Swap controls menus only.** Same name and places, new property `persist.gammaos.nano.menu_abxy_swap`, relative to the handheld's layout (§3.1). It replaces the proposed "Accept with Right Button" row.
 - The old gammapad `abxy_swap` value is cleared, not migrated (§11).
 

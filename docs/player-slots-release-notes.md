@@ -1,0 +1,51 @@
+# Player slots: release notes (draft)
+
+Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
+that ships player slots; trim to the release's format.
+
+## Controllers now have players
+
+Every controller gets a player number. The handheld's own controls are
+always player 1. With Merge Controllers on (the default), the first
+external controller joins them as player 1 and later controllers are
+players 2, 3, ... up to 16; with Merge off, external controllers are
+players 2 and up. A new controller takes the lowest free number, nobody
+is renumbered when one disconnects, and a controller that comes back
+gets its old number back if it is free. A number you set by hand lasts
+until the handheld restarts.
+
+**Quick Menu → Controller → External Controllers** shows which controller
+is which player. Player 1 can change a controller's number there, press
+Vibrate (Y) to buzz just that controller, and a button pressed on any
+controller lights its row — handy for a controller with no motor.
+
+Only player 1 uses Thimsy's menus and hotkeys. Each emulator's own
+hotkeys and menu buttons work exactly as before, with one change: a menu
+on Back or Guide opens only for player 1, since those are system keys.
+
+## What changed for existing users
+
+- **Controller Enable is on by default** where it was never set, so
+  players work out of the box. If you turned it off, it stays off; turn
+  it on in Settings → Gamepad Settings to get players.
+- **The virtual controller's identity is fixed** as "Thimsy Player N".
+  The Virtual Device Name and VID/PID settings and the Xbox 360 preset
+  are gone. Controller mappings you made under the old name (for example
+  a Flycast or hakuX mapping for "Xbox Wireless Controller") no longer
+  apply; the built-in layouts are by position, as before.
+- **ABXY Swap applies to player 1 only.** Players 2 and up are always by
+  position.
+- **Single-player emulators take player 1 only** (PPSSPP, Azahar,
+  WatermelonDS, SeedlessDS, ScummVM, Vita3K): a second controller no
+  longer steers the same character. To play together on one character,
+  set both controllers to Player 1 in External Controllers. Vita3K's
+  PSTV-mode multiplayer is given up.
+- **Merge Controllers** now fills player slots (above) instead of
+  merging every controller into player 1. Your on/off choice is kept.
+- Emulator player bindings are set up once for you (RetroArch players
+  1-8, Dolphin GameCube and Wii players 1-4, Flycast, ARMSX2, M64Plus
+  FZ, Joey64, hakuX, YabaSanshiro 2). Settings you chose yourself are
+  kept. In ARMSX2, turn Multitap on for a game with 3 or more players;
+  with it off, controllers 3-8 join player 1, as ARMSX2 itself does.
+  In M64Plus FZ, players are plugged in when the game starts, so a
+  controller joining mid-game plays from the next launch.

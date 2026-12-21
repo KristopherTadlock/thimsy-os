@@ -214,29 +214,53 @@ Controller Enable (gammapad) reads only the vendor's layout, so it swaps the
 built-in controller's face buttons itself: apps still get them by position. A
 controller that already reports by position, such as an Xbox controller,
 passes through as it is, so every controller gives games the same layout.
-**ABXY Swap** (off by default) then swaps A with B and X with Y on every
-controller. Nano swaps the buttons back as it reads them, so each
-controller's printed A confirms in its menus (as in the DS player for
-DraStic, if DraStic is installed). gammapad tells Nano which layout each face
-button came from with an `EV_MSC`/`MSC_SERIAL` event before it.
+**ABXY Swap** (off by default) then swaps A with B and X with Y on player 1
+only (below). Nano swaps the buttons back as it reads them, so player 1's
+printed A confirms in its menus (as in the DS player for DraStic, if DraStic
+is installed). gammapad tells Nano which layout each face button came from
+with an `EV_MSC`/`MSC_SERIAL` event before it.
 
 In short: with ABXY Swap off, every controller reaches apps and emulators by
 position. The bottom button is A, as on an Xbox controller, whatever letter is
 printed on it. So the same spot gives the same action on every pad, and on the
 Cube's own pad the printed letters differ from an Xbox pad's. With ABXY Swap
-on, A and B, and X and Y, trade places on every controller, in every app and
-emulator (hakuX too). There is no per-emulator exception.
+on, A and B, and X and Y, trade places on player 1, in every app and
+emulator (hakuX too); players 2 and up are always by position. There is no
+per-emulator exception.
 
-gammapad merges the controllers into one virtual controller that calls itself
-"Xbox Wireless Controller", vendor and product ID `045e:0b13` (Gamepad
-Settings > Controllers > Virtual Device Name). Apps see that name and ID, not
-the real pad's. An app that keeps a
-profile per controller model (RetroArch's autoconfig, hakuX's controller
-profiles) uses the same profile for it and for a real Xbox Wireless
-Controller. Android itself has no key layout for that ID on the Cube and
-reads the pad with its generic one (`Generic.kl`).
+gammapad gives every controller a player number. The built-in controls are
+always player 1 and can never be given another number. With **Merge
+Controllers** on (the default) the first external controller joins them as
+player 1; later controllers are players 2, 3, ... up to 16 (a 17th waits).
+With Merge off, external controllers are players 2 and up. A new controller
+takes the lowest free number and nobody is renumbered when one disconnects;
+a controller that comes back in the same boot gets its old number back if it
+is free, and a number set by hand lasts until the handheld restarts. Apps see
+one virtual controller per player, "Thimsy Player N", vendor and product ID
+`045e:0b13` on every slot. The identity is fixed — there is no Virtual Device
+Name setting — so every emulator's player binding (RetroArch's reservations,
+Dolphin's ports, the descriptor bindings in Flycast, ARMSX2, M64Plus FZ,
+Joey64, hakuX and YabaSanshiro 2) is written once and stays right. How many
+players each app gets is in `/system/etc/gammapad/players.txt`: RetroArch 8,
+the 4-player emulators 4, YabaSanshiro 2 2, and single-player apps player 1
+only (set both controllers to Player 1 to play together on one character).
 
-The virtual controller has exactly the axes a real Xbox Wireless Controller
+**Quick Menu → Controller → External Controllers** lists the controllers and
+their players. Player 1 can give a controller another number there (several
+controllers may share a player), press **Vibrate** (Y) on a controller's row
+to buzz just that one, and a button pressed on any controller lights its own
+row, so a controller with no motor can still be found. Only player 1 drives
+Thimsy's menus and hotkeys; each emulator's own hotkey binds and menu buttons
+are left exactly as shipped (a menu on Back or Guide opens only for player 1,
+because players 2 and up never send those system keys). See HOTKEYS.md,
+"Players".
+
+**Controller Enable** is on by default where it was never set; if you turned
+it off, it stays off. With it off there are no players and no Merge:
+controllers reach apps as they are, apps number them in the order they see
+them, and every controller uses the menus and Thimsy's hotkeys.
+
+Each player device has exactly the axes a real Xbox Wireless Controller
 has: the left stick, the right stick (Z/RZ), the two analog triggers and the
 d-pad, nothing else. So apps that map a controller by its axis order (SDL
 apps such as Oblivion Recompiled, hakuX and Vita3K) find the sticks and
@@ -244,15 +268,14 @@ triggers where a real pad has them. The Cube's own sticks are centred where
 they rest (where they settle, also after a push), with a small dead zone
 (5%), so a stick nobody touches reads exactly zero and sends nothing.
 
-Rumble goes to the controller in use: the one whose button was pressed last
-(Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
-The Cube's own pad rumbles the Cube's motor. An external controller that can
-rumble gets the rumble itself. An external controller that cannot rumble gets
-none, and the Cube's motor stays off too. A Vibration Device chosen in that
-menu gets every rumble instead. Some controllers can't rumble on this kernel:
-a pad on USB that the kernel drives as a plain HID device (the EasySMX X05 in
-USB mode is one) has no rumble. The same EasySMX paired over Bluetooth in its
-Xbox mode can.
+Rumble goes to the player's own controllers: player 1's to the controller in
+use (the one whose button was pressed last; Gamepad Settings → Vibration →
+Vibration Device on Auto-detect, the default), and each other player's to
+every controller on that player that can rumble — the Cube never buzzes for
+player 2. A Vibration Device chosen in that menu gets player 1's rumble
+instead. Some controllers can't rumble on this kernel: a pad on USB that the
+kernel drives as a plain HID device (the EasySMX X05 in USB mode is one) has
+no rumble. The same EasySMX paired over Bluetooth in its Xbox mode can.
 
 ### Added emulators
 
@@ -1208,7 +1231,8 @@ It also changes Nano:
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
   never sees the pad. They need gammapad running: **Controller Enable**
-  (Settings → Gamepad Settings), which is off by default, and **Controller
+  (Settings → Gamepad Settings), which is on by default where it was never
+  set, and **Controller
   Bindings** (Quick Menu) on. The [button map](#button-map) shows this list
   in a browser, greyed with what to turn on when they are off:
 

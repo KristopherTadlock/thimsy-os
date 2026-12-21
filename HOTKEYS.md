@@ -44,6 +44,48 @@ Hold the **Anbernic button**, or the **hotkey combo** (Start + Select by default
 
 Each emulator has its own hotkeys, or none. A per-emulator **profile** turns the six actions into whatever that emulator understands. Adding an emulator means adding a profile file, with no code change.
 
+## Players: Thimsy's hotkeys are player 1's; emulator binds are unchanged
+
+With **Controller Enable** on (the default where it was never set; a stored
+Off is kept), gammapad gives every controller a player number: the built-in
+controls are always player 1, the first external controller joins them as
+player 1 while **Merge Controllers** is on (the default), and later
+controllers are players 2, 3, ... up to 16. Apps see one device per player,
+"Thimsy Player N". **Quick Menu → Controller → External Controllers** shows
+which controller is which player: player 1 can give a controller another
+number there, press **Vibrate** (Y) on its row to buzz just that controller,
+and a button pressed on any controller lights its own row (the fallback for
+a controller with no motor). Only player 1 drives that screen.
+
+- **Thimsy's own hotkeys and menus belong to player 1.** The chords above,
+  the Quick Menu, Nano's and Android's menus: player 1 only. A player 2
+  pressing Start + Select + R1 just sends those buttons to the game.
+- **Each emulator's own hotkey binds and menu buttons are left exactly as
+  shipped.** Nothing in the player setup writes or moves them. Who reaches
+  them follows from the players: a bind an emulator reads only on player
+  1's port (RetroArch's Select + ... hotkeys) is player 1's; a bind it
+  reads from every controller (RetroArch's menu combo, Joey64's hotkey
+  button, Flycast's Select menu) still answers every player, as it answered
+  every controller before; a menu on **Back or Guide** (Joey64's pause menu,
+  Dolphin's, hakuX's, YabaSanshiro 2's) opens only for player 1, because
+  Back and Guide are system keys players 2 and up never send.
+- **How many players an app gets** is `mods/gammapad/players.txt`
+  (`/system/etc/gammapad/players.txt`): RetroArch 8, Dolphin, Flycast,
+  M64Plus FZ, Joey64 and hakuX 4, YabaSanshiro 2 2, ARMSX2 8 (with Multitap
+  off, controllers 3-8 join player 1, as ARMSX2 itself does), and
+  single-player apps (PPSSPP, Azahar, WatermelonDS, SeedlessDS, ScummVM,
+  Vita3K and the rest) player 1 only. To play together on one character,
+  set both controllers to Player 1 in External Controllers.
+- **ABXY Swap applies to player 1 only.** Players 2 and up are always by
+  position.
+- **Controller Enable off:** no players and no Merge; controllers reach
+  apps as they are, every controller uses the menus and Thimsy's hotkeys,
+  as before. Turn it on in Settings → Gamepad Settings.
+
+The design is `player_slots_plan.md`; the per-emulator player bindings are
+one-time provisioning rules (below), written once and never per launch or
+per connection.
+
 ## How it works
 
 ```
@@ -185,7 +227,8 @@ Nano applies every profile's `provision` rules on a background thread when it st
 - `"onceFile": true` (with a `"template"`): the file is made from the template once, recorded as `@file` under `<file>#once`, also when the file was there already (it is kept), so a file the user deletes stays deleted. RetroArch's global shader presets (`RetroArch/config/global.slangp`, `.glslp`) use it: RetroArch removes a global preset by deleting its file.
 - `"unique": [<prefix>, ...]` (`xml_prefs`): a value is left out when another setting whose name starts with one of the prefixes already has it. SeedlessDS uses `["s_", "k_"]`: a key you put on another shortcut or a DS button stays yours (SeedlessDS gives a key to the first shortcut that names it).
 - Limit: Dolphin, Flycast and PPSSPP keep their key files on shared storage, in folders Android and the app make at the app's first start, which Nano does not make for them. Right after an install or a Clear Data their first session may have no hotkeys; from the next launch on they do (Dolphin's and Flycast's files are made from their templates once the folder is there; PPSSPP's `controls.ini` once PPSSPP has written it).
-- `${sdcard}` is `/storage/emulated/0`, which keeps file ownership right on shared storage. `${azahar}` is Azahar's user folder (its `CITRA_DIRECTORY` preference, a folder picked through Android); with none set the rule waits. An edited file keeps its owner and mode; a file made from a template takes its folder's owner, mode 0660.
+- `${sdcard}` is `/storage/emulated/0`, which keeps file ownership right on shared storage. `${flycast}` is Flycast's home folder (its `emu.cfg` lives there; on the card after a move). `${ra_autoconfig}` is RetroArch's autoconfig folder, applied to both the card folder Nano launches with and `/data/user/0/com.retroarch.aarch64/autoconfig`.
+- `"inject_device": "player1"` (a profile's top level, M64Plus FZ only): Thimsy's injected F-keys are sent with "Thimsy Player 1"'s device id instead of the virtual keyboard's, because M64Plus FZ's player map drives a player only from a mapped device. It changes how Thimsy delivers its own keys, not the emulator's hotkey setup; every other profile keeps the virtual keyboard (Dolphin's binds name it). `${azahar}` is Azahar's user folder (its `CITRA_DIRECTORY` preference, a folder picked through Android); with none set the rule waits. An edited file keeps its owner and mode; a file made from a template takes its folder's owner, mode 0660.
 - A value can be a string or a number. Files are replaced through a temporary file that is synced first.
 - After **Move Emulator Files to microSD** a rule's file is looked for where the emulator now keeps it: PPSSPP's `PSP` folder on its memory stick, Flycast's files in its new home, and a folder replaced by a link to the card (Dolphin's) at the link's target in `emulator_config` (a link anywhere else is left alone). A rule for RetroArch's default `retroarch.cfg` is applied to the config Nano starts RetroArch with too, the card's after a move.
 
@@ -197,6 +240,7 @@ Nano applies every profile's `provision` rules on a background thread when it st
 | `append` | Like `add`, and also adds the value to a setting bound to something else, joined with `"separator"`. Use it where the emulator takes several bindings for one action |
 | `ifUnset` | Only sets a missing setting. The DS emulators' display defaults use it, so an owner's choice stays |
 | `set` | Always sets it |
+| `onceIfDefault` | Player bindings (`player_slots_plan.md` §15): sets it once, only where the key is missing, empty or still a listed default (`"defaults": {key: [default, ...]}`), and records it either way in the same `<file>#once` sidecar, so a value the user set is never replaced and a recorded key is never written again |
 | `once` | Sets it whatever it holds, once (owner54-6: the emulators' sharp-bilinear shader settings). Recorded in Nano's ownership sidecar under `<file>#once` before the file is written (a setting that can't be recorded is not written), and never set again, so a pick the user makes later, or a key the app removes when the option goes off, stays. A missing file never clears the record (at boot app data and storage are not mounted yet), so after a Clear Data or a reinstall the app keeps its own default. With no sidecar nothing is set, and a write that fails puts the record back |
 
 **Formats:**
@@ -209,6 +253,9 @@ Nano applies every profile's `provision` rules on a background thread when it st
 | `xml_prefs` | Android SharedPreferences | `"type"`: `int`, `long`, `boolean`, `string`, or `set` (a one-string set, only ever added). An `int` of 0 counts as unbound |
 | `json_keys` | A JSON object (Joey64's `files/video/all.json`) | Top-level string keys, `once` only; a file that is not a JSON object is left alone, its other keys kept |
 | `melonds_mapper` | melonDS for Android `controller_config.json` | `"binds"`: input name → keycode. Set only where the input has no assignment and the keycode is free (in either of its assignments, alone or in a chord) |
+| `ini_section` | A whole `[section]` (Dolphin's `[GCPadN]` / `[WiimoteN]`) | `onceIfDefault` for a section: written only where the section is missing, has no bind keys, or equals the emulator's own default section; anything else is the user's and only its `Device` line is migrated (`slots56`) |
+| `json_players` | Joey64's `files/controls/all.json` | `"players"`: descriptor + name per player; fills a player still `builtin` (player 1) or `none` (players 2-4), keeps a player the user set |
+| `json_slots` | hakuX's `files/controllers.json` | `"slots"`: fills only slots still in `auto` mode; `device` or `off` slots stay |
 
 The user's own bindings are never replaced in `add` mode: a hotkey whose setting the user bound to something else stays theirs.
 
@@ -241,8 +288,8 @@ The user's own bindings are never replaced in `add` mode: a hotkey whose setting
 - At start Nano moves Button Map Button off a button a universal hotkey already has (an earlier Save State on A): the hotkey keeps it, and the map takes the first free face button (bottom, right, top, left), or Off when all four are hotkeys. Switch Screen Button then moves the same way off the hotkeys' and Button Map's buttons, and Disc Swap Button, the newest, last, off all of them (the five hotkeys, Button Map and Switch Screen), so the rows a player already set keep theirs. The log says which.
 - **Controller Bindings** in the Quick Menu (`sys.gammaos.bindings.enabled`, On at every boot) set to Off gives games the hotkey combo's buttons until a restart: the combo's hotkeys and its hold to quit stop, in apps and DS games, along with the other controller bindings (the browser controls, mouse mode and its combo). The Anbernic button still opens the Quick Menu, and its hotkeys stay. Its description and the toast name the combo chosen ("Games get L3 + R3"); with Hotkey Combo Off they name none, and the toast is the usual "Setting changed". The button map hides the combo's row while it is off. The *Hotkey Combo* description says to choose another combo, or Off, for a game that needs the buttons.
 - At start Nano turns a stick-click combo into Start + Select where the built-in controller has no stick clicks, and stores a pair in the order the menu lists it.
-- **ABXY Swap** (Gamepad Settings → Buttons, `persist.gammaos.gamepad.abxy_swap`, off by default): off, every controller reaches apps and emulators by position, the bottom button as A (as on an Xbox pad). On, A and B, and X and Y, trade places on every controller, in every app and emulator. The hotkeys' A/B/X/Y follow it, since they are the keycodes the apps get. There is no per-emulator rule.
-- gammapad's virtual pad calls itself "Xbox Wireless Controller", `045e:0b13`, so an app's profile for that model is shared with a real Xbox Wireless Controller. Tell the two apart by `phys` (`gammapad-virtual`) only: the name and the vendor and product ID are the same.
+- **ABXY Swap** (Gamepad Settings → Buttons, `persist.gammaos.gamepad.abxy_swap`, off by default): off, every controller reaches apps and emulators by position, the bottom button as A (as on an Xbox pad). On, A and B, and X and Y, trade places on **player 1 only**, in every app and emulator; players 2 and up are always by position. The hotkeys' A/B/X/Y follow it, since they are the keycodes the apps get. There is no per-emulator rule.
+- gammapad's player devices call themselves "Thimsy Player N", `045e:0b13` on every slot, `phys` `gammapad-virtual:pN`. The identity is fixed (there is no Virtual Device Name setting): every emulator's player binding keys on that name or on the slot's fixed descriptor.
 
 Nano's libretro player only runs during the Quick Resume preview, so it has no hotkeys.
 

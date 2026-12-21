@@ -1,0 +1,45 @@
+# Thimsy player slots: how many players each app gets (player_slots_plan.md
+# section 15.0). gammapad reads this file (/system/etc/gammapad/players.txt):
+# while an app is in front, slots above its limit send nothing. "menu" apps
+# are menu context (only player 1 navigates). "standby=N" keeps slots 1..N
+# present while the app runs. Anything not listed gets 16.
+# package or runner                          limit  options
+com.retroarch.aarch64                        8
+com.retroarch                                8                 # variants mods/hotkeys/retroarch.json covers
+com.retroarch.ra32                           8
+org.dolphinemu.dolphinemu                    4
+org.dolphinemu.mmjr                          4                 # variant mods/hotkeys/dolphin.json covers
+com.flycast.emulator                         4
+com.armsx2                                   8                 # Multitap off folds 3-8 into P1 (accepted, Q11)
+org.mupen64plusae.v3.fzurita                 4
+com.joeysretro.joey64                        4      standby=4  # players 1-4 always present while it runs (Q9)
+com.rfandango.haku_x                         4
+org.devmiyax.yabasanshioro2                  2
+org.ppsspp.ppsspp                            1
+org.ppsspp.ppssppgold                        1                 # variant mods/hotkeys/ppsspp.json covers
+org.azahar_emu.azahar                        1
+me.magnum.melondualds                        1
+com.seedlessds.app                           1
+org.scummvm.scummvm                          1
+org.vita3k.emulator                          1                 # 1 player; PSTV multiplayer given up (Q17)
+com.shatteredpixel.shatteredpixeldungeon     1
+com.dsemu.drastic                            1                 # not shipped; for a user's own install
+runner:libretro                              8                 # Nano's LibretroRunner
+runner:drastic                               1                 # DrasticRunner, drastic-nano
+org.es_de.frontend                           1      menu
+org.es_de.frontend.galaxy                    1      menu       # mods/37-esde.sh:47 accepts it
+com.android.launcher3                        1      menu
+com.android.settings                         1      menu
+com.android.tv.settings                      1      menu       # TvSettings (section 13 changes it, so it ships)
+org.lineageos.lineageparts                   1      menu
+org.lineageos.setupwizard                    1      menu
+com.android.systemui                         1      menu
+android                                      1      menu
+com.android.permissioncontroller             1      menu       # permission prompts
+com.google.android.permissioncontroller      1      menu       # the same, where an image ships Google's
+com.android.documentsui                      1      menu       # the file/folder picker emulators open
+com.android.packageinstaller                 1      menu
+org.thimsy.androidgames                      1      menu
+com.gammaos.shadercontrol                    1      menu
+# anything else: 16
+# Every package name above is checked against the image (pm list packages) in phase 7 (section 24).

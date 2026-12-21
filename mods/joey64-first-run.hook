@@ -6,7 +6,12 @@
 #
 # What it sets, and where each format comes from (Joey64 0.2.14 and its main branch, read from source, not run):
 #
-# 1. Controls: files/controls/all.json, hotkeys.json and toggleface.done.
+# 1. Controls: files/controls/all.json, hotkeys.json, connecting.json and toggleface.done.
+#    Players 1-4 are bound to Thimsy Players 1-4 by descriptor (player_slots_plan.md section 15.7):
+#    gammapad's slot devices have fixed descriptors, and players.txt keeps slots 1-4 present while
+#    Joey64 runs (standby=4), so a bound player is never missing. connecting.json asks Never, so a
+#    new controller gets no card and slots 5-16 play as no one. An already-used Joey64 is migrated
+#    once by Nano's json_players rule (mods/hotkeys/joey64.json), not here.
 #    Joey64 knows the Cube's own pad (484b:1101) as the "Anbernic RG477M", whose face buttons are labelled the
 #    Nintendo way, so its Auto map would put N64 A on the RIGHT button. Thimsy's key layout sends every pad by
 #    position (BUTTON_A is the bottom button; mods/27-controller-layout.sh), so player 1 is written out by position,
@@ -147,7 +152,34 @@ joey64_controls() {
  "version": 1,
  "players": [
   {
-   "device": {"kind": "builtin"},
+   "device": {"kind": "pad", "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35", "name": "Thimsy Player 1"},
+   "buttons": {
+    "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
+    "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
+    "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
+   },
+   "stick": "LeftStick"
+  },
+  {
+   "device": {"kind": "pad", "descriptor": "63a73400230e9f5a500c46059b938258c80a3140", "name": "Thimsy Player 2"},
+   "buttons": {
+    "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
+    "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
+    "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
+   },
+   "stick": "LeftStick"
+  },
+  {
+   "device": {"kind": "pad", "descriptor": "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "name": "Thimsy Player 3"},
+   "buttons": {
+    "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
+    "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
+    "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
+   },
+   "stick": "LeftStick"
+  },
+  {
+   "device": {"kind": "pad", "descriptor": "70f9eb3877ee4ad33378289473a93ebe27780933", "name": "Thimsy Player 4"},
    "buttons": {
     "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
     "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
@@ -181,6 +213,7 @@ CONTROLS
 }
 HOTKEYS
     printf 1 >"$dir/toggleface.done"
+    printf '{\n "ask": "Never"\n}\n' >"$dir/connecting.json"
 }
 
 joey64_first_run() {
@@ -195,13 +228,13 @@ joey64_first_run() {
     # (a run that quit before its DataStore) leaves the profile to Joey64 (review51).
     local p
     for p in "$app" "$files" "$files/controls" "$files/controls/all.json" "$files/controls/hotkeys.json" \
-        "$files/controls/toggleface.done" "$files/datastore" "$app/shared_prefs" "$app/shared_prefs/data_folder.xml"; do
+        "$files/controls/toggleface.done" "$files/controls/connecting.json" "$files/datastore" "$app/shared_prefs" "$app/shared_prefs/data_folder.xml"; do
         [ -L "$p" ] && { step "warning: $p is a link; Joey64's first run is left to it."; return 0; }
     done
     echo "Answering Joey64's first-run questions."
     [ -d "$files" ] || made_files=1
     mkdir -p "$files/controls" || return 1
-    if [ ! -e "$files/controls/all.json" ] && [ ! -e "$files/controls/hotkeys.json" ]; then
+    if [ ! -e "$files/controls/all.json" ] && [ ! -e "$files/controls/hotkeys.json" ] && [ ! -e "$files/controls/connecting.json" ]; then
         joey64_controls "$files/controls" || return 1
     fi
     # Joey64 has no storage permission: it lists only folders it was given. Grant the N64 ROMs folder, and the

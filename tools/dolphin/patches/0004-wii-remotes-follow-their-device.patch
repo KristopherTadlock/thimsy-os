@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thimsy OS
+Date: Sun, 20 Dec 2026 12:00:00 +0000
+Subject: [PATCH] Wiimote: A "Thimsy Player N" remote follows its device
+
+Thimsy's player slots (padmerge56 design section 15.3) give each Wii
+Remote a default device named "Thimsy Player N" (Android/N/Thimsy
+Player N), present only while that player has a controller. GameCube
+pads already follow their device (Always Connected off), but an
+emulated Wii Remote stays connected from boot whatever is present, so
+a one-player Wii game would see four remotes.
+
+HIDWiimote gains a virtual IsDeviceConnected(), default true, so real
+remotes and every existing emulated setup are unchanged.
+WiimoteEmu::Wiimote overrides it: when its default device name starts
+with "Thimsy Player ", the remote is connected only while that device
+is present (IsDefaultDeviceConnected()) or the touch overlay's input
+override is driving it. WiimoteDevice::PrepareInput deactivates a
+remote whose device is absent and skips reconnect-on-press; when the
+slot returns, the existing path reconnects it on its first button
+press, as on a Wii. Cost: one prefix check and one bool per remote
+per input poll.
+
+The presence rule is a pure static function so the unit test
+(design section 20.6) can cover it: a remote on "Thimsy Player 2"
+is disconnected while its device is absent and connected when
+present, the input override counts as connected, and a remote on
+any other device is unchanged.
+
+UNVERIFIED: written without the Dolphin source tree at hand (the
+design's file and line citations are the only reference). Every
+hunk's context lines, the member name m_wiimote in WiimoteDevice,
+GetDefaultDevice().name, the constness of IsDefaultDeviceConnected(),
+m_input_override_function's type, <string_view> being included by
+WiimoteEmu.h, and the UnitTests CMakeLists anchor must be checked
+against a33da0457 and the hunks adjusted before this applies. See
+the README beside this patch.
+---
+ Source/Core/Core/HW/WiimoteCommon/WiimoteHid.h | 7 +++++++
+ Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.h | 11 +++++++++++
+ Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.cpp | 21 ++++++++++++++++++++
+ Source/Core/Core/IOS/USB/Bluetooth/WiimoteDevice.cpp | 10 ++++++++++
+ Source/UnitTests/Core/WiimoteEmuTest.cpp | 51 ++++++++++++++++++++
+ Source/UnitTests/CMakeLists.txt | 1 +
+ 6 files changed, 101 insertions(+)
+
+diff --git a/Source/Core/Core/HW/WiimoteCommon/WiimoteHid.h b/Source/Core/Core/HW/WiimoteCommon/WiimoteHid.h
+--- a/Source/Core/Core/HW/WiimoteCommon/WiimoteHid.h
++++ b/Source/Core/Core/HW/WiimoteCommon/WiimoteHid.h
+@@ -28,4 +28,11 @@
+ class HIDWiimote
+ {
+ public:
+   virtual ~HIDWiimote() = default;
++
++  // Thimsy (padmerge56 design section 15.3): whether the host device behind
++  // this remote is present. The default keeps every remote as it was: an
++  // emulated remote stays connected from boot, and a real one is present
++  // by construction. WiimoteEmu overrides it for "Thimsy Player N" devices
++  // so remotes 2-4 come and go with their controllers, as GameCube pads do.
++  virtual bool IsDeviceConnected() const { return true; }
+diff --git a/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.h b/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.h
+--- a/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.h
++++ b/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.h
+@@ -97,3 +97,14 @@
+ class Wiimote : public ControllerEmu::EmulatedController, public HIDWiimote
+ {
+ public:
++  // Thimsy (padmerge56 design section 15.3): the presence rule, as a pure
++  // function so the unit test can cover it without a controller interface.
++  // A remote whose default device is a "Thimsy Player N" slot is connected
++  // only while that slot device is present, or while the touch overlay's
++  // input override is driving it (player 1). Any other default device is
++  // unchanged: always connected, as upstream.
++  static bool DeviceConnectedForName(std::string_view default_device_name,
++                                     bool default_device_connected, bool input_override);
++
++  bool IsDeviceConnected() const override;
++
+diff --git a/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.cpp b/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.cpp
+--- a/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.cpp
++++ b/Source/Core/Core/HW/WiimoteEmu/WiimoteEmu.cpp
+@@ -209,2 +209,23 @@
+ namespace WiimoteEmu
+ {
++bool Wiimote::DeviceConnectedForName(std::string_view default_device_name,
++                                     bool default_device_connected, bool input_override)
++{
++  // The slot devices gammapad publishes (design sections 6 and 15.3). The
++  // trailing space is part of the prefix: "Thimsy Player" alone, or a
++  // user's device that merely starts with those words, is not a slot.
++  constexpr std::string_view slot_prefix = "Thimsy Player ";
++  if (!default_device_name.starts_with(slot_prefix))
++    return true;
++  return default_device_connected || input_override;
++}
++
++bool Wiimote::IsDeviceConnected() const
++{
++  // One prefix check and one bool per remote per input poll (design
++  // section 15.3). m_input_override_function is the touch overlay's
++  // override, as in GCPadEmu: while it is set the port counts as plugged.
++  return DeviceConnectedForName(GetDefaultDevice().name, IsDefaultDeviceConnected(),
++                                m_input_override_function != nullptr);
++}
++
+diff --git a/Source/Core/Core/IOS/USB/Bluetooth/WiimoteDevice.cpp b/Source/Core/Core/IOS/USB/Bluetooth/WiimoteDevice.cpp
+--- a/Source/Core/Core/IOS/USB/Bluetooth/WiimoteDevice.cpp
++++ b/Source/Core/Core/IOS/USB/Bluetooth/WiimoteDevice.cpp
+@@ -345,3 +345,13 @@
+ void WiimoteDevice::PrepareInput()
+ {
++  // Thimsy (padmerge56 design section 15.3): a remote whose slot device
++  // is absent is not plugged in. Deactivate it and skip the
++  // reconnect-on-press path below: there is no device to press. When the
++  // slot appears again this check passes and the existing path reconnects
++  // the remote on its first button press, as on a Wii.
++  if (m_wiimote && !m_wiimote->IsDeviceConnected())
++  {
++    Activate(false);
++    return;
++  }
+ 
+diff --git a/Source/UnitTests/Core/WiimoteEmuTest.cpp b/Source/UnitTests/Core/WiimoteEmuTest.cpp
+new file mode 100644
+--- /dev/null
++++ b/Source/UnitTests/Core/WiimoteEmuTest.cpp
+@@ -0,0 +1,51 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Thimsy (padmerge56 design sections 15.3 and 20.6): a Wii Remote on a
++// "Thimsy Player N" slot device follows that device; a remote on any other
++// device is unchanged. This covers the presence rule itself. The wiring
++// (WiimoteDevice::PrepareInput deactivating an absent remote, and the
++// reconnect on the first press when it returns) is covered by the device
++// test in design section 20.8, not here.
++
++#include <gtest/gtest.h>
++
++#include "Core/HW/WiimoteEmu/WiimoteEmu.h"
++
++namespace
++{
++bool Connected(std::string_view name, bool device_connected, bool input_override = false)
++{
++  return WiimoteEmu::Wiimote::DeviceConnectedForName(name, device_connected, input_override);
++}
++}  // namespace
++
++TEST(WiimoteEmu, ThimsyPlayerFollowsItsDevice)
++{
++  // Player 2's slot absent: the remote is not plugged in.
++  EXPECT_FALSE(Connected("Thimsy Player 2", false));
++  // The slot appears: connected (the press that reconnects it is
++  // WiimoteDevice's existing path, reached once this returns true).
++  EXPECT_TRUE(Connected("Thimsy Player 2", true));
++  EXPECT_TRUE(Connected("Thimsy Player 4", true));
++  EXPECT_FALSE(Connected("Thimsy Player 4", false));
++}
++
++TEST(WiimoteEmu, InputOverrideCountsAsConnected)
++{
++  // The touch overlay driving player 1 keeps its remote plugged in even
++  // if the slot device is momentarily absent.
++  EXPECT_TRUE(Connected("Thimsy Player 1", false, true));
++}
++
++TEST(WiimoteEmu, OtherDevicesUnchanged)
++{
++  // Upstream behaviour: an emulated remote on any other device stays
++  // connected whatever is present.
++  EXPECT_TRUE(Connected("Xbox Wireless Controller", false));
++  EXPECT_TRUE(Connected("Keyboard Mouse", false));
++  EXPECT_TRUE(Connected("", false));
++  // No trailing space and number: not a slot device name.
++  EXPECT_TRUE(Connected("Thimsy Player", false));
++  EXPECT_TRUE(Connected("Thimsy Players 2", false));
++}
+diff --git a/Source/UnitTests/CMakeLists.txt b/Source/UnitTests/CMakeLists.txt
+--- a/Source/UnitTests/CMakeLists.txt
++++ b/Source/UnitTests/CMakeLists.txt
+@@ -1,1 +1,2 @@
+ add_executable(tests
++  Core/WiimoteEmuTest.cpp
+-- 
+2.43.0
