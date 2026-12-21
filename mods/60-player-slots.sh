@@ -24,4 +24,7 @@ dest="$SYSTEM/etc/gammapad"
 sudo install -d -m 755 -o root -g root "$dest"
 sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$dest"
 install_system_file "$MODS/gammapad/players.txt" "$dest/players.txt"
-echo "installed players.txt in /system/etc/gammapad"
+# The per-game RetroArch multitap table (section 15.1.3, Q12): Nano writes
+# each 3+ player game's remap/options file once, only where none exists.
+install_system_file "$MODS/retroarch-multitap/games.json" "$dest/retroarch-multitap.json"
+echo "installed players.txt and retroarch-multitap.json in /system/etc/gammapad"

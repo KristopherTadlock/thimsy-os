@@ -7,6 +7,8 @@ that ships player slots; trim to the release's format. **Not shipped yet**
 the controller list it reads yet, and the Dolphin/YabaSanshiro 2 device
 patches are deferred out of their build series. Do not publish until the
 phases in the design's status line land and a device pass verifies it.
+(padmerge56, PR #145): gammapad does not create the slot devices yet.
+Do not publish until the phases in the design's status line land.
 
 ## Controllers now have players
 
@@ -65,3 +67,21 @@ on Back or Guide opens only for player 1, since those are system keys.
   with it off, controllers 3-8 join player 1, as ARMSX2 itself does.
   In M64Plus FZ, players are plugged in when the game starts, so a
   controller joining mid-game plays from the next launch.
+
+## Per-emulator notes
+
+- **RetroArch multitap games** (SNES, NES, Genesis, 32X, PlayStation and
+  friends): for games that support 3 or more players, Thimsy writes the
+  multitap setting once, so players 3+ just work. Your own per-game
+  remap or options file is never touched; edit or delete Thimsy's file
+  and it stays as you left it. Saturn and Sega CD games are the
+  exception: the games database has no player counts for them, so set
+  the multitap by hand in RetroArch for those. PC Engine needs nothing:
+  its multitap is always on.
+- **Dolphin Wii:** Wii Remotes 2-4 are set up for players 2-4 and stay
+  connected even when nobody is holding that player (they send nothing
+  while absent). Most games ignore an idle remote; if one counts it or
+  shows an extra player, set that remote's Source to None in Dolphin
+  for that game. GameCube controllers do come and go with their player.
+- **YabaSanshiro 2:** player 2 can join mid-game. Extra controllers do
+  nothing in it, menus included.

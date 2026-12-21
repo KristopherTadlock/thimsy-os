@@ -1,1 +1,243 @@
-{"about":"Per-system multitap adapters for generate_multitap.py (player_slots_plan.md section 15.1.3). Systems are the ones that need an adapter for 3+ players. 'core' is the shipped default core's RetroArch config folder name and 'dat' its libretro-database file; both need checking against the shipped cores. 'adapter.remap' holds the input_libretro_device_pN keys and 'adapter.options' the core option, where the core sets the adapter that way (PlayStation, PC Engine). Every device id and option name is UNVERIFIED until read per core (design section 24): an empty adapter makes the generator fail rather than guess. Fill each from the core's own device list / core options in phase 7, then generate mods/retroarch-multitap/games.json.","systems":{"32x":{"adapter":{"options":{},"remap":{}},"core":"PicoDrive","dat":"Sega - 32X.dat"},"fds":{"adapter":{"options":{},"remap":{}},"core":"Mesen","dat":"Nintendo - Family Computer Disk System.dat"},"genesis":{"adapter":{"options":{},"remap":{}},"core":"Genesis Plus GX","dat":"Sega - Mega Drive - Genesis.dat"},"nes":{"adapter":{"options":{},"remap":{}},"core":"Mesen","dat":"Nintendo - Nintendo Entertainment System.dat"},"pce":{"adapter":{"options":{},"remap":{}},"core":"Beetle PCE Fast","dat":"NEC - PC Engine - TurboGrafx 16.dat"},"pcecd":{"adapter":{"options":{},"remap":{}},"core":"Beetle PCE Fast","dat":"NEC - PC Engine CD - TurboGrafx-CD.dat"},"psx":{"adapter":{"options":{},"remap":{}},"core":"Beetle PSX HW","dat":"Sony - PlayStation.dat"},"saturn":{"adapter":{"options":{},"remap":{}},"core":"Beetle Saturn","dat":"Sega - Saturn.dat"},"segacd":{"adapter":{"options":{},"remap":{}},"core":"Genesis Plus GX","dat":"Sega - Mega-CD - Sega CD.dat"},"snes":{"adapter":{"options":{},"remap":{}},"core":"Snes9x","dat":"Nintendo - Super Nintendo Entertainment System.dat"}}}
+{
+ "about": "Per-system multitap adapters for generate_multitap.py (player_slots_plan.md section 15.1.3, Q12). 'core' is the core's RetroArch config folder (its library_name); 'dat' is the libretro-database file carrying users, as a path under the checkout. Adapter values read from each core's source 2026-12-20 (see per-system note). Variants: highest min_users <= game users applies. Alt cores get their own entry sharing the dat. PCE/PCE-CD excluded: multitap always on. Saturn/Sega CD adapters filled but upstream has no users data, so zero rows (coverage in the generated table says so). Generate mods/retroarch-multitap/games.json with: generate_multitap.py <libretro-database> adapters.json ../../mods/retroarch-multitap/games.json",
+ "systems": {
+  "32x": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {
+      "picodrive_input1": "team player"
+     },
+     "remap": {}
+    }
+   ],
+   "core": "PicoDrive",
+   "dat": "metadat/maxusers/Sega - 32X.dat",
+   "note": "PicoDrive sets the adapter by core option, not device type: picodrive_input1='team player' (input_name_to_val); input2 ignored with adaptor in slot 1."
+  },
+  "fds": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p3": "257",
+      "input_libretro_device_p4": "257",
+      "input_libretro_device_p5": "768"
+     }
+    }
+   ],
+   "core": "Mesen",
+   "dat": "metadat/maxusers/Nintendo - Family Computer Disk System.dat",
+   "note": "Mesen DEVICE_FOURPLAYERADAPTER=SUBCLASS(NONE,2)=768 on expansion port 5; p3/p4 standard controllers created for players 3/4."
+  },
+  "genesis": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p2": "1793"
+     }
+    },
+    {
+     "min_users": 6,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p1": "1793",
+      "input_libretro_device_p2": "1793"
+     }
+    }
+   ],
+   "core": "Genesis Plus GX",
+   "dat": "metadat/maxusers/Sega - Mega Drive - Genesis.dat",
+   "note": "Genesis Plus GX MD 6B Teamplayer=SUBCLASS(JOYPAD,6)=1793. users cannot distinguish EA 4-Way-Play-only or Team-Player-in-port-1-only games; delete/edit the written file and it is not rewritten."
+  },
+  "nes": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p3": "257",
+      "input_libretro_device_p4": "257"
+     }
+    }
+   ],
+   "core": "Mesen",
+   "dat": "metadat/maxusers/Nintendo - Nintendo Entertainment System.dat",
+   "note": "Mesen DEVICE_GAMEPAD=SUBCLASS(JOYPAD,0)=257; Four Score implicit when ports 3/4 are Standard Controller (Libretro/libretro.cpp)."
+  },
+  "nes-fceumm": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p3": "513",
+      "input_libretro_device_p4": "513"
+     }
+    }
+   ],
+   "core": "FCEUmm",
+   "dat": "metadat/maxusers/Nintendo - Nintendo Entertainment System.dat",
+   "note": "Alt core. FCEUmm RETRO_DEVICE_GAMEPAD=SUBCLASS(JOYPAD,1)=513; FourScore on when port 3 or 4 is GAMEPAD."
+  },
+  "pce": {
+   "adapter": null,
+   "core": "Beetle PCE Fast",
+   "dat": "metadat/maxusers/NEC - PC Engine - TurboGrafx 16.dat",
+   "excluded": "Beetle PCE Fast multitap is always on (mednafen/settings.c returns 1 for pce_fast.input.multitap, no core option); players 1-5 work from slot reservations alone and a written file would only block the user's own."
+  },
+  "pcecd": {
+   "adapter": null,
+   "core": "Beetle PCE Fast",
+   "dat": "metadat/maxusers/NEC - PC Engine CD - TurboGrafx-CD.dat",
+   "excluded": "Same always-on multitap as PCE; also no users data upstream (2 entries, both users=1)."
+  },
+  "psx": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {
+      "beetle_psx_hw_enable_multitap_port1": "enabled"
+     },
+     "remap": {}
+    },
+    {
+     "min_users": 5,
+     "options": {
+      "beetle_psx_hw_enable_multitap_port1": "enabled",
+      "beetle_psx_hw_enable_multitap_port2": "enabled"
+     },
+     "remap": {}
+    }
+   ],
+   "core": "Beetle PSX HW",
+   "dat": "metadat/Sony - PlayStation.dat",
+   "note": "Beetle PSX HW options beetle_psx_hw_enable_multitap_port1/2 (HAVE_HW prefix). One multitap=5 players, both=8. users cannot distinguish port-2-only multitap games."
+  },
+  "psx-pcsx": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {
+      "pcsx_rearmed_multitap": "port 1"
+     },
+     "remap": {}
+    },
+    {
+     "min_users": 5,
+     "options": {
+      "pcsx_rearmed_multitap": "ports 1 and 2"
+     },
+     "remap": {}
+    }
+   ],
+   "core": "PCSX-ReARMed",
+   "dat": "metadat/Sony - PlayStation.dat",
+   "note": "Alt core. pcsx_rearmed_multitap values 'port 1'/'port 2'/'ports 1 and 2'."
+  },
+  "psx-swanstation": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {
+      "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+     },
+     "remap": {}
+    },
+    {
+     "min_users": 5,
+     "options": {
+      "swanstation_ControllerPorts_MultitapMode": "BothPorts"
+     },
+     "remap": {}
+    }
+   ],
+   "core": "SwanStation",
+   "dat": "metadat/Sony - PlayStation.dat",
+   "note": "Alt core. swanstation_<section>_<key>; values Disabled/Port1Only/Port2Only/BothPorts."
+  },
+  "saturn": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {
+      "beetle_saturn_multitap_port1": "enabled"
+     },
+     "remap": {}
+    },
+    {
+     "min_users": 7,
+     "options": {
+      "beetle_saturn_multitap_port1": "enabled",
+      "beetle_saturn_multitap_port2": "enabled"
+     },
+     "remap": {}
+    }
+   ],
+   "core": "Beetle Saturn",
+   "dat": "dat/Sega - Saturn.dat",
+   "note": "Beetle Saturn options beetle_saturn_multitap_port1/2 (6Player Adaptor; one=6 players, both capped at 8 by RetroArch Android). libretro-database carries essentially no Saturn users data (checked 2026-12-20), so this emits zero rows until upstream adds data; 3+ player Saturn games need the option set by hand in RetroArch."
+  },
+  "segacd": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p2": "1793"
+     }
+    },
+    {
+     "min_users": 6,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p1": "1793",
+      "input_libretro_device_p2": "1793"
+     }
+    }
+   ],
+   "core": "Genesis Plus GX",
+   "dat": "metadat/redump/Sega - Mega-CD - Sega CD.dat",
+   "note": "Same adapter as Genesis. libretro-database carries no users data for Sega CD (checked 2026-12-20: redump dat 534 games, 0 users fields), so this emits zero rows until upstream adds data; 3+ player Sega CD games need the device set by hand in RetroArch."
+  },
+  "snes": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p2": "257"
+     }
+    },
+    {
+     "min_users": 6,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p1": "257",
+      "input_libretro_device_p2": "257"
+     }
+    }
+   ],
+   "core": "Snes9x",
+   "dat": "metadat/maxusers/Nintendo - Super Nintendo Entertainment System.dat",
+   "note": "Snes9x RETRO_DEVICE_JOYPAD_MULTITAP=(1<<8)|JOYPAD=257; port2 multitap=5 players, both ports=8 (offset logic in retro_set_controller_port_device)."
+  },
+  "snes-bsnes": {
+   "adapters": [
+    {
+     "min_users": 3,
+     "options": {},
+     "remap": {
+      "input_libretro_device_p2": "257"
+     }
+    }
+   ],
+   "core": "bsnes",
+   "dat": "metadat/maxusers/Nintendo - Super Nintendo Entertainment System.dat",
+   "note": "Alt core. bsnes RETRO_DEVICE_JOYPAD_MULTITAP=SUBCLASS(JOYPAD,0)=257, advertised on port 2 only (5 players); 6-8 player games need Snes9x."
+  }
+ }
+}

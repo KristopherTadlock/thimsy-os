@@ -267,10 +267,27 @@ def profile_text(name):
     return MARKER + "\n[Profile]\n" + "".join("%s = %s\n" % kv for kv in lines)
 
 
+def profile_text_for(name, player):
+    """Player N's copy (padmerge56 section 15.3), as NanoDolphinWii::profileTextFor writes it:
+    bound to Android/<N>/Thimsy Player <N>, rumble the slot's own unqualified `Motor 0`."""
+    text = profile_text(name)
+    if player <= 1:
+        return text
+    text = text.replace("Android/1/" + PAD,
+                        "Android/%d/Thimsy Player %d" % (player, player))
+    return text.replace("`Android/0/Device Sensors:Motor 0`", "`Motor 0`")
+
+
 def game_text(game):
-    text = GAME_MARKER + "\n[Controls]\nWiimoteProfile1 = %s\n" % game["profile"]
+    # All four remotes named (the section 15.3 invariant), Classic games unplug all four
+    # GameCube pads.
+    text = GAME_MARKER + "\n[Controls]\n"
+    for n in range(1, 5):
+        text += "WiimoteProfile%d = %s\n" % (
+            n, game["profile"] if n == 1 else "%s P%d" % (game["profile"], n))
     if game.get("sidevice0") is not None:
-        text += "[Core]\nSIDevice0 = %d\n" % game["sidevice0"]
+        text += "[Core]\n" + "".join(
+            "SIDevice%d = %d\n" % (n, game["sidevice0"]) for n in range(4))
     return text
 
 
@@ -286,7 +303,11 @@ def load_games():
 def files_of(games):
     """{name in history: text}: the profiles ("Thimsy Nunchuk.ini") and the games' files
     ("GameSettings/RMC.ini")."""
-    out = {name + ".ini": profile_text(name) for name in PROFILES}
+    out = {}
+    for name in PROFILES:
+        for player in range(1, 5):
+            suffix = "" if player == 1 else " P%d" % player
+            out[name + suffix + ".ini"] = profile_text_for(name, player)
     for g in games["games"]:
         if g["profile"] != "default":
             out["GameSettings/%s.ini" % g["id3"]] = game_text(g)
@@ -456,10 +477,13 @@ def apply_files(out_dir, card, pad="Xbox Wireless Controller", wiimote=None):
     os.makedirs(os.path.join(out_dir, "Profiles", "Wiimote"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "GameSettings"), exist_ok=True)
     for name in PROFILES:
-        local = os.path.join("Profiles", "Wiimote", name + ".ini")
-        with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
-            f.write(profile_text(name).replace(PAD, pad))
-        lines.append("%s\t%s/Config/Profiles/Wiimote/%s.ini" % (local.replace(os.sep, "/"), base, name))
+        for player in range(1, 5):
+            suffix = "" if player == 1 else " P%d" % player
+            local = os.path.join("Profiles", "Wiimote", name + suffix + ".ini")
+            with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
+                f.write(profile_text_for(name, player).replace(PAD, pad))
+            lines.append("%s\t%s/Config/Profiles/Wiimote/%s%s.ini"
+                         % (local.replace(os.sep, "/"), base, name, suffix))
     for g in games["games"]:
         if g["profile"] == "default":
             continue
