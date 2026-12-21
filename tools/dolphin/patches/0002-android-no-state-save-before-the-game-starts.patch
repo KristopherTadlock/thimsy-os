@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thimsy OS
+Date: Wed, 16 Dec 2026 12:00:00 +0000
+Subject: [PATCH] Android: Don't save a state before the game has started
+
+EmulationActivity.onSaveInstanceState saves temp.sav whenever the
+activity is stopped (the screen turned off, another app in front) and
+not just being recreated. When that happens while the game is still
+booting (Core state Starting or Uninitialized), State::SaveAs goes
+through Core::RunOnCPUThread, which runs the save on the caller's
+thread because the core is not running, and DoState dereferences
+subsystems that do not exist yet: SIGSEGV (null pointer dereference)
+in libmain.so under NativeLibrary.SaveStateAs.
+
+Save the temporary state only when emulation is running or paused
+(NativeLibrary.IsRunning), and have the JNI SaveState and SaveStateAs
+do nothing otherwise, so no caller can reach State::Save before the
+game has started or once it is stopping. A game stopped while booting
+then simply boots again if Android recreates the activity.
+---
+ Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt | 4 +++-
+ Source/Android/jni/MainAndroid.cpp                                                         | 11 +++++++++--
+ 2 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
+index ad32e3c46b76f3fa333e50ef895248e20caab751..55c641fb50fb08a8a468e378396a569027ac11e1 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
+@@ -259,7 +259,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+     }
+ 
+     override fun onSaveInstanceState(outState: Bundle) {
+-        if (!isChangingConfigurations) {
++        // Only a game that has started (running or paused) has a state to save: while it is still
++        // booting, or after it stopped, saving one dereferences parts of the core that don't exist.
++        if (!isChangingConfigurations && NativeLibrary.IsRunning()) {
+             emulationFragment!!.saveTemporaryState()
+         }
+ 
+diff --git a/Source/Android/jni/MainAndroid.cpp b/Source/Android/jni/MainAndroid.cpp
+index 1cd20f08187baa8e03d6b5fecc64d4058151bf74..713377f51a86d5a72f049f11f4d7593707b035c5 100644
+--- a/Source/Android/jni/MainAndroid.cpp
++++ b/Source/Android/jni/MainAndroid.cpp
+@@ -315,13 +315,20 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_eglBindAPI(J
+ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SaveState(JNIEnv*, jclass,
+                                                                               jint slot)
+ {
+-  State::Save(Core::System::GetInstance(), slot);
++  // Only a game that has started (running or paused) can be saved: before that (or once it is
++  // stopping) State::Save would run on the caller's thread against a core that isn't there.
++  auto& system = Core::System::GetInstance();
++  if (Core::IsRunning(system))
++    State::Save(system, slot);
+ }
+ 
+ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SaveStateAs(JNIEnv* env, jclass,
+                                                                                 jstring path)
+ {
+-  State::SaveAs(Core::System::GetInstance(), GetJString(env, path));
++  // As in SaveState: EmulationActivity.onSaveInstanceState can come before the game has started.
++  auto& system = Core::System::GetInstance();
++  if (Core::IsRunning(system))
++    State::SaveAs(system, GetJString(env, path));
+ }
+ 
+ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_LoadState(JNIEnv*, jclass,
+--
+2.43.0
+

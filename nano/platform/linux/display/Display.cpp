@@ -51,7 +51,9 @@
 #include "NanoCanvasTurn.h"     // canvasturn::homeTurnFor (ORIENT W40-D4b)
 #include "NanoDisplayColour.h"  // DISPLAY-2
 #include "NanoDisplayTarget.h"  // nanodisplay::kArrangedProp
+#include "NanoDockState.h"      // the ghost-on-wake rule (SYNC54 slice 6)
 #include "NanoFrameFlag.h"      // FrameFlag::wake: a new output named (followRoute)
+#include "platform/seams/Dock.h"   // the session's DRM facts for that rule
 
 namespace nanolinux {
 namespace display {
@@ -213,9 +215,15 @@ class LinuxDisplay : public nanoplat::Display {
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
         // `nano --overlay` (OVERLAY-NANO, CU-OVERLAY-NANO-2): the game is DRM master and the overlay
         // never opens the card (overlay.md 2A.6); its menu reaches the screen through the plane hook.
-        // No splash, no output keys: those are the home's.
+        // No splash, no output keys: those are the home's. The panel's flip keys are read here, as
+        // the splash reads them for the home, so the canvas over the game is flipped as the home
+        // is; what the home last showed on (kShownKey, left standing for the launch) says whether
+        // that is the panel -- unset is the panel, the default output -- or a monitor, which is
+        // never flipped.
         if (overlayMode) {
             if (earlyDrmFd >= 0) ::close(earlyDrmFd);
+            const std::string shown = trimmed(prop(kShownKey));
+            kms_->readPanelFlips(shown.empty() || shown == kPanelOutput);
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
             return -1;
@@ -223,6 +231,7 @@ class LinuxDisplay : public nanoplat::Display {
         // No SurfaceFlinger: the home's screen is always Nano's.
         // What an earlier Nano showed is no longer shown: the session waits for this one's.
         setProp(kShownKey, "");
+        setProp(kHomeTurnKey, "");   // and the turn it showed with (the Accel module reads it)
         // An earlier Nano's backlight level is not this one's: NanoMenu sets its own after the
         // splash, and the first apply reads it from the backlight (DISPLAY-2).
         setProp(kBacklightKey, "");
@@ -313,6 +322,12 @@ class LinuxDisplay : public nanoplat::Display {
     // also clears what an earlier Nano left.
     void publishPanelMain() { setProp(kPanelMainConnectorKey, kms_->panelMain()); }
 
+    // publishPanelMainNow (Display.h): a late panel lit by the boot window's rescan.
+    void publishPanelMainIfHome() {
+        if (overlay_ || released_ || !scannedOut_ || !kms_->active()) return;
+        publishPanelMain();
+    }
+
     // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
     // DisplayRoute reads (it names the panel while the ask stands, and Nano follows, followRoute).
     bool panelAskedForNotice() override { return panelAsked_; }
@@ -378,10 +393,20 @@ class LinuxDisplay : public nanoplat::Display {
         ALOGI("rotation: %d degrees (from %s)", deg, source);
     }
 
-    // The output the session names: a connector name, or "" for the panels (also "panel" and unset).
+    // The output the session names: a connector name, or "" for the panels (also "panel" and
+    // unset). A named monitor whose connector the DRM facts say is gone (the dock removed
+    // while asleep) is a ghost: the panel, until the session names a real output
+    // (NanoDockState.h's shared rule; the session supplies the facts, Dock seam).
     static std::string namedOutput() {
         const std::string named = trimmed(prop(kOutputKey));
-        return named == kPanelOutput ? std::string() : named;
+        if (named == kPanelOutput || named.empty()) return std::string();
+        const nanoseam::dock::Facts f = nanoseam::dock::facts();
+        const android::nanodock::WakeFacts wake{f.known, f.monitorNamed, f.monitorConnected};
+        if (f.monitor == named && android::nanodock::ghostMonitor(wake)) {
+            ALOGI("output: %s is named but not connected (a ghost): the panel", named.c_str());
+            return std::string();
+        }
+        return named;
     }
 
     // What Nano shows now, as it publishes it.
@@ -404,8 +429,17 @@ class LinuxDisplay : public nanoplat::Display {
         } else if (rotation_ >= 0) {
             kms_->setRotationDeg(rotation_);
         }
-        // The Screen Orientation row's turn of the home (Display.h): the panel's only.
-        const int turn = onOutput_ ? 0 : android::canvasturn::homeTurnFor(prop(kHomeOrientationKey));
+        // The Screen Orientation row's turn of the home (Display.h): the panel's only. Auto
+        // takes the Accel module's turn (IIO-ACCEL); until it publishes one, Landscape.
+        const std::string row = prop(kHomeOrientationKey);
+        int turn = 0;
+        if (!onOutput_ && row == "auto") {
+            const std::string accel = prop(kAccelTurnKey);
+            turn = accel == "90" ? 90 : accel == "180" ? 180 : accel == "270" ? 270 : 0;
+        } else if (!onOutput_) {
+            turn = android::canvasturn::homeTurnFor(row);
+        }
+        homeTurn_ = turn;
         kms_->setHomeTurnDeg(turn);
         if (turn != homeTurnLogged_) {
             homeTurnLogged_ = turn;
@@ -421,6 +455,7 @@ class LinuxDisplay : public nanoplat::Display {
         int deg = 0;
         if (!onOutput_) deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
         setProp(kRotationKey, std::to_string(deg < 0 ? 0 : deg));
+        setProp(kHomeTurnKey, std::to_string(homeTurn_));
         std::string arranged;
         if (onOutput_) {
             arranged = "docked";
@@ -636,6 +671,7 @@ class LinuxDisplay : public nanoplat::Display {
     bool chosen_ = false;
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
     int homeTurnLogged_ = 0;
+    int homeTurn_ = 0;   // applyRotation's turn, published as kHomeTurnKey
     bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
     std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
     std::string output_;       // the connector the session named at start; "" for the panels
@@ -644,6 +680,11 @@ class LinuxDisplay : public nanoplat::Display {
 };
 
 }  // namespace
+
+void publishPanelMainNow() {
+    LinuxDisplay* d = sHomeDisplay.load();
+    if (d != nullptr) d->publishPanelMainIfHome();
+}
 
 int rotationFromPanelOrientation(const std::string& enumName) {
     // The kernel's names (drm_connector.c), from the device tree's rotation by

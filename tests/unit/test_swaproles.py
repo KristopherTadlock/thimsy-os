@@ -29,8 +29,8 @@ HOLD = "overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, ov
 class SwapRoles(dual.Sections):
     def test_the_monitor_gets_the_second_screen_surfaces_while_the_built_in_screen_is_main(self):
         follow = dual.function(self.left(OVERLAY), "void NanoMenu::followDisplay0() {")
-        self.assertIn('nanodisplay::secondScreen(c, mainScreenNow() == "panel")', follow)
-        self.assertIn("setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);", follow)
+        self.assertIn('nanodock::derive(c, mainScreenNow() == "panel", mDualPanel,', follow)
+        self.assertIn("setDualPanel(screens.dual, screens.dual ? ids[screens.secondIndex].value : 0);", follow)
         # The usual path is the same call as before: the panel beside a monitor is c.second.
         target = self.left(TARGET)
         second = dual.function(target, "SecondScreen secondScreen(const Choice& c, bool panelIsMain) {")
@@ -158,7 +158,7 @@ class SwapRolesReview(dual.Sections):
         rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
         self.assertIn("if (mSecondPadRaise && mOverlayShown && !mDualTouchOnly) {", rec)
         self.assertIn("nanoroles::secondPadMenuEnds(", rec)
-        self.assertIn("overlayGameHold(overlaypause::kReasonMenu, true)", rec[rec.index("secondPadMenuEnds"):rec.index("if (!mDualTouchOnly) return;")])
+        self.assertIn("overlayGameHold(overlaypause::kReasonMenu, true)", rec[rec.index("secondPadMenuEnds"):rec.index("if (!mDualTouchOnly) {")])
 
     def test_the_touch_routing_uses_the_second_screens_display_id_and_a_mouse_is_not_a_pad(self):
         sync = dual.function(self.left(OVERLAY), "void NanoMenu::panelTouchSync() {")

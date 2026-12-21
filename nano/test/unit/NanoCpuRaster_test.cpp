@@ -327,7 +327,7 @@ TEST(CpuRaster, TheDialogPaintsInsideItsBoxWithTheChoiceHighlighted) {
     for (int y = 0; y < 720; y++)
         for (int x = 0; x < 960; x++) {
             const size_t i = (size_t)y * 960 + x;
-            if (b.px[i] != menuOnly[i]) ASSERT_TRUE(d.box.contains(Rect{x, y, 1, 1}));
+            if (b.px[i] != menuOnly[i]) { ASSERT_TRUE(d.box.contains(Rect{x, y, 1, 1})); }
         }
     paintDialog(c, d, dt, 1);
     EXPECT_FALSE(anyPixel(c, d.no, th.selected));

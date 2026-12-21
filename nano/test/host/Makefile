@@ -148,11 +148,14 @@ endif
 UNIT_CPPFLAGS := $(NANO_CPPFLAGS) -I$(NANO)/test/unit $(GTEST_CPPFLAGS)
 # The libraries behind the outside headers a program needs.
 unit_ldlibs = $(strip $(if $(filter zlib.h,$(1)),-lz) $(if $(filter openssl/%,$(1)),-lcrypto) \
-	$(if $(filter tinyxml2.h,$(1)),-ltinyxml2) $(if $(filter ziparchive/%,$(1)),-lziparchive))
+	$(if $(filter tinyxml2.h,$(1)),-ltinyxml2) $(if $(filter ziparchive/%,$(1)),-lziparchive) \
+	$(if $(filter ft2build.h,$(1)),-lfreetype))
 
 # Header probes, with the include flags the library packages need. A probe runs only for a goal
 # that needs it.
 LIB_CPPFLAGS := $(or $(shell pkg-config --cflags freetype2 libdrm 2>/dev/null),-I/usr/include/freetype2 -I/usr/include/libdrm)
+# A unit program may reach ft2build.h (NanoRescueText_test).
+UNIT_CPPFLAGS += $(LIB_CPPFLAGS)
 have_header = $(shell printf '\043include <%s>\n' '$(1)' | $(CXX) $(UNIT_STD) $(LIB_CPPFLAGS) -E -x c++ - >/dev/null 2>&1 && echo yes)
 probe_headers = $(foreach h,$(1),$(eval HAVE_$(h) := $(call have_header,$(h))))
 missing_of = $(strip $(foreach h,$(1),$(if $(HAVE_$(h)),,$(h))))
@@ -379,6 +382,9 @@ hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMod
 	UsbTransfer)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock \
 	UsbTransfer)
+# The storage names (CU-W40-C1-6): NanoLaunch.cpp, linked into the firmware tests below, respells
+# through the seam, so every program here links the host's names.
+HL_PLATFORM_SRCS += platform/host/StorageNames.cpp
 # Apps and Keyboards (CU-W40-C1): fake_appskb_test links the host's (they record through
 # FakePerfMode.cpp's sysRecord), firmware_appskb_test the firmware's (NanoLaunch.cpp's shellQuote;
 # the test defines NanoSdMove.cpp's runArgv).

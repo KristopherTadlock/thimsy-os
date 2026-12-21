@@ -7,8 +7,9 @@
 // Display > Screen Orientation: Nano's own home, turned on the panel by display/Display.cpp from
 // Nano's next start (a change starts Nano again: Settings.cpp's restartForTurn). Android's
 // WindowManager reads the key there; on Linux Nano is its only reader. Its Auto choice shows only with
-// Cap::Accelerometer (NanoMenuPS3Menu.cpp's ps3BindingOptions), and reads as Landscape until a
-// reader turns the home by the accelerometer (IIO-ACCEL). Force Orientation
+// Cap::Accelerometer (NanoMenuPS3Menu.cpp's ps3BindingOptions): the session's Accel module
+// reads the IIO accelerometer, publishes its turn (sys.thimsy.accel.turn) and asks for a new
+// Nano when it changes under the home (IIO-ACCEL, CU-IIO-ACCEL-1). Force Orientation
 // (persist.gammaos.nano.orient_mode) stays unsupported: it forces other apps, and Linux's games keep
 // their own rotation settings (D-6c).
 THIMSY_SETTING(Prop, "persist.gammaos.nano.orientation", "", AsIs)

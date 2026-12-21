@@ -28,6 +28,7 @@
 #include "NanoMenuPS3.h"       // ps3::gFontScale
 #include "NanoI18n.h"
 #include "NanoAbxy.h"
+#include "NanoTriggerKeys.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -143,6 +144,9 @@ const char* NanoMenu::promptBusyReason() {
     }
     // The Quick Menu stays above every pop-up: one waits while it is open (promptYield).
     if (quickMenuShowing()) return "Quick Menu";
+    // One overlay at a time over a game (single53): a pop-up waits for Applications, another of Nano's
+    // categories or the button map too, never drawn on top of one.
+    if (const char* up = nanogate::popUpWaitsFor(nanogate::current(overlayGateState()))) return up;
     return nullptr;
 }
 
@@ -282,7 +286,7 @@ void NanoMenu::promptOpen(const nanoprompt::Request& req, int64_t seq) {
         struct input_event ev;
         for (int fd : mInputFds) {
             if (fd < 0) continue;
-            while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { /* discard */ }
+            while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) nanotrig::observe(fd, ev);   // discarded
             nanoabxy::forget(fd);
         }
         touchResync(-1, true);

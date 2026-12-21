@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 1000" width="440" height="1000">
+<g>
+<rect id="btn-b" x="300" y="260" width="62" height="170" rx="28" ry="28" fill="#EDEDED"/>
+<rect x="100" y="20" width="220" height="960" rx="100" ry="100" fill="#EDEDED" stroke="#EDEDED" stroke-width="28" stroke-linejoin="round"/>
+<rect id="body" x="100" y="20" width="220" height="960" rx="100" ry="100" fill="#2E2E2E"/>
+<rect x="150" y="40" width="120" height="20" rx="10" ry="10" fill="#EDEDED"/>
+<polygon id="dpad" points="184.5,95 235.5,95 235.5,144.5 285,144.5 285,195.5 235.5,195.5 235.5,245 184.5,245 184.5,195.5 135,195.5 135,144.5 184.5,144.5" fill="#EDEDED"/>
+<polygon id="dpad-up" points="210,104 201,119 219,119" fill="#2E2E2E"/>
+<polygon id="dpad-down" points="210,236 219,221 201,221" fill="#2E2E2E"/>
+<polygon id="dpad-left" points="144,170 159,179 159,161" fill="#2E2E2E"/>
+<polygon id="dpad-right" points="276,170 261,161 261,179" fill="#2E2E2E"/>
+<circle id="btn-a" cx="210" cy="345" r="54" fill="#EDEDED"/>
+<circle id="btn-minus" cx="145" cy="540" r="22" fill="#EDEDED"/>
+<circle id="btn-home" cx="210" cy="540" r="27" fill="#EDEDED"/>
+<circle id="btn-plus" cx="275" cy="540" r="22" fill="#EDEDED"/>
+<circle id="btn-1" cx="210" cy="770" r="38" fill="#EDEDED"/>
+<circle id="btn-2" cx="210" cy="870" r="38" fill="#EDEDED"/>
+<rect x="156" y="940" width="22" height="10" fill="#EDEDED"/>
+<rect x="186" y="940" width="22" height="10" fill="#EDEDED"/>
+<rect x="216" y="940" width="22" height="10" fill="#EDEDED"/>
+<rect x="246" y="940" width="22" height="10" fill="#EDEDED"/>
+</g></svg>

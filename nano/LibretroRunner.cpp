@@ -564,6 +564,11 @@ void LibretroRunner::setAnalog(unsigned port, unsigned index,
     mAnalog[port][index][id] = value;
 }
 
+void LibretroRunner::setAnalogButton(unsigned port, unsigned id, int16_t value) {
+    if (port > 1 || id > 15) return;
+    mAnalogButtons[port][id] = value < 0 ? 0 : value;
+}
+
 // ---- Run one frame ----
 
 // Guard for first-frame crash (some cores crash without BIOS files)
@@ -655,6 +660,10 @@ void LibretroRunner::onInputPoll() {
     // Input is set externally via setButton/setAnalog before runFrame
 }
 
+// RETRO_DEVICE_INDEX_ANALOG_BUTTON (libretro API: an analog button's pull, 0..0x7fff); Nano's trimmed
+// libretro.h does not define it.
+static constexpr unsigned kIndexAnalogButton = 2;
+
 int16_t LibretroRunner::onInputState(unsigned port, unsigned device,
                                       unsigned index, unsigned id) {
     if (!sInstance || port > 1) return 0;
@@ -664,6 +673,13 @@ int16_t LibretroRunner::onInputState(unsigned port, unsigned device,
     if (device == RETRO_DEVICE_ANALOG) {
         if (index <= 1 && id <= 1)
             return sInstance->mAnalog[port][index][id];
+        // A trigger's pull for the cores that read it (L2/R2 on an analog pad), as RetroArch gives it:
+        // the axis's value, or the digital state at full scale for a button with no axis.
+        if (index == kIndexAnalogButton && id <= 15) {
+            const int16_t v = sInstance->mAnalogButtons[port][id];
+            if (v > 0) return v;
+            return ((sInstance->mButtons[port] >> id) & 1) ? 0x7fff : 0;
+        }
     }
     return 0;
 }

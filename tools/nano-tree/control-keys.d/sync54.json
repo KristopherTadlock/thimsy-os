@@ -1,0 +1,47 @@
+{
+  "comment": [
+    "SYNC54's rows (CU-SYNC54): keys nano-144's framework code names."
+  ],
+  "rows": [
+    {
+      "match": "ro.gammaos.device",
+      "disposition": "not-reached",
+      "note": "Device identity read by GamepadManager (nano-144): read-only identity, Linux answers from its device profile; nothing routes it."
+    },
+    {
+      "match": "ro.product.vendor.model",
+      "disposition": "not-reached",
+      "note": "Vendor model fallback read by GamepadManager (nano-144): read-only identity."
+    },
+    {
+      "match": "sys.gammaos.nano.drop_fence_ns",
+      "disposition": "not-reached",
+      "note": "PhoneWindowManager's drop-fence timing mirror for Nano (nano-144): runtime state, no Linux route."
+    },
+    {
+      "match": "sys.gammaos.dock.dpalt",
+      "disposition": "not-reached",
+      "note": "DP alt-mode ghost state (GammaosDockGhost, nano-144): Android mechanism, slice 6."
+    },
+    {
+      "match": "sys.gammaos.dock.ghost",
+      "disposition": "not-reached",
+      "note": "Dock ghost-on-wake state (GammaosDockGhost, nano-144): shared rule is slice 6, mechanism Android."
+    },
+    {
+      "match": "sys.gammaos.gamepad.fg_live",
+      "disposition": "not-reached",
+      "note": "Foreground-app liveness mirror (GammapadVibrationBridge, nano-144): runtime state."
+    },
+    {
+      "match": "sys.gammaos.gamepad.fg_prev_gone",
+      "disposition": "not-reached",
+      "note": "Previous foreground app gone (GammapadVibrationBridge, nano-144): runtime state, swapTargetGone reads it."
+    },
+    {
+      "match": "sys.gammaos.nano.left_pkg",
+      "disposition": "not-reached",
+      "note": "App left behind a kept overlay (nano-144): runtime state."
+    }
+  ]
+}

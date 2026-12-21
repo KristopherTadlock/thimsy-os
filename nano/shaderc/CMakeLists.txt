@@ -11,7 +11,7 @@
 #   shaderc_core     static   glslang and SPIRV-Cross, the LUTs, the cache and the compile
 #   thimsy-shaderc   exe      main.cpp, installed as /usr/bin/thimsy-shaderc
 #   tests (THIMSY_SHADERC_BUILD_TESTS): shaderc_front_tests (12.1, 12.6, the semantics),
-#     shade_bundle_tests (12.3, with ShadeBundle.h compiled as C11 too), shaderc_tool_tests (the tool
+#     shade_bundle_tests (12.3 and 12.7, with ShadeBundle.h compiled as C11 too), shaderc_tool_tests (the tool
 #     end to end, needs glslang), shaderc_corpus_tests (12.2, needs THIMSY_SHADERC_CORPUS at run time),
 #     and with THIMSY_SHADERC_FUZZ and Clang, shade_bundle_fuzzer (12.3)
 #
@@ -96,7 +96,7 @@ if(THIMSY_SHADERC_BUILD_TOOL)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/compiler" DESTINATION share/thimsy/shaderc)
 endif()
 
-# ---- the tests (slang-global-shaders.md 12.1 to 12.3 and 12.6) -----------------------------------
+# ---- the tests (slang-global-shaders.md 12.1 to 12.3, 12.6 and 12.7) ------------------------------
 if(THIMSY_SHADERC_BUILD_TESTS)
     enable_testing()
     find_package(GTest QUIET)
@@ -130,7 +130,9 @@ if(THIMSY_SHADERC_BUILD_TESTS)
     add_library(shade_bundle_c11 STATIC "${SHADERC_TEST_DIR}/ShadeBundle_c11.c")
     target_include_directories(shade_bundle_c11 PRIVATE "${NANO_DIR}")
     target_compile_options(shade_bundle_c11 PRIVATE -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes)
-    shaderc_test(shade_bundle_tests SOURCES "${SHADERC_TEST_DIR}/ShadeBundle_test.cpp" LIBS shade_bundle_c11)
+    shaderc_test(shade_bundle_tests
+        SOURCES "${SHADERC_TEST_DIR}/ShadeBundle_test.cpp" "${SHADERC_TEST_DIR}/ShaderOverride_test.cpp"
+        LIBS shade_bundle_c11)
     shaderc_test(shaderc_front_tests
         SOURCES "${SHADERC_TEST_DIR}/ShadercPragma_test.cpp" "${SHADERC_TEST_DIR}/ShadercTarget_test.cpp"
                 "${SHADERC_TEST_DIR}/ShadercSemantics_test.cpp"

@@ -646,3 +646,29 @@ TEST(BiosMatchers, ZipMemberRead) {
   EXPECT_FALSE(zipMemberRead(d / "t.zip", dir[2], &out));   // its contents are not what the directory says
   EXPECT_EQ("", out);
 }
+
+// YabaSanshiro 2 reads one Saturn BIOS from files/bios in its app folder: every Saturn file goes there as
+// well as to RetroArch, and the three are told apart for its single setting (SLOTF_SELECT).
+TEST(BiosCatalog, SaturnFilesAlsoGoToYabaSanshiro2) {
+  EXPECT_STREQ(slotPackage(SLOT_YABA2), "org.devmiyax.yabasanshioro2");
+  EXPECT_STREQ(slotAppName(SLOT_YABA2), "YabaSanshiro 2");
+  int n = 0;
+  for (const auto& f : files()) {
+    if (strcmp(f.row, "saturn")) continue;
+    SCOPED_TRACE(f.name);
+    n++;
+    bool ra = false, yaba = false;
+    for (const auto& s : f.slots) {
+      ra |= s.kind == SLOT_RA;
+      if (s.kind != SLOT_YABA2) continue;
+      yaba = true;
+      EXPECT_STREQ(s.path, "");   // under its own name
+      EXPECT_TRUE(s.flags & SLOTF_SELECT);
+    }
+    EXPECT_TRUE(ra);
+    EXPECT_TRUE(yaba);
+  }
+  EXPECT_EQ(n, 3);
+  for (const auto& r : rows())
+    if (!strcmp(r.id, "saturn")) EXPECT_NE(nullptr, strstr(r.emulators, "YabaSanshiro 2"));
+}

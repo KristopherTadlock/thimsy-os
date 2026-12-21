@@ -11,8 +11,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -549,11 +552,38 @@ TEST(ButtonMapScene, BadgeHeaderAndHintFromTheResult) {
     d.source = Source::kNotMapped;
     d.notMappedWhere = "Settings > GameCube Input";
     d.notes.push_back("ignored");
+    // wiictl53: not mapped keeps the drawing's controls (build() gives each one unbound): dimmed, "—".
+    Row unbound;
+    unbound.consoleId = "btn-a";
+    unbound.consoleName = "A";
+    d.rows = {unbound};
+    unbound.consoleId = "dpad";
+    unbound.consoleName = "D-Pad";
+    d.rows.push_back(unbound);
     s = sceneFor(d, pad);
     EXPECT_EQ("Console button", s.consoleHeader);
     EXPECT_EQ("Not mapped in Dolphin", s.badge);
-    EXPECT_EQ("Settings > GameCube Input", s.hint);
-    EXPECT_TRUE(s.rows.empty());
+    EXPECT_EQ("Map it in Settings > GameCube Input", s.hint);
+    ASSERT_EQ(2u, s.rows.size());
+    for (const auto& row : s.rows) {
+        EXPECT_TRUE(row.dim) << row.anchor;
+        EXPECT_EQ("\xE2\x80\x94", row.keys) << row.anchor;
+    }
+    EXPECT_EQ("btn-a", s.rows[0].anchor);
+    // A row bound to what this handheld lacks (a motion sensor) is dimmed too.
+    Row motion;
+    motion.consoleName = "Motion";
+    motion.offPad = "Motion sensor";
+    motion.keys = "Needs a motion sensor";
+    motion.dim = true;
+    d.source = Source::kConfig;
+    d.rows = {motion};
+    s = sceneFor(d, pad);
+    ASSERT_EQ(1u, s.rows.size());
+    EXPECT_TRUE(s.rows[0].dim);
+    EXPECT_EQ("Needs a motion sensor", s.rows[0].keys);
+    d.rows.clear();
+    d.source = Source::kNotMapped;
 
     d.source = Source::kConfig;
     d.emulatorName = "RetroArch Snes9x";
@@ -644,4 +674,613 @@ TEST(ButtonMapScene, ArcadeHeaderNotes) {
         EXPECT_TRUE(found) << dump(L);
         EXPECT_EQ(2, L.rowsPlaced);
     }
+}
+
+// ---- wiibmap53: per-game labels in the panel (cases 19-25, 27) ----
+
+namespace {
+
+Scene labelledScene(bool table) {
+    Scene base;
+    for (const auto& sc : scenes())
+        if (sc.first == "wii_nunchuk") base = sc.second;
+    base.table = table;
+    static const char* const kLabels[] = {"Jump", "Shoot Star Bits", "Spin", "", "Abcdefghijklmnopqrstuvwx",
+                                          "Star Pointer", "Tilt mode", "Camera"};
+    size_t i = 0;
+    for (auto& r : base.rows) r.label = kLabels[i++ % (sizeof(kLabels) / sizeof(kLabels[0]))];
+    return base;
+}
+
+void checkInside(const Layout& L, const std::string& d) {
+    for (const auto& t : L.fixed) {
+        EXPECT_TRUE(t.r.inside(L.panel)) << t.text << "\n" << d;
+        EXPECT_GE(t.r.w, t.textW) << t.text;
+    }
+    for (const auto& it : L.items) {
+        const Rect band{L.body.x, it.y, L.body.w, it.h};
+        std::vector<Rect> boxes;
+        for (const auto& t : it.texts) {
+            EXPECT_TRUE(t.r.inside(band)) << t.text << "\n" << d;
+            EXPECT_GE(t.r.w, t.textW) << t.text << "\n" << d;
+            if (t.role != Role::kChip) boxes.push_back(t.r);
+        }
+        for (const auto& c : it.chips) boxes.push_back(c);
+        for (size_t a = 0; a < boxes.size(); a++)
+            for (size_t b = a + 1; b < boxes.size(); b++) EXPECT_FALSE(boxes[a].intersects(boxes[b])) << a << " " << b << "\n" << d;
+    }
+}
+
+const TextBox* textOf(const Item& it, const std::string& text) {
+    for (const auto& t : it.texts)
+        if (t.text == text) return &t;
+    return nullptr;
+}
+
+}  // namespace
+
+// Cases 19, 20, 21: the table's third column at every size (portrait too: the label under the console
+// name), a 24-character label wrapping inside its column, every row once, right to left mirrored.
+TEST(ButtonMapLabelsLayout, ThreeColumnTable) {
+    const Scene s = labelledScene(true);
+    ASSERT_FALSE(s.rows.empty());
+    for (bool rtl : {false, true}) {
+        Scene sc = s;
+        sc.rtl = rtl;
+        for (const Size sz : kSizes) {
+            SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h) + (rtl ? " rtl" : ""));
+            Layout L;
+            ASSERT_TRUE(layout(sc, assets(), sz.w, sz.h, &L));
+            const std::string d = dump(L);
+            EXPECT_TRUE(L.labelColumn) << d;
+            EXPECT_EQ((int)sc.rows.size(), L.rowsPlaced) << d;
+            checkInside(L, d);
+            ASSERT_EQ(sc.rows.size(), L.rowItem.size());
+            for (size_t i = 0; i < sc.rows.size(); i++) EXPECT_GE(L.rowItem[i], 0) << i;
+            // The first row: console | keys | label, the label's column last in reading order.
+            const Item& first = L.items[L.rowItem[0]];
+            const TextBox* con = textOf(first, sc.rows[0].console);
+            const TextBox* lab = textOf(first, sc.rows[0].label);
+            ASSERT_NE(nullptr, con) << d;
+            ASSERT_NE(nullptr, lab) << d;
+            if (sz.w >= sz.h) EXPECT_TRUE(rtl ? lab->r.x < con->r.x : lab->r.x > con->r.x) << d;
+            else EXPECT_GT(lab->r.y, con->r.y) << d;   // portrait: under the console name
+            // A row with no label shows a dim dash.
+            const Item& none = L.items[L.rowItem[3]];
+            const TextBox* dash = textOf(none, "\xE2\x80\x94");
+            ASSERT_NE(nullptr, dash) << d;
+        }
+    }
+    // Without labels: the two-column table of before.
+    Scene plain = s;
+    for (auto& r : plain.rows) r.label.clear();
+    Layout L;
+    ASSERT_TRUE(layout(plain, assets(), 1280, 720, &L));
+    EXPECT_FALSE(L.labelColumn);
+}
+
+// Case 22: edit mode: one row a line, the selected row marked, "Default: ..." under the user's label.
+TEST(ButtonMapLabelsLayout, EditModeHighlightAndDefault) {
+    Scene s = labelledScene(true);
+    s.editing = true;
+    s.selRow = 2;
+    s.rows[2].label = "Spin attack";
+    s.rows[2].labelUser = true;
+    s.rows[2].labelDefault = "Spin";
+    for (const Size sz : kSizes) {
+        SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+        Layout L;
+        ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
+        const std::string d = dump(L);
+        checkInside(L, d);
+        int selected = 0;
+        for (const auto& it : L.items) selected += it.selected ? 1 : 0;
+        EXPECT_EQ(1, selected) << d;
+        const Item& sel = L.items[L.rowItem[2]];
+        EXPECT_TRUE(sel.selected);
+        EXPECT_NE(nullptr, textOf(sel, "Default: Spin")) << d;
+        const TextBox* user = textOf(sel, "Spin attack");
+        ASSERT_NE(nullptr, user) << d;
+        EXPECT_EQ(Role::kLabelUser, user->role);
+        // Another row's user label equal to nothing of Thimsy's: "Default: none" only when selected.
+        EXPECT_EQ(nullptr, textOf(L.items[L.rowItem[1]], "Default: none"));
+    }
+    s.rows[2].labelDefault.clear();
+    Layout L;
+    ASSERT_TRUE(layout(s, assets(), 1280, 720, &L));
+    EXPECT_NE(nullptr, textOf(L.items[L.rowItem[2]], "Default: none"));
+    // A long translated format with a long default (wiibmap53 review): the line is whole (no fixed
+    // buffer cuts it), and its "%s" is replaced, never used as a printf format ("%d" stays as text).
+    s.rows[2].labelDefault = "Punch Kick Punch Kick Punch Kick Punch Kick Punch Kick";
+    s.defaultFormat = "Thimsy ships this label for this control in this game, before any of yours %d: %s (end)";
+    ASSERT_TRUE(layout(s, assets(), 1920, 1080, &L));
+    std::string joined;
+    for (const auto& t : L.items[L.rowItem[2]].texts)
+        if (t.role == Role::kHint) joined += t.text;
+    std::string want = "Thimsy ships this label for this control in this game, before any of yours %d: " +
+                       s.rows[2].labelDefault + " (end)";
+    auto noSpaces = [](std::string x) { x.erase(std::remove(x.begin(), x.end(), ' '), x.end()); return x; };
+    EXPECT_EQ(noSpaces(want), noSpaces(joined)) << dump(L);
+}
+
+// Case 25: the "Reset all" box inside the panel, No first in reading order.
+TEST(ButtonMapLabelsLayout, ConfirmBox) {
+    Scene s = labelledScene(true);
+    s.editing = true;
+    s.selRow = 0;
+    s.confirm = true;
+    for (bool rtl : {false, true}) {
+        s.rtl = rtl;
+        for (const Size sz : kSizes) {
+            SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+            Layout L;
+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
+            EXPECT_TRUE(L.confirmBox.inside(L.panel)) << dump(L);
+            EXPECT_TRUE(L.noBox.inside(L.confirmBox));
+            EXPECT_TRUE(L.yesBox.inside(L.confirmBox));
+            EXPECT_FALSE(L.noBox.intersects(L.yesBox));
+            EXPECT_TRUE(rtl ? L.noBox.x > L.yesBox.x : L.noBox.x < L.yesBox.x);
+            ASSERT_GE(L.confirmTexts.size(), 3u);
+            for (const auto& t : L.confirmTexts) EXPECT_TRUE(t.r.inside(L.confirmBox)) << t.text;
+            std::vector<uint8_t> px;
+            EXPECT_TRUE(render(s, assets(), L, 0, &px));
+        }
+    }
+}
+
+// Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded
+// drawing sends chips to the strip, every row still shown once.
+TEST(ButtonMapLabelsLayout, ChipsWithLabels) {
+    EXPECT_EQ("Jump", chipLabel("Jump"));
+    EXPECT_EQ("Shoot Star Bit\xE2\x80\xA6", chipLabel("Shoot Star Bits"));
+    EXPECT_EQ("Abcdefghijklmn\xE2\x80\xA6", chipLabel("Abcdefghijklmnopqrstuvwx"));
+    std::string ja;
+    for (int i = 0; i < 20; i++) ja += "\xE3\x81\x82";
+    EXPECT_EQ(ja.substr(0, 14 * 3) + "\xE2\x80\xA6", chipLabel(ja));
+    const Scene s = labelledScene(false);
+    for (const Size sz : kSizes) {
+        SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+        Layout L;
+        ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
+        const std::string d = dump(L);
+        EXPECT_EQ((int)s.rows.size(), L.rowsPlaced) << d;
+        bool labelledChip = false;
+        for (const auto& it : L.items)
+            for (const auto& t : it.texts)
+                if (t.role == Role::kChip && t.text.find(" \xC2\xB7 ") != std::string::npos) labelledChip = true;
+        EXPECT_TRUE(labelledChip || L.labelled == 0) << d;
+        for (const auto& it : L.items) {
+            const Rect band{L.body.x, it.y, L.body.w, it.h};
+            for (const auto& c : it.chips) EXPECT_TRUE(c.inside(band)) << d;
+        }
+    }
+}
+
+// Case 27: the user's labels and Thimsy's Wii actions are never looked up; an arcade name is.
+TEST(ButtonMapLabelsLayout, TranslateLabels) {
+    Scene s;
+    s.rows.push_back({"btn-a", "A", "B", false, "Pause", true, "Jump", "Buttons/A", false});
+    s.rows.push_back({"btn-b", "B", "R2", false, "Jump", false, "Jump", "Buttons/B", false});
+    s.rows.push_back({"btn-1", "1", "Y", false, "Weak Punch", false, "Weak Punch", "button1", true});
+    s.rows.push_back({"btn-2", "2", "X", false, "Pause", true, "Jump", "button2", true});
+    const Translator de = [](const char* k) -> const char* {
+        if (!strcmp(k, "Pause")) return "Pausieren";
+        if (!strcmp(k, "Jump")) return "Springen";
+        if (!strcmp(k, "Weak Punch")) return "Schwacher Schlag";
+        if (!strcmp(k, "In game")) return "Im Spiel";
+        return k;
+    };
+    s.subtitle = "Jump";   // the map's subtitle (the emulator) is looked up
+    Scene edit = s;
+    edit.editing = true;    // in edit mode it is the game's title: never looked up
+    translateScene(&edit, de);
+    EXPECT_EQ("Jump", edit.subtitle);
+    translateScene(&s, de);
+    EXPECT_EQ("Springen", s.subtitle);
+    EXPECT_EQ("Pause", s.rows[0].label);          // the user's own
+    EXPECT_EQ("Jump", s.rows[1].label);           // Thimsy's Wii action (English, Q6)
+    EXPECT_EQ("Schwacher Schlag", s.rows[2].label);   // an arcade name, as before
+    EXPECT_EQ("Pause", s.rows[3].label);          // the user's, over an arcade name
+    EXPECT_EQ("Springen", s.rows[3].labelDefault);
+    EXPECT_EQ("Im Spiel", s.labelHeader);
+}
+
+// ---- callouts (the owner's 3DS map, 2026-12-16: "unreadable") ----
+
+namespace {
+
+// The RG Cube's key names for a drawing's controls (scripts/check_buttonmap_assets.py CHIP_KEYS).
+std::string chipKeys(const Anchor& a) {
+    static const std::map<std::string, std::string> keys = {
+        {"btn-a", "A"}, {"btn-b", "B"}, {"btn-x", "X"}, {"btn-y", "Y"}, {"btn-l", "L1"}, {"btn-r", "R1"},
+        {"btn-zl", "L2"}, {"btn-zr", "R2"}, {"btn-l1", "L1"}, {"btn-r1", "R1"}, {"btn-l2", "L2"}, {"btn-r2", "R2"},
+        {"btn-z", "R2"}, {"btn-c", "R1"}, {"btn-start", "Start"}, {"btn-select", "Select"}, {"btn-home", "Home"},
+        {"dpad", "D-pad"}, {"stick-l", "Left stick"}, {"stick-r", "Right stick"}, {"btn-l3", "L3"},
+        {"btn-r3", "R3"}, {"touch", "Touch"}};
+    auto it = keys.find(a.id);
+    return it != keys.end() ? it->second : a.name;
+}
+
+// The scenes the callouts are checked in (review 2026-12-16: one easy scene hid problems the owner's
+// real ones show): the Cube's keys with one hotkey; with an in-game label on every chip; not mapped
+// (every chip "Name: —", dim, the badge and hint of the owner's Azahar map); keys with eight hotkeys
+// (the Azahar and Dolphin profiles' lists, two pages on the Cube).
+enum class Variant { kKeys, kLabels, kNotMapped, kHotkeys };
+const char* variantName(Variant v) {
+    switch (v) {
+        case Variant::kKeys: return "";
+        case Variant::kLabels: return " labelled";
+        case Variant::kNotMapped: return " not mapped";
+        default: return " 8 hotkeys";
+    }
+}
+
+// A chip for each of the drawing's controls (the D-pad's arrows folded into the D-pad).
+Scene calloutScene(const Drawing& dr, Variant v) {
+    Scene s;
+    s.title = dr.id;
+    s.subtitle = "Emulator \xC2\xB7 RG Cube";
+    s.badge = v == Variant::kNotMapped ? "Not mapped" : "Default mapping";
+    if (v == Variant::kNotMapped) s.hint = "Map the controls in the emulator's own settings";
+    s.drawing = dr.id;
+    for (const auto& a : dr.anchors) {
+        if (a.kind == "dpad-dir" && dr.find("dpad")) continue;
+        SceneRow r;
+        r.anchor = a.id;
+        r.console = a.name;
+        r.keys = chipKeys(a);
+        if (v == Variant::kLabels) r.label = "Swap weapon";
+        if (v == Variant::kNotMapped) { r.keys = "\xE2\x80\x94"; r.dim = true; }
+        s.rows.push_back(r);
+    }
+    s.hotkeys.push_back({"Home", "Pause menu"});
+    if (v == Variant::kHotkeys || v == Variant::kNotMapped)
+        for (const char* h : {"Save state", "Load state", "Fast forward", "Rewind", "Screenshot", "Swap screens",
+                              "Next slot"})
+            s.hotkeys.push_back({"Anbernic + R1", h});
+    s.footer = {"B Close", "Y Table"};
+    return s;
+}
+Scene calloutScene(const Drawing& dr, bool labelled) { return calloutScene(dr, labelled ? Variant::kLabels : Variant::kKeys); }
+
+struct Pt { float x, y; };
+
+bool cross(Pt p0, Pt p1, Pt q0, Pt q1) {
+    auto orient = [](Pt a, Pt b, Pt c) {
+        const float v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        return fabsf(v) < 1e-3f ? 0 : v > 0 ? 1 : -1;
+    };
+    return orient(p0, p1, q0) * orient(p0, p1, q1) < 0 && orient(q0, q1, p0) * orient(q0, q1, p1) < 0;
+}
+
+float segDist(Pt p, Pt q, Pt c) {
+    const float dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
+    const float t = n == 0 ? 0 : std::max(0.0f, std::min(1.0f, ((c.x - p.x) * dx + (c.y - p.y) * dy) / n));
+    return hypotf(p.x + t * dx - c.x, p.y + t * dy - c.y);
+}
+
+// Leaders that may graze a control (pass its outer half, never its middle half), each looked at in a
+// render, with the reason (drawing, the chip's control, the control it grazes).
+struct Graze { const char* drawing; const char* from; const char* over; };
+const Graze kGrazes[] = {
+    // Buttons inside a diamond or a cluster: every way out passes a neighbour's edge at some size.
+    {"dualshock", "btn-square", "btn-cross"},
+    {"n3ds", "btn-y", "stick-r"},           // the C-Stick, small, just above Y
+    {"jaguar", "btn-c", "btn-a"},
+    {"jaguar", "btn-c", "btn-b"},
+    {"phone", "btn-fire", "dpad-up"},
+    {"wii", "btn-home", "btn-plus"},        // Home between - and + (wide "Name: —" chips on a monitor)
+    // Number keypads: a key's line passes the edge of a key or a side button beside it.
+    {"jaguar", "key-2", "btn-pause"},
+    {"keypad", "btn-reset", "btn-2"},
+    {"keypad", "key-1", "btn-3"},
+    {"keypad", "key-2", "key-0"},
+    {"keypad", "key-3", "btn-2"},
+    {"keypad", "key-3", "btn-4"},
+};
+bool grazeAllowed(const std::string& d, const std::string& from, const std::string& over) {
+    for (const auto& g : kGrazes)
+        if (g.drawing && d == g.drawing && from == g.from && over == g.over) return true;
+    return false;
+}
+
+// What makes a laid-out drawing's callouts hard to read (check_buttonmap_assets.py --callouts, the
+// same rules on the real layout): leaders that cross, chips that overlap, a leader through a chip, a
+// chip over a control, a leader over any other control of the drawing (its circle, a pixel of line
+// included; with labels the chips are wide, so only through its middle half), a number keypad's key
+// line over more than one other key, and, without labels, a chip sent off the drawing to the strip
+// (strip: the chips that may leave, -1 none counted).
+std::vector<std::string> calloutProblems(const Layout& L, const Drawing& dr, bool labelled, int strip = 0) {
+    std::vector<std::string> out;
+    const Item* d = nullptr;
+    for (const auto& it : L.items) if (it.drawing) d = &it;
+    if (!d) return {"no drawing"};
+    if (!labelled && strip >= 0 && L.stripRows > strip) out.push_back(std::to_string(L.stripRows) + " chips leave the drawing");
+    const float s = d->drawScale;
+    auto centre = [&](const Anchor& a) { return Pt{d->drawBox.x + (a.x - dr.vb[0]) * s, d->drawBox.y + (a.y - dr.vb[1]) * s}; };
+    const size_t n = d->chips.size();
+    std::vector<const Anchor*> an(n);
+    for (size_t i = 0; i < n; i++) an[i] = dr.find(d->anchors[i]);
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = i + 1; j < n; j++) {
+            const Leader& a = d->lines[i];
+            const Leader& b = d->lines[j];
+            if (an[i] != an[j] && cross({a.x0, a.y0}, {a.x1, a.y1}, {b.x0, b.y0}, {b.x1, b.y1}))
+                out.push_back("the leaders of " + an[i]->id + " and " + an[j]->id + " cross");
+            if (d->chips[i].intersects(d->chips[j])) out.push_back("the chips of " + an[i]->id + " and " + an[j]->id + " overlap");
+        }
+    for (size_t i = 0; i < n; i++) {
+        const Leader& l = d->lines[i];
+        for (size_t j = 0; j < n; j++)
+            if (j != i && segHits(l, d->chips[j])) out.push_back("the leader of " + an[i]->id + " runs through the chip of " + an[j]->id);
+        const Pt mine = centre(*an[i]);
+        int keysUnder = 0;
+        for (const Anchor& b : dr.anchors) {   // every control, with a chip or not (review 2026-12-16)
+            if (&b == an[i] || b.kind == "touch") continue;
+            // Two arrows of one D-pad or stick are one control.
+            if (b.kind == "dpad-dir" && an[i]->kind == "dpad-dir" &&
+                b.id.substr(0, b.id.find('-')) == an[i]->id.substr(0, an[i]->id.find('-')))
+                continue;
+            const Pt c = centre(b);
+            const float r = b.r * s;
+            if (hypotf(c.x - mine.x, c.y - mine.y) < r + an[i]->r * s) continue;   // part of it (a stick's directions)
+            const float reach = labelled || grazeAllowed(dr.id, an[i]->id, b.id) ? r * 0.5f : r + kLeaderOverPx;
+            if (segDist({l.x0, l.y0}, {l.x1, l.y1}, c) < reach) {
+                // A number keypad's middle keys are reached only over one neighbour.
+                if (an[i]->kind == "key" && b.kind == "key" && ++keysUnder <= 1) continue;
+                out.push_back("the leader of " + an[i]->id + " runs over " + b.id);
+            }
+            const Rect& ch = d->chips[i];
+            const float nx = std::min(std::max(c.x, (float)ch.x), (float)ch.r()), ny = std::min(std::max(c.y, (float)ch.y), (float)ch.b());
+            if (hypotf(nx - c.x, ny - c.y) < r * 0.75f) out.push_back("the chip of " + an[i]->id + " covers " + b.id);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+const Size kCalloutSizes[] = {{720, 720}, {640, 480}, {960, 544}, {1024, 768}, {1280, 720}, {1920, 1080}, {2560, 1440}};
+
+// Which chips may go to the strip: none without labels on any screen, nor on the Cube (720x720) in any
+// scene but the labelled one; on a monitor, "not mapped" chips ("Touch screen: —") and the eight
+// hotkeys' layout may send a few there, where the row is whole (-1: not counted).
+int stripAllowed(Size sz, Variant v) {
+    if (v == Variant::kKeys || (v != Variant::kLabels && sz.w == 720 && sz.h == 720)) return 0;
+    return -1;
+}
+
+// The accepted exceptions (drawing, size, scene, the problem), each looked at in a render, with the
+// reason above it. Size 0x0: every monitor size (never the Cube's 720x720, listed apart). None is in
+// the keys-only scene: there every drawing passes every rule at every size.
+struct Exception { const char* drawing; int w, h; Variant v; const char* problem; };
+const Exception kCalloutExceptions[] = {
+    // With in-game labels the Cube's chips are wide; these lines pass a neighbour's middle (never
+    // another line or chip).
+    {"n3ds", 720, 720, Variant::kLabels, "%sbtn-x runs over btn-r"},
+    {"wii_classic", 720, 720, Variant::kLabels, "%sbtn-l runs over btn-zl"},
+    {"jaguar", 720, 720, Variant::kLabels, "%skey-2 runs over btn-pause"},
+    {"jaguar", 2560, 1440, Variant::kLabels, "%skey-2 runs over btn-pause"},
+    {"gamecube", 640, 480, Variant::kLabels, "%sbtn-start runs over btn-l"},
+    {"gamecube", 1024, 768, Variant::kLabels, "%sbtn-start runs over btn-l"},
+    // Not mapped on the Cube (the owner's Azahar map): the top row is full of "Name: —" chips, so L
+    // goes to the row under the drawing, where it reads "L —"; the Jaguar's two widest keys likewise.
+    {"n3ds", 720, 720, Variant::kNotMapped, "1 chips leave the drawing"},
+    {"jaguar", 720, 720, Variant::kNotMapped, "2 chips leave the drawing"},
+    // The DualShock's Square sits inside the diamond: with "Square: —" its chip's row pushes the line
+    // across Cross's middle on the Cube.
+    {"dualshock", 720, 720, Variant::kNotMapped, "%sbtn-square runs over btn-cross"},
+    // On monitors, the wide "Name: —" chips and the eight hotkeys' smaller drawing push a column's
+    // chips together: the 3DS's B (and A) line passes over its neighbour.
+    {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-b runs over btn-a"},
+    {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-a runs over btn-r"},
+    {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-r"},
+    {"n3ds", 0, 0, Variant::kHotkeys, "%sbtn-b runs over btn-a"},
+    {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over stick-l"},
+    {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over btn-zl"},
+    {"n64", 0, 0, Variant::kNotMapped, "%sbtn-start runs over dpad"},
+    {"xbox", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-a"},
+    {"jaguar", 0, 0, Variant::kNotMapped, "%sbtn-c runs over btn-b"},
+    // Number keypads (ColecoVision / Atari 5200 style): a key's line passes the side buttons beside the keys.
+    {"keypad", 0, 0, Variant::kNotMapped, "%skey-8 runs over btn-2"},
+    {"keypad", 0, 0, Variant::kNotMapped, "%skey-6 runs over btn-4"},
+    {"keypad", 0, 0, Variant::kNotMapped, "%skey-3 runs over btn-2"},
+    {"keypad", 0, 0, Variant::kHotkeys, "%skey-8 runs over btn-2"},
+    {"keypad", 0, 0, Variant::kHotkeys, "%skey-6 runs over btn-4"},
+};
+bool excepted(const std::string& id, Size sz, Variant v, const std::string& problem) {
+    for (const auto& e : kCalloutExceptions) {
+        const bool size = e.w == 0 ? !(sz.w == 720 && sz.h == 720) : sz.w == e.w && sz.h == e.h;
+        std::string p = e.problem;
+        if (p.compare(0, 2, "%s") == 0) p = "the leader of " + p.substr(2);
+        if (id == e.drawing && size && v == e.v && problem == p) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+// Cases 28-30 and 33: every drawing's callouts at every size, in four scenes (keys; an in-game label on
+// every chip; not mapped; eight hotkeys): no crossing leaders, no overlapping chips, no leader through a
+// chip or over another control (kGrazes: the outer half of a listed control allowed), no chip in the
+// strip where stripAllowed says so; kCalloutExceptions lists any other accepted problem.
+// NANO_CALLOUTS_ALL=1 lists every problem (for tuning controllers.json).
+TEST(ButtonMapLayout, CalloutsReadable) {
+    const Catalog& cat = *assets().catalog;
+    const bool all = getenv("NANO_CALLOUTS_ALL") != nullptr;
+    int checked = 0;
+    for (const auto& kv : cat.drawings) {
+        const Drawing& dr = kv.second;
+        if (dr.dynamicLabels || dr.anchors.empty()) continue;
+        for (const Variant v : {Variant::kKeys, Variant::kLabels, Variant::kNotMapped, Variant::kHotkeys})
+            for (const Size sz : kCalloutSizes) {
+                const std::string where = dr.id + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h) + variantName(v);
+                Layout L;
+                ASSERT_TRUE(layout(calloutScene(dr, v), assets(), sz.w, sz.h, &L)) << where;
+                if (getenv("NANO_CALLOUTS_SCALE"))
+                    for (const auto& it : L.items)
+                        if (it.drawing) printf("SCALE %s: %.4f body %dx%d px %d strip %d\n", where.c_str(), it.drawScale, L.body.w, L.body.h, L.bodyPx, L.stripRows);
+                for (const auto& p : calloutProblems(L, dr, v == Variant::kLabels, stripAllowed(sz, v))) {
+                    if (excepted(dr.id, sz, v, p)) continue;
+                    if (all) printf("CALLOUT %s: %s\n", where.c_str(), p.c_str());
+                    else EXPECT_TRUE(false) << where << ": " << p;
+                }
+                checked++;
+            }
+    }
+    EXPECT_GE(checked, 50 * 4 * 7);
+}
+
+// Case 34: the checks themselves (review 2026-12-16): a leader that cuts the outer half of another
+// control's circle is caught (the old half-radius rule missed it), one through a control with no chip
+// too, and a keypad key's line may pass over one other key but not two.
+TEST(ButtonMapLayout, CalloutRulesCatchALineThroughAButton) {
+    Drawing dr;
+    dr.id = "probe";
+    dr.vb[2] = 1000; dr.vb[3] = 1000;
+    auto anchor = [](const char* id, const char* kind, float x, float y) {
+        Anchor a; a.id = id; a.name = id; a.kind = kind; a.x = x; a.y = y; a.r = 40; a.side = "e"; return a;
+    };
+    dr.anchors = {anchor("btn-y", "button", 100, 500), anchor("btn-x", "button", 300, 470),
+                  anchor("key-1", "key", 100, 800), anchor("key-2", "key", 300, 800), anchor("key-3", "key", 500, 800)};
+    Layout L;
+    Item it;
+    it.drawing = true;
+    it.drawScale = 1;
+    it.drawBox = {0, 0, 1000, 1000};
+    // Y's line passes 28 px from X's centre (0.71 r: outside the old half-radius rule, inside its circle).
+    it.chips = {Rect{900, 215, 60, 30}};
+    it.lines = {Leader{900, 230, 140, 496}};
+    it.anchors = {"btn-y"};
+    L.items.push_back(it);
+    std::vector<std::string> p = calloutProblems(L, dr, false);
+    EXPECT_NE(p.end(), std::find(p.begin(), p.end(), "the leader of btn-y runs over btn-x")) << p.size();
+    // X has no chip and is still checked; with labels only the middle half counts.
+    std::vector<std::string> pl = calloutProblems(L, dr, true);
+    EXPECT_EQ(pl.end(), std::find(pl.begin(), pl.end(), "the leader of btn-y runs over btn-x"));
+    // key-1's line straight east over key-2 (allowed), then over key-3 too (not).
+    L.items[0].anchors = {"key-1"};
+    L.items[0].chips = {Rect{900, 785, 60, 30}};
+    L.items[0].lines = {Leader{900, 800, 140, 800}};
+    p = calloutProblems(L, dr, false);
+    EXPECT_EQ(p.end(), std::find(p.begin(), p.end(), "the leader of key-1 runs over key-2"));
+    EXPECT_NE(p.end(), std::find(p.begin(), p.end(), "the leader of key-1 runs over key-3"));
+    L.items[0].lines = {Leader{340, 800, 140, 800}};   // short: over no key
+    L.items[0].chips = {Rect{340, 785, 60, 30}};
+    p = calloutProblems(L, dr, false);
+    for (const auto& q : p) EXPECT_EQ(std::string::npos, q.find("runs over")) << q;
+}
+
+// Case 31: the 3DS (the owner's report): nothing under the drawing, each side's chips in the order of
+// their controls from top to bottom (keys only: with labels a chip may trade places to keep its line
+// off a button), the not-mapped chips name their control.
+TEST(ButtonMapLayout, N3dsCallouts) {
+    const Drawing* dr = assets().catalog->drawing("n3ds");
+    ASSERT_TRUE(dr != nullptr);
+    for (const auto& a : dr->anchors) EXPECT_NE("s", a.side) << a.id;
+    for (const bool labelled : {false, true})
+        for (const Size sz : kCalloutSizes) {
+            const std::string where = std::to_string(sz.w) + "x" + std::to_string(sz.h) + (labelled ? " labelled" : "");
+            Layout L;
+            ASSERT_TRUE(layout(calloutScene(*dr, labelled), assets(), sz.w, sz.h, &L));
+            const Item* d = nullptr;
+            for (const auto& it : L.items) if (it.drawing) d = &it;
+            ASSERT_TRUE(d != nullptr) << where;
+            for (const auto& c : d->chips) EXPECT_LE(c.b(), d->drawBox.b() + 1) << where << "\n" << dump(L);
+            for (const char side : {'w', 'e'}) {
+                if (labelled) break;
+                std::vector<std::pair<int, float>> chips;   // chip y, control y
+                for (size_t i = 0; i < d->chips.size(); i++) {
+                    const Anchor* a = dr->find(d->anchors[i]);
+                    if (a->side[0] == side) chips.push_back({d->chips[i].y, a->y});
+                }
+                std::sort(chips.begin(), chips.end());
+                for (size_t i = 1; i < chips.size(); i++)
+                    if (chips[i].second + 20 < chips[i - 1].second)   // a control well above the one before
+                        EXPECT_TRUE(false) << where << " side " << side << ": chip " << i << " out of order\n" << dump(L);
+            }
+        }
+    // Not mapped: "ZL: —", never a dash alone.
+    Scene s = calloutScene(*dr, false);
+    for (auto& r : s.rows) { r.keys = "\xE2\x80\x94"; r.dim = true; }
+    Layout L;
+    ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
+    int named = 0;
+    for (const auto& it : L.items)
+        for (const auto& t : it.texts)
+            if (t.role == Role::kChip) {
+                EXPECT_NE("\xE2\x80\x94", t.text);
+                named += t.text == "ZL: \xE2\x80\x94";
+            }
+    EXPECT_EQ(1, named);
+}
+
+// Case 32: the chips keep the panel's own text size when the hotkeys' wrapping shrinks the rest
+// (720x720: 24 px); a long label is shortened ("…"), never below kChipLabelMinChars.
+TEST(ButtonMapLayout, ChipTextSizeAndLabelFit) {
+    const Drawing* dr = assets().catalog->drawing("n3ds");
+    ASSERT_TRUE(dr != nullptr);
+    Scene s = calloutScene(*dr, true);
+    for (auto& r : s.rows) r.label = "Throw a very long rope";
+    for (int i = 0; i < 12; i++)   // long hotkeys: the body wraps and shrinks
+        s.hotkeys.push_back({"Anbernic + R1 + L1 + Start", "Save the state to slot " + std::to_string(i) + " and keep going on"});
+    Layout L;
+    ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
+    EXPECT_LT(L.bodyPx, 24) << dump(L);
+    int chips = 0;
+    const std::string shortest = chipLabel("Throw a very long rope", kChipLabelMinChars);
+    for (const auto& it : L.items)
+        for (const auto& t : it.texts)
+            if (t.role == Role::kChip) {
+                chips++;
+                EXPECT_EQ(24, t.px) << t.text;
+                EXPECT_NE(std::string::npos, t.text.find("\xE2\x80\xA6")) << t.text;   // shortened
+                EXPECT_GE(t.text.size(), shortest.size()) << t.text;
+            }
+    EXPECT_GT(chips, 0);
+    EXPECT_EQ("Jump", chipLabel("Jump", 4));
+    EXPECT_EQ("Thro\xE2\x80\xA6", chipLabel("Throw a very long rope", 4));
+    EXPECT_EQ("Throw\xE2\x80\xA6", chipLabel("Throw a very long rope", 6));   // the space before "…" dropped
+}
+
+// Case 35 (review 2026-12-16): a label is shortened only as far as the drawing needs, the widest chips
+// first. The GameCube on a 1280x720 monitor has room for "Right stick · Special move" whole; on the
+// Cube only the two stick chips are shortened, and they keep at least 7 letters (a fixed 30 % share
+// cut them to "Spec…"); "A · Jump" stays whole.
+TEST(ButtonMapLayout, StickLabelThatFitsIsWhole) {
+    const Drawing* dr = assets().catalog->drawing("gamecube");
+    ASSERT_TRUE(dr != nullptr);
+    Scene s = calloutScene(*dr, false);
+    for (auto& r : s.rows) {
+        if (r.anchor == "stick-l") r.label = "Item menu";
+        else if (r.anchor == "stick-r") r.label = "Special move";
+        else if (r.anchor == "btn-a") r.label = "Jump";
+    }
+    auto chipTexts = [&](int w, int h, Layout* L) {
+        EXPECT_TRUE(layout(s, assets(), w, h, L));
+        std::set<std::string> texts;
+        for (const auto& it : L->items)
+            for (const auto& t : it.texts)
+                if (t.role == Role::kChip) texts.insert(t.text);
+        return texts;
+    };
+    Layout L;
+    std::set<std::string> texts = chipTexts(1280, 720, &L);
+    EXPECT_EQ(1u, texts.count("Left stick \xC2\xB7 Item menu")) << dump(L);
+    EXPECT_EQ(1u, texts.count("Right stick \xC2\xB7 Special move")) << dump(L);
+    EXPECT_EQ(1u, texts.count("A \xC2\xB7 Jump")) << dump(L);
+    EXPECT_EQ(0, L.stripRows) << dump(L);
+    texts = chipTexts(720, 720, &L);
+    EXPECT_EQ(1u, texts.count("A \xC2\xB7 Jump")) << dump(L);
+    int sticks = 0;
+    for (const auto& t : texts) {
+        const std::string dot = " \xC2\xB7 ";
+        if (t.rfind("Left stick" + dot, 0) != 0 && t.rfind("Right stick" + dot, 0) != 0) continue;
+        sticks++;
+        const std::string label = t.substr(t.find(dot) + dot.size());
+        const bool cut = label.size() >= 3 && label.compare(label.size() - 3, 3, "\xE2\x80\xA6") == 0;
+        EXPECT_GE(cut ? label.size() - 3 : label.size(), 7u) << t;
+    }
+    EXPECT_EQ(2, sticks) << dump(L);
+    EXPECT_EQ(0, L.stripRows) << dump(L);
 }

@@ -522,7 +522,22 @@ bool appPrefsRead(const std::string& path, std::string* out, const std::string& 
     return pathExists(path + ".bak") ? appFileRead(path + ".bak", out, root) : appFileRead(path, out, root);
 }
 
-bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root) {
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1 << 0)
+#endif
+
+bool moveIntoPlaceIfFree(int dfd, const std::string& from, const std::string& to) {
+    // renameat2(RENAME_NOREPLACE) by its number (the C library's wrapper is newer than some hosts' and Android
+    // before API 30); a file system without it gets a hard link, which fails on a name that exists just the same.
+    if (syscall(SYS_renameat2, dfd, from.c_str(), dfd, to.c_str(), RENAME_NOREPLACE) == 0) return true;
+    if (errno != EINVAL && errno != ENOSYS) return false;   // EEXIST: something is there now
+    if (linkat(dfd, from.c_str(), dfd, to.c_str(), 0) != 0) return false;
+    unlinkat(dfd, from.c_str(), 0);
+    return true;
+}
+
+static bool appFileWriteAs(const std::string& path, const std::string& text, const RunFn& run, const std::string& root,
+                           bool create) {
     if (appOwnerUid(path, root) == -2) return false;   // the app's folder is a link, or not there
     const std::string dir = dirName(path), name = baseName(path);
     int dfd;
@@ -555,6 +570,12 @@ bool appFileWrite(const std::string& path, const std::string& text, const RunFn&
         close(dfd);
         return false;
     }
+    struct stat bak;
+    // create: only where neither the file nor SharedPreferences' backup of it is there.
+    if (create && (had || fstatat(dfd, (name + ".bak").c_str(), &bak, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)) {
+        close(dfd);
+        return false;
+    }
     // Named for this thread: two writers of one file (romseed's worker and the settings sync) never
     // share a temporary, which one could rename over the file half written (review51).
     // It still ends in .nanotmp, which the settings sync never copies (emusync's skipped names).
@@ -574,15 +595,25 @@ bool appFileWrite(const std::string& path, const std::string& text, const RunFn&
     if (fchown(fd, dst.st_uid, dst.st_gid) != 0) { ALOGW("appfile: chown %s failed", path.c_str()); ok = false; }
     if (fchmod(fd, had ? (old.st_mode & 0777) : 0600) != 0) ok = false;
     ok = close(fd) == 0 && ok;
-    if (!ok || renameat(dfd, tmp.c_str(), dfd, name.c_str()) != 0) {
+    // create: the last step itself refuses a file the app saved after the checks above (review53: a check
+    // then a rename would have replaced it).
+    if (!ok || !(create ? moveIntoPlaceIfFree(dfd, tmp, name) : renameat(dfd, tmp.c_str(), dfd, name.c_str()) == 0)) {
         unlinkat(dfd, tmp.c_str(), 0);
         close(dfd);
         return false;
     }
-    unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
+    if (!create) unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
     close(dfd);
     if (run && run({"/system/bin/restorecon", path}, nullptr, 60000) != 0) ALOGW("appfile: restorecon %s failed", path.c_str());
     return true;
+}
+
+bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root) {
+    return appFileWriteAs(path, text, run, root, false);
+}
+
+bool appFileCreate(const std::string& path, const std::string& text, const RunFn& run, const std::string& root) {
+    return appFileWriteAs(path, text, run, root, true);
 }
 
 }  // namespace nanobios

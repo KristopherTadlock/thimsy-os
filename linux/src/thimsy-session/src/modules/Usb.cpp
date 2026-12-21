@@ -28,11 +28,22 @@ void UsbModule::declare(Declarations& d) {
 
 bool UsbModule::start(Context& ctx) {
     if (!io_) io_ = makeUsbIo(ctx);
+    ensureSupported(ctx);
+    return true;
+}
+
+// The supported decision (Usb.h): made at the start, and made again while the reason it failed
+// can change under a running session -- a port in host role at boot, a controller that probes
+// later, configfs not ready. device.json's block cannot change, so its absence is final.
+bool UsbModule::ensureSupported(Context& ctx) {
+    if (conn_.supported()) return true;
     std::string why;
     bool supported = gadgetFrom(ctx.device(), &gadget_, &why);
+    retryable_ = false;
     if (supported && !io_->udcExists(gadget_.udc)) {
         why = "no UDC " + gadget_.udc;
         supported = false;
+        retryable_ = true;
     }
     // A connection a session before left whole is taken over; anything less is cleared.
     const pid_t live = supported ? io_->liveConnection(gadget_.udc) : 0;
@@ -40,18 +51,24 @@ bool UsbModule::start(Context& ctx) {
         io_->clearLeftover();
         const std::string model = ctx.device()["model"].asString();
         if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), &why)) {
-            ctx.kmsg("no file transfer: " + why);
+            if (why != unsupportedWhy_) ctx.kmsg("no file transfer: " + why);
             supported = false;
+            retryable_ = true;
         }
     }
     ctx.store().set(kSupportedKey, supported ? "1" : "0");
     conn_ = Connection(supported, gadget_.cable == "udc");
     if (!supported) {
-        ctx.log("no file transfer: " + why);
+        if (why != unsupportedWhy_) ctx.log("no file transfer: " + why);
+        unsupportedWhy_ = why;
         ctx.store().set(kStateKey, "");
         ctx.store().set(kResponderKey, "");
-        return true;
+        if (retryable_) ctx.setTimerIn(kTick, kSupportedRetryMs);
+        return false;
     }
+    if (!unsupportedWhy_.empty()) ctx.log("file transfer is supported now (" + gadget_.udc + ")");
+    unsupportedWhy_.clear();
+    retryable_ = false;
     if (live > 0) adopt(ctx, live);
     readDrives(ctx);
     readCable(ctx);
@@ -143,21 +160,25 @@ void UsbModule::stop(Context& ctx) {
 
 std::string UsbModule::onRequest(Context& ctx, const Request& r) {
     if (r.arg != kTransferOn) return "error:unknown request usb:" + r.arg;
-    if (!conn_.supported()) return "error:unsupported";
+    if (!ensureSupported(ctx)) return "error:unsupported";
     conn_.transferOn(ctx.now());
     run(ctx);
     return "ok";
 }
 
 void UsbModule::onUevent(Context& ctx, const Uevent&) {
-    if (!conn_.supported()) return;
+    // A udc or extcon uevent is the controller arriving (or its role changing): the moment an
+    // unsupported gadget may become supported (Usb.h).
+    if (!ensureSupported(ctx)) return;
     readCable(ctx);
     if (conn_.active()) conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
     run(ctx);
 }
 
 void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
-    if (!conn_.supported()) return;
+    // Nano's first frame is a retry moment; a volumes change is not (it comes often at boot, and
+    // the timer and the uevents already cover a controller arriving).
+    if (!conn_.supported() && !(key == kFirstFrameKey && ensureSupported(ctx))) return;
     if (key == kFirstFrameKey && value == "1") {
         conn_.setReady(ctx.now());
     } else if (key == kVolumesSerialKey) {
@@ -167,7 +188,7 @@ void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::st
 }
 
 void UsbModule::onTimer(Context& ctx, int) {
-    if (!conn_.supported()) return;
+    if (!ensureSupported(ctx)) return;   // the retry timer, while unsupported
     if (gadget_.cable == "udc") readCable(ctx);
     if (conn_.active()) conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
     conn_.tick(ctx.now());
@@ -175,7 +196,11 @@ void UsbModule::onTimer(Context& ctx, int) {
 }
 
 void UsbModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) {
-    if (!conn_.supported()) return;
+    if (!conn_.supported()) {
+        // The wake is another moment the controller may have come up in its device role.
+        if (phase == SleepPhase::PostWake && id == kStepOn) ensureSupported(ctx);
+        return;
+    }
     if (phase == SleepPhase::PreSuspend && id == kStepOff) {
         // The computer sees an unplug, before the sync; umtprd is never frozen while bound.
         conn_.sleep(ctx.now());

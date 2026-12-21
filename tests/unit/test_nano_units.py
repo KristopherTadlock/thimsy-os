@@ -15,7 +15,7 @@ test and NanoJson, and Nano mode's pop-ups (NanoPrompt) with theirs, and the hot
 discs, RetroArch's disc index file, Nano's record of the last disc) with theirs.
 The sources are what the release ships (arrangement.shipped_text): on the fork's linux branch,
 nano/ first (Nano's source as files, which the patch's Nano block is generated from,
-docs/linux/IMPLEMENTATION.md A); else the files patches/thimsy/0001-thimsy.patch creates (an AOSP
+docs/linux/IMPLEMENTATION.md A); else the files the Thimsy patch creates (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
 USB controller's mode file in debugfs.
@@ -31,7 +31,6 @@ from tests.unit import test_screen_arrangement as arrangement
 NANO = "frameworks/base/cmds/gammaos-nano"
 # Nano's source as files (the fork's linux branch); absent on nano-144.
 NANO_FILES = os.path.join(util.ROOT, "nano")
-PATCH = arrangement.PATCH
 # The GoogleTest stand-in: libthimsy's (the fork's linux branch, where Nano's host build uses it too),
 # else the old one in tests/fixtures (nano-144, which has no libthimsy/).
 GTEST_LIBTHIMSY = os.path.join(util.ROOT, "libthimsy", "testing")
@@ -69,6 +68,9 @@ PROGRAMS = {
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
+    "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
+    "padaxes": ("NanoPadAxes.h", None, "test/unit/NanoPadAxes_test.cpp"),
+    "overlaygate": ("NanoOverlayGate.h", None, "test/unit/NanoOverlayGate_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (its digests go through
@@ -84,6 +86,12 @@ NO_SYNC = os.path.join(util.TESTS, "fixtures", "nano_filejob", "nosync.cpp")
 MULTI = {
     "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
     "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
+    # hakuX's ROM folders (NanoHakuxSetup: which folders it is given and their grants; drives52 added it
+    # here for the card's folder names, "Roms/Microsoft Xbox").
+    "hakuxsetup": (ENGINE_HELPERS + ("NanoHakuxSetup.cpp",), "test/unit/NanoHakuxSetup_test.cpp"),
+    # An earlier build's MaliSX2 moved to the image's release in Dolphin, ARMSX2, hakuX and GPU Drivers
+    # (NanoMaliSx2Upgrade; malisx2up53): zips read with the BIOS catalogue's zip reader, meta.json with NanoJson.
+    "malisx2up": (ENGINE_HELPERS + ("NanoMaliSx2Upgrade.cpp", "NanoJson.cpp"), "test/unit/NanoMaliSx2Upgrade_test.cpp"),
     # The BIOS installer: its catalogue and matchers, its path helpers, and its worker end to end
     # (gammaos_nano_bios_e2e_tests: with Nano's own translations and JSON, as Soong builds it).
     "bioscatalog": (ENGINE_HELPERS, "test/unit/NanoBiosCatalog_test.cpp"),
@@ -92,25 +100,55 @@ MULTI = {
                    "test/e2e/NanoBiosWorker_e2e_test.cpp"),
 }
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
-MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h")}
+MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"), "hakuxsetup": ("NanoHakuxSetup.h",),
+                 "malisx2up": ("NanoMaliSx2Upgrade.h", "NanoJson.h")}
 # The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here
 # since review44 round 1): its helpers and headers, the arcade tables' reader among them (arcade44;
 # the ES-DE tables are the AOSP tree's, which the patch leaves alone), and the data it reads, which
 # the patch creates (the catalogue and the fixture trees, one of them binary), taken with git apply.
 READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
+                                    "NanoButtonLabels.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
-READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoDigest.h",
+READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadStandard.h", "NanoSystemsHeal.h",
                    "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
-READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
+# (wiibmap53: the dolphinwii and azahar lines were two assignments after a merge, the second dropping
+# the Wii fixtures; one tuple with both.)
+READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii",
+                "test/fixtures/azahar")
+# The button map's pad model and Nano's own pads (NanoButtonMap_test, NanoButtonMapNano_test; xboxpad52):
+# the readers' program with the device keys (NanoDeviceKeys, which reads Android's properties and the
+# key table through libbase: tests/fixtures/nano_buttonmap/stubs has the two libbase headers it takes).
+# Soong builds NanoDeviceKeys.cpp without -Wextra's missing-field-initializers (its Key{} lists).
+BMAP_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
+BMAP_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
+BMAP_STUBS = os.path.join(util.TESTS, "fixtures", "nano_buttonmap", "stubs")
+BMAP_FLAGS = {"NanoDeviceKeys.cpp": ["-Wno-missing-field-initializers"]}
+# The button map's core (NanoButtonMap_test, NanoButtonMapNano_test: the pad model, the context, build();
+# bmapyaba53): the readers' program with the device-key table (NanoDeviceKeys.cpp, through libbase stand-ins).
+BMAPCORE_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
+BMAPCORE_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
+BMAPCORE_DATA = READERS_DATA + ("test/fixtures/devkeys",)
+BMAPCORE_STUBS = BMAP_STUBS
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
+    # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
+    # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
+    "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
+                  "test/unit/NanoDockState_test.cpp"),
     # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
-    "romseed": (("NanoRomSeed.h", "NanoStorageNames.h"), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
+    "romseed": (("NanoRomSeed.h", "platform/seams/StorageNames.h"), ("NanoRomSeed.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoRomSeed_test.cpp"),
+    # M64Plus FZ's library written by Nano (NanoM64Library, romseed53-3 (b)): zlib for zipped ROMs.
+    "m64library": (("NanoRomSeed.h", "NanoM64Library.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
+                    "test/unit/nano_test_zip.h"), ("NanoRomSeed.cpp", "NanoM64Library.cpp"),
+                   "test/unit/NanoM64Library_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
+    # The Button Map's edit mode (NanoButtonLabelEdit, wiibmap53; pure, the No / Yes box of NanoConfirm.h).
+    "labeledit": (("NanoButtonLabelEdit.h", "NanoConfirm.h"), ("NanoButtonLabelEdit.cpp",),
+                  "test/unit/NanoButtonLabelEdit_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
                "test/unit/NanoPrompt_test.cpp"),
     # Multi-disc games (NanoDiscs): an .m3u's discs, RetroArch's disc index file (.ldci) and Nano's own
@@ -136,8 +174,14 @@ PLAIN = {
                    ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
     # Item dolfix: a game URI's folders spelled as the volume lists them (NanoLaunch's volumePrefixLength
     # and diskSpelling), apart from NanoLaunch_test, which needs NanoJson and the launch templates.
-    "launchdisk": (("NanoLaunch.h", "NanoStorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
-                   ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
+    "launchdisk": (("NanoLaunch.h", "platform/seams/StorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                   ("NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoLaunchDisk_test.cpp"),
+    # Item flycastapp52-1: opening an app itself (NanoLaunch's plainApp functions).
+    "applaunch": (("NanoLaunch.h",), ("NanoLaunch.cpp",), "test/unit/NanoAppLaunch_test.cpp"),
+    # The drives the folder workers wait for, and the rest of the systems' repair (NanoSystemsHeal; drives52).
+    "systemsheal": (("NanoSystemsHeal.h", "NanoEsdeSystemName.h", "NanoEsdeSystemNames.inc", "NanoEsdeEmulators.inc", "test/unit/nano_test_fs.h",
+                     "test/unit/nano_test_util.h"), ("NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp"),
+                    "test/unit/NanoSystemsHeal_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
@@ -157,7 +201,7 @@ def nano_sources(rels, patch_text=None):
     nano/ first on the fork's linux branch, else as the patch creates them, never a stale AOSP
     tree's copy (None for a file none of them gives). PATCH_TEXT: the patch, read when not given."""
     if patch_text is None:
-        patch_text = util.slurp(PATCH, text=True)
+        patch_text = util.thimsy_patch(text=True)
     return [arrangement.shipped_text(patch_text, f"{NANO}/{rel}") for rel in rels]
 
 
@@ -188,7 +232,7 @@ class HostTests(util.TestCase):
             files = []
             rels = [rel for rel in PROGRAMS[name] if rel]
             extra = list(PROGRAM_HEADERS.get(name, ()))
-            for rel, text in zip(rels + extra, sources_or_skip(self, rels + extra, util.slurp(PATCH, text=True))):
+            for rel, text in zip(rels + extra, sources_or_skip(self, rels + extra, util.thimsy_patch(text=True))):
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
@@ -223,12 +267,14 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, list(libs))
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), env_extra=None):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None,
+                              includes=(), flags=None):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
         them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
         test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
-        them), built with that warning off."""
+        them), built with that warning off. INCLUDES: more stand-in folders, searched before
+        FILEJOB_STUBS. FLAGS: more compiler flags per helper (its path)."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -237,7 +283,7 @@ class HostTests(util.TestCase):
         rels = list(headers) + list(helpers) + [test]
         work = tempfile.mkdtemp(prefix="thimsy-nano-")
         try:
-            for rel, text in zip(rels, sources_or_skip(self, rels, util.slurp(PATCH, text=True))):
+            for rel, text in zip(rels, sources_or_skip(self, rels, util.thimsy_patch(text=True))):
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
@@ -247,7 +293,8 @@ class HostTests(util.TestCase):
                 tree = os.path.join(work, "data")
                 os.makedirs(tree)
                 self.assertOk(util.run(["git", "apply", "--whitespace=nowarn"]
-                                       + [f"--include={NANO}/{d}/*" for d in data] + [PATCH], cwd=tree, timeout=300))
+                                       + [f"--include={NANO}/{d}/*" for d in data]
+                                       + [util.thimsy_patch_file(work)], cwd=tree, timeout=300))
                 nano = os.path.join(tree, NANO)
                 for d in data:
                     self.assertTrue(os.listdir(os.path.join(nano, d)), d)
@@ -257,11 +304,19 @@ class HostTests(util.TestCase):
             objs = []
             for rel in helpers:
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
-                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"]
-                                       + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
+                extra = (["-Wno-deprecated-declarations"]
+                         if rel == "NanoBiosCatalog.cpp" or rel in deprecated else [])
+                extra += (flags or {}).get(rel, [])
+                if rel == "NanoDeviceKeys.cpp" and "-Wno-missing-field-initializers" not in extra:
+                    extra.append("-Wno-missing-field-initializers")   # its key table (no -Wextra in Soong)
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
+                                       + [a for i in includes for a in ("-I", i)]
+                                       + ["-I", FILEJOB_STUBS, "-I", work, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
                 objs.append(obj)
             exe = os.path.join(work, name)
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN
+            extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
+                                   + [a for i in includes for a in ("-I", i)]
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
@@ -324,15 +379,23 @@ class HostTests(util.TestCase):
                      "GcXboxE2e.ADashboardZipWithNoDataFolderIsSaid",
                      "GcXboxE2e.APartlyInstalledDashboardHasNoXbeAndIsNotCalledInstalled",
                      "GcXboxE2e.AKnownIplInPlaceIsNotCalledUnverified", "GcXboxE2e.AnUnknownMpalIplGoesToTheNtscFolders",
-                     "GcXboxE2e.XboxFilesWithoutADashboardSaySo"):
+                     "GcXboxE2e.XboxFilesWithoutADashboardSaySo",
+                     "SaturnE2e.TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile",
+                     "SaturnE2e.ADeviceInJapanTakesTheJapaneseFile", "SaturnE2e.AVersionNoteTheAppMadeIsKept",
+                     "SaturnE2e.AChoiceMadeInTheAppIsKeptAndAGoneFileIsReplaced",
+                     "SaturnE2e.TheSpareNameIsTakenWhenItIsAllThereIs", "SaturnE2e.WithoutTheAppNothingIsMadeForIt"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("bioscatalog")
         for name in ("BiosCatalog.FilesAreConsistent", "BiosCatalog.GameCubeIplsGoWhereDolphinTakesThem",
-                     "BiosCatalog.XboxDashboardGoesToHakuXsCDrive", "BiosMatchers.GcIplHeader", "BiosMatchers.GcIplCheck",
+                     "BiosCatalog.XboxDashboardGoesToHakuXsCDrive", "BiosCatalog.SaturnFilesAlsoGoToYabaSanshiro2",
+                     "BiosMatchers.GcIplHeader", "BiosMatchers.GcIplCheck",
                      "BiosMatchers.ZipDashboard", "BiosMatchers.ZipMemberRead", "BiosMatchers.HashFile"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("biosutil")
-        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces"):
+        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces",
+                     # review53 (romseed53-7): a settings file Nano makes goes in only where none is, to the last step.
+                     "AppFiles.CreateMakesAFileOnlyWhereNoneIs", "AppFiles.CreateRefusesWhereOnlyTheBackupIs",
+                     "AppFiles.CreateMakesTheFolderAnAppNeverMade", "AppFiles.MoveIntoPlaceIfFreeNeverReplaces"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_button_map_readers(self):
@@ -351,9 +414,127 @@ class HostTests(util.TestCase):
                      "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots",
                      "ButtonMapArcade.MameSf2ProfilesOnAndOff", "ButtonMapArcade.MameCfgOverTheLayout",
                      "ButtonMapArcade.ThimsysNamesInEachCore", "ButtonMapArcade.MameDefaultCfgButtonTheGameLacks",
-                     "ButtonMapArcade.DeviceTypeFromAnOverride"):
+                     "ButtonMapArcade.DeviceTypeFromAnOverride",
+                     # xboxpad52: the virtual pad's triggers are axes only
+                     "ButtonMapXboxPad.RetroArchTriggersAndStateHotkeysOnTheAxes",
+                     "ButtonMapXboxPad.RetroArchLeftoverPinsOnTheVirtualPad", "ButtonMapXboxPad.DolphinAxisTokens",
+                     "ButtonMapXboxPad.AzaharAxisAndLeftoverKey", "ButtonMapXboxPad.AzaharZlZrMovedToTheAxesByTheTriggerPins",
+                     # azahar53: Azahar 2127's binds in config.ini of its user folder
+                     "ButtonMapAzahar.Config2127IniIsRead", "ButtonMapAzahar.Config2127KeyAndAxisDirections",
+                     "ButtonMapAzahar.Config2127NothingBoundAndBeforeTheFirstRun",
+                     "ButtonMapAzahar.Config2127AsAzaharResavesIt",
+                     "ButtonMapXboxPad.PpssppDefaultsUseTheTriggerAxes",
+                     "ButtonMapXboxPad.EmulatorsThatPressTheKeyFromTheAxis",
+                     "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys",
+                     # bmapyaba53: YabaSanshiro 2's keymap_v2.json (build 52 had no reader for it), and the
+                     # context over an app started outside Nano after a Nano launch of another game.
+                     "ButtonMapYabaSanshiro2.OwnersBeetleLayout", "ButtonMapYabaSanshiro2.ByPositionThroughGammapad",
+                     "ButtonMapYabaSanshiro2.EarlierLayout", "ButtonMapYabaSanshiro2.NoFileGammapadGetsGenericXbox",
+                     "ButtonMapYabaSanshiro2.NoFileRg405vSwapsFaces",
+                     "ButtonMapYabaSanshiro2.BrokenJsonAndMissingKeyGiveLoadDefault",
+                     "ButtonMapYabaSanshiro2.DuplicateCodeLaterKeyWins", "ButtonMapYabaSanshiro2.Unbound65535",
+                     "ButtonMapYabaSanshiro2.StartXYZMenuChord", "ButtonMapYabaSanshiro2.OverTheGameHasAReader",
+                     "ButtonMapYabaSanshiro2.NumbersPastInt64Clamp",
+                     # wiictl53: Dolphin's Wii Remote through Thimsy's profiles (test/fixtures/dolphinwii), the
+                     # GameSettings -> profile chain, Wii or GameCube by the disc, the expression forms, and the
+                     # owner's unbound Wii Remote 1 as dimmed rows instead of a blank drawing.
+                     "ButtonMapDolphin.WiiUnbound", "ButtonMapDolphin.WiiNunchuk", "ButtonMapDolphin.WiiSideways",
+                     "ButtonMapDolphin.WiiUpright", "ButtonMapDolphin.WiiClassic", "ButtonMapDolphin.WiiSkywardSwordLayers",
+                     "ButtonMapDolphin.WiiMarioGalaxyUprightToggle", "ButtonMapDolphin.WiiMetroidOtherMFirstPerson",
+                     "ButtonMapDolphin.WiiMetroidPrime3Gestures", "ButtonMapDolphin.WiiGesturesGrip",
+                     "ButtonMapDolphin.WiiSluggersSwing", "ButtonMapDolphin.WiiNunchukPlusPulls",
+                     "ButtonMapDolphin.WiiProfileThroughGameSettings", "ButtonMapDolphin.WiiSourceNoneAndReal",
+                     "ButtonMapDolphin.WiiGameCubePortView", "ButtonMapDolphin.DiscMagic",
+                     "ButtonMapDolphin.ExpressionForms", "ButtonMapDolphin.EveryShippedProfileParses",
+                     "ButtonMapDolphin.WiiMotionSensorRow",
+                     # wiibmap53: per-game labels, Thimsy's Wii actions (games.json) and arcade names
+                     "ButtonMapLabels.WiiMarioGalaxyActions", "ButtonMapLabels.WiiSluggersSwingSplit",
+                     "ButtonMapLabels.WiiSkywardSwordSplit", "ButtonMapLabels.WiiTwilightPrincessDpad",
+                     "ButtonMapLabels.WiiActionsOnlyForTheSameKindOfLayout", "ButtonMapLabels.UserLabelsWinAndSplit",
+                     "ButtonMapLabels.UnknownGameIsNotEditable", "ButtonMapLabels.ActionOnAnUnboundControlIsIgnored",
+                     "ButtonMapLabels.GameCubeRowsHaveTheirOwnIds", "ButtonMapLabels.ArcadeNamesAreDefaults",
+                     "ButtonMapLabels.PpssppKeyFromTheDisc",
+                     "ButtonMapLabels.DpadFoldsOnlyWithOneLabelAndNoLabelsChangeNothing"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
-        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 60)
+        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 70)
+
+    def test_button_labels(self):
+        """wiibmap53: per-game Button Map labels (all of test/unit/NanoButtonLabels_test.cpp): each game's key,
+        a label's cleaning, the labels file (a damaged or newer file never written over, atomic 0600 writes,
+        unknown fields kept), the order of the user's and Thimsy's labels and where the file is; and the
+        edit mode's state machine (NanoButtonLabelEdit_test.cpp)."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        proc = self.build_and_run_sources("labels", READERS_HEADERS, READERS_HELPERS,
+                                          "test/unit/NanoButtonLabels_test.cpp", ["-lcrypto", "-lz"],
+                                          deprecated=("NanoButtonMapReaders.cpp",))
+        for name in ("ButtonLabels.GameKeys", "ButtonLabels.CleanLabel", "ButtonLabels.GroupsAndPriority",
+                     "ButtonLabels.Store", "ButtonLabels.UnknownFieldsKeptAndNewerAndDamagedFilesLeftAlone",
+                     "ButtonLabels.ApplyEditOnText", "ButtonLabels.Path",
+                     # the wiibmap53 review: an empty file is no file, no file made for nothing, one row's
+                     # edit clears what would still show over it, a newer file not moved to the card
+                     "ButtonLabels.EmptyFileIsNoFile", "ButtonLabels.NoFileMadeForNothing",
+                     "ButtonLabels.RowEditsClearWhatWouldShow", "ButtonLabels.FileMovable"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = self.build_and_run_plain("labeledit")
+        for name in ("ButtonLabelEdit.SelectStopsAtTheEnds", "ButtonLabelEdit.RowCommands",
+                     "ButtonLabelEdit.ResetAllAsksAndOpensOnNo", "ButtonLabelEdit.Taps",
+                     "ButtonLabelEdit.SelectionKeptByControlAfterARebuild"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_button_map_core(self):
+        """The button map's core (all of test/unit/NanoButtonMap_test.cpp and NanoButtonMapNano_test.cpp,
+        which only Soong's unit test module built before bmapyaba53): the pad model, what the chord is over
+        and build(). YabaSanshiro 2 over its game is the Saturn; Nano's launch record (launch_system,
+        launch_game) counts only for the app Nano launched (or another package of its emulator), so an
+        app started outside Nano after a Nano launch of another game gets its own console. The shipped
+        systems' check (EveryShippedSystemHasAMap) needs the AOSP tree's emulator catalogue: skipped here."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        for test, names in (("test/unit/NanoButtonMap_test.cpp",
+                             ("ButtonMapContext.OverAnApp", "ButtonMapContext.YabaSanshiro2IsTheSaturn",
+                              "ButtonMapContext.StaleLaunchSystemIgnoredForOtherApp",
+                              # wiibmap53 review: the labels' key from Game Options and over the game agree
+                              "ButtonMapContext.LabelsKeyHasTheRomsOwnSystem", "ButtonMapContext.QuickMenuMapRow")),
+                            ("test/unit/NanoButtonMapNano_test.cpp",
+                             ("ButtonMapOverApp.StandalonesBrowsersAndTheRest",))):
+            proc = self.build_and_run_sources("bmapcore", BMAPCORE_HEADERS, BMAPCORE_HELPERS, test, ["-lcrypto", "-lz"],
+                                              data=BMAPCORE_DATA, deprecated=("NanoButtonMapReaders.cpp",),
+                                              includes=(BMAPCORE_STUBS,))
+            for name in names:
+                self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def build_and_run_bmap(self, name, test, data):
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        return self.build_and_run_sources(name, BMAP_HEADERS, BMAP_HELPERS, test, ["-lcrypto", "-lz"], data=data,
+                                          deprecated=("NanoButtonMapReaders.cpp",), includes=(BMAP_STUBS,),
+                                          flags=BMAP_FLAGS)
+
+    def test_button_map_pad_model(self):
+        """The button map's pad model (all of test/unit/NanoButtonMap_test.cpp, which only Soong's unit
+        test module built before xboxpad52). xboxpad52: gammapad's virtual pad has the triggers as axes
+        only, LTRIGGER/BRAKE and RTRIGGER/GAS with no key 104/105, Nano's BTN_TL2/BTN_TR2 kept
+        (VirtualPadTriggersAreAxesOnly); persist.gammaos.gamepad.digital_triggers non-zero, read as
+        gammapad reads it, brings the keys back, and only the default 045e:0b13 identity loses them
+        (DigitalTriggersProperty); the hotkey settings' BUTTON_L2/BUTTON_R2 still name the triggers
+        (TriggerNamesOnAnAxesOnlyPad)."""
+        proc = self.build_and_run_bmap("bmap", "test/unit/NanoButtonMap_test.cpp", BMAPCORE_DATA)
+        for name in ("ButtonMapPad.VirtualPadTriggersAreAxesOnly", "ButtonMapPad.DigitalTriggersProperty",
+                     "ButtonMapSetting.TriggerNamesOnAnAxesOnlyPad", "ButtonMapPad.AxesHatAndTriggers",
+                     "ButtonMapPad.SpecParsesTheCubesTable", "ButtonMapHotkeys.ChordRowsFollowTheProfileAndProperties"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_button_map_nano_pads(self):
+        """Nano's own pads in the button map (all of test/unit/NanoButtonMapNano_test.cpp): the built-in
+        pad's table, the model per device, the chord keys PhoneWindowManager and Nano take (the devkeys
+        cases), and the hotkeys that take a button from the map."""
+        proc = self.build_and_run_bmap("bmapnano", "test/unit/NanoButtonMapNano_test.cpp",
+                                       READERS_DATA + ("test/fixtures/devkeys",))
+        for name in ("ButtonMapPads.TableIsTheBuiltInPad", "ButtonMapPads.ModelPerDevice",
+                     "ButtonMapPads.ChordKeycodeSameCasesAsPhoneWindowManager", "ButtonMapPads.ChordEvdevForNanoAndDrasticNano",
+                     "ButtonMapTake.FollowsGammapadAndTheSwap"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_appfiles(self):
         """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
@@ -366,6 +547,81 @@ class HostTests(util.TestCase):
                      "SdCardPlace.AFakeRootsCard", "AzaharMove.OnlyItsOwnFolders",
                      "AzaharMove.GameExtensions"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_hakux_setup(self):
+        """hakuX's ROM folders (all of test/unit/NanoHakuxSetup_test.cpp; drives52): a folder below a ROMs
+        folder by any name a user gives one (spaces, its own case: the RG Cube's "Roms/Microsoft Xbox"), never
+        ".", "..", a control character, ':', '|' or '\\'; its URI and back; which folders are given and taken."""
+        proc = self.build_and_run_multi("hakuxsetup")
+        for name in ("HakuxSetup.FolderOf", "HakuxSetup.LongFolderNamesAndTheCubesCardAreGiven", "HakuxSetup.Uris"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_malisx2_upgrade(self):
+        """Owner 2026-12-16, "update to the latest MaliSX2" (all of test/unit/NanoMaliSx2Upgrade_test.cpp): an install
+        updated from an earlier build has its MaliSX2 0.6.1 (or ARMSX2's 0.4.0) moved to the image's 0.7.1 in place:
+        Dolphin's driver (GFX.ini untouched, a pick of the system driver kept), ARMSX2's folders under their old
+        names (so the picks that name them keep working), hakuX's list and the driver in use when it came from that
+        package, and the copy in /sdcard/GPU Drivers. A fresh install has nothing to move; a driver the user chose
+        (PanVK, a MaliSX2 release Thimsy never shipped, a zip of the same name with other contents) is left; a
+        second run changes nothing; a running app (Dolphin, ARMSX2 or hakuX) is left for the next run; a game
+        starting stops the run before its next write; a run cut off part way is finished and the temp files it left
+        are removed (only appFileWrite's for the driver's files); a write that fails is tried again; hakuX's driver in
+        use is moved only with the new zip in its list (copied there when the list's old zip was missing or not
+        Thimsy's; left when another malisx2-0.7.1.zip is there); a 0.4.0 zip in /sdcard/GPU Drivers is replaced;
+        the three real releases' meta.json texts parse and match the CRC-32s in the release table."""
+        proc = self.build_and_run_multi("malisx2up")
+        for name in ("MaliSx2Meta.VersionOnlyOfMaliSx2sOwnMeta", "MaliSx2Meta.EarlierReleasesAreThimsysShippedOnes",
+                     "MaliSx2Package.TheImagesOneNewRelease", "MaliSx2Upgrade.FreshInstallHasNothingToMove",
+                     "MaliSx2Upgrade.DolphinsThimsyDriverMovesInPlaceAndStaysPicked",
+                     "MaliSx2Upgrade.DolphinTheUsersChoiceStays",
+                     "MaliSx2Upgrade.Armsx2ThimsyFoldersMoveInPlaceKeepingTheirNames",
+                     "MaliSx2Upgrade.HakuxListAndTheDriverInUse", "MaliSx2Upgrade.HakuxOnAnotherDriverKeepsIt",
+                     "MaliSx2Upgrade.GpuDriversCopyIsReplaced", "MaliSx2Upgrade.ASecondRunChangesNothing",
+                     "MaliSx2Upgrade.ARunningAppIsLeftForTheNextRun", "MaliSx2Upgrade.ARunCutOffPartWayIsFinished",
+                     "MaliSx2Upgrade.AWriteThatFailsIsTriedAgain", "MaliSx2Meta.RealReleasesMetaText",
+                     "MaliSx2Meta.LeftoverTempNames", "MaliSx2Upgrade.LeftoverTempFilesAreRemoved",
+                     "MaliSx2Upgrade.Armsx2RunningIsLeftForTheNextRun", "MaliSx2Upgrade.GpuDriversOlderZipIsReplaced",
+                     "MaliSx2Upgrade.AGameStartingStopsTheRun",
+                     "MaliSx2Upgrade.HakuxInUseMovesOnlyWithTheNewZipInItsList"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_malisx2_upgrade_runs_at_home_start(self):
+        """The move runs when the home starts and each time the overlay home is back at the home after a game
+        (review of malisx2up53: the overlay process starts at the first game launch and stays the home until
+        reboot), beside hakuX's folders and the ROM-folder seeding, with Nano's restorecon and running-app check;
+        it never starts while a game is starting (app_launched) and a run stops writing when one starts; Soong
+        builds it into Nano and its unit tests."""
+        patch = util.thimsy_patch(text=True)
+        menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
+        self.assertIn('#include "NanoMaliSx2Upgrade.h"', menu)
+        self.assertIn("        hakuxFoldersFollow();\n        romSeedFollow();\n        malisx2up::maliSx2UpgradeFollow();",
+                      menu)
+        # Back at the home in the overlay (app_launched 1 -> 0): the same three.
+        self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
+                      "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n            }\n",
+                      menu)
+        glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuMaliSx2.cpp")
+        self.assertIsNotNone(glue)
+        for want in ("nanohakux::packageRunning(pkg)", "runArgv(args, out, timeoutMs)", "isPrimaryStorageReady()",
+                     "nanoThreadNormalPriority();", "if (sBusy || sSettled || sFailures >= kMaxFailures) return;",
+                     'return property_get_bool("sys.gammaos.nano.app_launched", false);',
+                     "if (gameStarting()) return;", "env.stop = gameStarting;"):
+            self.assertIn(want, glue)
+        bp = SdAdoptWiring.added(patch, "Android.bp")
+        self.assertEqual(bp.count('"NanoMaliSx2Upgrade.cpp"'), 2)   # gammaos-nano and gammaos_nano_unit_tests
+        self.assertEqual(bp.count('"NanoMenuMaliSx2.cpp"'), 1)
+
+    def test_drives_served(self):
+        """The wait for the drives (NanoSystemsHeal drivesServed / driveNotServed; drives52): a drive named like a
+        volume, or anything mounted under /mnt/media_rw, is waited for until apps see it; the RG Cube's bare
+        vendor folder (usbdisk) is not, so the ROM-folder seeding, hakuX's folders and the split-folder repair
+        run there."""
+        proc = self.build_and_run_plain("systemsheal")
+        for name in ("NanoSystemsSplitHeal.DrivesServed", "NanoSystemsSplitHeal.BareVendorMountPointIsNoDrive"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
 
     def test_romseed(self):
         """Item romseed49 (all of test/unit/NanoRomSeed_test.cpp): which folders each emulator is seeded with
@@ -383,8 +639,84 @@ class HostTests(util.TestCase):
                      "RomSeedRetroarch.StartFolderOnlyWhileUnset", "RomSeedAzahar.GameFolderOnlyWhileEmpty",
                      "RomSeedSets.WatermelonAndSeedless", "RomSeedSync.SeedsGrantsBacksUpAndIsIdempotent",
                      "RomSeedSync.AnEmulatorThatRunsIsLeftAndTriedAgain", "RomSeedSync.NothingIsWrittenWhenAStepFails",
-                     "RomSeedSync.NotInstalledNoFileAndBadFiles"):
+                     "RomSeedSync.NotInstalledNoFileAndBadFiles",
+                     "RomSeedPlan.MakesTheSystemsFolderOnAFreshInstall", "RomSeedJoey64.AddsToTheSetAndKeepsEveryOtherSetting",
+                     "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant",
+                     "RomSeedFolders.VolumeOfAPath", "RomSeedPlan.MakesTheFolderOnlyWhereTheRomsAreKept",
+                     "RomSeedPlan.MakesNoInternalFolderForALibraryOfferedElsewhere",
+                     "RomSeedFlycast.ContentPathOnlyWhileEmpty", "RomSeedFlycast.ThePlayersFoldersAreNeverTouched",
+                     "RomSeedFlycast.KeyOrSectionMissingAndLineEnds",
+                     "RomSeedSync.FlycastGetsItsContentPathFromItsOwnEmuCfg",
+                     "RomSeedSync.FlycastWithAFolderOfTheirsIsLeftAlone", "RomSeedPlan.FlycastPlaysEverySystemAssignedToIt",
+                     # romseed53: every emulator that can play a system, PPSSPP, RetroArch's launch config, grants
+                     # given again to a reinstalled emulator.
+                     "RomSeedSeeders.ThePlayerThenEveryOtherEmulatorThatCanPlayIt",
+                     "RomSeedPlan.EveryEmulatorOfASystemGetsItsFolders",
+                     "RomSeedPpsspp.TheOwnersFileGetsTheFolderPinnedAndOpened", "RomSeedPpsspp.AFolderThePlayerBrowsedToStays",
+                     "RomSeedPpsspp.PpssppsOwnDefaultPlacesCountAsUnset", "RomSeedPpsspp.PinsInAnySpellingGapsAndLineEnds",
+                     "RomSeedPpsspp.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.PpssppIsSeededInTheIniOnItsMemoryStick",
+                     "RomSeedSync.RetroarchSeedsEveryConfigItsLaunchesUse",
+                     "RomSeedSync.AnEmulatorWithoutItsGrantsIsGivenItsListedFoldersAgain", "RomSeedWriters.TheTable",
+                     # romseed53 review: grants read from urigrants.xml, ES-DE's folder first, non-player emulators
+                     # never opened do not hold the run open, a single setting records only what it took.
+                     "RomSeedGrants.PersistedGrantsOfAPackage", "RomSeedPlan.TheFolderInEsdesRomFolderComesFirst",
+                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen",
+                     "RomSeedSync.ASingleSettingRecordsOnlyWhatItTook",
+                     # romseed53-3: M64Plus FZ, a library writer: its N64 folders granted, then its library.
+                     "RomSeedSync.M64PlusGetsItsFoldersGrantedThenItsLibrary", "RomSeedPlan.M64PlusGetsTheN64Folders",
+                     # romseed53-7 (owner 2026-12-16: "seedless library is no preseeded", "yabasanshiro's game
+                     # library is not preseeded"): SeedlessDS's library file and YabaSanshiro 2's game folders,
+                     # made when the app has none; the owner's own rom_library.xml kept exactly; the version note.
+                     "RomSeedYaba2.FoldersAddedAtTheEndTheAppsAndTheUsersKept",
+                     "RomSeedYaba2.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedYaba2.VersionNoteOnlyWhileUnset",
+                     "RomSeedSync.SeedlessNeverOpenedGetsItsLibraryFile", "RomSeedSync.SeedlessKeepsTheOwnersFolders",
+                     "RomSeedSync.SeedlessDataClearedGetsItsFoldersAgainAUserRemovalStays",
+                     "RomSeedSync.SeedlessRunningOrUnreadableIsLeftAlone",
+                     "RomSeedSync.YabaNeverOpenedGetsItsFoldersAndItsVersionNote",
+                     "RomSeedSync.YabaKeepsTheUsersFoldersAndSettings",
+                     "RomSeedSync.YabaWithoutItsVersionNoteGetsItFirstOrNothing", "RomSeedSync.YabaRunningIsLeftAlone",
+                     "RomSeedPlan.YabaGetsTheSaturnFolders", "RomSeedSets.WatermelonAndSeedless",
+                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_m64library(self):
+        """romseed53-3, option (b) (owner 2026-12-16: "it takes too long. The mupen64 fz should be preseeded
+        without relying on the emulator to scan and download box art"): Nano writes M64Plus FZ's library,
+        files/romInfoCache.cfg, itself (all of test/unit/NanoM64Library_test.cpp). The header and the MD5 as
+        the app computes them for .z64, .v64 and .n64 files and zipped ROMs; the cache that reads a file once;
+        the owner's own romInfoCache.cfg read as the app reads it and kept byte for byte; Nano's sections
+        follow their files and keep what the app added (lastPlayed), a section the app or the user changed is
+        theirs, one the app removed is never added back, one whose file is gone goes; covers copied from what
+        is on the device only, one the app downloaded kept; nothing while the app runs or a game is in front."""
+        if not os.path.isfile("/usr/include/zlib.h"):
+            self.skipTest("zlib's headers aren't installed")
+        proc = self.build_and_run_plain("m64library", libs=("-lz",))
+        for name in ("M64Header.TheSameGameInEveryByteOrder", "M64Header.CountryCodesAsTheAppWritesThem",
+                     "M64Header.NamesAsJavaReadsThem", "M64Header.DisksShortFilesAndOthers",
+                     "M64Scan.RomFilesZipsAndTheRest", "M64Scan.ZippedRoms", "M64Scan.StopsWhenAGameComesToTheFront",
+                     "M64Cache.ReadBackAsWritten", "M64Cfg.TheOwnersFileAsTheAppReadsIt",
+                     "M64Cfg.ValuesAndLinesTheReaderStopsAt", "M64Names.FromEsdeOrTheFileName",
+                     "M64Merge.NewGamesJoinTheOwnersAndTheirsAreKept",
+                     "M64Merge.NanosSectionsFollowTheFileAndKeepWhatTheAppAdded",
+                     "M64Merge.WhatTheAppRemovedStaysRemovedAndGoneFilesGo", "M64Merge.ZippedGamesAndRecords",
+                     "M64Run.AFreshInstallGetsEveryGameNamedWithItsCover",
+                     "M64Run.TheOwnersLibraryKeepsItsGamesAndANewRomJoins", "M64Run.NotWhileTheAppRunsOrAGameIsInFront",
+                     "M64Run.ACardThatIsOutKeepsItsGamesAndAFileTheAppCannotReadIsLeftAlone",
+                     "M64Run.CoversTheAppDownloadedAreKept",
+                     # review53 m64seed53: one save folder from Nano's start and the app's list; an independent
+                     # MD5 reference; a library that cannot be read; a file that cannot be read now; several of
+                     # Nano's games gone at once; the pending record; a section the app took over.
+                     "M64Header.Md5sAnIndependentReferenceWorkedOut",
+                     "M64SaveFolder.TheSameFolderFromNanoAndFromTheAppsList",
+                     "M64Merge.SeveralOfNanosGamesGoneAtOnceAreAddedAgain",
+                     "M64Merge.ASectionTheAppTookOverLetsNanosCoverGoOnlyWhenItNamesAnother",
+                     "M64Merge.APendingRecordAfterAWriteThatDidOrDidNotHappen",
+                     "M64Run.ALibraryThatIsThereButCannotBeReadIsNeverWrittenOver",
+                     "M64Run.StillAsReadTellsAbsentFromUnreadable", "M64Run.AFileThatCannotBeReadNowKeepsItsGame",
+                     "M64Run.NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
 
     def test_sdadopt(self):
         """A card's ES-DE folder used whatever the moves do (all of test/unit/NanoSdAdopt_test.cpp): a
@@ -398,7 +730,8 @@ class HostTests(util.TestCase):
         by itself, nothing moved, and nothing on it is written over. A safety copy (WatermelonDS's
         layouts.json.bak) never goes over an earlier one that holds something else."""
         proc = self.build_and_run_plain("sdadopt")
-        for name in ("SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
+        for name in ("SdAdopt.ButtonLabelsMergeByGame",   # wiibmap53
+                     "SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
                      "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
                      "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",
                      "SdAdopt.SetupUsesTheCardsFolderWhenItsMoveFails", "SdAdopt.TheChoiceWaitsForItsCard",
@@ -439,12 +772,26 @@ class HostTests(util.TestCase):
         if not os.path.isdir(templates):
             self.skipTest(f"no AOSP tree with Nano's launch templates at {util.AOSP}")
         proc = self.build_and_run_sources(
-            "launch", ("NanoJson.h", "NanoLaunch.h", "NanoStorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
-            ("NanoJson.cpp", "NanoLaunch.cpp"), "test/unit/NanoLaunch_test.cpp", [],
+            "launch", ("NanoJson.h", "NanoLaunch.h", "platform/seams/StorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+            ("NanoJson.cpp", "NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoLaunch_test.cpp", [],
             env_extra={"NANO_DAIJISHOU_DIR": templates})
         for name in ("NanoLaunchUri.SafSubfoldersAndVolumes", "NanoLaunchEquivalence.BundledTemplatesFound",
                      "NanoLaunchFileId.ScummvmTemplatePassesTheId"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_open_app_itself(self):
+        """Item flycastapp52-1 (all of test/unit/NanoAppLaunch_test.cpp, with NanoLaunch.cpp as the patch
+        leaves it; no AOSP tree needed): opening an app itself is started by the component its games are
+        started with where the app has an entry (Flycast: the MainActivity alias), as an intent file and as
+        the shell lookup the overlay and the second screen use; every other app keeps the lookup of its
+        launcher activity."""
+        proc = self.build_and_run_plain("applaunch")
+        for name in ("NanoPlainApp.FlycastIsOpenedByTheComponentItsGamesUse", "NanoPlainApp.OtherAppsKeepTheLauncherLookup",
+                     "NanoPlainApp.TheShellCommandNamesTheComponentWithoutALookup",
+                     # review52: a YabaSanshiro 2 choice saved before build 52 takes FileNameEx where it is read.
+                     "NanoYaba2Intent.AnOldFreeAppChoiceTakesFileNameEx", "NanoYaba2Intent.TheProAppAndOtherEmulatorsStay"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertRegex(proc.stdout, r"\n5 tests, 0 failed\n$")
 
     def test_launch_disk_spelling(self):
         """Item dolfix (all of test/unit/NanoLaunchDisk_test.cpp, with NanoLaunch.cpp as the patch
@@ -464,7 +811,7 @@ class HostTests(util.TestCase):
         Recently Played, and the overlay's) builds it from diskSpelling of the game's path. The whole
         files where an AOSP tree has them as the patch leaves them, else the patch's sections of them
         (each call is in one)."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         calls = []
         for rel in ("NanoMenuXmb.cpp", "NanoMenuOverlay.cpp", "NanoMenu.cpp", "NanoMenuPS3Menu.cpp"):
             text = (arrangement.shipped_text(patch, f"{NANO}/{rel}")
@@ -627,7 +974,8 @@ class HostTests(util.TestCase):
                      "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
                      "UsbGuard.AControllerWakesADockedCube", "UsbGuard.TheMtpHostHasTheEndpointsOpen",
                      "UsbGuard.TheMtpHostIsLookedForSparingly", "UsbGuard.TheMtpAppsProcessIsMeasured",
-                     "UsbGuard.StallFilesAreLookedAtBelowFuse", "UsbGuard.AdbsUsbSideWaitsWhileDocked"):
+                     "UsbGuard.StallFilesAreLookedAtBelowFuse", "UsbGuard.AdbsUsbSideWaitsWhileDocked",
+                     "UsbGuard.TheAlternateModeFlagIsPublishedWhenItChanges"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_writebuffer(self):
@@ -747,6 +1095,83 @@ class HostTests(util.TestCase):
                      "LaunchGuard.AStuckLaunchIsGivenUpAfterTwelveSeconds", "LaunchGuard.TheOverlayDropsOnlyOnAnAppThatDrew"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_calibration_right_stick_codes(self):
+        """padaxes53: the calibration wizard saves the right stick under the codes gammapad's virtual pad sends
+        it on (ABS_Z/ABS_RZ, ABS_RX/ABS_RY only on the 0x02fd layout); it used to save ABS_RX/ABS_RY always, so
+        the right stick's calibration never took effect."""
+        proc = self.build_and_run("padaxes")
+        for name in ("PadAxes.TheDefaultIdentitysRightStickIsZAndRz", "PadAxes.TheXbox360LayoutsRightStickIsRxAndRy",
+                     "PadAxes.ABrokenValueIsTheDefault", "PadAxes.TheWizardsDeadZoneStartsAtZero"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        texts = sources_or_skip(self, ["NanoMenuPS3Menu.cpp"], util.thimsy_patch(text=True))
+        menu = texts[0]
+        save = menu[menu.index("void NanoMenu::gpCalibSave() {"):menu.index("void NanoMenu::renderGamepadCalib()")]
+        self.assertIn("save(mGpCalRsx, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);", save)
+        self.assertIn("save(mGpCalRsy, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);", save)
+        self.assertNotIn("save(ABS_RX", save)
+        self.assertIn("nanopadaxes::rightStickAxes(nanopadaxes::devicePid(pid))", menu)
+        # Review finding: the wizard's dead zone no longer stacks 8% on gammapad's own round dead zone.
+        self.assertIn("mGpCalDead = nanopadaxes::kCalibDeadzoneDefault;", menu)
+        self.assertNotIn("mGpCalDead = 8;", menu)
+
+    def test_trigger_keys(self):
+        """Xbox-style triggers (xbox_triggers_plan.md step 2, 2026-12-16): the L2/R2 press Nano's menus, the Quick
+        Resume runner and drastic-nano make from a trigger axis (NanoTriggerKeys.h, a header only, shared with the
+        Linux build): one press at 50% and one release below 37.5% (16384 / 12288 of 32767, 128 / 96 of 255),
+        only for a side whose pad has no trigger key, never from a bipolar Z/RZ (the virtual pad's right stick)
+        or a unipolar one on a pad without RX/RY, the analog pull for libretro, the key right after its axis
+        event and before the SYN, and gammapad's policy keys never read as buttons."""
+        proc = self.build_and_run("triggerkeys")
+        for name in ("TriggerKeys.OneThresholdEverywhere",
+                     "TriggerKeys.AnAxisOnlyPadPressesOnceAtHalfAndLetsGoBelowThreeEighths",
+                     "TriggerKeys.TheSidesAreIndependent", "TriggerKeys.APadThatSendsTheKeyItselfGetsNoSecondPress",
+                     "TriggerKeys.OnlyTheSideWithoutItsKeyIsMade",
+                     "TriggerKeys.TheVirtualPadsBipolarRightStickIsNeverATrigger",
+                     "TriggerKeys.AUnipolarZIsATriggerWhenTheRightStickIsElsewhere",
+                     "TriggerKeys.AUnipolarZOnAPadWithoutRxIsItsRightStick", "TriggerKeys.BrakeAndGasWinOverZ",
+                     "TriggerKeys.AnEmptyOrBrokenRangeMakesNothing", "TriggerKeys.TheAnalogPullForLibretro",
+                     "TriggerKeys.TheKeyKeepsTheAxisEventsTime", "TriggerKeys.ForgetStartsOver",
+                     "TriggerKeys.ReadEventPutsTheKeyRightAfterTheAxisAndBeforeTheSyn",
+                     "TriggerKeys.ADeviceIsProbedOnlyOnItsFirstTriggerLikeAxis",
+                     "TriggerKeys.ThePolicyKeysAreNotButtons",
+                     # Review finding: a drain's thrown-away release is not still held; SYN_DROPPED resyncs.
+                     "TriggerKeys.AReleaseThrownAwayByADrainIsNotStillHeld",
+                     "TriggerKeys.APullThrownAwayByADrainIsNotAPressLater",
+                     "TriggerKeys.ObserveTouchesOnlyTriggerAxesAndKeepsWaitingKeys",
+                     "TriggerKeys.ResyncReadsTheTriggerAgainWithTheSamePoints",
+                     "TriggerKeys.ResyncOnADeviceThatCannotBeReadLetsGo"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_overlay_gate(self):
+        """single53 (owner decision 2026-12-16, "only a single overlay should be allowed at a time"): over a game
+        the chord of another overlay does nothing while one is up (the Quick Menu, Applications, the button map,
+        the keyboard, a pop-up), each overlay's own chord still closes it, a dialog belongs to its menu, a pop-up
+        still yields to the Quick Menu, Nano's home is unchanged, a new pop-up waits for Applications, another
+        category and the map over a game. The OverlaySequences tests drive the gate table through a model of
+        raises and closes kept in the test (the suspend/resume counts are the model's own, not overlayPauseApp
+        and overlayHide): Quick Menu then Button Map then close (the owner's report), every order of two chords,
+        rapid toggles, the Back hold, Dual Screen. The real wiring is OverlayGateWiring's source checks and
+        NanoSuspendPlan's RequestQueue tests; the real sequences are the Cube checks."""
+        proc = self.build_and_run("overlaygate")
+        self.assertRegex(proc.stdout, r"\n23 tests, 0 failed\n$")
+        for name in ("OverlayGate.NothingUpOpensEveryChord", "OverlayGate.EachOverlaysOwnChordClosesIt",
+                     "OverlayGate.TheQuickMenuTakesNoOtherOverlay", "OverlayGate.ApplicationsTakesNoOtherOverlay",
+                     "OverlayGate.TheButtonMapTakesNoOtherOverlay", "OverlayGate.TheKeyboardTakesNoOverlay",
+                     "OverlayGate.APopUpYieldsToTheQuickMenuOnly", "OverlayGate.ACloseGameDialogIsPartOfTheQuickMenu",
+                     "OverlayGate.TheSameOverlayMovedToAnotherCategory", "OverlayGate.ThePriorityOfWhatIsUp",
+                     "OverlayGate.NanosOwnHomeIsUnchanged", "OverlayGate.ALayerUpForAPopUpAloneHasNoMenu",
+                     "OverlayGate.SummonsMapToChords", "OverlayGate.NamesForTheLogs",
+                     "OverlayGate.APopUpWaitsForEveryOverlayOverAGame",
+                     "OverlaySequences.QuickMenuThenButtonMapThenCloseBoth",
+                     "OverlaySequences.ButtonMapThenQuickMenuThenCloseBoth",
+                     "OverlaySequences.ApplicationsOverTheQuickMenuNeverOpens",
+                     "OverlaySequences.EveryOrderOfTwoChordsEndsRunningAfterOneClose",
+                     "OverlaySequences.RapidTogglesNeverStackAndAlwaysEndRunning",
+                     "OverlaySequences.BackHoldClosesWhateverIsUp",
+                     "OverlaySequences.DualScreenSameRuleAndTheGameKeepsRunning",
+                     "OverlaySequences.ThePopUpStillYieldsToTheQuickMenu"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
     def test_return_place(self):
         """Item searchret (2026-12-09): finding a launched game again in the current lists (NanoReturnPlace, a
         header only, shared with the Linux build): the exact path in its own system, the same file under
@@ -761,7 +1186,9 @@ class HostTests(util.TestCase):
                      "ReturnPlace.TheGameIsNeverFoundInAnotherSystem", "ReturnPlace.TheSystemGoneMeansNothingToDo",
                      "ReturnPlace.NoSystemIdSearchesEverySystemButNeverGuesses", "ReturnPlace.AnEmptySystemListsNothing",
                      "ReturnPlace.TheExactPathBeatsAnEarlierSameFile", "ReturnPlace.EncodeDecodeRoundTrip",
-                     "ReturnPlace.MalformedInputIsRefused"):
+                     "ReturnPlace.MalformedInputIsRefused", "ReturnPlace.TheEsdeHomeIsEitherFlag",
+                     "ReturnPlace.ThePropertyIsOnlyForAHomeWithNoPlaceOfItsOwn",
+                     "ReturnPlace.TheHitsOwnGameWhateverTheListItWasOpenedFromHeld"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_search_home(self):
@@ -782,7 +1209,8 @@ class HostTests(util.TestCase):
                      "CompareNamesIsCaseInsensitiveAndLocaleFree", "FavoritesAreNotLimited",
                      "AGameInBothSectionsShowsInBoth", "ARepeatedFavoriteKeyShowsOnce",
                      "AFavoriteWhoseSystemIsGoneIsLeftOut", "ARecentKeyAndAFavoriteKeyDoNotCountAsRepeats",
-                     "TheRecentLimitCanBeChanged"):
+                     "TheRecentLimitCanBeChanged",
+                     "TheSearchViewDrawsTheSameFromThePlatformListAndFromAGameList", "WithoutTheSearchTheOldRuleIsKept"):
             self.assertIn("[       OK ] SearchHome." + name + "\n", proc.stdout)
 
     def test_display_target(self):
@@ -796,6 +1224,40 @@ class HostTests(util.TestCase):
                      "DisplayTarget.DualScreenWaitsForThePanel", "DisplayTarget.PanelForADockNotice",
                      "DisplayTarget.ALaunchWaitsForTheArrangement"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_second_screen_surface_follows_its_display(self):
+        """Item dualcrash52: the second screen's surface is made again once its display shows another
+        size on two looks in a row (the monitor given the built-in screen's id while the screens
+        exchange roles was drawn square in a corner), and never at a size that is not known."""
+        proc = self.build_and_run("displaytarget")
+        self.assertIn("[       OK ] DisplayTarget.TheSecondScreensSurfaceFollowsItsDisplaysSizeOnceItHasSettled\n",
+                      proc.stdout)
+
+    def test_a_game_is_held_while_the_main_screen_changes(self):
+        """Item dualcrash52, hold52 (owner decision 2026-12-14): a running game is suspended as the main
+        screen swap is asked for and the hold ends at the settling (kSwapAfterTryMs after the answer,
+        as Keep does); the game then runs through the countdown and is held again kSwapRefreezeLeadMs
+        before the prompt ends and before Nano's revert (swapRefreezeAtTryResult,
+        swapRevertHoldAtTryResult, swapPromptEndMs), a revert holds for its late swap back, never
+        longer than the hold's cap, a game that runs is held again only while a swap back may still come
+        (swapSuspendWanted), and a menu that pauses a game keeps the pause."""
+        proc = self.build_and_run("screenchoice")
+        for name in ("AGameIsHeldWhileTheScreensChangeAndOnlyThen",
+                     "KeepWaitsOnlyForTheSwapsOwnSettlingAndARevertForTheLateSwapBack",
+                     "TheHoldIsSetWhereTheSwapIsAnsweredNotWhereTheOverlayDraws",
+                     "TheGameIsHeldStillAgainBeforeThePromptEndsAndTheSwapBack",
+                     "ARunningGameIsHeldAgainOnlyWhileASwapBackMayStillComeAndALeftOpenTrialIsClosed",
+                     "WhenTheHoldEndsAMenuThatPausesTheGameKeepsThePause"):
+            self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
+
+    def test_a_touch_only_menu_waits_for_the_second_screen_over_a_swap(self):
+        """review52b: while the screens swap (a swap or revert out, or answered less than its fixed change time and a
+        grace ago, screensSwapping) a touch-only menu waits for the second screen (touchOnlyWaitsForSecond, bounded)
+        instead of taking the controller."""
+        proc = self.build_and_run("screenchoice")
+        for name in ("TheScreensAreSwappingFromTheAskToTheSettling",
+                     "ATouchOnlyMenuWaitsForTheSecondScreenOnlyWhileTheScreensSwap"):
+            self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
 
     def test_swapped_second_screen(self):
         """Dual Screen with the built-in screen as the main screen (swaproles49): the monitor beside it
@@ -819,6 +1281,29 @@ class HostTests(util.TestCase):
                      "ScreenRoles.PopUpsAndTheHomeStayOnTheMainScreenWhenTheSecondIsAMonitor",
                      "ScreenRoles.TheBuiltInTouchscreenIsTheGamesWhileTheMenuIsOnTheMonitor"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_dock_removed_while_asleep(self):
+        """A dock removed while the device sleeps in Dual Screen (dockwake52, owner build 51 finding):
+        SurfaceFlinger still lists the monitor after the wake with its connector disconnected. It is
+        neither a panel nor a monitor in use, never Nano's target or a second screen, so Nano draws on
+        the built-in screen and the second screen's state is cleaned up (NanoDisplayTarget ghost,
+        NanoDockState)."""
+        proc = self.build_and_run("displaytarget")
+        for name in ("AMonitorThatIsGoneButStillListedIsNeitherAPanelNorAMonitor",
+                     "TheMonitorUnpluggedAsleepInDualScreenLeavesThePanelAsTheScreen",
+                     "TheMonitorUnpluggedAsleepWithThePanelAsTheMainScreen",
+                     "ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff",
+                     "ThePanelThatIsBlankedWhileTheMonitorIsGoneIsNotChosenAsDisplay0",
+                     "TwoPanelsAMonitorThatIsGoneLeavesThePrimaryPanel",
+                     "TheCpuMenuNeverGoesToAMonitorThatIsGone"):
+            self.assertIn("[       OK ] DisplayTarget." + name + "\n", proc.stdout)
+        proc = self.build_and_run_plain("dockstate")
+        for name in ("DualScreenWithTheMonitorAsTheMainScreen", "DualScreenWithThePanelAsTheMainScreen",
+                     "TheDockRemovedWhileAsleepIsASingleScreenAtTheFirstLookAfterTheWake",
+                     "TheDockRemovedWhileAsleepWithThePanelAsTheMainScreen",
+                     "TheMonitorGoneForGoodIsTheSameAfterSurfaceFlingerHearsOfIt",
+                     "ThePanelBlankedAroundSleepDoesNotEndDualScreen", "ADockPluggedBackInIsDualScreenAgain"):
+            self.assertIn("[       OK ] DockState." + name + "\n", proc.stdout)
 
     def test_scrape_plan(self):
         """Boxart scraper (build 44): no lookup for a cover or fan art already at its ES-DE name with
@@ -930,7 +1415,7 @@ class Dwc3Debugfs(util.TestCase):
     def test_nothing_touches_the_dwc3_mode_file(self):
         """No line the patch adds, and no file under mods/, names a dwc3 file in debugfs."""
         hits = []
-        for n, line in enumerate(util.slurp(PATCH, text=True).split("\n"), 1):
+        for n, line in enumerate(util.thimsy_patch(text=True).split("\n"), 1):
             if line.startswith("+") and DWC3_DEBUGFS.search(line):
                 hits.append(f"patch line {n}: {line}")
         for top, _dirs, names in os.walk(util.MODS):
@@ -963,7 +1448,7 @@ class SdAdoptWiring(util.TestCase):
         choice; a damaged scrape index is set aside at a load and a new one saved, one the other
         process set aside first is read again, and one that cannot be opened is never saved over;
         and NanoSdAdopt is built into Nano and its unit tests."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         move, bios = nano_sources(["NanoSdMove.cpp", "NanoBiosUi.cpp"], patch)
         # The files the patch changes rather than creates: what it adds to them.
         scraper, wizard, bp = (self.added(patch, rel) for rel in ("NanoMenuScraper.cpp", "NanoMenuSetupWizard.cpp",
@@ -1016,7 +1501,7 @@ class EmuSyncLocalKeys(util.TestCase):
         before it compares anything (never in a running app), takes the card's copy into the app
         without it (keeping the app's own while its Sys folder is there, so an intact Dolphin does not
         unpack Sys again after every sync), and compares a never-synced pair without it."""
-        move = nano_sources(["NanoSdMove.cpp"], util.slurp(PATCH, text=True))[0]
+        move = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))[0]
         start = move.index("for (const auto& it : emusync::items()) {")
         loop = move[start:move.index("// An app folder made again counts as this card's", start)]
         self.assertLess(loop.index("emusync::staleLocalKey(it.pkg, rel, ta,"), loop.index("struct File {"))
@@ -1051,7 +1536,7 @@ class MonitorModeDialogs(util.TestCase):
         left out below Auto's row, which names it ("Auto (2560 x 1440)"), and the "(native)" mark is
         taken from the whole list, so it never moves to another rate at the native size. The choices
         X picks from are the rows shown."""
-        text, = nano_sources(["NanoMenuMonitorMode.cpp"], util.slurp(PATCH, text=True))
+        text, = nano_sources(["NanoMenuMonitorMode.cpp"], util.thimsy_patch(text=True))
         self.assertIsNotNone(text)
         start = text.index("void NanoMenu::monitorModeChooser(")
         body = text[start:text.index("\n}\n", start)]
@@ -1068,7 +1553,7 @@ class MonitorModeDialogs(util.TestCase):
         the Quick Menu, Game Settings). X and O drop a flag left set unless the open dialog is the
         prompt, before they would answer it: else X on Performance Mode's Normal would put the
         prompt's app on the run-on-primary list instead of choosing Normal."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         rel = f"{NANO}/NanoMenuPS3Menu.cpp"
         text = arrangement.shipped_text(patch, rel)
         whole = text is not None
@@ -1091,7 +1576,7 @@ class UsbDockWiring(util.TestCase):
         The stuck-transfer watchdog sets the functions up again; the card scans wait for a computer's
         writes; File Transfer waits for a steady device port, its worker stops when the port turns
         host; and a docked or newly docked Cube wakes, from the USB-C thread and from Nano's own sleep."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         mtp, menu, inp = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "NanoMenu.cpp",
                                                                        "NanoMenuInput.cpp"))
         self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
@@ -1141,7 +1626,7 @@ class UsbDockWiring(util.TestCase):
         vm.dirty_background_bytes only when the controller asks (its first look and the end of all
         writing ask for 32 MB); it looks every 100 ms only while something is written. The stall
         watch counts the copy's storage as pending while it is busy."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         mtp, rc, bp = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "gammaos-nano.rc", "Android.bp"))
         # The boot default, before Nano runs.
         self.assertIn("on post-fs-data\n    write /proc/sys/vm/dirty_bytes 33554432\n"
@@ -1194,7 +1679,18 @@ class UsbDockWiring(util.TestCase):
                       "                                           !mMtpStall.copyDevs(look.files).empty());\n", mtp)
         self.assertIn("    if (devsKnown) return false;", mtp)
         self.assertIn("        f.dev = st.st_dev;\n", mtp)
-        self.assertIn("    return writebuf::storageBusy(mWbufBusy, devs, nowMs);\n", mtp)
+        self.assertIn("    return writebuf::storageBusy(shared.busy, devs, nowMs);\n", mtp)
+        # nano-wbuf is detached and outlives the process's static teardown (the build 51 tombstone: "pthread_mutex_lock
+        # called on a destroyed mutex" in writeBufferLoop, wbufexit52): the mutex it locks is a heap object that is
+        # never freed, not a NanoMenu member or a static object, and the thread holds no other lock.
+        self.assertIn("    static WbufShared* const shared = new WbufShared;   // leaked on purpose\n", mtp)
+        self.assertIn("    WbufShared& shared = wbufShared();", loop)
+        self.assertEqual(loop.count("std::lock_guard<std::mutex>"), 1)
+        self.assertIn("std::lock_guard<std::mutex> g(shared.lock);", loop)
+        self.assertNotIn("mWbufLock", mtp)
+        self.assertNotIn("mWbufBusy", mtp)
+        self.assertNotIn("mWbufLock", SdAdoptWiring.added(patch, "NanoMenu.h"))
+        self.assertNotIn("static std::mutex", loop)
         # Only the copy's own storage: the watched files' devices, not those of files written lately.
         self.assertIn("    const std::vector<uint64_t> devs = mMtpStall.copyDevs(files);\n", mtp)
         # Writes in flight apart from reads, from each device's inflight file.
@@ -1219,7 +1715,7 @@ class UsbDockWiring(util.TestCase):
         module, so Nano finds the host by the MTP endpoints it has open (usbguard::pickMtpHost) in the
         apply worker, the watchdog and the activity looks, pins that process, and looks at the
         stall's files below FUSE (usbguard::storageLookPath)."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         mtp = SdAdoptWiring.added(patch, "NanoMenuMtp.cpp")
         kept = section_new_side(patch, f"{NANO}/NanoMenuMtp.cpp")
         for gone in ("mtpMediaModulePid", "mtpIsMediaModule", "mtpSetMediaModuleAdj",
@@ -1249,7 +1745,7 @@ class UsbDockWiring(util.TestCase):
         sets sys.gammaos.nano.adb_usb_pause (usbguard::AdbUsbPause, test_usbguard) and init copies it to
         sys.usb.adb.disabled, which makes adbd wait at its next open of the function. Nano never sets
         the functions to none for it: init.usb.configfs.rc then stops adbd, and adb over Wi-Fi with it."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         mtp, rc = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "gammaos-nano.rc"))
         self.assertIn("            dockTick();\n            adbUsbTick();\n            usleep(500 * 1000);\n", mtp)
         kept = section_new_side(patch, f"{NANO}/NanoMenuMtp.cpp") + "\n"
@@ -1294,7 +1790,7 @@ class ScrapeSkipWiring(util.TestCase):
         metadata is in neither Nano's index nor its ES-DE gamelist (read first) goes in the job as
         needMeta and is looked up for it, keeping its art (a hand-picked cover stays manual); a failed
         lookup for it still adds the kept art."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         worker, queue, scraper, home, header, sdmove = (SdAdoptWiring.added(patch, rel) for rel in (
             "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h",
             "NanoSdMove.cpp"))
@@ -1394,7 +1890,7 @@ class ScrapeSkipWiring(util.TestCase):
         """Item scrapewait (build 44): the scrape service holds the timed nano_scrape wakelock from its
         start, armed again by the progress reporter and let go at both exits; init gives it
         BLOCK_SUSPEND. Every wait is kScrapeRecheckSecs (24 hours), the missing extra media's too."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         worker, home, plan = (SdAdoptWiring.added(patch, rel) for rel in (
             "NanoScrapeWorker.cpp", "NanoMenuScraper.cpp", "NanoScrapePlan.h"))
         rc = section_new_side(patch, f"{NANO}/gammaos-nano.rc")
@@ -1428,7 +1924,7 @@ class ArcadeRemapWiring(util.TestCase):
     game; and both Quick Resume handoffs run it before RetroArch starts."""
 
     def test_the_overlay_runs_it_after_closing_the_game(self):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
         added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
         self.assertEqual(added.count("nanohotkeys::arcadeRemap("), 1)
@@ -1454,7 +1950,7 @@ class ArcadeRemapWiring(util.TestCase):
         """A multi-disc game's RetroArch disc index file (.ldci) is written again in the same worker once
         the game under the overlay is closed: RetroArch saves its own as it closes when a disc changed
         there, over the one written before the launch."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
         # The fork's linux-next passes GamePause's hold to the close (W28): held joins the capture and
         # the call (W39-SYNC035B: after nano-144's oldFromProps).
@@ -1479,7 +1975,7 @@ class ArcadeRemapWiring(util.TestCase):
         RetroArch cannot load it over the chosen disc), after the disc index file is written; the
         overlay does it only once the game under it is closed (RetroArch saves its state as it closes);
         Quick Resume and the text Recently Played never go through it, so they keep resuming."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
         self.assertLess(settle.index("discWriteIndex(w)"), settle.index("nanodiscs::swapState("))
@@ -1513,7 +2009,7 @@ class ArcadeRemapWiring(util.TestCase):
         Nano's write to be taken for RetroArch's; RetroArch's rewrite at the close is told by the disc
         it names or the nanosecond time; a state that cannot be set aside is not launched over (the
         error makes a launch from the home start the disc on its own) and keeps its disc."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
         launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
         early = launch[launch.index("                err = discWriteIndex(w);"):launch.index("*again = std::move(w);")]
@@ -1529,7 +2025,7 @@ class ArcadeRemapWiring(util.TestCase):
     def test_the_disc_picker_is_a_touch_list_in_every_theme(self):
         """The disc chooser (kDlgDiscChoice) has rows a fingertip tall and apart in every home theme: XMB,
         DSi, Minima and ES-DE (its own skin), a drag scrolls (the shared touch zones) and a tap picks."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         ps3 = section_new_side(patch, f"{NANO}/NanoMenuPS3Menu.cpp")
         chooser = ps3[ps3.index("        } else if (mPs3DlgType == 1) {          // chooser"):]
         chooser = chooser[:chooser.index("        } else if (mPs3DlgType == 2) {")]
@@ -1552,7 +2048,7 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertNotIn("captureGlass", skin)   # no per-frame blur capture
 
     def test_quick_resume_runs_it_before_both_handoffs(self):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
         self.assertEqual(SdAdoptWiring.added(patch, "NanoMenu.cpp").count(
             "if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);"), 2)
@@ -1577,7 +2073,7 @@ class MoveGateWiring(util.TestCase):
         instead of refusing everything while emulator files move; a game passes game=true (any move);
         the look after a game's move and the card queue the launch (mLaunchQueued); the DRM hand-off,
         which ends the process, never runs under a move."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         overlay = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
         move, = nano_sources(["NanoSdMove.cpp"], patch)
         self.assertNotIn("if (biosWorkerBusy() || emuSdAdopting() || emuMoveRunning()) { showLaunchBusyToast(); return; }",
@@ -1619,7 +2115,7 @@ class MoveGateWiring(util.TestCase):
     def test_every_emulator_whose_files_move_is_known(self):
         """nanomovegate::emulatorPkgs names every package NanoSdMove.cpp's moves (kGroupPkg) and
         NanoEmuSync.cpp's syncs touch."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         gate, move, sync = nano_sources(["NanoMoveGate.h", "NanoSdMove.cpp", "NanoEmuSync.cpp"], patch)
         known = set(re.findall(r'"([a-z0-9_]+(?:\.[a-z0-9_]+)+)"',
                                gate[gate.index("emulatorPkgs()"):gate.index("isEmulatorPkg")]))
@@ -1642,7 +2138,7 @@ class MoveGateWiring(util.TestCase):
         stops it) with what starts after it, never the "try again" toast alone; the modal's bar goes by
         bytes; the tick after emuSdTick watches it for a slow card, closes it when it ends and starts
         the queued launch; a queued launch stays through Back while that modal is up."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         system, scraper, folder = (SdAdoptWiring.added(patch, rel) for rel in (
             "NanoMenuSystem.cpp", "NanoMenuScraper.cpp", "NanoMenuPS3Folder.cpp"))
         move, = nano_sources(["NanoSdMove.cpp"], patch)
@@ -1672,7 +2168,7 @@ class MoveGateWiring(util.TestCase):
         """The look after a game moves only what fits nanomovegate::kQuietMoveMaxBytes and offers the
         rest once a boot (sys.gammaos.nano.emu_sd_offered), naming the menu item, before its pairs are
         trimmed to what it keeps; each folder it looks at is logged."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         move, = nano_sources(["NanoSdMove.cpp"], patch)
         start = SdAdoptWiring.body(move, "void NanoMenu::emuMoveStart()")
         quiet = start[start.index("    if (mSdMoveQuiet) {"):start.index("    if (pairs.empty()) {")]
@@ -1690,7 +2186,7 @@ class MoveGateWiring(util.TestCase):
         """A launch waits for the card emulator files are kept on to mount (isLaunchReady's condition 7,
         the toast "Waiting for the microSD card..."), up to 15 s once (nanomovegate::CardWait), and only
         while a removable volume is there."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         system = SdAdoptWiring.added(patch, "NanoMenuSystem.cpp")
         move, volumes = nano_sources(["NanoSdMove.cpp", "platform/firmware/Volumes.cpp"], patch)
         self.assertIn("    // storage this checks), or a launch waited 15 s for it (emuCardWaiting).\n"
@@ -1737,7 +2233,7 @@ class GamelistWriterWiring(util.TestCase):
         return esde
 
     def test_the_render_thread_only_hands_the_edits_over(self):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         esde = self.store(patch)
         body = SdAdoptWiring.body
         flush = body(esde, "bool NanoMenu::esdeGamelistFlush(bool evenDuringMtp)")
@@ -1768,7 +2264,7 @@ class GamelistWriterWiring(util.TestCase):
         self.assertIn("esdeNoteWrite(w.first, &w.second);", body(esde, "void NanoMenu::esdeGamelistAdoptWrites()"))
 
     def test_what_reads_the_gamelists_waits_for_the_writer(self):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         esde = self.store(patch)
         body = SdAdoptWiring.body
         self.assertIn("    return !mEsdeGlPending.empty() || !mEsdeGlFlights.empty();",
@@ -1809,7 +2305,7 @@ class GamelistWriterWiring(util.TestCase):
     def test_the_wait_for_a_computers_copy_ends(self):
         # mtp_writing says a computer writes to any storage, not only the ES-DE folder's, and stays up
         # while a stopped file is watched: edits and plays wait a minute at most, each their own.
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         esde = self.store(patch)
         body = SdAdoptWiring.body
         hold = body(esde, "bool NanoMenu::esdeMtpHold(int64_t* sinceMs) const")
@@ -1828,7 +2324,7 @@ class GamelistWriterWiring(util.TestCase):
         self.assertNotIn("if (mtpWritingNow()) return;", played)
 
     def test_plays_are_kept_until_the_gamelists_have_them(self):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         esde = self.store(patch)
         body = SdAdoptWiring.body
         played = body(esde, "void NanoMenu::esdeStorePlayedTick()")
@@ -1847,7 +2343,7 @@ class GamelistWriterWiring(util.TestCase):
                       orphans)
 
     def test_a_restarted_nano_takes_mtp_over_before_its_startup_reads(self):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
         early = menu.index("    if (!sDrasticQrFastPath) typecStart();\n")
         self.assertLess(menu.index("        sDrasticQrFastPath = drasticNanoAvailable()"), early)
@@ -1868,7 +2364,7 @@ class LaunchHangWiring(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.overlay = section_new_side(cls.patch, f"{NANO}/NanoMenuOverlay.cpp")
         # The guard's facts, Android's side of platform/seams/LaunchWatch.h (CU-W40-C3-1).
         cls.watch = section_new_side(cls.patch, f"{NANO}/platform/firmware/LaunchWatch.cpp")
@@ -2018,7 +2514,7 @@ class SearchReturnWiring(util.TestCase):
     selected (source pins; the lookup itself is host-tested in test_return_place)."""
 
     def setUp(self):
-        self.patch = util.slurp(PATCH, text=True)
+        self.patch = util.thimsy_patch(text=True)
 
     def side(self, rel):
         return section_new_side(self.patch, f"{NANO}/{rel}")
@@ -2076,10 +2572,11 @@ class SearchReturnWiring(util.TestCase):
         apply_ = SdAdoptWiring.body(search, "void NanoMenu::returnPlaceApply(bool persist)")
         self.assertIn("nanoreturnplace::resolve(", apply_)
         self.assertIn("Kind::None) return;", apply_)
-        self.assertIn("if (!persist || mEsdeTheme || mNdsTheme) return;", apply_)   # ES-DE and DSi keep their own
+        self.assertIn("if (!nanoreturnplace::usesProperty(persist, mEsdeTheme, mEsdeSettingsMinima, mNdsTheme)) return;",
+                      apply_)   # ES-DE (also lent to Minima) and DSi keep their own
         self.assertIn('property_set("sys.gammaos.nano.return_game"', apply_)
         place = SdAdoptWiring.body(search, "bool NanoMenu::placeMenuOnGame(int sysIdx, int gameIdx)")
-        self.assertIn("if (mEsdeTheme) {", place)
+        self.assertIn("if (nanoreturnplace::esdeHome(mEsdeTheme, mEsdeSettingsMinima)) {", place)
         self.assertIn("mEsdeInGamelist = true;", place)
         self.assertIn("buildRomSubmenu(sysIdx, lvl);", place)
         self.assertIn("mListWrapSnap = true;", place)
@@ -2106,13 +2603,65 @@ class SearchReturnWiring(util.TestCase):
             self.assertNotIn(banned, header)
 
 
+class SearchEntryWiring(util.TestCase):
+    """Item searchui52: the search view looks the same, and a launched hit is returned to, whichever list opened
+    the search (source pins; the rules are host-tested in test_return_place and test_search_home)."""
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def side(self, rel):
+        return section_new_side(self.patch, f"{NANO}/{rel}")
+
+    def test_the_es_de_home_draws_the_search_view_with_or_without_a_menu_level_open(self):
+        render = self.side("NanoMenuRender.cpp")
+        at = render.index("nanosearchhome::EsdeRoute route;")
+        block = render[at:at + 700]
+        for flag in ("route.searchActive = mGSearchActive;", "route.modalOpen = ndsInModal();",
+                     "route.keyboardOpen = mOskActive;", "route.nativeMenuLevel = esdeNativeMenu;",
+                     "const bool esdeOtherModal = nanosearchhome::esdeDrawsXmbChrome(route);"):
+            self.assertIn(flag, block)
+        # The plain modal rule that hid the search under its keyboard is gone from that spot.
+        self.assertNotIn("(!mOskActive || (mPs3WizActive && !oskOnSecondary)))\n                                            || esdeNativeMenu", render)
+
+    def test_a_search_from_game_options_is_the_es_de_home_again_before_the_launch_places_the_menu(self):
+        search = self.side("NanoMenuSearch.cpp")
+        leave = SdAdoptWiring.body(search, "void NanoMenu::gsearchLeaveGameOptions()")
+        self.assertLess(leave.index("mPs3Stack.clear();"), leave.index("esdeApplySettingsTheme();"))
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        for kind in ("case PS3_RECENT:", "case PS3_ROM:"):
+            part = act[act.index(kind):]
+            self.assertLess(part.index("gsearchLeaveGameOptions();"), part.index("launchXmbGame();"))
+            self.assertLess(part.index("gsearchLeaveGameOptions();"), part.index("overlayLaunchGame();"))
+        # The resident overlay places the menu inside the launch, in the same frame as the activation.
+        self.assertIn("returnPlaceApply(false);", self.side("NanoMenuOverlay.cpp"))
+
+    def test_the_search_view_is_never_lent_to_the_minima_settings_theme(self):
+        # Settings Theme "minima" lends the ES-DE home to Minima while a menu level is open: with the search
+        # open over Game Options that drew the Minima list instead of the platform list's view.
+        esde = self.side("NanoMenuEsdeMenu.cpp")
+        body = SdAdoptWiring.body(esde, "void NanoMenu::esdeApplySettingsTheme()")
+        self.assertIn("!mPs3Stack.empty() && !mGSearchActive", body)
+        search = self.side("NanoMenuSearch.cpp")
+        opened = SdAdoptWiring.body(search, "void NanoMenu::gsearchOpen()")
+        self.assertLess(opened.index("mGSearchActive = true;"), opened.index("esdeApplySettingsTheme();"))
+        closed = SdAdoptWiring.body(search, "void NanoMenu::gsearchClose()")
+        self.assertLess(closed.index("mGSearchActive = false;"), closed.index("esdeApplySettingsTheme();"))
+
+    def test_the_shared_rules_are_pure_headers(self):
+        for rel in ("NanoReturnPlace.h", "NanoSearchHome.h"):
+            header = arrangement.shipped_text(self.patch, f"{NANO}/{rel}")
+            for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
+                self.assertNotIn(banned, header, rel)
+
+
 class SearchHomeWiring(util.TestCase):
     """Item searchhome: Search opens the view full screen with the bar highlighted; an empty query shows the five
     recent games (and "See more...") then the favorites; the first typed character shows the results (source pins; the choosing of
     the rows is host-tested in test_search_home)."""
 
     def setUp(self):
-        self.patch = util.slurp(PATCH, text=True)
+        self.patch = util.thimsy_patch(text=True)
         self.search = section_new_side(self.patch, f"{NANO}/NanoMenuSearch.cpp")
 
     def side(self, rel):
@@ -2318,12 +2867,118 @@ def section_new_side(patch, rel):
     return "\n".join(out)
 
 
+class TriggerKeysWiring(util.TestCase):
+    """Xbox-style triggers (xbox_triggers_plan.md step 2): every evdev reader of Nano's and drastic-nano's that acts
+    on BTN_TL2/BTN_TR2 takes its events through NanoTriggerKeys.h's readEvent, so a pad with only trigger axes
+    (gammapad's virtual pad) still pages the menus, plays L2/R2 in the Quick Resume runner and swaps screens
+    and fast forwards in drastic-nano (source pins on the new side of the patch's sections; the logic is
+    host-tested in HostTests.test_trigger_keys)."""
+    DRASTIC = "frameworks/base/cmds/drastic-nano"
+    GAMMAPAD = "frameworks/native/services/gammapad"
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def side(self, rel):
+        text = section_new_side(self.patch, rel)
+        self.assertTrue(text, f"the patch has no section for {rel}")
+        return text
+
+    def test_the_header_is_shipped_and_has_no_android_calls(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoTriggerKeys.h")
+        self.assertIsNotNone(header)
+        self.assertIsNotNone(arrangement.shipped_text(self.patch, f"{NANO}/test/unit/NanoTriggerKeys_test.cpp"))
+        # Nano's Linux build (nanoplat) can share it.
+        for banned in ("property_", "android/", "utils/", "cutils/", "namespace android"):
+            self.assertNotIn(banned, header)
+        self.assertNotRegex(header, r"\bALOG")
+        self.assertIn("constexpr int kPress32767 = 16384;", header)
+        self.assertIn("constexpr int kRelease32767 = 12288;", header)
+        # A table indexed at run time from inline functions: one definition for every file (no ODR split).
+        self.assertIn("inline constexpr int kKey[2] = {BTN_TL2, BTN_TR2};", header)
+
+    def test_the_menus_read_the_pads_through_it(self):
+        menu = self.side(f"{NANO}/NanoMenuInput.cpp")
+        self.assertIn('#include "NanoTriggerKeys.h"', menu)
+        start = menu.index("bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {")
+        body = menu[start:menu.index("        return false;\n    }\n", start)]
+        # Only the device's own events go through it; a held-back key is still a replay.
+        self.assertIn("while (nanotrig::readEvent(fd, &ev))", body)
+        self.assertIn("if (!nanotrig::isPolicyKey(ev)) return true;", body)
+        self.assertNotIn("read(fd, &ev, sizeof(ev))", body)
+        self.assertLess(body.index("if (!mKeyReplaying) {"), body.index("nanotrig::readEvent"))
+        # Every open forgets the fd number's old device, as nanoabxy does.
+        self.assertEqual(menu.count("nanoabxy::forget(fd);\n        nanotrig::forget(fd);"), 2)
+        self.assertEqual(menu.count("nanoabxy::forget(fd);\n                    nanotrig::forget(fd);"), 1)
+        # The menus' trigger cases stay as they are.
+        self.assertIn("case BTN_TL2:", menu)
+
+    def test_the_quick_resume_runner_gets_the_press_and_the_pull(self):
+        menu = self.side(f"{NANO}/NanoMenu.cpp")
+        self.assertIn('#include "NanoTriggerKeys.h"', menu)
+        self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", menu)
+        self.assertIn("nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)", menu)
+        self.assertIn("runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2", menu)
+        runner = self.side(f"{NANO}/LibretroRunner.cpp")
+        self.assertIn("static constexpr unsigned kIndexAnalogButton = 2;", runner)
+        self.assertIn("if (index == kIndexAnalogButton && id <= 15) {", runner)
+        self.assertIn("return ((sInstance->mButtons[port] >> id) & 1) ? 0x7fff : 0;", runner)
+        self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value);",
+                      self.side(f"{NANO}/LibretroRunner.h"))
+
+    def test_drastic_nano_reads_the_pads_through_it(self):
+        imap = self.side(f"{self.DRASTIC}/InputMap.cpp")
+        self.assertIn('#include "NanoTriggerKeys.h"', imap)
+        self.assertIn("nanoabxy::forget(fd);\n        nanotrig::forget(fd);", imap)
+        self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", imap)
+        self.assertIn("case ABS_BRAKE: case ABS_GAS: break;", imap)
+        # The made press goes the BTN_TL2/BTN_TR2 way: slots 16/17 (104/105), the hotkeys, the cheats page.
+        self.assertIn('{"BUTTON_L2", BTN_TL2}, {"BUTTON_R2", BTN_TR2}', imap)
+        self.assertIn('hotkeyButton("fastforward", BTN_TR2)', imap)
+
+    def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
+        """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
+        and qs_summon raise, pop-up, DrasticPark unpark, Quick Resume splash, launch wait, in-process DS loops,
+        boot screen, sleep and wake, power hold, the Control Center's All Apps poll, drastic-nano's sleep and
+        wake) pass each event to nanotrig::observe, so a trigger let go during one is not still held and the next
+        pull is one press; the SYN_REPORT that ends a kernel drop reads the triggers again (nanotrig::resync)."""
+        wants = {
+            f"{NANO}/NanoMenuOverlay.cpp": 2,
+            f"{NANO}/NanoMenuPrompt.cpp": 1,
+            f"{NANO}/NanoMenuDrasticPark.cpp": 1,
+            f"{NANO}/NanoMenu.cpp": 4,
+            f"{NANO}/NanoMenuInput.cpp": 4,
+            f"{NANO}/NanoControlCenter.cpp": 1,
+            f"{self.DRASTIC}/main.cpp": 2,
+        }
+        for rel, count in wants.items():
+            text = self.side(rel)
+            self.assertIn('#include "NanoTriggerKeys.h"', text, rel)
+            self.assertEqual(text.count("nanotrig::observe("), count, rel)
+        menu = self.side(f"{NANO}/NanoMenuInput.cpp")
+        end = menu.index("mInputResync.erase(fd);\n", menu.index("if (ev.type == EV_SYN && ev.code == SYN_REPORT) {"))
+        self.assertIn("nanotrig::resync(fd);", menu[end:end + 400])
+
+    def test_the_thresholds_match_gammapads(self):
+        """The two AOSP copies of the one threshold (gammapad's TriggerThreshold.h, from its component) agree, and
+        its policy keys are the ones Nano skips."""
+        texts = [arrangement.shipped_text(self.patch, f"{self.GAMMAPAD}/{rel}")
+                 for rel in ("TriggerThreshold.h", "TriggerGate.h")]
+        if None in texts:
+            self.skipTest("the patch does not ship gammapad's TriggerThreshold.h and TriggerGate.h yet")
+        gate = "\n".join(texts)
+        for name, value in (("kTriggerPress", "16384"), ("kTriggerRelease", "12288"),
+                            ("kTriggerKeyL", "0x290"), ("kTriggerKeyR", "0x291")):
+            self.assertRegex(gate, rf"\b{name}\s*=\s*{value}\b")
+        self.assertIn('"gammapad-triggers"', gate)
+
+
 class GlyphAtlasWiring(util.TestCase):
     """Item text (2026-12-10): the menu's glyph atlas is wired to NanoGlyphPack (source pins on the new side of
     the patch's NanoMenuRender.cpp section; the arithmetic is host-tested in test_glyph_pack)."""
 
     def setUp(self):
-        self.patch = util.slurp(PATCH, text=True)
+        self.patch = util.thimsy_patch(text=True)
         self.render = section_new_side(self.patch, f"{NANO}/NanoMenuRender.cpp")
 
     def test_a_glyph_is_packed_with_its_ring_and_the_uvs_cover_the_bitmap_only(self):
@@ -2373,3 +3028,112 @@ class GlyphAtlasWiring(util.TestCase):
         self.assertIn('#include "NanoGlyphPack.h"', self.render)
         for banned in ("GLES", "glTex", "android/", "utils/", "ALOG"):
             self.assertNotIn(banned, header)
+
+
+class OverlayGateWiring(util.TestCase):
+    """single53: every place a chord or summon opens an overlay over a game asks the gate (NanoOverlayGate.h), and
+    the stacking paths are gone (pause53's map-over-the-Quick-Menu suspend, the map over a touch-only menu)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.thimsy_patch(text=True)
+
+    def side(self, rel):
+        text = section_new_side(self.patch, rel)
+        self.assertTrue(text, f"the patch has no section for {rel}")
+        return text
+
+    def body(self, text, sig):
+        start = text.index(sig)
+        return text[start:text.index("\n}\n", start)]
+
+    def test_the_header_is_shipped_and_has_no_android_calls(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoOverlayGate.h")
+        self.assertIsNotNone(header)
+        for banned in ("property_", "android/", "utils/", "cutils/", "namespace android"):
+            self.assertNotIn(banned, header)
+        self.assertNotRegex(header, r"\bALOG")
+        self.assertIn('#include "NanoOverlayGate.h"', self.side(f"{NANO}/NanoMenu.h"))
+
+    def test_the_state_comes_from_what_is_on_screen(self):
+        ov = self.side(f"{NANO}/NanoMenuOverlay.cpp")
+        state = self.body(ov, "nanogate::State NanoMenu::overlayGateState() const {")
+        for line in ("s.overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;",
+                     "s.buttonMap = bmapActive();", "s.prompt = mPromptUp;",
+                     "s.keyboard = mOskActive && !mAppGridOskOpen;",
+                     "s.menuShown = mPs3Xmb && !mOverlayXmbDeferred;",
+                     "s.applications = s.menuShown && mAppsSummoned && applicationsViewOpen();",
+                     "s.quickMenu = s.menuShown && quickMenuOpen();"):
+            self.assertIn(line, state)
+        gate = self.body(ov, "nanogate::Verdict NanoMenu::overlayGate(nanogate::Chord chord) const {")
+        self.assertIn("chord ignored: %s is up (one overlay at a time, close it first)", gate)
+
+    def test_the_button_map_chord_asks_the_gate_and_never_suspends(self):
+        src = self.side(f"{NANO}/NanoMenuButtonMap.cpp")
+        chord = self.body(src, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
+        # The map's own chord still closes it first; the chord takes the press (its release too) before its
+        # body (bmapOpenHere, wiibmap53) asks the gate. On the fork the take-and-open is bmapOpenForChord,
+        # shared with Linux's padd chord (NanoMenuInput.cpp).
+        self.assertLess(chord.index('bmapClose(true, "the chord again");'), chord.index("bmapOpenForChord(code, dev, notAnbernic);"))
+        for_chord = self.body(src, "void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {")
+        self.assertIn("mBmap->swallowUp.insert(code);\n    bmapOpenHere(", for_chord)
+        bm = self.body(src, "bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame) {")
+        gate = bm.index("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;")
+        self.assertLess(gate, bm.index("bmapLoadAssets(ui);"))
+        self.assertLess(gate, bm.index("ui->open = true;"))
+        for body in (chord, for_chord, bm):
+            self.assertNotIn("overlayPauseApp(", body)
+            self.assertNotIn("overlayMenuRaised(", body)
+            self.assertNotIn("bmapAsksSuspendAgain", body)
+        close = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "void NanoMenu::bmapClose(bool resumeApp, const char* why) {")
+        self.assertNotIn("mBmapOverTouchOnly", close)
+        for rel in ("NanoMenu.h", "NanoMenuOverlay.cpp", "NanoMenuButtonMap.cpp"):
+            self.assertNotIn("mBmapOverTouchOnly", self.side(f"{NANO}/{rel}"), rel)
+        # nano-144's NanoSuspendPlan.h is part of NanoOverlayPause.h on the fork (W39-SYNC035B).
+        self.assertNotIn("bmapAsksSuspendAgain", self.side(f"{NANO}/NanoOverlayPause.h"))
+
+    def test_anbernic_start_asks_the_gate_over_a_game_only(self):
+        inp = self.side(f"{NANO}/NanoMenuInput.cpp")
+        self.assertIn("const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)\n"
+                      "                                                         : nanogate::Verdict::Open;", inp)
+        self.assertIn("if (v == nanogate::Verdict::Swallow) {", inp)
+
+    def test_the_quick_menu_button_asks_the_gate(self):
+        inp = self.side(f"{NANO}/NanoMenuInput.cpp")
+        rel = self.body(inp, "void NanoMenu::quickMenuButtonReleased() {")
+        self.assertLess(rel.index("if (overlayGate(nanogate::Chord::QuickMenu) == nanogate::Verdict::Swallow) return;"),
+                        rel.index("toggleQuickMenu();"))
+
+    def test_a_summon_on_the_raised_layer_asks_the_gate(self):
+        ov = self.side(f"{NANO}/NanoMenuOverlay.cpp")
+        at = ov.index("if (overlayGate(nanogate::chordForSummon(summon)) == nanogate::Verdict::Swallow) {")
+        self.assertLess(ov.index('property_set("sys.gammaos.nano.qs_summon", "0");'), at)
+        self.assertLess(at, ov.index("if (!mOverlayWallpaper && !bmapActive()) bmapOpenOverApp();", at))
+        self.assertLess(at, ov.index("if (!mOverlayWallpaper && menuOpen) overlayMenuRaised(", at))
+        # Review: a swallowed summon on a pop-up's layer keeps the pop-up standalone (answering it still
+        # lowers the layer and resumes the game); only a menu that opens clears it.
+        drained = ov[ov.rindex('property_set("sys.gammaos.nano.qs_summon", "0");', 0, at):at]
+        self.assertNotIn("mPromptStandalone = false;", drained)
+        opened = ov.index("} else {\n            mPromptStandalone = false;   // the menu opens on the layer", at)
+        self.assertLess(opened, ov.index("if (!mOverlayWallpaper && !bmapActive()) bmapOpenOverApp();", at))
+
+    def test_a_pop_up_waits_for_every_overlay_over_a_game(self):
+        """Review: a pop-up over Applications was two layers on screen; it waits as for the Quick Menu."""
+        prompt = self.side(f"{NANO}/NanoMenuPrompt.cpp")
+        busy = self.body(prompt, "const char* NanoMenu::promptBusyReason() {")
+        self.assertLess(busy.index('if (quickMenuShowing()) return "Quick Menu";'),
+                        busy.index("if (const char* up = nanogate::popUpWaitsFor(nanogate::current(overlayGateState()))) "
+                                   "return up;"))
+
+    def test_the_power_hold_replaces_the_map(self):
+        ps3 = self.side(f"{NANO}/NanoMenuPS3Menu.cpp")
+        power = self.body(ps3, "void NanoMenu::openQuickPowerMenu() {")
+        self.assertLess(power.index('bmapClose(false, "a power hold");'), power.index("mPs3Stack.push_back(lvl);"))
+        self.assertIn("if (mOverlayXmbDeferred) overlayPrepareXmb(0);", power)
+
+    def test_the_back_hold_still_closes_everything(self):
+        ov = self.side(f"{NANO}/NanoMenuOverlay.cpp")
+        home = self.body(ov, "void NanoMenu::overlayGoToLauncher() {")
+        self.assertIn('bmapClose(false, "Back held 3 s");', home)
+        self.assertIn('overlayStayAsLauncher("Back held");', home)
+        self.assertNotIn("overlayGate(", home)

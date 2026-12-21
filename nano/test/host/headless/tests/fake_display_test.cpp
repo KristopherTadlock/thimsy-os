@@ -53,6 +53,9 @@ class RecordingDrm : public HostDrm {
     int width() const override { return 640; }
     int height() const override { return 480; }
     int rotationDeg() const override { return 90; }
+    void readPanelFlips(bool onPanel) override {
+        log_->calls.push_back(std::string("panelFlips=") + (onPanel ? "1" : "0"));
+    }
     void waitForFlips() override { log_->calls.push_back("flips"); }
     void rememberInstallMatrix() override { log_->calls.push_back("matrix"); }
     void stop() override {
@@ -111,7 +114,8 @@ TEST(FakeDisplay, RecordsAndHandsOff) {
 }
 
 // `nano-headless --overlay` (W40-D3c, CU-W40-D3-6), as Linux's Display: no splash, the panel is
-// the game's, and there is nothing to hand to a child.
+// the game's, and there is nothing to hand to a child. The panel's flip keys are read, as Linux's
+// overlay reads them, so its canvas is flipped as the home is.
 TEST(FakeDisplay, OverlayLeavesThePanelToTheGame) {
     headless_test::TmpDir dir;
     const std::string events = dir / "events.jsonl";
@@ -127,7 +131,7 @@ TEST(FakeDisplay, OverlayLeavesThePanelToTheGame) {
     EXPECT_FALSE(d->releaseForChild());
     EXPECT_FALSE(d->reacquire());
     EXPECT_EQ(displayRecord().releases, 0);
-    EXPECT_EQ(log.joined(), "");  // the panel was never touched
+    EXPECT_EQ(log.joined(), "panelFlips=1");  // no splash: only the flip keys were read
     const std::string text = headless_test::readFile(events);
     EXPECT_NE(text.find("\"op\":\"start\",\"overlay\":true"), std::string::npos);
     EXPECT_NE(text.find("\"op\":\"release\",\"overlay\":true,\"ok\":false"), std::string::npos);
