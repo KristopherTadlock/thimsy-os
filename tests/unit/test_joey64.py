@@ -13,6 +13,10 @@ M = util.MODS
 PROFILES = os.path.join(util.ROOT, "installer/catalog/profiles")
 I18N = os.path.join(util.ROOT, "installer/catalog/i18n")
 HOOK = os.path.join(M, "joey64-first-run.hook")
+# The writers and the guard, shared with Linux's first start (CU-JOEY64-LINUX-4); setup.sh gets this file, then HOOK.
+SEED = os.path.join(M, "joey64", "seed.sh")
+# The hook as it was before the split, kept to prove the Android output is the same bytes.
+PRE_SPLIT = os.path.join(util.ROOT, "tests", "fixtures", "joey64", "first-run-pre-split.hook")
 SAMPLE = os.path.join(util.ROOT, "installer/docs/protocol-samples/resolve-rg-cube-heavy.jsonl")
 PACKAGE = "com.joeysretro.joey64"
 FZ = "org.mupen64plusae.v3.fzurita"
@@ -214,7 +218,8 @@ class HotkeyProfile(util.TestCase):
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})
         self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
         self.assertEqual(a["rewind"], {"driver": "none"})
-        self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 5000})
+        # 10 s, both builds (CU-JOEY64-LINUX-3): a quit save on a card was measured at 8 s on a Thor.
+        self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
         self.assertEqual(a["disc_next"], {"driver": "none"})
 
     def test_profile_keys_are_the_keys_the_seed_binds(self):
@@ -232,8 +237,10 @@ class HotkeyProfile(util.TestCase):
 class SeedBox:
     """A temp /data, /sdcard and /storage, and the hook's text run on them under sh."""
 
-    def __init__(self, case, name="box"):
+    def __init__(self, case, name="box", parts=None):
         self.case = case
+        # What setup.sh holds, in order: seed.sh, then the hook (49-joey64-first-run.sh's cat).
+        self.parts = parts or [SEED, HOOK]
         self.root = case.path(name)
         self.app = f"{self.root}/data/data/{PACKAGE}"
         self.files = f"{self.app}/files"
@@ -265,7 +272,7 @@ class SeedBox:
         os.symlink(disk, f"{self.root}/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
 
     def script(self, stubs):
-        body = text(HOOK)
+        body = "".join(text(part) for part in self.parts)
         for old in ("/data/data/", "/data/system/", "/sdcard/", "/storage/", "/mnt/media_rw/", "/sys/dev/block/"):
             body = body.replace(old, f"{self.root}{old}")
         return stubs + body + "\npost_joey64\n"
@@ -580,13 +587,72 @@ public class PbCheck {
         self.assertIn("\nJOEY64_ROMS=n64\n", text(HOOK))
 
     def test_hook_text_parses_and_holds_no_personal_data(self):
-        proc = subprocess.run(["sh", "-n", HOOK], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        body = text(HOOK).lower()
-        for word in ("krist", "password", "apikey", "/home/", "gmail"):
-            self.assertNotIn(word, body, word)
+        for path in (SEED, HOOK):
+            proc = subprocess.run(["sh", "-n", path], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, (path, proc.stderr))
+            body = text(path).lower()
+            for word in ("krist", "password", "apikey", "/home/", "gmail"):
+                self.assertNotIn(word, body, (path, word))
+
+    def test_the_writers_and_the_guard_are_defined_only_in_seed_sh(self):
+        """One copy of the writers for both builds (CU-JOEY64-LINUX-4): the hook calls them, Linux's joey64-run too."""
+        for fn in ("joey64_byte", "joey64_vlen", "joey64_varint", "joey64_pb_put", "joey64_controls",
+                   "joey64_seed_guard"):
+            with self.subTest(fn=fn):
+                self.assertRegex(text(SEED), rf"(?m)^{fn}\(\) \{{")
+                self.assertNotRegex(text(HOOK), rf"(?m)^{fn}\(\)")
+        for fn in ("joey64_uri_grant", "joey64_card", "joey64_first_run", "post_joey64"):
+            with self.subTest(fn=fn):
+                self.assertRegex(text(HOOK), rf"(?m)^{fn}\(\) \{{")
+                self.assertNotRegex(text(SEED), rf"(?m)^{fn}\(\)")
+        # The guard reports through its caller's function, never Android's step itself.
+        self.assertNotIn("step ", text(SEED))
+        self.assertIn('joey64_seed_guard "$ds" step ', text(HOOK))
+        self.assertIn("SPDX-License-Identifier: Apache-2.0", text(SEED))
+
+    def test_the_split_hook_writes_the_bytes_the_whole_one_did(self):
+        """Golden: seed.sh plus the hook give every file, mode and call the pre-split hook gave (review: the split
+        must not change Android's first run), with and without a card, a refused grant and a used profile."""
+        def outcome(parts, card, grant, used):
+            box = SeedBox(self, "golden-" + ("new" if len(parts) == 2 else "old"), parts).start()
+            if card:
+                box.add_card(card)
+            box.grant = grant
+            if used:
+                os.makedirs(f"{box.files}/datastore")
+                with open(f"{box.files}/datastore/launcher_settings.preferences_pb", "wb") as f:
+                    f.write(b"\x0a\x00")
+            box.run()
+            tree = {p.replace(box.root, "<root>"): data for p, data in box.tree().items()}
+            modes = {}
+            for top, dirs, names in os.walk(box.root):
+                for n in dirs + names:
+                    p = os.path.join(top, n)
+                    if p != box.log:
+                        modes[p.replace(box.root, "<root>")] = os.lstat(p).st_mode
+            calls = [c.replace(box.root, "<root>") for c in box.calls()]
+            calls = [re.sub(r"nano_uri_grant_[0-9]+", "nano_uri_grant_N", re.sub(r"net_cmd [0-9]+\|", "net_cmd N|", c))
+                     for c in calls]
+            return tree, modes, calls
+        for card in (None, "1234-ABCD", "00000000-0000-0000-0000-000000000003"):
+            for grant in ("ok", "fail"):
+                for used in (False, True):
+                    with self.subTest(card=card, grant=grant, used=used):
+                        self.assertEqual(outcome([SEED, HOOK], card, grant, used),
+                                         outcome([PRE_SPLIT], card, grant, used))
+
+    def test_a_fifo_in_the_apps_folders_is_never_written_through(self):
+        """The shared guard also refuses a name that is neither a file nor a folder (a FIFO would block the seed)."""
+        box = self.box()
+        os.makedirs(f"{box.files}/controls")
+        os.mkfifo(f"{box.files}/controls/all.json")
+        box.run()
+        self.assertFalse(os.path.exists(f"{box.files}/controls/hotkeys.json"))
+        self.assertFalse(os.path.exists(f"{box.files}/datastore"))
+        self.assertTrue(any("not a file or a folder" in c for c in box.calls()))
 
     def test_the_mod_script_hooks_joey64_on_the_nano_base_only(self):
         script = text(f"{M}/49-joey64-first-run.sh")
+        self.assertIn('cat "$MODS/joey64/seed.sh" "$MODS/joey64-first-run.hook" >"$steps"', script)
         self.assertIn('apps_list "$SYSTEM" hook "$PKG" post_joey64', script)
         self.assertIn("is_nano_base", script)
