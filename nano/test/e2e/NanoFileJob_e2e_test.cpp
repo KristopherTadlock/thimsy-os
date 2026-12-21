@@ -773,7 +773,8 @@ struct CancelGate {
   int cancelAt, holdAfter, threads;
   std::atomic<int> writes{0}, held{0};
   std::atomic<bool> wanted{false}, seen{false};
-  int heldPolls = 0;   // cancelled() polls while writes are held and the count is short of cancelAt
+  std::atomic<int> heldPolls{0};   // cancelled() polls while writes are held, short of cancelAt
+  std::atomic<bool> fallback{false};   // the deadlock guard below asked, not the count
   std::mutex mu;
   std::set<std::string> heldFiles;   // the .nanocopy paths held at the cancel, under mu
 
@@ -786,7 +787,7 @@ struct CancelGate {
       // 100 ms while it waits on that file, so 20 such polls ask for the cancel instead of
       // waiting for good; holdAfter writes are already through by then, so the job is still
       // part way, never whole.
-      if (!wanted && held > 0 && ++heldPolls >= 20) wanted = true;
+      if (!wanted && held > 0 && ++heldPolls >= 20) { fallback = true; wanted = true; }
       if (wanted) seen = true;   // the held writes may go on
       return wanted.load();
     };
@@ -957,7 +958,9 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
   gate.install(h);
   const Result r = run({movePair()}, h);
   EXPECT_FALSE(r.committed);
-  EXPECT_GE(r.counters.done, 50);
+  // Writes are not files (the big ones write in chunks), so the gate's deadlock
+  // guard can ask before 50 are done; only the count's own ask proves 50.
+  if (!gate.fallback) EXPECT_GE(r.counters.done, 50);
   EXPECT_LT(r.counters.done, r.counters.total);
   EXPECT_TRUE(listFiles(src) == before);
   const auto left = listFiles(root + "/card");
@@ -975,7 +978,7 @@ TEST_F(FileJob, CancelledPartWayCopyLeavesOnlyWholeFiles) {
   CancelGate gate{100, 200, 8};
   gate.install(h);
   const Result r = run({Pair{src, card}}, h);
-  EXPECT_GE(r.counters.done, 100);
+  if (!gate.fallback) EXPECT_GE(r.counters.done, 100);   // as the move case above
   EXPECT_LT(r.counters.done, r.counters.total);
   EXPECT_EQ(0, r.counters.fail);
   const auto copied = listFiles(card);
