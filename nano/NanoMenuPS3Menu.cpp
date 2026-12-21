@@ -13204,7 +13204,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // Off, and the notice (shown by adbWifiRefused) says why.
                     mPs3BindCache.erase(b->label);
                     mDisplayDirty = true;
-                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() &&
+                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() && nanodebug::isDebugKey(b->key) &&
                            debugCredentialGate(b->key, readSettingValue(b->source, b->key, "0"),
                                                opts[mPs3DlgSel].value,
                                                [this, b, v = opts[mPs3DlgSel].value] {

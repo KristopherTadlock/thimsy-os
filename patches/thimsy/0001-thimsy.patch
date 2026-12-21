@@ -70913,7 +70913,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..f23921c4b78 100644
+index c6a8e9c9dc1..dc61389378a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,11 @@
@@ -76445,7 +76445,7 @@ index c6a8e9c9dc1..f23921c4b78 100644
 +                    // Off, and the notice (shown by adbWifiRefused) says why.
 +                    mPs3BindCache.erase(b->label);
 +                    mDisplayDirty = true;
-+                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() &&
++                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() && nanodebug::isDebugKey(b->key) &&
 +                           debugCredentialGate(b->key, readSettingValue(b->source, b->key, "0"),
 +                                               opts[mPs3DlgSel].value,
 +                                               [this, b, v = opts[mPs3DlgSel].value] {
