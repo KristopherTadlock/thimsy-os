@@ -30,7 +30,9 @@ CORE_RE = re.compile(r"-e LIBRETRO (?:\S*/)?([A-Za-z0-9_\-]+?)(?:_libretro_andro
 
 
 def parse(path):
-    for n, line in enumerate(open(path), 1):
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    for n, line in enumerate(lines, 1):
         if not line.strip() or line.startswith("#"):
             continue
         rom_dir, *pairs = re.split(r" {2,}", line.strip())
@@ -43,7 +45,8 @@ def read_catalog(path):
     for name in os.listdir(path):
         if not name.endswith(".json"):
             continue
-        definition = json.load(open(os.path.join(path, name)))
+        with open(os.path.join(path, name), encoding="utf-8") as f:
+            definition = json.load(f)
         platform_regex = definition["platform"].get("acceptedFilenameRegex", "")
         for player in definition["playerList"]:
             players[player["uniqueId"]] = (player, platform_regex)
@@ -60,7 +63,9 @@ def exts_from_regex(regex):
 
 def read_cores(path):
     cores = set()
-    for line in open(path):
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    for line in lines:
         fields = line.split("#")[0].split()
         if fields[:2] == ["D", "-"]:
             fields = fields[2:]
@@ -74,7 +79,8 @@ def read_definition_systems(defs_dir):
     systems = set()
     for name in sorted(os.listdir(defs_dir)):
         if name.endswith(".json"):
-            systems.update(json.load(open(os.path.join(defs_dir, name))).get("systems", []))
+            with open(os.path.join(defs_dir, name), encoding="utf-8") as f:
+                systems.update(json.load(f).get("systems", []))
     return systems
 
 
@@ -92,8 +98,11 @@ def main():
     txt, catalog_dir, icons_dir, apps_list, cores_txt, out, *builtin = argv
     catalog = read_catalog(catalog_dir)
     cores = set() if linux_defs else read_cores(cores_txt)
-    packages = set() if linux_defs else {line.split("|")[1] for line in open(apps_list)
-                                         if line.strip() and not line.startswith("#")} | set(builtin)
+    packages = set()
+    if not linux_defs:
+        with open(apps_list, encoding="utf-8") as f:
+            packages = {line.split("|")[1] for line in f
+                        if line.strip() and not line.startswith("#")} | set(builtin)
     definition_systems = read_definition_systems(linux_defs) if linux_defs else None
 
     systems, errors = [], []
@@ -145,7 +154,8 @@ def main():
 
     if errors:
         sys.exit("\n".join(errors))
-    json.dump({"version": 1, "systems": systems}, open(out, "w"), indent=2)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "systems": systems}, f, indent=2)
     print(f"Nano: {len(systems)} game systems")
 
 
