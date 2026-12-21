@@ -209,8 +209,9 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(os.readlink(str(self.control / "gptokeyb")), str(self.tools / "gptokeyb"))
         self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
         # Removing a real folder is said, not silent: it may be the user's.
-        self.assertIn("removing the folder at", r.stderr)
-        self.assertIn("gptokeyb", r.stderr)
+        # Each folder's removal is said, gptokeyb's and gptokeyb2's alike.
+        self.assertIn("/gptokeyb: gptokeyb must be a link to the image's build", r.stderr)
+        self.assertIn("/gptokeyb2: gptokeyb2 must be a link to the image's build", r.stderr)
 
     def test_mod_thimsy_is_copied_at_every_start(self) -> None:
         """Research 3.3/A64: the zip has no mod_Thimsy.txt, so the pin-gated copy alone would

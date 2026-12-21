@@ -111,7 +111,7 @@ prepare() {
 			rm -f "$PM_CONTROL/mod_Thimsy.txt" || { rm -f "$tmp"; return 1; }
 		elif [ -d "$PM_CONTROL/mod_Thimsy.txt" ]; then
 			pm_log "removing the folder at $PM_CONTROL/mod_Thimsy.txt: it must be Thimsy's platform file"
-			rm -rf "$PM_CONTROL/mod_Thimsy.txt" || { pm_log "cannot remove $PM_CONTROL/mod_Thimsy.txt; ports get no Thimsy platform file"; rm -f "$tmp"; return 1; }
+			rm -rf "$PM_CONTROL/mod_Thimsy.txt" || { pm_log "cannot remove $PM_CONTROL/mod_Thimsy.txt; PortMaster cannot start"; rm -f "$tmp"; return 1; }
 		fi
 		mv "$tmp" "$PM_CONTROL/mod_Thimsy.txt" || { rm -f "$tmp"; return 1; }
 	else
