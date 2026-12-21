@@ -8,7 +8,7 @@
 - **thimsy-os, done on this branch** (DECISIONS.md CU-SEEDLESS-LINUX-1 to -8): the definition `mods/emulators/seedlessds.json` (the only `nds` default; DraStic's default removed), the schema's and NanoEmuDefs' `seedlessds` BIOS slot, the BIOS worker's Linux folder, the EmulatorPaths seam's `seedlessDataDir()` and `dsLayoutPlaces()` (firmware: the gathering `NanoDsLayoutApply.cpp` did, moved verbatim; Linux: `platform/linux/DsLayoutPlaces.cpp` and `EmulatorPaths.cpp`'s `dsLayoutPlacesFor`; host: nothing), `ReaderPaths::seedlessData` and the Button Map reader's SDL translation by position, the Linux hotkey profile through the new `provision_paths` key, the Buildroot package (pending its fork pin) and its feature fragment, the golden layout table, and the host tests for each case. Docs: DECISIONS, PARITY (PA-212 rewritten, PA-270 to PA-273), FEATURE-GAPS Q-14, Q-23a, Q-23b, TODO.md device checks.
 - **Left for the fork work** (needs the owner's clearance; this machine has no clone of either fork and its rules allow no download): the core's Linux platform layer (Ordered implementation, part 1), the frontend and its tests (part 2), then the pin in `linux/package/seedlessds/seedlessds.mk` (`SEEDLESSDS_VERSION = TODO` today, so `lint_packages.py` reports the package pending and an image build refuses it).
 - **Left for the lander:** after #124 (plan item 3) lands, remove its interim `{"system": "nds", "core": "melondsds"}` from `retroarch.json` (`test_emulator_defs.py`'s `test_seedlessds` fails until then) and take #124's deletion of `drastic.json` over this branch's edit of it.
-- **Open:** question 2 (save states across platforms) and question 3 (where the core's platform layer is based).
+- **Open:** question 2 (where the core's platform layer is based). Save states across platforms are settled by OA-53 and OA-55 (CU-SEEDLESS-LINUX-5): no owner question.
 
 ## Problem
 
@@ -33,7 +33,7 @@ Android's SeedlessDS files (the parity target): system folder `files/SeedlessDS/
 
 ## Goal
 
-SeedlessDS runs DS games on the RG ARC-D and ARC-S as the `nds` default, started, bound, laid out, mapped and given BIOS by the same shared Nano code as on Android, with SeedlessDS 1.0.1's settings files and keys, and with in-game saves beside the game that move between an Android and a Linux device on the same card (states: open question 2). All SeedlessDS code is in the owner's forks; thimsy-os carries only the package and Nano's data and path seams.
+SeedlessDS runs DS games on the RG ARC-D and ARC-S as the `nds` default, started, bound, laid out, mapped and given BIOS by the same shared Nano code as on Android, with SeedlessDS 1.0.1's settings files and keys, and with in-game saves and states beside the game that move between an Android and a Linux device on the same card (OA-53, OA-55). All SeedlessDS code is in the owner's forks; thimsy-os carries only the package and Nano's data and path seams.
 
 ## Scope
 
@@ -63,7 +63,7 @@ SeedlessDS runs DS games on the RG ARC-D and ARC-S as the `nds` default, started
 ### 2. Versions (CU-SEEDLESS-LINUX-2)
 
 - **Settings model and JNI call order:** upstream 1.0.1 = cb801966 (in the fork's history), the version Android ships. The frontend reads 1.0.1's keys with 1.0.1's defaults (cb801966's `DsSettings.kt`, `KeyMap.kt`) and installs `/usr/share/seedlessds/prefs-version` containing `111`, so Nano's writer and readers apply unchanged.
-- **Core:** the commit carrying the Linux platform layer, based on e5cd9c1 (the fork's core, 1.0.4's), deliberately: the platform seam work is on the fork's line. This is a risk for saves made on Android 1.0.1 (core 51443c7f): device check 6b. If 6b fails, the platform layer is based on 51443c7f instead (open question 3).
+- **Core:** the commit carrying the Linux platform layer, based on e5cd9c1 (the fork's core, 1.0.4's), deliberately: the platform seam work is on the fork's line. This is a risk for saves made on Android 1.0.1 (core 51443c7f): device check 6b. If 6b fails, the platform layer is based on 51443c7f instead (open question 2).
 
 ### 3. Core changes (SeedlessDS-Core, `SEEDLESS_PLATFORM=linux`)
 
@@ -91,7 +91,7 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
   - The rects for Nano's values are a golden table, `nano/test/fixtures/dslayout/seedless_layout_golden.json` (640x480 and 1920x1080, every profile, both swaps: the `seedless_config` and `ctrl_layout` values and the expected top and bottom rects), checked against Nano's maths by `NanoDsLayout_test.cpp` (`DsLayoutSeedless.GoldenTable`). A copy sits in the fork's `linux/tests` at the pinned commit, read by the frontend's layout test; a change to Nano's SeedlessDS maths updates both.
 - **Input (`input.c`), by position (CU-SEEDLESS-LINUX-3).** Pads through `SDL_GameController` on Thimsy Gamepad. Each SDL element sends the Android key code Android's built-in pad gives at the same position (gammapad's Xbox-family pad: left button 307 = BUTTON_X, top 308 = BUTTON_Y; `docs/linux/controls.md` C-5A, P-1): a 96, b 97, x (left) 99, y (top) 100, leftshoulder 102, rightshoulder 103, lefttrigger 104 and righttrigger 105 (digital, below), leftstick 106, rightstick 107, start 108, back 109, guide 110, dpad 19/20/21/22. So `keymap.xml`'s `k_0..k_11` (defaults `{19,20,21,22,96,97,99,100,102,103,108,109}`) mean the same buttons on both builds. The table is `kSeedlessSdlKeys` in `NanoButtonMapReaders.cpp` (`seedlessSdlKeyTable()`, tested with explicit X and Y cases); the fork's `input.c` holds the same values, tested against them. ABXY Swap stays padd's, player 1 only: the frontend sees the positions padd sends. Stick and hat drive the D-pad. Thimsy Keys map the same way (F2 132, F4 134, F6 136), which is what `s_2`, `s_3` and `s_1` hold. Touch (ARC-D, `touch.present`) maps into the bottom screen's rect, swap included; the ARC-S has none.
 - **Triggers (CU-SEEDLESS-LINUX-4).** With `_AnalogTriggers` on (the default, which the shared hotkey rule sets `ifUnset`), the L2/R2 axes press DS L/R. With `_AnalogTriggers` off, L2/R2 past half travel send key codes 104/105, so `keymap.xml` binds on BUTTON_L2/R2 work, matching Android with `persist.gammaos.gamepad.digital_triggers=1`.
-- **States, saves (`saves.c`).** Quick save and load use the app's quick slot. On SIGTERM the frontend stops the core and waits for the backup writer. `_SaveLocation` 0 resolves beside the game file under the names 1.0.1 writes there; 1 uses `~/.config/seedlessds/user/`; 2 uses `_SaveFolder`, either an absolute path or a tree URI decoded by `storageTreeDir`'s rule, `primary` being Linux's internal storage and a volume id that card's mount (OA-19's alias map). Saves kept in the app folder (1), or moved to the card by Move Emulator Files on Android (2), do not reach Linux (PA-271).
+- **States, saves (`saves.c`).** Quick save and load use the app's quick slot. On SIGTERM the frontend stops the core and waits for the backup writer. `_SaveLocation` 0 resolves beside the game file under the names 1.0.1 writes there; 1 uses `~/.config/seedlessds/user/`; 2 uses `_SaveFolder`, either an absolute path or a tree URI decoded by `storageTreeDir`'s rule, `primary` being Linux's internal storage and a volume id that card's mount (OA-19's alias map). Saves kept in the app folder (1), or moved to the card by Move Emulator Files on Android (2), do not reach Linux (PA-271). States go where 1.0.1 puts them for the same `_SaveLocation`, beside the game by default: OA-53 shares saves and states on the card, and OA-55 replaced OA-21's per-platform states (and with it the interim contract's C7, superseded by `LIBRARY-FORMAT.md`) with "stored as the emulator stores them"; a state the other build cannot read just fails to load (check 6b covers 1.0.1's). PARITY PA-272.
 - **A menu hook for item 21.** The main loop has one seam, `ui_open()`/`ui_frame()`, empty in this item, so item 21 adds its screens without touching the game loop.
 
 ### 5. thimsy-os changes (implemented)
@@ -141,7 +141,7 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
 - The core has only been built with the NDK's clang; GCC 14 and glibc may break inline assembly, symbol aliases or `memalign` use (the audit's caveats). Mitigation: a Linux CI build in the fork first; Buildroot's host clang as a fallback.
 - Without PGO the core may be slower than on Android. Device check 3 measures it against melonDS DS.
 - Two version lines: the fork's app is 1.0.4 while the Linux frontend follows 1.0.1's settings model. A later fork change that moves a 1.0.1 key would break Nano's writer on Linux only. The golden table pins each key Nano writes; `prefs-version` changes only with a matching Nano change (the package checks it is 111).
-- Two core lines: Android's 1.0.1 runs core 51443c7f, Linux e5cd9c1's line (17 commits newer, `state.c` and EEPROM save detection among them). Backup-save detection and states may differ. Device check 6b; open question 3.
+- Two core lines: Android's 1.0.1 runs core 51443c7f, Linux e5cd9c1's line (17 commits newer, `state.c` and EEPROM save detection among them). Backup-save detection and states may differ. Device check 6b; open question 2.
 - Repointing the app fork's `core` submodule changes where Android builds of the fork fetch the core; both URLs hold e5cd9c1 today.
 - JIT needs `mmap` with `PROT_EXEC`; checked on the device.
 - Audio under the plane hook's pause gate drains (overlay.md 2A.5, check Z8), as for the other SDL standalones.
@@ -169,7 +169,7 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
 3. Frame rate in two 3D games on ARC-S and ARC-D, compared with melonDS DS.
 4. Function + R1 saves, + L1 loads, + R2 toggles fast forward; L2/R2 press L/R; with `_AnalogTriggers` false, L2/R2 do what `keymap.xml` binds on 104/105.
 5. ARC-D: touch hits the bottom screen where the finger is, with and without swap.
-6. In-game saves (`.dsv`) made on an Android device's card load on Linux and the reverse; the file names beside the game match. States: as open question 2 decides.
+6. In-game saves (`.dsv`) made on an Android device's card load on Linux and the reverse; the file names beside the game match. The same for a `.dss` state (OA-53, OA-55).
 6b. A `.dsv` and a `.dss` made by Android's 1.0.1 (core 51443c7f) load in the Linux build, including one game with 8 KiB EEPROM.
 7. Install Your Own BIOS Files puts `nds_bios_arm7.bin`, `nds_bios_arm9.bin`, `nds_firmware.bin` in `/storage/.config/seedlessds/system`; a game boots with them.
 8. Quick Menu over the game: pauses, Close Game saves backup memory (the `.dsv` changes).
@@ -188,11 +188,10 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
 ## Success criteria
 
 - DS games start on both ARC models in SeedlessDS, at full speed in the common 2D and 3D titles, with Nano's layout, hotkeys and Button Map as on Android.
-- A card moved between an Android device and a Linux device keeps the DS in-game saves kept beside the games (SeedlessDS's default, `_SaveLocation` 0), and the states too if the owner answers yes to question 2.
+- A card moved between an Android device and a Linux device keeps the DS in-game saves kept beside the games (SeedlessDS's default, `_SaveLocation` 0), and the states too (OA-53, OA-55).
 - The Linux image ships no DS emulator without a redistribution grant.
 
 ## Open questions
 
 1. **Which fork holds the frontend.** Options: (a) the frontend in the app fork `KristopherTadlock/SeedlessDS` under `linux/`, the platform layer in SeedlessDS-Core; (b) both in SeedlessDS-Core, a `linux/` frontend there, copying the assets and `ra_client.c` it needs from the app. Default and recommendation: (a), because the core's README defines it as a library owned by the app's integration, the app's README already plans a Linux frontend, and the frontend and item 21's screens need the app's assets and settings model.
-2. **Save states across platforms (OA-21, contract C7).** OA-21 says "Save states stay per platform", and contract C7 says Linux never writes states beside the ROM and writes in-game saves there only where the family table's `saveCompatible` column says so. SeedlessDS runs the same core on both platforms (subject to check 6b). Recommendation: exempt SeedlessDS from OA-21 and C7: record CU-SEEDLESS-LINUX-5's amendment of OA-21 and C7 for `nds`/SeedlessDS, add the `saveCompatible` row for `nds`, `seedlessds` on both sides with its round-trip device test (check 6), and update `contract.md` C7. If the owner declines, the frontend writes Linux states under `emulator_config/seedlessds/linux/states`, and "states" leaves the goal and the success criteria. Until answered, PA-272 is Open.
-3. **The core the platform layer is based on.** Default: e5cd9c1's line (the fork's). If device check 6b fails, base it on 51443c7f (Android 1.0.1's core) instead, carrying the EEPROM fix only if it does not change detection for saves Android made.
+2. **The core the platform layer is based on.** Default: e5cd9c1's line (the fork's). If device check 6b fails, base it on 51443c7f (Android 1.0.1's core) instead, carrying the EEPROM fix only if it does not change detection for saves Android made.
