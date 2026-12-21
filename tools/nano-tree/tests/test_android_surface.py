@@ -186,6 +186,7 @@ class AndroidSurface(unittest.TestCase):
         cls.repo = Repo(ROOT)
         cls.head = cls.repo.rev("HEAD")
         cls.tree = cls.repo.ls_tree("HEAD", "nano")
+        # The logical patch at HEAD, in either form (the patches/thimsy/ series, or nano-144's file).
         cls.head_patch = cls.repo.patch_at("HEAD")
         cls.surface = compute_surface(sorted(cls.tree), cls.read, cls.prefix,
                                       outside_sections(cls.head_patch, cls.prefix) if cls.head_patch else ())

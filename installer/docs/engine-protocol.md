@@ -591,7 +591,8 @@ A failed `drivers` ends with the current state:
 `device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`.
+`bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
+`drive_changed`, `write_failed`, `verify_failed`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
@@ -611,12 +612,36 @@ A failed `drivers` ends with the current state:
   manifest), it's for another device, profile or official firmware, or it
   needs a newer installer (an unknown `format`, or a newer
   `min_installer`). The message says which and why; nothing was downloaded
-  for it.
+  for it. For `sdcard-write`, a chosen image that is not a Thimsy Linux
+  card image (no GPT, a foreign or damaged table, an entry past the file's
+  end, an image that runs into where the games drive goes) is
+  `bad_package` too; nothing was written.
 - `cancelled`: the app went away before the first write was confirmed.
+- `drive_protected` (`sdcard-write`): the chosen drive may not be written
+  -- a system disk, a partition, a fixed internal disk, a drive in use
+  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, or a file.
+  Nothing was written.
+- `drive_too_small` (`sdcard-write`): the card is smaller than the device's
+  `min_card_bytes`, than the image, or leaves under 64 MiB for the games
+  drive. Nothing was written.
+- `drive_changed` (`sdcard-write`): the drive is not the size the user
+  confirmed, or it changed (size, serial or node) between the check and the
+  write. Nothing was written.
+- `write_failed` (`sdcard-write`): writing the card failed part way. The
+  card was erased: its old partition table is gone and it holds no new one
+  (the image's is written last), so it is neither the old card nor a
+  half-bootable one. Write it again, or try another card.
+- `verify_failed` (`sdcard-write`): the card did not read back as written
+  (a read error, a lost backup GPT, a sector that differs, or its cache
+  could not be dropped first). The card was erased and written; the card
+  may be failing, fake-capacity or write-protected.
 
 ### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
-streams the disk image onto the whole drive, creates GPT entry 6 (the
+streams the disk image onto the whole drive -- the card's old partition
+tables are zeroed first and the image's first MiB (its MBR and GPT) is
+written last, so a write cut short leaves a card with no partition table --
+creates GPT entry 6 (the
 games drive, Linux reserved, named `games`) at full card size with the
 backup GPT at the card's end, and reads the image region back. The first
 boot (`D60firstboot`) formats the games drive exFAT and copies the

@@ -214,5 +214,10 @@
   "connectNowTitle": "Jetzt {device} anschließen",
   "waitingForDevice": "Das Installationsprogramm wartet bis zu 5 Minuten auf {device}. Bisher wurde nichts geschrieben.",
   "macAccessoryTitle": "Auf einem Mac das Zubehör sofort erlauben",
-  "macAccessoryBody": "Wenn sich {device} zum ersten Mal verbindet, fragt macOS möglicherweise „Verbindung des Zubehörs erlauben?“. Der Download-Modus hält nur wenige Sekunden, klicken Sie also sofort auf „Erlauben“. Oder richten Sie es vorher ein: Stellen Sie in den Systemeinstellungen unter „Datenschutz & Sicherheit“ die Option „Verbindung von Zubehör erlauben“ auf „Automatisch, wenn entsperrt“."
+  "macAccessoryBody": "Wenn sich {device} zum ersten Mal verbindet, fragt macOS möglicherweise „Verbindung des Zubehörs erlauben?“. Der Download-Modus hält nur wenige Sekunden, klicken Sie also sofort auf „Erlauben“. Oder richten Sie es vorher ein: Stellen Sie in den Systemeinstellungen unter „Datenschutz & Sicherheit“ die Option „Verbindung von Zubehör erlauben“ auf „Automatisch, wenn entsperrt“.",
+  "errTitleDriveProtected": "Dieses Laufwerk kann nicht beschrieben werden",
+  "errTitleDriveTooSmall": "Diese Karte ist zu klein",
+  "errTitleDriveChanged": "Das Laufwerk hat sich geändert",
+  "errTitleWriteFailed": "Das Schreiben der Karte ist fehlgeschlagen",
+  "errTitleVerifyFailed": "Die Karte hat ihre Prüfung nicht bestanden"
 }

@@ -400,5 +400,10 @@
         "type": "String"
       }
     }
-  }
+  },
+  "errTitleDriveProtected": "That drive can't be written",
+  "errTitleDriveTooSmall": "That card is too small",
+  "errTitleDriveChanged": "The drive changed",
+  "errTitleWriteFailed": "Writing the card failed",
+  "errTitleVerifyFailed": "The card didn't pass its check"
 }

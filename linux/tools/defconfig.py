@@ -12,6 +12,9 @@ Usage:
   defconfig.py --build TARGET [--out FILE]
                                      write the build-time defconfig linux/build.sh gives
                                      Buildroot (stdout without --out); see below
+  defconfig.py --verify-config DEFCONFIG CONFIG
+                                     after Buildroot's make defconfig: every value
+                                     DEFCONFIG sets must be in the .config it wrote
   -v                                 also list the pending paths that do not exist yet
 
 Merging follows Buildroot's support/kconfig/merge_config.sh: fragments are read
@@ -55,9 +58,21 @@ on follows (OA-3), since D50ssh decides by ro.thimsy.build.type, which those
 make).
 With --buildroot DIR (a Buildroot tree at the pinned version), every other
 symbol must exist in that tree and not be a legacy one, and no package of this
-tree may share a name with one of Buildroot's.
+tree may share a name with one of Buildroot's; the same holds for every symbol
+this tree's Config.in files name outside the config lines that define them (in
+a depends on, select, imply, default, range or if; BUILD-6: thimsy-gpu-pack depended on a Mesa symbol Buildroot does
+not have, so its option vanished with no error).
 
-Exit status: 0 clean, 1 a merge error, a stale defconfig or a lint error, 2 usage.
+--verify-config (BUILD-7): Buildroot's make defconfig drops a line it cannot
+use with at most a warning: a symbol that does not exist, a value whose
+dependencies are not met, a choice another line wins. linux/build.sh runs this
+on the defconfig it gave make and the .config make wrote, and stops the build
+when a value the defconfig sets (the last line for a symbol wins, as in
+Kconfig) is missing from the .config or differs there. A "# ... is not set"
+line that the .config has set (something selects it) is a warning only.
+
+Exit status: 0 clean, 1 a merge error, a stale defconfig, a lint error or a value
+--verify-config did not find, 2 usage.
 Standard library only; runs on Python 3.8 and later.
 """
 from __future__ import annotations
@@ -92,6 +107,10 @@ OVERRIDE_RE = re.compile(r"^#\s*override:\s*(.*)$")
 VALUE_RE = re.compile(r'^(y|m|"(?:[^"\\]|\\.)*"|-?[0-9]+|0x[0-9a-fA-F]+)$')
 CONFIG_RE = re.compile(r"^\s*(?:menu)?config\s+(BR2_[A-Za-z0-9_]+)\s*$")
 SOURCE_RE = re.compile(r'^\s*source\s+"\$BR2_EXTERNAL_THIMSY_PATH/([^"]+)"\s*$')
+# Config.in references (--buildroot): the symbols a line names outside its strings.
+STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+SYMBOL_RE = re.compile(r"\bBR2_[A-Za-z0-9_]+\b")
+HELP_RE = re.compile(r"^(\s*)(?:help|---help---)\s*$")
 
 
 class Setting:
@@ -402,6 +421,36 @@ class Tree:
                 if mo:
                     symbols[mo.group(1)] = rel(self.linux, f)
         return symbols
+
+    def config_references(self) -> List[Tuple[str, int, str]]:
+        """(file, line, symbol) for every symbol this tree's Config.in files name, other than
+        the ones they define (config and menuconfig lines) and the source lines: depends on,
+        select, imply, default, range, if and a prompt's if. Help texts, strings and comments
+        are skipped."""
+        files = [self.linux / "Config.in"]
+        for base in (self.linux / "package", self.linux / "gpl" / "package"):
+            if base.is_dir():
+                files.extend(sorted(base.rglob("Config.in")))
+        refs: List[Tuple[str, int, str]] = []
+        for f in files:
+            if not f.is_file():
+                continue
+            help_indent: Optional[str] = None
+            for n, line in enumerate(read_lines(f), 1):
+                if help_indent is not None:
+                    indent = line[:len(line) - len(line.lstrip())]
+                    if not line.strip() or (len(indent.expandtabs(8)) > len(help_indent.expandtabs(8))):
+                        continue
+                    help_indent = None
+                mo = HELP_RE.match(line)
+                if mo:
+                    help_indent = mo.group(1)
+                    continue
+                code = STRING_RE.sub('""', line).split("#", 1)[0]
+                if CONFIG_RE.match(code) or code.strip().startswith("source"):
+                    continue
+                refs.extend((rel(self.linux, f), n, s) for s in SYMBOL_RE.findall(code))
+        return refs
 
     def external_prefixes(self) -> List[str]:
         prefixes = list(FORCED_PREFIXES)
@@ -723,7 +772,57 @@ def buildroot_problems(tree: Tree, buildroot: Path) -> List[str]:
                 errors.append("%s: %s is a legacy symbol in this Buildroot" % (s.where(), s.symbol))
             elif s.symbol not in known:
                 errors.append("%s: %s is not a symbol of this Buildroot" % (s.where(), s.symbol))
+    for f, n, sym in tree.config_references():
+        if sym in ours:
+            continue
+        if sym in legacy and sym not in known:
+            errors.append("%s:%d: %s is a legacy symbol in this Buildroot" % (f, n, sym))
+        elif sym not in known:
+            errors.append("%s:%d: %s is not a symbol of this Buildroot" % (f, n, sym))
     return errors
+
+
+def read_config(path: Path) -> Dict[str, Tuple[Optional[str], int]]:
+    """A defconfig's or .config's values: symbol -> (value, or None for "is not set";
+    line). The last line for a symbol wins, as in Kconfig."""
+    out: Dict[str, Tuple[Optional[str], int]] = {}
+    for n, line in enumerate(read_lines(path), 1):
+        s = line.strip()
+        mo = SET_RE.match(s)
+        if mo:
+            out[mo.group(1)] = (mo.group(2), n)
+            continue
+        mo = UNSET_RE.match(s)
+        if mo:
+            out[mo.group(1)] = (None, n)
+    return out
+
+
+def verify_config(defconfig: Path, config: Path) -> Tuple[List[str], List[str]]:
+    """(errors, warnings): DEFCONFIG's values that the .config Buildroot wrote from it lacks
+    or changed (BUILD-7)."""
+    want = read_config(defconfig)
+    have = read_config(config)
+    errors: List[str] = []
+    warnings: List[str] = []
+    name = defconfig.name
+    for sym, (value, n) in want.items():
+        got = have.get(sym)
+        if value is None:
+            if got is not None and got[0] is not None and got[0] != "n":
+                warnings.append("%s:%d: %s is not set there, but the .config has %s=%s (something "
+                                "selects it)" % (name, n, sym, sym, got[0]))
+            continue
+        if got is None:
+            errors.append("%s:%d: %s=%s was dropped: the .config has no %s, so it is not a symbol "
+                          "of this Buildroot or its dependencies are not met"
+                          % (name, n, sym, value, sym))
+        elif got[0] is None:
+            errors.append("%s:%d: %s=%s was dropped: the .config says it is not set (a dependency "
+                          "or a choice turned it off)" % (name, n, sym, value))
+        elif got[0] != value:
+            errors.append("%s:%d: %s=%s became %s=%s in the .config" % (name, n, sym, value, sym, got[0]))
+    return errors, warnings
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -738,8 +837,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--build", metavar="TARGET",
                     help="write TARGET's build-time defconfig (features fragments, linux.d)")
     ap.add_argument("--out", type=Path, help="with --build: the file to write (default stdout)")
+    ap.add_argument("--verify-config", nargs=2, type=Path, metavar=("DEFCONFIG", "CONFIG"),
+                    help="check that the .config make defconfig wrote kept every value DEFCONFIG sets")
     ap.add_argument("-v", "--verbose", action="store_true", help="list each pending path")
     args = ap.parse_args(argv)
+
+    if args.verify_config:
+        defconfig, config = args.verify_config
+        try:
+            errors, warnings = verify_config(defconfig, config)
+        except OSError as e:
+            print("defconfig: %s" % e, file=sys.stderr)
+            return 2
+        for w in warnings:
+            print("defconfig: warning: %s" % w, file=sys.stderr)
+        for e in errors:
+            print("defconfig: error: %s" % e, file=sys.stderr)
+        if errors:
+            print("defconfig: %d value(s) of %s are not in %s: fix the fragments (tools/defconfig.py "
+                  "--check --buildroot finds unknown symbols)" % (len(errors), defconfig, config),
+                  file=sys.stderr)
+            return 1
+        return 0
 
     try:
         tree = Tree(args.linux)

@@ -263,7 +263,7 @@ DS_STRINGS = ("Screen Layout", "Swap Top and Bottom", "Applies the next time the
 
 def shipped(rel):
     """Nano's file REL as the patch creates it, or for a file it only changes, the lines it adds."""
-    patch = util.slurp(units.PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     text = units.nano_sources([rel], patch)[0]
     return text if text is not None else units.SdAdoptWiring.added(patch, rel)
 
@@ -299,7 +299,7 @@ class ScreenProfiles(util.TestCase):
 
     def test_built_with_nano(self):
         """Soong builds the model into Nano and its unit tests, and the device glue into Nano."""
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         section = re.search(r"^diff --git a/%s/Android\.bp .*?(?=^diff --git )" % re.escape(units.NANO), patch,
                             re.S | re.M)
         self.assertIsNotNone(section)
@@ -364,7 +364,7 @@ class ScreenProfiles(util.TestCase):
             self.assertIn(want, ps3)
 
     def test_every_language_has_the_strings(self):
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         langs = sorted(set(re.findall(r"^diff --git a/%s/ps3xmb/i18n/([a-z-]+)\.json " % re.escape(units.NANO), patch, re.M)))
         self.assertGreaterEqual(len(langs), 21)
         for lang in langs:

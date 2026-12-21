@@ -47,14 +47,14 @@ class PpssppUpdate(util.TestCase):
 
     def test_always_rules_run_with_hotkeys_off(self):
         from tests.unit import test_screen_arrangement as arrangement
-        src = arrangement.new_file(util.slurp(arrangement.PATCH, text=True),
+        src = arrangement.new_file(util.thimsy_patch(text=True),
                                    "frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp")
-        start = src.index("void provision(const std::string& skipPkg) {")
-        body = src[start:src.index("\n}\n", start) + 3]   # provision() alone (wiictl53 put a function after it)
+        start = src.index("void provisionWith(const Host& host, const std::string& skipPkg) {")
+        body = src[start:src.index("\n}\n", start) + 3]   # provisionWith() alone (provision() is it with the platform's Host, CU-SYNC54-4)
         # No return before the rules with hotkeys off: only the rules not marked "always" are skipped
         # (in provisionProfileRules, which the launch-time provisioning shares, hkfirst53).
         self.assertIn('const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);', body)
-        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);"))
+        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionProfileRules(p, hotkeysOn, moved, raConfig, state"))
         self.assertEqual(body.count("return;"), 2)   # a run already waiting, and a lock that could not be taken
         start = src.index("void provisionProfileRules(")
         rules = src[start:src.index("\n}\n", start) + 3]
