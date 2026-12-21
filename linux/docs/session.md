@@ -1429,15 +1429,22 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
 - **USB Debugging (parity-14).** While `persist.thimsy.usb.debug=1` the gadget also links
-  `ncm.usb0` beside `ffs.mtp` (composite product `0x0104`, configuration "MTP + Debug"); toggling
-  it restarts a connection that is up. While configured, `usb0` is `10.73.0.1/30` and BusyBox
-  `udhcpd` serves the one computer `10.73.0.2`. `sys.thimsy.usb.debug` publishes `off`/`waiting`/`up`.
-  The `Debug` module owns D50ssh at runtime for both debugging switches, answers
-  `debug:password-set`, and asks Android's per-network question for Wireless Debugging
-  (CU-PARITY-14). Type-C role contract for a later device: a session module that can set the
-  port's role publishes `sys.thimsy.usb.typec` and `sys.thimsy.usb.role_switch` and takes the
-  role writes; until a device has a Type-C controller nothing writes those keys and the rows
-  stay hidden (the ARC's recorded exception).
+  `ncm.usb0` beside `ffs.mtp` (composite product `0x0104`, configuration "MTP + Debug", and the
+  device class Misc/IAD, `0xEF`/`0x02`/`0x01`, which Windows' composite driver needs to bind NCM
+  beside MTP; `0` for all three with MTP alone); toggling it ends a connection that is up and
+  starts a new one on the new gadget. While configured, the NCM function's network device (the
+  name the kernel gave it, read from `functions/ncm.usb0/ifname`; `usb0` when unreadable, since a
+  USB Ethernet adapter in the host socket may hold `usb0`) is `10.73.0.1/30` and BusyBox `udhcpd`
+  serves the one computer `10.73.0.2` (`/run/thimsy/usb/udhcpd.conf`, its leases beside it); both
+  go at unplug. Each `ip` call is waited on for at most a second. `sys.thimsy.usb.debug` publishes
+  `off`, `waiting` or `up`. SSH itself is the Debug module's (below).
+- **Type-C role (parity-14, the contract for a later device; not built).** `device.json`
+  `usb.gadget.role` `otg` with `usb.role_switch` naming `/sys/class/usb_role/<name>/role`: the
+  session publishes `sys.thimsy.usb.role_switch=1` when that file is writable and writes `host` or
+  `device` on `persist.gammaos.usbcontrollerswitch`; a port under `/sys/class/typec` with a
+  writable `data_role` publishes `sys.thimsy.usb.typec=1`. The ARC's device port has a fixed role
+  and no Type-C controller, so nothing writes those keys and the rows stay hidden there (the
+  recorded exception, PARITY PA-256).
 
 Nano's transfer watch (W40-D8e, CU-W40-D8-5) reads the byte count of `umtprd`'s `io_thread`
 from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). The kernel shows
@@ -1449,6 +1456,49 @@ ext4 drive is nano's. Unchecked on a unit: that `umtprd` 1.8.1 starts as nano (i
 endpoints). Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
 the 2 s bind window, the 2 s release window (it holds the session's loop that long at most), and that the slot binds reach the responder through the jail's slave
 namespace.
+
+### Debugging (`Debug`, parity-14)
+
+USB Debugging and Wireless Debugging are SSH on Linux (DECISIONS.md CU-PARITY-14; PARITY PA-254,
+PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` in
+`persist.thimsy.usb.debug` and `persist.thimsy.ssh.enabled` (`settings.d/usb.inc`).
+
+- **D50ssh.** The module runs `D50ssh start` while either switch is on and `D50ssh stop` when both
+  are off, through `Context::spawn`, one action at a time: a change while one runs is done when it
+  ends, with the latest wish. Its first look always acts (a session that starts again after a
+  switch went off stops SSH). A start that fails is not tried again until a switch changes. SSH
+  is left running when the session stops: it is a system service, which D50ssh also starts at boot
+  from the same switches.
+- **The credential rule.** Neither switch may turn on while root's password is still the public
+  default and there is no authorized key: `sys.thimsy.ssh.credential` is `1` when
+  `/storage/.config/thimsy/ssh/root.hash` holds a valid hash that is not the default, or the data
+  partition's copy of root's `authorized_keys` (S00base binds it over `/root`) has a key line,
+  read without following a link; `0` otherwise. It is published at the start, after each
+  password, and at each look. Nano reads it without waiting and asks for a password first. A
+  switch turned on any other way without a credential is turned off again, and SSH is not started.
+  Dev images keep D50ssh's default: an unset `persist.thimsy.ssh.enabled` is on there, trusted on
+  any network, asks nothing, and the credential rule is not enforced.
+- **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads
+  the joined network from `wpa_supplicant`'s control socket (`STATUS`, every 5 s, on a
+  non-blocking datagram socket bound to an abstract name; nothing is polled while it is off). A
+  network whose BSSID is not in `/storage/.config/thimsy/ssh/wifi_trusted` (root's, 0600; one
+  BSSID a line) gets NanoPrompt's `adb_wifi` question (the request file
+  `<data>/system/nano_prompt/current.json`, `sys.gammaos.prompt.req` = `<id>.1`, with a fresh
+  16-digit nonce, `options` `["deny","allow"]` and `default` `"deny"`). Nano's seven-field reply
+  decides: allow admits Wi-Fi peers on that network now, `always=1` also adds the BSSID to the
+  file, deny turns Wireless Debugging off. Leaving the network turns it off too, as Android does;
+  a question still on screen when it stops mattering is taken down with `<id>.1|cancel`. The
+  module publishes `sys.thimsy.ssh.wifi_trusted_now` (`1` on an allowed network) for `ssh-gate`.
+- **ssh-gate.** The cable's peer is `10.73.0.2` reached on the gadget's own `10.73.0.1` (tcpsvd's
+  `TCPLOCALADDR`, or `TCPLOCALIP`), admitted only while USB Debugging is on; any other peer only
+  while Wireless Debugging is on and `sys.thimsy.ssh.wifi_trusted_now` is `1` (an unset switch on
+  a dev image: as before). With `persist.thimsy.ssh.any_network=1` D50ssh still runs the gate, with
+  `THIMSY_SSH_REACH=any`, which drops only the local-network ranges.
+
+| Verb | Does | Answer |
+|---|---|---|
+| `debug:password-set` | Looks again whether root has a credential (and publishes it). | `ok`; `error:no` |
+| `debug:set-password:<nonce>` | Takes Nano's file `/run/thimsy/nano/sshpw.<nonce>` (16 lower-case hex digits): a regular file of Nano's (or root's), of one name, at most 256 bytes, opened without following a link or waiting on a FIFO; the name is removed whatever it was. Its first line goes to `thimsy-ssh-passwd --stdin`, as root, on a pipe (never on a command line or in the store); that tool keeps only the hash and puts it into a running SSH. One at a time. | when the tool ends: `ok`; `error:thimsy-ssh-passwd exited <n>`; at once: `error:bad nonce`, `error:no password file`, `error:the password file is not one Nano made`, `error:empty password`, `error:a password is being set` |
 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 

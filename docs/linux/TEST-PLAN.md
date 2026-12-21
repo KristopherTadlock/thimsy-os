@@ -510,4 +510,10 @@ Round 2 (2026-12-14):
 - [ ] 6. Leaving the Wi-Fi network turns Wireless Debugging off; ssh-gate refuses LAN peers while it is off or untrusted, and the cable peer while USB Debugging is off.
 - [ ] 7. Both switches off: D50ssh stopped; reboot keeps both switches' states.
 - [ ] 8. No USB Controller Switch / Type-C rows on the ARC.
-- [ ] 9. Cube (Android) unchanged: adb rows behave as before.
+- [ ] 9. Cube (Android): the adb rows behave as before and never ask for a password; toggling USB Debugging during an MTP copy shows "File transfer restarts: the copy in progress stops" first.
+- [ ] 10. Windows 11 and macOS: MTP and the NCM link both appear (Misc/IAD device class while composite); record whether NCM needs a driver on each.
+- [ ] 11. The password set from Nano is the session's work: `/storage/.config/thimsy/ssh/root.hash` is root's and 0600, nothing named `sshpw.*` is left in `/run/thimsy/nano`, and `ssh root@` takes the new password at once with SSH running.
+- [ ] 12. Release image, a key in the data partition's `home/root/.ssh/authorized_keys` and no password: USB Debugging alone turns on without asking, `/root` is bound, and the key logs in over the cable.
+- [ ] 13. Dev image with neither switch set: SSH on the LAN works as before parity-14, and the Wireless Debugging question is not asked.
+- [ ] 14. A computer on a Wi-Fi network that takes 10.73.0.2 cannot log in with only USB Debugging on (ssh-gate's local-address rule), and `persist.thimsy.ssh.any_network=1` with only USB Debugging on refuses a non-cable peer.
+- [ ] 15. A USB Ethernet adapter in the ARC's host socket: the debug link lands on the NCM device the kernel named (`functions/ncm.usb0/ifname`), not on the adapter.

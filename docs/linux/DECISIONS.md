@@ -2834,3 +2834,29 @@ OA-83's adbd for this switch: no adbd is selected (I37 stands).
   is in linux/docs/session.md; nothing writes the role keys yet. The ARC UDC
   enumeration check is still owed on hardware (TEST-PLAN); until it runs the
   row gates on `sys.thimsy.usb.supported` and device.json keeps its guess.
+- **CU-PARITY-14-5 (review fixes, 2026-12-21; by Claude, for owner audit).**
+  (1) Nano runs as `nano` with `no_new_privs`, so it cannot run
+  `thimsy-ssh-passwd` itself (root's 0700 `ssh/`, the shadow bind): Nano
+  writes the password to a new 0600 file of its own folder
+  (`/run/thimsy/nano/sshpw.<nonce>`) and asks `debug:set-password:<nonce>`;
+  the session takes the file and pipes its line to `thimsy-ssh-passwd
+  --stdin` as root. `debug:password-changed` is gone (the tool already runs
+  `D50ssh password`). (2) The credential is published as
+  `sys.thimsy.ssh.credential`, which Nano reads without waiting; the menu
+  thread never waits on the session, and the password is set on a worker
+  whose result the menu thread applies (`nano/NanoDebugGate.h`, shared). (3)
+  The `adb_wifi` request and reply follow NanoPrompt's own shape (options,
+  default; seven reply fields), and a question that stops mattering is
+  cancelled. (4) Trusted networks live in root's
+  `/storage/.config/thimsy/ssh/wifi_trusted`, not in a store key (91 bytes,
+  five BSSIDs). (5) `ssh-gate` tells the cable by its local address as well
+  (`10.73.0.1`), keeps the dev-image default for an unset switch, and runs
+  for any network too (`THIMSY_SSH_REACH=any` drops only the ranges); S00base
+  binds root's home for USB Debugging alone. (6) The Debug module spawns
+  D50ssh one action at a time, polls Wi-Fi only while Wireless Debugging is
+  on and never blocks the loop; SSH is left running when the session stops.
+  (7) The gadget is Misc/IAD while composite, and the debug link uses the NCM
+  device the kernel named. (8) Toggling USB Debugging during an MTP copy
+  says first that the copy stops, on both builds (the port's functions
+  change on Android too). PARITY PA-254 to PA-256 and section 3 record the
+  differences.
