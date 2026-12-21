@@ -1,5 +1,5 @@
 # Linux: the Control Center Screenshot tile
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 9 of 20). No code in this PR yet.
+> Implemented in #130 (parity-09); DECISIONS.md CU-SHOT-1. Part of the Linux parity plan of 2026-12-20 (plan item 9 of 20).
 
 ## Problem
 
@@ -46,18 +46,18 @@ On a Linux device with two panels, the Control Center's Screenshot tile shows an
 
 - `canScreenshot()` returns `true`, as Android's does. The tile can only be shown over a hooked game (CU-DUAL-PANEL-7: `controlCenterActive()` needs the overlay to hold the bottom panel, which the session only leases for a game with the hook), so the capture always has a hook to ask. The seam header allows any thread and a key read at most; this reads nothing.
 - `screenshot()` does not block (the tap runs on the Control Center's touch path). It asks the overlay's plane connection for one shot (`DisplayOverlayPlane::requestShot()`, below) and returns. One shot at a time: a tap while one is pending is ignored and logged, as a second `screencap` would simply overwrite or race on Android.
-- Update the file comment (line 31) and `platform/seams/ControlCenter.h:41-42` ("Linux: the plane hook's copy of the content panel").
+- Update the file comment (line 31). `platform/seams/ControlCenter.h:41-42` is on the Android surface: its Linux remark stays as it is, and the Linux note lives in `platform/linux/ControlCenter.cpp` (review of #130).
 
 ### 2. The hook's side (`linux/src/libthimsy-plane`, MIT)
 
 - `src/core/menu_proto.h` and `.c`: overlay to hook `shot <n>`; hook to overlay `shot <n> <w> <h> <stride>` with one fd (a sealed memfd of RGBA8888 rows, the picture upright), or `shot <n> fail <why>` (`no-frame`, `no-context`, `memfd`). Lines stay under the protocol's length limit.
-- `src/shell/shot.c` (new), modelled on `sample.c` (Follow Screen's sampler): on the hook's thread, under `tp_g.lock`, never in the game's flip, it draws what the panel shows (the shaded or turned copy when there is one, else the game's last framebuffer, imported as `shade_pass.c` imports it, so AFBC is decoded by the GPU) into a full-size target in the hook's frame context, turned upright by the inverse of the panel's turn, reads it back once, writes the memfd and answers. The target is freed right after. The menu plane is not drawn (it is on the other panel anyway). This is the rule the shader design already states for captures: "a capture of a physical display draws that display's last shaded output" (`docs/linux/slang-global-shaders.md:825`).
+- `src/shell/shot.c` (new), modelled on `sample.c` (Follow Screen's sampler): on the hook's thread, under `tp_g.lock`, never in the game's flip, it draws what the panel shows (the panel's mode, black around the plane's rectangle, which holds the shaded or turned copy when there is one, else the game's last framebuffer, imported as `shade_pass.c` imports it, so AFBC is decoded by the GPU, scaled as the plane scales it) into a full-size target in the hook's frame context, turned upright by the inverse of the panel's turn, reads it back once, writes the memfd and answers. The target is freed right after. The menu plane is not drawn (it is on the other panel anyway). This is the rule the shader design already states for captures: "a capture of a physical display draws that display's last shaded output" (`docs/linux/slang-global-shaders.md:825`).
 - `README.md`'s `overlay.sock` table lists the lines.
 
 ### 3. Nano's Linux platform
 
 - `nano/platform/linux/display/DisplayOverlayPlane.cpp`: `requestShot()` sends `shot <n>`; the parser takes the answer and hands the fd to the writer on a worker thread. No answer in 3 s: logged, the pending shot dropped.
-- `nano/platform/linux/Screenshot.{h,cpp}` (new): pure `fileName(time_t)` giving `Screenshot_YYYYMMDD_HHMMSS.png` in local time, Android's `date +%Y%m%d_%H%M%S`; I/O `save(fd, w, h, stride)`: `mkdir -p /storage/emulated/0/Pictures/Screenshots` (Linux's internal storage, the stand-in for Android's `/sdcard`, DECISIONS.md CU-SESSION-SYS-6), libpng encode (already linked into Nano), write to a dot-prefixed temporary name, `fsync`, rename. A file of the same name is replaced, as `screencap -p` replaces it. Owner uid 1000, as Nano's files are (CU-W40-D14-4).
+- `nano/platform/linux/Screenshot.{h,cpp}` (new): pure `fileName(time_t)` giving `Screenshot_YYYYMMDD_HHMMSS.png` in local time, Android's `date +%Y%m%d_%H%M%S`; I/O `save(fd, w, h, stride)`: `mkdir -p /storage/emulated/0/Pictures/Screenshots` (Linux's internal storage, the stand-in for Android's `/sdcard`, DECISIONS.md CU-SESSION-SYS-6), libpng encode (already linked into Nano) as an opaque RGB PNG, write to a dot-prefixed temporary name of the writer's own, `fsync`, rename; the writers run one at a time. A file of the same name is replaced, as `screencap -p` replaces it. Owner uid 1000, as Nano's files are (CU-W40-D14-4).
 - Failures (no answer, `fail`, a full partition, a write error) are logged only, as Android sends `screencap`'s errors to `/dev/null`.
 
 ### 4. Gating and what stays shared
@@ -79,7 +79,7 @@ No new `Cap` or marker: the tile already follows `Cap::ControlCenter`, which onl
 
 ### Host
 
-- libthimsy-plane `tests/menu_test.c`: `shot` requests and answers format and parse; a bad line is refused. `tests/shell_test.c` (`make check-shell`, fake GLES): a `shot` is answered with one fd and the frame's size; before the first frame it answers `fail no-frame`; the game's flip is not delayed by it (the fake records the order); the answer's picture is upright for a turned panel.
+- libthimsy-plane `tests/menu_test.c`: `shot` requests and answers format and parse; a bad line is refused. `tests/shell_test.c` (`make check-shell`, fake GLES): a `shot` is answered with one fd and the panel's size (`shot`; a plane-scaled game gives the panel's size, not its buffer's: `shot_scaled`); with no frame shown (the game's frames removed) it answers `fail no-frame`; the game's flip is not delayed by it (the fake's log records each readback among the flips); the answer's picture is upright for a turned panel (`shot_turned`). `tests/core_test.c`: the shot's box and sampling map at each turn.
 - `nano/platform/linux/tests/controlcenter_test.cpp`: `canScreenshot()` is true; `screenshot()` asks for one shot and ignores a second tap while one is pending.
 - New `nano/platform/linux/tests/screenshot_test.cpp` (`tests/run.sh cxx`, with its `mk.d` entry): `fileName` matches `date +%Y%m%d_%H%M%S` for a fixed time and zone; `save` into a temp folder makes the folder, writes a PNG that libpng reads back with the same pixels, and replaces a file of the same name.
 - `nano/platform/linux/tests/overlay_plane_test.cpp`: the `shot` answer's fd reaches the writer; no answer in 3 s drops the pending shot.
@@ -97,11 +97,11 @@ On a two-panel Linux device or dev setup, when one exists:
 
 ## Acceptance criteria
 
-- [ ] `nano/platform/linux/ControlCenter.cpp` implements both functions as above; `NanoControlCenter.cpp` and the firmware seam are unchanged.
-- [ ] `menu_proto.h` and libthimsy-plane's README list the `shot` lines; `shot.c` never runs in the game's flip.
-- [ ] `Screenshot.{h,cpp}` writes the file name and folder Android uses, atomically.
-- [ ] No sound, banner or toast key is added.
-- [ ] DECISIONS.md amends CU-DUAL-PANEL-6 (the tile shows on Linux) and records that single-panel devices get no screenshot by the owner's choice; FEATURE-GAPS and PARITY rows say so; the parity review's "power+vol-down" note is corrected (in Nano mode the chord is refused).
+- [x] `nano/platform/linux/ControlCenter.cpp` implements both functions as above; `NanoControlCenter.cpp` and the firmware seam are unchanged.
+- [x] `menu_proto.h` and libthimsy-plane's README list the `shot` lines; `shot.c` never runs in the game's flip.
+- [x] `Screenshot.{h,cpp}` writes the file name and folder Android uses, atomically.
+- [x] No sound, banner or toast key is added.
+- [x] DECISIONS.md amends CU-DUAL-PANEL-6 (the tile shows on Linux) and records that single-panel devices get no screenshot by the owner's choice; FEATURE-GAPS and PARITY rows say so. The parity review's "power+vol-down" note is not in this repository (it was not found at review of #130); CU-SHOT-1 and TEST-PLAN.md state that the chord is refused in Nano mode.
 - [ ] Host tests pass in CI; device check 1 recorded in TEST-PLAN.md, checks 2 to 5 listed for the first two-panel device.
 
 ## Success criteria
