@@ -76,7 +76,7 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock` and `drivers --install` write a log file of the run; `catalog`,
+`unlock`, `drivers --install` and `sdcard-write` (not `--dry-run`) write a log file of the run; `catalog`,
 `resolve`, `space`, `detect`, `drivers` without `--install` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
@@ -113,7 +113,7 @@ The first event of a logged run is `log_file` with its path (without
 
 ### When the last line is a `result`
 
-- `build`, `flash`, `unlock`, `drivers` and `clean` (the streaming commands)
+- `build`, `flash`, `unlock`, `drivers`, `clean` and `sdcard-write` (the streaming commands)
   always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
   right after an `error` (plus `status`/`detail` for `drivers`, below).
 - `catalog`, `resolve`, `space` and `detect` print one line of their own type
@@ -588,7 +588,8 @@ A failed `drivers` ends with the current state:
 `device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`.
+`bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
+`drive_changed`, `write_failed`, `verify_failed`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
@@ -608,5 +609,56 @@ A failed `drivers` ends with the current state:
   manifest), it's for another device, profile or official firmware, or it
   needs a newer installer (an unknown `format`, or a newer
   `min_installer`). The message says which and why; nothing was downloaded
-  for it.
+  for it. For `sdcard-write`, a chosen image that is not a Thimsy Linux
+  card image (no GPT, a foreign or damaged table, an entry past the file's
+  end, an image that runs into where the games drive goes) is
+  `bad_package` too; nothing was written.
 - `cancelled`: the app went away before the first write was confirmed.
+- `drive_protected` (`sdcard-write`): the chosen drive may not be written
+  -- a system disk, a partition, a fixed internal disk, a drive in use
+  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, or a file.
+  Nothing was written.
+- `drive_too_small` (`sdcard-write`): the card is smaller than the device's
+  `min_card_bytes`, than the image, or leaves under 64 MiB for the games
+  drive. Nothing was written.
+- `drive_changed` (`sdcard-write`): the drive is not the size the user
+  confirmed, or it changed (size, serial or node) between the check and the
+  write. Nothing was written.
+- `write_failed` (`sdcard-write`): writing the card failed part way. The
+  card was erased: its old partition table is gone and it holds no new one
+  (the image's is written last), so it is neither the old card nor a
+  half-bootable one. Write it again, or try another card.
+- `verify_failed` (`sdcard-write`): the card did not read back as written
+  (a read error, a lost backup GPT, a sector that differs, or its cache
+  could not be dropped first). The card was erased and written; the card
+  may be failing, fake-capacity or write-protected.
+
+### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--dry-run] --json`
+Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
+streams the disk image onto the whole drive -- the card's old partition
+tables are zeroed first and the image's first MiB (its MBR and GPT) is
+written last, so a write cut short leaves a card with no partition table --
+creates GPT entry 6 (the
+games drive, Linux reserved, named `games`) at full card size with the
+backup GPT at the card's end, and reads the image region back. The first
+boot (`D60firstboot`) formats the games drive exFAT and copies the
+pack-ins, as on a card written by any other tool. `--confirm-size` is the
+drive size the user approved; any other size is `drive_changed`. System
+disks, partitions, fixed internal disks (eMMC included) and drives with
+anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
+too small for the image plus a 64 MiB games drive is `drive_too_small`.
+Real-card writing is Linux-host only for now; other hosts answer
+`unsupported_host` until their drive enumeration and elevation land.
+An old library's complete exFAT where the games drive goes is re-adopted
+(basic data, its own extent), never formatted, as D60firstboot does.
+When the catalog sets `linux.image_sha256`, or the caller passes
+`--expect-sha256` (the two must agree), the image must hash to it before
+the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
+Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
+(`--dry-run` runs every pre-write check, the hash included, and reports
+`games_bytes` and the checked `image_sha256` (null when no hash was
+expected) with `"dry_run":true`). Stages: `check_image` (only when a hash
+is expected), `write_card`, then `verify_card`. A device
+whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
+the swap is not part of this command yet.
+`catalog` devices gain `"linux": true|false`.

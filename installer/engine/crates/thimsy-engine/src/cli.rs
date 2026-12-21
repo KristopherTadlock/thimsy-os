@@ -6,7 +6,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, Reporter};
+use crate::{detect, drivers, flash, job, resolve, runlog, sdcard, Reporter};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +75,20 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Write a Thimsy Linux boot card (universal_installer.md 7.3).
+    SdcardWrite {
+        device: String,
+        image: PathBuf,
+        drive: PathBuf,
+        /// The drive size the user confirmed, bytes.
+        confirm_size: u64,
+        /// The image sha256 the caller expects, when it knows one (e.g.
+        /// from the download it approved). Checked before the card is
+        /// touched, as is the catalog's `linux.image_sha256` when set;
+        /// the two must agree.
+        expect_sha256: Option<String>,
+        dry_run: bool,
+    },
 }
 
 impl Command {
@@ -89,6 +103,7 @@ impl Command {
                 | Command::Unlock { .. }
                 | Command::Drivers { .. }
                 | Command::Clean { .. }
+                | Command::SdcardWrite { .. }
         )
     }
 }
@@ -194,7 +209,7 @@ fn dispatch(
                         "status": d.status, "support": d.support, "blocks": d.blocks.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "host_message": (d.install_on(host) == InstallSupport::None).then(|| resolve::host_text(d, host)),
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
-                        "buildable": d.buildable(),
+                        "buildable": d.buildable(), "linux": d.linux.is_some(),
                     })
                 })
                 .collect();
@@ -317,6 +332,147 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            expect_sha256,
+            dry_run,
+        } => {
+            let d = cat.device(&device)?;
+            let linux = d.linux.as_ref().ok_or_else(|| {
+                crate::EngineError::new(
+                    crate::Code::BadInput,
+                    format!("{device} has no Thimsy Linux card image"),
+                )
+            })?;
+            // The catalog's published hash and the caller's must agree;
+            // whichever is known is checked before the card is touched.
+            let expected_sha256 = match (&expect_sha256, &linux.image_sha256) {
+                (Some(caller), Some(catalog))
+                    if crate::util::normalize_sha256(caller).as_deref()
+                        != Some(catalog.as_str()) =>
+                {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "the expected image sha256 does not match the catalog's",
+                    )
+                    .into());
+                }
+                (Some(caller), _) => Some(caller.clone()),
+                (None, catalog) => catalog.clone(),
+            };
+            let target = sdcard::check_target(&drive, confirm_size)?;
+            if target.size < linux.min_card_bytes {
+                return Err(crate::EngineError::new(
+                    crate::Code::DriveTooSmall,
+                    format!(
+                        "the card is {} bytes; {device} needs at least {}",
+                        target.size, linux.min_card_bytes
+                    ),
+                )
+                .into());
+            }
+            let mut img = std::fs::File::open(&image)
+                .with_context(|| format!("opening the Linux image {}", image.display()))?;
+            // The image must not be the drive: writing it onto itself
+            // would destroy the source as it is read. The canonical
+            // paths catch the same path on every host; dev+inode
+            // below also catches a hard link or a second node for the
+            // same disk on Unix.
+            if std::fs::canonicalize(&image)
+                .ok()
+                .is_some_and(|p| std::fs::canonicalize(&drive).ok().as_ref() == Some(&p))
+            {
+                return Err(crate::EngineError::new(
+                    crate::Code::BadInput,
+                    "the image and the drive are the same file",
+                )
+                .into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let (im, dm) = (img.metadata()?, std::fs::metadata(&drive)?);
+                if im.dev() == dm.dev() && im.ino() == dm.ino() {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "the image and the drive are the same file",
+                    )
+                    .into());
+                }
+            }
+            if dry_run {
+                let gpt = sdcard::read_image_gpt(&mut img)?;
+                let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                // The dry run approves this exact image, hash included.
+                let image_sha256 = match &expected_sha256 {
+                    Some(expected) => Some(sdcard::check_image_sha256(&mut img, expected, rep)?),
+                    None => None,
+                };
+                out(json!({"type": "result", "ok": true, "dry_run": true,
+                    "image_sha256": image_sha256,
+                    "games_bytes": (last - first + 1) * sdcard::SECTOR}));
+            } else {
+                let mut open = std::fs::OpenOptions::new();
+                open.read(true).write(true);
+                // Claim the drive exclusively (Linux): fails if a
+                // partition is mounted, and keeps an automounter from
+                // mounting one mid-write. Not for test-hook files.
+                #[cfg(target_os = "linux")]
+                if !target.is_file {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    open.custom_flags(libc::O_EXCL);
+                }
+                let mut disk = open
+                    .open(&drive)
+                    .with_context(|| format!("opening the drive {}", drive.display()))?;
+                // Re-check after opening, and that the handle is the
+                // drive that was checked (not a swapped path).
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
+                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                        return Err(crate::EngineError::new(
+                            crate::Code::DriveChanged,
+                            "the drive changed before writing started",
+                        )
+                        .into());
+                    }
+                }
+                let again = sdcard::check_target(&drive, confirm_size)?;
+                if again.size != target.size
+                    || (target.serial.is_some() && again.serial != target.serial)
+                {
+                    return Err(crate::EngineError::new(
+                        crate::Code::DriveChanged,
+                        "the drive changed before writing started",
+                    )
+                    .into());
+                }
+                if linux.bl31_swap {
+                    rep.warn(
+                        "this device needs its own BL31 swapped in (decision 18); \
+                         that step is not part of sdcard-write yet",
+                    );
+                }
+                let r = sdcard::write_linux_card(
+                    &mut img,
+                    &mut disk,
+                    target.size,
+                    expected_sha256.as_deref(),
+                    rep,
+                )?;
+                out(
+                    json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
+                    "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
+                    "games_adopted": r.games_adopted,
+                    "bl31_swap_required": linux.bl31_swap}),
+                );
+            }
         }
         Command::Drivers { device, install } => {
             let d = cat.device(&device)?;

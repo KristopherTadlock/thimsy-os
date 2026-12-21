@@ -344,6 +344,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # flutter-action's setup.sh unpacks the SDK with unzip, which the
+      # windows-latest image's Git Bash no longer has ("unzip: command not
+      # found", exit 127, since 2026-12); Chocolatey's shim is on PATH for
+      # the later steps.
+      - name: unzip for flutter-action
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: .
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
