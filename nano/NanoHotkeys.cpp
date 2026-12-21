@@ -567,7 +567,18 @@ void provisionBeforeLaunch(const std::string& pkg, bool kept) {
     in.lockPath = nanora::kRaConfigLock;
     in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     in.kept = kept;
-    in.running = runningPackages;
+    in.appRoot = nanoseam::hotkeyLaunchRoot();   // SYNC54 slice 3: Linux's config homes, not /data/data/
+    // The /proc scan names Android packages; on Linux it can never match a profile's, so it
+    // is not run there. The platform's running list names a Linux game by the same id, so it
+    // is unioned in (on Android it says what the scan says). A kept app is also the caller's
+    // sign, and the background run skips the platform's running emulators through Host::running.
+    in.running = [] {
+        std::set<std::string> out =
+            nanoseam::hotkeyAndroidEmulatorFiles() ? runningPackages() : std::set<std::string>();
+        const std::set<std::string> running = nanoseam::hotkeyRunningEmulators();
+        out.insert(running.begin(), running.end());
+        return out;
+    };
     in.state = provisionState;
     in.nowMs = bootMs();
     const LaunchRun r = provisionForLaunch(loadProfiles(), pkg, in);

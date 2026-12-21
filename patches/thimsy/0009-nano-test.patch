@@ -38391,7 +38391,7 @@ index 00000000000..0be91629c2a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..b5af8501aee
+index 00000000000..47b1b27e1be
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 @@ -0,0 +1,1933 @@
@@ -38518,7 +38518,7 @@ index 00000000000..b5af8501aee
 +                    }
 +                    EXPECT_GE(g.k, kMinK - 1e-9);
 +                    EXPECT_LE(g.k, 1.0 + 1e-9);
-+                    if (p == Profile::kStacked || p == Profile::kSide) EXPECT_NEAR(g.k, 1.0, 1e-9);
++                    if (p == Profile::kStacked || p == Profile::kSide) { EXPECT_NEAR(g.k, 1.0, 1e-9); }
 +                    // Centred: the space left over is the same on both sides (to a pixel).
 +                    double x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
 +                    for (const RectF* r : {&g.top, &g.bottom}) {
@@ -38858,7 +38858,7 @@ index 00000000000..b5af8501aee
 +                        EXPECT_LE(r.getInt("x") + r.getInt("width"), w);
 +                        EXPECT_LE(r.getInt("y") + r.getInt("height"), h);
 +                    }
-+                    if (w != 720) EXPECT_EQ(key.find("displays")->find("mainScreenDisplay")->getString("type"), "EXTERNAL");
++                    if (w != 720) { EXPECT_EQ(key.find("displays")->find("mainScreenDisplay")->getString("type"), "EXTERNAL"); }
 +                }
 +            }
 +        }
@@ -54564,10 +54564,10 @@ index 00000000000..9fa9454c144
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..98a51c32096
+index 00000000000..dcaf31340c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,1884 @@
+@@ -0,0 +1,1886 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -55152,11 +55152,8 @@ index 00000000000..98a51c32096
 +        // romseed53-7: SeedlessDS's and YabaSanshiro 2's files are made when missing; only YabaSanshiro 2 has a
 +        // version note (at its build's versionCode).
 +        EXPECT_EQ(p == kSeedlessPkg || p == kYaba2Pkg, w.create) << p;
-+        EXPECT_EQ(p == kYaba2Pkg, w.versionNote != nullptr) << p;
-+        if (w.versionNote) {
-+            EXPECT_STREQ("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", w.versionNote);
-+            EXPECT_EQ(372, w.versionCode);
-+        }
++        EXPECT_EQ(p == kYaba2Pkg, w.versionNote) << p;   // its path is the platform's (Env::versionNoteOf)
++        if (w.versionNote) EXPECT_EQ(372, w.versionCode);
 +    }
 +    EXPECT_TRUE(hasWriter(kM64Pkg));
 +    EXPECT_TRUE(hasWriter(kYaba2Pkg));
@@ -55238,6 +55235,11 @@ index 00000000000..98a51c32096
 +                                                                                   : androidSettingsFile(pkg);
 +        };
 +        if (!moreFiles.empty()) e.moreFilesOf = [this](const std::string&) { return moreFiles; };
++        e.versionNoteOf = [](const std::string& pkg) {
++            return pkg == kYaba2Pkg
++                       ? std::string("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml")
++                       : std::string();
++        };
 +        if (grantState)
 +            e.grantedOf = [this](const std::string& pkg) {
 +                std::set<std::string> keys;

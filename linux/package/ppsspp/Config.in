@@ -10,7 +10,7 @@ config BR2_PACKAGE_PPSSPP
 	select BR2_PACKAGE_LIBPNG
 	help
 	  PPSSPP, the PSP emulator, as the Android app's version
-	  (1.20.4), with OpenGL ES and EGL through SDL; no Vulkan on
+	  (2.0), with OpenGL ES and EGL through SDL; no Vulkan on
 	  Mali. GPL-2.0+.
 
 	  https://github.com/hrydgard/ppsspp

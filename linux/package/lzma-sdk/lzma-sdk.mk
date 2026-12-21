@@ -8,11 +8,12 @@
 # catch-up's ARCHIVE package, docs/linux/DECISIONS.md CU-ARCHIVE). The same
 # sources Android builds as its liblzma module: AOSP's external/lzma (SDK 19.00,
 # its METADATA) at the Android 14 tag, so NanoArchive.cpp compiles on Linux
-# against the API it compiles against on Android (CU-ARCHIVE-1). The tag's
-# commit was 91e14e92397f14056d597b9a4e3ce81759d7b827 when read on 2026-12-08.
+# against the API it compiles against on Android (CU-ARCHIVE-1). Pinned
+# to the android-14.0.0_r1 tag's commit (read 2026-12-08), not the
+# movable tag.
 # TODO(G10): compare with the external/lzma revision of the AOSP tree that
 # builds nano-144 (repo info) and pin that commit if it differs.
-LZMA_SDK_VERSION = android-14.0.0_r1
+LZMA_SDK_VERSION = 91e14e92397f14056d597b9a4e3ce81759d7b827
 LZMA_SDK_SITE = https://android.googlesource.com/platform/external/lzma
 LZMA_SDK_SITE_METHOD = git
 LZMA_SDK_LICENSE = Public Domain

@@ -582,11 +582,8 @@ TEST(RomSeedWriters, TheTable) {
         // romseed53-7: SeedlessDS's and YabaSanshiro 2's files are made when missing; only YabaSanshiro 2 has a
         // version note (at its build's versionCode).
         EXPECT_EQ(p == kSeedlessPkg || p == kYaba2Pkg, w.create) << p;
-        EXPECT_EQ(p == kYaba2Pkg, w.versionNote != nullptr) << p;
-        if (w.versionNote) {
-            EXPECT_STREQ("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", w.versionNote);
-            EXPECT_EQ(372, w.versionCode);
-        }
+        EXPECT_EQ(p == kYaba2Pkg, w.versionNote) << p;   // its path is the platform's (Env::versionNoteOf)
+        if (w.versionNote) EXPECT_EQ(372, w.versionCode);
     }
     EXPECT_TRUE(hasWriter(kM64Pkg));
     EXPECT_TRUE(hasWriter(kYaba2Pkg));
@@ -668,6 +665,11 @@ struct Disk {
                                                                                    : androidSettingsFile(pkg);
         };
         if (!moreFiles.empty()) e.moreFilesOf = [this](const std::string&) { return moreFiles; };
+        e.versionNoteOf = [](const std::string& pkg) {
+            return pkg == kYaba2Pkg
+                       ? std::string("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml")
+                       : std::string();
+        };
         if (grantState)
             e.grantedOf = [this](const std::string& pkg) {
                 std::set<std::string> keys;

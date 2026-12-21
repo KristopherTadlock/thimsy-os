@@ -117,9 +117,9 @@ class Rules(util.TestCase):
         at = menu.index('if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))')
         self.assertIn('std::thread([] { nanohotkeys::provision(""); }).detach();', menu[at:at + 200])
         src = shipped("NanoHotkeys.cpp")
-        prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
-        self.assertLess(prov.find("raComboSyncLocked(skip, raConfig, profiles);"), prov.find("provisionState();"))
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);", prov)
+        prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        self.assertLess(prov.find("raComboSyncLocked(skip, ra, profiles);"), prov.find("provisionState();"))
+        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);", prov)
         rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
         self.assertIn("provisionFile(real, rule, state);", rules)
         launch = re.search(r"\nLaunchRun provisionForLaunch\(.*?\n\}\n", src, re.S).group(0)
@@ -194,7 +194,7 @@ class Engine(util.TestCase):
             self.skipTest("g++ isn't on PATH")
         patch = util.thimsy_patch(text=True)
         rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
-                "NanoProvisionFile.h", "NanoProvisionFile.cpp")
+                "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         work = self.path("src")
         os.makedirs(work)
         for rel, text in zip(rels, units.nano_sources(rels, patch)):
@@ -207,7 +207,7 @@ class Engine(util.TestCase):
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", stubs, "-I", units.GTEST, "-I", work,
                                 os.path.join(FIXTURE, "provision_test.cpp"), os.path.join(work, "NanoHotkeys.cpp"),
                                 os.path.join(work, "NanoJson.cpp"),
-                                os.path.join(work, "NanoProvisionFile.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoProvisionFile.cpp"), os.path.join(work, "NanoHotkeysRun.cpp"), "-o", exe], timeout=300))
         apps = self.path("apps")
         os.makedirs(apps)
         # Azahar 2127.1.1's own default config.ini, as the patch ships it among Nano's test fixtures.

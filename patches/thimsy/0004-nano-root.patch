@@ -3494,10 +3494,10 @@ index 00000000000..62de220b735
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 new file mode 100644
-index 00000000000..04ac23cf232
+index 00000000000..36e60b1bffe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,100 @@
 +// Provisioning an emulator's settings file: the rule formats Nano writes into another program's
 +// settings (ini, retroarch_cfg, flycast_mapping, xml_prefs, melonds_mapper), and the safe way to
 +// open, read and replace such a file. The hotkey profiles' "provision" rules (NanoHotkeys.cpp) and
@@ -3587,6 +3587,12 @@ index 00000000000..04ac23cf232
 +// run writes it. true only when the lock was taken and every rule ended applied (provisionFile's
 +// true); a rule that fails does not stop the ones after it. `locked`, when given, says whether the
 +// lock was taken: false means nothing was tried.
++// The folders provisioning never makes, whatever a rule's "mkdir" says: an app's own folder is
++// Android's to make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above
++// them). Declared here, where it is defined (NanoProvisionFile.cpp); it was nanohotkeys' before
++// the file layer split out (CU-SYNC54).
++bool isAppDataRoot(const std::string& dir);
++
 +bool provisionFileLocked(const std::string& lockPath, const std::string& path,
 +                         const std::vector<njson::Value>& rules, bool* locked = nullptr);
 +
@@ -7066,10 +7072,10 @@ index 00000000000..f92eda8ba15
 +}  // namespace nanorgbfollow
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..d40015c2a30
+index 00000000000..0bf0b74aef7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,1580 @@
+@@ -0,0 +1,1581 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8080,7 +8086,7 @@ index 00000000000..d40015c2a30
 +        // reads its folders by path. Made when it has no settings file, with its version note first (its first
 +        // start would otherwise reset every setting).
 +        {"org.devmiyax.yabasanshioro2", false, false, false, mergeYaba2, nullptr, false, false, true,
-+         "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", kYaba2VersionCode},
++         true, kYaba2VersionCode},
 +    };
 +    return kWriters;
 +}
@@ -8280,7 +8286,8 @@ index 00000000000..d40015c2a30
 +// romseed53-7: the writer's version note set (mergeVersionNote), made when it is not there. True when it holds a
 +// version now.
 +bool noteVersion(const Env& env, const Writer& w) {
-+    const std::string path = env.root + w.versionNote;
++    const std::string path = env.versionNoteOf ? env.versionNoteOf(w.pkg) : std::string();
++    if (path.empty()) return false;   // no note on this platform: never write without it
 +    std::string text;
 +    bool made = false;
 +    if (!env.read(path, false, &text)) {
@@ -8652,10 +8659,10 @@ index 00000000000..d40015c2a30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..87623586b79
+index 00000000000..ac424c8a6d4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,302 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8863,7 +8870,8 @@ index 00000000000..87623586b79
 +    bool create = false;
 +    // romseed53-7: a version note (a settings file, as root reaches it) set to versionCode before the file is
 +    // written, while it is 0 or missing (mergeVersionNote; YabaSanshiro 2's app_metadata.xml).
-+    const char* versionNote = nullptr;
++    // Where it is, is the platform's (Env::versionNoteOf; SYNC54 slice 2).
++    bool versionNote = false;
 +    int versionCode = 0;
 +};
 +const std::vector<Writer>& writers();
@@ -8894,7 +8902,6 @@ index 00000000000..87623586b79
 +// On the device: sdReadPrefs / sdReadFile, sdWriteAppFile / raEditFile, sdUriGrant, packageRunning
 +// (NanoMenuRomSeed.cpp).
 +struct Env {
-+    std::string root;   // prefixed to a writer's versionNote path (the host tests' fixture root; "" on device)
 +    std::function<bool(const std::string& pkg)> installed;
 +    std::function<bool(const std::string& pkg)> running;
 +    // The file as it is: false when it is not there (or cannot be read).
@@ -8914,6 +8921,10 @@ index 00000000000..87623586b79
 +    // RetroArch's config and Flycast's emu.cfg are found by the caller): "" when there is none
 +    // (not on this platform, or not made yet).
 +    std::function<std::string(const std::string& pkg)> fileOf;
++    // A writer's version note file (Writer::versionNote; the EmulatorPaths seam's
++    // romSeedVersionNoteFile): "" when this platform has none, and then a writer that needs
++    // one is left for later rather than written without it. Optional: without it, likewise.
++    std::function<std::string(const std::string& pkg)> versionNoteOf;
 +    // romseed53: more files of such a writer, each seeded on its own (RetroArch: the config its launches pass
 +    // when that is not the default one fileOf gives). Optional. A file here keeps its own record, under
 +    // "<pkg>@<file>", so a folder offered to one config is still offered to the other.

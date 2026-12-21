@@ -94,8 +94,11 @@ Host nanoHost();
 void provision(const std::string& skipPkg);
 void provisionWith(const Host& host, const std::string& skipPkg);
 
-// The app-private folder the launch-time run is kept to: /data/data/<package>/... (local storage,
-// the folders Nano can make). Shared storage (FUSE) and the card are left to the background run.
+// The app-private folder the launch-time run is kept to on Android: /data/data/<package>/...
+// (local storage, the folders Nano can make). Shared storage (FUSE) and the card are left to
+// the background run. The platform's root is the HotkeyPaths seam's hotkeyLaunchRoot()
+// (Linux: /storage/.config/, the definitions' config homes; SYNC54 slice 3), which
+// provisionBeforeLaunch passes; this constant is the Android default LaunchInputs carries.
 inline constexpr const char* kAppDataRoot = "/data/data/";
 
 // The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
@@ -140,16 +143,13 @@ inline constexpr long long kLaunchMarkMs = 10000;
 bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
 
 // Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
-// provision rules on its private files only, so a first game right after an install or a Clear
+// provision rules on its private files only (hotkeyLaunchRoot: /data/data/ on Android,
+// /storage/.config/ on Linux), so a first game right after an install or a Clear
 // Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
 // only on demand). A busy lock is waited for up to half a second; nothing when the app has a
 // process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 // otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
 void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
-
-// The folders Nano never makes, whatever a rule's "mkdir" says: an app's own folder is Android's to
-// make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above them).
-bool isAppDataRoot(const std::string& dir);
 
 // Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 // launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and

@@ -27,4 +27,9 @@ std::vector<std::string> hotkeyProfileDirs() {
 
 bool hotkeyAndroidEmulatorFiles() { return true; }
 
+const char* hotkeyLaunchRoot() { return "/data/data/"; }
+
+// The /proc scan in NanoHotkeys.cpp names Android packages; nothing to add.
+std::set<std::string> hotkeyRunningEmulators() { return {}; }
+
 }  // namespace nanoseam

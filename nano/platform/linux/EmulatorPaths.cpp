@@ -96,6 +96,36 @@ bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emu
     return runnableDefinition(defs, package, facts, root) != nullptr;
 }
 
+std::string romSeedSettingsFileFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
+    // The writers whose settings format the Linux build shares (SYNC54 slice 2, the owner
+    // writer-list question in DECISIONS.md CU-SYNC54-7): Flycast's emu.cfg and PPSSPP's
+    // ppsspp.ini, both plain-path writers with no grant. Every other writer's file is an
+    // Android app's (a library, a DataStore, shared_prefs), so it answers "" and is inert.
+    const char* want = nullptr;
+    if (package == "com.flycast.emulator") want = "emu.cfg";
+    else if (package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold") want = "ppsspp.ini";
+    else return std::string();
+    const emudefs::Definition* d = emudefs::byPackage(defs, package);
+    if (!d || d->configMain.empty() || d->configHome.empty()) return std::string();
+    const std::string& file = d->configMain;
+    std::string home = d->configHome;
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    // Under /storage and under the definition's own config home, the writer's file name,
+    // and no ".." or empty part: the seeding edits exactly the file the definition names
+    // for this emulator, never a path a definition points elsewhere.
+    if (file.compare(0, 9, "/storage/") != 0 || file.compare(0, home.size() + 1, home + "/") != 0) return std::string();
+    const size_t slash = file.find_last_of('/');
+    if (slash == std::string::npos || file.substr(slash + 1) != want) return std::string();
+    for (size_t at = 0; at < file.size();) {
+        const size_t next = file.find('/', at + 1);
+        const std::string part = file.substr(at + 1, next == std::string::npos ? std::string::npos : next - at - 1);
+        if (part.empty() || part == "." || part == "..") return std::string();
+        if (next == std::string::npos) break;
+        at = next;
+    }
+    return file;
+}
+
 std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs, bool state) {
     const emudefs::Definition* ra = emudefs::libretroFrontend(defs);
     if (!ra || ra->configHome.empty()) return std::string();
@@ -202,14 +232,17 @@ void biosLayout(android::nanobios::Layout* layout) {
 
 std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 
-// romseed on Linux (C2): an emulator is installed when its definition can run here, by the rule the
-// BIOS installer uses (romSeedInstalledFor). Of the writers, only RetroArch's has a Linux emulator,
-// and the menu finds its config through the Launcher seam (retroarchFiles); the others are Android
-// apps with no Linux definition, so no settings file is named.
+// romseed on Linux (C2, SYNC54 slice 2): an emulator is installed when its definition can run
+// here, by the rule the BIOS installer uses (romSeedInstalledFor). RetroArch's config is the
+// menu's (Launcher seam); Flycast's emu.cfg and PPSSPP's ppsspp.ini are their definitions'
+// config.main (romSeedSettingsFileFor); every other writer is an Android app's and inert.
 bool romSeedInstalled(const std::string& package) {
     return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
 }
-std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
+std::string romSeedSettingsFile(const std::string& package) {
+    return nanolinux::romSeedSettingsFileFor(defs(), package);
+}
+std::string romSeedVersionNoteFile(const std::string& /*package*/) { return std::string(); }
 // Ready for seeding on Linux (review fix for #53; the firmware's test reads Android's storage and
 // bridge keys, which nothing on Linux writes, so the seeding never ran): Nano's first frame is out
 // (ControlKeys publishes sys.boot_completed then), the boot's first drive scan has happened and the

@@ -55,3 +55,11 @@ TEST(HotkeyPaths, TheSameFoldersAsPadd) {
     EXPECT_STREQ(hp::kShippedDir, "/usr/share/thimsy/hotkeys");
     EXPECT_STREQ(hp::kUserDir, "/storage/.config/thimsy/hotkeys");
 }
+
+// SYNC54 slice 3: the launch-time run is kept to the definitions' config homes on Linux, so
+// the overlays' rules (all under /storage/.config/, test_hotkey_profiles.py) run before a
+// first game; the Android-file steps stay off.
+TEST(HotkeyPaths, LaunchRootIsTheConfigHomes) {
+    EXPECT_STREQ(nanoseam::hotkeyLaunchRoot(), "/storage/.config/");
+    EXPECT_FALSE(nanoseam::hotkeyAndroidEmulatorFiles());
+}
