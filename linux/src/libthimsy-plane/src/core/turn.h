@@ -56,6 +56,19 @@ void tp_turn_rect(int degrees, uint32_t fb_w, uint32_t fb_h, uint32_t game_mode_
  * of out_w x out_h. Column-major 3x3, as glUniformMatrix3fv takes it with transpose GL_FALSE. */
 void tp_turn_uv(int degrees, uint32_t out_w, uint32_t out_h, float m[9]);
 
+/* The Screenshot tile's picture (parity-09, shell/shot.c): the panel as it shows the plane, a
+ * mode_w x mode_h picture, black but for the plane's box, turned clockwise by degrees (the inverse
+ * of the hook's turn, so the shot is upright; 0 without one). rect is the plane's eight values (as
+ * tp_turn_rect's in) for a source of src_w x src_h. Both functions are for a shot of out_w x out_h,
+ * mode_h x mode_w for 90 and 270.
+ *
+ * tp_turn_shot_box: the plane's box clipped to the mode, in the shot's pixels (row 0 at y 0); 0 when
+ * nothing of it is on the panel. tp_turn_shot_uv: the shot's pixel position (gl_FragCoord, row 0 at
+ * y 0) to the source's texture coordinate, as tp_turn_uv's matrix; meaningful inside the box. */
+int tp_turn_shot_box(int degrees, uint32_t mode_w, uint32_t mode_h, const uint64_t rect[8], tp_turn_box* out);
+void tp_turn_shot_uv(int degrees, uint32_t mode_w, uint32_t mode_h, uint32_t src_w, uint32_t src_h,
+                     const uint64_t rect[8], float m[9]);
+
 /* A mode's name as the game should read it: "WxH" or "WxHi" (libdrm's and the kernel's form) with
  * its two numbers swapped, into out (cap bytes, NUL-terminated); any other name is copied as it is.
  * Returns 1 when the name was swapped. */

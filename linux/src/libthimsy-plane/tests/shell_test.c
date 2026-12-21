@@ -1739,20 +1739,29 @@ static void scenario_follow(void) {
     no_violations();
 }
 
-/* The Screenshot tile (parity-09): a shot is answered with one sealed fd at the frame's size,
- * never in the game's flip (the flip after it is the game's own, unheld). */
+/* The Screenshot tile (parity-09): a shot is answered with one sealed fd at the panel's size, the
+ * picture's bytes R, G, B, A in memory as the protocol has them. The readback is the hook's own,
+ * between the game's flips and never in one: the shot puts nothing on screen, and the game's next
+ * flip passes through as its own, with no readback in it. */
 static void scenario_shot(void) {
     overlay o;
     game g;
     struct stat st;
     void* map;
+    int mark, rd;
+    char want[96];
     dev_h700();
     fk_gl_read_fill(0x11223344u);
     CHECK(connect_game(&o, &g, 640, 480), "connected");
     game_flip(&g, 1, EVENT);
+    mark = fk_log_lines();
     ov_send(&o, "shot 3\n");
-    CHECK(ov_expect(&o, "shot 3 640 480 2560", 1500) && s_got_nfds == 1, "the picture, one fd: '%s' (%d fds)",
-          s_got, s_got_nfds);
+    CHECK(ov_expect(&o, "shot 3 640 480 2560", 1500) && s_got_nfds == 1, "the picture, one fd: '%s' (%d fds)", s_got,
+          s_got_nfds);
+    rd = log_find("gl-read", mark, "640x480", NULL);
+    CHECK(rd >= 0, "one readback of the whole frame:\n%s", fk_log());
+    CHECK(fk_log_index("flip", mark) < 0 && fk_log_index("atomic", mark) < 0 && fk_log_index("setcrtc", mark) < 0,
+          "the shot puts nothing on screen:\n%s", fk_log());
     if (s_got_nfds == 1) {
         const int fd = dup(s_got_fds[0]);
         CHECK(fstat(fd, &st) == 0 && st.st_size == 640 * 480 * 4, "its size: %lld", (long long)st.st_size);
@@ -1760,13 +1769,49 @@ static void scenario_shot(void) {
                   (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE),
               "sealed");
         map = mmap(NULL, 640 * 480 * 4, PROT_READ, MAP_SHARED, fd, 0);
-        CHECK(map != MAP_FAILED && ((const uint32_t*)map)[0] == 0x11223344u, "the frame's pixels");
+        CHECK(map != MAP_FAILED && ((const uint8_t*)map)[0] == 0x11 && ((const uint8_t*)map)[1] == 0x22 &&
+                  ((const uint8_t*)map)[2] == 0x33 && ((const uint8_t*)map)[3] == 0x44,
+              "the frame's pixels, R, G, B, A in memory");
         if (map != MAP_FAILED) munmap(map, 640 * 480 * 4);
         close(fd);
     }
+    mark = fk_log_lines();
     game_flip(&g, 0, EVENT); /* the game flips on, unheld */
+    snprintf(want, sizeof(want), "flip crtc=%u fb=%u flags=0x1 ud=%p", CRTC, g.fbs[0], UD);
+    CHECK(log_find("flip", mark, want, NULL) >= 0 && fk_log_index("gl-read", mark) < 0,
+          "the game's next flip is its own, with no readback in it:\n%s", fk_log());
     ov_send(&o, "shot 4\n");
     CHECK(ov_expect(&o, "shot 4 640 480 2560", 1500) && s_got_nfds == 1, "a second shot: '%s'", s_got);
+    /* The game's frames gone (its teardown): nothing is shown, so nothing to take. */
+    drmModeRmFB(g.fd, g.fbs[0]);
+    drmModeRmFB(g.fd, g.fbs[1]);
+    ov_send(&o, "shot 7\n");
+    CHECK(ov_expect(&o, "shot 7 fail no-frame", 1500) && s_got_nfds == 0, "no frame, no picture: '%s'", s_got);
+    no_violations();
+}
+
+/* A game whose plane the display engine scales (SDL3-style plane scaling, an atomic game's own
+ * rectangle): the shot is the panel's whole 640x480 picture, as Android's screencap of the display
+ * is, not the game's 320x240 buffer. */
+static void scenario_shot_scaled(void) {
+    static const uint32_t kRect[8] = {0, 0, 320, 240, 80, 0, 480, 360};
+    overlay o;
+    game g;
+    int mark;
+    dev_h700();
+    fk_gl_read_fill(0x11223344u);
+    ov_listen(&o);
+    atomic_game_start(&g, 320, 240);
+    CHECK(atomic_flip(&g, 0, kRect) == 0, "the first frame is committed");
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "hello 1 ", 1000), "connected");
+    CHECK(atomic_flip(&g, 1, kRect) == 0 && plane_rect_is(320, 240, 80, 0, 480, 360),
+          "the game's rectangle is on the plane: %s", plane_rect_text());
+    mark = fk_log_lines();
+    ov_send(&o, "shot 6\n");
+    CHECK(ov_expect(&o, "shot 6 640 480 2560", 1500) && s_got_nfds == 1, "the panel's size: '%s' (%d fds)", s_got,
+          s_got_nfds);
+    CHECK(log_find("gl-read", mark, "640x480", NULL) >= 0 && log_find("gl-draw", mark, NULL, NULL) >= 0,
+          "the frame drawn into the panel's picture, then read once:\n%s", fk_log());
     no_violations();
 }
 
@@ -1926,6 +1971,33 @@ static void scenario_turn_landscape(void) {
     snprintf(want, sizeof(want), "flip crtc=%u fb=%u flags=0x1 ud=%p", CRTC, g.fbs[0], UD);
     CHECK(log_find("flip", mark, want, NULL) >= 0, "the game's flip passes through:\n%s", fk_log());
     CHECK(log_count_with("addfb", " 480x640") == 0, "no turned buffers");
+    no_violations();
+}
+
+/* The Screenshot tile on a turned panel (parity-09): the ARC-D's 480x640 panel shows the game's
+ * 640x480 frame turned; the shot draws that turned copy turned back, after the turn's own draw for
+ * the frame, so the picture comes back upright at the game's 640x480. */
+static void scenario_shot_turned(void) {
+    overlay o;
+    game g;
+    int mark, shown, turn_draw, shot_draw, rd;
+    turn_env("90");
+    dev_arc_portrait();
+    fk_gl_read_fill(0x11223344u);
+    CHECK(connect_game(&o, &g, 640, 480), "connected");
+    mark = fk_log_lines();
+    game_flip(&g, 1, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 1, "the frame goes out turned:\n%s", fk_log());
+    shown = fk_log_index("flip", mark);
+    turn_draw = fk_log_index("gl-draw", mark);
+    ov_send(&o, "shot 5\n");
+    CHECK(ov_expect(&o, "shot 5 640 480 2560", 1500) && s_got_nfds == 1,
+          "the panel-shaped 480x640 copy comes back as the game's upright 640x480: '%s' (%d fds)", s_got, s_got_nfds);
+    rd = log_find("gl-read", mark, "640x480", NULL);
+    shot_draw = shown >= 0 ? fk_log_index("gl-draw", shown) : -1;
+    CHECK(turn_draw >= 0 && shown > turn_draw && shot_draw > shown && rd > shot_draw,
+          "the turn's draw, its flip, then the shot's draw and its one readback (%d %d %d %d):\n%s", turn_draw, shown,
+          shot_draw, rd, fk_log());
     no_violations();
 }
 
@@ -2313,7 +2385,8 @@ static const scenario kScenarios[] = {
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
     {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
     {"target", scenario_target},               {"follow", scenario_follow},
-    {"shot", scenario_shot},
+    {"shot", scenario_shot},                   {"shot_scaled", scenario_shot_scaled},
+    {"shot_turned", scenario_shot_turned},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
     {"turn_landscape", scenario_turn_landscape},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},

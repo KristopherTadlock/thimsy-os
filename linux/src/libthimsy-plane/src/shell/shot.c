@@ -3,8 +3,9 @@
  *
  * The Control Center Screenshot tile's capture (parity-09): the overlay asks `shot <n>` and the
  * hook answers with the picture the game's panel shows, upright, in a sealed memfd of RGBA8888
- * rows -- the shaded or turned copy when there is one, else the game's last framebuffer, imported
- * as shade_pass.c imports it, so AFBC is decoded by the GPU. The menu plane is not drawn (it is on
+ * rows -- the panel's mode, black around the plane's rectangle, which holds the shaded or turned
+ * copy when there is one, else the game's last framebuffer, imported as shade_pass.c imports it,
+ * so AFBC is decoded by the GPU. The menu plane is not drawn (it is on
  * the other panel anyway). One readback of a full frame, on the hook's thread under tp_g.lock,
  * never in the game's flip; the target is freed right after (shade_pass.c).
  */
@@ -35,7 +36,7 @@ void tp_shot_on_message_locked(const tp_msg* m) {
         shot_fail(m->shot_id, "no-frame");
         return;
     }
-    if (!tp_shade_shot_size_locked(&w, &h, &why)) {
+    if (!tp_shade_shot_size_locked(tp_g.drm_fd, &w, &h, &why)) {
         shot_fail(m->shot_id, why);
         return;
     }

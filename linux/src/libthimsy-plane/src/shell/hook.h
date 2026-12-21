@@ -349,13 +349,15 @@ void tp_shade_mode_changed_locked(void);
 int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out);
 
 /* The Screenshot tile's capture (parity-09, shot.c), tp_g.lock held, on the hook's thread, never
- * in the game's flip: what the panel shows (the shaded or turned copy when there is one, else the
- * game's last framebuffer), upright. tp_shade_shot_size_locked names its size; the capture draws
- * it into a full-size target in the frame context (freed right after), turned upright by the
- * inverse of the panel's turn when the source is the turned copy, and reads it back into out
+ * in the game's flip: what the panel shows, upright -- the panel's mode, black around the plane's
+ * rectangle, which holds the shaded or turned copy when there is one, else the game's last
+ * framebuffer (core/turn.h's tp_turn_shot_*). tp_shade_shot_size_locked names its size (the mode's,
+ * swapped when the panel is turned; the buffer's own while the mode cannot be read); the capture
+ * draws it into a full-size target in the frame context (freed right after), turned upright by
+ * the inverse of the panel's turn when the source is the turned copy, and reads it back into out
  * (h rows of stride bytes, RGBA8888). 1 when out holds it; 0 with *why "no-frame" (nothing shown
- * yet) or "no-context". */
-int tp_shade_shot_size_locked(uint32_t* w, uint32_t* h, const char** why);
+ * yet, or its size changed) or "no-context". fd is the card's. */
+int tp_shade_shot_size_locked(int fd, uint32_t* w, uint32_t* h, const char** why);
 int tp_shade_shot_locked(int fd, uint8_t* out, uint32_t w, uint32_t h, uint32_t stride, const char** why);
 
 /* The watch thread compiles bundle dir in the compile context and publishes it as pending. */
