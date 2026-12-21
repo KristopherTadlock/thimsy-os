@@ -508,3 +508,4 @@ Round 2 (2026-12-14):
 - [ ] Menu up stops BFI, close resumes.
 - [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
 - [ ] Shader on: shader once per shown frame, black replaces shaded copy.
+- [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
