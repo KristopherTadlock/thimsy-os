@@ -330,17 +330,26 @@ class ScreenProfiles(util.TestCase):
         """Under provisioning's lock (a short wait, never a hang), never while the app runs (the
         step's own check), the displays from SurfaceFlinger, WatermelonDS's versionCode asked once
         per APK, the options' properties, a log line with its time."""
+        # The step (the lock, the log line) is shared; the device's places are the firmware's
+        # EmulatorPaths seam (parity-17: dsLayoutPlaces, moved verbatim from the step).
         src = shipped("NanoDsLayoutApply.cpp")
-        for want in ("flock(lock, LOCK_EX | LOCK_NB)", "p.running = runningPackages();", "nanodisplay::sfChoose(displays)",
+        for want in ("flock(lock, LOCK_EX | LOCK_NB)", "nanoseam::dsLayoutPlaces(pkg, &p);",
+                     "if (p.io.relabel) p.io.relabel(r.written);",
+                     '"ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms"'):
+            self.assertIn(want, src)
+        fw = shipped("platform/firmware/EmulatorPaths.cpp")
+        for want in ("p->running = nanodsl::runningPackages();", "nanodisplay::sfChoose(displays)",
                      '"cmd package list packages --show-versioncode " + pkg',
-                     "p.melonVersion = pkg == kMelonPkg ? versionCode(kMelonPkg) : -1;",
-                     "p.seedlessVersion = pkg == kSeedlessPkg ? versionCode(kSeedlessPkg) : -1;",
+                     "p->melonVersion = pkg == nanodsl::kMelonPkg ? nanodsl::versionCode(nanodsl::kMelonPkg) : -1;",
+                     "p->seedlessVersion = pkg == nanodsl::kSeedlessPkg ? nanodsl::versionCode(nanodsl::kSeedlessPkg) : -1;",
                      # Dual with the panel as the main screen, and two built-in screens (AYN Thor class)
                      "s.panelMain = true;", "s.secondBuiltIn = true;",
-                     "property_get_bool(kMelonShaderProp, false)", "property_get_bool(kAzaharShaderProp, false)",
-                     "property_get_bool(kSeedlessDualProp, false)", '"ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms"',
-                     "nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike("):
-            self.assertIn(want, src)
+                     "property_get_bool(nanodsl::kMelonShaderProp, false)",
+                     "property_get_bool(nanodsl::kAzaharShaderProp, false)",
+                     "property_get_bool(nanodsl::kSeedlessDualProp, false)",
+                     "nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike(",
+                     '"/system/bin/restorecon"', "p->io.relabel = nanodsl::relabelWritten;"):
+            self.assertIn(want, fw)
         header = shipped("NanoDsLayout.h")
         for want in ('kMelonShaderProp = "persist.gammaos.ds.melon_sharp"',
                      'kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp"',
