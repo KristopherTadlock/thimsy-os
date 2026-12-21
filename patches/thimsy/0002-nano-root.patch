@@ -44056,12 +44056,11 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..64645ea2599
+index 00000000000..d47663edecc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,778 @@
 +#include "NanoHotkeys.h"
-+#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
 +#include "NanoButtonMapArcade.h"
@@ -44514,6 +44513,7 @@ index 00000000000..64645ea2599
 +    h.sidecar = nanoowned::kOwnedFile;
 +    h.profileDirs = {kDirs[0], kDirs[1]};
 +    h.androidSteps = true;   // Nano's own files: the firmware's layout
++    h.launchRoot = kAppDataRoot;
 +    return h;
 +}
 +
@@ -44621,29 +44621,30 @@ index 00000000000..64645ea2599
 +    return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
 +}
 +
-+void provisionBeforeLaunch(const std::string& pkg, bool kept) {
++void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept) {
 +    if (pkg.empty()) return;
 +    struct timespec t0;
 +    clock_gettime(CLOCK_MONOTONIC, &t0);
 +    LaunchInputs in;
-+    in.lockPath = nanora::kRaConfigLock;
++    in.lockPath = host.lock;
 +    in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
 +    in.kept = kept;
-+    in.appRoot = nanoseam::hotkeyLaunchRoot();   // SYNC54 slice 3: Linux's config homes, not /data/data/
++    in.appRoot = host.launchRoot;   // SYNC54 slice 3: Linux's config homes, not /data/data/
 +    // The /proc scan names Android packages; on Linux it can never match a profile's, so it
 +    // is not run there. The platform's running list names a Linux game by the same id, so it
 +    // is unioned in (on Android it says what the scan says). A kept app is also the caller's
 +    // sign, and the background run skips the platform's running emulators through Host::running.
-+    in.running = [] {
-+        std::set<std::string> out =
-+            nanoseam::hotkeyAndroidEmulatorFiles() ? runningPackages() : std::set<std::string>();
-+        const std::set<std::string> running = nanoseam::hotkeyRunningEmulators();
-+        out.insert(running.begin(), running.end());
++    in.running = [&host] {
++        std::set<std::string> out = host.androidSteps ? runningPackages() : std::set<std::string>();
++        if (host.launchRunning) {
++            const std::set<std::string> running = host.launchRunning();
++            out.insert(running.begin(), running.end());
++        }
 +        return out;
 +    };
 +    in.state = provisionState;
 +    in.nowMs = bootMs();
-+    const LaunchRun r = provisionForLaunch(loadProfiles(), pkg, in);
++    const LaunchRun r = provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in);
 +    if (r == LaunchRun::kNoRules) return;
 +    const long ms = msSince(t0);
 +    const char* what = r == LaunchRun::kKept      ? " (a kept app: left to the background run)"
@@ -44654,8 +44655,8 @@ index 00000000000..64645ea2599
 +    else ALOGI("hotkeys: %s's rules before its launch: %ld ms%s", pkg.c_str(), ms, what);
 +}
 +
-+void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
-+    if (!nanoseam::hotkeyAndroidEmulatorFiles()) return;   // Linux Dolphin: slice 10
++void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, const std::string& systemId) {
++    if (!host.androidSteps) return;   // Linux Dolphin: slice 10
 +    // The game's id from its disc header (0x80 bytes; a GCZ's first block): its table profile is
 +    // what Wii Remote 1 could take in a leak during this game.
 +    std::string id3;
@@ -44663,7 +44664,7 @@ index 00000000000..64645ea2599
 +        const bmap::DolphinDisc d = bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId);
 +        if (d.isWii && d.id6.size() == 6) id3 = d.id6.substr(0, 3);
 +    }
-+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return;
 +    // The launch must not wait on a provisioning run (which does the same).
 +    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
@@ -44839,10 +44840,10 @@ index 00000000000..64645ea2599
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..728c056b61d
+index 00000000000..f8d21989b8c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,215 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -44921,6 +44922,12 @@ index 00000000000..728c056b61d
 +    // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
 +    // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
 +    bool androidSteps = false;
++    // The root the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
++    // hotkeyLaunchRoot(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
++    std::string launchRoot;
++    // The emulators the platform's launcher knows to be running, added to the launch-time run's
++    // running set (the seam's hotkeyRunningEmulators()). Unset: none.
++    std::function<std::set<std::string>()> launchRunning;
 +};
 +// A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 +// on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -44994,7 +45001,10 @@ index 00000000000..728c056b61d
 +// only on demand). A busy lock is waited for up to half a second; nothing when the app has a
 +// process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 +// otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
++// provisionBeforeLaunch() is provisionBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp): its
++// profile folders, launchRoot, androidSteps (the /proc scan) and launchRunning.
 +void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
++void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept);
 +
 +// Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 +// launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and
@@ -45009,7 +45019,10 @@ index 00000000000..728c056b61d
 +// provisioning runs them, under the config lock (not waited for); while Dolphin has a process only
 +// the profiles and game files. romPath and systemId (the ROM folder) name the game, whose disc id
 +// the Wii Remote 1 leak repair watches for at the next run; "" when the launch is no game's.
++// dolphinWiiBeforeLaunch() is dolphinWiiBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp):
++// nothing where the Android emulators' files are not (Host::androidSteps).
 +void dolphinWiiBeforeLaunch(const std::string& romPath = std::string(), const std::string& systemId = std::string());
++void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, const std::string& systemId);
 +
 +// RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start
 +// while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
@@ -45048,10 +45061,10 @@ index 00000000000..728c056b61d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 new file mode 100644
-index 00000000000..8182bd34ea7
+index 00000000000..dba7ed4884c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,78 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45088,6 +45101,8 @@ index 00000000000..8182bd34ea7
 +    Host h = nanoHost();
 +    h.profileDirs = nanoseam::hotkeyProfileDirs();
 +    h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
++    h.launchRoot = nanoseam::hotkeyLaunchRoot();
++    h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };
 +    h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
 +    h.files = [] {
 +        const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();
@@ -45119,6 +45134,12 @@ index 00000000000..8182bd34ea7
 +}
 +
 +void raComboSync() { raComboSyncWith(platformHost()); }
++
++void provisionBeforeLaunch(const std::string& pkg, bool kept) { provisionBeforeLaunchWith(platformHost(), pkg, kept); }
++
++void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
++    dolphinWiiBeforeLaunchWith(platformHost(), romPath, systemId);
++}
 +
 +}  // namespace nanohotkeys
 +}  // namespace android
