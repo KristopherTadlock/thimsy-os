@@ -179,7 +179,9 @@ class StageCore {
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
     bool drawn_ = false;            // the game's first frame was reported (kKeyGameDrawn)
     bool sessionClose_ = false;     // a `close` from the session: finish() reports `closed <how>`
-    Ladder::Step closedStep_ = Ladder::Step::Idle;   // the ladder step finish() found
+    // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
+    // kill), else when the cgroup emptied (finish).
+    Ladder::Step closedStep_ = Ladder::Step::Idle;
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
     Ms exitAt_ = kNever;            // exit even if a child's exit never shows

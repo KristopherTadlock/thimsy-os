@@ -256,6 +256,9 @@ Acts StageCore::spawnFailed(Ms now, const std::string& why) {
 Acts StageCore::gameExited(Ms now) {
     if (done_ || mainExited_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
     mainExited_ = true;
+    // parity-07: the step the game's main process ended in, before mainExited() moves the ladder on
+    // to sweep up what is left of the cgroup (that kill is not how the game ended).
+    closedStep_ = ladder_.step();
     if (!setup_.haveCgroup) {
         Acts out = ladder_.mainExited(now);
         append(&out, finish(now, exitStatus_));
@@ -308,7 +311,7 @@ Acts StageCore::finish(Ms now, int status) {
     exitStatus_ = status;
     state_ = GameState::Gone;
     stopping_ = true;
-    closedStep_ = ladder_.step();
+    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
     if (status != kExitUnkillable) ladder_.finished();
     runState_.dropHolds(false);
     watchdog_.disarm();
@@ -316,10 +319,9 @@ Acts StageCore::finish(Ms now, int status) {
     rescue_.stop();
     Acts out;
     if (sessionClose_) {
-        // parity-07: how the session's close ended, before the stage exits. The ladder step is
-        // read before finished() above reset it only for a done ladder; capture via step names:
-        // Graceful/Term/Killed/GaveUp map to graceful/term/killed/killed, Done (already finished
-        // by an earlier path) and Idle report nothing.
+        // parity-07: report how the session's close ended (the ladder step the game's main process
+        // ended in, read before the sweep-up kill and before finished() resets it): Graceful ->
+        // graceful, Term -> term, Killed/GaveUp -> killed; Idle/Done send nothing.
         const char* how = nullptr;
         switch (closedStep_) {
             case Ladder::Step::Graceful: how = "graceful"; break;

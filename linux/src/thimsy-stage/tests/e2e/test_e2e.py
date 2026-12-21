@@ -479,6 +479,51 @@ class StageE2E(unittest.TestCase):
         s.kill_game_as_the_kernel()
         self.assertEqual(s.wait_exit(), 0)
 
+    def test_a_session_close_retroarch_quits_on_reports_closed_graceful(self):
+        """parity-07: the session's `close` on the launch channel; RetroArch quits on QUIT (its main
+        process ends first, then the stage sweeps the cgroup), and the stage sends `closed graceful`
+        on the channel before it exits."""
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.send("close")
+        wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="the sweep-up kill")
+        s.kill_game_as_the_kernel()
+        got = []
+        while True:
+            try:
+                msg, fds = s.recv()
+            except (socket.timeout, OSError):
+                break
+            for fd in fds:
+                os.close(fd)
+            if not msg:
+                break
+            got.append(msg)
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual([m for m in got if m.startswith("closed")], ["closed graceful"])
+
+    def test_a_session_close_now_reports_nothing(self):
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.send("close now")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        got = []
+        while True:
+            try:
+                msg, fds = s.recv()
+            except (socket.timeout, OSError):
+                break
+            for fd in fds:
+                os.close(fd)
+            if not msg:
+                break
+            got.append(msg)
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual([m for m in got if m.startswith("closed")], [])
+
     def test_sigterm_to_the_stage_closes_the_game(self):
         s = self.start()
         s.spawn()
