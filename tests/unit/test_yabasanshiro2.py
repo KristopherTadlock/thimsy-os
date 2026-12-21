@@ -73,7 +73,12 @@ class YabaSanshiro2Pins(util.TestCase):
         file, fields = added_entry()
         n = int(var("THIMSY_BUILD"))
         version = var("YABA_VERSION")
-        self.assertEqual(file, f"YabaSanshiro2-{version}-thimsy{n}.apk")
+        # Build 8 (0012) is in series but not yet built/signed/mirrored, so
+        # added-apps may pin the previous build until the owner mirrors it.
+        m = re.fullmatch(rf"YabaSanshiro2-{re.escape(version)}-thimsy(\d+)\.apk", file)
+        self.assertIsNotNone(m, file)
+        self.assertIn(int(m.group(1)), (n, n - 1))
+        n = int(m.group(1))
         self.assertRegex(fields["url"], r"^https://github\.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-\d+/")
         self.assertTrue(fields["url"].endswith("/" + file), fields["url"])
         self.assertRegex(fields["sha256"], r"^[0-9a-f]{64}$")
@@ -117,13 +122,11 @@ class YabaSanshiro2Image(util.TestCase):
 class YabaSanshiro2Patches(util.TestCase):
     def test_series_lists_every_patch_once(self):
         names = [name for name, _ in series()]
-        # padmerge56 phase 9 deferred: 0012 stays in the folder, out of the
-        # series and the shipped build, until it is checked against the pin.
-        deferred = ["0012-players-follow-their-device.sh"]
+        # padmerge56 phase 9: 0012 checked against the pinned source and in
+        # the series as build 8 (owner 2026-12-20, Q13).
         self.assertEqual(names, sorted(f for f in os.listdir(PATCHES)
-                                       if f != "series" and f not in deferred))
-        for name in deferred:
-            self.assertIn("DEFERRED", read("patches", name))
+                                       if f != "series"))
+        self.assertEqual(names[-1], "0012-players-follow-their-device.sh")
         self.assertEqual(len(names), len(set(names)))
         for i, name in enumerate(names, 1):
             self.assertTrue(name.startswith(f"{i:04d}-"), name)
@@ -171,7 +174,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
         self.assertEqual([name for name, _ in series()][4:],
                          [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh",
                           "0008-center-on-a-square-screen.sh", "0009-fast-forward-as-fast-as-the-cpu.sh",
-                          SHADER_PATCH, LIST_PATCH])
+                          SHADER_PATCH, LIST_PATCH, "0012-players-follow-their-device.sh"])
         self.assertGreaterEqual(int(var("THIMSY_BUILD")), 5)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
@@ -2243,14 +2246,14 @@ class YabaSanshiro2EveryGame(util.TestCase):
             shutil.rmtree(top, ignore_errors=True)
 
     def test_in_the_series_last_in_build_7(self):
-        """Owner decision 2026-12-17 ("Yes remove the cap"): the series' last line, the file in patches/ (no
-        held/ folder left), build 7, and the header says so."""
+        """Owner decision 2026-12-17 ("Yes remove the cap"): in the series (0012 follows it since
+        padmerge56 phase 9), the file in patches/ (no held/ folder left), and the header says so."""
         names = [n for n, _ in series()]
-        self.assertEqual(LIST_PATCH, names[-1])
+        self.assertEqual(LIST_PATCH, names[-2])
         self.assertEqual(1, names.count(LIST_PATCH))
         self.assertIn(LIST_PATCH, os.listdir(PATCHES))
         self.assertFalse(os.path.exists(os.path.join(TOOL, "held")))
-        self.assertEqual("7", var("THIMSY_BUILD"))
+        self.assertEqual("8", var("THIMSY_BUILD"))
         body = read("patches", LIST_PATCH)
         self.assertIn('# Shipped in Thimsy build 7 (owner decision 2026-12-17: "Yes remove the cap";', body)
         self.assertIn("romseed53-7", body)

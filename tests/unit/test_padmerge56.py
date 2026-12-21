@@ -1,8 +1,10 @@
 """padmerge56 (player slots, PR #145): the planner and PadSlots headers as
 the AOSP patch ships them, compiled and run on the host; the shipped
 players.txt fed through the actual C++ parser; the provisioning engine
-fixture when the AOSP tree's NanoJson is available; Dolphin/Yaba deferred
-out of their series; and the provisioning checker."""
+fixture when the AOSP tree's NanoJson is available; no Dolphin patch
+(owner 2026-12-20), YabaSanshiro 2 patch 0012 in series as build 8; the
+shipped multitap table; players.txt packages against the image lists;
+and the provisioning checker."""
 import hashlib
 import json
 import os
@@ -173,20 +175,69 @@ int main(int, char** argv) {
              "THIMSY_WORK": str(self.work)})
         self.assertIn("0 failed", out)
 
-    def test_dolphin_yaba_deferred_not_in_series(self):
+    def test_dolphin_no_patch_yaba_0012_in_series(self):
+        # Owner 2026-12-20: "We can implement the Yaba Sanshiro patch but
+        # not the dolphin patch" (Q5 superseded, Q13 stands).
         dolphin_series = (ROOT / "tools/dolphin/patches/series").read_text()
         self.assertNotIn("\n0004-", "\n" + dolphin_series)
-        self.assertIn("DEFERRED", (ROOT / "tools/dolphin/patches/"
-                                   "0004-wii-remotes-follow-their-device.patch").read_text())
+        self.assertFalse((ROOT / "tools/dolphin/patches/"
+                          "0004-wii-remotes-follow-their-device.patch").exists())
         self.assertIn("THIMSY_BUILD=3", (ROOT / "tools/dolphin/build.sh").read_text())
         yaba_series = (ROOT / "tools/yabasanshiro2/patches/series").read_text()
-        self.assertNotIn("\n0012-", "\n" + yaba_series)
-        self.assertIn("DEFERRED", (ROOT / "tools/yabasanshiro2/patches/"
-                                   "0012-players-follow-their-device.sh").read_text())
-        self.assertIn("THIMSY_BUILD=7", (ROOT / "tools/yabasanshiro2/build.sh").read_text())
+        self.assertIn("\n0012-players-follow-their-device.sh", "\n" + yaba_series)
+        yaba_patch = (ROOT / "tools/yabasanshiro2/patches/"
+                      "0012-players-follow-their-device.sh").read_text()
+        self.assertNotIn("DEFERRED", yaba_patch)
+        # The pinned source has onGenericMotionEvent, no dispatch override.
+        self.assertIn("onGenericMotionEvent", yaba_patch)
+        self.assertIn("THIMSY_BUILD=8", (ROOT / "tools/yabasanshiro2/build.sh").read_text())
         added = (ROOT / "mods/added-apps.txt").read_text()
         self.assertIn("thimsy3", added)
-        self.assertIn("thimsy7", added)
+        self.assertIn("thimsy7", added)   # build 8 not yet mirrored
+
+    def test_shipped_multitap_table(self):
+        table = json.loads((ROOT / "mods/retroarch-multitap/games.json").read_text())
+        games = table["games"]
+        self.assertGreater(len(games), 3000)
+        for row in games:
+            self.assertGreaterEqual(row["users"], 3, row)
+            self.assertTrue(row["remap"] or row["options"], row)
+            self.assertNotIn("/", row["game"])
+            self.assertNotIn("/", row["core"])
+        coverage = table["coverage"]
+        # Saturn/Sega CD: no upstream users data, explicit zero rows.
+        self.assertEqual(coverage["saturn"]["rows"], 0)
+        self.assertEqual(coverage["segacd"]["rows"], 0)
+        self.assertIn("excluded", coverage["pce"])
+        snes8 = [r for r in games if r["system"] == "snes" and r["users"] >= 6]
+        self.assertTrue(snes8)
+        self.assertEqual(set(snes8[0]["remap"]),
+                         {"input_libretro_device_p1", "input_libretro_device_p2"})
+        install = (ROOT / "mods/60-player-slots.sh").read_text()
+        self.assertIn("retroarch-multitap.json", install)
+
+    def test_players_txt_packages_on_image_lists(self):
+        # Every players.txt package is an added app, a hotkeys profile
+        # package, a repo-referenced system/base package, or a runner row.
+        import re
+        added = set(re.findall(r"package=([\w.]+)",
+                               (ROOT / "mods/added-apps.txt").read_text()))
+        hotkeys = set()
+        for f in (ROOT / "mods/hotkeys").glob("*.json"):
+            hotkeys.update(json.loads(f.read_text()).get("packages", []))
+        system = {"android", "com.android.documentsui", "com.android.launcher3",
+                  "com.android.packageinstaller", "com.android.permissioncontroller",
+                  "com.android.settings", "com.android.systemui",
+                  "com.android.tv.settings", "com.gammaos.shadercontrol",
+                  "com.google.android.permissioncontroller", "org.es_de.frontend",
+                  "org.es_de.frontend.galaxy", "org.lineageos.lineageparts",
+                  "org.lineageos.setupwizard", "org.thimsy.androidgames"}
+        for line in (ROOT / "mods/gammapad/players.txt").read_text().splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            pkg = line.split()[0]
+            self.assertTrue(pkg in added or pkg in hotkeys or pkg in system
+                            or pkg.startswith("runner:"), pkg)
 
     def test_hotkey_json_valid(self):
         for p in (ROOT / "mods/hotkeys").glob("*.json"):

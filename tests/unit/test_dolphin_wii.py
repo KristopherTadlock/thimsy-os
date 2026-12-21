@@ -45,7 +45,9 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.AProfileFolderThatCannotBeMadeDeletesNothing", "DolphinWiiRun.AThimsyLayoutTheUserChoseIsKept",
          "DolphinWiiRun.AnEarlierFillIsUpdated", "DolphinWiiRun.TheFillMakesTheExtensionTheNunchuk",
          "DolphinWiiRun.DolphinsCopiesInId6FilesAreTakenOut", "DolphinWiiData.DropCopiedLines",
-         "DolphinWiiRun.APadRenamedGetsItsProfilesUpdated")
+         "DolphinWiiRun.APadRenamedGetsItsProfilesUpdated",
+         "DolphinWiiRun.PlayerProfilesBindTheirSlot", "DolphinWiiRun.AUsersCopyIsCompletedToFourRemotes",
+         "DolphinWiiRun.Slots56RenamesTheOldPadOnce")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")
@@ -230,13 +232,13 @@ class Data(util.TestCase):
             self.assertTrue(raw.startswith(b"# Thimsy profile v1\n[Profile]\nDevice = Android/1/@PAD@\n"), f)
 
     def test_apply_files(self):
-        """The files for the owner's Cube (design 4.3): 12 profiles and 29 game files, each with its path
+        """The files for the owner's Cube (design 4.3): 48 profiles (12 layouts x players 1-4) and 29 game files, each with its path
         on the card, the pad's name filled in."""
         out = self.path("apply")
         proc = util.run([sys.executable, "-I", TOOL, "--apply", out, "1234-ABCD"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         lines = util.slurp(os.path.join(out, "manifest.txt"), text=True).splitlines()
-        self.assertEqual(len(lines), 41)
+        self.assertEqual(len(lines), 77)
         local, dev = lines[0].split("\t")
         self.assertEqual(dev, "/storage/1234-ABCD/emulator_config/dolphin/Config/Profiles/Wiimote/Thimsy Nunchuk.ini")
         self.assertIn("Device = Android/1/Xbox Wireless Controller\n", util.slurp(os.path.join(out, local), text=True))
@@ -245,7 +247,7 @@ class Data(util.TestCase):
         for id3 in ("RUU", "RHM", "RHO", "R4Q"):
             self.assertFalse(any("/%s.ini" % id3 in l for l in games), id3)
         rmc = [l.split("\t")[0] for l in games if l.endswith("/GameSettings/RMC.ini")][0]
-        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith("[Core]\nSIDevice0 = 0\n"))
+        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith("SIDevice3 = 0\n"))
 
     def test_apply_fills_the_owners_wii_remote_1(self):
         """--wiimote: the owner's WiimoteNew.ini (2026-12-16, in the unit tests' fixtures) written back as

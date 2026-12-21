@@ -8,6 +8,7 @@
 0001-build-under-a-w-path.patch     thimsy: CMake keeps a compile option that is a path starting with /w (the build runs in /workspaces); build only, the code is upstream's
 0002-android-no-state-save-before-the-game-starts.patch    thimsy: EmulationActivity saves its temporary state (temp.sav) only for a game that has started; the JNI SaveState/SaveStateAs do nothing before that (Dolphin crashed with a null pointer when the screen turned off while a game was booting)
 0003-vsync-stays-on-while-the-speed-limit-is-off.patch     thimsy: fast forward no longer turns VSync off (which recreated the Vulkan swap chain and crashed); with VSync on and the speed limit off, frames that would wait for the display are drawn but not shown
-# 0004-wii-remotes-follow-their-device.patch is DEFERRED (padmerge56 phase 8):
-# written unverified, not in this series and not in build 3, until it is
-# checked against the pinned commit, built, signed and mirrored as build 4.
+# No padmerge56 patch: the owner decided (2026-12-20) not to patch Dolphin
+# for player slots; Wii Remotes 2-4 stay connected while their slot device
+# is absent (player_slots_plan.md section 15.3 documents the limit and the
+# config mitigations). Build 3 stands.
