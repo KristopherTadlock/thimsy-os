@@ -174,7 +174,7 @@ constexpr Rule kRules[] = {
     {Cap::PerAppPadActions, marker("pad-actions"), kNone, "PADD-ACTIONS: the picker lists the emulator definitions (CU-W40-D5-6)"},
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
     {Cap::ControlCenter, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-b3: the session splits the two panels at a game's launch, the overlay draws on the bottom one's lease (CU-DUAL-PANEL-5, -7)"},
-    {Cap::AppOrientation, marker("app-orientation"), kNone, "ORIENT-APP (plan item 20): thimsy-nano installs the marker; its Launcher turns a launch and the overlay turns a running program"},
+    {Cap::AppOrientation, marker("app-orientation"), kNone, "ORIENT: per-app output rotation (plan item 20)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

@@ -106521,10 +106521,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..87926448083
+index 00000000000..255f7d1ee30
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1045 @@
+@@ -0,0 +1,1046 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -107276,10 +107276,11 @@ index 00000000000..87926448083
 +    // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
 +    // DECISIONS.md CU-DUAL-PANEL-3).
 +    ControlCenter,
-+    // Per-app Screen Orientation (parity item 20): the system turns the foreground program's
-+    // output to its stored token (sys.gammaos.nano.force_orientation). The firmware:
-+    // WindowManagerService reads the key. Linux: the app-orientation marker, installed by
-+    // thimsy-nano, whose Launcher and overlay turn the program (parity plan item 20).
++    // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
++    // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
++    // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
++    // Linux: the app-orientation marker, installed by the package that turns the output (parity
++    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
 +    AppOrientation,
 +    Count                // not a capability: how many there are
 +};
