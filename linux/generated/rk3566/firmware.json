@@ -70,6 +70,87 @@
       "change": "added"
     }
   ],
+  "downloads": [
+    {
+      "kind": "linux-firmware",
+      "name": "linux-firmware-20260309.tar.gz",
+      "url": "https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-20260309.tar.gz",
+      "sha256": "28fb1b57fa9531edbd001a2462068267f10622e613abd40f952344b3f1fc5a16",
+      "sha256_from": "ROCKNIX's kernel-firmware PKG_SHA256"
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8723ds_config.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_config.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_config.bin",
+      "sha256": "7d1e18df7654da8f6382520841bb535f2d1246fc8495e3ae652f7b23e820168d",
+      "bytes": 47
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8723ds_fw.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_fw.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_fw.bin",
+      "sha256": "19c1bed7a9359b1a021c20f81b525bdebf5067f9021716991d94be9101f76e63",
+      "bytes": 48988
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8723fu_config.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723fu_config.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723fu_config.bin",
+      "sha256": "2f9968b88d3f434fd67ffa00387fb7eaf0f04e2f9d04e6c5e22f39d359a53c4a",
+      "bytes": 14
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8723fu_fw.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723fu_fw.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723fu_fw.bin",
+      "sha256": "0cc26fc7f6a24181665b0181f65768a98c00a9aeb7e83fe4398bcff7d9665e22",
+      "bytes": 49916
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8761b_config.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8761b_config.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8761b_config.bin",
+      "sha256": "6ddeb15f23588053e00cb08d25588bd7cf98d60fa93d9478efcef4ae8064a7ac",
+      "bytes": 25
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8761b_fw.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8761b_fw.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8761b_fw.bin",
+      "sha256": "0dbb791141172660fb355db75d8015610efc725e620a2424264184159103c6aa",
+      "bytes": 37740
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8852bs_config.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8852bs_config.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8852bs_config.bin",
+      "sha256": "efa8915db59c5bc30aaa23e1f264656bbf425fcaf091db0954c27752a1d8f7a0",
+      "bytes": 33
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8852bs_fw.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8852bs_fw.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8852bs_fw.bin",
+      "sha256": "401601f2d1787b18f0c4eba2bcba4cd5cd6c35e2c1c19c3435a3e8a307e49659",
+      "bytes": 152130
+    },
+    {
+      "kind": "rocknix-extra-firmware",
+      "name": "aw88166_acf.bin",
+      "path": "RK3566/aw88166_acf.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/extra-firmware/8834a0c80f5b24fee5ed9e18c1560dc48a6f1bd9/RK3566/aw88166_acf.bin",
+      "sha256": "3f8a6a7fdd2dd550de620caf51828b8d62385542d4aec47450b7e68ce9c23794",
+      "bytes": 144920
+    }
+  ],
   "entries": [
     {
       "path": "regulatory.db",
@@ -1844,7 +1925,7 @@
       ]
     },
     {
-      "path": "brcm/brcmfmac43455-sdio.Raspberry\\ Pi\\ Foundation-Raspberry\\ Pi\\ 4\\ Model\\ B.txt",
+      "path": "brcm/brcmfmac43455-sdio.Raspberry Pi Foundation-Raspberry Pi 4 Model B.txt",
       "purpose": "wifi",
       "driver": null,
       "comment": "mediatek",
@@ -1865,7 +1946,7 @@
       "link_to": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
     },
     {
-      "path": "brcm/brcmfmac43455-sdio.Raspberry\\ Pi\\ Foundation-Raspberry\\ Pi\\ Compute\\ Module\\ 4.txt",
+      "path": "brcm/brcmfmac43455-sdio.Raspberry Pi Foundation-Raspberry Pi Compute Module 4.txt",
       "purpose": "wifi",
       "driver": null,
       "comment": "mediatek",

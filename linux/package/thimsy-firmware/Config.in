@@ -1,0 +1,22 @@
+config BR2_PACKAGE_THIMSY_FIRMWARE
+	bool "thimsy-firmware"
+	help
+	  The firmware ROCKNIX installs for a hardware family, in the
+	  hardware pack's /lib/firmware: every file the family's
+	  generated/<family>/firmware.json lists (thimsy-import, after
+	  ROCKNIX's fixes), from linux-firmware at ROCKNIX's tag and
+	  ROCKNIX's own files at its commit. The Wi-Fi and Bluetooth
+	  chips load theirs from there (the RG ARC-D's RTL8821CS).
+	  Selected only by a family's generated defconfig.fragment
+	  (docs/linux/DECISIONS.md BUILD-14). Licences are recorded
+	  per file in firmware.json, never used to leave a file out.
+
+if BR2_PACKAGE_THIMSY_FIRMWARE
+
+config BR2_PACKAGE_THIMSY_FIRMWARE_FAMILY
+	string "family"
+	help
+	  The family whose generated/<family>/firmware.json and
+	  firmware.mk are installed, such as rk3566.
+
+endif
