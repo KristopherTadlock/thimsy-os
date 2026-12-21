@@ -314,9 +314,12 @@ TEST_F(InputPolicyTest, ReadTapTurnsPacketsIntoEvents) {
     EXPECT_EQ(evs[3].value, 0);
     EXPECT_EQ(evs[4].type, EV_SYN);
     EXPECT_GT(evs[0].input_event_sec, 0);  // stamped when read
-    // CLOCK_MONOTONIC, the rescue core's clock, not realtime: a realtime
-    // stamp would dwarf the menu's monotonic opened-at and the forMenu
-    // comparison could never refuse the opening press's release.
+    // CLOCK_MONOTONIC, the rescue core's clock (as Android's evdev fds are,
+    // EVIOCSCLOCKID in nano_rescue.cpp), not realtime, so forMenu compares
+    // like with like. The stamp is the read time and the tap is leased only
+    // from the open, so forMenu's before-the-open check does not fire on
+    // Linux; the opening press's release is refused because the decoder
+    // never saw its press.
     struct timespec mono, real;
     clock_gettime(CLOCK_MONOTONIC, &mono);
     clock_gettime(CLOCK_REALTIME, &real);

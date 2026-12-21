@@ -831,6 +831,9 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     s.argv = a_.spec.argv;
     s.env = mergeGameEnvironment(a_.spec, sessionEnv);
     s.logFile = ctx.path(kGameLog);
+    // game.log is in Nano's own folder, where the game (as nano) may have removed it: made again as
+    // the folder owner's first, so root's open in the child never makes a file of its own there.
+    s.logMustExist = ctx.giveNanoLog("game.log");
     s.newSession = true;   // its own session and process group: the session's quit-game reaches it
     ChildSetup cs;
     if (a_.gameFd >= 0) {

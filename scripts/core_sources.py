@@ -2,7 +2,8 @@
 """Writes mods/retroarch-cores.src.lock: the source commit of each libretro core the
 Linux image builds, read from the Android build's pinned binaries.
 
-  core_sources.py [--lock FILE] [--cache DIR] [--out FILE] [--resolve] [--dry-run]
+  core_sources.py [--lock FILE] [--cache DIR] [--out FILE] [--resolve [--at TIME --core NAME ...]]
+                  [--dry-run]
 
 mods/retroarch-cores.lock pins the buildbot's Android binaries by sha256, not their
 source commits, so the Linux recipes (linux/package/libretro-<core>/) have nothing to
@@ -24,6 +25,18 @@ the lock's file and sha256 the commit was read from ("-" for none). A full commi
 already in the file is kept while its source and short hash still match, so running
 this again offline loses nothing --resolve found.
 
+--at TIME (with --resolve and one --core per core) is for a core whose binary is not
+in the cache (or gave no hash; never a bundled core or one Android does not build): the buildbot builds the head of the core's branch every night, so the
+commit Android's binary was built from is the newest one on that branch at the hour
+the nightly was built. TIME is that hour (ISO 8601, UTC; the lock's nightlies of
+2026-12-05 were built between about 05:00 and 08:00 UTC, so 2026-12-05T05:00:00Z
+leaves out a commit the nightly may not have had). The commit is looked up on GitHub
+and its source is written as <lock file>@<sha256>~at:<TIME>, so the file says it was
+found by time, not read from the binary. A full commit found that way (or chosen by
+hand for a core Android does not build) is kept on later runs while the core's
+repository and lock file and sha256 stay the same; a short hash the cache later reads
+from the binary replaces it unless the commit starts with it.
+
 linux/tools/lint_packages.py checks each recipe's _VERSION against this file and
 reports the cores as pending until their commit is full. Never writes to the cache.
 Standard library only; Python 3.8 and later.
@@ -35,6 +48,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 import zipfile
 from typing import Dict, List, Optional, Tuple
@@ -53,7 +67,11 @@ LINUX_CORES: Dict[str, Tuple[str, Optional[str]]] = {
     "genesis_plus_gx": ("https://github.com/libretro/Genesis-Plus-GX", "genesis_plus_gx_libretro_android.so.zip"),
     "picodrive": ("https://github.com/libretro/picodrive", "picodrive_libretro_android.so.zip"),
     "mgba": ("https://github.com/libretro/mgba", "mgba_libretro_android.so.zip"),
-    "sameboy": ("https://github.com/libretro/SameBoy", "sameboy_libretro_android.so.zip"),
+    # The buildbot's SameBoy binary is built from the upstream repository's libretro branch
+    # (the binary names 90e2899, "Update libretro branch to v1.0.5", the head of
+    # LIJI32/SameBoy's libretro branch; libretro/SameBoy's own branches are older; read
+    # 2026-12-20, BUILD-3).
+    "sameboy": ("https://github.com/LIJI32/SameBoy", "sameboy_libretro_android.so.zip"),
     "mesen": ("https://github.com/libretro/Mesen", "mesen_libretro_android.so.zip"),
     "fceumm": ("https://github.com/libretro/libretro-fceumm", "fceumm_libretro_android.so.zip"),
     "pcsx_rearmed": ("https://github.com/libretro/pcsx_rearmed", "pcsx_rearmed_libretro_android.so.zip"),
@@ -84,11 +102,20 @@ LINUX_CORES: Dict[str, Tuple[str, Optional[str]]] = {
     "DoubleCherryGB": ("https://github.com/TimOelrichs/doublecherryGB-libretro",
                        "DoubleCherryGB_libretro_android.so.zip"),
     "gpsp": ("https://github.com/libretro/gpsp", "gpsp_libretro_android.so.zip"),
-    "bsnes": ("https://github.com/libretro/bsnes", "bsnes_libretro_android.so.zip"),
+    # libretro-super's Android recipe builds bsnes from libretro/bsnes-libretro (a fork of
+    # bsnes-emu/bsnes; its master is the commit the buildbot's binary names), not from
+    # libretro/bsnes, whose master stopped in 2023 (read 2026-12-20, BUILD-3).
+    "bsnes": ("https://github.com/libretro/bsnes-libretro", "bsnes_libretro_android.so.zip"),
     "mednafen_saturn": ("https://github.com/libretro/beetle-saturn-libretro",
                         "mednafen_saturn_libretro_android.so.zip"),
     "swanstation": ("https://github.com/libretro/swanstation", "swanstation_libretro_android.so.zip"),
     "mednafen_psx_hw": ("https://github.com/libretro/beetle-psx-libretro", "mednafen_psx_hw_libretro_android.so.zip"),
+}
+
+# The branch the buildbot builds a core from, where it is not the repository's default
+# branch (--at looks the commit up on it).
+NIGHTLY_BRANCHES: Dict[str, str] = {
+    "sameboy": "libretro",
 }
 
 HEADER = """\
@@ -96,7 +123,9 @@ HEADER = """\
 # from the Android build's binaries that mods/retroarch-cores.lock pins. Written by
 # scripts/core_sources.py; don't edit. Columns: core, repository, commit, source.
 # commit: a full commit; short:<hash> until --resolve looks it up (network);
-# pending:<reason> when none could be read. source: <lock file>@<sha256>, or "-".
+# pending:<reason> when none could be read. source: <lock file>@<sha256>, or "-";
+# ~at:<time> after it: the commit is the newest on the core's branch at the hour the
+# buildbot built that file (--at), not read from the binary.
 """
 
 FULL_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -172,22 +201,48 @@ def core_binary(zip_path: str) -> bytes:
         return z.read(best)
 
 
-def resolve_short(repo: str, short: str, timeout: float = 20.0) -> Optional[str]:
-    """The full commit of SHORT in REPO (a github.com URL), from GitHub's API."""
+def github_api(repo: str, path: str, timeout: float = 20.0):
+    """GET https://api.github.com/repos/<owner>/<repo>/PATH for REPO (a github.com URL), as
+    JSON; None for a REPO that is not one. GITHUB_TOKEN, when set, lifts the unauthenticated
+    rate limit."""
     mo = re.match(r"^https://github\.com/([^/]+)/([^/]+?)(?:\.git)?$", repo)
     if not mo:
         return None
-    url = "https://api.github.com/repos/%s/%s/commits/%s" % (mo.group(1), mo.group(2), short)
-    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                               "User-Agent": "core-sources-script"})
+    url = "https://api.github.com/repos/%s/%s%s" % (mo.group(1), mo.group(2), path)
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "core-sources-script"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        sha = json.load(r).get("sha", "")
+        return json.load(r)
+
+
+def resolve_short(repo: str, short: str, timeout: float = 20.0) -> Optional[str]:
+    """The full commit of SHORT in REPO (a github.com URL), from GitHub's API."""
+    data = github_api(repo, "/commits/%s" % short, timeout)
+    sha = data.get("sha", "") if isinstance(data, dict) else ""
     return sha if FULL_RE.match(sha) and sha.startswith(short) else None
+
+
+def commit_at(repo: str, branch: Optional[str], when: str, timeout: float = 20.0) -> Optional[str]:
+    """The newest commit of BRANCH (the repository's default branch when None) in REPO at
+    WHEN (ISO 8601), from GitHub's API."""
+    if branch is None:
+        info = github_api(repo, "", timeout)
+        branch = info.get("default_branch") if isinstance(info, dict) else None
+        if not branch:
+            return None
+    data = github_api(repo, "/commits?sha=%s&until=%s&per_page=1"
+                      % (urllib.parse.quote(branch, safe=""), urllib.parse.quote(when, safe="")),
+                      timeout)
+    sha = data[0].get("sha", "") if isinstance(data, list) and data else ""
+    return sha if FULL_RE.match(sha) else None
 
 
 def compute(lock: Dict[str, Tuple[str, Optional[str]]], cache: str,
             old: Dict[str, Tuple[str, str, str]], resolve: bool = False,
-            log=print) -> List[Tuple[str, str, str, str]]:
+            log=print, at: Optional[str] = None,
+            at_cores: Optional[List[str]] = None) -> List[Tuple[str, str, str, str]]:
     rows = []
     buildbot = os.path.join(cache, "emulators", "buildbot")
     for core in sorted(LINUX_CORES):
@@ -215,6 +270,20 @@ def compute(lock: Dict[str, Tuple[str, Optional[str]]], cache: str,
         if commit.startswith("short:") and prev and prev[0] == repo and prev[2] == source \
                 and FULL_RE.match(prev[1]) and prev[1].startswith(commit[len("short:"):]):
             commit = prev[1]
+        elif commit.startswith("pending:") and prev and prev[0] == repo and FULL_RE.match(prev[1]) \
+                and (prev[2] == source or prev[2].startswith(source + "~")):
+            # Found by --at, or chosen by hand for a core Android does not build: kept while
+            # the core's repository and Android's file stay the same.
+            commit, source = prev[1], prev[2]
+        if resolve and at and core in (at_cores or []) and zip_name is not None \
+                and commit.startswith("pending:") and commit != "pending:bundled" and source != "-":
+            try:
+                full = commit_at(repo, NIGHTLY_BRANCHES.get(core), at)
+            except (OSError, ValueError) as e:
+                log("%s: cannot look up the commit at %s: %s" % (core, at, e))
+                full = None
+            if full:
+                commit, source = full, "%s~at:%s" % (source.split("~", 1)[0], at)
         if resolve and commit.startswith("short:"):
             try:
                 full = resolve_short(repo, commit[len("short:"):])
@@ -242,15 +311,28 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="the build's cache (default work/cache)")
     ap.add_argument("--out", default=OUT, help="the file to write")
     ap.add_argument("--resolve", action="store_true", help="look short hashes up on GitHub (network)")
+    ap.add_argument("--at", metavar="TIME",
+                    help="with --resolve: for a --core not in the cache, the newest commit of its "
+                         "branch at TIME (the nightly's build hour, ISO 8601 UTC)")
+    ap.add_argument("--core", action="append", default=[], metavar="NAME",
+                    help="a core --at looks up (repeatable)")
     ap.add_argument("--dry-run", action="store_true", help="print the file instead of writing it")
     args = ap.parse_args(argv)
+    if args.at and not (args.resolve and args.core):
+        ap.error("--at needs --resolve and at least one --core")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", args.at or "2000-01-01T00:00:00Z"):
+        ap.error("--at takes a UTC time as YYYY-MM-DDTHH:MM:SSZ")
+    unknown = [c for c in args.core if c not in LINUX_CORES]
+    if unknown:
+        ap.error("unknown core(s): %s" % " ".join(unknown))
     try:
         lock = read_lock(args.lock)
     except OSError as e:
         print("core_sources: %s" % e, file=sys.stderr)
         return 1
     rows = compute(lock, args.cache, read_src_lock(args.out), resolve=args.resolve,
-                   log=lambda m: print("core_sources: " + m, file=sys.stderr))
+                   log=lambda m: print("core_sources: " + m, file=sys.stderr),
+                   at=args.at, at_cores=args.core)
     text = render(rows)
     if args.dry_run:
         sys.stdout.write(text)

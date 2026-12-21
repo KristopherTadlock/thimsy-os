@@ -133,6 +133,115 @@ class TestSourceLock(util.TestCase):
         self.assertEqual(calls, [("https://github.com/libretro/snes9x", "abc1234")])
         self.assertEqual(self.rows()["snes9x"][1], "abc1234" + "e" * 33)
 
+    def run_at(self, *cores, at="2026-12-05T05:00:00Z"):
+        """--resolve --at AT with a --core per name, GitHub replaced by fakes; returns the
+        commit_at calls."""
+        calls = []
+
+        def fake_at(repo, branch, when, timeout=20.0):
+            calls.append((repo, branch, when))
+            return "d" * 40
+
+        def fake_short(repo, short, timeout=20.0):
+            return None
+        orig = cs.commit_at, cs.resolve_short
+        cs.commit_at, cs.resolve_short = fake_at, fake_short
+        try:
+            args = ["--resolve", "--at", at]
+            for c in cores:
+                args += ["--core", c]
+            self.assertEqual(self.run_main(*args), 0)
+        finally:
+            cs.commit_at, cs.resolve_short = orig
+        return calls
+
+    def add_lock_line(self, line):
+        with open(self.lock, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def test_at_takes_the_branch_head_at_the_nightly_hour(self):
+        # BUILD-2: no binary in the cache, so the commit is the head of the branch the buildbot
+        # builds at the hour the nightly was built; SameBoy's branch is upstream's libretro one.
+        self.add_lock_line("sameboy_libretro_android.so.zip  %s  https://example.invalid/g.zip" % ("1" * 64))
+        calls = self.run_at("mgba", "sameboy", "snes9x", "fake08", "melondsds")
+        self.assertEqual(calls, [
+            ("https://github.com/libretro/mgba", None, "2026-12-05T05:00:00Z"),
+            ("https://github.com/LIJI32/SameBoy", "libretro", "2026-12-05T05:00:00Z"),
+        ])
+        rows = self.rows()
+        self.assertEqual(rows["mgba"][1:], ("d" * 40, "mgba_libretro_android.so.zip@%s~at:2026-12-05T05:00:00Z"
+                                            % ("0" * 64)))
+        self.assertEqual(rows["sameboy"][0], "https://github.com/LIJI32/SameBoy")
+        # Read from the binary, bundled, or not Android's: never looked up by time.
+        self.assertEqual(rows["snes9x"][1], "short:abc1234")
+        self.assertEqual(rows["fake08"][1], "pending:bundled")
+        self.assertEqual(rows["melondsds"][1], "pending:not-in-android-build")
+        # Only the cores named: a5200 stays pending.
+        self.assertEqual(rows["bsnes"][1], "pending:not-in-lock")
+
+    def test_a_commit_found_by_time_is_kept_until_androids_file_changes(self):
+        self.run_at("mgba")
+        self.assertEqual(self.run_main(), 0)  # offline, no --at
+        self.assertEqual(self.rows()["mgba"][1], "d" * 40)
+        self.assertTrue(self.rows()["mgba"][2].endswith("~at:2026-12-05T05:00:00Z"))
+        with open(self.lock, encoding="utf-8") as f:
+            lock = f.read().replace("0" * 64, "2" * 64)
+        with open(self.lock, "w", encoding="utf-8") as f:
+            f.write(lock)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.rows()["mgba"], ("https://github.com/libretro/mgba", "pending:not-in-cache",
+                                               "mgba_libretro_android.so.zip@" + "2" * 64))
+
+    def test_a_short_hash_from_the_cache_wins_over_a_time_lookup(self):
+        self.run_at("mgba")
+        self.make_zip("mgba_libretro_android.so.zip", so_bytes("0.10 0123abc"))
+        sha = self.make_zip("mgba_libretro_android.so.zip", so_bytes("0.10 0123abc"))
+        with open(self.lock, encoding="utf-8") as f:
+            lock = f.read().replace("0" * 64, sha)
+        with open(self.lock, "w", encoding="utf-8") as f:
+            f.write(lock)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.rows()["mgba"][1], "short:0123abc")
+
+    def test_a_hand_picked_commit_of_a_linux_only_core_is_kept(self):
+        self.assertEqual(self.run_main(), 0)
+        with open(self.out, encoding="utf-8") as f:
+            text = f.read().replace("pending:not-in-android-build", "e" * 40, 1)
+        with open(self.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        self.assertEqual(self.run_main(), 0)
+        picked = [c for c, r in self.rows().items() if r[1] == "e" * 40]
+        self.assertEqual(len(picked), 1)
+
+    def test_at_arguments(self):
+        for args in (["--at", "2026-12-05T05:00:00Z", "--core", "mgba"],
+                     ["--resolve", "--at", "2026-12-05T05:00:00Z"],
+                     ["--resolve", "--at", "2026-12-05", "--core", "mgba"],
+                     ["--resolve", "--at", "2026-12-05T05:00:00Z", "--core", "nosuch"]):
+            with self.subTest(args=args):
+                with self.assertRaises(SystemExit) as cm:
+                    self.run_main(*args)
+                self.assertEqual(cm.exception.code, 2)
+
+    def test_commit_at_asks_for_the_branch_at_the_time(self):
+        seen = []
+
+        def fake_api(repo, path, timeout=20.0):
+            seen.append(path)
+            if path == "":
+                return {"default_branch": "main"}
+            return [{"sha": "f" * 40}]
+        orig = cs.github_api
+        cs.github_api = fake_api
+        try:
+            self.assertEqual(cs.commit_at("https://github.com/o/r", None, "2026-12-05T05:00:00Z"), "f" * 40)
+            self.assertEqual(cs.commit_at("https://github.com/o/r", "libretro", "2026-12-05T05:00:00Z"),
+                             "f" * 40)
+        finally:
+            cs.github_api = orig
+        self.assertEqual(seen, ["", "/commits?sha=main&until=2026-12-05T05%3A00%3A00Z&per_page=1",
+                                "/commits?sha=libretro&until=2026-12-05T05%3A00%3A00Z&per_page=1"])
+
     def test_dry_run_writes_nothing(self):
         self.assertEqual(self.run_main("--dry-run"), 0)
         self.assertFalse(os.path.exists(self.out))

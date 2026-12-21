@@ -16,10 +16,12 @@ Run by `make e2e` (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard l
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -216,6 +218,52 @@ class Root:
         if sw:
             self.write(d + "/capabilities/sw", sw + "\n")
         self.fifo("/dev/input/" + node)
+
+    # persist.props, as libthimsy's store writes it: sorted key=value lines, replaced atomically,
+    # under the flock on persist.lock beside it. The session's own store does read-modify-writes
+    # of the file under that lock (the volume mirror after an output change, a module's flags);
+    # a test write takes the same lock so neither write loses the other's.
+    PERSIST_DIR = "/storage/.config/thimsy"
+
+    def _persist_locked(self, edit) -> None:
+        d = self.p(self.PERSIST_DIR)
+        lk = os.open(os.path.join(d, "persist.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            text = edit(self.read(self.PERSIST_DIR + "/persist.props"))
+            tmp = os.path.join(d, ".persist.props.test")
+            with open(tmp, "w") as f:
+                f.write(text)
+            os.chmod(tmp, 0o600)
+            os.rename(tmp, os.path.join(d, "persist.props"))
+        finally:
+            os.close(lk)   # releases the flock
+
+    def persist_replace(self, text: str) -> None:
+        """Replaces persist.props with text, under the store's lock."""
+        self._persist_locked(lambda _old: text)
+
+    def persist_edit(self, values: dict) -> None:
+        """Sets the keys in values (an empty value removes the key), keeping the other keys there,
+        in one read-modify-write under the store's lock."""
+        def edit(old: str) -> str:
+            keys = parse_persist(old)
+            for k, v in values.items():
+                if v:
+                    keys[k] = v
+                else:
+                    keys.pop(k, None)
+            return "".join("%s=%s\n" % kv for kv in sorted(keys.items()))
+        self._persist_locked(edit)
+
+
+def parse_persist(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k] = v
+    return out
 
 
 EMMC = "platform/fe310000.mmc/mmc_host/mmc0/mmc0:0001"
@@ -756,6 +804,59 @@ class RespawnedSession(SessionCase):
         self.r.write("/run/thimsy/boot/deferred-done", "19.75\n")
         wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
                  what="deferred_done once rcD's breadcrumb lands")
+        self.assertIn("deferred services finished before this session", self.log())
+
+
+class RespawnedAfterRcD(SessionCase):
+    """A session respawned after the earlier session's rcD had finished (its deferred-done
+    breadcrumb is there): nothing to wait for, so the first-scan key is "1" from the start."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/boot/deferred-start", "12.50\n")
+        r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+
+    def test_deferred_done_at_once(self):
+        # Set in the session's start, before it says "started" (SessionCase.setUpClass).
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "1")
+        self.assertIn("deferred services ran before this session", self.log())
+        self.assertNotIn("waiting for rcD to finish", self.log())
+        self.assertEqual(self.ran("rcD"), [])
+
+
+def boot_seconds() -> float:
+    """The host's CLOCK_BOOTTIME in seconds, as thimsy_mark stamps its breadcrumbs."""
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
+
+
+class RespawnedPastGiveUp(SessionCase):
+    """A session respawned while rcD has not written deferred-done, its deferred-start stamped
+    almost 300 s ago: the watch gives up when Nano's own give-up does, 300 s after that stamp
+    (core/DeferredWatch.h), not 300 s after the respawn, and the key turns "1"."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if BIN and boot_seconds() < 300:
+            raise unittest.SkipTest("the host has been up under 300 s: no stamp 300 s back to write")
+        super().setUpClass()
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/boot/deferred-start", "%.2f\n" % (boot_seconds() - 299.5))
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+
+    def test_gives_up_by_the_stamp(self):
+        self.assertIn("waiting for rcD to finish", self.log())
+        # The respawn's own 300 s would far outlast wait_for's bound: only the stamp ends it.
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
+                 what="deferred_done at the stamp's give-up")
+        self.assertIn("deferred services did not finish", self.log())
+        self.assertNotIn("deferred services finished before this session", self.log())
+        self.assertEqual(self.ran("rcD"), [])
 
 
 # A Nano that launches, as thimsy-nano does since linux-host-impls-1: its first run starts a game in
@@ -936,16 +1037,12 @@ class AudioOutput(SessionCase):
         r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
 
     def set_persist(self, key: str, value: str) -> None:
-        # As libthimsy's store writes it: sorted key=value lines, replaced atomically.
-        # Sync first: the session's own store rewrites persist.props from its cache
-        # (volume keys), and a write landing before that rewrite is clobbered by it.
+        # The file becomes this one key. Sync first, so the session has handled what the test did
+        # before; the session's store does read-modify-writes of persist.props under persist.lock
+        # (the volume mirror after an output change), and Root takes the same lock so neither
+        # write loses the other's.
         self.sync()
-        d = self.r.p("/storage/.config/thimsy")
-        tmp = os.path.join(d, ".persist.props.test")
-        with open(tmp, "w") as f:
-            f.write("%s=%s\n" % (key, value))
-        os.chmod(tmp, 0o600)
-        os.rename(tmp, os.path.join(d, "persist.props"))
+        self.r.persist_replace("%s=%s\n" % (key, value))
 
     def nano_card(self, seq: int) -> str:
         """Starts Nano again (restart-nano) and returns the ALSA_CARD it got."""
@@ -1249,20 +1346,8 @@ class Leds(SessionCase):
         r.write("/sys/class/leds/rgb:kbd_backlight/brightness", "0\n")
 
     def set_persist(self, values: dict) -> None:
-        # As libthimsy's store writes it: sorted key=value lines, replaced atomically. Keys already
-        # there (the module's own effect flags) are kept.
-        d = self.r.p("/storage/.config/thimsy")
-        kept = {}
-        for line in self.r.read("/storage/.config/thimsy/persist.props").splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                kept[k] = v
-        kept.update(values)
-        tmp = os.path.join(d, ".persist.props.test")
-        with open(tmp, "w") as f:
-            f.write("".join("%s=%s\n" % (k, kept[k]) for k in sorted(kept)))
-        os.chmod(tmp, 0o600)
-        os.rename(tmp, os.path.join(d, "persist.props"))
+        # Keys already there (the module's own effect flags) are kept.
+        self.r.persist_edit(values)
 
     def node(self, rel: str) -> str:
         return self.r.read("/sys/class/leds/" + rel).strip()
@@ -1439,6 +1524,43 @@ class KeepReadOnlyIsAFile(SessionCase):
 
     def test_nothing_is_logged(self):
         self.assertNotIn("keep-read-only not read", self.log())
+
+
+# A Nano that says which run it is on its standard output, which the session sends to nano.log.
+NANO_SAYS = TOOL + r"""n=$(($(cat "$THIMSY_ROOT/nano.runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$THIMSY_ROOT/nano.runs"
+echo "nano run $n"
+exec sleep 1000
+"""
+
+
+class NanoLogIsRemadeBeforeEachStart(SessionCase):
+    """Nano's output goes to log/nano/nano.log, which root opens for it in Nano's own folder (nano's
+    0700 on a device, the test's user's here). Nano, or a game as nano, can remove that name at any
+    time. Before each start the session makes it again as the folder owner's (giveFileIn) and opens
+    it without O_CREAT, so root never makes a file of its own in Nano's folder: a root-owned
+    nano.log would shut Nano's log ring out of it (PR #98 review)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", NANO_SAYS)
+
+    def test_a_removed_nano_log_is_remade_for_the_next_nano(self):
+        rel = "/run/thimsy/log/nano/nano.log"
+        wait_for(lambda: "nano run 1" in self.r.read(rel), what="the first Nano's line in nano.log")
+        st = os.stat(self.r.p("/run/thimsy/log/nano"))
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+        self.assertEqual(st.st_uid, os.geteuid())
+        for name in ("overlay.log", "rescue.log", "game.log"):
+            self.assertTrue(os.path.isfile(self.r.p("/run/thimsy/log/nano/" + name)), name)
+        os.remove(self.r.p(rel))
+        os.kill(int(self.r.read("/run/thimsy/nano.pid").strip()), signal.SIGKILL)
+        wait_for(lambda: "nano run 2" in self.r.read(rel), what="the next Nano's line in a remade nano.log")
+        st = os.lstat(self.r.p(rel))
+        self.assertTrue(stat.S_ISREG(st.st_mode))
+        self.assertEqual(st.st_uid, os.geteuid())
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o644)
+        self.assertNotIn("nano run 1", self.r.read(rel))
 
 
 def usb_serial_for(unit_serial: str) -> str:
@@ -1621,25 +1743,10 @@ class PersistKeys:
     keeping the keys already there (the session's modules write some)."""
 
     def persist(self) -> dict:
-        out = {}
-        for line in self.r.read("/storage/.config/thimsy/persist.props").splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                out[k] = v
-        return out
+        return parse_persist(self.r.read("/storage/.config/thimsy/persist.props"))
 
     def set_persist(self, key: str, value: str) -> None:
-        keys = self.persist()
-        if value:
-            keys[key] = value
-        else:
-            keys.pop(key, None)
-        d = self.r.p("/storage/.config/thimsy")
-        tmp = os.path.join(d, ".persist.props.test")
-        with open(tmp, "w") as f:
-            f.write("".join("%s=%s\n" % kv for kv in sorted(keys.items())))
-        os.chmod(tmp, 0o600)
-        os.rename(tmp, os.path.join(d, "persist.props"))
+        self.r.persist_edit({key: value})
 
     def ask(self, seq: int, body: str, timeout: float = 30.0) -> str:
         self.set_prop("sys.thimsy.session.request", "%d:%s" % (seq, body))
@@ -1872,6 +1979,8 @@ class JackSense(SessionCase):
         AudioOutput.set_persist(self, key, value)
 
     def headphones_become(self, value: str, what: str) -> None:
+        # Jack's publish() sets the key before it logs the change, so the log line that goes
+        # with a change is waited for too, never read at once after the key moves.
         wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == value, what=what)
 
     def test_the_key_follows_the_jack(self):
@@ -1883,7 +1992,8 @@ class JackSense(SessionCase):
         self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=1\nMICROPHONE=0\n")
         self.extcon_uevent()
         self.headphones_become("1", "headphones in by the extcon")
-        self.assertIn("Jack: headphones in (extcon extcon0), after an extcon uevent", self.log())
+        wait_for(lambda: "Jack: headphones in (extcon extcon0), after an extcon uevent" in self.log(),
+                 what="the extcon uevent's log line")
         self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0\nMICROPHONE=0\n")
         self.extcon_uevent()
         self.headphones_become("0", "headphones out by the extcon")
@@ -1891,10 +2001,11 @@ class JackSense(SessionCase):
         self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 1\n")
         self.set_persist("persist.sys.gammaeq.enable", "1")
         self.headphones_become("1", "headphones in by the switch")
-        self.assertIn("Jack: headphones in (input event6), after a reader needs it", self.log())
+        wait_for(lambda: "Jack: headphones in (input event6), after a reader needs it" in self.log(),
+                 what="the switch read's log line")
         self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 0\n")
         self.headphones_become("0", "headphones out by the poll")
-        self.assertIn("Jack: headphones out, after the poll", self.log())
+        wait_for(lambda: "Jack: headphones out, after the poll" in self.log(), what="the poll's log line")
         self.assertIsNone(self.proc.poll())
 
 
@@ -2021,12 +2132,7 @@ class NetworkShares(SessionCase):
         r.write("/storage/.config/thimsy/persist.props", share_persist("1"), 0o600)
 
     def set_persist_text(self, text: str) -> None:
-        d = self.r.p("/storage/.config/thimsy")
-        tmp = os.path.join(d, ".persist.props.test")
-        with open(tmp, "w") as f:
-            f.write(text)
-        os.chmod(tmp, 0o600)
-        os.rename(tmp, os.path.join(d, "persist.props"))
+        self.r.persist_replace(text)
 
     def test_a_share_is_mounted_and_taken_down(self):
         target = self.r.p("/mnt/shares/NAS")
@@ -2042,7 +2148,9 @@ class NetworkShares(SessionCase):
 
         self.set_persist_text(share_persist("0"))
         wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
-        self.assertFalse(os.path.exists(target))
+        # The umount tool logs its line before it exits; the module removes the folder after (ShareIo
+        # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.1.error"), "")
         self.assertIsNone(self.proc.poll())
 
@@ -2218,7 +2326,9 @@ class WebdavShare(NetworkShares):
 
         self.set_persist_text(dav_persist("0"))
         wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
-        self.assertFalse(os.path.exists(target))
+        # The umount tool logs its line before it exits; the module removes the folder after (ShareIo
+        # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.3.error"), "")
         self.assertIsNone(self.proc.poll())
 

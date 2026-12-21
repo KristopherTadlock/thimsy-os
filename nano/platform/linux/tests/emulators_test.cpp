@@ -252,6 +252,7 @@ TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     EXPECT_EQ(systems[0].folder, "/roms/ports");
     EXPECT_EQ(systems[0].package, "emu:portmaster");
     EXPECT_EQ(systems[0].exts, ".sh");
+    EXPECT_EQ(systems[0].gamelist, "/roms/ports/gamelist.xml");   // gamelist-merge.py's, beside the ports
     // Safe mode (S-26b) sets ports aside, and the playlist with them.
     EXPECT_TRUE(make({"rk3566", 1024}, true)->platformSystems().empty());
 }
@@ -396,6 +397,12 @@ TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor({}, false), "");
     ra.configHome.clear();
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "");
+    ra.configHome = "/";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/saves");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "/states");
+    ra.configHome = "//";   // the slashes trimmed to the root, then no doubled slash
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/saves");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "/states");
 }
 
 TEST(BiosLayout, TheDefaultsAreAndroids) {

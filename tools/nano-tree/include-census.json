@@ -595,7 +595,6 @@
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:NanoTriggerPins.h",
-    "nano:platform/seams/HotkeyPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -763,6 +762,7 @@
     "nano:NanoAudio.h",
     "nano:NanoAviDemux.h",
     "nano:NanoBiosWorker.h",
+    "nano:NanoCloseLabel.h",
     "nano:NanoConfirm.h",
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
@@ -1037,11 +1037,11 @@
   },
   "NanoMenuMonitorMode.cpp": {
    "includes": [
-    "nano:NanoAppSuspendClient.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoMonitorMode.h",
+    "nano:NanoPlatform.h",
     "nano:NanoScreenChoice.h",
     "nano:platform/seams/MonitorModes.h",
     "shim:compat/include/cutils/properties.h",
@@ -10616,7 +10616,6 @@
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
    "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
-   "NanoAppSuspendClient.cpp": "[core]/[drm] name what it defines: android::nanoappctl::call, android::nanoappctl::cgroupPathOf, android::nanoappctl::closeFallbackAllowed, android::nanoappctl::freezeNative and 5 more",
    "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
    "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"

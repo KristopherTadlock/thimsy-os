@@ -5,6 +5,7 @@
 // fake key FIFOs, the text uevent format, mount option splitting, and spawning.
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <stdlib.h>
@@ -301,4 +302,43 @@ TEST(Proc, SpawnWaitAndPidFiles) {
     EXPECT_TRUE(processUid(getpid(), &uid));
     EXPECT_EQ(uid, getuid());
     EXPECT_FALSE(processUid(0, &uid));
+}
+
+// SpawnSpec::logMustExist (Nano's nano.log and the direct path's game.log, in nano's own folder):
+// the child opens the log without O_CREAT, so a name removed after the session gave it is never
+// made again by root. The output goes to /dev/null instead; a log that is there is appended to.
+TEST(Proc, ALogThatMustExistIsNeverMade) {
+    Tree t;
+    SpawnSpec s;
+    s.argv = {"sh", "-c", "echo out; echo err >&2"};
+    s.logFile = t.root() + "/gone.log";
+    s.logMustExist = true;
+    EXPECT_EQ(runWait(s, 5000), 0);
+    struct stat st;
+    EXPECT_NE(lstat(s.logFile.c_str(), &st), 0);
+    EXPECT_EQ(errno, ENOENT);
+    t.file("/kept.log", "before\n");
+    s.logFile = t.root() + "/kept.log";
+    EXPECT_EQ(runWait(s, 5000), 0);
+    std::string text;
+    ASSERT_TRUE(readFile(s.logFile, &text));
+    EXPECT_EQ(text, "before\nout\nerr\n");
+    // Still never through a link: the output goes to /dev/null, the link's target is untouched
+    // and a dangling link's target is not made.
+    t.file("/victim", "root's\n");
+    t.link("/linked.log", t.root() + "/victim");
+    s.logFile = t.root() + "/linked.log";
+    EXPECT_EQ(runWait(s, 5000), 0);
+    ASSERT_TRUE(readFile(t.root() + "/victim", &text));
+    EXPECT_EQ(text, "root's\n");
+    t.link("/dangling.log", t.root() + "/made");
+    s.logFile = t.root() + "/dangling.log";
+    EXPECT_EQ(runWait(s, 5000), 0);
+    EXPECT_NE(lstat((t.root() + "/made").c_str(), &st), 0);
+    // Without the flag the log is made, as before (padd.log, scrape.log in root's own folder).
+    s.logMustExist = false;
+    s.logFile = t.root() + "/made.log";
+    EXPECT_EQ(runWait(s, 5000), 0);
+    ASSERT_TRUE(readFile(s.logFile, &text));
+    EXPECT_EQ(text, "out\nerr\n");
 }

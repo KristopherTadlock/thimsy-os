@@ -249,8 +249,8 @@ pub struct LinuxInstall {
     /// image that doesn't hash to it, before the card is touched -- a
     /// corrupt or wrong download is never written. Absent only when
     /// no image is published and the user chooses a file; then only a
-    /// caller-supplied `--expect-sha256` is checked (the app passes
-    /// the hash its dry-run check reported, slice 5). Kept beside `image`, not in `Package`: an Android
+    /// caller-supplied `--expect-sha256` is checked (the app's flow that
+    /// obtains it lands in slice 5). Kept beside `image`, not in `Package`: an Android
     /// package pins nothing (its own manifest is the check), a disk
     /// image has no manifest.
     #[serde(default)]
@@ -562,7 +562,8 @@ impl Catalog {
                 }
                 if l.profiles.is_empty() {
                     bail!(
-                        "device {}: linux.profiles is empty; name the profiles offered                          (Large/Ultra are not offered on RK3566 and H700)",
+                        "device {}: linux.profiles is empty; name the profiles offered \
+                         (Large/Ultra are not offered on RK3566 and H700)",
                         d.id
                     );
                 }
