@@ -14,17 +14,18 @@
  * limitations under the License.
  */
 
-// USB / Wireless Debugging's credential rule (parity-14; FEATURE-GAPS S-21).
-// On Android adbd asks per computer/network and Nano asks nothing, so
-// passwordSet() is true and setPassword() is never called. On Linux both
-// switches are SSH and refuse to turn on while root's password is still the
-// public default and no authorized key exists: Nano asks the session
-// (debug:password-set, answered yes/no without Nano reading the hash file),
-// opens its keyboard, and hands the text to setPassword(), which pipes it to
-// thimsy-ssh-passwd --stdin (hash only kept, never on a command line or in
-// the store). helpText() is the row's own description where it differs from
-// Android's adb text, else nullptr. Called on the input thread; passwordSet
-// may wait briefly for the session's answer.
+// USB / Wireless Debugging's credential rule (parity-14; FEATURE-GAPS S-21; NanoDebugGate.h).
+// On Android adbd asks per computer and per network and Nano asks nothing, so passwordSet() is
+// true and setPassword() is never called. On Linux both switches are SSH and refuse to turn on
+// while root's password is still the public default and no authorized key exists:
+//   - passwordSet() reads the session's answer (sys.thimsy.ssh.credential) without waiting; unset
+//     reads as no, so a switch stays off. Any thread.
+//   - setPassword() hands the keyboard's text to the session, which sets it as root through
+//     thimsy-ssh-passwd (Nano runs as nano and cannot write root's hash): a new 0600 file in
+//     Nano's own folder, then debug:set-password:<nonce>, waited on. Only the hash is kept; the
+//     text never reaches the store or a command line. Blocks: a worker thread only.
+//   - helpText() is the row's own description where it differs from Android's adb text, else
+//     nullptr.
 #pragma once
 
 #include <string>

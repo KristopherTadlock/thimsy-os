@@ -985,22 +985,52 @@ bool NanoMenu::adbWifiRefused(const char* key, const std::string& val) {
     return true;
 }
 
-bool NanoMenu::debugCredentialGate(const char* key, const std::string& val,
+bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
                                    std::function<void()> apply) {
-    if (val != "1") return false;
-    if (strcmp(key, "adb_enabled") != 0 && strcmp(key, "adb_wifi_enabled") != 0) return false;
-    if (nanoseam::debug::passwordSet()) return false;
-    // No confirm on toggling (as Android): only the credential is asked for, once.
-    openOskForPassword(trDyn("Set an SSH password for root"), [this, apply](const std::string& pw) {
-        if (nanoseam::debug::setPassword(pw)) {
-            apply();
-        } else {
-            showXmbMessage(trDyn("The password was not set; debugging stays off"),
-                           std::string(), 240);
-        }
+    const std::string k = key ? key : "";
+    if (!nanodebug::isDebugKey(k)) return false;
+    // passwordSet reads the platform's answer without waiting (Android: always true).
+    switch (mDebugGate.commit(k, val, nanoseam::debug::passwordSet(), std::move(apply))) {
+        case nanodebug::Gate::Commit::Write:
+            debugTransferNotice(k, oldVal, val);
+            return false;
+        case nanodebug::Gate::Commit::Busy:
+            showXmbMessage(trDyn("Setting the password..."), std::string(), 120);
+            return true;
+        case nanodebug::Gate::Commit::AskPassword:
+            break;
+    }
+    // No confirm on toggling (as Android): only the credential is asked for. Setting it blocks
+    // (Linux's session runs thimsy-ssh-passwd), so a worker does it and debugGateTick applies.
+    openOskForPassword(trDyn("Set an SSH password for root"), [this](const std::string& pw) {
+        if (!mDebugGate.submit(
+                pw, [](std::function<void()> job) { std::thread(std::move(job)).detach(); },
+                [](const std::string& p) { return nanoseam::debug::setPassword(p); },
+                [this] { mDisplayDirty = true; }))
+            showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);
         mDisplayDirty = true;
     });
     return true;
+}
+
+void NanoMenu::debugGateTick() {
+    switch (mDebugGate.tick()) {
+        case nanodebug::Gate::Tick::Applied:
+            mDisplayDirty = true;
+            break;
+        case nanodebug::Gate::Tick::Failed:
+            showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);
+            break;
+        case nanodebug::Gate::Tick::Idle:
+        case nanodebug::Gate::Tick::Running:
+            break;
+    }
+}
+
+void NanoMenu::debugTransferNotice(const std::string& key, const std::string& oldVal,
+                                   const std::string& newVal) {
+    if (!nanodebug::stopsTransfer(key, oldVal, newVal, nanoplat::get().power->fileTransferActive())) return;
+    showXmbMessage(trDyn("File transfer restarts: the copy in progress stops"), std::string(), 240);
 }
 
 void NanoMenu::openWifiManage(const WifiNetEntry& e) {

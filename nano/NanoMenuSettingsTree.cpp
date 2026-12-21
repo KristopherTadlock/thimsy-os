@@ -1187,8 +1187,12 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
         mDisplayDirty = true;
         return;
     }
-    if (debugCredentialGate(n.key.c_str(), newVal,
-                            [this, nodeIdx] { settingsToggleValue(nodeIdx); })) {
+    // The held write is this toggle again, once the password is set: the same row, if the tree
+    // still has it there.
+    if (debugCredentialGate(n.key.c_str(), cur, newVal, [this, nodeIdx, key = n.key] {
+            if (nodeIdx < (int)mSettingsNodes.size() && mSettingsNodes[nodeIdx].key == key)
+                settingsToggleValue(nodeIdx);
+        })) {
         mDisplayDirty = true;
         return;
     }

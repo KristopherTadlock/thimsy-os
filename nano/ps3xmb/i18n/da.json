@@ -4015,5 +4015,11 @@
  "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor DraStic gemmer dine DS-gemte data og gemte tilstande. Standard er DraStics egen mappe på systemkortet; vælg en vilkårlig mappe på kortet, flytbare medier eller en netværksdeling, så læser og skriver DS-spil dér. Eksisterende filer flyttes ikke. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille.",
  "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan tilføje dine egne DS-cheatdatabaser (usrcheat.dat-filer) til DraStic. Standard er cheatmappen inde i DraStic-datamappen. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille.",
  "Wrong Device": "Forkert enhed",
- "This card is for %s and can't start on this device.\nPowering off in %d s.": "Dette kort er til %s og kan ikke starte på denne enhed.\nSlukker om %d s."
+ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Dette kort er til %s og kan ikke starte på denne enhed.\nSlukker om %d s.",
+ "Set an SSH password for root": "Angiv en SSH-adgangskode til root",
+ "The password was not set; debugging stays off": "Adgangskoden blev ikke angivet; fejlfinding forbliver slået fra",
+ "Setting the password...": "Angiver adgangskoden...",
+ "File transfer restarts: the copy in progress stops": "Filoverførsel genstarter: den igangværende kopiering stopper",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Log ind via SSH med den adgangskode eller nøgle, du har angivet, gennem USB-kablet.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log ind via SSH med den adgangskode eller nøgle, du har angivet, over Wi-Fi på et netværk, du tillader."
 }

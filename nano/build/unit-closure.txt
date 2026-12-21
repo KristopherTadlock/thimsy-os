@@ -21,6 +21,7 @@ NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsH
 NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoCpuRaster.cpp	-
+NanoDebugGate_test	-	-
 NanoDeviceKeys_test	NanoJson.cpp NanoDeviceKeys.cpp	-
 NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-

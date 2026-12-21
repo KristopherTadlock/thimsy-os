@@ -109,8 +109,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSettingRows.h"   // listOptionsShown: Screen Orientation's choices (W40-D4b)
 #include "NanoMenuSysRules.h"  // Daylight Saving's zone, Set Manually's instant, Restore Default Settings (CU-MENU-A)
 #include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
-#include "platform/seams/Clock.h"
-#include "platform/seams/Debug.h"   // debugging rows' help text (parity-14)         // Date and Time and the time zone globe (CU-MENU-A-2)
+#include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
+#include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
@@ -13205,8 +13205,11 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     mPs3BindCache.erase(b->label);
                     mDisplayDirty = true;
                 } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() &&
-                           debugCredentialGate(b->key, opts[mPs3DlgSel].value,
+                           debugCredentialGate(b->key, readSettingValue(b->source, b->key, "0"),
+                                               opts[mPs3DlgSel].value,
                                                [this, b, v = opts[mPs3DlgSel].value] {
+                                                   debugTransferNotice(b->key,
+                                                                       readSettingValue(b->source, b->key, "0"), v);
                                                    writeSettingValue(b->source, b->key, v);
                                                    mPs3BindCache.erase(b->label);
                                                    mDisplayDirty = true;

@@ -4015,5 +4015,11 @@
  "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Где DraStic хранит ваши сохранения и сохранённые состояния DS. По умолчанию — собственная папка DraStic на системной карте; выберите любую папку на карте, съёмном носителе или сетевом ресурсе, и DS-игры будут читать и записывать данные там. Существующие файлы не перемещаются. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса.",
  "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Здесь можно добавить свои базы кодов DS (файлы usrcheat.dat) для DraStic. По умолчанию — папка cheats внутри папки данных DraStic. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса.",
  "Wrong Device": "Не то устройство",
- "This card is for %s and can't start on this device.\nPowering off in %d s.": "Эта карта предназначена для %s и не может запуститься на этом устройстве.\nВыключение через %d с."
+ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Эта карта предназначена для %s и не может запуститься на этом устройстве.\nВыключение через %d с.",
+ "Set an SSH password for root": "Задайте пароль SSH для root",
+ "The password was not set; debugging stays off": "Пароль не задан; отладка остаётся выключенной",
+ "Setting the password...": "Установка пароля...",
+ "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети."
 }

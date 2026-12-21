@@ -6469,6 +6469,7 @@ void NanoMenu::render() {
     if (mOtaFlowActive) otaFlowTick();
     else if (!mBoardStopModel.empty()) boardStopTick();   // a card on the wrong device (Linux): say so, power off
     else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
+    debugGateTick();   // a debugging switch held for its password: write it once set (parity-14)
 
     // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/
     // names.json and bump sys.gammaos.nano.scrape_reload; pick that up without a restart.

@@ -4015,5 +4015,11 @@
  "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic存放DS存档和即时存档的位置。默认为系统卡上DraStic自己的文件夹；可选择卡上、可移动介质或网络共享上的任意文件夹，DS游戏会在该处读写。已有文件不会被移动。下次启动游戏时生效。选择“使用默认文件夹”可重置。",
  "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此为DraStic添加自己的DS金手指数据库(usrcheat.dat文件)。默认为DraStic数据文件夹内的cheats文件夹。下次启动游戏时生效。选择“使用默认文件夹”可重置。",
  "Wrong Device": "设备不符",
- "This card is for %s and can't start on this device.\nPowering off in %d s.": "此卡用于 %s，无法在此设备上启动。\n%d 秒后关机。"
+ "This card is for %s and can't start on this device.\nPowering off in %d s.": "此卡用于 %s，无法在此设备上启动。\n%d 秒后关机。",
+ "Set an SSH password for root": "为 root 设置 SSH 密码",
+ "The password was not set; debugging stays off": "未设置密码；调试保持关闭",
+ "Setting the password...": "正在设置密码...",
+ "File transfer restarts: the copy in progress stops": "文件传输将重新开始：正在进行的复制会停止",
+ "Log in over SSH with the password or key you set, through the USB cable.": "使用您设置的密码或密钥，通过 USB 线缆以 SSH 登录。",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。"
 }

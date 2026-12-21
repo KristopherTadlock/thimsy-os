@@ -1,61 +1,119 @@
 // Copyright (C) 2026 The Thimsy OS Project
 // SPDX-License-Identifier: Apache-2.0
 //
-// Linux's debugging credential rule (platform/seams/Debug.h; parity-14): the
-// session answers debug:password-set (yes as "ok", no as "error:no") without
-// Nano reading the hash file, and the password goes to thimsy-ssh-passwd
-// --stdin on a pipe, so only its hash is kept.
+// Linux's debugging credential rule (platform/seams/Debug.h; parity-14). Nano runs as user nano
+// with no_new_privs (OA-27): it can neither write root's hash (ssh/ is root's, 0700) nor bind the
+// shadow, so the session sets the password. Nano writes the text to a new 0600 file of its own
+// folder, /run/thimsy/nano/sshpw.<16 hex nonce> (O_CREAT | O_EXCL | O_NOFOLLOW), and asks
+// debug:set-password:<nonce>; the session takes the file (and removes it), pipes the line to
+// thimsy-ssh-passwd --stdin as root and answers once it ends. Nano removes the file on any end, so
+// none is left. Whether root has a password or key of the user's own is the session's
+// sys.thimsy.ssh.credential, read without waiting; unset reads as no.
+#define LOG_TAG "ThimsyDebug"
+
 #include "platform/seams/Debug.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
-#include <sys/types.h>
-#include <sys/wait.h>
+#include <fcntl.h>
 #include <unistd.h>
+
+#include <cutils/properties.h>
+#include <log/log.h>
 
 #include "SysSeams.h"
 
 namespace nanoseam {
 namespace debug {
+namespace {
+
+constexpr const char kCredentialKey[] = "sys.thimsy.ssh.credential";
+constexpr const char kNanoDir[] = "/run/thimsy/nano";
+// The session reads at most 256 bytes: the text and its newline.
+constexpr size_t kMaxPassword = 255;
+// thimsy-ssh-passwd hashes, syncs and puts the hash into a running SSH (D50ssh password, which
+// may wait for a D50ssh start's host key): generous, on a worker thread.
+constexpr int kSetTimeoutMs = 30000;
+
+// Nano's own folder; THIMSY_NANO_RUN_DIR names another for the tests.
+std::string runDir() {
+    const char* d = getenv("THIMSY_NANO_RUN_DIR");
+    return (d != nullptr && *d != '\0') ? std::string(d) : std::string(kNanoDir);
+}
+
+bool freshNonce(std::string* out) {
+    unsigned char raw[8];
+    const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const ssize_t n = read(fd, raw, sizeof raw);
+    close(fd);
+    if (n != (ssize_t)sizeof raw) return false;
+    static const char kHex[] = "0123456789abcdef";
+    out->clear();
+    for (unsigned char b : raw) {
+        out->push_back(kHex[b >> 4]);
+        out->push_back(kHex[b & 0xf]);
+    }
+    return true;
+}
+
+bool writeAll(int fd, const char* p, size_t n) {
+    while (n > 0) {
+        const ssize_t w = write(fd, p, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return false;
+        p += w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
+}  // namespace
 
 bool passwordSet() {
-    std::string error;
-    const nanolinux::sysseams::Answer a =
-        nanolinux::sysseams::requestAndWait("debug:password-set", 2000, &error);
-    // Unanswered (no session): fail closed, the switch stays off.
-    return a == nanolinux::sysseams::Answer::Ok;
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(kCredentialKey, v, "0");
+    return strcmp(v, "1") == 0;
 }
 
 bool setPassword(const std::string& text) {
-    if (text.empty() || text.find('\n') != std::string::npos) return false;
-    int fds[2];
-    if (pipe(fds) != 0) return false;
-    const pid_t pid = fork();
-    if (pid < 0) {
-        close(fds[0]);
-        close(fds[1]);
+    // One line, as thimsy-ssh-passwd --stdin reads it (a CR would be cut off at its end).
+    if (text.empty() || text.size() > kMaxPassword || text.find_first_of(std::string("\n\r\0", 3)) != std::string::npos)
+        return false;
+    std::string nonce;
+    if (!freshNonce(&nonce)) {
+        ALOGW("debug: no random nonce; the password was not set");
         return false;
     }
-    if (pid == 0) {
-        dup2(fds[0], STDIN_FILENO);
-        close(fds[0]);
-        close(fds[1]);
-        execl("/usr/sbin/thimsy-ssh-passwd", "thimsy-ssh-passwd", "--stdin", (char*)nullptr);
-        _exit(127);
+    const std::string path = runDir() + "/sshpw." + nonce;
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        ALOGW("debug: cannot make %s: %s", path.c_str(), strerror(errno));
+        return false;
     }
-    close(fds[0]);
-    const std::string line = text + "\n";
-    const ssize_t n = write(fds[1], line.data(), line.size());
-    close(fds[1]);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) return false;
+    std::string line = text + "\n";
+    const bool written = writeAll(fd, line.data(), line.size());
+    std::fill(line.begin(), line.end(), '\0');
+    close(fd);
+    if (!written) {
+        unlink(path.c_str());
+        return false;
     }
-    if (n != (ssize_t)line.size() || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return false;
-    // The hash is stored; the session puts it into the running SSH (D50ssh password).
-    nanolinux::sysseams::request("debug:password-changed");
+    std::string error;
+    const nanolinux::sysseams::Answer a =
+        nanolinux::sysseams::requestAndWait("debug:set-password:" + nonce, kSetTimeoutMs, &error);
+    // The session removed it when it took it; after a refusal or no answer it goes here.
+    unlink(path.c_str());
+    if (a != nanolinux::sysseams::Answer::Ok) {
+        ALOGW("debug: the password was not set: %s",
+              a == nanolinux::sysseams::Answer::Error ? error.c_str() : "the session did not answer");
+        return false;
+    }
     return true;
 }
 

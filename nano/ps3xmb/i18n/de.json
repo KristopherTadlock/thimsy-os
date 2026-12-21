@@ -4015,5 +4015,11 @@
  "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo DraStic Ihre DS-Spielstände und gespeicherten Zustände ablegt. Standard ist DraStics eigener Ordner auf der Systemkarte; wählen Sie einen beliebigen Ordner auf der Karte, einem Wechselmedium oder einer Netzwerkfreigabe, und DS-Spiele lesen und schreiben dort. Vorhandene Dateien werden nicht verschoben. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen.",
  "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo Sie Ihre eigenen DS-Cheat-Datenbanken (usrcheat.dat-Dateien) für DraStic hinzufügen können. Standard ist der Cheat-Ordner im DraStic-Datenordner. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen.",
  "Wrong Device": "Falsches Gerät",
- "This card is for %s and can't start on this device.\nPowering off in %d s.": "Diese Karte ist für %s und kann auf diesem Gerät nicht starten.\nAusschalten in %d s."
+ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Diese Karte ist für %s und kann auf diesem Gerät nicht starten.\nAusschalten in %d s.",
+ "Set an SSH password for root": "SSH-Passwort für root festlegen",
+ "The password was not set; debugging stays off": "Das Passwort wurde nicht festgelegt; Debugging bleibt aus",
+ "Setting the password...": "Passwort wird festgelegt...",
+ "File transfer restarts: the copy in progress stops": "Dateiübertragung startet neu: der laufende Kopiervorgang wird abgebrochen",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Melden Sie sich per SSH mit dem festgelegten Passwort oder Schlüssel an, über das USB-Kabel.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Melden Sie sich per SSH mit dem festgelegten Passwort oder Schlüssel an, über WLAN in einem erlaubten Netzwerk."
 }

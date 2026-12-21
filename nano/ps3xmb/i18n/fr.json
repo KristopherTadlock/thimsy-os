@@ -4015,5 +4015,11 @@
  "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Où DraStic conserve vos sauvegardes et sauvegardes d'état DS. Par défaut, c'est le dossier de DraStic sur la carte système ; choisissez n'importe quel dossier de la carte, d'un support amovible ou d'un partage réseau, et les jeux DS y liront et y écriront. Les fichiers existants ne sont pas déplacés. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser.",
  "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Où vous pouvez ajouter vos propres bases de codes DS (fichiers usrcheat.dat) pour DraStic. Par défaut, c'est le dossier des codes dans le dossier de données DraStic. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser.",
  "Wrong Device": "Mauvais appareil",
- "This card is for %s and can't start on this device.\nPowering off in %d s.": "Cette carte est destinée à %s et ne peut pas démarrer sur cet appareil.\nExtinction dans %d s."
+ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Cette carte est destinée à %s et ne peut pas démarrer sur cet appareil.\nExtinction dans %d s.",
+ "Set an SSH password for root": "Définir un mot de passe SSH pour root",
+ "The password was not set; debugging stays off": "Le mot de passe n'a pas été défini ; le débogage reste désactivé",
+ "Setting the password...": "Définition du mot de passe...",
+ "File transfer restarts: the copy in progress stops": "Le transfert de fichiers redémarre : la copie en cours s'arrête",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Connectez-vous en SSH avec le mot de passe ou la clé que vous avez définis, par le câble USB.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Connectez-vous en SSH avec le mot de passe ou la clé que vous avez définis, en Wi-Fi sur un réseau que vous autorisez."
 }
