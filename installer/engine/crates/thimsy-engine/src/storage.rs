@@ -774,8 +774,8 @@ fn root_allowed(canon_root: &Path, system_root: Option<&Path>) -> bool {
 
 /// Runs the Prepare-storage job on a mounted card root.
 pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<StorageReport> {
-    let allowed = std::fs::canonicalize(&opts.root)
-        .is_ok_and(|c| root_allowed(&c, system_root().as_deref()));
+    let allowed =
+        std::fs::canonicalize(&opts.root).is_ok_and(|c| root_allowed(&c, system_root().as_deref()));
     if !opts.root.is_dir() || !allowed {
         return Err(EngineError::new(
             Code::BadInput,
@@ -1284,8 +1284,14 @@ mod tests {
         assert!(r.kept_changed.is_empty(), "{:?}", r.kept_changed);
         assert_eq!(r.copied.len(), 4, "{:?}", r.copied);
         let psx = root.join("ROMs/psx");
-        assert_eq!(std::fs::read(psx.join("Game A/disc1.chd")).unwrap(), b"AAAA");
-        assert_eq!(std::fs::read(psx.join("Game B/disc1.chd")).unwrap(), b"BBBB");
+        assert_eq!(
+            std::fs::read(psx.join("Game A/disc1.chd")).unwrap(),
+            b"AAAA"
+        );
+        assert_eq!(
+            std::fs::read(psx.join("Game B/disc1.chd")).unwrap(),
+            b"BBBB"
+        );
         assert!(psx.join("Game B/Game B.m3u").is_file());
         assert!(!psx.join("disc1.chd").exists());
     }
@@ -1302,8 +1308,12 @@ mod tests {
         assert!(Path::new(r"E:\").parent().is_none());
         #[cfg(unix)]
         {
-            let err = prepare(&Catalog::bundled().unwrap(), &opts(Path::new("/")), &reporter())
-                .unwrap_err();
+            let err = prepare(
+                &Catalog::bundled().unwrap(),
+                &opts(Path::new("/")),
+                &reporter(),
+            )
+            .unwrap_err();
             assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
         }
     }
