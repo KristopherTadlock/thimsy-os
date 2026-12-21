@@ -19,7 +19,9 @@ After this change gammapad shows games **one virtual controller per player**, na
 
 Because "Thimsy Player 2" is always the same virtual device with the same name and the same Android identity, **each emulator is told once** "port 2 is Thimsy Player 2", in its own settings file, and never again. Dolphin's INI, RetroArch's config and the rest stop changing when controllers come and go; only gammapad decides who is player 2 right now.
 
-**Player 1 owns the system.** Only player 1 (the handheld's own buttons, the merged controller, and any controller you set to player 1 by hand) can move through Thimsy's menus, the Quick Menu, ES-DE and Android's screens, and only player 1 can use hotkeys: the Quick Menu chord, the 3 s Back hold, the Universal Hotkeys (save, load, fast forward…) and each emulator's own hotkey buttons. **ABXY Swap applies to player 1 only**; players 2 to 16 always get their buttons by position.
+**Player 1 owns the system.** Only player 1 (the handheld's own buttons, the merged controller, and any controller you set to player 1 by hand) can move through Thimsy's menus, the Quick Menu, ES-DE and Android's screens, and only player 1 can use **Thimsy's** hotkeys: the Quick Menu chord, the 3 s Back hold, the Universal Hotkeys (save, load, fast forward…), and every other Thimsy chord. **ABXY Swap applies to player 1 only**; players 2 to 16 always get their buttons by position.
+
+**The emulators' own hotkey setup does not change** (owner, 2026-12-20: "Don't change the hotkey setup for emulators."). Every emulator-side hotkey bind and menu button stays exactly as Thimsy ships it today: RetroArch's menu combo (L3 + R3, or hold Start), its Select hotkeys, Joey64's hotkey button, Flycast's Select for its menu, M64Plus FZ's "Thimsy" profile binds, Dolphin's `Hotkeys.ini`. Thimsy only binds each emulator's **players** to the player devices. Which controllers can reach an emulator's own hotkeys then follows from how that emulator reads them: some read only player 1's port (RetroArch's Select hotkeys), some answer every controller as they do today (RetroArch's menu combo, Joey64's hotkey button, Flycast's Select). One side effect is stated plainly: Back and Guide (PS, Home) are system keys and come only from player 1 (§7.5), so a player 2 cannot open an emulator menu that sits on Back or Guide (Joey64's pause menu, hakuX's and YabaSanshiro 2's menus, Dolphin's). §23 settled: Back/Guide asks the owner to confirm that.
 
 Nothing here costs anything per frame: the routing is one array index per button press, done when the press happens.
 
@@ -38,6 +40,7 @@ Nothing here costs anything per frame: the routing is one array index per button
 7. "In the controller section of the quick menu, there will be an external controller subsection. It will list all of the connected controllers and what their player position is, 1, 2, 3, 4, 5. In that menu, you can hit a button on a controller, which will cause the controller to vibrate, so you know which controller it is. And you can also reassign that controller's number. It's possible for the reassigned controllers to overlap. So you could have 2 controllers as player 3, for example. But by default, they will pick the next available open position with a preference for the lowest number. So for example, if player 2 disconnects and a new controller is connected, it will prefer player 2 rather than a lower number."
 8. "Only player 1 can control any of the menus. So that includes the quick menu, the nano menu. If the merge setting is checked, then the merged controller can also control the menus, as can any player that is manually assigned to player 1. But players 2 through N cannot control the menus."
 9. "All of the hotkeys also belong to player 1."
+10. "Don't change the hotkey setup for emulators." (2026-12-20, after the first draft of this doc had turned some emulator binds off.)
 
 ### 1.2 How this doc reads them
 
@@ -50,7 +53,8 @@ Nothing here costs anything per frame: the routing is one array index per button
 | 6 | 16 player slots ("Thimsy Player 1".."16"). A 17th controller waits. Per emulator: slots above its own maximum do nothing in it. | §5.7, §6, §15 |
 | 7 | A new controller takes the **lowest free** number; nobody else is renumbered (replaces the earlier "reserve, then compact at the next launch"). Manual reassignment may put several controllers on one number; they merge into that player. Any number 1..16 may be chosen by hand in both Merge modes, Player 1 included: with Merge Off the controller then shares player 1 with the built-in controls (req 7 allows any number and overlap; req 8 names "any player that is manually assigned to player 1"). | §5, §10 |
 | 8 | Menus = Nano (every theme, Settings tree), Quick Menu (GPU and CPU), the overlay, the OSK, Button Map, setup wizard, ES-DE home, Android's own screens (Settings, launcher, system UI). Player 1 = every controller routed to slot 1. The External Controllers screen still lets players 2..N **press to be identified**, without navigating. | §8, §10 |
-| 9 | Decided: Universal Hotkeys, the Quick Menu chord, the 3 s Back hold, the 10 s recovery hold, every Thimsy chord (shader, Applications, button map, Switch Screen, disc) and every emulator-side hotkey bind work only from player 1. Emulator binds that answer every controller and cannot be limited to one (RetroArch's menu combo, Joey64's hotkey button) are therefore turned off; RetroArch's menu opens from a Quick Menu row instead. | §9, §15.1.4, §15.7 |
+| 9 | Read together with req 10: **Thimsy's own** hotkeys and chords work only from player 1: the Universal Hotkeys (PhoneWindowManager's chord detector and `ThimsyHotkeyController`'s injected keys), the Quick Menu chord, the 3 s Back hold, the 10 s recovery hold, every Thimsy chord (shader, Applications, button map, Switch Screen, disc), Nano's and drastic-nano's chord trackers, and gammapad's trigger chords, combos, press actions and mode toggles. Req 9 does **not** reach into the emulators' own binds (req 10). | §9.1, §11, §12 |
+| 10 | Every emulator-side hotkey bind and menu shortcut stays exactly as Thimsy ships it today: RetroArch's `input_menu_toggle_gamepad_combo` and Nano's existing 2 ↔ 7 move of it, RetroArch's Select hotkeys and the autoconfig's menu/hotkey binds the virtual pad has today, Joey64's hotkey button, Flycast's Select = menu, M64Plus FZ's "Thimsy" profile with its function binds, Dolphin's `Hotkeys.ini`, ARMSX2's, Azahar's, WatermelonDS's and every other app's binds. Thimsy writes only **player** bindings (which device is port N) and the few non-hotkey settings they need (§15: device types, reservations, Joey64's new-controller card). Who can reach an emulator's own binds follows from that emulator's own rules (some read player 1's port only, some read every controller, as today). Back and Guide are system keys under req 8 and come only from player 1 (§7.5 rule 1), so emulator menus on Back or Guide open only for player 1: a side effect the owner is asked to confirm (§23 settled: Back/Guide). | §0, §9.2, §15 |
 
 ### 1.3 Standing owner rules this design keeps
 
@@ -71,7 +75,7 @@ These are recorded in `docs/linux/DECISIONS.md` on branch `linux-next` (worktree
 - **OA-77 (2026-12-06, `DECISIONS.md:1479`):** numbers assigned once, kept until the controller disconnects, nobody renumbered; an External Controllers sub-section of Quick Menu > Controller lists the controllers and reassigns numbers; Merge Controllers applies in every display mode (handheld, Docked, Dual Screen, Mirror); the Merge toggle lives in that sub-section and in Settings; the Merge toggle's own moves (below, §5.6).
 - Linux already implements this as `nano/NanoPadMerge.h` (`padmerge::PlayerPlan`, header-only, shared with gammapad by design, `NanoPadMerge.h:1-38`, `:98-160`) and the External Controllers screen in `nano/NanoMenuPS3Menu.cpp:2131-2340` (linux-next). Android's nano-144 has neither file yet; the Android screen shows "Controller list not available yet" until gammapad lists its pads (`NanoMenuPS3Menu.cpp:2203`, linux-next).
 
-**What owner56-1 changes in OA-77:** a number another controller holds is **shared** (overlap), not swapped; the maximum is 16, not 8 (`NanoPadMerge.h` `kMaxPlayers = 8`); ABXY Swap is player 1's only; menus and hotkeys are player 1's only. Everything else in OA-77 stands.
+**What owner56-1 changes in OA-77:** a number another controller holds is **shared** (overlap), not swapped; the maximum is 16, not 8 (`NanoPadMerge.h` `kMaxPlayers = 8`); ABXY Swap is player 1's only; menus and Thimsy's hotkeys are player 1's only (the emulators' own hotkey binds stay as shipped, req 10). Everything else in OA-77 stands.
 
 ---
 
@@ -125,6 +129,7 @@ These are recorded in `docs/linux/DECISIONS.md` on branch `linux-next` (worktree
   - DraStic itself is **not shipped**: `mods/15-update-apps.sh:1-7`, `:44-48` remove it; the DS players are drastic-nano (Thimsy's, running DraStic's library), WatermelonDS and SeedlessDS.
 - **Emulators Thimsy may patch** (built from source under `tools/`): Dolphin (`tools/dolphin/patches`, 0001-0003 today), hakuX (`tools/hakux/patches`, 0001-0005), YabaSanshiro 2 (`tools/yabasanshiro2/patches`, 0001-0011), plus Thimsy's own code (gammapad, Nano, drastic-nano, the Android Games launcher `tools/android-games`, `org.thimsy.androidgames`). `tools/arcade-core-wrap` and `tools/arcade-inputs` are not shipped emulators. Everything else is changed **only by config**.
 - **UNVERIFIED** marks anything not read in source or not checked on a device. §24 collects them.
+- **"Hotkeys"** on its own means **Thimsy's** hotkeys and chords (Universal Hotkeys, the Quick Menu chord, the Back hold, Nano's, drastic-nano's and gammapad's chords): these are player 1's (req 9). An emulator's own binds are called **emulator-side hotkey binds** or **emulator menu buttons**; this design does not change them (req 10).
 
 ---
 
@@ -404,6 +409,7 @@ The single `InputTransformer` becomes one per member:
 After the merger and before the uinput write, each event passes one gate with three rules:
 
 1. **Player-1-only keys.** Slots 2..16 never send the system and function keys: KEY_BACK, KEY_HOME, KEY_MENU, BTN_MODE (an external pad's Guide, PS or Home button), KEY_F10, KEY_DASHBOARD, KEY_HOMEPAGE, KEY_F9 on the RG Rotate (`kFunctionKeys`, `gammapad/TriggerGate.h:67`), KEY_POWER, the volume keys, KEY_RECORD (Xbox Share), and every keyboard-routed remap target (the companion keyboard is player 1's). The press still counts for identify (§10.4). A pad whose View/Select arrives as KEY_BACK from its driver (some Xbox Bluetooth firmwares, OA-77 item 10) is normalised to BTN_SELECT in its source stage first, so player 2's Select (the arcade coin) still works. Which pads do this is UNVERIFIED (device test).
+   **Why Back and Guide are here, and what it costs.** Back, Home and Guide drive Android itself: Back closes or leaves the app in front (an Android game, an emulator activity), Home leaves it, and both are what PhoneWindowManager's Back hold and Nano's menus act on. They are menu keys under req 8. The filter does not change any emulator's binds (req 10), but it has one visible side effect: **an emulator menu bound to Back or Guide opens only for player 1** (Joey64's pause menu, hakuX's and YabaSanshiro 2's menus, Dolphin's, a RetroArch autoconfig menu bind on Guide if the stock profile has one). Today every controller feeds the one virtual pad, so any controller could open them. §23 settled: Back/Guide asks the owner to confirm keeping the filter (recommended) or letting Back and Guide through from players 2+ while a game is in front.
 2. **App player limit.** While an app is in front, slots above its limit send nothing. The limit comes from a shipped table, `/system/etc/gammapad/players.txt` (`<package> <limit> [standby=<n>] [menu]`); Nano's runners and drastic-nano are named by Nano's `session` property (§7.8). Unknown packages: 16. The shipped rows are in §15.0.
 3. **Menu context.** When no game or app has the pad (§8.1), slots 2..16 send nothing. Slot 1 always passes.
 
@@ -414,7 +420,7 @@ Cost: rule 1 is one bit test on slots ≥ 2; rules 2 and 3 compare the slot numb
 ### 7.6 Modes and chords inside gammapad
 
 - **BrowserMode, MouseMode, ScreenMapMode** (`GamepadManager.h:184-187`): toggled only by player 1 (they are actions and hotkeys), and while on they take **slot 1's** input only. Their passthrough and flush writes (`GamepadManager.cpp:1306-1316`, `:1408-1438`) go to slot 1. `inputLost` on release (`:1254-1257`) is per member.
-- **Combos and press actions** (`combo_map`, `act*`, `pa*`, `GamepadManager.cpp:1120-1130`, `:1633-1636`) fire only for members in slot 1: they are user hotkeys (req 9).
+- **Combos and press actions** (`combo_map`, `act*`, `pa*`, `GamepadManager.cpp:1120-1130`, `:1633-1636`) fire only for members in slot 1: they are Thimsy's (gammapad's) user hotkeys (req 9), not an emulator's binds.
 - **TriggerGate and Trigger Keys.** Gate state is per slot, so a player 2 trigger is never held back by player 1's chord. Each slot gets its own Trigger Keys device, "Thimsy Trigger Keys N" (045e:0f02, phys `gammapad-triggers:pN`), created and removed with its slot. Only slot 1's chords can arm: `triggerChordAllowed` (`:1180-1202`) gains `slot == 1`. The trigger release on pad loss (`:1248-1261`) is per slot.
 - **DockWake** (`gammapad/DockWake.h:16-29`): any press on any slot wakes a docked screen, unchanged. Waking is not control; it opens nothing.
 
@@ -478,7 +484,7 @@ pad 14 0 ext waiting 045e:0b13:0517:dd:ee:ff:00:11:22:Xbox Wireless Controller
 
 ### 8.1 What counts as a menu, and how players 2..16 are kept out
 
-"Player 1" is every member in slot 1. With gammapad off (Controller Enable Off) there are no players: Q18.
+"Player 1" is every member in slot 1. With gammapad off (Controller Enable Off) there are no players: Q19.
 
 Two layers, so that a reader that bypasses one is still covered:
 
@@ -506,7 +512,7 @@ Every row has a unit test (§20).
 
 ---
 
-## 9. Hotkeys belong to player 1
+## 9. Thimsy's hotkeys belong to player 1; emulator binds stay as shipped
 
 ### 9.1 Thimsy's own chords
 
@@ -516,25 +522,33 @@ Every row has a unit test (§20).
 | The same chords in Nano's own menus (the Quick Menu on the Anbernic release, Start + Select, the button map chord) and in Nano's runners | Nano's evdev chord trackers (`pairsRefresh`, `nano/NanoMenuInput.cpp:1650-1667`; `quickMenuButtonReleased`, `:2083`; `functionHomeTick`, `:2098`) | the per-fd filter of §8.2: slots ≥ 2 never reach them |
 | drastic-nano's chords | drastic-nano's evdev reader | its phys check (§8.2) |
 | gammapad's trigger chords, combos, press actions and mode toggles | `triggerChordAllowed` (`GamepadManager.cpp:1180-1202`), combos (`:1120-1130`) | slot 1 only (§7.6) |
-| Guide/PS/Home and Back on an external pad | reach PhoneWindowManager as BUTTON_MODE or BACK from any pad (BTN_MODE is a function key, `kFunctionKeys`, `TriggerGate.h:67`) | never sent from slots 2..16 (§7.5 rule 1) |
+| Guide/PS/Home and Back on an external pad | reach PhoneWindowManager as BUTTON_MODE or BACK from any pad (BTN_MODE is a function key, `kFunctionKeys`, `TriggerGate.h:67`) | never sent from slots 2..16 (§7.5 rule 1). Side effect on emulator menus bound to them: §9.2, §23 settled: Back/Guide |
 
-### 9.2 Emulator-side hotkey binds
+### 9.2 Emulator-side hotkey binds: unchanged (req 10)
 
-Thimsy's Universal Hotkeys reach emulators as **injected keyboard keys** (F2, F4, F6, F7, F8: keycodes 132-138) from `KeyCharacterMap.VIRTUAL_KEYBOARD` (`pwm/ThimsyHotkeyController.java:482-485`), or as RetroArch network commands. Only player 1 can trigger them (§9.1). What is left is each emulator's **own** pad hotkeys, which see the slot devices directly. Per emulator (details in §15):
+**Rule.** No emulator's hotkey binds or menu buttons are changed, turned off, moved or migrated by this design (owner, 2026-12-20: "Don't change the hotkey setup for emulators."). Every file and key below stays as Thimsy ships it today, and Nano's existing provisioning of them (`mods/hotkeys/*.json`, RetroArch's 2 ↔ 7 menu-combo move in HOTKEYS.md) keeps working exactly as now. Requirement 9 applies to **Thimsy's** hotkeys (§9.1), not to these.
 
-| Emulator | Its own pad hotkeys | How they become player 1's |
+**Thimsy's Universal Hotkeys inside emulators** reach them as **injected keyboard keys** (F2, F4, F6, F7, F8: keycodes 132-138) from `KeyCharacterMap.VIRTUAL_KEYBOARD` (`pwm/ThimsyHotkeyController.java:482-485`), or as RetroArch network commands. They are Thimsy's: PhoneWindowManager starts them only from player 1 (§9.1), and the emulator's bind for the injected key is unchanged.
+
+**What changes is only who can reach an emulator's own binds,** as a consequence of each controller now being its own player device instead of one shared virtual pad:
+- binds an emulator reads only on player 1's port: now player 1's (as they were for everyone today, because everyone was player 1);
+- binds an emulator reads from every controller: still every controller, as today;
+- binds on **Back or Guide**: player 1 only, because those are system keys that slots 2..16 never send (§7.5 rule 1). This is the one side effect of the design on emulator menus; §23 settled: Back/Guide asks the owner to confirm it (recommended: keep blocking them, because Back and Guide also drive Android's own screens);
+- binds in apps with a player limit below the player's number (single-player apps, limit 1): the app gets nothing from that player at all (§7.5 rule 2; Q17).
+
+| Emulator | Its own pad hotkeys and menu buttons (as shipped, unchanged) | Who reaches them after this change |
 |---|---|---|
-| RetroArch | Hotkey binds (Select + …) are read only for the hotkey port, player 1 (`input/input_driver.c:5812-5814`). The menu toggle from an autoconfig bind (Guide) works on **any** port (`:5726-5774`). The menu combo (`input_menu_toggle_gamepad_combo`; Thimsy ships 2 = L3 + R3, or 7 = hold Start, HOTKEYS.md) is checked on the bits of **all** ports (`runloop.c:5643-5653`; every port's RetroPad bits are gathered at `input_driver.c:6895-6921`). | No menu or hotkey binds in `Thimsy Player.cfg`; BTN_MODE never comes from slots ≥ 2. The combo cannot be limited to a port, so it is turned off (req 9) and RetroArch's menu opens from a Quick Menu row, which only player 1 reaches (§15.1.4). `all_users_control_menu` stays false (its default, `config.def.h:974-976`), so only port 0 drives RetroArch's menu (`input_driver.c:6916-6921`). |
-| Flycast | `EMU_BTN_MENU` on BUTTON_SELECT in the default gamepad mapping (`android_gamepad.h:358`) for every device; the menu opens whatever the port (`gamepad_device.cpp:100-104`; only bitmapped buttons check the port, `:85-90`) | a mapping file for players 2..16 without the menu bind (§15.4) |
-| M64Plus FZ | the "Thimsy" profile's function binds (map entries 21, 22, 26 = keys 132, 134, 136; 32 = 97, 100, 111; `mods/hotkeys/mupen64plus-fz.json`) | players 2-4 get a "Thimsy Players" profile with only the N64 controls (§15.6) |
-| Joey64 | its hotkey button + another button from **any** device (`MainActivity.kt:4646-4652`, `:4664-4667`); single hotkey keys from any device (`:4677`); the pause menu on Back (`:4640-4643`) | Back never comes from slots ≥ 2. The hotkey button cannot be limited per device, so it is turned off (req 9); Thimsy's F-key hotkeys stay for player 1 (§15.7) |
-| Azahar, WatermelonDS | L3 swaps screens and R3 cycles layouts, bound for any gamepad (`mods/hotkeys/azahar.json`, `watermelonds.json`) | single-player: limit 1, slots ≥ 2 silent (§15.0) |
-| PPSSPP, SeedlessDS, ScummVM, Vita3K, drastic-nano, Shattered Pixel Dungeon | their own pad binds, any device | limit 1 (§15.0; Vita3K: Q19) |
-| Dolphin | Hotkeys.ini binds on `Android/0/Virtual`, the injected keyboard (`mods/hotkeys/dolphin.json`); Back opens its menu (which devices: UNVERIFIED) | Back never comes from slots ≥ 2; Hotkeys.ini's `Device` line is migrated to `Android/1/Thimsy Player 1` (§15.3) |
-| ARMSX2 | `pad.*.keycode` hotkeys on injected keys (`mods/hotkeys/armsx2.json`); its own pad menu chord UNVERIFIED | Back and Guide never come from slots ≥ 2; device test |
-| hakuX, YabaSanshiro 2 | the menu on Back; Yaba's F-key handling is Thimsy's patch | Back never comes from slots ≥ 2 |
+| RetroArch | Hotkey binds (Select + L2 / R2 / R1 / A, HOTKEYS.md "Select stays RetroArch's own hotkey button") read only for the hotkey port, player 1 (`input/input_driver.c:5812-5814`). The menu combo `input_menu_toggle_gamepad_combo` (Thimsy ships 2 = L3 + R3; Nano moves it to 7 = hold Start when Thimsy's combo is L3 + R3, HOTKEYS.md) is checked on the bits of **all** ports (`runloop.c:5643-5653`; every port's RetroPad bits are gathered at `input_driver.c:6895-6921`). A menu toggle bound in the pad's autoconfig works on **any** port (`:5726-5774`); `Thimsy Player.cfg` carries exactly the menu and hotkey binds of the stock Xbox profile the virtual pad uses today (§15.1.2). `all_users_control_menu` stays false, its default and what Thimsy ships (`config.def.h:974-976`), so only port 0 navigates RetroArch's menu once it is open (`input_driver.c:6916-6921`). | Select hotkeys: player 1. Menu combo: every player 1-8, as today (a player 2 holding Start, or pressing L3 + R3, opens RetroArch's menu; player 1 then navigates it). An autoconfig menu bind on Guide (if the stock profile has one): player 1 only (Guide never comes from slots ≥ 2; §23 settled: Back/Guide). |
+| Flycast | `EMU_BTN_MENU` on BUTTON_SELECT in Flycast's default Android gamepad mapping (`android_gamepad.h:358`), used for every device without its own mapping file; the menu opens whatever the port (`gamepad_device.cpp:100-104`; only bitmapped buttons check the port, `:85-90`). Player 1's injected F-keys on `mappings/Android_Virtual.cfg` (`mods/hotkeys/flycast.json`). | Select = menu: every player 1-4, as today (Thimsy writes no per-slot mapping file, §15.4). The F-keys: player 1 (Thimsy's injection). |
+| M64Plus FZ | the "Thimsy" profile's function binds (map entries 21, 22, 26 = keys 132, 134, 136; 32 = 97, 100, 111; `mods/hotkeys/mupen64plus-fz.json`) | Players 2-4 use the **same** "Thimsy" profile as player 1 (§15.6), so every player has today's binds. The injected F-keys come only from player 1's device (`inject_device`, below); entry 32's pad keys (UNVERIFIED meaning) answer whichever player presses them, as they answered every controller today. |
+| Joey64 | its hotkey button + another button from **any** device (`MainActivity.kt:4646-4652`, `:4664-4667`); single hotkey keys from any device (`:4677`); the pause menu on Back (`:4640-4643`) | Hotkey button and single hotkey keys: every player 1-4, as today. Thimsy's F-key hotkeys: player 1. Pause menu on Back: player 1 only (§23 settled: Back/Guide). |
+| Azahar, WatermelonDS | L3 swaps screens and R3 cycles layouts, bound for any gamepad (`mods/hotkeys/azahar.json`, `watermelonds.json`), and Nano's existing L3/R3 take-off while Thimsy's combo is L3 + R3 (HOTKEYS.md) | single-player apps at limit 1 (§15.0): only player 1 reaches anything in them, binds included (Q17) |
+| PPSSPP, SeedlessDS, ScummVM, Vita3K, drastic-nano, Shattered Pixel Dungeon | their own pad binds, any device | limit 1 (§15.0; Vita3K: Q18): player 1 (Q17) |
+| Dolphin | `Config/Hotkeys.ini` binds on `` `Android/0/Virtual:F2` `` etc., the injected keyboard (`mods/hotkeys/dolphin.json`), fully qualified, so they never read the file's `Device` line; Back opens its menu (which devices: UNVERIFIED) | `Hotkeys.ini` is not written or migrated (§15.3). The F-keys: player 1. Back: player 1 only (§23 settled: Back/Guide). |
+| ARMSX2 | `pad.*.keycode` hotkeys on injected keys (`mods/hotkeys/armsx2.json`); its own pad menu chord UNVERIFIED | the injected keys: player 1. Its own pad chord, if any: whoever ARMSX2 reads it from (device test); on Back or Guide, player 1 only (§23 settled: Back/Guide). |
+| hakuX, YabaSanshiro 2 | the menu on Back; Yaba's F-key handling is Thimsy's patch | Back: player 1 only (§23 settled: Back/Guide). The F-keys: player 1. |
 
-**Injected hotkeys and device filters.** With a player map, M64Plus FZ drives a player only from a device mapped to it (`PlayerMap.testHardware`, `PlayerMap.java:82-86`), so a key from VIRTUAL_KEYBOARD (id -1) may reach nobody once `playerMap` is written (how M64's provider treats id -1 is UNVERIFIED). `ThimsyHotkeyController` gains a per-profile option `"inject_device": "player1"`: the key is injected with the device id of "Thimsy Player 1" instead of -1. It is set in `mupen64plus-fz.json`; Joey64, ARMSX2 and YabaSanshiro 2 are device-tested and get it where needed. Dolphin keeps -1 (it binds `Android/0/Virtual`).
+**Injected hotkeys and device filters (Thimsy's injection, not an emulator setting).** With a player map, M64Plus FZ drives a player only from a device mapped to it (`PlayerMap.testHardware`, `PlayerMap.java:82-86`), so a key from VIRTUAL_KEYBOARD (id -1) may reach nobody once `playerMap` is written (how M64's provider treats id -1 is UNVERIFIED). Without a fix, Thimsy's own F-key hotkeys would silently stop in M64Plus FZ, although its binds are unchanged. `ThimsyHotkeyController` therefore gains a per-profile option `"inject_device": "player1"`: the key is injected with the device id of "Thimsy Player 1" instead of -1, so it arrives on player 1's mapped device and the shipped "Thimsy" profile binds (keys 132, 134, 136) fire as today. This changes how Thimsy delivers its own keys, not M64Plus FZ's hotkey setup; it is set in `mupen64plus-fz.json` only. Joey64, ARMSX2 and YabaSanshiro 2 are device-tested with the player bindings written and get it only if their F-keys stop reaching them. Dolphin keeps -1 (its binds name `Android/0/Virtual`).
 
 ---
 
@@ -659,7 +673,7 @@ A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer a
 | `nano/rescue/nano_rescue.cpp:797-805` | every node | the phys check (§8.2) |
 | drastic-nano `InputMap.cpp:124-138`, `:634-640`, `:744-790` | every node | the phys check for its menu and chords; game input unchanged (only slot 1 sends: limit 1) |
 | `nano/LibretroRunner.cpp`, Quick Resume | | §15.2 |
-| `nano/NanoHotkeys.cpp` provisioning | rules in `mods/hotkeys/*.json`, written once per key with the `#once` sidecar (`:271-330`), `onceFile` + template (`:1541-1562`), `json_keys` for top-level strings only (`:686-709`) | new: mode `onceIfDefault` (write only if missing, empty or equal to a listed default; record either way), formats `ini_section`, `json_slots`, `json_players`, a whole-file `flycast_mapping` per slot (§15) |
+| `nano/NanoHotkeys.cpp` provisioning | rules in `mods/hotkeys/*.json`, written once per key with the `#once` sidecar (`:271-330`), `onceFile` + template (`:1541-1562`), `json_keys` for top-level strings only (`:686-709`) | new: mode `onceIfDefault` (write only if missing, empty or equal to a listed default; record either way), formats `ini_section`, `json_slots`, `json_players` (§15). No rule touches an emulator hotkey or menu key (req 10); the existing hotkey rules run unchanged |
 | `nano/NanoHotkeys.cpp:989-994`, `:1021-1024`; `nano/NanoTriggerPins.cpp:375-380`, `.h:88-90`, `:125`; `nano/NanoDolphinWii.h:148`; `nano/NanoButtonMapReaders.cpp:1847`, `:2011` | know one pad name | learn `Android/N/Thimsy Player N` (§15.3) |
 
 ---
@@ -682,7 +696,7 @@ A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer a
 
 - **Controller Enable must be on** for players, Merge and positional buttons. With gammapad off, Android numbers raw pads in registration order (the built-in pad 1 at boot, externals 2+).
 - **Q1: on by default,** as a product default (`PRODUCT_PRODUCT_PROPERTIES` `persist.gammaos.gamepad.enable=1`; `gammapad/gammapad.rc:13-19` starts the service only on 1). UI defaults to change: `nano/NanoMenuPS3Menu.cpp:10090` ("0"), `nano/NanoMenuSettingsTree.cpp:537` ("0"), `GammaOSToolboxFragment.java:210`, LineageParts and TvSettings `PROP_ENABLE` (`:117`). SetupWizard already sets 1 on entry (`LineageSettingsActivity.java:95-96`); whether it runs on Thimsy images is UNVERIFIED. A stored `0` is the user's and is kept (Q2).
-- **Off stays as an escape hatch.** Help text: "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them." With it off, descriptor-bound emulators do not find their slot devices (Joey64 shows "controller isn't connected" with "Use built-in controls"; the others fall back to press order), and the menu and hotkey filters are off (Q18).
+- **Off stays as an escape hatch.** Help text: "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them." With it off, descriptor-bound emulators do not find their slot devices (Joey64 shows "controller isn't connected" with "Use built-in controls"; the others fall back to press order), and the menu and hotkey filters are off (Q19).
 - **Merge Controllers** defaults to 1 everywhere today (`gammapad/GamepadManager.cpp:237`, `nano/NanoMenuPS3Menu.cpp:10091`, `nano/NanoMenuSettingsTree.cpp:539`, `GammaOSToolboxFragment.java:211`).
 - **One key on both builds.** Linux uses `persist.gammaos.gamepad.merge_external` and has retired `persist.gammaos.gamepad.merge` (`linux-next:nano/NanoPadMerge.h:34-37`, `:53-56`; DECISIONS CU-W40-A2-1). Android adopts the shared key with the shared header. Migration `slots56` copies a stored Android `merge=0` into `merge_external=0` once, so the user's choice carries over, and gammapad then reads only the shared key.
 
@@ -716,7 +730,7 @@ org.azahar_emu.azahar                        1
 me.magnum.melondualds                        1
 com.seedlessds.app                           1
 org.scummvm.scummvm                          1
-org.vita3k.emulator                          1                 # Q19
+org.vita3k.emulator                          1                 # Q18
 com.shatteredpixel.shatteredpixeldungeon     1
 com.dsemu.drastic                            1                 # not shipped; for a user's own install
 runner:libretro                              8                 # Nano's LibretroRunner
@@ -734,21 +748,23 @@ com.gammaos.shadercontrol                    1      menu
 
 | App | Max players | Slot N → port | Slots above its max | Bound by | Remaining limit |
 |---|---|---|---|---|---|
-| **RetroArch 1.22.2**, every core (§15.1) | 8 on Android (`input/input_driver.h:63-65`); each core its own (§15.1.3) | slot N → player N (reservation, type Preferred) | 9-16: silent (limit 8); RetroArch would not read them anyway (`android_joypad.c:68-69`, `:110-111`: raw port ≥ 8 reads nothing). Above a core's count: RetroArch keeps the port, the core never reads it. | name | multitap device types for 3+ players (Q13); the menu combo is off, its menu opens from the Quick Menu (§15.1.4) |
+| **RetroArch 1.22.2**, every core (§15.1) | 8 on Android (`input/input_driver.h:63-65`); each core its own (§15.1.3) | slot N → player N (reservation, type Preferred) | 9-16: silent (limit 8); RetroArch would not read them anyway (`android_joypad.c:68-69`, `:110-111`: raw port ≥ 8 reads nothing). Above a core's count: RetroArch keeps the port, the core never reads it. | name | multitap device types for 3+ players (Q13); hotkeys and the menu combo as shipped: the combo answers players 1-8, as today (§15.1.4) |
 | **Nano LibretroRunner** (Quick Resume, §15.2) | 8 (raised from 2) | slot N → port N-1 | 9-16 silent; above the core's count unread | `EVIOCGPHYS` `:pN` | none |
 | **Dolphin GameCube** (§15.3) | 4 | slot N → GC port N | 5-16 silent; no port names them | name + controller number | none |
 | **Dolphin Wii** (§15.3) | 4 remotes | slot N → Wii Remote N | 5-16 silent | name + controller number | none with patch 0005 (Q5) |
 | **Flycast 2.7** (§15.4) | 4 | `maple_<DN> = N-1` | 5-16 silent and pinned to -1 | descriptor | ports 2-4 always plugged (Q15) |
 | **ARMSX2 2.9.2** (§15.5) | 2 with Multitap off (default); 8 with it on | slot N → unified slot N-1 | Multitap off: 3-8 fold into P1 (ARMSX2's rule, `PadRouter.kt:423`); 9-16 silent | descriptor | the fold (Q12) |
 | **M64Plus FZ 3.0.335** (§15.6) | 4 | `playerMap` N$DN | 5-16 silent and unmapped | descriptor | players 2-4 plugged at launch (Q11) |
-| **Joey64 0.2.14** (§15.7) | 4 | `players[N-1]` = DN | 5-16 silent | descriptor | standby slots (Q10); its hotkey button is off (§15.7) |
+| **Joey64 0.2.14** (§15.7) | 4 | `players[N-1]` = DN | 5-16 silent | descriptor | standby slots (Q10); its hotkey button as shipped, answering players 1-4 as today; its pause menu on Back is player 1's (§23 settled: Back/Guide, §15.7) |
 | **hakuX** (Thimsy build, §15.8) | 4 | `controllers.json` slot N = `u:DN` | 5-16 silent, unassigned | descriptor | none |
 | **YabaSanshiro 2** (Thimsy build 7, §15.9) | 2 | `pref_playerN_inputdevice` = DN | 3-16 silent; patch 0012 ignores them too | descriptor | none with patch 0012 (Q14) |
 | **PPSSPP 2.0, Azahar, WatermelonDS, SeedlessDS, ScummVM, Shattered PD** (§15.10) | 1 | slot 1 drives the game | 2-16 silent | none | several pads on one player = set them all to Player 1 |
 | **drastic-nano, DrasticRunner** (§15.10) | 1 | slot 1 | 2-16 silent | `EVIOCGPHYS` | as above |
-| **Vita3K** (§15.10) | 1 (4 in PSTV mode) | slot 1 (Q19) | 2-16 silent at limit 1 | SDL order | PSTV multiplayer (Q19) |
+| **Vita3K** (§15.10) | 1 (4 in PSTV mode) | slot 1 (Q18) | 2-16 silent at limit 1 | SDL order | PSTV multiplayer (Q18) |
 | **Android games** (§15.11) | the game's own | controller number N = slot N | the game's rule | `getControllerNumber()`, order | none |
 | **ES-DE launches** (§15.12) | as the app | as the app | as the app | as the app | session start is best effort (Q16) |
+
+**In every row the app's own hotkey binds and menu buttons are left exactly as shipped** (req 10, §9.2). No writer below touches a hotkey or menu key. The only cross-cutting effect on them is that Back and Guide come from player 1 alone, so an emulator menu on Back or Guide (Dolphin, hakuX, YabaSanshiro 2, Joey64's pause menu, possibly ARMSX2) opens only for player 1 (§23 settled: Back/Guide).
 
 ### 15.1 RetroArch 1.22.2
 
@@ -769,16 +785,17 @@ com.gammaos.shadercontrol                    1      menu
 | `input_playerN_joypad_index` | not written | | RetroArch's exit save rewrites it (`configuration.c:5596-5606`); the reservations fix it at the next connect |
 | `input_playerN_analog_dpad_mode`, N = 2..8 | same | `"1"`, as player 1 has | `onceIfDefault` (default `"0"`); the shipped values are UNVERIFIED |
 | `android_input_disconnect_workaround` | same | `"true"` | `onceIfDefault` (default `"false"`, `configuration.c:2260`). A slot device re-created while RetroArch runs in the background is then recovered by name onto its old port (`android_input.c:983-999`, `:1468-1473`), and `pads_connected` stops growing on every reconnect (`:1361-1368` has no bound against `pad_states[MAX_USERS]`, `:148`; an upstream bug). |
-| `all_users_control_menu` | same | `"false"` | `onceIfDefault` (default false, `config.def.h:974-976`): only player 1 drives RetroArch's menu (`input_driver.c:6916-6921`) |
-| `input_menu_toggle_gamepad_combo` | same | `"0"` (none), req 9 | Nano's existing combo logic (HOTKEYS.md: 2 ↔ 7, marker `persist.gammaos.hotkeys.ra_combo_moved`) writes 0 instead of 2 or 7, only where the value is one Thimsy wrote (2 or 7); any other value is the user's and stays |
+| `input_menu_toggle_gamepad_combo` | not written | as shipped (2 = L3 + R3) | **Unchanged** (req 10). Nano's existing combo logic keeps doing exactly what it does today (HOTKEYS.md: 2 → 7 = hold Start while Thimsy's combo is L3 + R3 with Universal Hotkeys on, back to 2 otherwise, marker `persist.gammaos.hotkeys.ra_combo_moved`; any other value is the user's). This design adds no rule for it. |
+| `input_enable_hotkey_btn`, the Select + … hotkey binds, every other `input_*` hotkey key | not written | as shipped | **Unchanged** (req 10). They are global keys read on the hotkey port, player 1 (§15.1.4). |
+| `all_users_control_menu` | not written | as shipped (false, RetroArch's default, `config.def.h:974-976`) | **Unchanged.** With it false only port 0, player 1, navigates RetroArch's menu once it is open (`input_driver.c:6916-6921`); a user who turned it on keeps it. |
 | Autoconfig `Thimsy Player.cfg` | `autoconfig/android/` in the card's `joypad_autoconfig_dir` and `/data/user/0/com.retroarch.aarch64/autoconfig/android/` | below | shipped file + `onceFile` template |
 
 `Thimsy Player.cfg`:
 - `input_driver = "android"`; `input_vendor_id = "1118"`, `input_product_id = "2835"`.
 - `input_device = "Thimsy Player 1"`, `_alt1`..`_alt15` = Players 2-16 (players 9-16 are listed so a future RetroArch without the 8-pad cap needs no change).
 - **Each alt has its own `input_vendor_id_altN = "1118"` and `input_product_id_altN = "2835"`.** Scoring is per entry and reads the `_altN` VID/PID (`task_autodetect.c:121-175`); without them the alts score 20+N and lose to the stock Xbox file's 30, so players 2+ would keep the stock profile.
-- Binds: a=97 b=96 x=100 y=99, l=102 r=103, `l2_axis` +6, `r2_axis` +7, l3 106, r3 107, start 108, **select 109**, hat D-pad, sticks ±0/±1/±2/±3.
-- **No `input_menu_toggle_btn`, no `input_enable_hotkey_btn`, no other hotkey bind.** An autoconfig menu bind works on any port (`input_driver.c:5726-5774`), so it must not exist for players 2+. Player 1's hotkeys come from `retroarch.cfg`'s player-1 binds and Thimsy's injected keys.
+- **Button binds** (per player, by position): a=97 b=96 x=100 y=99, l=102 r=103, `l2_axis` +6, `r2_axis` +7, l3 106, r3 107, start 108, **select 109**, hat D-pad, sticks ±0/±1/±2/±3. These are the stock profile's binds with the one Select fix below.
+- **Menu and hotkey binds: exactly today's.** The virtual pad (045e:0b13, "Xbox Wireless Controller") matches RetroArch's stock `android/Xbox Wireless Controller 2020.cfg` today (VID/PID 1118/2835, score 30; `button_map_overlay_plan.md:240`, `xbox_triggers_plan.md:533`). Every menu or hotkey key that file has (`input_menu_toggle_btn`, `input_enable_hotkey_btn` or any other `input_*` hotkey key) is copied into `Thimsy Player.cfg` **unchanged**, and none is added (req 10). Which ones the stock file has is UNVERIFIED (§24): the template is made from the on-device copy of the stock file (phase 7), and T-N14 checks that the two files' menu and hotkey keys are identical. Consequence, stated plainly: an autoconfig menu bind works on any port (`input_driver.c:5726-5774`); if it is on Guide (BUTTON_MODE), it still reaches only player 1, because Guide never comes from slots ≥ 2 (§7.5 rule 1, §23 settled: Back/Guide).
 
 Notes:
 - **Select for players 2+ was dead.** The stock `Xbox Wireless Controller 2020.cfg` has `input_select_btn = "4"` while the pad sends BUTTON_SELECT 109 (an existing bug, so the arcade coin did nothing for player 2). The new profile fixes it.
@@ -814,11 +831,15 @@ A core reads only the ports its console has; a slot above that count reaches a p
 
 **Multitap per game (Q13).** A multitap plugged in for every game breaks some that do not expect one (ARMSX2 documents it for the PS2, `MainActivityRuntime.kt:1174-1180`; the SNES has the same). Recommended: a per-game table generated from libretro-database's `users` field; for each 3+ player game a game remap (`config/remaps/<core>/<game>.rmp`) with only the `input_libretro_device_pN` keys plus the matching core option in a game options file, `onceFile`, so a user's own per-game file is never touched. Static: written once. Nano's runner reads the same files (§15.2).
 
-#### 15.1.4 Hotkeys in RetroArch
+#### 15.1.4 Hotkeys in RetroArch (unchanged, req 10)
 
-- Thimsy's hotkeys are injected keys and network commands (`mods/hotkeys/retroarch.json`): player 1 only (§9.1).
-- RetroArch's own hotkey binds (Select + …, HOTKEYS.md "Select stays RetroArch's own hotkey button") are read only on the hotkey port, player 1 (`input_driver.c:5812-5814`).
-- RetroArch's menu: the autoconfig bind is gone from `Thimsy Player.cfg`; BTN_MODE never comes from slots ≥ 2; the combo answers every port and cannot be limited, so it is turned off (req 9). Instead the Quick Menu over RetroArch gets a **RetroArch Menu** row that sends RetroArch's `MENU_TOGGLE` network command (the transport `ThimsyHotkeyController` already uses), and the button map shows that row instead of "Hold Start".
+Nothing about RetroArch's hotkeys or menu buttons is written or changed by this design. What each player can reach afterwards:
+
+- **Thimsy's hotkeys** (save, load, fast forward, rewind, disc, quit) are injected keys and network commands (`mods/hotkeys/retroarch.json`). PhoneWindowManager starts them only from player 1 (§9.1); RetroArch's side is unchanged.
+- **RetroArch's own hotkey binds** (Select + L2 / R2 / R1 / A; HOTKEYS.md "Select stays RetroArch's own hotkey button") are unchanged and are read only on the hotkey port, player 1 (`input_driver.c:5812-5814`). A player 2 pressing Select + R1 just sends Select and R1 to the game, as RetroArch does for any non-hotkey port.
+- **The menu combo** (`input_menu_toggle_gamepad_combo`) stays as shipped: 2 = L3 + R3, or 7 = hold Start while Nano has moved it (Thimsy's combo on L3 + R3 with Universal Hotkeys on, HOTKEYS.md). RetroArch checks it on the RetroPad bits of **every** port (`runloop.c:5643-5653`, `input_driver.c:6895-6921`), so any of players 1-8 can open RetroArch's menu with it, as any controller can today. Once it is open only player 1 navigates it (`all_users_control_menu` false, shipped). The button map keeps showing "Hold Start" (or L3 + R3) for that menu, as today.
+- **An autoconfig menu bind** in `Thimsy Player.cfg` is whatever the stock Xbox profile has today (§15.1.2). If it is on Guide, only player 1 reaches it (Guide never comes from slots ≥ 2; §23 settled: Back/Guide).
+- This design adds **no** Quick Menu row for RetroArch's menu. (An earlier draft did, to replace a turned-off combo; with the combo unchanged it is not needed. A "RetroArch Menu" row could still be offered later as an extra, but it is not part of this design.)
 
 ### 15.2 Nano's own runners (Quick Resume)
 
@@ -846,7 +867,7 @@ With the EventHub patch, Dolphin's device string for slot N is `Android/N/Thimsy
 | `Config/WiimoteNew.ini` | `[WiimoteN] Source`, N = 2..4 | `1` (Emulated) | only where still `0`/None (`Core/Config/WiimoteSettings.cpp:10-19`); a Real Wii Remote choice stays |
 | | `[WiimoteN] Device` | `Android/N/Thimsy Player N` | |
 | | `[WiimoteN]` binds | the Nunchuk body with `[Wiimote1]`'s fill rules (`nano/NanoDolphinWii.cpp:353-410`, `:691-759`) | **no `Device Sensors` IMU lines for 2-4**, or tilting the Cube would move every remote |
-| `Config/Hotkeys.ini` | `Device` | `Android/1/Thimsy Player 1` (migration) | the hotkey binds stay on `Android/0/Virtual` (`mods/hotkeys/dolphin.json`): player 1's injected keys |
+| `Config/Hotkeys.ini` | nothing | **not written, not migrated** (req 10) | stays exactly as shipped and as Nano's existing `mods/hotkeys/dolphin.json` rules keep it; see "Hotkeys.ini" below |
 | `Profiles/Wiimote/Thimsy *.ini` | `Device` | P1 files: `Android/1/Thimsy Player 1`; new copies `Thimsy * P2..P4` with `Android/N/Thimsy Player N` | a profile brings its own Device (`InputConfig.cpp:78-90`, `ControllerEmu.cpp:113-121`); leaving Device out keeps the old value (`:118-119`) |
 | `GameSettings/<ID3>.ini` | `WiimoteProfile1..4` | `Thimsy X`, `Thimsy X P2`, `P3`, `P4` | below |
 
@@ -861,8 +882,10 @@ Rules for `GameSettings/<ID3>.ini`:
 - **Wii, Dolphin patch `tools/dolphin/patches/0005`** (Q5). Without it an emulated remote stays connected from boot whatever is present (`Core/IOS/USB/Bluetooth/WiimoteDevice.cpp:57-80`, `:281-296`, `:345-386`). The patch adds a virtual `HIDWiimote::IsDeviceConnected()`, default true; `WiimoteEmu::Wiimote` overrides it to `IsDefaultDeviceConnected() || m_input_override_function` when its default device name starts with "Thimsy Player ". When false, `WiimoteDevice::PrepareInput` (`:345`) calls `Activate(false)` and skips reconnect-on-press. Cost: one bool per remote per input poll. A returning remote needs one button press (`:356-363`, `:380-382`), as on a Wii. A unit test goes with the patch.
 - **GC ports in Wii games:** a Wii game that also reads GC pads gets both, as for P1 today (`SIDevice0 = 6`, `nano/NanoButtonMapReaders.cpp:2037-2039`).
 
+**Hotkeys.ini stays as shipped (req 10).** Thimsy's three Dolphin hotkeys (save to the selected slot, load from it, the speed-limit toggle) are bound as `` `Android/0/Virtual:F2` ``, `` `…:F4` ``, `` `…:F6` `` (`mods/hotkeys/dolphin.json`, both Config folders). A **fully qualified** bind names its own device and never reads the section's `Device` line (only unqualified binds resolve against it, `ControllerEmu.cpp:45`), and `Android/0/Virtual` is the injected keyboard, which the slot change does not touch. So the shipped hotkeys keep working with `Hotkeys.ini` unchanged, and the earlier draft's `Device` migration of that file is dropped: there is no reason for it. They are reached only through Thimsy's injected keys, which PhoneWindowManager starts only from player 1 (§9.1). Dolphin's own menu on Back opens only for player 1 (§23 settled: Back/Guide). One thing is not verified (§24): whether Dolphin itself puts any **unqualified** pad binds into `Hotkeys.ini` on Android. If the device test finds such binds, they would resolve against a `Device` line naming the old device name and stop working after the rename; that would then go to the owner as a question (migrate only that `Device` line, or leave it), not be changed silently.
+
 **Migration `slots56`** (the `kFillId` pattern, `nano/NanoDolphinWii.h:64`):
-- **Scope:** every Dolphin file containing `Android/<n>/<old name>`, user files included: `Config/` GCPadNew.ini, WiimoteNew.ini, Hotkeys.ini; `Config/Profiles/GCPad/*`, `Config/Profiles/Wiimote/*`; `GameSettings/*`.
+- **Scope:** every Dolphin file containing `Android/<n>/<old name>`, user files included: `Config/` GCPadNew.ini and WiimoteNew.ini; `Config/Profiles/GCPad/*`, `Config/Profiles/Wiimote/*`; `GameSettings/*`. **Not** `Config/Hotkeys.ini` (req 10, above).
 - **The old name** is the stored `persist.gammaos.gamepad.device_name` (default "Xbox Wireless Controller"), read before §6.3 stops reading it.
 - **The rewrite:** `Android/1/<old name>` (the owner's file, `nano/test/fixtures/dolphinwii/owner/WiimoteNew.ini`) → `Android/1/Thimsy Player 1`; tokens qualified with the old name are rewritten the same way, as trigger pins do (`nano/NanoTriggerPins.h:29-30`). Binds stay.
 - **Default sections:** Dolphin creates GCPadNew.ini itself, so `onceFile` does not cover `[GCPad2-4]` and `[Wiimote2-4]` on existing installs. A new rule `ini_section` (`onceIfDefault`) counts a section as default when it is missing, has no bind keys, or equals Dolphin's own `LoadDefaults` output byte for byte (a fixture captured from Dolphin a33da0457). Written sections are recorded in the sidecar; anything else is the user's and only its `Device` line is migrated.
@@ -878,7 +901,9 @@ Rules for `GameSettings/<ID3>.ini`:
 - **Ports:** `maple_<D1> = 0` … `maple_<D4> = 3` (`core/input/gamepad_device.cpp:32`, `:790-795`). Slots 5-16: `maple_<D5..D16> = -1`, so even if gating were bypassed they would not take the next port (without an entry Flycast gives the next port by first appearance, capped at 3, `InputDeviceManager.java:203-206`). A negative port drops game buttons (`gamepad_device.cpp:85-90`) and axes (`:361`).
 - **Device types:** `device2 = 0`, `device3 = 0`, `device4 = 0` (Sega Controller; the default is `MDT_None`, `core/cfg/option.cpp:201-206`).
 - **Ports 2-4 are plugged whether or not a pad is there:** Flycast has no presence rule; upstream APK (Q15).
-- **Hotkeys for players 2-16:** Flycast's default Android gamepad mapping puts `EMU_BTN_MENU` on BUTTON_SELECT (`android_gamepad.h:358`) for every device, and the menu opens whatever the port (`gamepad_device.cpp:100-104`). Thimsy writes, once (`onceFile` + template, new per-slot `flycast_mapping` rule), `${sdcard}/Android/data/com.flycast.emulator/files/mappings/Android_Thimsy Player N.cfg` for N = 2..16: Flycast's default Xbox mapping (`android_gamepad.h:249-366`) with the same game binds and **no** `btn_menu` (nor any other `EMU_BTN_*`). A per-name file replaces the default mapping for that device, so it must carry every game bind; the exact file keys are UNVERIFIED (device test: each button of player 2 reaches the game, Select opens nothing). Player 1 keeps the default (Select opens Flycast's menu) and its hotkeys on the "Virtual" device (`mappings/Android_Virtual.cfg`, `mods/hotkeys/flycast.json`).
+- **Button mapping and hotkeys: unchanged (req 10), no per-slot mapping file.** Flycast gives every Android gamepad without its own `mappings/Android_<name>.cfg` its built-in default mapping (`AndroidGamepadDevice::getDefaultMapping`, `android_gamepad.h:82-87`: the default for every name but "SHIELD Remote"; the mapping itself `:249-366`). That default is what the one virtual pad uses today, Select = `EMU_BTN_MENU` included (`:358`). Each "Thimsy Player N" gets the same default, so every player has today's buttons and today's Select = menu. Thimsy writes **no** mapping file for the player devices: a file that equals the default would change nothing and only add risk (a per-name file replaces the default for that device, so one missing key would kill a button; the file's exact keys are UNVERIFIED). An earlier draft wrote per-slot files without `btn_menu`; that is dropped.
+- **Who reaches Flycast's menu:** Select opens it whatever the port (`gamepad_device.cpp:100-104`; only bitmapped game buttons check the port, `:85-90`), so any of players 1-4 can open it with Select, as any controller can today. Thimsy's own hotkeys stay on the injected "Virtual" device (`mappings/Android_Virtual.cfg`, `mods/hotkeys/flycast.json`), started only by player 1.
+- **Name-keyed user files:** a user's own `Android_Xbox Wireless Controller.cfg` stops applying after the rename (§6.3; a release note). That is the user's file, not Thimsy's shipped setup, and it is not migrated.
 - Applies after Flycast restarts. The flycast **RetroArch core** follows §15.1 instead.
 
 ### 15.5 ARMSX2 2.9.2
@@ -890,14 +915,16 @@ Rules for `GameSettings/<ID3>.ini`:
 - **Multitap on** (global `pad.multitap.enabled` or per game `game.<serial>.pad.multitap.enabled`, `ControllerMappings.kt:461-493`): all 8 pins apply. Thimsy never turns Multitap on by itself (`MainActivityRuntime.kt:1174-1180`). In games that take player 2 from 1B (Sonic Riders), slot 2 sits on port 2 (Q12).
 - **Port 2 plugged at boot** when two pads are present (`MainActivityRuntime.kt:1141-1144`); Nano's `session` wait makes slot 2 exist first. A slot 2 joining mid-game goes through `onPlayer2Joined` (`PadRouter.kt:408`, `:419`); safe on 2.9.2 is UNVERIFIED.
 - **Button maps:** only P1 and P2 have their own; taps share P1's (`input/ControllerMappings.kt:84-95`). Every slot has the same identity.
-- **Hotkeys:** Thimsy's are injected keycodes (`pad.savestate.keycode` 132 …, `mods/hotkeys/armsx2.json`). ARMSX2's own pad menu chord is UNVERIFIED; Back and Guide never come from slots ≥ 2.
+- **Hotkeys: unchanged (req 10).** Thimsy's are injected keycodes (`pad.savestate.keycode` 132 …, `mods/hotkeys/armsx2.json`), started only by player 1; their binds are not touched. ARMSX2's own pad menu chord is UNVERIFIED and not touched either; if it sits on Back or Guide, only player 1 reaches it (§23 settled: Back/Guide), otherwise whoever ARMSX2 reads it from (device test).
 
 ### 15.6 M64Plus FZ 3.0.335
 
 - **File:** `/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml`; the rule extends `mods/hotkeys/mupen64plus-fz.json` (which writes `controllerProfile1` `ifUnset` today) with `onceIfDefault`. A user's map stays.
-- **Keys:** `playerMap` = `1$<D1>,2$<D2>,3$<D3>,4$<D4>,` (`GlobalPrefs.java:414`; `PlayerMap.java:303-360`); `controllerProfile2..4` = `Thimsy Players`; `inputShareController` = `false` (`GlobalPrefs.java:774`).
-- **The "Thimsy Players" profile** (new, in `files/Profiles/controller.cfg` next to `[Thimsy]`, same `ini` rule): the `[Thimsy]` map's N64 entries only (indexes 0-19: D-pad, Start, Z, B, A, C buttons, R, L, the stick), **without** 21, 22, 26 (save, load, fast forward on keys 132, 134, 136) and 32 (97, 100, 111). So players 2-4 have no function binds (req 9). What index 32 is in M64Plus FZ is UNVERIFIED.
-- **Injected hotkeys:** once `playerMap` exists, a device not mapped drives nobody (`testHardware`, `PlayerMap.java:82-86`; with no map, every device drives player 1, `:84`). The profile gets `"inject_device": "player1"` (§9.2).
+- **Keys:** `playerMap` = `1$<D1>,2$<D2>,3$<D3>,4$<D4>,` (`GlobalPrefs.java:414`; `PlayerMap.java:303-360`); `controllerProfile2..4` = `Thimsy`, the **same** shipped profile player 1 already has (`controllerProfile1`, written `ifUnset` by `mods/hotkeys/mupen64plus-fz.json` today); `inputShareController` = `false` (`GlobalPrefs.java:774`). All `onceIfDefault`: a user's own map or profile choice stays.
+- **Hotkeys: unchanged (req 10).** The "Thimsy" profile in `files/Profiles/controller.cfg` is not edited, and no new profile is added (an earlier draft added a hotkey-less "Thimsy Players" profile for players 2-4; dropped). Today every controller feeds the one virtual pad and drives player 1 through that profile, function binds included (entries 21, 22, 26 = save, load, fast forward on keys 132, 134, 136; entry 32 = keys 97, 100, 111, meaning UNVERIFIED). After the change players 2-4 use the same profile, so every player has exactly today's buttons and binds:
+  - entries 21, 22, 26 listen for keys 132, 134, 136, which only Thimsy's injection sends, on player 1's device (below); a player 2's pad never sends them;
+  - entry 32's pad keys answer whichever player presses them, as they answered every controller today.
+- **Thimsy's injected hotkeys keep working (`inject_device`, Thimsy's side, not M64Plus FZ's).** Once `playerMap` exists, a device not mapped drives nobody (`testHardware`, `PlayerMap.java:82-86`; with no map, as today, every device drives player 1, `:84`). Thimsy's F-keys come from `VIRTUAL_KEYBOARD` (id -1), which is in no map, so without a change Thimsy's save, load and fast forward would silently stop in M64Plus FZ although its binds are unchanged (how M64's provider treats id -1 is UNVERIFIED). `mupen64plus-fz.json` therefore gets `"inject_device": "player1"` (§9.2): Thimsy injects those keys with the device id of "Thimsy Player 1", which `playerMap` maps to player 1, so the shipped "Thimsy" profile binds fire for player 1 as today. This is needed only because of the player map, and only for M64Plus FZ by default.
 - **Slots 5-16:** unmapped, ignored (`:82-86`) and silent.
 - **`playerMap` has no `#id`,** so it resolves by descriptor only while `autoPlayerMapping` is false (`GlobalPrefs.java:769`); Thimsy leaves it at the default. A user who turns it on opts out.
 - **When players 2-4 are plugged:** once, at launch, in the `GamePrefs` constructor: player N is plugged if its mapped device is present (`GamePrefs.java:618-625`). A pad joining mid-game plays from the next launch; one that leaves stays plugged (its slot stays idle, §5.3). `allEmulatedControllersPlugged` (`GlobalPrefs.java:771`, used at `GamePrefs.java:623-625`) would plug 2-4 always: Q11.
@@ -914,7 +941,10 @@ What is written:
 - **`files/controls/all.json`** (`ControlsStore.kt:25`): `players[0..3].device` = `{"kind":"pad","descriptor":"<DN>","name":"Thimsy Player N"}`. New installs: the first-run hook `mods/joey64-first-run.hook:143-196` (it writes P1 = `builtin` today). Existing installs: a new `json_players` rule, `onceIfDefault`; defaults `builtin` for P1 (Thimsy's) and `none` for P2-P4. A player the user set to anything else stays.
 - **`connecting.json`:** `{"ask":"Never"}`, `onceIfDefault` (default `Every`, `Connecting.kt:25`): no new-controller card; slots 5-16 then play as no one (and are silent).
 - **Standby slots:** `com.joeysretro.joey64 4 standby=4` in `players.txt`: slots 1-4 exist while Joey64 is the session's app, so a bound player is never missing and the pause never fires for a slot (Q10).
-- **Hotkeys:** Joey64's hotkey button works from any device (`:4646-4652`) and single hotkey keys from any device (`:4677`); the pause menu is Back (`:4640-4643`). Back never comes from slots ≥ 2. The hotkey button is turned off (req 9): Thimsy's F-key hotkeys, which Joey64 reads "on their own" from the injected keyboard, stay for player 1; Joey64's own extra chords such as stats, slow motion and GameShark go. Its file and key are UNVERIFIED (read `controls/Hotkeys.kt` at 0.2.14).
+- **Hotkeys: unchanged (req 10).** Joey64's hotkey button and its chords (stats, slow motion, GameShark and the rest) stay exactly as shipped; nothing in `hotkeys.json` or Joey64's controls is written for hotkeys. Who reaches them afterwards:
+  - the hotkey button + another button works from **any** device (`:4646-4652`, `:4664-4667`), and single hotkey keys from any device (`:4677`): every player 1-4 can use them, as every controller can today;
+  - Thimsy's F-key hotkeys, which Joey64 reads "on their own" from the injected keyboard: started only by player 1 (§9.1); the device test checks they still arrive with the player bindings written (if not, `inject_device` as for M64Plus FZ, §9.2);
+  - the pause menu is on Back (`:4640-4643`), and Back never comes from slots ≥ 2: only player 1 opens it (§23 settled: Back/Guide).
 - **Joey64 updates itself,** so its source can drift from 0.2.14; the device test re-checks every release.
 
 ### 15.8 hakuX (Thimsy build)
@@ -922,7 +952,8 @@ What is written:
 - **File:** `/data/data/com.rfandango.haku_x/files/controllers.json`: `{"slots":[{"mode":"device","key":"u:<D1>","name":"Thimsy Player 1"}, …]}` for players 1-4 (`data/Controllers.kt:98-102`, `:235-236`, `:326-378`).
 - **Writer:** `onceFile` + `template` when missing; existing files need a new `json_slots` format (`json_keys` handles only top-level strings, `nano/NanoHotkeys.cpp:686-709`), which fills only slots still in `auto` mode; `device` or `off` slots stay.
 - **Ports plug while assigned** (`data/Controllers.kt:315-319`), so player N appears with slot N. Slots 5-16 match no slot (`assign`, `:326-341`) and are silent.
-- Default maps are positional Xbox (`:248-294`). The Xbox has 4 ports: no patch can add players. Its menu is on Back, which slots ≥ 2 never send.
+- Default maps are positional Xbox (`:248-294`). The Xbox has 4 ports: no patch can add players.
+- **Hotkeys and menu: unchanged (req 10).** Thimsy's hotkeys reach hakuX as today (`mods/hotkeys/hakux.json`), started only by player 1. Its menu is on Back, which slots ≥ 2 never send, so only player 1 opens it (§23 settled: Back/Guide).
 
 ### 15.9 YabaSanshiro 2 (Thimsy build 7)
 
@@ -930,17 +961,17 @@ What is written:
 - **Writer:** `xml_prefs`, `set` for P1 (Yaba fills P1 itself with an arbitrary device on first run, `:2617-2626`) and `onceIfDefault` for P2. A user's P2 stays.
 - **2 players** (`PadManagerV16.kt:540`); the Saturn 6-player multitap is not in this build, and adding it is out of scope (Beetle Saturn, the default Saturn core, covers 3+ players, §15.1.3). Slots 3-16 are silent (limit 2).
 - **Patch `tools/yabasanshiro2/patches/0012-players-follow-their-device.sh`** (Q14): register an `InputDeviceListener`; when a device with P1's or P2's stored descriptor is added, attach it to that player; when removed, release that player's held buttons; input from any other device goes to no player. Today P2 attaches only if present at `updateInputDevice` (`Yabause.kt:2658-2668`). Cost: callbacks on hotplug only.
-- **Hotkeys:** Thimsy's F2-F8 handling is its own patch (`mods/hotkeys/yabasanshiro2.json` note); the menu is on Back, never sent by slots ≥ 2.
+- **Hotkeys and menu: unchanged (req 10).** Thimsy's F2-F8 handling is its own existing patch (`mods/hotkeys/yabasanshiro2.json` note), started only by player 1; patch 0012 does not touch it, and the device test checks the F-keys still arrive once input from devices other than P1's and P2's goes to no player (if not, `inject_device`, §9.2). The menu is on Back, never sent by slots ≥ 2, so only player 1 opens it (§23 settled: Back/Guide).
 - These line numbers come from the earlier research and were not re-verified against build 7.
 
 ### 15.10 Single-player apps
 
 PPSSPP 2.0, Azahar, WatermelonDS, SeedlessDS, ScummVM, Shattered Pixel Dungeon, drastic-nano and DrasticRunner, and Vita3K outside PSTV mode read every pad (for example PPSSPP `InputDeviceState.java:112-127`, Azahar `native.cpp:893-931`, Vita3K `ctrl.cpp:350-356`; PPSSPP and Vita3K citations not re-verified).
 
-- **Limit 1:** only player 1 drives them. This is what keeps their own pad hotkeys (Azahar's and WatermelonDS's L3/R3 screen binds, PPSSPP's pad binds) player 1's (req 9), and it stops a second person's pad from steering the one character.
+- **Limit 1:** only player 1 drives them, so a second person's pad does not steer the one character. Their own pad hotkeys are not changed (req 10): Azahar's and WatermelonDS's L3/R3 screen binds, Nano's existing take-off of those binds while Thimsy's combo is L3 + R3 (HOTKEYS.md), PPSSPP's pad binds all stay as shipped. With limit 1 only player 1's presses reach these apps at all, so only player 1 reaches those binds too; that follows from the limit, not from a change to the binds. Q17 asks the owner to confirm the limit; its alternative (every controller drives them, as today) would leave every controller reaching those binds, as today.
 - **To play together** on one character (a parent helping a child), set both controllers to Player 1 in External Controllers: they share player 1.
 - **Today** every pad drives these apps (one virtual pad). Q17 asks the owner to confirm the change.
-- **Vita3K in PSTV mode** has 4 ports filled in SDL's open order; names beginning `uinput-` are skipped (`ctrl.cpp:156-161`) and a second device with the same SDL GUID is never opened (`:163`); distinct names should keep slots apart if the SDL3 GUID hashes the name (UNVERIFIED). With limit 1, PSTV multiplayer is lost: Q19.
+- **Vita3K in PSTV mode** has 4 ports filled in SDL's open order; names beginning `uinput-` are skipped (`ctrl.cpp:156-161`) and a second device with the same SDL GUID is never opened (`:163`); distinct names should keep slots apart if the SDL3 GUID hashes the name (UNVERIFIED). With limit 1, PSTV multiplayer is lost: Q18.
 - **DraStic** itself is not shipped (§3); `mods/hotkeys/drastic.json` remains for a user who installs it, so `players.txt` names it with limit 1 (`com.dsemu.drastic 1`), or it would get 16 as an unknown package.
 
 ### 15.11 Android games
@@ -965,7 +996,7 @@ All on an RG Cube, Controller Enable On, Merge On unless stated, Dolphin GameCub
 2. An Xbox pad A connects: A joins slot 1 (merged). Still one pad in every app. A and the Cube both drive P1, both use menus and hotkeys, ABXY Swap applies to both.
 3. Launch a GameCube game: Dolphin's port 1 is `Android/1/Thimsy Player 1`, ports 2-4 name absent devices, so they read "not connected".
 
-**S2. Two controllers.** A (P1, merged) and a DualSense B connects → slot 2 is created. Dolphin port 2 connects at once, mid-game too. B presses Start: Dolphin's P2 pauses as the game decides; B pressing Guide or Back does nothing (§7.5); B cannot open the Quick Menu.
+**S2. Two controllers.** A (P1, merged) and a DualSense B connects → slot 2 is created. Dolphin port 2 connects at once, mid-game too. B presses Start: Dolphin's P2 pauses as the game decides; B pressing Guide or Back does nothing (§7.5), so B cannot open Dolphin's own menu either (§23 settled: Back/Guide); B cannot open the Quick Menu or use Thimsy's hotkeys.
 
 **S3. Three and four controllers.** C → 3, D → 4. Dolphin ports 1-4 answer. RetroArch players 1-4 follow the reservations, whatever order the pads were pressed in.
 
@@ -997,11 +1028,18 @@ All on an RG Cube, Controller Enable On, Merge On unless stated, Dolphin GameCub
 
 **S17. Dual Screen.** The controller never has focus on the second screen. The Quick Menu and Applications over a game are touch-only on the second screen: not menu context, so every player keeps playing the game. The button map over a game takes the pad: menu context, players 2..16 silent until it closes.
 
-**S18. Controller Enable Off.** No slots, no Merge, no External Controllers list ("Needs Controller Enable"). Android numbers raw pads; emulators bound to "Thimsy Player N" find nothing and fall back to press order. Menus and hotkeys: Q18.
+**S18. Controller Enable Off.** No slots, no Merge, no External Controllers list ("Needs Controller Enable"). Android numbers raw pads; emulators bound to "Thimsy Player N" find nothing and fall back to press order. Menus and hotkeys: Q19.
 
 **S19. At home vs in a game.** At home (Nano, ES-DE, Settings): menu context, only player 1 navigates; players 2..16's presses do nothing (in External Controllers they identify). Launch a game: the limit of that app applies; everyone up to the limit plays. Open the Quick Menu over the game: menu context again; the dispatcher drops all game input while it is up, as today (Q20).
 
 **S20. Quick Resume.** A RetroArch game handed to Nano's LibretroRunner: the runner maps slot fds to ports 0-7 with the same device types; Nano's chords come from slot 1 only; the 3 s Back hold from P1 returns to Nano.
+
+**S21. Emulator hotkeys with two players (req 10: nothing about them changed).** A (P1, merged) and B (P2).
+1. RetroArch, Thimsy's combo Start + Select (RetroArch's menu combo stays 2 = L3 + R3): A holds the Anbernic button + R1 → Thimsy saves a state. B tries Thimsy's chord with its own Start + Select + R1, or its Guide → nothing (PhoneWindowManager's `nanoPlayerOneKey` ignores slot 2's keys, and Guide never comes from slot 2): the game just gets Start, Select and R1. A presses Select + R1 → RetroArch's own fast-forward hotkey (hotkey port). B presses Select + R1 → the game gets Select and R1. B presses L3 + R3 → RetroArch's menu opens, as it would today; A navigates it, B cannot (`all_users_control_menu` false).
+2. Thimsy's combo set to L3 + R3: Nano has moved RetroArch's menu to hold Start (7), exactly as today. B holding Start opens RetroArch's menu, as any controller can today.
+3. Joey64: B presses Joey64's hotkey button + a button → Joey64 runs that hotkey, as today. B presses Back → nothing; A's Back opens the pause menu (§23 settled: Back/Guide). A's Anbernic + R1 → Thimsy's F2 save, read by Joey64 from the injected keyboard.
+4. Flycast: B presses Select → Flycast's menu opens, as today.
+5. M64Plus FZ: A's Anbernic + R1 → Thimsy injects F2 on "Thimsy Player 1" (`inject_device`), the "Thimsy" profile saves. B's controls come from the same "Thimsy" profile.
 
 ---
 
@@ -1033,17 +1071,18 @@ A single-pad user runs today's path plus one index and one compare per event. Ho
 | Merge meaning | On: every pad P1; Off: primary P1 (`controller_layout_plan.md` §9) | owner56-1 | release note |
 | ABXY Swap | swaps every pad | player 1 only | the same key; release note ("players 2 and up are always by position") |
 | Identity | `device_name`/`vid`/`pid`, 02fd preset | fixed "Thimsy Player N" 045e:0b13 | release note; 02fd RX/RY calibration moved to output codes |
-| Dolphin | `Android/1/<old name>` in Config, Profiles, GameSettings | `Android/N/Thimsy Player N`; GCPad2-4, Wiimote2-4, Profile2..4 | §15.3: only default sections written; user binds kept, Device lines migrated |
-| RetroArch | no reservations, `input_max_users` 5 (earlier plans) | reservations 1-8, 8 users, workaround on, `Thimsy Player.cfg`; menu combo 0 where Thimsy wrote 2 or 7 | `onceIfDefault` |
-| Flycast | none | `maple_*`, `device2-4`, per-slot mappings 2-16 | `onceIfDefault` / `onceFile` |
+| Dolphin | `Android/1/<old name>` in GCPadNew.ini, WiimoteNew.ini, Profiles, GameSettings | `Android/N/Thimsy Player N`; GCPad2-4, Wiimote2-4, Profile2..4 | §15.3: only default sections written; user binds kept, Device lines migrated. `Hotkeys.ini` is not migrated (req 10) |
+| RetroArch | no reservations, `input_max_users` 5 (earlier plans) | reservations 1-8, 8 users, workaround on, `Thimsy Player.cfg` (today's menu and hotkey binds copied unchanged) | `onceIfDefault`; the menu combo, hotkey binds and `all_users_control_menu` are not touched (req 10) |
+| Flycast | none | `maple_*`, `device2-4` | `onceIfDefault`; no mapping file written, Select = menu stays (req 10) |
 | ARMSX2 | none | 8 pins | `onceIfDefault` (missing or `{}`) |
-| M64Plus FZ | `controllerProfile1` only | `playerMap`, profiles 2-4 "Thimsy Players" | `onceIfDefault` |
-| Joey64 | P1 `builtin` | P1-4 descriptors, `ask Never` | `json_players` keeps a user's own player |
+| M64Plus FZ | `controllerProfile1` = Thimsy only | `playerMap`; `controllerProfile2..4` = the same "Thimsy" profile | `onceIfDefault`; the profile file is not edited (req 10) |
+| Joey64 | P1 `builtin` | P1-4 descriptors, `ask Never` | `json_players` keeps a user's own player; the hotkey button and `hotkeys.json` are not touched (req 10) |
 | hakuX | none | `controllers.json` slots | only `auto` slots filled |
 | YabaSanshiro 2 | Yaba's own P1 | P1 D1 (`set`), P2 D2 | P2 `onceIfDefault` |
 | Control Center key device | "Xbox Wireless Controller" | "Thimsy Player 1" | only the old default is migrated |
 | Controller Enable | default 0 | default 1 (Q1) | a stored 0 kept (Q2) |
 | Hand-set numbers (Linux OA-77) | swap rule | overlap rule | nothing stored to migrate (numbers last while connected today) |
+| Emulator hotkey binds and menu buttons (every emulator) | as shipped | **as shipped** | nothing migrated, nothing written (req 10, §9.2) |
 
 The migration runs once per install (the `kFillId` pattern), records itself, and each step is idempotent.
 
@@ -1058,10 +1097,10 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **Per-player devices:** players 2..16 become per-player uinput devices "Thimsy Player N" with Thimsy Gamepad's fixed identity and capabilities and positional codes (as gammapad's slots), not per-pad mirrors; shared players merge into one device with `Merger`'s rules. Player 1 stays "Thimsy Gamepad" (decision I13 keeps its identity and mapping files) — the behaviour, not the name, is what parity needs. Phys `thimsy-padd/p<N>/…` stays.
 - **Static emulator config:** RetroArch udev reservations by name for players 1-16 (Linux `DEFAULT_MAX_PADS` is 16, `input/input_driver.h:105-106`) replace the per-launch pinning; SDL GUIDs differ by name; Dolphin's evdev backend gives `evdev/0/Thimsy Player N` (no preferred id there: UNVERIFIED). The files differ from Android's; who is player N does not.
 - **ABXY Swap player 1 only** (replaces OA-69 Q14 for players 2+).
-- **Menus:** padd's intercept (the overlay's lease) takes only player 1's devices; players 2..16 are silent in menu context. **Hotkeys:** padd's chord layer (`padd/core/Chords.h`) takes only player 1.
+- **Menus:** padd's intercept (the overlay's lease) takes only player 1's devices; players 2..16 are silent in menu context. **Hotkeys:** padd's chord layer (`padd/core/Chords.h`) takes only player 1. **Emulator hotkey binds** on Linux stay as shipped too (req 10, both builds); the same Back/Guide rule and §23 settled: Back/Guide answer apply.
 - **External Controllers:** the shared screen with identify (padd plays the rumble through its `Rumble` core) and the overlap rule; `sys.thimsy.padd.assign` keeps its format.
 - **Limits:** the same `players.txt` idea keyed by Linux emulator ids, read by padd from the session's launch definition.
-- **Record:** a new OA entry in `docs/linux/DECISIONS.md` ("owner56-1: per-player devices, overlap, 16 players, ABXY Swap and menus and hotkeys player 1's; replaces OA-77's swap and OA-69 Q14"), PARITY rows, and FEATURE-GAPS rows for any Linux emulator that cannot bind by name.
+- **Record:** a new OA entry in `docs/linux/DECISIONS.md` ("owner56-1: per-player devices, overlap, 16 players, ABXY Swap and menus and Thimsy's hotkeys player 1's; emulator hotkey binds unchanged; replaces OA-77's swap and OA-69 Q14"), PARITY rows, and FEATURE-GAPS rows for any Linux emulator that cannot bind by name.
 
 ---
 
@@ -1125,15 +1164,15 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **T-N3** `playersFrom` = slots with a member (Merge On with 0, 1, 2 externals; standby present).
 - **T-N4** Runner ports (`NanoRunnerPorts_test.cpp`): slots 1..8 → ports 0..7; slot 9 → none; a non-slot fd → no game input, Back handled; no slots → every fd to port 0.
 - **T-N5** `onceIfDefault`: missing → written and recorded; default → written; user value → kept and recorded; second run → nothing.
-- **T-N6** RetroArch rules on fixture cfgs (fresh; after an exit save; with a user reservation): players 1-8 reserved; `input_max_users` 5 → 8, a user 2 kept; `all_users_control_menu` false kept; the menu combo 2 or 7 → 0, a user 4 kept.
+- **T-N6** RetroArch rules on fixture cfgs (fresh; after an exit save; with a user reservation): players 1-8 reserved; `input_max_users` 5 → 8, a user 2 kept. **Hotkeys untouched (req 10):** for each fixture (menu combo 2, 7 with the `ra_combo_moved` marker, a user's 4; `all_users_control_menu` false and a user's true; the Select hotkey binds), every hotkey and menu key is byte-identical before and after the player rules run. Nano's existing 2 ↔ 7 test keeps passing unchanged.
 - **T-N7** Dolphin (`NanoDolphinWii_test.cpp`): GCPadNew.ini fresh; `[GCPad2]` user binds kept; SIDevice1 = 12 kept; Wiimote2 Source = 2 kept; P2-4 without IMU lines.
-- **T-N8** Dolphin migration on the owner fixture: Device renamed, binds kept, runs once.
+- **T-N8** Dolphin migration on the owner fixture: Device renamed, binds kept, runs once. A `Hotkeys.ini` fixture (Thimsy's three `Android/0/Virtual` binds plus a `Device` line on the old name) is byte-identical after the migration and after the player rules (req 10).
 - **T-N9** Wii game files: WiimoteProfile1..4; Classic → SIDevice0..3 = 0; profiles before keys; a user Profile1-only file completed; a fixture showing Profile1-only empties `[Wiimote2]`.
 - **T-N10** Trigger pins for `Android/N/Thimsy Player N`, N = 1..4.
-- **T-N11** Flycast `emu.cfg` (`maple_<D5..D16> = -1`) and the per-slot mapping files 2..16 with every game bind and no `btn_menu`; ARMSX2 8 pins; M64Plus `playerMap` + "Thimsy Players" profile without entries 21, 22, 26, 32; Yaba prefs: fresh, user-set, second run.
-- **T-N12** hakuX `json_slots` (auto filled, device/off kept); Joey64 hook (P1-P4 + `ask Never`), `json_players` (replaces `builtin`/`none`, keeps a user's P3).
+- **T-N11** Flycast `emu.cfg` (`maple_<D1..D4>` = 0..3, `maple_<D5..D16> = -1`, `device2-4`) and **no** file created under `mappings/` (only `Android_Virtual.cfg`, from the existing rule); ARMSX2 8 pins; M64Plus `playerMap` + `controllerProfile2..4` = `Thimsy`, a user's profile choice kept, and `files/Profiles/controller.cfg` byte-identical (no new section, `[Thimsy]` unchanged); Yaba prefs: fresh, user-set, second run.
+- **T-N12** hakuX `json_slots` (auto filled, device/off kept); Joey64 hook (P1-P4 + `ask Never`), `json_players` (replaces `builtin`/`none`, keeps a user's P3); Joey64's `hotkeys.json` byte-identical after the hook and the rule (req 10).
 - **T-N13** `connectedGamepads` = slots with a member.
-- **T-N14** RetroArch autoconfig scoring: "Thimsy Player 2..16" with 045e:0b13 beat the stock Xbox file; without `_altN` VID/PID they lose; the file has no `input_menu_toggle_btn` or `input_enable_hotkey_btn`.
+- **T-N14** RetroArch autoconfig scoring: "Thimsy Player 2..16" with 045e:0b13 beat the stock Xbox file; without `_altN` VID/PID they lose. **Same menu and hotkey binds as today (req 10):** the set of `input_*` menu and hotkey keys in `Thimsy Player.cfg` (`input_menu_toggle_btn`, `input_enable_hotkey_btn` and every other hotkey key, with their values) equals the stock `Xbox Wireless Controller 2020.cfg`'s exactly, nothing added or removed; only the button binds differ (the Select fix).
 - **T-N15** Benchmark: runner loop with 1 and 4 slots against build 56; one slot adds no syscalls.
 - **T-N16** Control Center key device default and migration; SetupWizard and Settings skips by prefix.
 - **T-N17** Dolphin migration scope: one fixture per file type; a stored non-default `device_name`; `[GCPad2]` default detection (missing, empty, `LoadDefaults` fixture → written; user binds → kept, Device migrated).
@@ -1158,7 +1197,7 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **T-P3** `nanoPlayerOneKey`: slot 1, Trigger Keys 1, the companion keyboard, gpio-keys, a Bluetooth keyboard → true; slot 2, Trigger Keys 2, a raw ungrabbed pad → false; gammapad not running → true.
 - **T-P4** Back hold: a slot 2 Back neither starts nor cancels slot 1's 3 s hold.
 - **T-P5** Chords: a slot 2 key during P1's Anbernic hold neither completes nor cancels it; the hold to quit survives it.
-- **T-H1** `ThimsyHotkeyController` with `"inject_device": "player1"` injects with slot 1's device id; without it, `VIRTUAL_KEYBOARD`.
+- **T-H1** `ThimsyHotkeyController` with `"inject_device": "player1"` injects with slot 1's device id; without it, `VIRTUAL_KEYBOARD` (every profile but `mupen64plus-fz.json`, unchanged); with the option but no "Thimsy Player 1" device (Controller Enable off) → `VIRTUAL_KEYBOARD`.
 
 ### 20.6 Emulator patches
 
@@ -1176,7 +1215,7 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 
 - P3 pressed first, then P1, then P2: RetroArch Port Controls show players 1-3 on "Thimsy Player 1-3".
 - Five pads in a 5-player SNES game with the multitap remap: players 1-5; a 6th does nothing in the game and cannot open the Quick Menu.
-- P2 Select works (the arcade coin); P2's Guide and Back do nothing; P2 holding Start does not open RetroArch's menu; the Quick Menu's RetroArch Menu row opens it for P1.
+- RetroArch: P2 Select works (the arcade coin); P2's Guide and Back do nothing; RetroArch's menu combo as shipped (L3 + R3, or hold Start with Thimsy's combo on L3 + R3) opens RetroArch's menu from P1 **and** from P2, as today, and only P1 navigates it; P1's Select hotkeys work, P2's Select + R1 does not fast-forward; the button map shows the combo as today.
 - Dolphin GC with 2, 3, 5 pads: 2, 3, 4 ports answer.
 - A Bluetooth drop mid-game: the pad back on the same number when free; in RetroArch P2 stays P2.
 - Dolphin Wii with patch 0005: P2's remote goes and comes back on a press.
@@ -1184,8 +1223,11 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - Joey64 with standby: 1 pad → no "isn't connected"; 2 pads → P1, P2; a 5th plays as no one.
 - YabaSanshiro 2 with 0012: P2 joins mid-game.
 - ARMSX2: 3 pads, Multitap off (slot 3 folds into P1); Multitap on → P1, P2, 1B.
-- Flycast: player 2's Select opens nothing; every player 2 button reaches the game.
-- M64Plus FZ: player 1's F-key hotkeys work with `playerMap` written.
+- Flycast: every player 2 button reaches the game; player 2's Select opens Flycast's menu, as today; player 1's F-key hotkeys work.
+- M64Plus FZ: player 1's F-key hotkeys work with `playerMap` written (`inject_device`); players 2-4 have the "Thimsy" profile's buttons.
+- Joey64: the hotkey button and its chords work from P1 and P2, as today; Thimsy's F-key hotkeys work from P1; P2's Back does not open the pause menu (§23 settled: Back/Guide).
+- Dolphin: Thimsy's save, load and speed toggle work from P1 with `Hotkeys.ini` unchanged; P2's Back opens nothing (§23 settled: Back/Guide).
+- YabaSanshiro 2 with 0012, hakuX, ARMSX2: Thimsy's F-key hotkeys still arrive from P1 (else `inject_device`, §9.2).
 - A 17th pad: waits, with the toast; identifiable; can be assigned.
 - External Controllers: buzz on press, cursor jump for players 2+, reassignment and overlap live in a game.
 - ES-DE, Settings and Nano at home ignore player 2; Dual Screen touch-only Quick Menu lets every player keep playing.
@@ -1199,17 +1241,17 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 | 1 | Shared planner: `NanoPadMerge.h` extended (16, overlap, waiting, Automatic, Player 1 by hand in both modes, Q6/Q7), brought to nano-144, `cases.json` updated (T-M1..T-M17) | 2-3 days |
 | 2 | EventHub patch: 1-16, uniqueId, release flag, stale close (T-E1..T-E4) | 1-2 days |
 | 3 | gammapad: slots, source stage (ABXY slot 1 only), merger, gate (keys, limits, menu context), per-slot FF, identify, Trigger Keys per slot, slots file and commands, property-wait thread, lifecycle and standby, restart re-read (T-G1..T-G21) | 7-9 days |
-| 4 | Player-1 filters: PhoneWindowManager `nanoPlayerOneKey` and held helpers, Nano `mFdPlayer`, nano-rescue, drastic-nano, `ThimsyHotkeyController` `inject_device` (T-P1..T-P5, T-H1, T-N20..T-N22, T-R1, T-D1) | 2-3 days |
+| 4 | Player-1 filters for Thimsy's menus and hotkeys: PhoneWindowManager `nanoPlayerOneKey` and held helpers, Nano `mFdPlayer`, nano-rescue, drastic-nano; `ThimsyHotkeyController` `inject_device` (Thimsy's injection, for M64Plus FZ) (T-P1..T-P5, T-H1, T-N20..T-N22, T-R1, T-D1) | 2-3 days |
 | 5 | External Controllers on Android: the shared screen from linux-next with owner56-1's changes, identify UI, Android `ExternalPads`, strings (T-N23..T-N28) | 3-4 days |
 | 6 | Nano readers and runners: LibretroRunner 8 ports with device types, Quick Resume rescan, button map readers, Control Center, Settings/SetupWizard/Toolbox, Controller Enable default, §6.3 removals (T-N1..T-N4, T-N13, T-N15, T-N16, T-N18) | 4-5 days |
-| 7 | Provisioning: `onceIfDefault`, `json_slots`, `json_players`, `ini_section`, per-slot `flycast_mapping`; RetroArch (reservations, users, workaround, menu combo off, `Thimsy Player.cfg`); Flycast; ARMSX2; M64Plus + "Thimsy Players"; Joey64 (hook, rule, standby, hotkey button off); hakuX; Yaba prefs; `players.txt`; the multitap table per Q13 (T-N5, T-N6, T-N11, T-N12, T-N14, T-N19) | 4-5 days |
-| 8 | Dolphin: GCPad/Wiimote/SIDevice/Hotkeys with section defaults, per-slot profiles and the Profile1 → 2..4 invariant, migration `slots56`, pins and readers; patch 0005 + test; a build with the release key (T-N7..T-N10, T-N17) | 4 days |
+| 7 | Provisioning of player bindings only (no hotkey or menu key, req 10): `onceIfDefault`, `json_slots`, `json_players`, `ini_section`; RetroArch (reservations, users, workaround, `Thimsy Player.cfg` with the stock profile's menu and hotkey binds copied from the on-device file); Flycast (`maple_*`, `device2-4`); ARMSX2; M64Plus (`playerMap`, profiles 2-4 = "Thimsy"); Joey64 (hook, rule, standby); hakuX; Yaba prefs; `players.txt`; the multitap table per Q13 (T-N5, T-N6, T-N11, T-N12, T-N14, T-N19) | 3-4 days |
+| 8 | Dolphin: GCPad/Wiimote/SIDevice with section defaults (Hotkeys.ini untouched), per-slot profiles and the Profile1 → 2..4 invariant, migration `slots56`, pins and readers; patch 0005 + test; a build with the release key (T-N7..T-N10, T-N17) | 4 days |
 | 9 | YabaSanshiro 2 patch 0012 + test, a build with its key | 1-2 days |
 | 10 | Linux: padd per-player devices, ABXY, intercept and chords player 1 only, identify, static RetroArch reservations, shared Nano screen (T-L1..T-L4) | 6-9 days |
-| 11 | Docs: README controller sections, HOTKEYS.md (player 1), `controller_layout_plan.md` §1.3/§6.6/§8/§9/§16 cleanup, Linux DECISIONS/PARITY | 1-2 days |
+| 11 | Docs: README controller sections, HOTKEYS.md (Thimsy's hotkeys are player 1's; emulator binds unchanged; who reaches each emulator's own binds, §9.2; Back and Guide player 1's, §23 settled: Back/Guide), `controller_layout_plan.md` §1.3/§6.6/§8/§9/§16 cleanup, Linux DECISIONS/PARITY | 1-2 days |
 | 12 | Device test pass (§20.8) | 2-3 days on hardware |
 
-Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10 after 1 and alongside 3-9. No AOSP, Dolphin or YabaSanshiro 2 build until the owner asks. Total about 37-51 days.
+Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10 after 1 and alongside 3-9. No AOSP, Dolphin or YabaSanshiro 2 build until the owner asks. Total about 36-50 days.
 
 ---
 
@@ -1218,11 +1260,13 @@ Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10
 | Risk | Effect | Mitigation |
 |---|---|---|
 | RetroArch's `pads_connected` has no bound (`android_input.c:1361-1368`) | memory overwrite after 16 distinct devices in one run | the disconnect workaround reuses entries; the limit keeps slots 9-16 silent so RetroArch never registers them |
-| RetroArch's menu combo answers every port | player 2 opens RetroArch's menu | the combo is turned off (req 9); a RetroArch Menu row in the Quick Menu, player 1 only |
+| RetroArch's menu combo answers every port | player 2 can open RetroArch's menu (only player 1 navigates it) | accepted: the owner keeps emulator hotkeys as shipped (req 10), and it is today's behaviour (every controller could) |
+| Joey64's hotkey button and Flycast's Select menu answer every controller | player 2 can run Joey64's hotkey chords or open Flycast's menu | accepted, as above (req 10); today's behaviour |
+| Back and Guide blocked from players 2+ | player 2 can no longer open an emulator menu on Back or Guide (Joey64's pause menu, Dolphin, hakuX, YabaSanshiro 2), which any controller could today | stated in §0, §7.5, §9.2, §15; §23 settled: Back/Guide asks the owner; the alternative is a gate change only (§7.5 rule 1), no emulator change |
+| The stock Xbox autoconfig's menu and hotkey binds unknown | `Thimsy Player.cfg` differs from today | the template is copied from the on-device stock file; T-N14 compares them |
+| Thimsy's injected F-keys and per-device filters (M64Plus FZ, possibly Joey64, ARMSX2, YabaSanshiro 2 with 0012) | Thimsy's hotkeys silently stop in that emulator although its binds are unchanged | `inject_device: player1` for M64Plus FZ; device test for the others |
 | The EventHub patch touches inputflinger | a regression for other devices | strict phys + vid:pid match; 1-16 reserved only with Controller Enable on; T-E1..T-E4 |
 | SELinux denials for the new file and properties | gammapad or Nano cannot publish/read | policy in phase 3, checked in the device pass |
-| M64Plus FZ ignoring injected keys once `playerMap` exists | player 1's hotkeys stop | `inject_device: player1`; device test |
-| Flycast per-name mapping replaces the default | a missing bind kills a player 2 button | the template is the full default mapping; device test every button |
 | Joey64 updates itself | assignment logic drifts | re-check per release |
 | `fg_pkg` not covering some system dialogs | player 2 could press a dialog button | device test; add the package to the menu list |
 | Synthetic releases at gate changes | a game sees a release the pad did not make | only for slots that are being silenced; a press then is ignored until released |
@@ -1234,9 +1278,9 @@ Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10
 
 ## 23. Open questions for the owner
 
-Each has a recommendation and what each answer means. Requirements 1-9 are not asked again. Two questions of the earlier draft are settled by them and are no longer asked:
-- **A controller may be set to Player 1 by hand with Merge Off too** (req 7 allows any number and overlap; req 8 names "any player that is manually assigned to player 1"). It then shares player 1 with the built-in controls and can use the menus and hotkeys.
-- **Emulator buttons that open a menu or run a hotkey from every controller and cannot be limited to one are turned off** (req 9): RetroArch's menu combo (hold Start, or L3 + R3) and Joey64's hotkey button. RetroArch's menu then opens from a new **RetroArch Menu** row in the Quick Menu (player 1 only); Joey64's extra chords (stats, slow motion, GameShark) go; Thimsy's own hotkeys stay for player 1.
+Each has a recommendation and what each answer means. Requirements 1-10 are not asked again. These are settled and no longer asked:
+- **A controller may be set to Player 1 by hand with Merge Off too** (req 7 allows any number and overlap; req 8 names "any player that is manually assigned to player 1"). It then shares player 1 with the built-in controls and can use the menus and Thimsy's hotkeys.
+- **Emulator buttons that open a menu or run a hotkey from every controller stay as shipped** (req 10, which replaces the earlier reading of req 9 that turned them off): RetroArch's menu combo (L3 + R3, or hold Start), Joey64's hotkey button and Flycast's Select menu keep answering every controller, as today. No Quick Menu row for RetroArch's menu is added. Req 9 covers Thimsy's own hotkeys and chords only.
 
 **Q1. Turn Controller Enable on by default?** Players, Merge and the External Controllers list need it.
 - Recommended: **yes**.
@@ -1303,16 +1347,17 @@ Each has a recommendation and what each answer means. Requirements 1-9 are not a
 - Recommended: **accept** (only Joey64's idle players depend on it, and ES-DE's N64 default is M64Plus FZ). Alternative: a system hook that holds every launch until Thimsy is ready (a change to Android's app start on every launch).
 
 **Q17. Single-player emulators (PPSSPP, Azahar, the DS emulators, ScummVM, Shattered Pixel Dungeon): only player 1 controls them.**
-- Recommended: **yes**. Other controllers do nothing there; to play together on one character, set both controllers to Player 1. Their own pad hotkeys (Azahar's and WatermelonDS's screen swaps on L3/R3) are then player 1's, as req 9 asks.
-- Alternative: every controller steers the one character, as today, in the apps whose own pad binds hold no hotkeys; Azahar and WatermelonDS stay player 1 only either way, because their L3/R3 screen swaps answer every controller and hotkeys are player 1's (req 9). Which of the other apps have pad hotkeys is checked on the Cube.
+- Recommended: **yes**. Other controllers do nothing there, so a second person's pad cannot steer the one character; to play together on one character, set both controllers to Player 1. The apps' own pad binds are not changed (req 10); with the limit, only player 1's presses reach them (Azahar's and WatermelonDS's L3/R3 screen binds included).
+- Alternative: every controller steers the one character, as today, in all of them (Azahar and WatermelonDS included); then every controller also reaches their own pad binds (the L3/R3 screen swaps), exactly as today. Back and Guide still come only from player 1 (Q18).
+- **Back and Guide (PS, Home) come only from player 1** (owner 2026-12-20: "Yes, keep blocking them"; was Q18 of the previous draft). Players 2 and up cannot open an emulator menu that is on Back or Guide (Joey64, Dolphin, hakuX, YabaSanshiro 2, possibly ARMSX2 and a RetroArch Guide bind); player 1 opens them. Why: Back, Home and Guide are system keys (§7.5 rule 1); a player 2 Back would otherwise leave or close the app for everyone.
 
-**Q18. With Controller Enable off there are no player numbers. Who may use the menus and hotkeys?**
-- Recommended: **every controller**, as today (otherwise a docked user with Controller Enable off could be locked out).
-- Alternative: only the built-in controls.
-
-**Q19. Vita3K: 1 player, or 4?**
+**Q18. Vita3K: 1 player, or 4?**
 - Recommended: **1** (every Vita game; PSTV-mode multiplayer is lost).
 - 4: PSTV-mode games get players 2-4, but outside PSTV mode every controller up to 4 drives the one player.
+
+**Q19. With Controller Enable off there are no player numbers. Who may use the menus and hotkeys?**
+- Recommended: **every controller**, as today (otherwise a docked user with Controller Enable off could be locked out).
+- Alternative: only the built-in controls.
 
 **Q20. While player 1 has the Quick Menu open over a game, should players 2..N keep playing?**
 - Recommended: **no, as today**: the game gets nobody's input while the menu is open (the game keeps running).
@@ -1323,14 +1368,14 @@ Each has a recommendation and what each answer means. Requirements 1-9 are not a
 ## 24. Not verified (needs the Cube or more reading)
 
 - Android: the short raw registration of a pad before gammapad hides it; uniq for xpad and other USB pads; the built-in pad's bus, `simplepad`'s bus, any vendor image with `device_pid=0x02fd`; whether ueventd's remove/add order already avoids the nonce; SELinux for the slots file, the new properties and the property-wait thread, and inputflinger reading `persist.gammaos.gamepad.enable`; whether SetupWizard's `LineageSettingsActivity` runs on Thimsy images; whether `fg_pkg` changes for each system dialog over a game; which external pads send View as KEY_BACK; the Cube radio's Bluetooth link limit; whether gammapad's `Android.bp` can include `nano/NanoPadMerge.h`.
-- RetroArch: shipped `android_input_disconnect_workaround`, `input_max_users`, `analog_dpad_mode` values; input-driver reinit in normal use; the on-device stock Xbox profile; whether "Update Controller Profiles" removes Thimsy's profile; other devices' `ro.product.model`; each core's player count and multitap device ids (§15.1.3); `config_save_overrides` with reservations.
+- RetroArch: shipped `android_input_disconnect_workaround`, `input_max_users`, `analog_dpad_mode` values; input-driver reinit in normal use; the on-device stock Xbox profile, and in particular which menu and hotkey keys it has (`input_menu_toggle_btn` on Guide or not, `input_enable_hotkey_btn`, others), since `Thimsy Player.cfg` copies them unchanged (§15.1.2, T-N14); whether "Update Controller Profiles" removes Thimsy's profile; other devices' `ro.product.model`; each core's player count and multitap device ids (§15.1.3); `config_save_overrides` with reservations.
 - LibretroRunner: whether it calls `retro_set_controller_port_device` today.
-- Dolphin: which devices' Back opens its menu; `IniFile::Load` clearing sections (`Common/IniFile.cpp:239-242`, from the earlier review); per-game behaviour with remotes always connected (if Q5 is declined).
-- Flycast: the exact keys of a per-name mapping file.
-- ARMSX2: the safety of a mid-game P2 join (`onPlayer2Joined`); its own pad menu chord; whether it filters injected keys by device.
-- M64Plus FZ: how its provider treats VIRTUAL_KEYBOARD (id -1) once `playerMap` exists; what map index 32 is; whether the "Thimsy" profile's binds fire for players 2-4.
-- Joey64: the hotkey button's file and key; ES-DE launch timing against `connectAtStart`; drift from self-updates.
-- YabaSanshiro 2: `Yabause.kt` and `PadManagerV16.kt` lines against build 7; whether stock Yaba sends other devices to P1.
+- Dolphin: which devices' Back opens its menu; whether Dolphin itself writes any **unqualified** pad binds into `Config/Hotkeys.ini` on Android (they would resolve against a `Device` line naming the old device name and stop working after the rename; if found, the owner is asked whether to migrate only that line, §15.3); `IniFile::Load` clearing sections (`Common/IniFile.cpp:239-242`, from the earlier review); per-game behaviour with remotes always connected (if Q5 is declined).
+- Flycast: that its default mapping is chosen the same way for "Thimsy Player N" as for "Xbox Wireless Controller" (read in `android_gamepad.h:82-87`: only "SHIELD Remote" differs; device test).
+- ARMSX2: the safety of a mid-game P2 join (`onPlayer2Joined`); its own pad menu chord (and whether it is on Back or Guide, §23 settled: Back/Guide); whether it filters injected keys by device.
+- M64Plus FZ: how its provider treats VIRTUAL_KEYBOARD (id -1) once `playerMap` exists; what map index 32 is; that the "Thimsy" profile works as `controllerProfile2..4` exactly as for player 1; its default for `controllerProfile2..4` (the listed default for `onceIfDefault`).
+- Joey64: whether Thimsy's injected F-keys still reach it once players are bound by descriptor; ES-DE launch timing against `connectAtStart`; drift from self-updates.
+- YabaSanshiro 2: `Yabause.kt` and `PadManagerV16.kt` lines against build 7; whether stock Yaba sends other devices to P1; that Thimsy's F-key patch still receives the injected keys with patch 0012.
 - Single-player apps: which of PPSSPP, SeedlessDS, ScummVM and Shattered Pixel Dungeon bind hotkeys or a menu on pad buttons other than Back and Guide (Q17's alternative).
 - Vita3K: the SDL3 GUID with distinct names; PSTV port order on a mid-session join; PPSSPP and Vita3K line citations.
 - Linux: Dolphin evdev ids; RetroArch udev port order; padd's Rumble core for identify.
@@ -1351,4 +1396,13 @@ Each has a recommendation and what each answer means. Requirements 1-9 are not a
   - Quick Menu > Controller > External Controllers designed (rows, strings, identify by press, picker), built on linux-next's OA-77 screen and shared `PlayerPlan`.
   - Built on OA-76/OA-77 (Linux decisions for both builds): the Merge toggle moves and "Merge in every display mode" are taken from there, so the old "docked with Merge Off" and "8 slots" questions are gone; the shared Merge key adopted.
   - DraStic corrected to "not shipped"; open questions rewritten as Q1-Q22.
-- **2026-12-20, open questions checked against requirements 1-9** (before the review round, which waits for the owner's answers): the earlier Q8 (Player 1 by hand under Merge Off) is settled by req 7 and req 8, and the earlier Q18 (emulator menu and hotkey buttons that answer every controller) by req 9; both are recorded as decided (§1.2, §5.5, §9.2, §15.1.4, §15.7, §23). The earlier Q19's alternative (now Q17) reworded so it keeps hotkeys player 1's. DraStic named in `players.txt`. Questions renumbered Q1-Q20.
+- **2026-12-20, open questions checked against requirements 1-9** (before the review round, which waits for the owner's answers): the earlier Q8 (Player 1 by hand under Merge Off) is settled by req 7 and req 8, and the earlier §23 settled: Back/Guide (emulator menu and hotkey buttons that answer every controller) by req 9; both are recorded as decided (§1.2, §5.5, §9.2, §15.1.4, §15.7, §23). The earlier Q19's alternative (now Q17) reworded so it keeps hotkeys player 1's. DraStic named in `players.txt`. Questions renumbered Q1-Q18.
+- **2026-12-20, owner decision "Don't change the hotkey setup for emulators." applied** (recorded as req 10 in §1.1, and at the end of `OWNER_DECISIONS_45.md`). Req 9 now reads as Thimsy's own hotkeys and chords only (§1.2, §3, §9). Every change this doc had made to an emulator's hotkey setup is withdrawn:
+  - RetroArch: `input_menu_toggle_gamepad_combo` is no longer set to 0; Nano's existing 2 ↔ 7 move stays as it is; the "RetroArch Menu" Quick Menu row and the button map's change from "Hold Start" are dropped; `all_users_control_menu` is no longer written (it stays at the shipped false); `Thimsy Player.cfg` now copies the stock Xbox profile's menu and hotkey binds unchanged instead of leaving them out (§15.1.2, §15.1.4, T-N6, T-N14).
+  - Joey64: its hotkey button stays on (stats, slow motion, GameShark kept) (§15.7).
+  - Flycast: no per-slot mapping files; every player gets Flycast's default mapping, Select = menu included, as the one virtual pad has today; the `flycast_mapping` per-slot rule is dropped (§15.4, T-N11).
+  - M64Plus FZ: no "Thimsy Players" profile; players 2-4 use the shipped "Thimsy" profile, the same as player 1; `inject_device: player1` kept, as Thimsy's own delivery fix so its F-key hotkeys still reach M64Plus FZ once `playerMap` exists (§9.2, §15.6).
+  - Dolphin: `Hotkeys.ini` is neither written nor migrated (Thimsy's binds are fully qualified on `Android/0/Virtual`, so the rename does not affect them); Dolphin's own unqualified binds, if any, moved to §24 as a conditional owner question (§15.3, §18, T-N8).
+  - Back and Guide from slots 2..16 stay blocked (req 8), and the side effect is now stated in §0, §7.5, §9.2 and each emulator section: players 2+ cannot open an emulator menu on Back or Guide. A new question asked the owner to confirm (recommended: keep blocking); Q17's alternative reworded (no longer "hotkeys are player 1's").
+  - §15.0 note, §16 S2 and new S21 (emulator hotkeys with two players), §18 rows, §20 tests (T-N6, T-N8, T-N11, T-N12, T-N14, T-H1, device tests), §21 phases 4, 7, 8, 11 (total 36-50 days), §22 risks (the accepted every-controller binds, the Back/Guide side effect, the stock profile, injected keys) and §24 updated to match.
+- **2026-12-20, Back/Guide answered:** owner: "Yes, keep blocking them." The Back/Guide question moved to §23's settled list; the open questions are Q1-Q20 again (Q18 Vita3K, Q19 Controller Enable off, Q20 players 2+ during the Quick Menu), matching the list given to the owner.
