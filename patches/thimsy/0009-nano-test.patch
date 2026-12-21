@@ -5434,10 +5434,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..df59ea0985a
+index 00000000000..9c161ba8d3b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1037 @@
+@@ -0,0 +1,1113 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6474,6 +6474,82 @@ index 00000000000..df59ea0985a
 +  EXPECT_FALSE(exists(bios)) << allLines(p);
 +  EXPECT_FALSE(exists(prefsPath));
 +  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
++}
++
++// ---- Joey64's 64DD IPL (CU-JOEY64-LINUX-6): a layout-only slot ----
++
++namespace {
++
++// A 64DD IPL stand-in: the catalogue knows it by its size and a synthetic SHA-1.
++std::string fake64dd(std::vector<File>* catalog, std::vector<std::string>* sha, const std::string& folder) {
++  const std::string data = pattern(4194304, 51);
++  for (auto& f : *catalog)
++    if (!strcmp(f.row, "64dd") && !strcmp(f.name, "64DD_IPL.bin")) {
++      sha->push_back(sha1Hex(data.data(), data.size()));   // reserved room: the catalogue keeps pointing into sha
++      f.sha1 = sha->back().c_str();
++    }
++  put(folder + "/64dd/ipl.n64", data);
++  return data;
++}
++
++}  // namespace
++
++// Android: Joey64 is installed (Medium and Heavy) but asks for its 64DD IPL itself (joey64-4), and the
++// firmware's layout fixes no folder for its slot. The installer skips the slot without a word: no "Joey64
++// has no folder set up yet", nothing written in its app folder, and a manifest reinstall still ends
++// (its marker goes) because nothing waits for a Joey64 folder.
++TEST_F(BiosE2e, Joey64sSlotIsSilentOnTheFirmware) {
++  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
++      "com.joeysretro.joey64 10111 0 /data/user/0/com.joeysretro.joey64 default 3003\n");
++  mkdirs(root + "/data/data/com.joeysretro.joey64/files");
++  const std::string ipl = fake64dd(&catalog, &sha, folder);
++  InstallProgress p = install();
++  std::string report = allLines(p);
++  EXPECT_TRUE(p.done) << report;
++  EXPECT_EQ(ipl, get(raSystem + "/Mupen64plus/IPL.n64")) << report;   // RetroArch's, as before
++  EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
++  EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
++  std::vector<std::string> copies;
++  findNamed(root, "IPL_JPN.n64", &copies);
++  EXPECT_TRUE(copies.empty()) << report;
++  // A reinstall from the manifest (after a move) is done when every folder was there.
++  unlink((raSystem + "/Mupen64plus/IPL.n64").c_str());
++  put(root + kReinstallMarker, "");
++  p = install(true);
++  report = allLines(p);
++  EXPECT_EQ(ipl, get(raSystem + "/Mupen64plus/IPL.n64")) << report;
++  EXPECT_FALSE(exists(root + kReinstallMarker)) << report;
++}
++
++// Linux: Joey64's definition names its data folder's bios/ ({card}/emulator_config/joey64/bios), and the
++// IPL goes there under the name Joey64's own import gives it. With no folder for the slot (no card and no
++// no_card_dir) the slot is skipped as on the firmware.
++TEST_F(BiosE2e, Joey64sSlotUsesTheLayoutsFolder) {
++  const std::string joey = "/storage/X/emulator_config/joey64/bios";
++  mkdirs(root + "/storage/.config/thimsy");
++  env.layout.packagesList = "";
++  env.layout.installed = [](const std::string& pkg) { return pkg == "com.joeysretro.joey64"; };
++  env.layout.slotDirs = {{"joey64", joey}};
++  env.layout.allowedRoots = {"/storage"};
++  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
++  const std::string ipl = fake64dd(&catalog, &sha, folder);
++  InstallProgress p = install();
++  std::string report = allLines(p);
++  EXPECT_TRUE(p.done) << report;
++  EXPECT_EQ(ipl, get(root + joey + "/IPL_JPN.n64")) << report;
++  EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
++  EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
++  EXPECT_NE(std::string::npos, get(root + "/storage/.config/thimsy/nano_bios/" + kManifestName)
++                                   .find(root + joey + "/IPL_JPN.n64")) << report;
++
++  // No folder for it: nothing said, nothing written.
++  unlink((root + joey + "/IPL_JPN.n64").c_str());
++  env.layout.slotDirs.clear();
++  p = install();
++  report = allLines(p);
++  EXPECT_FALSE(exists(root + joey + "/IPL_JPN.n64")) << report;
++  EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
++  EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
@@ -25646,10 +25722,10 @@ index 00000000000..bcf0a74f34f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
 new file mode 100644
-index 00000000000..043a6a22db5
+index 00000000000..36310affc2d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
-@@ -0,0 +1,674 @@
+@@ -0,0 +1,712 @@
 +#include <gtest/gtest.h>
 +
 +#include <fcntl.h>
@@ -26323,6 +26399,44 @@ index 00000000000..043a6a22db5
 +  EXPECT_EQ(n, 3);
 +  for (const auto& r : rows())
 +    if (!strcmp(r.id, "saturn")) EXPECT_NE(nullptr, strstr(r.emulators, "YabaSanshiro 2"));
++}
++
++// Joey64 (CU-JOEY64-LINUX-6): the 64DD IPL also goes to its data folder's bios/ as IPL_JPN.n64, the name its
++// own import gives it, only where a platform layout fixes that folder (SLOTF_LAYOUT_ONLY): Linux's definition.
++TEST(BiosCatalog, The64ddIplAlsoGoesToJoey64WhereALayoutFixesItsFolder) {
++  EXPECT_STREQ(slotPackage(SLOT_JOEY64), "com.joeysretro.joey64");
++  EXPECT_STREQ(slotAppName(SLOT_JOEY64), "Joey64");
++  EXPECT_STREQ(slotLayoutName(SLOT_JOEY64), "joey64");
++  int n = 0;
++  for (const auto& f : files()) {
++    bool joey = false;
++    for (const auto& s : f.slots) {
++      if (s.kind != SLOT_JOEY64) continue;
++      joey = true;
++      EXPECT_STREQ(f.row, "64dd");
++      EXPECT_STREQ(s.path, "IPL_JPN.n64");
++      EXPECT_TRUE(s.flags & SLOTF_LAYOUT_ONLY);
++    }
++    if (joey) n++;
++  }
++  EXPECT_EQ(n, 1);
++  for (const auto& r : rows())
++    if (!strcmp(r.id, "64dd")) EXPECT_NE(nullptr, strstr(r.emulators, "Joey64"));
++}
++
++// The names a layout gives the slots are the definitions' bios slots (NanoEmuDefs and the schema's enum).
++TEST(BiosCatalog, LayoutNamesAreTheDefinitionsSlots) {
++  EXPECT_STREQ(slotLayoutName(SLOT_RA), "retroarch");
++  EXPECT_STREQ(slotLayoutName(SLOT_RA_FOLDER), "retroarch");
++  EXPECT_STREQ(slotLayoutName(SLOT_PPSSPP_FONT), "ppsspp_font");
++  EXPECT_STREQ(slotLayoutName(SLOT_DRASTIC), "drastic");
++  EXPECT_STREQ(slotLayoutName(SLOT_SCUMMVM), "scummvm");
++  EXPECT_STREQ(slotLayoutName(SLOT_FLYCAST), "flycast");
++  EXPECT_STREQ(slotLayoutName(SLOT_DOLPHIN_GC), "");
++  // Only a slot a layout can name may be layout-only.
++  for (const auto& f : files())
++    for (const auto& s : f.slots)
++      if (s.flags & SLOTF_LAYOUT_ONLY) EXPECT_STRNE(slotLayoutName(s.kind), "") << f.name;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 new file mode 100644
@@ -28765,10 +28879,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..ce8b9aa15d2
+index 00000000000..e28064d8804
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4113 @@
+@@ -0,0 +1,4189 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -31871,6 +31985,7 @@ index 00000000000..ce8b9aa15d2
 +    p.ppssppMemstick = "/storage/.config/ppsspp";
 +    p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
 +    p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
++    p.joey64Files = "/storage/.local/share/joey64/files";
 +    p.portsSystem = "ports";
 +    return p;
 +}
@@ -32119,6 +32234,81 @@ index 00000000000..ce8b9aa15d2
 +    const ReadResult none = readEmulator(linuxEnvAt(realDir(t)), c, cat());
 +    EXPECT_EQ(Source::kDefaults, none.source);
 +    for (const auto& b : none.binds) EXPECT_TRUE(b.in.empty()) << b.id;
++}
++
++// Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too
++// (the fork's shared core translates SDL's events to them), so readJoey64 ignores sdlPads and reads only
++// another folder: ReaderPaths::joey64Files. The same controls files give the same binds under Android's
++// folder and Linux's, and Thimsy Gamepad's standard pad spec (which carries both codes of each button)
++// resolves them by position.
++namespace {
++
++std::string joey64LinuxRoot(const nanotest::TempDir& t, const std::string& fixture) {
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.local/share/joey64/files/.keep", "");
++    copyTree(nanotest::fixture("buttonmap/joey64/" + fixture + "/data/data/com.joeysretro.joey64/files/controls"),
++             r + "/storage/.local/share/joey64/files/controls");
++    return r;
++}
++
++ReaderEnv joey64LinuxEnv(const std::string& r) {
++    ReaderEnv e = linuxEnvAt(r);
++    e.raConfig.clear();
++    return e;
++}
++
++void expectSameBinds(const ReadResult& a, const ReadResult& l) {
++    EXPECT_EQ(a.source, l.source);
++    ASSERT_EQ(a.binds.size(), l.binds.size());
++    for (size_t i = 0; i < a.binds.size(); i++) {
++        EXPECT_EQ(a.binds[i].id, l.binds[i].id);
++        EXPECT_EQ(a.binds[i].in, l.binds[i].in) << a.binds[i].id;
++    }
++    ASSERT_EQ(a.hotkeys.size(), l.hotkeys.size());
++    for (size_t i = 0; i < a.hotkeys.size(); i++) {
++        EXPECT_EQ(a.hotkeys[i].action, l.hotkeys[i].action);
++        EXPECT_EQ(a.hotkeys[i].chord, l.hotkeys[i].chord) << a.hotkeys[i].action;
++    }
++    EXPECT_EQ(a.notes, l.notes);
++    EXPECT_EQ(a.notMappedWhere, l.notMappedWhere);
++}
++
++}  // namespace
++
++TEST(ButtonMapLinux, Joey64ReadsItsFilesFolder) {
++    for (const char* fx : {"seeded", "custom", "none"}) {
++        nanotest::TempDir t("bmapjoeylinux");
++        const ReaderEnv l = joey64LinuxEnv(joey64LinuxRoot(t, fx));
++        ReaderEnv a = env(std::string("joey64/") + fx, thimsyGamepadDev());
++        expectSameBinds(readJoey64(a, game("joey64", "n64")), readJoey64(l, game("joey64", "n64")));
++        // A game's own rows: games/<save name>.json in the same folder.
++        expectSameBinds(readJoey64(a, game("joey64", "n64", "", "/storage/emulated/0/ROMs/n64/Mario64.z64")),
++                        readJoey64(l, game("joey64", "n64", "", "/storage/ABCD-1234/ROMs/n64/Mario64.z64")));
++    }
++    // Android's folder is not read through Linux's paths: a Linux root with only Android's files is a
++    // Joey64 that was never set up (its position defaults), not the player's map.
++    nanotest::TempDir t("bmapjoeylinux");
++    const std::string r = realDir(t);
++    copyTree(nanotest::fixture("buttonmap/joey64/none"), r);
++    EXPECT_EQ(Source::kDefaults, readJoey64(joey64LinuxEnv(r), game("joey64", "n64")).source);
++}
++
++TEST(ButtonMapLinux, Joey64SeededResolvesOnThimsyGamepadByPosition) {
++    nanotest::TempDir t("bmapjoeylinux");
++    const ReaderEnv e = joey64LinuxEnv(joey64LinuxRoot(t, "seeded"));
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("joey64", "n64"), pad, cat());
++    EXPECT_EQ(Source::kConfig, r.source);
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);          // k96 (BUTTON_A): BTN_SOUTH
++    EXPECT_EQ("Left", m["btn-b"]);            // k99 (BUTTON_X): BTN_WEST
++    EXPECT_EQ("L2", m["btn-z"]);              // k104
++    EXPECT_EQ("Right stick Up", m["c-up"]);   // a14- (AXIS_RZ): ABS_RY toward up
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    // F2, F4, F6 and F8 are Thimsy Keys' keys, not rows; the hotkey button's rows are.
++    auto h = hotkeys(r);
++    EXPECT_EQ(h.end(), h.find("Save state"));
++    EXPECT_NE(h.end(), h.find("Next state slot"));
 +}
 +
 +// The Ports system's games are PortMaster ports on Linux; Android has none.
@@ -40378,10 +40568,10 @@ index 00000000000..47b1b27e1be
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..817f8ea02bb
+index 00000000000..15c6bfe3070
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,452 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -40573,6 +40763,10 @@ index 00000000000..817f8ea02bb
 +    // A bios target of a slot the installer does not know.
 +    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
 +      "bios": [{"slot": "dolphin", "dir": "/storage/x"}]})"));
++    // Joey64's 64DD IPL slot (CU-JOEY64-LINUX-6) is one the installer knows.
++    std::string joey = kPpsspp;
++    joey.replace(joey.find("\"ppsspp_font\""), std::string("\"ppsspp_font\"").size(), "\"joey64\"");
++    EXPECT_EQ("(accepted)", refusal(joey));
 +    // The good ones still pass.
 +    EXPECT_EQ("(accepted)", refusal(kPpsspp));
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
@@ -54750,10 +54944,10 @@ index 00000000000..9fa9454c144
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..dcaf31340c2
+index 00000000000..c4b8c1ba7fd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,1886 @@
+@@ -0,0 +1,1942 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -55547,6 +55741,62 @@ index 00000000000..dcaf31340c2
 +    EXPECT_EQ(pbEntry("rom_folders", 'S', {kN64, kN64dd}) + pbEntry("import_asked", 'b'), d.files[file]);
 +    EXPECT_EQ(1u, d.granted.count("com.joeysretro.joey64|" + kN64dd));
 +    EXPECT_EQ(1u, d.backups.count("com.joeysretro.joey64"));
++}
++
++// CU-JOEY64-LINUX-5: on Linux Joey64 reads plain paths from its own key, rom_folders_linux (the fork's item 4
++// section 7: each platform writes only its own folder references and keeps the other's). The platform says so
++// (Env::plainFolders, the EmulatorPaths seam's romSeedPlainFolders): no grant, absolute paths, Android's
++// rom_folders kept byte for byte, and the file is never made by Nano (its first-run seed makes it).
++TEST(RomSeedSync, Joey64OnLinuxGetsPlainFoldersInItsOwnKey) {
++    Disk d;
++    d.record = true;
++    d.installed = {"com.joeysretro.joey64"};
++    const std::string file = "/storage/.local/share/joey64/files/datastore/launcher_settings.preferences_pb";
++    Env e = d.env();
++    e.fileOf = [&file](const std::string& pkg) { return pkg == "com.joeysretro.joey64" ? file : std::string(); };
++    e.plainFolders = [](const std::string& pkg) { return pkg == "com.joeysretro.joey64"; };
++    const std::vector<Seed> seeds = {{"com.joeysretro.joey64", {F("ABCD-1234", "ROMs/n64"), F("EFGH-5678", "ROMs/n64")}}};
++    const std::string card = folderPath(F("ABCD-1234", "ROMs/n64")), usb = folderPath(F("EFGH-5678", "ROMs/n64"));
++    ASSERT_EQ('/', card[0]);
++    // No DataStore yet (Joey64 never started, its seed not run): nothing made, tried again.
++    std::vector<Report> r = sync(e, seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ(0u, d.files.count(file));
++    // The seed's DataStore with its first folder; Android's own key, from a card that was in an Android device.
++    const std::string android = pbEntry("rom_folders", 'S', {kN64});
++    d.files[file] = android + pbEntry("rom_folders_linux", 'S', {card}) + pbEntry("import_asked", 'b');
++    r = sync(e, seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(android + pbEntry("rom_folders_linux", 'S', {card, usb}) + pbEntry("import_asked", 'b'), d.files[file]);
++    EXPECT_TRUE(d.granted.empty());   // the platform's own files: nothing to grant
++    r = sync(e, seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
++    // The firmware (no plainFolders): the same seeds go to Android's key, as tree URIs, with grants.
++    Disk a;
++    a.installed = {"com.joeysretro.joey64"};
++    const std::string afile = "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb";
++    a.files[afile] = pbEntry("import_asked", 'b');
++    r = sync(a.env(), seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(std::string::npos, a.files[afile].find("rom_folders_linux"));
++    EXPECT_EQ(2u, a.granted.size());
++}
++
++TEST(RomSeedJoey64, TheLinuxKeyIsItsOwnSet) {
++    const std::string android = pbEntry("rom_folders", 'S', {kN64});
++    // Android's set stays as it is; Linux's is made beside it, then added to.
++    EXPECT_EQ(android + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64"}),
++              merged(mergeJoey64Linux, android, {"/storage/A/ROMs/n64"}, Result::kMerged));
++    const std::string both = android + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64"});
++    EXPECT_EQ(both, merged(mergeJoey64Linux, both, {"/storage/A/ROMs/n64/"}, Result::kUnchanged));
++    EXPECT_EQ(android + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64", "/storage/B/ROMs/n64"}),
++              merged(mergeJoey64Linux, both, {"/storage/B/ROMs/n64"}, Result::kMerged));
++    // And Android's writer never touches Linux's set.
++    EXPECT_EQ(pbEntry("rom_folders", 'S', {kN64, kN64dd}) + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64"}),
++              merged(mergeJoey64, both, {kN64dd}, Result::kMerged));
++    std::string twice = both + pbEntry("rom_folders_linux", 'S', {"/x"}), why;
++    EXPECT_EQ((int)Result::kSkip, (int)mergeJoey64Linux(&twice, {"/y"}, &why));
++    EXPECT_EQ("rom_folders_linux is there twice", why);
 +}
 +
 +TEST(RomSeedSync, AFolderTheUserRemovedIsNotOfferedAgain) {

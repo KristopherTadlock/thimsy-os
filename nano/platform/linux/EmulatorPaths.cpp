@@ -96,20 +96,31 @@ bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emu
     return runnableDefinition(defs, package, facts, root) != nullptr;
 }
 
+namespace {
+
+// Joey64's Android package; its Linux build keeps Android's relative paths under its root (JOEY64_HOME).
+constexpr const char* kJoey64Package = "com.joeysretro.joey64";
+constexpr const char* kJoey64DataStoreRel = "/files/datastore/launcher_settings.preferences_pb";
+
+}  // namespace
+
 std::string romSeedSettingsFileFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
     // The writers whose settings format the Linux build shares (SYNC54 slice 2, the owner
     // writer-list question in DECISIONS.md CU-SYNC54-7): Flycast's emu.cfg and PPSSPP's
-    // ppsspp.ini, both plain-path writers with no grant. Every other writer's file is an
-    // Android app's (a library, a DataStore, shared_prefs), so it answers "" and is inert.
+    // ppsspp.ini, both plain-path writers with no grant, and Joey64's launcher DataStore, whose
+    // Linux key takes plain paths (CU-JOEY64-LINUX-5, amending CU-SYNC54-7). Every other
+    // writer's file is an Android app's (a library, shared_prefs), so it answers "" and is inert.
     const char* want = nullptr;
+    const bool joey64 = package == kJoey64Package;
     if (package == "com.flycast.emulator") want = "emu.cfg";
     else if (package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold") want = "ppsspp.ini";
+    else if (joey64) want = "launcher_settings.preferences_pb";
     else return std::string();
     const emudefs::Definition* d = emudefs::byPackage(defs, package);
-    if (!d || d->configMain.empty() || d->configHome.empty()) return std::string();
-    const std::string& file = d->configMain;
+    if (!d || d->configHome.empty() || (!joey64 && d->configMain.empty())) return std::string();
     std::string home = d->configHome;
     while (home.size() > 1 && home.back() == '/') home.pop_back();
+    const std::string file = joey64 ? home + kJoey64DataStoreRel : d->configMain;
     // Under /storage and under the definition's own config home, the writer's file name,
     // and no ".." or empty part: the seeding edits exactly the file the definition names
     // for this emulator, never a path a definition points elsewhere.
@@ -124,6 +135,10 @@ std::string romSeedSettingsFileFor(const std::vector<emudefs::Definition>& defs,
         at = next;
     }
     return file;
+}
+
+bool romSeedPlainFoldersFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
+    return package == kJoey64Package && !romSeedSettingsFileFor(defs, package).empty();
 }
 
 std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs, bool state) {
@@ -242,6 +257,7 @@ bool romSeedInstalled(const std::string& package) {
 std::string romSeedSettingsFile(const std::string& package) {
     return nanolinux::romSeedSettingsFileFor(defs(), package);
 }
+bool romSeedPlainFolders(const std::string& package) { return nanolinux::romSeedPlainFoldersFor(defs(), package); }
 std::string romSeedVersionNoteFile(const std::string& /*package*/) { return std::string(); }
 // Ready for seeding on Linux (review fix for #53; the firmware's test reads Android's storage and
 // bridge keys, which nothing on Linux writes, so the seeding never ran): Nano's first frame is out

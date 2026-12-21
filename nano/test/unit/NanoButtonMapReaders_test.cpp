@@ -3100,6 +3100,7 @@ ReaderPaths linuxPaths() {
     p.ppssppMemstick = "/storage/.config/ppsspp";
     p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
     p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
+    p.joey64Files = "/storage/.local/share/joey64/files";
     p.portsSystem = "ports";
     return p;
 }
@@ -3348,6 +3349,81 @@ TEST(ButtonMapLinux, DrasticCfg) {
     const ReadResult none = readEmulator(linuxEnvAt(realDir(t)), c, cat());
     EXPECT_EQ(Source::kDefaults, none.source);
     for (const auto& b : none.binds) EXPECT_TRUE(b.in.empty()) << b.id;
+}
+
+// Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too
+// (the fork's shared core translates SDL's events to them), so readJoey64 ignores sdlPads and reads only
+// another folder: ReaderPaths::joey64Files. The same controls files give the same binds under Android's
+// folder and Linux's, and Thimsy Gamepad's standard pad spec (which carries both codes of each button)
+// resolves them by position.
+namespace {
+
+std::string joey64LinuxRoot(const nanotest::TempDir& t, const std::string& fixture) {
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.local/share/joey64/files/.keep", "");
+    copyTree(nanotest::fixture("buttonmap/joey64/" + fixture + "/data/data/com.joeysretro.joey64/files/controls"),
+             r + "/storage/.local/share/joey64/files/controls");
+    return r;
+}
+
+ReaderEnv joey64LinuxEnv(const std::string& r) {
+    ReaderEnv e = linuxEnvAt(r);
+    e.raConfig.clear();
+    return e;
+}
+
+void expectSameBinds(const ReadResult& a, const ReadResult& l) {
+    EXPECT_EQ(a.source, l.source);
+    ASSERT_EQ(a.binds.size(), l.binds.size());
+    for (size_t i = 0; i < a.binds.size(); i++) {
+        EXPECT_EQ(a.binds[i].id, l.binds[i].id);
+        EXPECT_EQ(a.binds[i].in, l.binds[i].in) << a.binds[i].id;
+    }
+    ASSERT_EQ(a.hotkeys.size(), l.hotkeys.size());
+    for (size_t i = 0; i < a.hotkeys.size(); i++) {
+        EXPECT_EQ(a.hotkeys[i].action, l.hotkeys[i].action);
+        EXPECT_EQ(a.hotkeys[i].chord, l.hotkeys[i].chord) << a.hotkeys[i].action;
+    }
+    EXPECT_EQ(a.notes, l.notes);
+    EXPECT_EQ(a.notMappedWhere, l.notMappedWhere);
+}
+
+}  // namespace
+
+TEST(ButtonMapLinux, Joey64ReadsItsFilesFolder) {
+    for (const char* fx : {"seeded", "custom", "none"}) {
+        nanotest::TempDir t("bmapjoeylinux");
+        const ReaderEnv l = joey64LinuxEnv(joey64LinuxRoot(t, fx));
+        ReaderEnv a = env(std::string("joey64/") + fx, thimsyGamepadDev());
+        expectSameBinds(readJoey64(a, game("joey64", "n64")), readJoey64(l, game("joey64", "n64")));
+        // A game's own rows: games/<save name>.json in the same folder.
+        expectSameBinds(readJoey64(a, game("joey64", "n64", "", "/storage/emulated/0/ROMs/n64/Mario64.z64")),
+                        readJoey64(l, game("joey64", "n64", "", "/storage/ABCD-1234/ROMs/n64/Mario64.z64")));
+    }
+    // Android's folder is not read through Linux's paths: a Linux root with only Android's files is a
+    // Joey64 that was never set up (its position defaults), not the player's map.
+    nanotest::TempDir t("bmapjoeylinux");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/joey64/none"), r);
+    EXPECT_EQ(Source::kDefaults, readJoey64(joey64LinuxEnv(r), game("joey64", "n64")).source);
+}
+
+TEST(ButtonMapLinux, Joey64SeededResolvesOnThimsyGamepadByPosition) {
+    nanotest::TempDir t("bmapjoeylinux");
+    const ReaderEnv e = joey64LinuxEnv(joey64LinuxRoot(t, "seeded"));
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("joey64", "n64"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);          // k96 (BUTTON_A): BTN_SOUTH
+    EXPECT_EQ("Left", m["btn-b"]);            // k99 (BUTTON_X): BTN_WEST
+    EXPECT_EQ("L2", m["btn-z"]);              // k104
+    EXPECT_EQ("Right stick Up", m["c-up"]);   // a14- (AXIS_RZ): ABS_RY toward up
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    // F2, F4, F6 and F8 are Thimsy Keys' keys, not rows; the hotkey button's rows are.
+    auto h = hotkeys(r);
+    EXPECT_EQ(h.end(), h.find("Save state"));
+    EXPECT_NE(h.end(), h.find("Next state slot"));
 }
 
 // The Ports system's games are PortMaster ports on Linux; Android has none.

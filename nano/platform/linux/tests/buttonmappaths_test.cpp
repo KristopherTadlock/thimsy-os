@@ -78,6 +78,7 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_EQ("/storage/.config/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/storage/.config/scummvm/scummvm.ini", p.scummvmIni);
     EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
+    EXPECT_EQ("/storage/.local/share/joey64/files", p.joey64Files);   // joey64.json's JOEY64_HOME + /files
     EXPECT_EQ("ports", p.portsSystem);
 }
 

@@ -793,6 +793,62 @@ TEST(RomSeedSync, Joey64GetsItsNewFolderAndTheGrant) {
     EXPECT_EQ(1u, d.backups.count("com.joeysretro.joey64"));
 }
 
+// CU-JOEY64-LINUX-5: on Linux Joey64 reads plain paths from its own key, rom_folders_linux (the fork's item 4
+// section 7: each platform writes only its own folder references and keeps the other's). The platform says so
+// (Env::plainFolders, the EmulatorPaths seam's romSeedPlainFolders): no grant, absolute paths, Android's
+// rom_folders kept byte for byte, and the file is never made by Nano (its first-run seed makes it).
+TEST(RomSeedSync, Joey64OnLinuxGetsPlainFoldersInItsOwnKey) {
+    Disk d;
+    d.record = true;
+    d.installed = {"com.joeysretro.joey64"};
+    const std::string file = "/storage/.local/share/joey64/files/datastore/launcher_settings.preferences_pb";
+    Env e = d.env();
+    e.fileOf = [&file](const std::string& pkg) { return pkg == "com.joeysretro.joey64" ? file : std::string(); };
+    e.plainFolders = [](const std::string& pkg) { return pkg == "com.joeysretro.joey64"; };
+    const std::vector<Seed> seeds = {{"com.joeysretro.joey64", {F("ABCD-1234", "ROMs/n64"), F("EFGH-5678", "ROMs/n64")}}};
+    const std::string card = folderPath(F("ABCD-1234", "ROMs/n64")), usb = folderPath(F("EFGH-5678", "ROMs/n64"));
+    ASSERT_EQ('/', card[0]);
+    // No DataStore yet (Joey64 never started, its seed not run): nothing made, tried again.
+    std::vector<Report> r = sync(e, seeds);
+    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
+    EXPECT_EQ(0u, d.files.count(file));
+    // The seed's DataStore with its first folder; Android's own key, from a card that was in an Android device.
+    const std::string android = pbEntry("rom_folders", 'S', {kN64});
+    d.files[file] = android + pbEntry("rom_folders_linux", 'S', {card}) + pbEntry("import_asked", 'b');
+    r = sync(e, seeds);
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(android + pbEntry("rom_folders_linux", 'S', {card, usb}) + pbEntry("import_asked", 'b'), d.files[file]);
+    EXPECT_TRUE(d.granted.empty());   // the platform's own files: nothing to grant
+    r = sync(e, seeds);
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
+    // The firmware (no plainFolders): the same seeds go to Android's key, as tree URIs, with grants.
+    Disk a;
+    a.installed = {"com.joeysretro.joey64"};
+    const std::string afile = "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb";
+    a.files[afile] = pbEntry("import_asked", 'b');
+    r = sync(a.env(), seeds);
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(std::string::npos, a.files[afile].find("rom_folders_linux"));
+    EXPECT_EQ(2u, a.granted.size());
+}
+
+TEST(RomSeedJoey64, TheLinuxKeyIsItsOwnSet) {
+    const std::string android = pbEntry("rom_folders", 'S', {kN64});
+    // Android's set stays as it is; Linux's is made beside it, then added to.
+    EXPECT_EQ(android + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64"}),
+              merged(mergeJoey64Linux, android, {"/storage/A/ROMs/n64"}, Result::kMerged));
+    const std::string both = android + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64"});
+    EXPECT_EQ(both, merged(mergeJoey64Linux, both, {"/storage/A/ROMs/n64/"}, Result::kUnchanged));
+    EXPECT_EQ(android + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64", "/storage/B/ROMs/n64"}),
+              merged(mergeJoey64Linux, both, {"/storage/B/ROMs/n64"}, Result::kMerged));
+    // And Android's writer never touches Linux's set.
+    EXPECT_EQ(pbEntry("rom_folders", 'S', {kN64, kN64dd}) + pbEntry("rom_folders_linux", 'S', {"/storage/A/ROMs/n64"}),
+              merged(mergeJoey64, both, {kN64dd}, Result::kMerged));
+    std::string twice = both + pbEntry("rom_folders_linux", 'S', {"/x"}), why;
+    EXPECT_EQ((int)Result::kSkip, (int)mergeJoey64Linux(&twice, {"/y"}, &why));
+    EXPECT_EQ("rom_folders_linux is there twice", why);
+}
+
 TEST(RomSeedSync, AFolderTheUserRemovedIsNotOfferedAgain) {
     Disk d;
     d.record = true;

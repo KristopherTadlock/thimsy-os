@@ -63,7 +63,7 @@
 #include "NanoSdAdopt.h"
 #include "NanoSdMove.h"
 #include "NanoPlatform.h"                     // Volumes::rawRoot, Launcher::retroarchFiles
-#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1), romSeedReady
+#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1), romSeedReady, romSeedPlainFolders
 
 namespace android {
 
@@ -709,6 +709,9 @@ void NanoMenu::romSeedFollow() {
                 env.fileOf = seedFileOf;
                 env.moreFilesOf = seedMoreFilesOf;
                 env.versionNoteOf = [](const std::string& pkg) { return nanoseam::romSeedVersionNoteFile(pkg); };
+                // CU-JOEY64-LINUX-5: a platform that gives an emulator plain folders (Linux's Joey64) gets
+                // the writer's plain form; the firmware answers false for every package.
+                env.plainFolders = [](const std::string& pkg) { return nanoseam::romSeedPlainFolders(pkg); };
                 // M64Plus FZ's library only where the platform names its file (the firmware;
                 // on Linux Mupen64Plus stands for it but has no such library, so the writer
                 // is inert -- no grants asked for, SYNC54 slice 2).

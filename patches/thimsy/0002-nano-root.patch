@@ -5661,10 +5661,10 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..576cf345a12
+index 00000000000..59eb9bc2709
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1248 @@
+@@ -0,0 +1,1268 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5724,7 +5724,7 @@ index 00000000000..576cf345a12
 +     "Recognised by its contents. MAME 2003-Plus reads it from the game's folder."},
 +    {"pgm", SEC_SOME_GAMES, true, "PGM", "FBNeo, MAME, MAME 2003-Plus", "PGM games", "Recognised by its contents."},
 +    {"qsound", SEC_SOME_GAMES, true, "CPS-2", "MAME", "CPS-2 games in MAME", "Recognised by its contents."},
-+    {"64dd", SEC_SOME_GAMES, false, "Nintendo 64", "M64Plus FZ, Mupen64Plus", "64DD disks", ""},
++    {"64dd", SEC_SOME_GAMES, false, "Nintendo 64", "Joey64, M64Plus FZ, Mupen64Plus", "64DD disks", ""},
 +    {"3dokanji", SEC_SOME_GAMES, false, "3DO", "Opera", "Japanese games that use Kanji fonts", ""},
 +    // Optional
 +    {"psx", SEC_OPTIONAL, true, "PlayStation", "Beetle PSX HW, SwanStation, PCSX ReARMed", "", "Much better compatibility; recommended."},
@@ -5842,7 +5842,11 @@ index 00000000000..576cf345a12
 +    File{"qsound", "qsound.zip", "QSound sound chip", MATCH_ZIPSET, 0, 0, "", "", REC_ALL, {RA("mame/bios/qsound.zip")}},
 +
 +    F("64dd", "64DD_IPL.bin", "64DD IPL (Japan)", 4194304, "bf861922dcb78c316360e3e742f4f70ff63c9bc3", "8d3d9f294b6e174bc7b1d2fd1c727530", REC_ALL,
-+      RA("Mupen64plus/IPL.n64"), S(SLOT_MUPEN, "", SLOTF_PREF_64DD)),
++      RA("Mupen64plus/IPL.n64"), S(SLOT_MUPEN, "", SLOTF_PREF_64DD),
++      // Joey64: the name its own import gives the Japan IPL (BiosImport.kt), in its data folder's bios/, which it
++      // copies to the core's system folder before a disk starts. Only where the layout fixes that folder (Linux's
++      // definition); on Android Joey64 asks for the file itself (joey64-4), so nothing is said there.
++      S(SLOT_JOEY64, "IPL_JPN.n64", SLOTF_LAYOUT_ONLY)),
 +
 +    F("3dokanji", "panafz1-kanji.bin", "Panasonic FZ-1 Kanji ROM", 933636, "acd39a8fee1b9d2950d5ab447846c11fb31af63e", "b8dc97f778a6245c58e064b0312e8281", REC_ALL, RA("")),
 +    F("3dokanji", "panafz1j-kanji.bin", "Panasonic FZ-1J Kanji ROM", 1048576, "884515605ee243577ab20767ef8c1a7368e4e407", "c23fb5d5e6bb1c240d02cf968972be37", REC_ALL, RA("")),
@@ -6541,6 +6545,7 @@ index 00000000000..576cf345a12
 +        case SLOT_MAME4DROID: return "com.seleuco.mame4d2024";
 +        case SLOT_HAKUX_C: return "com.rfandango.haku_x";
 +        case SLOT_YABA2: return "org.devmiyax.yabasanshioro2";
++        case SLOT_JOEY64: return "com.joeysretro.joey64";
 +        default: return "";
 +    }
 +}
@@ -6563,6 +6568,7 @@ index 00000000000..576cf345a12
 +        case SLOT_MAME4DROID: return "MAME4droid 2024";
 +        case SLOT_HAKUX_C: return "hakuX";
 +        case SLOT_YABA2: return "YabaSanshiro 2";
++        case SLOT_JOEY64: return "Joey64";
 +        default: return "";
 +    }
 +}
@@ -6586,6 +6592,7 @@ index 00000000000..576cf345a12
 +        case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
 +        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
 +        case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";
++        case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
 +        default: return "";
 +    }
 +}
@@ -6608,6 +6615,19 @@ index 00000000000..576cf345a12
 +        case SLOT_MAME4DROID: return "unchanged";
 +        case SLOT_HAKUX_C: return "unchanged";   // hakuX's hard disk stays on internal storage (hakuxhdd-1)
 +        case SLOT_YABA2: return "unchanged";
++        case SLOT_JOEY64: return "unchanged";
++        default: return "";
++    }
++}
++
++const char* slotLayoutName(int kind) {
++    switch (kind) {
++        case SLOT_RA: case SLOT_RA_FOLDER: return "retroarch";
++        case SLOT_PPSSPP_FONT: return "ppsspp_font";
++        case SLOT_DRASTIC: return "drastic";
++        case SLOT_SCUMMVM: return "scummvm";
++        case SLOT_FLYCAST: return "flycast";
++        case SLOT_JOEY64: return "joey64";
 +        default: return "";
 +    }
 +}
@@ -6915,10 +6935,10 @@ index 00000000000..576cf345a12
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..34d56978823
+index 00000000000..abc398c94e7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,219 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6989,6 +7009,8 @@ index 00000000000..34d56978823
 +    SLOT_MAME4DROID,      // Android/data/com.seleuco.mame4d2024/files/roms (in Nano's -rompath for it)
 +    SLOT_HAKUX_C,         // /data/data/com.rfandango.haku_x/files/native/hdd/Partition2 (the emulated C: drive)
 +    SLOT_YABA2,           // /data/data/org.devmiyax.yabasanshioro2/files/bios (YabaSanshiro 2's own BIOS folder)
++    SLOT_JOEY64,          // Joey64's data folder's bios/ where the platform layout fixes it (Linux: its definition's
++                          // bios dir); the firmware fixes none: Joey64 asks for its 64DD IPL itself (joey64-4)
 +    SLOT_KIND_COUNT
 +};
 +
@@ -7000,6 +7022,10 @@ index 00000000000..34d56978823
 +    SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
 +    SLOTF_PAL = 16,         // MATCH_GCIPL: only for an IPL whose header says PAL
 +    SLOTF_NTSC = 32,        // MATCH_GCIPL: only for one whose header does not (NTSC, MPAL)
++    // Installed only where the platform's layout fixes the slot's folder (Layout::slotDirs, an emulator
++    // definition's bios dir on Linux); with no such folder the slot is skipped without a word: it is not
++    // "no folder set up yet" (the firmware, where the emulator picks the file itself; CU-JOEY64-LINUX-6).
++    SLOTF_LAYOUT_ONLY = 64,
 +};
 +
 +struct Slot {
@@ -7065,6 +7091,10 @@ index 00000000000..34d56978823
 +// Where a slot kind installs, for people (BIOS.md): before and after Move Emulator Files to microSD.
 +const char* slotWhere(int kind);
 +const char* slotWhereMoved(int kind);
++// The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
++// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "drastic", "scummvm",
++// "flycast", "joey64"; "" for a slot no layout fixes.
++const char* slotLayoutName(int kind);
 +
 +// ---- matchers ----
 +
@@ -9451,10 +9481,10 @@ index 00000000000..ee441cf2039
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..e90a41b20d1
+index 00000000000..5a1ac5c1a59
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1465 @@
+@@ -0,0 +1,1470 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10229,6 +10259,7 @@ index 00000000000..e90a41b20d1
 +            case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
 +            case SLOT_YABA2: b = P(kYaba2Files); break;
 +            case SLOT_MAME4DROID: b = P(kMame4droidRoms); break;
++            case SLOT_JOEY64: b = fixedDir(slotLayoutName(SLOT_JOEY64)); break;   // the layout's only (SLOTF_LAYOUT_ONLY)
 +            default: break;
 +        }
 +        while (b.size() > 1 && b.back() == '/') b.pop_back();
@@ -10284,6 +10315,10 @@ index 00000000000..e90a41b20d1
 +                pups.push_back(mi);
 +                continue;
 +            }
++            // A layout-only slot (Joey64's) where the platform fixes no folder: skipped, not reported as an
++            // emulator that is missing or has no folder yet (CU-JOEY64-LINUX-6). Android's Joey64 asks for its
++            // 64DD IPL itself, so a manifest install there neither names it nor keeps its reinstall marker.
++            if ((s.flags & SLOTF_LAYOUT_ONLY) && fixedDir(slotLayoutName(s.kind)).empty()) continue;
 +            if (!isInstalled(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
 +            const std::string b = base(s.kind);
 +            if (b.empty()) { noFolder.insert(slotAppName(s.kind)); continue; }
@@ -18099,10 +18134,10 @@ index 00000000000..01ea1e88079
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..ee170e1a7b9
+index 00000000000..3053c6601cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,606 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18567,6 +18602,10 @@ index 00000000000..ee170e1a7b9
 +    std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
 +    std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
 +    std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
++    // Joey64's files folder, which holds controls/ (all.json, games/, hotkeys.json); "": the Android
++    // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
++    // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
++    std::string joey64Files;
 +    // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
 +    std::string portsSystem;
 +};
@@ -21891,10 +21930,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..81f609e8b34
+index 00000000000..fecbf792cc5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4154 @@
+@@ -0,0 +1,4162 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25687,10 +25726,18 @@ index 00000000000..81f609e8b34
 +    res->hotkeys.push_back({"Pause menu", {Input::key(4)}});
 +}
 +
++// Joey64's controls folder: the platform's files folder (ReaderPaths::joey64Files, Linux's
++// <JOEY64_HOME>/files), else the Android app's. The files in it are the same on both builds.
++std::string joey64ControlsDir(const ReaderEnv& env) {
++    const std::string files =
++        env.paths.joey64Files.empty() ? std::string("/data/data/com.joeysretro.joey64/files") : env.paths.joey64Files;
++    return files + "/controls/";
++}
++
 +void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
 +    std::string text;
 +    njson::Value v;
-+    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, 256u << 10) ||
++    if (!readAppFile(env, joey64ControlsDir(env) + "hotkeys.json", &text, 256u << 10) ||
 +        !njson::parse(text, &v) || !v.isObject()) {
 +        joey64DefaultHotkeys(res);
 +        return;
@@ -25728,7 +25775,7 @@ index 00000000000..81f609e8b34
 +    ReadResult res;
 +    res.emulatorName = "Joey64";
 +    res.console = "n64";
-+    const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
++    const std::string dir = joey64ControlsDir(env);
 +    std::string text;
 +    njson::Value all;
 +    const bool haveAll = readAppFile(env, dir + "all.json", &text, 512u << 10) && njson::parse(text, &all) &&
@@ -34402,7 +34449,7 @@ index 00000000000..cfd95fe0977
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..cd095e2e114
+index 00000000000..652a36427f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 @@ -0,0 +1,899 @@
@@ -34910,7 +34957,7 @@ index 00000000000..cd095e2e114
 +        *why = "bios is not a list of at most 16 targets";
 +        return false;
 +    }
-+    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "drastic", "scummvm", "flycast"};
++    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "joey64"};
 +    for (const njson::Value& b : v.arr) {
 +        if (!b.isObject() || !onlyKeys(b, {"slot", "dir", "no_card_dir"}, "bios", why)) {
 +            if (why->empty()) *why = "a bios target is not an object";

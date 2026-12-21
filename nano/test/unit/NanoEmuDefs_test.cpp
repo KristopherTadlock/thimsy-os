@@ -189,6 +189,10 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     // A bios target of a slot the installer does not know.
     EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
       "bios": [{"slot": "dolphin", "dir": "/storage/x"}]})"));
+    // Joey64's 64DD IPL slot (CU-JOEY64-LINUX-6) is one the installer knows.
+    std::string joey = kPpsspp;
+    joey.replace(joey.find("\"ppsspp_font\""), std::string("\"ppsspp_font\"").size(), "\"joey64\"");
+    EXPECT_EQ("(accepted)", refusal(joey));
     // The good ones still pass.
     EXPECT_EQ("(accepted)", refusal(kPpsspp));
     EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));

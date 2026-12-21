@@ -133,8 +133,14 @@ bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& de
 // so the Android-only writers stay inert. The file must sit under /storage and under the
 // definition's config home, with the writer's own name and no ".." part: a user definition
 // cannot point the seeding at another program's file.
+// CU-JOEY64-LINUX-5: Joey64's launcher DataStore, <config.home>/files/datastore/
+// launcher_settings.preferences_pb (its JOEY64_HOME root, the fork's item 4 section 2), under the
+// same rules, for the plain-folder form of its writer (romSeedPlainFoldersFor).
 std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    const std::string& package);
+// CU-JOEY64-LINUX-5: true for a package whose Linux build reads plain folders from the file
+// romSeedSettingsFileFor answers (Joey64: rom_folders_linux); false for every other package.
+bool romSeedPlainFoldersFor(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& package);
 // RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
 // retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config
 // (frontend_unix.c: the config's folder is its base, as ButtonMapPaths.cpp's raSavesDir reads it),

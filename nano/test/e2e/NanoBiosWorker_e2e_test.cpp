@@ -1035,3 +1035,79 @@ TEST_F(SaturnE2e, WithoutTheAppNothingIsMadeForIt) {
   EXPECT_FALSE(exists(prefsPath));
   EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
 }
+
+// ---- Joey64's 64DD IPL (CU-JOEY64-LINUX-6): a layout-only slot ----
+
+namespace {
+
+// A 64DD IPL stand-in: the catalogue knows it by its size and a synthetic SHA-1.
+std::string fake64dd(std::vector<File>* catalog, std::vector<std::string>* sha, const std::string& folder) {
+  const std::string data = pattern(4194304, 51);
+  for (auto& f : *catalog)
+    if (!strcmp(f.row, "64dd") && !strcmp(f.name, "64DD_IPL.bin")) {
+      sha->push_back(sha1Hex(data.data(), data.size()));   // reserved room: the catalogue keeps pointing into sha
+      f.sha1 = sha->back().c_str();
+    }
+  put(folder + "/64dd/ipl.n64", data);
+  return data;
+}
+
+}  // namespace
+
+// Android: Joey64 is installed (Medium and Heavy) but asks for its 64DD IPL itself (joey64-4), and the
+// firmware's layout fixes no folder for its slot. The installer skips the slot without a word: no "Joey64
+// has no folder set up yet", nothing written in its app folder, and a manifest reinstall still ends
+// (its marker goes) because nothing waits for a Joey64 folder.
+TEST_F(BiosE2e, Joey64sSlotIsSilentOnTheFirmware) {
+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+      "com.joeysretro.joey64 10111 0 /data/user/0/com.joeysretro.joey64 default 3003\n");
+  mkdirs(root + "/data/data/com.joeysretro.joey64/files");
+  const std::string ipl = fake64dd(&catalog, &sha, folder);
+  InstallProgress p = install();
+  std::string report = allLines(p);
+  EXPECT_TRUE(p.done) << report;
+  EXPECT_EQ(ipl, get(raSystem + "/Mupen64plus/IPL.n64")) << report;   // RetroArch's, as before
+  EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
+  EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
+  std::vector<std::string> copies;
+  findNamed(root, "IPL_JPN.n64", &copies);
+  EXPECT_TRUE(copies.empty()) << report;
+  // A reinstall from the manifest (after a move) is done when every folder was there.
+  unlink((raSystem + "/Mupen64plus/IPL.n64").c_str());
+  put(root + kReinstallMarker, "");
+  p = install(true);
+  report = allLines(p);
+  EXPECT_EQ(ipl, get(raSystem + "/Mupen64plus/IPL.n64")) << report;
+  EXPECT_FALSE(exists(root + kReinstallMarker)) << report;
+}
+
+// Linux: Joey64's definition names its data folder's bios/ ({card}/emulator_config/joey64/bios), and the
+// IPL goes there under the name Joey64's own import gives it. With no folder for the slot (no card and no
+// no_card_dir) the slot is skipped as on the firmware.
+TEST_F(BiosE2e, Joey64sSlotUsesTheLayoutsFolder) {
+  const std::string joey = "/storage/X/emulator_config/joey64/bios";
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "com.joeysretro.joey64"; };
+  env.layout.slotDirs = {{"joey64", joey}};
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  const std::string ipl = fake64dd(&catalog, &sha, folder);
+  InstallProgress p = install();
+  std::string report = allLines(p);
+  EXPECT_TRUE(p.done) << report;
+  EXPECT_EQ(ipl, get(root + joey + "/IPL_JPN.n64")) << report;
+  EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
+  EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
+  EXPECT_NE(std::string::npos, get(root + "/storage/.config/thimsy/nano_bios/" + kManifestName)
+                                   .find(root + joey + "/IPL_JPN.n64")) << report;
+
+  // No folder for it: nothing said, nothing written.
+  unlink((root + joey + "/IPL_JPN.n64").c_str());
+  env.layout.slotDirs.clear();
+  p = install();
+  report = allLines(p);
+  EXPECT_FALSE(exists(root + joey + "/IPL_JPN.n64")) << report;
+  EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
+  EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
+}

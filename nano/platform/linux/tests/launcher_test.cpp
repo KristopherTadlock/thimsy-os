@@ -1235,6 +1235,52 @@ TEST(LauncherPlan, PortMasterOpensAsAnApp) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
 }
 
+// Joey64 (CU-JOEY64-LINUX-2): mods/emulators/joey64.json's and joey64-app.json's shapes. A game from Nano and
+// Joey64's own library both start joey64-run (its first-run answers, then /usr/bin/joey64) with Joey64's root,
+// the linked hook, a JVM's 60 s first frame and a 15 s SIGTERM grace for its recovery-state write.
+TEST(LauncherPlan, Joey64GameAndLibrary) {
+    const char* entry = R"("env": {"HOME": "/storage", "JOEY64_HOME": "/storage/.local/share/joey64"}, "hook": "linked",
+      "display": "kms", "sdl": true, "rotation": {"mode": "sdl"}, "first_frame_timeout_s": 60,
+      "close": {"step": "sigterm", "grace_ms": 15000}, "exit_key": "hotkey+start")";
+    const std::vector<emudefs::Definition> defs = {
+        parseDef(std::string(R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
+  "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
+  "config": {"home": "/storage/.local/share/joey64"},
+  "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"], )") +
+                 entry + "}]}}"),
+        parseDef(std::string(R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
+  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], )") +
+                 entry + "}]}}")};
+    LaunchPlan plan;
+    std::string err;
+    const std::string rom = "/storage/9602-C755/ROMs/n64dd/F-Zero X Expansion Kit (Japan).ndd";
+    for (const char* sys : {"n64", "n64dd"}) {
+        ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.joeysretro.joey64", rom, sys), defs, context(),
+                                                 &plan, &err))
+                << err;
+        EXPECT_EQ(plan.definition, "joey64");
+        EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/share/thimsy/joey64/joey64-run", rom}));
+        EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}, {"JOEY64_HOME", "/storage/.local/share/joey64"}}));
+        EXPECT_EQ(plan.kind, "standalone");
+        EXPECT_EQ(plan.hook, "linked");
+        EXPECT_EQ(plan.display, "kms");
+        EXPECT_EQ(plan.rotationMode, "sdl");
+        EXPECT_EQ(plan.firstFrameTimeoutS, 60);
+        EXPECT_EQ(plan.close, "sigterm");
+        EXPECT_EQ(plan.closeGraceMs, 15000);
+        EXPECT_EQ(plan.exitKey, "hotkey+start");
+        EXPECT_TRUE(plan.sdl);
+        EXPECT_EQ(plan.package, "com.joeysretro.joey64");
+    }
+    // Its library from Applications: the app definition, no game.
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:joey64-app", ""), defs, context(), &plan, &err)) << err;
+    EXPECT_EQ(plan.definition, "joey64-app");
+    EXPECT_EQ(plan.kind, "app");
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/share/thimsy/joey64/joey64-run"}));
+    EXPECT_EQ(plan.closeGraceMs, 15000);
+    EXPECT_EQ(plan.firstFrameTimeoutS, 60);
+}
+
 // The entry for the request's system, else the one with no systems of its own.
 TEST(LauncherPlan, TheEntryForTheSystem) {
     const std::vector<emudefs::Definition> defs = {parseDef(R"({"schema": 1, "id": "mgba-sa", "name": "mGBA",

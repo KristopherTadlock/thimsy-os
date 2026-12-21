@@ -39,6 +39,7 @@ namespace buttonmap {
 extern const char kPpssppMemstick[];   // /storage/.config/ppsspp (PSP/SYSTEM/controls.ini inside)
 extern const char kScummvmIni[];       // /storage/.config/scummvm/scummvm.ini
 extern const char kDrasticCfg[];       // /storage/.config/drastic/config/drastic.cfg
+extern const char kJoey64Files[];      // /storage/.local/share/joey64/files (joey64.json's JOEY64_HOME + /files)
 // The system Ports shows PortMaster's launch scripts in (OA-22).
 extern const char kPortsSystem[];
 // One file per installed core, named as the core, holding the upstream commit it was built from.
