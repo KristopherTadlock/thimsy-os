@@ -9,10 +9,13 @@
  * commits the next refresh right after it, so each commit lands on the vblank after and never on
  * one still pending. A content refresh sends the held frame through the interposers' own frame
  * paths (interpose.c), so the global shader, the turned copy and the plane's rectangle apply to
- * every frame shown and to no frame dropped. A black refresh is a black dumb buffer on the game's
- * primary plane (Mode layer), or the CRTC's CTM or GAMMA_LUT scaled to the Black Floor (ctm,
- * gamma: an atomic game's, on a CRTC that has them; else layer, logged); the content refresh after
- * it carries the colour file's CTM and GAMMA_LUT in the same commit as the frame.
+ * every frame shown and to no frame dropped; it is always shown from a copy in the hook's own
+ * buffer (the shader's, the turned copy, else tp_bfi_copy_frame_locked's), since the game reuses
+ * its buffer once its event comes, maybe while BFI would still show it. A black refresh is a black
+ * dumb buffer on the game's primary plane (Mode layer), or the CRTC's CTM or GAMMA_LUT scaled to
+ * the Black Floor (ctm, gamma: an atomic game's, on a CRTC that has them; else layer, logged); the
+ * content refresh after it carries the colour file's CTM and GAMMA_LUT in the same commit as the
+ * frame.
  *
  * Pacing. A held flip that asks for an event gets it at the vblank where it would have shown
  * without BFI, so the game keeps its own rate and its audio does not stretch: the event is queued
@@ -122,9 +125,11 @@ static void read_crtc_locked(uint32_t crtc) {
     tp_bfi_set_periods(&tp_g.bfi, tp_g.bfi_refresh_ns, 0);
 }
 
-/* The CRTC an atomic game's primary plane is on (the plane's own, else the game's CRTC). */
+/* The CRTC an atomic game's primary plane is on (the plane's own, else the game's CRTC), read once
+ * per plane and forgotten with the device (tp_bfi_teardown_locked). */
+static uint32_t s_plane, s_crtc;
+
 static uint32_t plane_crtc_locked(int fd, uint32_t plane) {
-    static uint32_t s_plane, s_crtc;
     drmModePlanePtr p;
     if (plane == 0) return 0;
     if (plane == s_plane && s_crtc != 0) return s_crtc;
@@ -528,15 +533,16 @@ static int show_fb_locked(uint32_t fb, uint32_t ev, void* user_data) {
 }
 
 /* The colour file's CTM and GAMMA_LUT back on the CRTC by themselves (ctm and gamma's black taken
- * away while the plane keeps its frame). */
-static int colour_back_locked(uint32_t ev, void* user_data) {
+ * away while the plane keeps its frame). flags: DRM_MODE_ATOMIC_NONBLOCK or 0 (a blocking commit,
+ * which waits for a commit still pending instead of being refused), with the event or not. */
+static int colour_back_locked(uint32_t flags, void* user_data) {
     drmModeAtomicReqPtr req;
     int r = -EINVAL;
     if (tp_real.drmModeAtomicCommit == NULL) return -ENOSYS;
     req = drmModeAtomicAlloc();
     if (req == NULL) return -ENOMEM;
     if (tp_colour_add_locked(req, tp_g.bfi_crtc) == 0)
-        r = tp_real.drmModeAtomicCommit(tp_g.drm_fd, req, DRM_MODE_ATOMIC_NONBLOCK | ev, user_data);
+        r = tp_real.drmModeAtomicCommit(tp_g.drm_fd, req, flags, user_data);
     tp_real.drmModeAtomicFree(req);
     return r;
 }
@@ -563,7 +569,13 @@ static int commit_black_locked(const tp_bfi_event* owed) {
 }
 
 /* Black off the screen with nothing new to show (BFI stopped): the last frame back on the plane, or
- * the colour back on the CRTC. 0 when done (or nothing to do). */
+ * the colour back on the CRTC. 0 when done (or nothing to do).
+ *
+ * BFI has stopped, so the game's own commits go on meanwhile and a non-blocking one may be refused
+ * behind them. Layer's black is replaced by the game's next frame anyway. Ctm's and gamma's is not
+ * (the game's commits do not carry the colour), so after a refusal the colour goes back with a
+ * blocking commit, which waits for the game's instead of being refused; only after three of those
+ * fail is it left (logged). */
 static int restore_locked(void) {
     tp_bfi_event owed;
     int took;
@@ -583,7 +595,7 @@ static int restore_locked(void) {
         }
         r = show_fb_locked(fb, ev, ud);
     } else {
-        r = colour_back_locked(ev, ud);
+        r = colour_back_locked(ev | (tp_g.bfi_restore_tries == 0 ? DRM_MODE_ATOMIC_NONBLOCK : 0u), ud);
     }
     if (r == 0) {
         tp_g.bfi_black_on = 0;
@@ -591,8 +603,12 @@ static int restore_locked(void) {
         return 0;
     }
     if (took) put_back_event_locked(&owed);
-    if (++tp_g.bfi_restore_tries >= 3) {
-        tp_log("bfi: the black refresh could not be taken away (%d): the game's next frame replaces it", r);
+    if (++tp_g.bfi_restore_tries >= (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER ? 3 : 4)) {
+        if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER)
+            tp_log("bfi: the black refresh could not be taken away (%d): the game's next frame replaces it", r);
+        else
+            tp_log("bfi: CRTC %u refused the colour back (%d): its %s stays at the Black Floor", (unsigned)tp_g.bfi_crtc,
+                   r, tp_g.bfi_black_mode == TP_BFI_MODE_CTM ? "CTM" : "GAMMA_LUT");
         tp_g.bfi_black_on = 0;
         tp_g.bfi_restore_tries = 0;
     }
@@ -639,6 +655,7 @@ static int commit_pending_locked(void) {
             ud = owed.user_data;
         }
     }
+    tp_g.bfi_copy = 1; /* shown from a copy, never the game's own buffer (hook.h) */
     if (p->kind == 1) {
         r = tp_flip_game_frame_locked(p->fd, p->crtc_id, p->fb_id, flags, ud);
     } else {
@@ -654,6 +671,7 @@ static int commit_pending_locked(void) {
         r = tp_commit_game_req_locked(p->fd, req, flags | DRM_MODE_ATOMIC_NONBLOCK, ud, &p->scan);
         if (merged != NULL) tp_real.drmModeAtomicFree(merged);
     }
+    tp_g.bfi_copy = 0;
     if (r == 0) {
         if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER || colour) tp_g.bfi_black_on = 0;
     } else if (took) {
@@ -690,7 +708,7 @@ static void repeat_locked(uint64_t frame, int64_t at) {
     void* ud = took ? owed.user_data : NULL;
     int r;
     if (tp_g.bfi_black_on && tp_g.bfi_black_mode != TP_BFI_MODE_LAYER) {
-        r = colour_back_locked(ev, ud);
+        r = colour_back_locked(DRM_MODE_ATOMIC_NONBLOCK | ev, ud);
     } else {
         const uint32_t fb = tp_g.last_shown_fb ? tp_g.last_shown_fb : tp_g.last_game_fb;
         r = fb != 0 ? show_fb_locked(fb, ev, ud) : -ENOENT;
@@ -801,6 +819,15 @@ int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     uint32_t crtc;
     if (flags & (DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET)) return 0;
     if (!refresh_locked()) return 0;
+    if (scan->fence) {
+        /* A fence the game sets is for this commit as it makes it: an IN_FENCE_FD it may close once
+         * the call returns, an OUT_FENCE_PTR the kernel writes into the game's memory at the
+         * commit. A held copy would commit them later, so BFI stays off for this launch. */
+        tp_g.bfi.disabled_for_launch = 1;
+        tp_g.bfi_active = 0;
+        tp_log("bfi: the game's commits carry fences (IN_FENCE_FD or OUT_FENCE_PTR): off for this launch");
+        return 0;
+    }
     crtc = plane_crtc_locked(fd, scan->plane);
     if (crtc == 0) return 0;
     memset(&f, 0, sizeof(f));
@@ -941,6 +968,7 @@ void tp_bfi_teardown_locked(void) {
     tp_g.bfi_crtc = 0;
     tp_g.bfi_props_crtc = 0;
     tp_g.bfi_plane = tp_g.bfi_fb_prop = 0;
+    s_plane = s_crtc = 0;
     tp_g.bfi_kind = 0;
     tp_g.bfi_last_flip_ns = 0;
     tp_bfi_init(&tp_g.bfi, tp_g.bfi_refresh_ns);

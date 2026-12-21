@@ -366,7 +366,12 @@ static void* thread_main(void* arg) {
                     if (turned != 0) fb = turned;
                 }
                 /* While Black Frame Insertion runs, its thread is the only one that commits: the
-                 * re-shaded frame is the one BFI shows again at its next repeat (a stalled game). */
+                 * re-shaded frame is the one BFI shows again at its next repeat (a stalled game),
+                 * from a copy as every frame BFI shows. */
+                if (tp_bfi_active_locked() && fb == tp_g.last_game_fb) {
+                    const uint32_t copied = tp_bfi_copy_frame_locked(tp_g.drm_fd, fb);
+                    if (copied != 0) fb = copied;
+                }
                 if (tp_bfi_active_locked() || tp_menu_reshade_locked(fb) ||
                     (tp_g.have_setcrtc && tp_real.drmModeSetCrtc != NULL &&
                      tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn,

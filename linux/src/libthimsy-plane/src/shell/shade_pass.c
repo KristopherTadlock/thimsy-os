@@ -1248,13 +1248,20 @@ static GLuint shade_ring_texture(uint32_t fb_id, tp_fb* like) {
 
 static uint32_t turn_failed_locked(const char* why) {
     tp_g.turn_failed = 1;
-    if (!s_turn_logged_fail) tp_log("turned copy: %s; the game's frames go out unturned", why);
+    if (!s_turn_logged_fail) {
+        if (tp_g.turn_deg != 0)
+            tp_log("turned copy: %s; the game's frames go out unturned", why);
+        else /* Black Frame Insertion's copy (tp_bfi_copy_frame_locked) */
+            tp_log("bfi: the hook's copy of the game's frame: %s; BFI shows the game's own buffers", why);
+    }
     s_turn_logged_fail = 1;
     return 0;
 }
 
+/* shade_for made the frame's copy (turned, or BFI's) and the kernel refused it: no more copies for
+ * this game. */
 void tp_turn_refused_locked(const char* what) {
-    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return;
+    if (tp_g.turn_failed) return;
     turn_failed_locked(what);
 }
 
@@ -1279,7 +1286,9 @@ static void turn_rect_locked(int fd, const tp_fb* src) {
     tp_g.rect_rewrite = 1;
 }
 
-uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
+/* Draws fb_id into the next of the turn's scanout buffers turned by degrees (0: an exact copy, for
+ * Black Frame Insertion). */
+static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees) {
     egl_saved sv;
     tp_fb like;
     tp_fb* fb;
@@ -1287,7 +1296,6 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     GLuint tex;
     uint32_t w, h;
     float m[9];
-    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return 0;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
@@ -1302,15 +1310,15 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
         restore_current(&sv);
         return turn_failed_locked("the game's framebuffer cannot be imported");
     }
-    w = tp_turn_swaps(tp_g.turn_deg) ? fb->height : fb->width;
-    h = tp_turn_swaps(tp_g.turn_deg) ? fb->width : fb->height;
+    w = tp_turn_swaps(degrees) ? fb->height : fb->width;
+    h = tp_turn_swaps(degrees) ? fb->width : fb->height;
     if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
     }
     out = &tp_g.turn_ring[tp_g.turn_ring_next];
     tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
-    tp_turn_uv(tp_g.turn_deg, w, h, m);
+    tp_turn_uv(degrees, w, h, m);
     /* Everything the draw uses is set here: the shader's runner may have left its own state. */
     glBindFramebuffer(GL_FRAMEBUFFER, out->fbo);
     glViewport(0, 0, (GLsizei)w, (GLsizei)h);
@@ -1347,10 +1355,28 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     }
     glFlush(); /* no CPU wait: the dma-buf's implicit fences order the scanout after the draw */
     restore_current(&sv);
-    turn_rect_locked(fd, fb);
-    if (tp_g.turn_frames++ == 0)
-        tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, tp_g.turn_deg, w, h);
+    if (degrees != 0) {
+        turn_rect_locked(fd, fb);
+    } else {
+        tp_g.rect_rewrite = 0; /* the copy is the game's size: the game's own rectangle shows it */
+    }
+    if (tp_g.turn_frames++ == 0) {
+        if (degrees != 0)
+            tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, degrees, w, h);
+        else
+            tp_log("bfi: the game's %ux%u frames are shown from the hook's copies", fb->width, fb->height);
+    }
     return out->fb_id;
+}
+
+uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
+    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return 0;
+    return turn_copy_locked(fd, fb_id, tp_g.turn_deg);
+}
+
+uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id) {
+    if (tp_g.turn_deg != 0 || tp_g.turn_failed) return 0; /* a turned game's frame is a copy already */
+    return turn_copy_locked(fd, fb_id, 0);
 }
 
 /* The turn's GL objects and buffers, with the shader's (tp_shade_free_locked); gl says whether the

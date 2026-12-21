@@ -1428,7 +1428,14 @@ static uint32_t shade_for(int fd, uint32_t fb_id) {
         tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) == TP_DO_SHADE)
         out = tp_shade_s1_locked(fd, fb_id, 1);
     s_frame_shaded = out != 0;
-    if (tp_g.turn_deg == 0) return out;
+    if (tp_g.turn_deg == 0) {
+        /* Black Frame Insertion shows its held frames from a copy (tp_bfi_copy_frame_locked): the
+         * game reuses its own buffer as soon as its event comes, which may be while BFI shows it. */
+        if (out != 0 || !tp_g.bfi_copy) return out;
+        turned = tp_bfi_copy_frame_locked(fd, fb_id);
+        s_frame_turned = turned != 0;
+        return turned;
+    }
     turned = tp_turn_frame_locked(fd, out ? out : fb_id);
     if (turned == 0) return out; /* the copy failed (logged): the shaded frame, or the game's, unturned */
     s_frame_turned = 1;
@@ -1638,7 +1645,15 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
 /* What a property id is, found once per id from its name (tp_g.lock held). Every id is cached,
  * the ones the hook does not care about as PROP_OTHER, so a game that sets many properties does
  * no drmModeGetProperty ioctl per call; once the table is full the oldest entry is replaced. */
-enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER, PROP_MODE_ID, PROP_RECT0 /* + 0..7: SRC_X ... CRTC_H */ };
+enum {
+    PROP_UNKNOWN = 0,
+    PROP_FB_ID,
+    PROP_ROTATION,
+    PROP_OTHER,
+    PROP_MODE_ID,
+    PROP_FENCE, /* IN_FENCE_FD or OUT_FENCE_PTR: Black Frame Insertion never holds such a commit */
+    PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
+};
 
 /* The primary plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2), in shade_pass.c's order. */
 static const char* const kRectProps[8] = {"SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"};
@@ -1668,6 +1683,7 @@ static int prop_kind(int fd, uint32_t prop_id) {
         if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
         else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
         else if (strcmp(p->name, "MODE_ID") == 0) kind = PROP_MODE_ID;
+        else if (strcmp(p->name, "IN_FENCE_FD") == 0 || strcmp(p->name, "OUT_FENCE_PTR") == 0) kind = PROP_FENCE;
         else {
             int k;
             for (k = 0; k < 8; k++)
@@ -1736,7 +1752,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
         /* The rectangle only for a primary plane: a game that also places a cursor or an overlay
          * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
          * is no ioctl per frame). */
-        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID ||
+        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID || kind == PROP_FENCE ||
             (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
@@ -2005,6 +2021,10 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
             sc.mode_crtc = e->object_id;
             sc.mode_prop = e->property_id;
             sc.mode_blob = e->value;
+            continue;
+        }
+        if (kind == PROP_FENCE) { /* a plane's IN_FENCE_FD or a CRTC's OUT_FENCE_PTR */
+            sc.fence = 1;
             continue;
         }
         if (!plane_is_primary(fd, e->object_id)) continue;

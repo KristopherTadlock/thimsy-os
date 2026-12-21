@@ -171,14 +171,16 @@ typedef struct {
 } tp_req_prop;
 
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
- * (plane 0 when the request sets none), the game's MODE_ID, and the primary plane's rectangle the
- * request sets itself (bit i of req_rect: property i of plane_rect). */
+ * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
+ * request sets itself (bit i of req_rect: property i of plane_rect), and whether it sets a fence
+ * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held). */
 typedef struct {
     uint32_t plane, fb_prop, game_fb;
     uint32_t mode_crtc, mode_prop;
     uint64_t mode_blob;
     uint32_t req_rect_plane;
     unsigned req_rect;
+    int fence;
 } tp_atomic_scan;
 
 /* A game flip Black Frame Insertion holds for its next content refresh (bfi_kms.c). */
@@ -344,6 +346,7 @@ typedef struct {
     tp_bfi_event bfi_events[TP_BFI_EVENTS];
     int bfi_event_count;          /* also read without the lock (atomic): drmHandleEvent's fast check */
     tp_bfi_frame bfi_pending;
+    int bfi_copy;                 /* BFI shows a held frame: shade_for copies it when nothing else does */
 
     /* The menu plane (overlay.md 2A.3 to 2A.6). */
     int attached;           /* the game showed its fd and CRTC: the thread connects to the overlay */
@@ -389,6 +392,12 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface);
 void tp_turn_init(void);
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
 void tp_turn_refused_locked(const char* what);
+/* Black Frame Insertion's copy (tp_g.lock held): fb_id drawn unturned into one of the turn's scanout
+ * buffers, whose id it returns; 0 to show fb_id itself (a turned game, whose frame is a copy already,
+ * or the copy failed: logged once). A frame BFI shows is a copy, never the game's own buffer: the
+ * game is told its frame was shown at the vblank where it would have been without BFI, and reuses
+ * the buffer before it then, maybe while BFI still shows that one. */
+uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id);
 
 /* Frees the context, the chains, the imports and the scanout buffers (tp_g.lock held). */
 void tp_shade_free_locked(void);
