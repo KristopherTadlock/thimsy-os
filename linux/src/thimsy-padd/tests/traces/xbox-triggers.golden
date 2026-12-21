@@ -69,3 +69,7 @@ set sys.thimsy.padd.pads="0:2"
 550 p2 EV_SYN SYN_REPORT 0
 560 p2 EV_ABS ABS_RZ 0
 560 p2 EV_SYN SYN_REPORT 0
+600 chord hotkey fast_forward player 2
+600 set sys.thimsy.padd.fn="1"
+600 route fast_forward fallback: none
+620 set sys.thimsy.padd.fn="0"

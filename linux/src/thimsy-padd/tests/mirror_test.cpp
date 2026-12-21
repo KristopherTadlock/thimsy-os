@@ -268,7 +268,7 @@ TEST(Mirror, AxisOnlyTriggerSendsTheHookASyntheticKeyAndNoGameKey) {
     std::vector<KeyEdge> seen;
     m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
         seen.insert(seen.end(), edges.begin(), edges.end());
-        return std::set<uint16_t>{BTN_TR2};  // the chord withholds it; there is no slot to withhold
+        return std::set<uint16_t>{};
     });
     EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 127}}), (Strings{"pad ABS_RZ 127", "pad SYN_REPORT 0"}));
     EXPECT_TRUE(seen.empty());
@@ -280,6 +280,80 @@ TEST(Mirror, AxisOnlyTriggerSendsTheHookASyntheticKeyAndNoGameKey) {
     EXPECT_EQ(seen.size(), 1u);
     EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 95}}), (Strings{"pad ABS_RZ 95", "pad SYN_REPORT 0"}));
     EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}, {BTN_TR2, false}}));
+}
+
+// The hook keeps the synthetic BTN_TR2 with no chord on (a Custom Button Action's rule on R2):
+// the key has no slot, so the axis is what is held back, at rest until the key is let go below
+// three eighths, as ButtonActions.h's rule keeps a button from the game while its actions act.
+TEST(Mirror, AKeptSyntheticTriggerKeyHoldsItsAxisAtRest) {
+    Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{BTN_TR2};
+    });
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 127}}), (Strings{"pad ABS_RZ 127", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad ABS_RZ 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+    EXPECT_EQ(m.withheld(), (std::set<uint16_t>{BTN_TR2}));
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 255}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 96}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 95}}), (Strings{"pad ABS_RZ 95", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}, {BTN_TR2, false}}));
+    EXPECT_TRUE(m.withheld().empty());
+    // The left trigger is not held back by the right's key.
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_Z, 60}}), (Strings{"pad ABS_Z 60", "pad SYN_REPORT 0"}));
+}
+
+// A pad with the key and the axis both: a kept BTN_TR2 holds ABS_RZ at rest with it.
+TEST(Mirror, AKeptRealTriggerKeyHoldsItsAxisAtRest) {
+    Mirror m(ds4(), kTagXbox);
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        std::set<uint16_t> keep;
+        for (const KeyEdge& e : edges) {
+            if (e.down && e.code == BTN_TR2) keep.insert(BTN_TR2);
+        }
+        return keep;
+    });
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_TR2, 1}, {EV_ABS, ABS_RZ, 255}}), Strings{});
+    EXPECT_EQ(m.shown(EV_ABS, ABS_RZ), 0);
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_TR2, 0}, {EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 40}}), (Strings{"pad ABS_RZ 40", "pad SYN_REPORT 0"}));
+}
+
+// The function button and a full trigger pull in one report (xpad sends buttons before the
+// axes in each packet, so gammapad's chord is on when the axis comes): the hook takes the
+// synthetic R2 as a chord press and keeps it, and the game never reads the pull, though the
+// Router turns the gate's chord on only after this batch (the trigger then counts as held
+// from before, the game's by the gate, but its key is still kept). Let go, the chord has it.
+TEST(Mirror, TheFunctionButtonAndATriggerInOneReport) {
+    Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    bool fn = false;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        std::set<uint16_t> keep;
+        // As Chords::keys: function presses first, so a chord pressed in one report counts.
+        for (const KeyEdge& e : edges) {
+            if (e.code == BTN_MODE) fn = e.down;
+        }
+        for (const KeyEdge& e : edges) {
+            if (e.down && (e.code == BTN_MODE || fn)) keep.insert(e.code);
+        }
+        return keep;
+    });
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_MODE, 1}, {EV_ABS, ABS_RZ, 255}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}, {BTN_MODE, true}}));
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);  // the Router, after the batch
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(m.shown(EV_ABS, ABS_RZ), 0);
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 200}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 0}}), Strings{});  // let go: the chord has it now
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 70}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_MODE, 0}}), Strings{});
+    m.setTriggerChord(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_RZ 70", "pad SYN_REPORT 0"}));
 }
 
 TEST(Mirror, TriggerChordBlocksTheAxisAtItsRestValue) {

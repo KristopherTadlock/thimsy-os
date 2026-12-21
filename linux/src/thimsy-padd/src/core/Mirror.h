@@ -15,8 +15,9 @@
 //     xpad pads alike; 306 <-> 307 on an Xbox One S pad's first Bluetooth firmware, whose 308 is LB);
 //   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event (of its family);
 //   - the hotkey layer's withholding (KeyHook, as Merger's);
-//   - analog triggers in a hotkey chord (core/TriggerGate.h): a trigger axis the chord took
-//     reads at rest for the game, and a trigger with no key of its own (an xpad pad's
+//   - analog triggers in a hotkey chord (core/TriggerGate.h): a trigger axis the chord took,
+//     or whose L2/R2 key (real or synthetic) the hook keeps, reads at rest for the game until
+//     let go, and a trigger with no key of its own (an xpad pad's
 //     ABS_Z/ABS_RZ) sends the hook a synthetic BTN_TL2/BTN_TR2 edge at half travel, so the
 //     L2/R2 hotkeys fire from it; the mirror still declares exactly the pad's inputs, so the
 //     synthetic key never reaches a game;
@@ -107,6 +108,9 @@ class Mirror {
     // Which trigger a pad axis is (0 left, 1 right), -1 for none: ABS_Z/ABS_BRAKE left,
     // ABS_RZ/ABS_GAS right, where isTriggerOf calls it a trigger.
     int triggerSideOf(uint16_t code) const;
+    // The game reads trigger t at rest: the chord has it (the gate's block), or the hook keeps
+    // its L2/R2 key, real or synthetic, until that key is let go.
+    bool triggerHeldBack(int t) const;
     // A trigger axis's new raw value: the gate reads the greater of the side's axes.
     void triggerMoved(int t, uint16_t code, int32_t raw, bool adopt);
     std::vector<int32_t> neutral() const;

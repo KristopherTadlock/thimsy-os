@@ -265,9 +265,10 @@ class Merger {
     bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
     // The gate over the ABS_Z/ABS_RZ outputs, fed from a raw desired() state; and its block
-    // applied to one. The gate's synthetic keys join physicalKeys(), so a trigger axis with
-    // no key driving it still fires the L2/R2 hotkeys, and a real BTN_TL2 held at the same
-    // time is one press to the hook, let go when both are.
+    // applied to one, which also holds an output at rest while the hook keeps that side's
+    // BTN_TL2/BTN_TR2 (withheld_). The gate's synthetic keys join physicalKeys(), so a
+    // trigger axis with no key driving it still fires the L2/R2 hotkeys, and a real BTN_TL2
+    // held at the same time is one press to the hook, let go when both are.
     void gateUpdate(const std::vector<int32_t>& raw);
     void gateApply(std::vector<int32_t>* target) const;
     std::set<uint16_t> physicalKeys() const;

@@ -84,3 +84,13 @@ caps event7 ff FF_RUMBLE
 550 event7 EV_SYN SYN_REPORT 0
 560 event7 EV_ABS ABS_RZ 0
 560 event7 EV_SYN SYN_REPORT 0
+# The guide and a full R2 pull in one report: the chord takes the R2 press (fast forward), so
+# the game never reads ABS_RZ 255 though the chord began in that same report; let go, and
+# nothing more reaches the game.
+600 event7 EV_KEY BTN_MODE 1
+600 event7 EV_ABS ABS_RZ 255
+600 event7 EV_SYN SYN_REPORT 0
+610 event7 EV_ABS ABS_RZ 0
+610 event7 EV_SYN SYN_REPORT 0
+620 event7 EV_KEY BTN_MODE 0
+620 event7 EV_SYN SYN_REPORT 0

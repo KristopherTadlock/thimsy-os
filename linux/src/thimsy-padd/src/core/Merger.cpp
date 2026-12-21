@@ -435,7 +435,11 @@ void Merger::gateUpdate(const std::vector<int32_t>& raw) {
 void Merger::gateApply(std::vector<int32_t>* target) const {
     const uint16_t axisCode[2] = {ABS_Z, ABS_RZ};
     for (int t = 0; t < 2; ++t) {
-        if (!gate_->blocked(t)) continue;
+        // The chord has it, or the hook keeps its L2/R2 key (the synthetic one or a real
+        // BTN_TL2/BTN_TR2) until let go: a chord press in the function button's own batch,
+        // or a Custom Button Action's rule. Either way the game reads it at rest.
+        if (!gate_->present(t)) continue;
+        if (!gate_->blocked(t) && !withheld_.count(gate_->keyCode(t))) continue;
         auto it = slotIndex_.find({EV_ABS, axisCode[t]});
         if (it != slotIndex_.end()) (*target)[it->second] = slots_[it->second].neutral;
     }
@@ -685,8 +689,7 @@ void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
 
 void Merger::setTriggerChord(bool on, std::vector<OutEvent>* out) {
     if (on == gate_->chord()) return;
-    std::vector<std::pair<int, int>> outputs;
-    gate_->setChord(on, &outputs);
+    gate_->setChord(on, nullptr);
     flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 

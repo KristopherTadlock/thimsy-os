@@ -58,7 +58,9 @@ Mirror::Mirror(const SourceCaps& caps, int faceTag, android::bmap::PadCodes code
             triggerAxis_[t] = secondary[t];
         } else {
             triggerAxis_[t] = primary[t];
-            auto it2 = caps_.abs.find(secondary[t]);
+            // ABS_BRAKE/ABS_GAS beside ABS_Z/ABS_RZ; on a pad without ABS_RX they are the
+            // primary axes themselves, with no other.
+            auto it2 = secondary[t] != primary[t] ? caps_.abs.find(secondary[t]) : caps_.abs.end();
             if (it2 != caps_.abs.end()) {
                 triggerAxis2_[t] = secondary[t];
                 triggerRange2_[t] = resolveRange(Calibration{}, &it2->second, false, true);
@@ -78,6 +80,10 @@ std::vector<int32_t> Mirror::neutral() const {
     v.reserve(slots_.size());
     for (const Slot& s : slots_) v.push_back(s.neutral);
     return v;
+}
+
+bool Mirror::triggerHeldBack(int t) const {
+    return gate_.blocked(t) || withheld_.count(gate_.keyCode(t)) > 0;
 }
 
 int Mirror::triggerSideOf(uint16_t code) const {
@@ -124,8 +130,11 @@ std::vector<int32_t> Mirror::desired() const {
         auto it = slotIndex_.find({EV_ABS, a.first});
         if (it == slotIndex_.end()) continue;
         const int t = triggerSideOf(a.first);
-        // A trigger the chord has reads at its rest value, in the pad's own range.
-        v[it->second] = (t >= 0 && gate_.blocked(t)) ? slots_[it->second].neutral : a.second;
+        // A trigger the chord has reads at its rest value, in the pad's own range; so does one
+        // whose L2/R2 key (real or synthetic) the hook keeps, until that key is let go: a
+        // chord press that came in the same batch as the function button, or a Custom Button
+        // Action's rule on L2/R2.
+        v[it->second] = (t >= 0 && triggerHeldBack(t)) ? slots_[it->second].neutral : a.second;
     }
     if (swap_) {
         // By position, in the pad's codes: bottom with right, top with left.
@@ -325,8 +334,7 @@ void Mirror::setSwap(bool on, std::vector<OutEvent>* out) {
 
 void Mirror::setTriggerChord(bool on, std::vector<OutEvent>* out) {
     if (on == gate_.chord()) return;
-    std::vector<std::pair<int, int>> outputs;
-    gate_.setChord(on, &outputs);
+    gate_.setChord(on, nullptr);
     flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 

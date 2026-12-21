@@ -33,6 +33,9 @@ On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
 - [ ] Hold R2 halfway (past 50%), then press guide: the car keeps accelerating, no hotkey runs; let R2 go below about 37% and pull again with guide held: fast forward, no acceleration.
 - [ ] Rest R2 at about 30%, press guide: the car stops accelerating during the chord, resumes on guide release.
 - [ ] A DualSense as player 2: the first and third checks behave the same.
+- [ ] Press guide and pull R2 fully at the same moment, several times: fast forward each time, never acceleration.
+- [ ] A Custom Button Action rule on R2 (a keyboard key): on the Xbox pad as player 2, pulling R2 past halfway fires the action and the car does not accelerate until R2 is let go.
+- [ ] Hold Select + Start (the combo armed), let go of Start only, keep Select held, pull R2: the car accelerates (the chord ended with Start).
 - [ ] Pull the pad's USB cable while R2 is held, reconnect: the Start + Select combo and function chords still work.
 - [ ] Merge Controllers on with one Xbox pad: the first and third checks on player 1 behave as before this change (regression check).
 

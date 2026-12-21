@@ -651,6 +651,28 @@ TEST_F(MergerTest, TriggerAxisChordBlockAndSyntheticKey) {
     EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), Strings{});
 }
 
+// The hook keeps the synthetic BTN_TL2 with no chord on (a chord press in the function
+// button's own batch, or a Custom Button Action's rule on L2): ABS_Z reads at rest until the
+// key is let go, as a kept key is kept from the game.
+TEST_F(MergerTest, AKeptTriggerKeyHoldsTheAxisAtRest) {
+    bool keepIt = true;
+    std::vector<KeyEdge> seen;
+    m->setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return keepIt ? std::set<uint16_t>{BTN_TL2} : std::set<uint16_t>{};
+    });
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+    EXPECT_EQ(m->withheld(), (std::set<uint16_t>{BTN_TL2}));
+    EXPECT_EQ(m->shown(EV_ABS, ABS_Z), 0);
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 100}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}, {BTN_TL2, false}}));
+    EXPECT_TRUE(m->withheld().empty());
+    // Not kept: the same pull is the game's.
+    keepIt = false;
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+}
+
 // The ARC-like layout has no trigger axes: the gate has no sides and nothing changes (a
 // merged pad's triggers are BTN_TL2/BTN_TR2 keys there, withheld as before).
 TEST(Merger, NoTriggerAxesNoGate) {

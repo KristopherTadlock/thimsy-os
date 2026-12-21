@@ -27,7 +27,9 @@
 //   code its virtual pad sends, which is what the editor stores there too, is this file's reading.
 // - Every pad's buttons are covered, as gammapad's one merged pad covers every pad on Android: each
 //   controller (Chords' numbering: Thimsy Gamepad, or a mirror's player) has its own presses. A button
-//   with a rule is kept from the game (withheld), press and release, while the actions act.
+//   with a rule is kept from the game (withheld), press and release, while the actions act. An L2/R2
+//   rule on a pad whose triggers are axes only acts on the device's synthetic key (core/TriggerGate.h),
+//   at half travel, and the device holds that trigger axis at rest until it falls below three eighths.
 // - Not while the Quick Menu or the button map holds the pad (intercept on): a press then is the
 //   menu's. A press under way when the menu opens is forgotten (clear), with nothing fired.
 // - The function button (device.json pad.hotkey.button, and BTN_MODE on every pad) is never taken:
