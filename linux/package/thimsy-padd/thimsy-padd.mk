@@ -18,7 +18,7 @@ THIMSY_PADD_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/thimsy-padd
 THIMSY_PADD_SITE_METHOD = local
 # The binary compiles Nano's shared rule headers (below), which are Apache-2.0
 # as the rest of nano/ is, so legal-info saves nano/LICENSE beside padd's own.
-THIMSY_PADD_LICENSE = MIT, Apache-2.0 (Nano's shared rule headers)
+THIMSY_PADD_LICENSE = MIT, Apache-2.0 (the shared Nano rule headers)
 THIMSY_PADD_LICENSE_FILES = LICENSE nano-shared/LICENSE
 THIMSY_PADD_DEPENDENCIES = libthimsy
 THIMSY_PADD_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-shared

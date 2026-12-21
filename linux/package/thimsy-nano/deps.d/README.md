@@ -1,8 +1,9 @@
 # thimsy-nano deps.d
 
-One make fragment per feature package, `<name>.mk`, included by
-`thimsy-nano.mk` in name order (CU-REG-BUILD, docs/linux/DECISIONS.md). A
-fragment only appends:
+One make fragment per feature package, `<name>.mk`, read by
+`thimsy-nano.mk` in name order (CU-REG-BUILD, docs/linux/DECISIONS.md),
+with `$(eval $(file <...))`, not `include`: Buildroot names a package after
+the folder of the last makefile read (BUILD-14). A fragment only appends:
 
 ```make
 # deps.d/media.mk (MEDIA-CORE): Nano's media back end on FFmpeg (OA-24).

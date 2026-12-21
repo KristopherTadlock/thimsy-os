@@ -15,7 +15,7 @@
 THIMSY_ZIPARCHIVE_VERSION = f3ee062b6f56f0bfb1add915a17f245376bd7155
 THIMSY_ZIPARCHIVE_SITE = https://android.googlesource.com/platform/system/libziparchive
 THIMSY_ZIPARCHIVE_SITE_METHOD = git
-THIMSY_ZIPARCHIVE_LICENSE = Apache-2.0 (libziparchive), MIT (Thimsy's build file and libbase/liblog stand-ins)
+THIMSY_ZIPARCHIVE_LICENSE = Apache-2.0 (libziparchive), MIT (the Thimsy build file and libbase/liblog stand-ins)
 # The repository has no licence file of its own; every source carries the
 # Apache-2.0 notice. Thimsy's MIT files are in this folder (shim/, build/),
 # published with the repository (decision I41).

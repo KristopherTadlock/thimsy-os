@@ -32,10 +32,11 @@ BR2_LINUX_KERNEL_IMAGE=y
 BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 # BR2_LINUX_KERNEL_INSTALL_TARGET is not set
 
-# Firmware (decision D24): only linux-firmware files with known licences are
-# selected, and only by a family's generated fragment (thimsy-import's firmware
-# list, filtered by the policy); nothing is selected here. A file no licence
-# covers is fetched from the user's own device at install time, never shipped.
+# Firmware: selected only by a family's generated fragment, never here. Since
+# the owner's 2026-11-29 decision (DEVICE-CATALOG.md, replacing D24's licence
+# gate) every file ROCKNIX installs for the family ships, its licence recorded:
+# thimsy-import's firmware.json, installed by package/thimsy-firmware into the
+# pack's /lib/firmware (DECISIONS.md BUILD-14).
 
 # Host tools for the boot files and the cards (tools/fit.py, genimage,
 # tools/gpt_check.py).

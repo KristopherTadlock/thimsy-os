@@ -29,8 +29,9 @@ EROFS_PART = LINUX / "board" / "common" / "post-image.d" / "10-erofs.sh"
 # files, which land in usr/lib/firmware. A package of kernel modules or firmware files joins this
 # list; a program does not (it belongs in a features fragment, in the tier's root).
 # wireless-regdb: data only, regulatory.db built into RK3566's kernel (linux-extra-firmware.mk).
+# thimsy-firmware: firmware files only, the family's firmware.json list (DECISIONS.md BUILD-14).
 HW_PACKAGES = ("BR2_PACKAGE_HOST_", "BR2_PACKAGE_ROCKCHIP_RKBIN", "BR2_PACKAGE_LINUX_FIRMWARE",
-               "BR2_PACKAGE_WIRELESS_REGDB")
+               "BR2_PACKAGE_WIRELESS_REGDB", "BR2_PACKAGE_THIMSY_FIRMWARE")
 
 # mtp_plan.md section 3.2's ten options, all built in.
 GADGET = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG_USB_DWC3_DUAL_ROLE",

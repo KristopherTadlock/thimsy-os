@@ -25,6 +25,10 @@ BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/rootfs-overlay $(BR
 # builds wireless-regdb before the kernel, and linux/linux-extra-firmware.mk
 # copies each CONFIG_EXTRA_FIRMWARE file from the pack's /lib/firmware into
 # the kernel tree (ROCKNIX's pre_make_target does the same).
+#
+# The rest of the family's firmware, the ARC-D's RTL8821CS Wi-Fi and Bluetooth
+# files among it, is thimsy-firmware's, which the generated fragment selects
+# (BR2_PACKAGE_THIMSY_FIRMWARE, its family rk3566; DECISIONS.md BUILD-14).
 BR2_PACKAGE_WIRELESS_REGDB=y
 
 # U-Boot: mainline's rgxx3 board at 2026.10 (FlipBase's version; the tarball's
