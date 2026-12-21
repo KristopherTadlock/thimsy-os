@@ -596,6 +596,15 @@ fn copy_recorded(
             .get(rel)
             .is_some_and(|e| e.origin() == Origin::Packin && e.sha256() == cur);
         if origin != Origin::Packin || !ours {
+            // Nothing was written, so this source holds no claim: a
+            // later source for the same destination is judged against
+            // the card as it is, not reported identical to a file that
+            // never landed. (A dry run keeps the claim: there the
+            // card never changes, and the claim is what stops two
+            // sources both reporting copied.)
+            if !dry_run {
+                claims.remove(&rel.to_lowercase());
+            }
             return Ok(CopyOutcome::KeptChanged);
         }
     }
@@ -604,6 +613,7 @@ fn copy_recorded(
         // not fatal to the rest of the job.
         if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash) {
             rep.warn(format!("{rel}: {e:#}"));
+            claims.remove(&rel.to_lowercase());
             return Ok(CopyOutcome::KeptChanged);
         }
         rep.progress("Preparing storage", 1, 1);
@@ -768,15 +778,18 @@ fn load_record(root: &Path) -> Result<Record> {
     // only v2 records pack-in origin. Migrate on the next write.
     if record.version < 2 {
         for entry in record.files.values_mut() {
-            if let RecordEntry::Full { sha256, origin } = entry {
+            if let RecordEntry::Full { origin, .. } = entry {
                 *origin = Origin::User;
-                *sha256 = sha256.to_lowercase();
             }
         }
         record.version = 2;
-    } else {
-        for entry in record.files.values_mut() {
-            if let RecordEntry::Full { sha256, .. } = entry {
+    }
+    // Hashes compare against sha256_file's lowercase hex; a hand-edited
+    // record's upper-case hash (bare v1 entries included) must not read
+    // as a different file.
+    for entry in record.files.values_mut() {
+        match entry {
+            RecordEntry::Bare(sha256) | RecordEntry::Full { sha256, .. } => {
                 *sha256 = sha256.to_lowercase();
             }
         }
@@ -1276,5 +1289,58 @@ mod tests {
         o.confirm_root_id = Some(preview.root_id.clone().unwrap_or_default());
         prepare(&cat, &o, &rep).unwrap();
         assert!(root.join("ROMs").is_dir());
+    }
+
+    #[test]
+    fn a_kept_packin_holds_no_claim_over_the_users_file() {
+        // The pack-in cannot replace the user's different file, so it
+        // lands nothing and must hold no claim: the user's own ROM with
+        // the pack-in's bytes is then judged against the card (kept,
+        // different), not reported identical to a file never written.
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let pack = d.path().join("packins");
+        let roms = d.path().join("roms");
+        std::fs::create_dir_all(root.join("ROMs/gb")).unwrap();
+        std::fs::create_dir_all(pack.join("ROMs/gb")).unwrap();
+        std::fs::create_dir_all(roms.join("gb")).unwrap();
+        std::fs::write(root.join("ROMs/gb/game.gb"), b"mine").unwrap();
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v1").unwrap();
+        std::fs::write(roms.join("gb/game.gb"), b"v1").unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.packins = Some(pack);
+        o.roms = Some(roms);
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert!(r.kept_identical.is_empty(), "{r:?}");
+        assert_eq!(
+            r.kept_changed
+                .iter()
+                .filter(|p| *p == "ROMs/gb/game.gb")
+                .count(),
+            2
+        );
+        assert_eq!(std::fs::read(root.join("ROMs/gb/game.gb")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn a_bare_records_uppercase_hash_loads_lowercase() {
+        // v1 bare entries compare against sha256_file's lowercase hex
+        // like full entries do; a hand-edited upper-case hash is the
+        // same file, not a changed one.
+        let (d, _cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(&root).unwrap();
+        let upper = "A".repeat(64);
+        std::fs::write(
+            root.join(RECORD),
+            format!("{{\"version\":1,\"files\":{{\"ROMs/gb/game.gb\":\"{upper}\"}}}}"),
+        )
+        .unwrap();
+        let record = load_record(&root).unwrap();
+        assert_eq!(
+            record.files["ROMs/gb/game.gb"].sha256(),
+            "a".repeat(64).as_str()
+        );
     }
 }
