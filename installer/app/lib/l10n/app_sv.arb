@@ -214,5 +214,10 @@
   "connectNowTitle": "Anslut {device} nu",
   "waitingForDevice": "Installationsprogrammet väntar upp till 5 minuter på {device}. Inget har skrivits än.",
   "macAccessoryTitle": "På en Mac: tillåt tillbehöret direkt",
-  "macAccessoryBody": "Första gången {device} ansluts kan macOS fråga ”Vill du tillåta att tillbehöret ansluts?”. Nedladdningsläget varar bara några sekunder, så klicka genast på ”Tillåt”. Eller ställ in det i förväg: i Systeminställningar, Integritet och säkerhet ställer du in Tillåt att tillbehör ansluts på ”Automatiskt när den är upplåst”."
+  "macAccessoryBody": "Första gången {device} ansluts kan macOS fråga ”Vill du tillåta att tillbehöret ansluts?”. Nedladdningsläget varar bara några sekunder, så klicka genast på ”Tillåt”. Eller ställ in det i förväg: i Systeminställningar, Integritet och säkerhet ställer du in Tillåt att tillbehör ansluts på ”Automatiskt när den är upplåst”.",
+  "errTitleDriveProtected": "Det går inte att skriva till den disken",
+  "errTitleDriveTooSmall": "Det kortet är för litet",
+  "errTitleDriveChanged": "Disken har ändrats",
+  "errTitleWriteFailed": "Det gick inte att skriva kortet",
+  "errTitleVerifyFailed": "Kortet klarade inte sin kontroll"
 }

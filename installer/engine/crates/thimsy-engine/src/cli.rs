@@ -405,7 +405,7 @@ fn dispatch(
                 }
             }
             if dry_run {
-                let gpt = sdcard::read_gpt(&mut img)?;
+                let gpt = sdcard::read_image_gpt(&mut img)?;
                 let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
                 // The dry run approves this exact image, hash included.
                 let image_sha256 = match &expected_sha256 {
@@ -455,7 +455,8 @@ fn dispatch(
                 }
                 if linux.bl31_swap {
                     rep.warn(
-                        "this device needs its own BL31 swapped in (decision 18);                          that step is not part of sdcard-write yet",
+                        "this device needs its own BL31 swapped in (decision 18); \
+                         that step is not part of sdcard-write yet",
                     );
                 }
                 let r = sdcard::write_linux_card(

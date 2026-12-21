@@ -214,5 +214,10 @@
   "connectNowTitle": "Tilslut {device} nu",
   "waitingForDevice": "Installationsprogrammet venter op til 5 minutter på {device}. Intet er skrevet endnu.",
   "macAccessoryTitle": "På en Mac: Tillad tilbehøret med det samme",
-  "macAccessoryBody": "Første gang {device} tilsluttes, spørger macOS måske »Vil du tillade, at tilbehøret opretter forbindelse?«. Download-tilstanden varer kun få sekunder, så klik på »Tillad« med det samme. Du kan også indstille det på forhånd: Gå til Systemindstillinger, Anonymitet og sikkerhed, og sæt »Tillad, at tilbehør opretter forbindelse« til »Automatisk, når den er låst op«."
+  "macAccessoryBody": "Første gang {device} tilsluttes, spørger macOS måske »Vil du tillade, at tilbehøret opretter forbindelse?«. Download-tilstanden varer kun få sekunder, så klik på »Tillad« med det samme. Du kan også indstille det på forhånd: Gå til Systemindstillinger, Anonymitet og sikkerhed, og sæt »Tillad, at tilbehør opretter forbindelse« til »Automatisk, når den er låst op«.",
+  "errTitleDriveProtected": "Der kan ikke skrives til det drev",
+  "errTitleDriveTooSmall": "Det kort er for lille",
+  "errTitleDriveChanged": "Drevet har ændret sig",
+  "errTitleWriteFailed": "Det lykkedes ikke at skrive kortet",
+  "errTitleVerifyFailed": "Kortet bestod ikke sit tjek"
 }

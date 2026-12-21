@@ -455,6 +455,11 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'internal' => l.errTitleInternal,
   'busy' => l.errTitleBusy,
   'full_install_needed' => l.errTitleFullInstallNeeded,
+  'drive_protected' => l.errTitleDriveProtected,
+  'drive_too_small' => l.errTitleDriveTooSmall,
+  'drive_changed' => l.errTitleDriveChanged,
+  'write_failed' => l.errTitleWriteFailed,
+  'verify_failed' => l.errTitleVerifyFailed,
   _ => null,
 };
 
