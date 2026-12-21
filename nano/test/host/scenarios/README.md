@@ -39,7 +39,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | Step | Value | Does |
 |---|---|---|
 | `boot` | object, below | sets the jail up and starts Nano |
-| `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `exited` bool | waits until all of them hold |
+| `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `after` {fields}, `none` {fields}, `exited` bool | waits until all of them hold; `after` (with `event`): the event comes later than the last event matching it, e.g. a show after a hide; `none`: no event of the current process matches it (holds at once: wait first) |
 | `expect_prop` | {cond} | waits until the property's value (as the store keeps it) matches |
 | `expect_persist` | {cond} on a `persist.*` key | waits until `persist.props` on disk holds it |
 | `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
@@ -47,6 +47,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
 | `expect_shader` | `{"enabled": bool, "type": name\|"off"\|"unknown", "params": {suffix: number}, "orientation": "auto"\|"vertical"\|"horizontal"}` | waits until libthimsy-shade's runner reads these from the jail's store: `thimsy-shade-settings` (`make -C linux/src/libthimsy-shade tools`), named by `THIMSY_SHADE_SETTINGS`, on `persist.props` and the run dir |
 | `press` | key name or code | key down, `hold_ms` (default 80), key up, each followed by `SYN_REPORT` |
+| `events` | list of `[type, code, value]` | writes the events to `device` (default the first) as they are, no `SYN_REPORT` added: type `SYN`, `KEY` or `ABS`, code a key name (`BTN_TOUCH`), an axis (`MT_SLOT`, `MT_TRACKING_ID`, `MT_POSITION_X`, `MT_POSITION_Y`, `MT_PRESSURE`, `MT_TOUCH_MAJOR`), `REPORT` or `DROPPED`, or a number. A touchscreen's contacts (parity-13) |
 | `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
 | `barrier` | bool | turns the frame barrier on (each present then waits for a grant) or off |
 | `frames` | N | grants N presents and waits until they happened (barrier on) |
@@ -78,6 +79,11 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `emulators`: `{"cores": [...], "apps": [...], "defaults": [{"system", "core", "package",
   "intent"}]}`, the emulators that run here and the image's defaults (`FakeEmulators.h`, W8-EMU).
   Left out, no core and no app runs, so a scenario that launches lists its core.
+- `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
+  "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
+- `touch_viz_nano_draws`: false gives the firmware's answer to `platform/seams/TouchViz.h` (Android's
+  framework draws Show Touches and Pointer Location, so Nano does not); true, Linux's, by default.
+- A device's `props`: its `INPUT_PROP_*` numbers (1 is `INPUT_PROP_DIRECT`, a touchscreen).
 - `caps`: `NanoPlatform.h`'s Caps as the host answers them, by their enumerator names
   (`FakeCapabilities.h`): `{"GlobalShaders": bool, "ShaderStatusEveryCustomType": bool,
   "CustomShaders": bool}`, or `"linux"` for Linux's shader answers (true, true, false). Unset Caps
@@ -149,9 +155,12 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
+| `overlay_show_touches.jsonl` | parity-13: Show Touches on before the `--overlay` instance starts, parked from the start: the parked loop reads the setting itself; a finger on the touchscreen (read without a grab) gives a parked frame and the whole layer shown, the lift a hide after the fade; a toast with Show Touches on shares that frame (uncropped) |
+| `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
+| `overlay_touch_viz_firmware.jsonl` | parity-13: with the firmware's TouchViz answer (`touch_viz_nano_draws` false) a finger gives no parked frame and no layer |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download` and `overlay_quick_menu` are first guesses at the XMB's layout,
+The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu` and the three parity-13 overlay scenarios are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events.
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)

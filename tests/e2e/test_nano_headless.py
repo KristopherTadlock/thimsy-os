@@ -166,6 +166,24 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"feed": [{"event": [1, 2]}]}',
             '{"boot": {}}\n{"feed": [{"event": [70000, 1, 1]}]}',
             '{"boot": {}}\n{"feed": [{"key": "A"}]}',
+            # parity-13: raw device events, the settings tables, TouchViz's answer, expect after/none
+            '{"boot": {}}\n{"events": []}',
+            '{"boot": {}}\n{"events": [["ABS", "MT_POSITION_X"]]}',
+            '{"boot": {}}\n{"events": [["REL", 0, 1]]}',
+            '{"boot": {}}\n{"events": [["ABS", "WARP", 1]]}',
+            '{"boot": {}}\n{"events": [["SYN", "LATER", 0]]}',
+            '{"boot": {}}\n{"events": [["KEY", "BTN_TOUCH", 1.5]]}',
+            '{"boot": {}}\n{"events": [["SYN", "REPORT", 0]], "device": 1}',
+            '{"boot": {"settings": {"values": {"prop:x": "1"}}}}',
+            '{"boot": {"settings": {"values": {"system:": "1"}}}}',
+            '{"boot": {"settings": {"values": {"system:show_touches": 1}}}}',
+            '{"boot": {"settings": {"unsupported": ["registry"]}}}',
+            '{"boot": {"settings": {"other": {}}}}',
+            '{"boot": {"touch_viz_nano_draws": "no"}}',
+            '{"boot": {"devices": [{"node": "event1", "props": [99]}]}}',
+            '{"boot": {}}\n{"expect": {"after": {"ev": "overlay"}}}',
+            '{"boot": {}}\n{"expect": {"event": {"ev": "overlay"}, "after": {"op": "hide"}}}',
+            '{"boot": {}}\n{"expect": {"none": {"op": "show"}}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -240,6 +258,22 @@ class ScenarioFormat(util.TestCase):
                          {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False})
         boot = nano_scenario.parse('{"boot": {"caps": {"CustomShaders": false}}}')[0]["boot"]
         self.assertEqual(nano_scenario.host_config(boot)["caps"], {"CustomShaders": False})
+        # parity-13: the settings tables and TouchViz's answer pass through; a touchscreen's props.
+        self.assertNotIn("settings", nano_scenario.host_config({}))
+        self.assertNotIn("touch_viz_nano_draws", nano_scenario.host_config({}))
+        boot = nano_scenario.parse(json.dumps({"boot": {
+            "settings": {"values": {"system:show_touches": "1"}, "unsupported": ["secure:location_mode"]},
+            "touch_viz_nano_draws": False,
+            "devices": [{"node": "event0"}, {"node": "event1", "keys": ["BTN_TOUCH"], "props": [1],
+                                              "abs": [{"code": "MT_POSITION_X", "min": 0, "max": 1279}]}]}}))[0]["boot"]
+        cfg = nano_scenario.host_config(boot)
+        self.assertEqual(cfg["settings"], {"values": {"system:show_touches": "1"},
+                                           "unsupported": ["secure:location_mode"]})
+        self.assertIs(cfg["touch_viz_nano_draws"], False)
+        self.assertNotIn("props", cfg["devices"][0])
+        self.assertEqual(cfg["devices"][1]["props"], [1])
+        self.assertEqual(cfg["devices"][1]["keys"], [0x14A])
+        self.assertEqual(cfg["devices"][1]["abs"], [{"code": 0x35, "min": 0, "max": 1279}])
 
     def test_shader_settings(self):
         """expect_shader against thimsy-shade-settings' output (libthimsy-shade/tools)."""
@@ -273,6 +307,23 @@ class ScenarioFormat(util.TestCase):
         steps = nano_scenario.parse('{"boot": {"overlay": true}}\n{"feed": [{"summon": 2}, {"press": "A"}]}')
         self.assertTrue(steps[0]["boot"]["overlay"])
         self.assertEqual(len(steps[1]["feed"]), 2)
+
+    def test_event_items(self):
+        """parity-13: an "events" step's items by name, as written (no SYN_REPORT added)."""
+        items = nano_scenario.event_items([["ABS", "MT_SLOT", 1], ["ABS", "MT_TRACKING_ID", -1],
+                                           ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0], [3, 0x36, 7],
+                                           ["SYN", "DROPPED", 0]])
+        self.assertEqual(items, [(3, 0x2F, 1), (3, 0x39, -1), (1, 0x14A, 0), (0, 0, 0), (3, 0x36, 7), (0, 3, 0)])
+        steps = nano_scenario.parse('{"boot": {}}\n{"events": [["SYN", "REPORT", 0]], "device": "event1"}')
+        self.assertEqual(steps[1]["_kind"], "events")
+        self.assertEqual(steps[1]["device"], "event1")
+
+    @unittest.skipUnless(struct.calcsize("l") == 8, "struct input_event's 64-bit layout")
+    def test_raw_events(self):
+        data = nano_scenario.raw_events([(3, 0x35, 640), (0, 0, 0)], now=3.25)
+        self.assertEqual(len(data), 48)
+        self.assertEqual(struct.unpack("llHHi", data[:24]), (3, 250000, 3, 0x35, 640))
+        self.assertEqual(struct.unpack("llHHi", data[24:])[2:], (0, 0, 0))
 
     def test_input_events(self):
         data = nano_scenario.input_events(0x130, 1, now=12.5)
