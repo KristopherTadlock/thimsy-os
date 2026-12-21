@@ -1321,6 +1321,35 @@ void calibratingKeyClearStale() {
     property_get(padxform::kCalibratingKey, v, "");
     if (!strcmp(v, "1")) property_set(padxform::kCalibratingKey, "0");
 }
+
+// The parked overlay's summon as a pollable fd (parity-13): while Show Touches or Pointer Location
+// adds the touchscreen to the parked wait (Linux), show_overlay must still wake it at once (the
+// Quick Menu and the power-hold raise are always reachable). A property wait can't join a poll set,
+// so one helper thread, started with the first such wait and living as long as the process, waits
+// on show_overlay's serial and writes an eventfd at each change (as idleWait's helper does for the
+// global serial). Android never adds the touchscreen, so it never starts this. -1 when unavailable.
+int showOverlayWakeFd(const prop_info* pi) {
+    static int sFd = -1;
+    if (sFd >= 0 || pi == nullptr) return sFd;
+    const int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (fd < 0) return -1;
+    sFd = fd;
+    std::thread([pi, fd] {
+        nanoThreadNormalPriority();
+        uint32_t serial = 0;   // the first wait returns the live serial at once
+        __system_property_wait(pi, serial, &serial, nullptr);
+        for (;;) {
+            uint32_t next = serial;
+            if (!__system_property_wait(pi, serial, &next, nullptr)) { usleep(250000); continue; }
+            if (next == serial) continue;
+            serial = next;
+            const uint64_t one = 1;
+            ssize_t n = write(fd, &one, sizeof(one));
+            (void)n;
+        }
+    }).detach();
+    return sFd;
+}
 }  // namespace
 
 bool NanoMenu::threadLoop() {
@@ -4156,6 +4185,10 @@ if (sRingPrimedCount >= 2) {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
+                // Show Touches / Pointer Location's settings (parity-13): parked, idleSleepTick does not run,
+                // so a row changed at the home or in an earlier Quick Menu is read here (once a second;
+                // nothing where Nano does not draw them, as on Android).
+                touchVizSettingsTick();
                 bannerParkedTick();   // an app's toast or a notice over the app, layer only (NanoMenuRender.cpp)
                 touchVizParkedTick(); // Show Touches / Pointer Location over the game (parity-13)
                 // A platform that lights a two-panel device's bottom panel itself (Linux's overlay on its lease,
@@ -4467,10 +4500,22 @@ if (sRingPrimedCount >= 2) {
                 static uint32_t sShowSerial = 0;
                 if (!sShowPi)
                     sShowPi = __system_property_find("sys.gammaos.nano.show_overlay");
-                const int touchVizFd = touchVizParkedFd();   // parity-13: a touch wakes the parked wait
-                if (touchVizFd >= 0) {
-                    pollfd pfd{touchVizFd, POLLIN, 0};
-                    poll(&pfd, 1, 250);   // the same 250 ms safety re-poll, woken by touch
+                // Show Touches / Pointer Location (parity-13, Linux only: Android never opens the
+                // touchscreen here) add the touchscreen to the wait, beside show_overlay, never in its
+                // place: a property wait can't join a poll set, so a helper thread waits on it and
+                // wakes an eventfd (showOverlayWakeFd). Within a frame of a parked draw the touchscreen
+                // stays out, so a moving finger wakes this loop at most 30 times a second.
+                const int touchVizFd = touchVizParkedFd();
+                const int summonFd = touchVizFd >= 0 ? showOverlayWakeFd(sShowPi) : -1;
+                if (touchVizFd >= 0 && summonFd >= 0) {
+                    bool withTouch = true;
+                    const int waitMs = touchVizWaitMs(withTouch);
+                    pollfd pfds[2] = {{summonFd, POLLIN, 0}, {touchVizFd, POLLIN, 0}};
+                    if (poll(pfds, withTouch ? 2 : 1, waitMs) > 0 && (pfds[0].revents & POLLIN)) {
+                        uint64_t wakes = 0;
+                        ssize_t n = read(summonFd, &wakes, sizeof(wakes));   // drained: overlayPoll reads the property
+                        (void)n;
+                    }
                 } else if (sShowPi) {
                     // Block until the property's serial advances past the last one
                     // we observed (or 250ms). sShowSerial starts at 0, so the first
@@ -4496,16 +4541,23 @@ if (sRingPrimedCount >= 2) {
                 // whatever the home set. Run it here too, throttled to ~1s (this path
                 // wakes ~every 250ms) so the foreground-package dumpsys probe does not
                 // steal CPU from the running game.
+                // By time, not by wakes: a touch wakes this loop more often (Show Touches, parity-13).
                 {
-                    static unsigned sParkOrientCounter = 0;
-                    if ((sParkOrientCounter++ & 3u) == 0) orientationTick();
+                    static int64_t sParkOrientMs = 0;
+                    const int64_t parkNowMs = android::uptimeMillis();
+                    if (sParkOrientMs == 0 || parkNowMs - sParkOrientMs >= 1000) {
+                        sParkOrientMs = parkNowMs > 0 ? parkNowMs : 1;
+                        orientationTick();
+                    }
                 }
                 // Dual screen: a monitor plugged in or out behind the game, checked about once a
                 // second, and the displays followed. Nothing is raised for it (owner, 2026-12-08: no
                 // Quick Menu by itself on a plug-in; the game keeps the controller, NanoInputMode.h).
                 {
-                    static unsigned sParkDisplayCounter = 0;
-                    if ((sParkDisplayCounter++ & 3u) == 0) {   // ~1 s
+                    static int64_t sParkDisplayMs = 0;
+                    const int64_t parkNowMs = android::uptimeMillis();
+                    if (sParkDisplayMs == 0 || parkNowMs - sParkDisplayMs >= 1000) {   // ~1 s, by time
+                        sParkDisplayMs = parkNowMs > 0 ? parkNowMs : 1;
                         std::vector<uint64_t> ids;
                         for (const PhysicalDisplayId& id : SurfaceComposerClient::getPhysicalDisplayIds())
                             ids.push_back(id.value);
@@ -4513,9 +4565,7 @@ if (sRingPrimedCount >= 2) {
                                 android::base::GetProperty("persist.gammaos.display.mode", "docked");
                         mParkIds = std::move(ids);
                         mParkMode = mode;
-                    }
-                    if ((sParkDisplayCounter & 3u) == 1 && (mDualPanel || mParkMode == "dual")) {   // the same pass
-                        followDisplay0();
+                        if (mDualPanel || mParkMode == "dual") followDisplay0();   // the same pass
                     }
                 }
                 panelAppTick();   // dual screen: the panel's app exiting while a game runs

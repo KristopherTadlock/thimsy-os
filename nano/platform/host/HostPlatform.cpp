@@ -57,6 +57,7 @@
 #include "FakeBoot.h"  // W6-boot
 #include "FakeCapabilities.h"  // W6-caps
 #include "FakeSettings.h"  // W6-caps
+#include "platform/seams/TouchViz.h"  // parity-13: the config's touch_viz_nano_draws
 
 namespace nanohost {
 
@@ -159,6 +160,9 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     std::unique_ptr<nanoplat::Capabilities> caps = createFakeCapabilities(cfg.caps);   // W6-caps
     std::unique_ptr<nanoplat::Settings> settings = createFakeSettings(cfg.settings);   // W6-caps
     std::unique_ptr<nanoplat::Emulators> emulators = makeFakeEmulators(cfg.emulators);   // W8-EMU
+    // parity-13: whether Nano draws Show Touches and Pointer Location (Linux's answer unless the
+    // config gives the firmware's).
+    nanoseam::touchviz::setNanoDrawsForTest(cfg.touchVizNanoDraws);
     std::unique_ptr<nanoplat::Platform> platform(new HostPlatform(std::move(cfg)));
     // The services, one line each (G7 steps).
     platform->display = createFakeDisplay(createHostDrm());  // G7-display

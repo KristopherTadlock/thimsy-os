@@ -34,7 +34,9 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <setjmp.h>
+#include <sys/ioctl.h>   // the parked touchscreen's EVIOCG* (parity-13)
 #include <unistd.h>
 #include <vector>
 #include <thread>   // render-thread watchdog
@@ -86,8 +88,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
-#include "platform/seams/OverlayLayer.h"
-#include "platform/seams/TouchViz.h"   // who draws Show Touches / Pointer Location (parity-13)   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
+#include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
+#include "platform/seams/TouchViz.h"   // who draws Show Touches / Pointer Location (parity-13)
 #include "platform/seams/Panels.h"   // how many built-in panels, where the platform knows (CU-DUAL-PANEL-2)
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
@@ -5976,15 +5978,33 @@ void NanoMenu::touchVizFrame() {
     drawTouchViz();
 }
 
+// NanoTouchViz.h's EvdevBatch names the evdev codes itself (no kernel header in the model).
+static_assert(nanotouchviz::kEvSyn == EV_SYN && nanotouchviz::kEvKey == EV_KEY && nanotouchviz::kEvAbs == EV_ABS,
+              "EvdevBatch's event types");
+static_assert(nanotouchviz::kSynReport == SYN_REPORT && nanotouchviz::kSynDropped == SYN_DROPPED,
+              "EvdevBatch's SYN codes");
+static_assert(nanotouchviz::kBtnTouch == BTN_TOUCH && nanotouchviz::kAbsMtSlot == ABS_MT_SLOT &&
+              nanotouchviz::kAbsMtTouchMajor == ABS_MT_TOUCH_MAJOR &&
+              nanotouchviz::kAbsMtPositionX == ABS_MT_POSITION_X &&
+              nanotouchviz::kAbsMtPositionY == ABS_MT_POSITION_Y &&
+              nanotouchviz::kAbsMtTrackingId == ABS_MT_TRACKING_ID &&
+              nanotouchviz::kAbsMtPressure == ABS_MT_PRESSURE,
+              "EvdevBatch's touch codes");
+
 // The parked touchscreen: opened read-only without EVIOCGRAB, so the game still gets every
 // event (an evdev node delivers each event to every reader that has not grabbed it). A game
-// that grabs the touchscreen itself starves the dots; that is logged once and accepted.
+// that grabs the touchscreen itself starves the dots (PARITY, CU-PARITY-13-2). The node is
+// searched for once per park; when none can be opened the search waits 5 s before the next.
+// Opened, its backlog is dropped and the contacts already down are read from the device.
 int NanoMenu::touchVizParkedFd() {
     if (!nanoseam::touchviz::nanoDraws()) return -1;
     if (!mShowTouches.load() && !mPointerLocation.load()) return -1;
     if (mTouchVizFd >= 0) return mTouchVizFd;
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    if (mTouchVizScanMs != 0 && nowMs - mTouchVizScanMs < 5000) return -1;
     DIR* dir = opendir("/dev/input");
-    if (!dir) return -1;
+    if (!dir) { mTouchVizScanMs = nowMs > 0 ? nowMs : 1; return -1; }
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
     while (dirent* e = readdir(dir)) {
         if (strncmp(e->d_name, "event", 5) != 0) continue;
         char path[64];
@@ -5993,35 +6013,76 @@ int NanoMenu::touchVizParkedFd() {
         if (fd < 0) continue;
         char name[128] = {};
         ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
-        unsigned long absBits[(ABS_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
-        unsigned long keyBits[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
-        const bool isTouch =
-            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absBits)), absBits) >= 0 &&
-            ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0 &&
-            (absBits[ABS_MT_POSITION_X / (8 * sizeof(long))] >>
-             (ABS_MT_POSITION_X % (8 * sizeof(long)))) & 1UL &&
-            (keyBits[BTN_TOUCH / (8 * sizeof(long))] >> (BTN_TOUCH % (8 * sizeof(long)))) & 1UL &&
-            strcmp(name, "virtual_gamepad") != 0;
+        unsigned long absBits[(ABS_CNT + kBits - 1) / kBits] = {};
+        unsigned long keyBits[(KEY_CNT + kBits - 1) / kBits] = {};
+        unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
+        const bool hasBits = ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absBits)), absBits) >= 0 &&
+                             ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0;
+        auto bit = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        // A touchscreen as pollInput's touchPanel takes one: direct, or at least not a pointer or a
+        // button pad (a pad's touchpad). The vendor joypad's "virtual_gamepad" is no touchscreen.
+        bool direct = true;
+        if (ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0)
+            direct = bit(props, INPUT_PROP_DIRECT) ||
+                     !(bit(props, INPUT_PROP_POINTER) || bit(props, INPUT_PROP_BUTTONPAD));
+        const bool isTouch = hasBits && bit(absBits, ABS_MT_POSITION_X) && bit(keyBits, BTN_TOUCH) && direct &&
+                             strcmp(name, "virtual_gamepad") != 0;
         if (!isTouch) { close(fd); continue; }
         struct input_absinfo ax {}, ay {};
-        if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0) {
-            mTouchVizMinX = ax.minimum; mTouchVizMaxX = ax.maximum;
-            if (mTouchMaxX <= mTouchMinX) { mTouchMinX = ax.minimum; mTouchMaxX = ax.maximum; }
+        if (mTouchMaxX <= mTouchMinX && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > ax.minimum) {
+            mTouchMinX = ax.minimum; mTouchMaxX = ax.maximum;
         }
-        if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0) {
-            mTouchVizMinY = ay.minimum; mTouchVizMaxY = ay.maximum;
-            if (mTouchMaxY <= mTouchMinY) { mTouchMinY = ay.minimum; mTouchMaxY = ay.maximum; }
+        if (mTouchMaxY <= mTouchMinY && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum) {
+            mTouchMinY = ay.minimum; mTouchMaxY = ay.maximum;
         }
         mTouchVizFd = fd;
         ALOGI("touch viz: parked reader on %s (%s), no grab", path, name);
         break;
     }
     closedir(dir);
-    if (mTouchVizFd < 0 && !mTouchVizGrabLogged) {
-        mTouchVizGrabLogged = true;
-        ALOGI("touch viz: no touchscreen node readable parked; dots over a game unavailable");
+    if (mTouchVizFd < 0) {
+        mTouchVizScanMs = nowMs > 0 ? nowMs : 1;
+        if (!mTouchVizScanLogged) {
+            mTouchVizScanLogged = true;
+            ALOGI("touch viz: no touchscreen node readable parked; dots over a game unavailable");
+        }
+        return -1;
     }
+    mTouchVizScanMs = 0;
+    // What queued before this park is not drawn: read to EAGAIN and dropped, then the contacts down
+    // now come from the device.
+    mTouchVizParkedBatch.reset(mTouchViz, nowMs);
+    touchVizSetupBatch(mTouchVizFd, mTouchVizParkedBatch);
+    input_event drop[64];
+    while (read(mTouchVizFd, drop, sizeof(drop)) > 0) {}
+    if (touchVizReadDevice(mTouchVizFd, mTouchVizParkedBatch)) mTouchVizPending = true;
     return mTouchVizFd;
+}
+
+// The parked reader goes: on a raise (the shown overlay reads the touchscreen through pollInput,
+// and an fd left open meanwhile would queue a backlog for the next park) and when both settings go
+// off. Its contacts are let go.
+void NanoMenu::touchVizParkedClose() {
+    if (mTouchVizParkedBatch.reset(mTouchViz, (int64_t)uptimeMillis())) mTouchVizPending = true;
+    if (mTouchVizFd >= 0) { close(mTouchVizFd); mTouchVizFd = -1; }
+    mTouchVizScanMs = 0;   // the next park searches at once
+}
+
+// The parked wait's timeout while the touchscreen is in it (NanoMenu.cpp's parked loop). Within a
+// frame (33 ms) of a parked draw the touchscreen stays out of the wait, so a moving finger (60 to
+// 120 reports a second) wakes the loop at most 30 times a second, not at every report; a summon
+// still wakes it at once. A change held back by that cap, or a disc fading, is drawn when the frame
+// is up; otherwise the wait is the loop's usual 250 ms.
+int NanoMenu::touchVizWaitMs(bool& withTouch) {
+    withTouch = true;
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    const int64_t since = nowMs - mTouchVizDrawMs;
+    const bool redraw = !mTouchVizBlocked && (mTouchVizPending || mTouchViz.fading(mShowTouches.load(), nowMs));
+    if (mTouchVizLayerShown && since >= 0 && since < kTouchVizFrameMs) {
+        withTouch = false;
+        return (int)(kTouchVizFrameMs - since);
+    }
+    return redraw ? 0 : 250;
 }
 
 void NanoMenu::touchVizParkedTick() {
@@ -6030,60 +6091,59 @@ void NanoMenu::touchVizParkedTick() {
     const bool show = mShowTouches.load();
     const bool pointer = mPointerLocation.load();
     if (!show && !pointer) {
-        if (mTouchVizLayerShown) { bannerLayerRelease(true); mTouchVizLayerShown = false; }
-        if (mTouchVizFd >= 0) { close(mTouchVizFd); mTouchVizFd = -1; }
+        if (mTouchVizLayerShown) bannerLayerRelease(true);
+        touchVizParkedClose();
+        mTouchVizPending = false;
         return;
     }
-    // Drain the touchscreen (no grab: the game keeps every event).
+    // Drain the touchscreen (no grab: the game keeps every event), a report at a time.
     const int fd = touchVizParkedFd();
-    bool changed = false;
     if (fd >= 0) {
-        input_event ev;
-        const int64_t nowMs = (int64_t)uptimeMillis();
-        while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
-            if (ev.type == EV_ABS && ev.code == ABS_MT_SLOT) {
-                mTouchVizSlot = ev.value;
-            } else if (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID) {
-                if (ev.value < 0 && mTouchViz.contact(mTouchVizSlot).down) {
-                    mTouchViz.up(mTouchVizSlot, nowMs);
-                    changed = true;
-                }
-            } else if (ev.type == EV_ABS &&
-                       (ev.code == ABS_MT_POSITION_X || ev.code == ABS_MT_POSITION_Y)) {
-                // Stash raw positions in the panel slots touchVizFeed would use, then map.
-                TouchPanel& p = touchPanel(fd);
-                if (mTouchVizSlot >= 0 && mTouchVizSlot < kTouchSlots) {
-                    if (ev.code == ABS_MT_POSITION_X) p.sx[mTouchVizSlot] = ev.value;
-                    else p.sy[mTouchVizSlot] = ev.value;
-                    float px, py;
-                    if (touchMapRaw(p.sx[mTouchVizSlot], p.sy[mTouchVizSlot], px, py)) {
-                        if (mTouchViz.contact(mTouchVizSlot).down)
-                            mTouchViz.move(mTouchVizSlot, px, py, nowMs);
-                        else
-                            mTouchViz.down(mTouchVizSlot, px, py, nowMs);
-                        changed = true;
-                    }
-                }
-            } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 0) {
-                for (int slot = 0; slot < nanotouchviz::kMaxSlots; slot++) {
-                    if (mTouchViz.contact(slot).down) { mTouchViz.up(slot, nowMs); changed = true; }
-                }
+        input_event evs[64];
+        ssize_t n;
+        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); };
+        while ((n = read(fd, evs, sizeof(evs))) > 0) {
+            const int64_t nowMs = (int64_t)uptimeMillis();
+            for (ssize_t i = 0; i < n / (ssize_t)sizeof(input_event); i++) {
+                const input_event& ev = evs[i];
+                if (ev.type == EV_ABS || (ev.type == EV_KEY && ev.code == BTN_TOUCH))
+                    mTouchFromPointer = false;   // a real finger: touchMapRaw maps the digitizer, not the cursor
+                if (mTouchVizParkedBatch.feed(mTouchViz, ev.type, ev.code, ev.value, nowMs, map))
+                    mTouchVizPending = true;
             }
+        }
+        const int err = n < 0 ? errno : 0;
+        if (err == ENODEV) {   // the touchscreen went: searched for again
+            ALOGI("touch viz: parked reader's device went");
+            touchVizParkedClose();
+        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizParkedBatch)) {
+            // A drop (SYN_DROPPED): the queue is read to its end, so the device's state is now's.
+            mTouchVizPending = true;
         }
     }
     const int64_t nowMs = (int64_t)uptimeMillis();
-    const bool wantLayer = mTouchViz.layerShown(show, pointer, nowMs) ||
-                           (mBanner.up && mPromptOwner);
+    const bool bannerWanted = mBanner.up && mPromptOwner;
+    const bool wantLayer = mTouchViz.layerShown(show, pointer, nowMs) || bannerWanted;
     if (!wantLayer) {
-        if (mTouchVizLayerShown) { bannerLayerRelease(true); mTouchVizLayerShown = false; }
+        if (mTouchVizLayerShown) bannerLayerRelease(true);
+        mTouchVizPending = false;
         return;
     }
+    // Something else has the layer or the screen: nothing is drawn, and the wait does not hurry for
+    // a held-back change (touchVizWaitMs), it is drawn once the layer can be had again.
+    mTouchVizBlocked = true;
     if (mTopRingShown || !mDisplayShown || mSurface == EGL_NO_SURFACE) return;
     if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return;
-    // 30 draws a second over a game (overlay.md 7.3), unless the layer is newly wanted.
-    if (mTouchVizLayerShown && !changed && nowMs - mTouchVizDrawMs < 33) return;
-    if (mTouchVizLayerShown && nowMs - mTouchVizDrawMs < 33) return;
-    if (!nanoseam::overlaylayer::ready()) return;
+    mTouchVizBlocked = false;
+    // Drawn only when something changed: a report, the banner, a fading disc, or the layer newly
+    // wanted. Pointer Location's bar alone over a still game costs nothing per frame.
+    const int64_t bannerGen = bannerWanted ? mBanner.cur.gen : 0;
+    const bool needDraw = !mTouchVizLayerShown || mTouchVizPending || bannerGen != mTouchVizBannerGen ||
+                          mTouchViz.fading(show, nowMs);
+    if (!needDraw) return;
+    // 30 draws a second over a game at most (overlay.md 7.3); the wait wakes when the frame is up.
+    if (mTouchVizLayerShown && nowMs - mTouchVizDrawMs < kTouchVizFrameMs) return;
+    if (!nanoseam::overlaylayer::ready()) { mTouchVizBlocked = true; return; }
     if (mUiOnPanel) uiToPanel(false);
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     nanoTargetViewport(mWidth, mHeight);
@@ -6095,15 +6155,21 @@ void NanoMenu::touchVizParkedTick() {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glEnable(GL_BLEND);
-    if (mBanner.up && mPromptOwner) drawBanner();   // one shared parked frame
+    if (bannerWanted) drawBanner();   // one shared parked frame
     drawTouchViz();
     glDisable(GL_BLEND);
     nanoseam::overlaylayer::present(mDisplay, mSurface);
+    // The whole layer (no crop): the dots go anywhere. Shown with its first frame; after that the
+    // layer stays as it is, until something else takes it (a raise, the focus ring), which clears
+    // mTouchVizLayerShown (bannerLayerRelease, overlayHide), so the next frame shows it again.
     nanoseam::overlaylayer::setCrop(0, 0, 0, 0,
                                     mTouchVizLayerShown ? nanoseam::overlaylayer::Visibility::Keep
                                                         : nanoseam::overlaylayer::Visibility::Show);
     mTouchVizLayerShown = true;
     mBannerLayerShown = true;   // the layer is ours now; bannerLayerRelease hides it
+    mBannerDrawnGen = bannerGen;
+    mTouchVizBannerGen = bannerGen;
+    mTouchVizPending = false;
     mTouchVizDrawMs = nowMs;
 }
 
@@ -6156,6 +6222,10 @@ void NanoMenu::bannerLayerRelease(bool hide) {
     }
     mBannerLayerShown = false;
     mBannerDrawnGen = 0;
+    // The touch dots shared this layer (parity-13): whoever takes it now, their next parked frame
+    // shows it again (Visibility::Show), never Keep on a layer someone else hid.
+    mTouchVizLayerShown = false;
+    mTouchVizBannerGen = 0;
 }
 
 // Called from bannerParkedTick only, just after the seam's ready() (which, on Linux, bound the layer's

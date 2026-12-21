@@ -1020,12 +1020,23 @@ void NanoMenu::idleSleepTick() {
     publishScreenHold(nanoidle::holdScreen(st));
     st.panelApp = !mPanelApp.empty();   // dual screen: an app on the panel (Android's own timeout applies)
 
+    // Show Touches and Pointer Location, where Nano draws them (Linux): a store read once a
+    // second, nothing on Android (parity-13).
+    touchVizSettingsTick();
+
     const bool owns = nanoidle::ownsTimeout(mOverlayMode);
     publishOwnTimeout(nanoidle::pinsForOwnTimer(owns, st));
+    if (!owns) {
+        idleUndim();   // the home went over to SurfaceFlinger while dimmed
+        return;
+    }
+    if (mInDrmSleep.load(std::memory_order_relaxed)) return;
+    if (!property_get_bool("sys.boot_completed", false)) return;   // settings + PowerManager not up
+
     // The settings are read through the settings shell (a popen), never on the
     // render thread: refresh them from a short-lived worker every 15 s so a change
-    // made in Settings takes effect within that. Developer Options ride along
-    // (parity-13), including for the overlay, whose parked touch layer reads them.
+    // made in Settings takes effect within that. Stay Awake While Charging rides
+    // along (parity-13): only a home that owns the timer reads it.
     const int64_t nowMs = android::uptimeMillis();
     if ((mIdleSleepTimeoutMs.load() == -2 || nowMs - mIdleSleepReadMs >= 15000)
         && !mIdleSleepReading.exchange(true)) {
@@ -1036,18 +1047,9 @@ void NanoMenu::idleSleepTick() {
             mIdleSleepTimeoutMs.store(nanoidle::timeoutFromSetting(atoll(v.c_str())));
             mStayAwakeSetting.store(nanoidle::stayAwakeSettingOn(
                 readSettingValue(SettingSource::kGlobal, "stay_on_while_plugged_in", "0")));
-            mShowTouches.store(readSettingValue(SettingSource::kSystem, "show_touches", "0") == "1");
-            mPointerLocation.store(
-                readSettingValue(SettingSource::kSystem, "pointer_location", "0") == "1");
             mIdleSleepReading.store(false);
         }).detach();
     }
-    if (!owns) {
-        idleUndim();   // the home went over to SurfaceFlinger while dimmed
-        return;
-    }
-    if (mInDrmSleep.load(std::memory_order_relaxed)) return;
-    if (!property_get_bool("sys.boot_completed", false)) return;   // settings + PowerManager not up
     const int64_t timeoutMs = mIdleSleepTimeoutMs.load();
     if (timeoutMs <= 0) { idleUndim(); return; }   // unknown yet, or Never
 
@@ -1133,28 +1135,122 @@ void NanoMenu::noteDeveloperOptionWrite(const std::string& key, const std::strin
         mPointerLocation.store(val == "1");
 }
 
-// The home/menu contacts into the Show Touches / Pointer Location model, at a SYN_REPORT,
-// in panel pixels after the existing touch mounting (touchMapRaw), so the dots land under
-// the finger in every rotation. Only where Nano draws them (the seam).
+// Show Touches and Pointer Location's two settings (parity-13), only where Nano draws them: on
+// Linux each is a property store read, so once a second on the render thread costs nothing a
+// frame would notice; on Android nanoDraws() is false and nothing is read (each read there is a
+// `settings get` process). Called by idleSleepTick (the home, the shown overlay) and by the
+// parked overlay's loop, so a row changed in another Nano process (the home, or the Quick Menu
+// over the last game) shows within a second. The first call reads at once. When both go off, the
+// contacts and the parked reader go too.
+void NanoMenu::touchVizSettingsTick() {
+    if (!nanoseam::touchviz::nanoDraws()) return;
+    const int64_t nowMs = android::uptimeMillis();
+    if (mTouchVizSettingsMs == 0 || nowMs - mTouchVizSettingsMs >= 1000) {
+        mTouchVizSettingsMs = nowMs > 0 ? nowMs : 1;
+        mShowTouches.store(readSettingValue(SettingSource::kSystem, "show_touches", "0") == "1");
+        mPointerLocation.store(readSettingValue(SettingSource::kSystem, "pointer_location", "0") == "1");
+    }
+    const bool active = mShowTouches.load() || mPointerLocation.load();
+    if (mTouchVizActive && !active) {
+        for (auto& kv : mTouchVizBatches) kv.second.reset(mTouchViz, nowMs);
+        mTouchVizBatches.clear();
+        touchVizParkedClose();
+        mTouchViz.clear();
+        requestFrame();   // the last dots go from the home's frame
+    }
+    mTouchVizActive = active;
+}
+
+// A touchscreen's own events at the home and in Nano's menus (pollInput, after its touch routing:
+// a panel whose touch Nano ignores feeds nothing), gathered a report at a time (EvdevBatch).
+void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
+    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!mShowTouches.load() && !mPointerLocation.load()) return;
+    auto it = mTouchVizBatches.find(fd);
+    if (it == mTouchVizBatches.end()) {
+        it = mTouchVizBatches.emplace(fd, nanotouchviz::EvdevBatch{}).first;
+        touchVizSetupBatch(fd, it->second);
+    }
+    it->second.feed(mTouchViz, type, code, value, android::uptimeMillis(),
+                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+}
+
+// The report's contacts into the model, at its SYN_REPORT, in panel pixels after the existing
+// touch mounting (touchMapRaw), so the dots land under the finger in every rotation. Only a
+// touchscreen's report (never a pad's), and only where Nano draws them (the seam).
 void NanoMenu::touchVizFeed(int fd) {
     if (!nanoseam::touchviz::nanoDraws()) return;
     if (!mShowTouches.load() && !mPointerLocation.load()) return;
-    TouchPanel& p = touchPanel(fd);
-    if (!p.direct) return;
-    const int64_t nowMs = android::uptimeMillis();
-    for (int slot = 0; slot < kTouchSlots; slot++) {
-        const bool down = p.mt ? p.id[slot] >= 0 : (slot == 0 && p.btn);
-        const bool was = mTouchViz.contact(slot).down;
-        if (down) {
-            float px, py;
-            if (!touchMapRaw(p.sx[slot], p.sy[slot], px, py)) continue;
-            if (was) mTouchViz.move(slot, px, py, nowMs);
-            else mTouchViz.down(slot, px, py, nowMs);
-        } else if (was) {
-            mTouchViz.up(slot, nowMs);
-        }
+    auto panel = mTouchPanels.find(fd);
+    if (panel == mTouchPanels.end() || !panel->second.direct) return;
+    auto it = mTouchVizBatches.find(fd);
+    if (it == mTouchVizBatches.end()) return;
+    if (it->second.feed(mTouchViz, EV_SYN, SYN_REPORT, 0, android::uptimeMillis(),
+                        [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); }))
+        requestFrame();
+}
+
+// SYN_DROPPED on a touchscreen: pollInput skips its events through the next SYN_REPORT, so the
+// batch drops its partial report; touchVizResync reads the device back at that report.
+void NanoMenu::touchVizDropped(int fd) {
+    auto it = mTouchVizBatches.find(fd);
+    if (it == mTouchVizBatches.end()) return;
+    it->second.feed(mTouchViz, EV_SYN, SYN_DROPPED, 0, android::uptimeMillis(),
+                    [](int, int, float&, float&) { return false; });
+}
+
+void NanoMenu::touchVizResync(int fd) {
+    auto it = mTouchVizBatches.find(fd);
+    if (it == mTouchVizBatches.end() || !it->second.needsResync()) return;
+    if (touchVizReadDevice(fd, it->second)) requestFrame();
+}
+
+void NanoMenu::touchVizGone(int fd) {
+    auto it = mTouchVizBatches.find(fd);
+    if (it == mTouchVizBatches.end()) return;
+    if (it->second.reset(mTouchViz, android::uptimeMillis())) requestFrame();
+    mTouchVizBatches.erase(it);
+}
+
+// A touchscreen's pressure and touch-major ranges and whether it has slots, for its batch.
+void NanoMenu::touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b) {
+    struct input_absinfo a{};
+    const int pressureMax = ioctl(fd, EVIOCGABS(ABS_MT_PRESSURE), &a) == 0 && a.maximum > 0 ? a.maximum : 0;
+    a = {};
+    const int majorMax = ioctl(fd, EVIOCGABS(ABS_MT_TOUCH_MAJOR), &a) == 0 && a.maximum > 0 ? a.maximum : 0;
+    b.setRanges(pressureMax, majorMax);
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    unsigned long abs[(ABS_CNT + kBits - 1) / kBits] = {};
+    b.setSlotted(ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs) >= 0 &&
+                 ((abs[ABS_MT_SLOT / kBits] >> (ABS_MT_SLOT % kBits)) & 1UL) != 0);
+}
+
+// The device's contacts as it holds them now (after a drop, or as the parked reader starts), as
+// touchResync reads them: a device that can't be read has nothing down. True when the model changed.
+bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
+    constexpr int kSlots = nanotouchviz::kMaxSlots;
+    struct { uint32_t code; int32_t v[kSlots]; } mt{};
+    int ids[kSlots], xs[kSlots] = {}, ys[kSlots] = {};
+    std::fill(ids, ids + kSlots, -1);
+    int n = 0;
+    mt.code = ABS_MT_TRACKING_ID;
+    std::fill(mt.v, mt.v + kSlots, -1);
+    if (ioctl(fd, EVIOCGMTSLOTS(sizeof(mt)), &mt) >= 0) {
+        std::copy(mt.v, mt.v + kSlots, ids);
+        n = kSlots;
+        mt.code = ABS_MT_POSITION_X;
+        if (ioctl(fd, EVIOCGMTSLOTS(sizeof(mt)), &mt) >= 0) std::copy(mt.v, mt.v + kSlots, xs);
+        mt.code = ABS_MT_POSITION_Y;
+        if (ioctl(fd, EVIOCGMTSLOTS(sizeof(mt)), &mt) >= 0) std::copy(mt.v, mt.v + kSlots, ys);
     }
-    mDisplayDirty = true;
+    struct input_absinfo a{};
+    const int slot = ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) == 0 ? a.value : 0;
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    unsigned long keys[(KEY_CNT + kBits - 1) / kBits] = {};
+    const bool btn = ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
+                     ((keys[BTN_TOUCH / kBits] >> (BTN_TOUCH % kBits)) & 1UL) != 0;
+    return b.resync(mTouchViz, slot, btn, ids, xs, ys, n, android::uptimeMillis(),
+                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
 }
 
 void NanoMenu::idleUndim() {
@@ -2012,6 +2108,7 @@ void NanoMenu::touchResync(int onlyFd, bool discarded) {
 
 // A removed device: its panel is forgotten (its fd number may come back), with no ioctl on any other.
 void NanoMenu::touchPanelGone(int fd) {
+    touchVizGone(fd);   // Show Touches / Pointer Location's contacts on it (parity-13)
     mTouchResyncFds.erase(std::remove(mTouchResyncFds.begin(), mTouchResyncFds.end(), fd), mTouchResyncFds.end());
     auto it = mTouchPanels.find(fd);
     if (it == mTouchPanels.end()) return;
@@ -3294,6 +3391,7 @@ void NanoMenu::pollInput() {
                 if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
                     inputEventsLost(fd);
                     mInputResync.insert(fd);
+                    touchVizDropped(fd);   // the touch dots' partial report goes too (parity-13)
                     continue;
                 }
                 if (mInputResync.count(fd)) {
@@ -3303,6 +3401,7 @@ void NanoMenu::pollInput() {
                         // one build on its slot and contacts.
                         auto rs = std::find(mTouchResyncFds.begin(), mTouchResyncFds.end(), fd);
                         if (rs != mTouchResyncFds.end()) { mTouchResyncFds.erase(rs); touchResync(fd, true); }
+                        touchVizResync(fd);   // and the touch dots' (parity-13)
                     }
                     continue;
                 }
@@ -3631,6 +3730,7 @@ void NanoMenu::pollInput() {
                     touchResync(-1);
                 }
                 if (!touchPanel(fd).direct) continue;   // a pad's touchpad
+                touchVizEvent(fd, ev.type, ev.code, ev.value);   // Show Touches / Pointer Location (parity-13)
                 mTouchLastEvMs = mLastInputMs = android::uptimeMillis();   // a drag keeps the full frame rate
             }
             if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
@@ -3763,7 +3863,7 @@ void NanoMenu::pollInput() {
                 // A fresh press drops a deferred DSi press left from an earlier gesture (once the panel
                 // state for this report is in mTouchDown).
                 touchPanelsMirror();
-                touchVizFeed(fd);   // Show Touches / Pointer Location (parity-13)
+                touchVizFeed(fd);   // Show Touches / Pointer Location: the report (parity-13)
                 if (mTouchDown && !mTouchWasDown) mNdsDragMode = 0;
                 if (mPromptUp) promptTouchFrame();   // a Nano pop-up takes the touch
                 else if (dockNoticeShowing()) dockNoticeTouchFrame();   // so does a dock notice: a tap closes it

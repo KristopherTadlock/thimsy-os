@@ -928,6 +928,9 @@ void NanoMenu::overlayShow() {
     mCcRingDisp = -1;
     mTopRingShown = false;
     bannerLayerRelease(false);   // a parked banner's layer (and crop) is the overlay's now (NanoMenuRender.cpp)
+    // The parked touchscreen reader goes (parity-13): the shown overlay reads the touchscreen through
+    // pollInput, and an fd left open would queue a backlog for the next park.
+    touchVizParkedClose();
     // Raising the full XMB/overlay ends any KEY_ALL_APPLICATIONS force-visible CC session: dropping back to
     // the app should not silently re-show the CC over it (the override is per-summon, not sticky).
     mCcForceVisible = false;
@@ -1643,6 +1646,12 @@ void NanoMenu::overlayHide() {
         nanoseam::overlaylayer::hide(secondaries.data(), secondaries.size());
         mNdsSecondaryShown = false;   // re-show on the next summon
         mTopRingShown = false;        // this hide also covers any focus-ring layer state
+        // And any parked banner's or touch dots' (parity-13): their next parked frame shows the layer
+        // again (Visibility::Show), never Keep on a layer this hid.
+        mBannerLayerShown = false;
+        mBannerDrawnGen = 0;
+        mTouchVizLayerShown = false;
+        mTouchVizBannerGen = 0;
     }
     mOverlayShown = false;
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)

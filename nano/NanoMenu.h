@@ -3128,8 +3128,9 @@ private:
     // there, since it sees none of the home's d-pad, stick or touch motion), the boot intro and
     // its disclaimer included. Cached value in ms, -1 = Never, -2 = not read yet.
     std::atomic<int64_t> mIdleSleepTimeoutMs{-2};
-    // Developer Options (parity-13): Stay Awake While Charging, Show Touches and Pointer
-    // Location, refreshed by idleSleepTick's 15 s worker and set at once by a row's write
+    // Developer Options (parity-13): Stay Awake While Charging, refreshed by idleSleepTick's 15 s
+    // worker where the home owns the timer; Show Touches and Pointer Location, read where Nano
+    // draws them (touchVizSettingsTick, once a second, parked too). A row's write sets them at once
     // (noteDeveloperOptionWrite). Outside power is cached for a second (a sysfs read).
     std::atomic<bool>    mStayAwakeSetting{false};
     std::atomic<bool>    mShowTouches{false};
@@ -3874,17 +3875,34 @@ private:
     // home/menu frame; touchVizParkedTick draws over a running game on the parked layer,
     // sharing its frame with the banner, from a read-only, ungrabbed touchscreen fd.
     nanotouchviz::Model mTouchViz;
+    // Home/menu: each touchscreen's events (pollInput) gathered a report at a time, by fd.
+    std::unordered_map<int, nanotouchviz::EvdevBatch> mTouchVizBatches;
+    nanotouchviz::EvdevBatch mTouchVizParkedBatch;   // the parked reader's
     int      mTouchVizFd = -1;               // parked: the touchscreen, read-only, no grab
-    int      mTouchVizSlot = 0;
-    int      mTouchVizMinX = 0, mTouchVizMaxX = 0, mTouchVizMinY = 0, mTouchVizMaxY = 0;
-    bool     mTouchVizLayerShown = false;
+    int64_t  mTouchVizScanMs = 0;            // the last failed search for it (retried every 5 s)
+    bool     mTouchVizScanLogged = false;
+    bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
+    bool     mTouchVizPending = false;       // a parked change not drawn yet (the 30/s cap)
+    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, a drastic session)
+    int64_t  mTouchVizBannerGen = 0;         // the banner in the last parked frame (0: none)
     int64_t  mTouchVizDrawMs = 0;            // parked draws capped at 30/s
-    bool     mTouchVizGrabLogged = false;
-    void touchVizFeed(int fd);               // home/menu contacts into the model (SYN_REPORT)
+    int64_t  mTouchVizSettingsMs = 0;        // the last read of the two settings
+    bool     mTouchVizActive = false;        // either setting was on at the last check
+    static constexpr int64_t kTouchVizFrameMs = 33;
+    void touchVizSettingsTick();             // the two settings, once a second, where Nano draws
+    void touchVizEvent(int fd, int type, int code, int value);   // pollInput: a touchscreen event
+    void touchVizFeed(int fd);               // home/menu: the report's contacts (SYN_REPORT)
+    void touchVizDropped(int fd);            // pollInput: SYN_DROPPED on fd
+    void touchVizResync(int fd);             // pollInput: the drop on fd read to its end
+    void touchVizGone(int fd);               // a removed device: its contacts are let go
+    void touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b);   // the panel's ranges and slots
+    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b
     void touchVizFrame();                    // draw over the current frame
     void drawTouchViz();                     // the discs / crosshairs / trails / bar
     void touchVizParkedTick();               // over a game, next to bannerParkedTick
     int  touchVizParkedFd();                 // the fd the parked wait also waits on, or -1
+    void touchVizParkedClose();              // the parked reader goes (raise, settings off)
+    int  touchVizWaitMs(bool& withTouch);    // the parked wait's timeout, and whether touch wakes it
     void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
     void bannerLayerRelease(bool hide);      // the parked layer is no longer the banner's
     bool quickMenuShowing() const;           // the Quick Menu is on screen (not a parked category)

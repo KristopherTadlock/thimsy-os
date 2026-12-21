@@ -31,6 +31,7 @@
 #include "headless_test_util.h"
 #include "platform/host/FakeLauncher.h"
 #include "platform/host/HostConfig.h"
+#include "platform/seams/TouchViz.h"
 
 using namespace nanohost;
 using headless_test::TmpDir;
@@ -47,6 +48,7 @@ TEST(HostConfig, Defaults) {
     EXPECT_EQ(c.display.refreshHz, 60);
     EXPECT_EQ(c.shellDefaultStatus, 127);
     EXPECT_TRUE(c.nanoOwnsBootScreen);  // W6-boot
+    EXPECT_TRUE(c.touchVizNanoDraws);   // parity-13: Linux's answer
     EXPECT_TRUE(c.caps.empty());  // W6-caps: every capability true
     EXPECT_TRUE(c.settings.unsupported.empty());
     EXPECT_TRUE(c.settings.values.empty());
@@ -78,6 +80,7 @@ TEST(HostConfig, Full) {
     const char* text = R"({
       "events": "/run/e.jsonl", "control": "/run/ctl", "persist_file": "/p/persist.props",
       "run_dir": "/p/run", "log_file": "", "barrier": true, "nano_owns_boot_screen": false,
+      "touch_viz_nano_draws": false,
       "display": {"width": 640, "height": 480, "refresh_hz": 50, "count": 2, "rotation": 270, "pace": false},
       "devices": [{"path": "/dev/input/event0", "name": "Pad", "bus": 6, "vendor": 21576, "product": 1,
                    "keys": [304, 305], "abs": [{"code": 16, "min": -1, "max": 1}], "props": [0]}],
@@ -95,6 +98,7 @@ TEST(HostConfig, Full) {
     EXPECT_EQ(c.logFile, "");
     EXPECT_TRUE(c.barrier);
     EXPECT_FALSE(c.nanoOwnsBootScreen);  // W6-boot
+    EXPECT_FALSE(c.touchVizNanoDraws);   // parity-13
     ASSERT_EQ(c.caps.size(), 2u);  // W6-caps
     EXPECT_TRUE(c.caps[0].first == nanoplat::Cap::FactoryReset);
     EXPECT_FALSE(c.caps[0].second);
@@ -128,6 +132,7 @@ TEST(HostConfig, Errors) {
         "{\"devices\": [{\"path\": \"/x\", \"keys\": [99999]}]}", "{\"shell\": {\"rules\": [{\"status\": 1}]}}",
         "{\"shell\": {\"rules\": [{\"match\": \"a\", \"status\": 256}]}}", "{\"barrier\": 1}", "{\"events\": 3}",
         "{\"record_props\": [1]}", "{", "{\"nano_owns_boot_screen\": 0}",
+        "{\"touch_viz_nano_draws\": 1}",   // parity-13
         // W6-caps
         "{\"caps\": []}", "{\"caps\": {\"NoSuchCap\": false}}", "{\"caps\": {\"Mtp\": 0}}",
         "{\"caps\": {\"Count\": false}}", "{\"settings\": {\"unsupported\": [\"registry\"]}}",
@@ -210,6 +215,7 @@ TEST(HostPlatform, CreateWiresTheChannel) {
     ASSERT_TRUE(p->emulators != nullptr);  // W8-EMU: the config's scripted emulators
     EXPECT_TRUE(p->emulators->coreInstalled("snes9x_libretro_android.so"));
     EXPECT_FALSE(p->emulators->appInstalled("org.ppsspp.ppsspp"));
+    EXPECT_TRUE(nanoseam::touchviz::nanoDraws());   // parity-13: the config's default, Linux's answer
     EXPECT_EQ(property_set("sys.gammaos.nano.launch_app", "com.example"), 0);
     EXPECT_EQ(property_set("persist.gammaos.nano.theme", "xmb"), 0);
     EXPECT_EQ(property_set("debug.unrecorded", "1"), 0);

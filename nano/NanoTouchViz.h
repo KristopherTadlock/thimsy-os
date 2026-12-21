@@ -122,6 +122,18 @@ class Model {
         return false;
     }
 
+    // Show Touches is still changing with nothing new from the panel: a lifted contact's disc
+    // fading, so the parked overlay draws again within a frame rather than at its 250 ms wait.
+    bool fading(bool showTouches, int64_t ms) const {
+        if (!showTouches) return false;
+        for (const auto& c : mContacts) {
+            if (!c.seen || c.down) continue;
+            const int64_t since = ms - c.upMs;
+            if (since >= 0 && since < kFadeMs) return true;
+        }
+        return false;
+    }
+
     // Velocity in panel pixels per second, from the last kVelocityWindowMs of
     // trail points (Android's Xv/Yv).
     void velocity(int slot, float& vx, float& vy) const {
@@ -163,6 +175,173 @@ class Model {
         return (slot >= 0 && slot < kMaxSlots) ? &mContacts[slot] : nullptr;
     }
     Contact mContacts[kMaxSlots];
+};
+
+// The evdev codes EvdevBatch reads (linux/input-event-codes.h; NanoMenuRender.cpp checks them
+// against the kernel's header), here so the model and its test need no kernel header.
+constexpr int kEvSyn = 0x00, kEvKey = 0x01, kEvAbs = 0x03;
+constexpr int kSynReport = 0, kSynDropped = 3;
+constexpr int kBtnTouch = 0x14a;
+constexpr int kAbsMtSlot = 0x2f, kAbsMtTouchMajor = 0x30, kAbsMtPositionX = 0x35,
+              kAbsMtPositionY = 0x36, kAbsMtTrackingId = 0x39, kAbsMtPressure = 0x3a;
+
+// One touchscreen's evdev events into the Model, a report at a time, as Android's InputReader
+// takes them: the events of a report (up to its SYN_REPORT) are gathered per slot, and only the
+// report as a whole moves a contact. So a new contact whose X comes before its Y lands once, at
+// (x, y), never at (x, the slot's old y); a diagonal move is one trail point. A tracking id >= 0
+// is a new contact even where the panel left X and Y out (MT-B sends only what changed), -1 its
+// lift. After SYN_DROPPED every event up to and including the next SYN_REPORT is dropped, as the
+// kernel's protocol says, and the caller reads the device's state back (resync()). Positions are
+// raw: map(rawX, rawY, x, y) turns them into panel pixels (NanoMenu::touchMapRaw) and may refuse
+// one (no range yet), which leaves that contact out. A panel without slots has one contact, down
+// while BTN_TOUCH is.
+class EvdevBatch {
+ public:
+    // The panel's ABS_MT_PRESSURE and ABS_MT_TOUCH_MAJOR maxima (EVIOCGABS); 0 when it reports
+    // none, where Prs reads 1.00 and Size 0.00, as Android shows them for such a panel.
+    void setRanges(int pressureMax, int majorMax) {
+        mPressureMax = pressureMax;
+        mMajorMax = majorMax;
+    }
+    void setSlotted(bool slotted) { mSlotted = slotted; }
+
+    // One event. True at the SYN_REPORT whose report changed the model.
+    template <typename Map>
+    bool feed(Model& m, int type, int code, int value, int64_t ms, Map&& map) {
+        if (mDropping) {
+            if (type == kEvSyn && code == kSynReport) {
+                mDropping = false;
+                mResync = true;
+            }
+            return false;
+        }
+        if (type == kEvSyn) {
+            if (code == kSynDropped) {
+                for (int i = 0; i < kMaxSlots; i++) { mPend[i] = mDone[i]; mNewId[i] = false; }
+                mBtn = mBtnDone;
+                mDropping = true;
+                return false;
+            }
+            return code == kSynReport ? apply(m, ms, map) : false;
+        }
+        if (type == kEvKey) {
+            if (code == kBtnTouch) mBtn = value != 0;
+            return false;
+        }
+        if (type != kEvAbs) return false;
+        if (code == kAbsMtSlot) {
+            mSlot = value;
+            return false;
+        }
+        const int slot = mSlotted ? mSlot : 0;
+        if (slot < 0 || slot >= kMaxSlots) return false;
+        Slot& s = mPend[slot];
+        switch (code) {
+            case kAbsMtTrackingId:
+                s.id = value;
+                if (value >= 0) mNewId[slot] = true;
+                break;
+            case kAbsMtPositionX: s.x = value; s.hasX = true; break;
+            case kAbsMtPositionY: s.y = value; s.hasY = true; break;
+            case kAbsMtPressure: s.pressure = value; break;
+            case kAbsMtTouchMajor: s.major = value; break;
+            default: break;
+        }
+        return false;
+    }
+
+    // A drop was read to its end: the caller reads the device (EVIOCGMTSLOTS) and calls resync().
+    bool needsResync() const { return mResync || mDropping; }
+
+    // The device's state after a drop or when the reader starts: its slot selector, BTN_TOUCH, and
+    // per slot (n of them) the tracking id and raw position. Applied as one report.
+    template <typename Map>
+    bool resync(Model& m, int slot, bool btn, const int* ids, const int* xs, const int* ys, int n,
+                int64_t ms, Map&& map) {
+        mDropping = false;
+        mResync = false;
+        mSlot = slot;
+        mBtn = btn;
+        for (int i = 0; i < kMaxSlots; i++) {
+            Slot& s = mPend[i];
+            const int id = i < n ? ids[i] : -1;
+            if (id >= 0 && id != mDone[i].id) mNewId[i] = true;
+            s.id = id;
+            if (id >= 0) {
+                s.x = xs[i]; s.y = ys[i];
+                s.hasX = s.hasY = true;
+            }
+        }
+        return apply(m, ms, map);
+    }
+
+    // Lifts every contact this panel put down (its device went, or the drawing stopped) and
+    // forgets the panel's state. True when the model changed.
+    bool reset(Model& m, int64_t ms) {
+        bool changed = false;
+        for (int i = 0; i < kMaxSlots; i++) {
+            if (mDown[i]) { m.up(i, ms); changed = true; }
+            mPend[i] = mDone[i] = Slot{};
+            mNewId[i] = mDown[i] = false;
+        }
+        mSlot = 0;
+        mBtn = mBtnDone = false;
+        mDropping = mResync = false;
+        return changed;
+    }
+
+ private:
+    struct Slot {
+        int id = -1;
+        int x = 0, y = 0;
+        bool hasX = false, hasY = false;
+        int pressure = -1, major = -1;
+    };
+
+    template <typename Map>
+    bool apply(Model& m, int64_t ms, Map&& map) {
+        bool changed = false;
+        for (int i = 0; i < kMaxSlots; i++) {
+            const Slot& p = mPend[i];
+            const Slot& d = mDone[i];
+            const bool down = mSlotted ? p.id >= 0 : (i == 0 && mBtn);
+            float x = 0, y = 0;
+            const bool placed = down && p.hasX && p.hasY && map(p.x, p.y, x, y);
+            // A new tracking id in a slot still down is a lift and a new contact in one report.
+            if (mDown[i] && (!placed || (mSlotted && mNewId[i]))) {
+                m.up(i, ms);
+                mDown[i] = false;
+                changed = true;
+            }
+            const float prs = mPressureMax > 0 && p.pressure >= 0
+                    ? std::min(1.0f, (float)p.pressure / (float)mPressureMax) : 1.0f;
+            const float size = mMajorMax > 0 && p.major >= 0
+                    ? std::min(1.0f, (float)p.major / (float)mMajorMax) : 0.0f;
+            if (placed && !mDown[i]) {
+                m.down(i, x, y, ms, prs, size);
+                mDown[i] = true;
+                changed = true;
+            } else if (placed && (p.x != d.x || p.y != d.y || p.pressure != d.pressure
+                                  || p.major != d.major)) {
+                m.move(i, x, y, ms, prs, size);
+                changed = true;
+            }
+            mDone[i] = p;
+            mNewId[i] = false;
+        }
+        mBtnDone = mBtn;
+        return changed;
+    }
+
+    Slot mPend[kMaxSlots];      // the panel as this report's events so far leave it
+    Slot mDone[kMaxSlots];      // as the last applied report left it
+    bool mNewId[kMaxSlots] = {};   // a tracking id >= 0 came in this report
+    bool mDown[kMaxSlots] = {};    // this panel holds the slot's contact down in the model
+    int mSlot = 0;
+    bool mSlotted = true;
+    bool mBtn = false, mBtnDone = false;
+    bool mDropping = false, mResync = false;
+    int mPressureMax = 0, mMajorMax = 0;
 };
 
 }  // namespace nanotouchviz

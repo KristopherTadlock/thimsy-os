@@ -101,3 +101,221 @@ TEST(TouchViz, SlotsAreBounded) {
     m.down(kMaxSlots, 0, 0, 0);
     EXPECT_EQ(m.downCount(), 0);
 }
+
+TEST(TouchViz, FadingOnlyWhileADiscFades) {
+    Model m;
+    EXPECT_FALSE(m.fading(true, 0));
+    m.down(0, 1, 1, 0);
+    EXPECT_FALSE(m.fading(true, 10));    // down: nothing changes by itself
+    m.up(0, 100);
+    EXPECT_TRUE(m.fading(true, 200));
+    EXPECT_FALSE(m.fading(false, 200));  // Pointer Location alone: the trail stays as it is
+    EXPECT_FALSE(m.fading(true, 100 + kFadeMs));
+}
+
+// EvdevBatch: a panel's events into the model a report at a time (parity-13).
+namespace {
+
+// Raw = panel pixels; a negative raw X has no place (as touchMapRaw refuses one without a range).
+struct IdentityMap {
+    bool operator()(int rx, int ry, float& x, float& y) const {
+        if (rx < 0) return false;
+        x = (float)rx;
+        y = (float)ry;
+        return true;
+    }
+};
+
+bool feedAbs(EvdevBatch& b, Model& m, int code, int value, int64_t ms = 0) {
+    return b.feed(m, kEvAbs, code, value, ms, IdentityMap{});
+}
+bool syn(EvdevBatch& b, Model& m, int64_t ms = 0) {
+    return b.feed(m, kEvSyn, kSynReport, 0, ms, IdentityMap{});
+}
+bool nearly(float a, float b) { return std::fabs(a - b) < 0.001f; }
+
+}  // namespace
+
+TEST(TouchVizEvdev, NewContactXThenYIsOnePointAtXY) {
+    Model m;
+    EvdevBatch b;
+    // An earlier contact in slot 0 left Y at 50.
+    feedAbs(b, m, kAbsMtSlot, 0);
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 10);
+    feedAbs(b, m, kAbsMtPositionY, 50);
+    syn(b, m, 0);
+    feedAbs(b, m, kAbsMtTrackingId, -1);
+    syn(b, m, 10);
+    // The new contact: X first, then Y; nothing moves until the report ends.
+    feedAbs(b, m, kAbsMtTrackingId, 2, 20);
+    EXPECT_FALSE(feedAbs(b, m, kAbsMtPositionX, 300, 20));
+    EXPECT_FALSE(m.contact(0).down);
+    feedAbs(b, m, kAbsMtPositionY, 400, 20);
+    EXPECT_TRUE(syn(b, m, 20));
+    ASSERT_TRUE(m.contact(0).down);
+    ASSERT_EQ(m.contact(0).trail.size(), 1u);   // no point at (300, 50)
+    EXPECT_TRUE(nearly(m.contact(0).trail[0].x, 300));
+    EXPECT_TRUE(nearly(m.contact(0).trail[0].y, 400));
+}
+
+TEST(TouchVizEvdev, DiagonalMoveIsOnePointPerReport) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 7);
+    feedAbs(b, m, kAbsMtPositionX, 0);
+    feedAbs(b, m, kAbsMtPositionY, 0);
+    syn(b, m, 0);
+    for (int i = 1; i <= 3; i++) {
+        feedAbs(b, m, kAbsMtPositionX, i * 10, i * 16);
+        feedAbs(b, m, kAbsMtPositionY, i * 10, i * 16);
+        EXPECT_TRUE(syn(b, m, i * 16));
+    }
+    const auto& t = m.contact(0).trail;
+    ASSERT_EQ(t.size(), 4u);   // the down and three moves, no staircase
+    for (size_t i = 0; i < t.size(); i++) EXPECT_TRUE(nearly(t[i].x, t[i].y)) << i;
+    float vx, vy;
+    m.velocity(0, vx, vy);
+    EXPECT_TRUE(nearly(vx, vy));
+    EXPECT_FALSE(syn(b, m, 100));   // an empty report changes nothing
+}
+
+TEST(TouchVizEvdev, TrackingIdAloneIsANewContact) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 30);
+    feedAbs(b, m, kAbsMtPositionY, 40);
+    syn(b, m, 0);
+    feedAbs(b, m, kAbsMtTrackingId, -1);
+    EXPECT_TRUE(syn(b, m, 10));
+    EXPECT_FALSE(m.contact(0).down);
+    // The next finger lands where the last one lifted: MT-B sends no X or Y, only the id.
+    feedAbs(b, m, kAbsMtTrackingId, 2);
+    EXPECT_TRUE(syn(b, m, 20));
+    EXPECT_TRUE(m.contact(0).down);
+    EXPECT_EQ(m.contact(0).downMs, 20);
+    // A new id while the slot is still down (lift and land in one report): a fresh trail.
+    feedAbs(b, m, kAbsMtPositionX, 35);
+    syn(b, m, 30);
+    EXPECT_EQ(m.contact(0).trail.size(), 2u);
+    feedAbs(b, m, kAbsMtTrackingId, 3);
+    EXPECT_TRUE(syn(b, m, 40));
+    EXPECT_TRUE(m.contact(0).down);
+    EXPECT_EQ(m.contact(0).downMs, 40);
+    EXPECT_EQ(m.contact(0).trail.size(), 1u);
+}
+
+TEST(TouchVizEvdev, SlotsAndPressure) {
+    Model m;
+    EvdevBatch b;
+    b.setRanges(255, 100);
+    feedAbs(b, m, kAbsMtSlot, 0);
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 1);
+    feedAbs(b, m, kAbsMtPositionY, 2);
+    feedAbs(b, m, kAbsMtPressure, 51);
+    feedAbs(b, m, kAbsMtTouchMajor, 25);
+    feedAbs(b, m, kAbsMtSlot, 1);
+    feedAbs(b, m, kAbsMtTrackingId, 2);
+    feedAbs(b, m, kAbsMtPositionX, 100);
+    feedAbs(b, m, kAbsMtPositionY, 200);
+    syn(b, m, 0);
+    EXPECT_EQ(m.downCount(), 2);
+    EXPECT_TRUE(nearly(m.contact(0).pressure, 0.2f));
+    EXPECT_TRUE(nearly(m.contact(0).size, 0.25f));
+    EXPECT_TRUE(nearly(m.contact(1).x, 100));
+    EXPECT_TRUE(nearly(m.contact(1).pressure, 1.0f));   // none reported for it yet: full, as Android's
+    feedAbs(b, m, kAbsMtSlot, 0);
+    feedAbs(b, m, kAbsMtTrackingId, -1);
+    syn(b, m, 10);
+    EXPECT_FALSE(m.contact(0).down);
+    EXPECT_TRUE(m.contact(1).down);
+    // Out-of-range slots are ignored.
+    feedAbs(b, m, kAbsMtSlot, kMaxSlots);
+    feedAbs(b, m, kAbsMtTrackingId, 9);
+    EXPECT_FALSE(syn(b, m, 20));
+}
+
+TEST(TouchVizEvdev, NoPressureRangeReadsAsAndroidShowsIt) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 1);
+    feedAbs(b, m, kAbsMtPositionY, 1);
+    feedAbs(b, m, kAbsMtPressure, 40);
+    syn(b, m, 0);
+    EXPECT_TRUE(nearly(m.contact(0).pressure, 1.0f));
+    EXPECT_TRUE(nearly(m.contact(0).size, 0.0f));
+}
+
+TEST(TouchVizEvdev, SynDroppedSkipsToTheNextReportThenResyncs) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 10);
+    feedAbs(b, m, kAbsMtPositionY, 10);
+    syn(b, m, 0);
+    feedAbs(b, m, kAbsMtPositionX, 999);   // a partial report, then the queue overflowed
+    EXPECT_FALSE(b.feed(m, kEvSyn, kSynDropped, 0, 5, IdentityMap{}));
+    EXPECT_TRUE(b.needsResync());
+    feedAbs(b, m, kAbsMtTrackingId, -1);   // dropped with the rest of the report
+    EXPECT_FALSE(syn(b, m, 10));
+    EXPECT_TRUE(m.contact(0).down);
+    EXPECT_TRUE(nearly(m.contact(0).x, 10));
+    EXPECT_TRUE(b.needsResync());
+    // The device now: slot 0 lifted, slot 1 down at (50, 60) with a new id.
+    const int ids[2] = {-1, 4}, xs[2] = {0, 50}, ys[2] = {0, 60};
+    EXPECT_TRUE(b.resync(m, 1, true, ids, xs, ys, 2, 20, IdentityMap{}));
+    EXPECT_FALSE(b.needsResync());
+    EXPECT_FALSE(m.contact(0).down);
+    ASSERT_TRUE(m.contact(1).down);
+    EXPECT_TRUE(nearly(m.contact(1).y, 60));
+    // The selector came back with the state: the next event is slot 1's.
+    feedAbs(b, m, kAbsMtPositionX, 55);
+    EXPECT_TRUE(syn(b, m, 30));
+    EXPECT_TRUE(nearly(m.contact(1).x, 55));
+}
+
+TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, -5);   // IdentityMap has no place for it
+    feedAbs(b, m, kAbsMtPositionY, 5);
+    EXPECT_FALSE(syn(b, m, 0));
+    EXPECT_FALSE(m.contact(0).down);
+    feedAbs(b, m, kAbsMtPositionX, 5);
+    EXPECT_TRUE(syn(b, m, 10));
+    EXPECT_TRUE(m.contact(0).down);
+}
+
+TEST(TouchVizEvdev, SlotlessPanelFollowsBtnTouch) {
+    Model m;
+    EvdevBatch b;
+    b.setSlotted(false);
+    b.feed(m, kEvKey, kBtnTouch, 1, 0, IdentityMap{});
+    feedAbs(b, m, kAbsMtPositionX, 7);
+    feedAbs(b, m, kAbsMtPositionY, 8);
+    EXPECT_TRUE(syn(b, m, 0));
+    EXPECT_TRUE(m.contact(0).down);
+    b.feed(m, kEvKey, kBtnTouch, 0, 10, IdentityMap{});
+    EXPECT_TRUE(syn(b, m, 10));
+    EXPECT_FALSE(m.contact(0).down);
+}
+
+TEST(TouchVizEvdev, ResetLiftsWhatThePanelHeld) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 1);
+    feedAbs(b, m, kAbsMtPositionY, 1);
+    syn(b, m, 0);
+    EXPECT_TRUE(b.reset(m, 50));
+    EXPECT_FALSE(m.contact(0).down);
+    EXPECT_EQ(m.contact(0).upMs, 50);
+    EXPECT_FALSE(b.reset(m, 60));
+    // After a reset the panel starts over: a position alone is no contact.
+    feedAbs(b, m, kAbsMtPositionX, 3);
+    EXPECT_FALSE(syn(b, m, 70));
+}

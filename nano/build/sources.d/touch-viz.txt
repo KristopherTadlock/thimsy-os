@@ -1,6 +1,6 @@
 # TOUCH-VIZ (parity-13): Show Touches and Pointer Location. The TouchViz seam's Linux side (Nano
-# draws them) and the host's (settable); the firmware's, platform/firmware/TouchViz.cpp, is
-# compiled by Android.bp's glob and answers false (the framework draws them on Android).
+# draws them) and the host's (settable). The firmware's (platform/firmware/TouchViz.cpp, which answers
+# false: Android's framework draws them) is in sources.txt's generated [firmware].
 [linux]
 platform/linux/TouchViz.cpp
 [host]

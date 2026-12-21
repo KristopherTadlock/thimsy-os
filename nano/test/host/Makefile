@@ -363,6 +363,12 @@ HL_PLATFORM_SRCS += platform/host/FakeEmulators.cpp
 HL_PLATFORM_SRCS += platform/host/FakeGamePause.cpp
 # The fake external controllers (W31-external-controllers).
 HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
+# Show Touches / Pointer Location's seam (parity-13): the host's, which HostPlatform sets from the
+# config. firmware_touchviz_test links the firmware's instead (it defines the same functions): false,
+# whatever is set, as Android's framework draws them.
+HL_TESTS += fake_touchviz_test firmware_touchviz_test
+HL_PLATFORM_SRCS += platform/host/TouchViz.cpp
+hl_objs_firmware_touchviz_test := $(HL_O)/obj/platform/firmware/TouchViz.o
 # W40-D3c: the host's menu feed (CU-W40-D3-6); HostPlatform installs it.
 HL_TESTS += fake_menufeed_test
 HL_PLATFORM_SRCS += platform/host/FakeMenuFeed.cpp

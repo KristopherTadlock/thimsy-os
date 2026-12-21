@@ -51,6 +51,10 @@
 //    "settings": {"unsupported": ["global", "secure:location_mode"],
 //                 "values": {"system:screen_off_timeout": "300000"}},
 //                                                        the settings stores (FakeSettings.h)
+//    "touch_viz_nano_draws": true,                       platform/seams/TouchViz.h's nanoDraws()
+//                                                        (parity-13): Nano draws Show Touches and
+//                                                        Pointer Location, as on Linux; false as
+//                                                        the firmware answers
 //    "emulators": {"cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"],
 //                  "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so",
 //                                "package": "", "intent": ""}]}}
@@ -91,6 +95,7 @@ struct HostConfig {
     CapAnswers caps;              // W6-caps (FakeCapabilities.h)
     FakeSettingsConfig settings;  // W6-caps (FakeSettings.h)
     FakeEmulatorsConfig emulators;   // W8-EMU
+    bool touchVizNanoDraws = true;   // parity-13 (platform/seams/TouchViz.h)
 };
 
 // Parses `text` over the defaults in *out. false, with *err naming the member, on a syntax error,
