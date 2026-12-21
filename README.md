@@ -228,7 +228,7 @@ on, A and B, and X and Y, trade places on player 1, in every app and
 emulator (hakuX too); players 2 and up are always by position. There is no
 per-emulator exception.
 
-> **In progress, not shipped yet (padmerge56, PR #145, 2026-12-20).** The player-slot behaviour below is the design in `player_slots_plan.md`. Landed so far: the planner and PadSlots core in the AOSP patch (host-tested), the per-emulator provisioning rules and Nano's engine for them, `players.txt`, and M64Plus FZ's injected keys addressed to Thimsy Player 1. Not yet: gammapad creating the slot devices or reading `players.txt`, the EventHub numbering, player-1 menu/hotkey filters, the External Controllers screen, Controller Enable's new default, and the Dolphin/YabaSanshiro 2 device patches (deferred, out of their build series; shipped builds stay Dolphin thimsy3, Yaba thimsy7). Until those phases land, controllers behave as before this section.
+> **In progress, not shipped yet (padmerge56, PR #145, 2026-12-20).** The player-slot behaviour below is the design in `player_slots_plan.md`. Landed so far: the planner and PadSlots core in the AOSP patch (host-tested), the per-emulator provisioning rules and Nano's engine for them, `players.txt`, M64Plus FZ's injected keys addressed to Thimsy Player 1, and the External Controllers screen in Nano (phase 5: Merge Controllers, the built-in row, player numbers, Vibrate, row lights; its shared rule is host-tested, but it reads gammapad's slots file, which gammapad does not publish yet, so the screen cannot list controllers end-to-end until phase 3). Not yet: gammapad creating the slot devices, publishing the slots file or reading `players.txt`, the EventHub numbering, player-1 menu/hotkey filters, Controller Enable's new default, and the Dolphin/YabaSanshiro 2 device patches (deferred, out of their build series; shipped builds stay Dolphin thimsy3, Yaba thimsy7). No AOSP build or device run has verified any of this yet. Until those phases land, controllers behave as before this section.
 
 gammapad gives every controller a player number. The built-in controls are
 always player 1 and can never be given another number. With **Merge
@@ -831,8 +831,8 @@ It also changes Nano:
   Display (Screen Brightness and the External Display submenu, the same as in
   Display Settings), Device (Performance Mode, Fan Speed, RGB, EQ, Quick Resume,
   Deep Sleep Mode and, last, System Information, the same page as in Settings;
-  B goes back to Device), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
-  Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
+  B goes back to Device), Controller (Controller Bindings, ABXY Swap, External
+  Controllers, DPAD/Analog Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
   is on. While a game or app has focus (one Nano started, or one opened any
   other way, and really running and in front: not an app left running in the
@@ -1750,7 +1750,7 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
   game also has the GameCube pad unplugged for that game only, so no press
   counts twice. Skyward Sword's layout is experimental (the sword can misfire).
-- **ABXY Swap** moves the face buttons for Wii games as for every other emulator.
+- **ABXY Swap** moves player 1's face buttons for Wii games as for every other emulator (players 2 and up are always by position).
   Thimsy's hotkeys (the Anbernic button's chords) are not used by any layout, so
   the Quick Menu is always reachable.
 - **How:** Thimsy writes its profiles into Dolphin's
