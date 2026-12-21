@@ -347,7 +347,7 @@ static void* thread_main(void* arg) {
                 tp_g.shade.last_reshade_ns = now;
                 if (tp_shade_refresh_locked()) fb = tp_shade_s1_locked(tp_g.drm_fd, tp_g.last_game_fb, 0);
                 if (fb == 0) fb = tp_g.last_game_fb; /* off now: the game's own frame goes back */
-                if ((tp_g.turn_deg + tp_g.live_turn_delta) % 360 != 0) { /* a turned frame stays turned (ORIENT D4c, parity-20 live) */
+                if (tp_turn_active()) { /* a turned frame stays turned (ORIENT D4c, parity item 20's live turn) */
                     const uint32_t turned = tp_turn_frame_locked(tp_g.drm_fd, fb);
                     if (turned != 0) fb = turned;
                 }

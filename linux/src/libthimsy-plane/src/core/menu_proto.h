@@ -27,12 +27,15 @@
  *   heartbeat            every 500 ms while the menu is shown or `pause on` holds (section 8,
  *                        guard 2); any other line counts as one too
  *   turn <delta>         per-app Screen Orientation's live turn (parity item 20): the hook's copy
- *                        turns the game's frames by delta (0, 90, 180, 270) beyond its launch turn,
- *                        fitted into the panel with black bars; 0 turns the copy off again. For
- *                        programs that only take their turn at launch (config, hook, Cog)
- *   rotation <deg>       the same change for Thimsy's SDL programs, which turn themselves: the new
- *                        launch rotation (0, 90, 180, 270), read by SDL at its next swap through
- *                        thimsy_plane_rotation; the hook makes no copy for it
+ *                        turns the game's frames by delta (0, 90, 180, 270, in the session's
+ *                        counter-clockwise convention, as THIMSY_PANEL_ROTATION) beyond its launch
+ *                        turn, fitted into the panel with black bars; 0 turns the copy off again.
+ *                        For programs that only take their turn at launch (config, hook, Cog)
+ *   rotation <deg>       the same change for programs that turn themselves: the new launch
+ *                        rotation (0, 90, 180, 270, the session's convention). Thimsy's SDL reads
+ *                        it at its next swap through thimsy_plane_rotation; RetroArch, turned by
+ *                        the stage's THIMSY_ROTATION, gets it too, so the shader follows the new
+ *                        turn. The hook makes no copy for it
  *   sample <n> <fps> <prefx> | sample off   Follow Screen over the game (W40-D12b; DECISIONS.md
  *                        CU-W40-D12b-1): sample the game's frame fps times a second (1 to 60) as an
  *                        n x n picture (8 to 256), before the global shader (prefx 1) or as shown

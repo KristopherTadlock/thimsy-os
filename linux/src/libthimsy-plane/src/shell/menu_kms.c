@@ -49,6 +49,21 @@ TP_EXPORT int thimsy_plane_rotation(void) {
     return __atomic_load_n(&tp_g.live_rotation, __ATOMIC_ACQUIRE);
 }
 
+TP_EXPORT void thimsy_plane_turn_copy(int clockwise) {
+    const int delta = clockwise == 90 || clockwise == 180 || clockwise == 270 ? clockwise : 0;
+    tp_hook_start();
+    pthread_mutex_lock(&tp_g.lock);
+    /* SDL's frames keep the picture at its launch turn (its renderer turned it so), whatever
+     * `rotation` said: the shader goes back to that turn, and the copy turns the rest. */
+    tp_g.panel_rotation = tp_panel_rotation(getenv("THIMSY_PANEL_ROTATION"));
+    if (tp_g.live_turn_delta != delta) {
+        tp_g.live_turn_delta = delta;
+        tp_g.turn_frames = 0; /* log the copy's new angle once */
+        tp_log("live turn: %d degrees clockwise, asked by Thimsy's SDL (launch turn %d)", delta, tp_g.turn_deg);
+    }
+    pthread_mutex_unlock(&tp_g.lock);
+}
+
 void tp_menu_gate_wait(void) {
     if (!__atomic_load_n(&s_gate, __ATOMIC_ACQUIRE) || tp_g.forked) return;
     if (tp_g.thread_started && pthread_equal(pthread_self(), tp_g.thread)) return;
@@ -1048,15 +1063,21 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
             break;
         case TP_MSG_PAUSE_OFF: tp_menu_pause(M, 0, now); break;
         case TP_MSG_TURN:
+            /* The session's counter-clockwise delta; the copy turns clockwise (parity item 20). */
             tp_menu_heartbeat(M, now);
-            tp_g.live_turn_delta = m->degrees;
+            tp_g.live_turn_delta = tp_turn_clockwise(m->degrees);
             tp_g.turn_frames = 0; /* log the copy's new angle once */
-            tp_log("live turn: delta %d degrees (launch turn %d)", m->degrees, tp_g.turn_deg);
+            tp_log("live turn: delta %d (%d clockwise; launch turn %d)", m->degrees, tp_g.live_turn_delta,
+                   tp_g.turn_deg);
             break;
         case TP_MSG_ROTATION:
+            /* The program turns itself (Thimsy's SDL reads thimsy_plane_rotation at its next swap;
+             * RetroArch took THIMSY_ROTATION): the shader follows the picture's new turn, and the
+             * rescue's hello names it. */
             tp_menu_heartbeat(M, now);
             __atomic_store_n(&tp_g.live_rotation, m->degrees, __ATOMIC_RELEASE);
-            tp_log("live rotation: %d degrees for Thimsy's SDL", m->degrees);
+            tp_g.panel_rotation = tp_turn_clockwise(m->degrees);
+            tp_log("live rotation: %d (%d clockwise for the shader)", m->degrees, tp_g.panel_rotation);
             break;
         case TP_MSG_HEARTBEAT:
         default: tp_menu_heartbeat(M, now); break;

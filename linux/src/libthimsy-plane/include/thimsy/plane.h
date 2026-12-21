@@ -37,11 +37,18 @@ unsigned thimsy_plane_settings_generation(void);
 void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user);
 
 /* Per-app Screen Orientation's live turn for Thimsy's SDL (parity item 20): the new launch
- * rotation (0, 90, 180, 270) the overlay sent on overlay.sock, or -1 when it sent none this
- * launch. SDL reads it at its next swap and, when it changed, turns itself and sends
- * SDL_WINDOWEVENT_SIZE_CHANGED if the shape changed. Any thread; look it up with dlsym, so an
- * older hook without it leaves SDL at its launch rotation. */
+ * rotation (0, 90, 180, 270) the overlay sent on overlay.sock (`rotation <deg>`), in the session's
+ * convention, as THIMSY_PANEL_ROTATION holds it (counter-clockwise), or -1 when it sent none this
+ * launch. SDL reads it at each swap and, when it changed, turns itself and tells the window its new
+ * size (SDL2's SDL_WINDOWEVENT_RESIZED, then SIZE_CHANGED; SDL3's SDL_EVENT_WINDOW_RESIZED). Any
+ * thread; look it up with dlsym, so an older hook without it leaves SDL at its launch rotation. */
 int thimsy_plane_rotation(void);
+
+/* For a window SDL cannot turn while it runs (an SDL_Renderer window that turns its own projection
+ * by the rotation it read when it was made): the hook's copy turns SDL's panel-sized frames by
+ * `clockwise` (0, 90, 180, 270; anything else is 0, the copy off), fitted to the panel with black
+ * bars, until the next launch passes the new rotation at start. Any thread. */
+void thimsy_plane_turn_copy(int clockwise);
 
 /* Nano's keyboard over the game (KEYBOARD; docs/linux/DECISIONS.md CU-KEYBOARD): Thimsy's SDL calls
  * these for a game's SDL_StartTextInput, as SDL on Android shows Nano Keyboard. The hook asks Nano

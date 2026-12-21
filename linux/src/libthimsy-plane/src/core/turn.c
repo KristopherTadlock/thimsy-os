@@ -130,6 +130,15 @@ int tp_turn_mode_name(const char* in, char* out, unsigned cap) {
     return 0;
 }
 
+int tp_turn_clockwise(int session_degrees) {
+    switch (session_degrees) {
+        case 90: return 270;
+        case 180: return 180;
+        case 270: return 90;
+        default: return 0;
+    }
+}
+
 tp_turn_box tp_turn_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h) {
     tp_turn_box box = {0, 0, (int64_t)out_w, (int64_t)out_h};
     const uint32_t tw = tp_turn_swaps(degrees) ? src_h : src_w;

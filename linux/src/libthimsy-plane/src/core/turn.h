@@ -62,6 +62,11 @@ void tp_turn_uv(int degrees, uint32_t out_w, uint32_t out_h, float m[9]);
  * a src_w x src_h frame turned by degrees; tp_turn_uv_fit is tp_turn_uv for that box: an out
  * pixel outside the box maps outside [0,1] (the copy's shader paints it black). */
 tp_turn_box tp_turn_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h);
+/* overlay.sock's `turn <delta>` and `rotation <deg>` carry the session's convention, the
+ * counter-clockwise degrees of THIMSY_PANEL_ROTATION and launch.json's rotation (RetroArch's
+ * video_rotation); the copy and the shader turn clockwise (tp_panel_rotation's (360 - v) mod 360).
+ * Returns that clockwise turn for 0, 90, 180 or 270, and 0 for anything else. */
+int tp_turn_clockwise(int session_degrees);
 void tp_turn_uv_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h,
                     float m[9]);
 

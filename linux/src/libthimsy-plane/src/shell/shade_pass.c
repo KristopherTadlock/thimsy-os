@@ -1139,10 +1139,7 @@ static const char kTurnFs[] =
     "#endif\n"
     "uniform sampler2D uTex;\n"
     "uniform mat3 uM;\n"
-    /* Outside [0,1] is the live turn's black bar (parity item 20); the plain turn never maps there. */
-    "void main() { vec2 uv = (uM * vec3(gl_FragCoord.xy, 1.0)).xy;\n"
-    "  gl_FragColor = (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)\n"
-    "      ? vec4(0.0, 0.0, 0.0, 1.0) : texture2D(uTex, uv); }\n";
+    "void main() { gl_FragColor = texture2D(uTex, (uM * vec3(gl_FragCoord.xy, 1.0)).xy); }\n";
 static const GLfloat kTurnTri[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
 static int s_turn_logged_fail;
 
@@ -1256,11 +1253,11 @@ static uint32_t turn_failed_locked(const char* why) {
     return 0;
 }
 
-/* The copy's angle now: the launch turn plus the live delta (parity item 20). */
+/* The copy's angle now: the launch turn plus the live delta (parity item 20), both clockwise. */
 static int turn_effective(void) { return (tp_g.turn_deg + tp_g.live_turn_delta) % 360; }
 
 void tp_turn_refused_locked(const char* what) {
-    if (turn_effective() == 0 || tp_g.turn_failed) return;
+    if (!tp_turn_active() || tp_g.turn_failed) return;
     turn_failed_locked(what);
 }
 
@@ -1294,7 +1291,9 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     uint32_t w, h;
     float m[9];
     const int effective = turn_effective();
-    if (effective == 0 || tp_g.turn_failed) return 0;
+    const int live = tp_g.live_turn_delta != 0;
+    tp_turn_box box;
+    if (!tp_turn_active() || tp_g.turn_failed) return 0;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
@@ -1310,8 +1309,8 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
         return turn_failed_locked("the game's framebuffer cannot be imported");
     }
     /* Panel-sized: a hook port's frame is at the swapped mode, a config program's at the panel's.
-     * With a live delta the frame is fitted into that buffer (black bars); without one it fills it
-     * exactly, as before. */
+     * With a live delta the frame is fitted into that buffer (black bars, parity item 20); without
+     * one it fills it exactly, as before. */
     w = tp_turn_swaps(tp_g.turn_deg) ? fb->height : fb->width;
     h = tp_turn_swaps(tp_g.turn_deg) ? fb->width : fb->height;
     if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
@@ -1320,19 +1319,32 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     }
     out = &tp_g.turn_ring[tp_g.turn_ring_next];
     tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
-    if (tp_g.live_turn_delta != 0)
+    if (live) {
+        box = tp_turn_fit(effective, fb->width, fb->height, w, h);
         tp_turn_uv_fit(effective, fb->width, fb->height, w, h, m);
-    else
+    } else {
+        box.x = box.y = 0;
+        box.w = w;
+        box.h = h;
         tp_turn_uv(effective, w, h, m);
+    }
     /* Everything the draw uses is set here: the shader's runner may have left its own state. */
     glBindFramebuffer(GL_FRAMEBUFFER, out->fbo);
-    glViewport(0, 0, (GLsizei)w, (GLsizei)h);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_CULL_FACE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (live) {
+        /* The live turn's bars: the buffer black, then the picture drawn only in its fitted box, so
+         * the fragment shader stays the launch turn's, with no per-pixel test (no added cost to a
+         * hook port's launch-time copy, which never clears). */
+        glViewport(0, 0, (GLsizei)w, (GLsizei)h);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glViewport((GLint)box.x, (GLint)box.y, (GLsizei)box.w, (GLsizei)box.h);
     if (tp_g.caps.gles_major >= 3) {
         glBindVertexArray(0);
         glBindSampler(0, 0);
@@ -1341,10 +1353,8 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex);
     /* One texel per pixel, except a live turn's fit, which scales: linear there. */
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                    tp_g.live_turn_delta != 0 ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
-                    tp_g.live_turn_delta != 0 ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, live ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, live ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glUniform1i(tp_g.turn_u_tex, 0);
@@ -1363,7 +1373,7 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     }
     glFlush(); /* no CPU wait: the dma-buf's implicit fences order the scanout after the draw */
     restore_current(&sv);
-    if (tp_g.live_turn_delta != 0) {
+    if (live) {
         /* The fitted buffer is the whole mode: the plane takes all of it. */
         tp_g.rect_rewrite = 0;
         if ((tp_g.plane_rect_mask & 0xffu) == 0xffu) {

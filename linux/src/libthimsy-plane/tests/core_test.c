@@ -342,6 +342,31 @@ static void test_turn(void) {
         u = mm[0] * 240.0f + mm[3] * 10.0f + mm[6];
         v = mm[1] * 240.0f + mm[4] * 10.0f + mm[7];
         CHECK(u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f, "uv_fit bar is outside: %f %f", u, v);
+        /* The box's corner pixels map inside [0,1]: the copy draws only the box (its viewport). */
+        u = mm[0] * 0.5f + mm[3] * 140.5f + mm[6];
+        v = mm[1] * 0.5f + mm[4] * 140.5f + mm[7];
+        CHECK(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f, "uv_fit first box pixel inside: %f %f", u, v);
+        u = mm[0] * 479.5f + mm[3] * 499.5f + mm[6];
+        v = mm[1] * 479.5f + mm[4] * 499.5f + mm[7];
+        CHECK(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f, "uv_fit last box pixel inside: %f %f", u, v);
+    }
+    /* A hook port's landscape frame whose live delta cancels its launch turn (total 0): letterboxed
+     * in the portrait panel, not passed through sideways. */
+    b = tp_turn_fit(0, 640, 480, 480, 640);
+    CHECK(b.x == 0 && b.y == 140 && b.w == 480 && b.h == 360, "live fit 0 of a landscape frame");
+    /* overlay.sock's session degrees (counter-clockwise) as the copy's clockwise turn. */
+    CHECK(tp_turn_clockwise(0) == 0 && tp_turn_clockwise(90) == 270 && tp_turn_clockwise(180) == 180 &&
+              tp_turn_clockwise(270) == 90,
+          "session to clockwise");
+    CHECK(tp_turn_clockwise(45) == 0 && tp_turn_clockwise(360) == 0 && tp_turn_clockwise(-90) == 0,
+          "anything else is no turn");
+    {
+        /* The same conversion tp_panel_rotation makes from THIMSY_PANEL_ROTATION's text. */
+        static const char* const kSession[] = {"0", "90", "180", "270"};
+        int k;
+        for (k = 0; k < 4; k++)
+            CHECK(tp_turn_clockwise(atoi(kSession[k])) == tp_panel_rotation(kSession[k]), "as the panel's: %s",
+                  kSession[k]);
     }
 }
 

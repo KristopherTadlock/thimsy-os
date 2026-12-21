@@ -211,10 +211,13 @@ typedef struct {
     /* The turned copy (ORIENT D4c, core/turn.h; shade_pass.c). turn_deg is read once, before the
      * game's first query (tp_turn_init); the rest lives in the frame context. */
     int turn_deg;               /* 0 off; 90, 180 or 270: the hook turns the game's frames */
-    int live_turn_delta;        /* parity item 20: the overlay's `turn <delta>`, beyond turn_deg;
-                                   the copy runs while turn_deg + delta is not 0, fitted to the
-                                   panel. Guarded by lock; read by shade_for under it */
+    int live_turn_delta;        /* parity item 20: the live turn beyond turn_deg, clockwise as
+                                   turn_deg is (the overlay's `turn <delta>` converted from the
+                                   session's counter-clockwise value, or Thimsy's SDL's
+                                   thimsy_plane_turn_copy); while it is not 0 the copy runs and
+                                   fits the turned frame into the panel. Guarded by lock */
     int live_rotation;          /* parity item 20: the overlay's `rotation <deg>` for Thimsy's SDL,
+                                   as the session's THIMSY_PANEL_ROTATION value (counter-clockwise);
                                    -1 for none yet. Atomic: SDL reads it at its swap */
     int turn_failed;            /* the copy failed: the game's frames pass through, sideways (logged) */
     tp_scanout turn_ring[TP_RING];
@@ -315,6 +318,10 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface);
  * sideways from then on). It also sets the plane's rectangle for atomic games (rect_rewrite).
  * tp_turn_refused_locked: the kernel refused a turned buffer; the turn stops for this game. */
 void tp_turn_init(void);
+/* Whether the copy runs for this frame (tp_g.lock held): a launch turn, or a live one (parity item
+ * 20), even when the two add up to a whole turn: a hook port's frame is at the swapped mode, so it
+ * is still fitted into the panel's. */
+static inline int tp_turn_active(void) { return tp_g.turn_deg != 0 || tp_g.live_turn_delta != 0; }
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
 void tp_turn_refused_locked(const char* what);
 
