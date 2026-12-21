@@ -382,9 +382,10 @@ fn dispatch(
             // paths catch the same path on every host; dev+inode
             // below also catches a hard link or a second node for the
             // same disk on Unix.
-            if std::fs::canonicalize(&image).ok().is_some_and(|p| {
-                std::fs::canonicalize(&drive).ok().as_ref() == Some(&p)
-            }) {
+            if std::fs::canonicalize(&image)
+                .ok()
+                .is_some_and(|p| std::fs::canonicalize(&drive).ok().as_ref() == Some(&p))
+            {
                 return Err(crate::EngineError::new(
                     crate::Code::BadInput,
                     "the image and the drive are the same file",
