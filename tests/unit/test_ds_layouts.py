@@ -293,7 +293,8 @@ class ScreenProfiles(util.TestCase):
         names = re.findall(r"^TEST\((\w+), (\w+)\)", src, re.M)
         self.assertGreaterEqual(len(names), 40)
         proc = units.HostTests.build_and_run_sources(self, "dslayout", DS_HEADERS, DS_HELPERS,
-                                                     "test/unit/NanoDsLayout_test.cpp", [])
+                                                     "test/unit/NanoDsLayout_test.cpp", [],
+                                                     data=("test/fixtures/dslayout",))
         for suite, name in names:
             self.assertIn("[       OK ] %s.%s\n" % (suite, name), proc.stdout)
 
