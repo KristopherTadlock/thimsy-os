@@ -838,6 +838,10 @@ struct PlatformSystem {
     std::string folder;     // the one folder its games are in, scanned without subfolders ("/roms/ports")
     std::string package;    // the emulator that starts them ("emu:portmaster")
     std::string exts;       // accepted extensions, comma-separated, with dots (".sh")
+    // A gamelist.xml the platform keeps for its games ("/roms/ports/gamelist.xml", PortMaster's
+    // gameinfo.xml merged by gamelist-merge.py), read after ES-DE's own so ES-DE's entries win;
+    // "" for none. Its <path>s are relative to its own folder.
+    std::string gamelist;
 };
 
 class Emulators {
