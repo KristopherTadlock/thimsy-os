@@ -50,10 +50,11 @@ void Router::updateMouse() {
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on == mouse_.active()) return;
     std::vector<OutEvent> out;
-    if (on) host_->mouseDevice(true);
+    // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
+    if (on && !browser_.active()) host_->mouseDevice(true);
     mouse_.setActive(on, now_, &out);
     if (!out.empty()) host_->padEvents(out);
-    if (!on) host_->mouseDevice(false);
+    if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");
 }
 
@@ -499,6 +500,7 @@ void Router::applySettings(int64_t nowNs) {
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
     browser_.setConfig(mouseConfigFrom(get));
+    browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
     if (bindings_ && !chords_.config().bindings && mouseWanted_) {

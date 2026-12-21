@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/BrowserMode.h"
 #include "core/ButtonActions.h"
 #include "core/HotkeyRouter.h"
 #include "core/Mirror.h"
@@ -85,6 +86,9 @@ DeviceSetup thimsyKeysSetup(const Layout& l) {
     DeviceSetup s = keysSetup(l);
     const std::set<uint16_t>& tap = ButtonActions::tapKeys();  // the router's keys and the actions'
     s.keys.insert(tap.begin(), tap.end());
+    // Browser Mode's shortcuts, KEY_F13 (Cog's tab bar while Select is held) among them.
+    const std::set<uint16_t>& browser = BrowserMode::outputKeys();
+    s.keys.insert(browser.begin(), browser.end());
     return s;
 }
 

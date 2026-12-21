@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "NanoPadActions.h"
+#include "core/BrowserMode.h"
 #include "gtest/gtest.h"
 #include "io/Control.h"
 #include "io/EvdevSource.h"
@@ -757,6 +758,13 @@ TEST(Io, ThimsyKeysAlwaysHasTheRoutersKeys) {
     l.keysKeys = {KEY_F24};  // device.json's KEY_* button
     EXPECT_TRUE(thimsyKeysSetup(l).keys.count(KEY_F24));
     EXPECT_FALSE(s.keys.count(KEY_F24));
+}
+
+TEST(Io, ThimsyKeysCarriesEveryKeyBrowserModeSends) {
+    // uinput drops a code the device did not declare: Select's tab bar (KEY_F13) among them.
+    DeviceSetup s = thimsyKeysSetup(Layout());
+    EXPECT_TRUE(s.keys.count(KEY_F13));
+    for (uint16_t c : BrowserMode::outputKeys()) EXPECT_TRUE(s.keys.count(c)) << c;
 }
 
 TEST(Io, ThimsyKeysCarriesEveryKeyAnActionCanTap) {

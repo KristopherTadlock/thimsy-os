@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Browser Mode (core/BrowserMode.h; CU-BROWSER): every row of browser.json, the chords, cursor
-// mode, the low-memory silence, and a clean switch off.
+// mode, the low-memory silence, the hotkey combo's rules (gammapad's onButton), and a clean
+// switch off.
 #include "core/BrowserMode.h"
 
 #include <linux/input.h>
@@ -61,8 +62,9 @@ TEST(BrowserMode, FaceButtonsAndAddress) {
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_BACK, 1));
     evs = feed(m, batch({key(BTN_EAST, 0), key(BTN_WEST, 1), key(BTN_NORTH, 1), key(BTN_START, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_R, 1));       // X: Ctrl+R
-    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));       // Start: Ctrl+L
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTCTRL, 1));
+    evs = feed(m, batch({key(BTN_START, 0)}));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));       // Start: Ctrl+L, on its release
 }
 
 TEST(BrowserMode, TabsAndChords) {
@@ -72,15 +74,12 @@ TEST(BrowserMode, TabsAndChords) {
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1));
     evs = feed(m, batch({key(BTN_TR, 0), key(BTN_TL, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1));   // L1: Ctrl+Shift+Tab
+    // Not the hotkey combo's (Start + Select by default): the stick clicks act on the press.
     evs = feed(m, batch({key(BTN_TL, 0), key(BTN_THUMBL, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));           // L3: Ctrl+W
     evs = feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 1)}));
-    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));          // R3 acts on release
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));           // R3: Ctrl+T
     evs = feed(m, batch({key(BTN_THUMBR, 0)}));
-    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));
-    // L3+R3 together is the hotkey combo: no new tab on R3's release.
-    feed(m, batch({key(BTN_THUMBR, 1), key(BTN_THUMBL, 1)}));
-    evs = feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}));
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));
     // Select+L1/R1, and Select held shows the tab bar (F13).
     evs = feed(m, batch({key(BTN_SELECT, 1)}));
@@ -93,6 +92,81 @@ TEST(BrowserMode, TabsAndChords) {
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0));
 }
 
+namespace {
+android::hkcombo::Combo stickCombo() {
+    return android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", /*stickClicks=*/true);
+}
+bool anyTab(const std::vector<OutEvent>& evs) {
+    return has(evs, Dev::Keys, EV_KEY, KEY_W, 1) || has(evs, Dev::Keys, EV_KEY, KEY_T, 1);
+}
+}  // namespace
+
+TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
+    // gammapad's onButton: a stick click of the combo waits for its release, and is dropped when
+    // the other one is pressed meanwhile; pressed together (either order) they are the chord.
+    for (bool lFirst : {true, false}) {
+        BrowserMode m = on();
+        m.setCombo(stickCombo());
+        const uint16_t first = lFirst ? BTN_THUMBL : BTN_THUMBR;
+        const uint16_t second = lFirst ? BTN_THUMBR : BTN_THUMBL;
+        auto evs = feed(m, batch({key(first, 1)}), 0);
+        EXPECT_FALSE(anyTab(evs)) << lFirst;
+        evs = feed(m, batch({key(second, 1)}), 50);
+        EXPECT_FALSE(anyTab(evs)) << lFirst;
+        evs = feed(m, batch({key(first, 0)}), 900);
+        EXPECT_FALSE(anyTab(evs)) << lFirst;
+        evs = feed(m, batch({key(second, 0)}), 950);
+        EXPECT_FALSE(anyTab(evs)) << lFirst;
+        // After the chord, one alone acts on its release.
+        evs = feed(m, batch({key(BTN_THUMBL, 1)}), 1000);
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));
+        evs = feed(m, batch({key(BTN_THUMBL, 0)}), 1100);
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));
+    }
+}
+
+TEST(BrowserMode, StickClickComboTooLateForTheChordDropsBoth) {
+    BrowserMode m = on();
+    m.setCombo(stickCombo());
+    feed(m, batch({key(BTN_THUMBL, 1)}), 0);
+    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 500);   // past hkcombo::kWindowMs
+    EXPECT_FALSE(anyTab(evs));
+    evs = feed(m, batch({key(BTN_THUMBR, 0)}), 600);
+    EXPECT_FALSE(anyTab(evs));
+    evs = feed(m, batch({key(BTN_THUMBL, 0)}), 700);
+    EXPECT_FALSE(anyTab(evs));
+    // Not a chord: the rest of the pad still drives the browser.
+    evs = feed(m, batch({key(BTN_SOUTH, 1)}), 800);
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+}
+
+TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
+    BrowserMode m = on();   // the default combo, Start + Select
+    // Start alone: Ctrl+L on its release, not its press.
+    auto evs = feed(m, batch({key(BTN_START, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
+    evs = feed(m, batch({key(BTN_START, 0)}));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
+    // Start + Select (either order): the chord, no Ctrl+L, the tab bar let go, and nothing pressed
+    // meanwhile (a hotkey button) reaches the browser.
+    for (bool startFirst : {true, false}) {
+        evs = feed(m, batch({key(startFirst ? BTN_START : BTN_SELECT, 1)}));
+        evs = feed(m, batch({key(startFirst ? BTN_SELECT : BTN_START, 1)}));
+        if (!startFirst) EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0));
+        evs = feed(m, batch({key(BTN_SOUTH, 1), key(BTN_TR, 1)}));
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_TAB, 1));
+        evs = feed(m, batch({key(BTN_SOUTH, 0), key(BTN_TR, 0), key(BTN_START, 0)}));
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1)) << startFirst;
+        evs = feed(m, batch({key(BTN_SELECT, 0)}));
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1)) << startFirst;
+        // Both up: the browser's again.
+        evs = feed(m, batch({key(BTN_SOUTH, 1)}));
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << startFirst;
+        feed(m, batch({key(BTN_SOUTH, 0)}));
+    }
+}
+
 TEST(BrowserMode, LowMemoryTabOutputsSilent) {
     BrowserMode m = on(true);
     for (uint16_t c : {BTN_TL, BTN_TR, BTN_THUMBL}) {
@@ -101,8 +175,9 @@ TEST(BrowserMode, LowMemoryTabOutputsSilent) {
         EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1)) << c;
         feed(m, batch({key(c, 0)}));
     }
-    feed(m, batch({key(BTN_THUMBR, 1)}));
-    auto evs = feed(m, batch({key(BTN_THUMBR, 0)}));
+    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));
+    evs = feed(m, batch({key(BTN_THUMBR, 0)}));
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));
     evs = feed(m, batch({key(BTN_SOUTH, 1)}));   // the rest still works
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
