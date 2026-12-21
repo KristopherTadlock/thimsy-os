@@ -694,10 +694,10 @@ User: "The button assignments should be based on position and the abxy swap shou
 
 Moved to its own design doc, [`player_slots_plan.md`](player_slots_plan.md) ("Player slots: design", 2026-12-20). It quotes the owner's requirements (owner56-1) and holds the whole design:
 - gammapad's per-player devices "Thimsy Player 1..16" and the EventHub patch that fixes their numbers and descriptors;
-- player numbers under Merge On/Off: a new controller takes the lowest free number, nobody is renumbered, several controllers may share a player, a 17th waits;
-- Quick Menu > Controller > External Controllers (identify by press, reassignment);
-- menus and hotkeys belong to player 1, and ABXY Swap applies to player 1 only;
+- player numbers under Merge On/Off: a new controller takes the lowest free number, nobody is renumbered, several controllers may share a player, a 17th waits; a returning controller gets its old number if free, and a hand-set number lasts until the handheld restarts;
+- Quick Menu > Controller > External Controllers (player 1's Vibrate button, a row that lights when its controller's button is pressed, reassignment);
+- menus and Thimsy's hotkeys belong to player 1 (the emulators' own hotkey setup is unchanged), and ABXY Swap applies to player 1 only;
 - the one-time static config for every shipped emulator, with its maximum player count and what slots beyond it do;
-- Linux parity, the unit tests, the phases and the open questions for the owner.
+- Linux parity, the unit tests, the phases and the owner's decisions on all 19 of its questions (§23 there; owner 2026-12-20: "Go with the recommended for all 19 questions.").
 
 It supersedes the Merge On/Off semantics in §0, §2.2, §3.1, §6.6, §8 and §9 of this plan, §16's "ABXY Swap controls menus only", and the later rule that ABXY Swap swaps every pad (test 37): ABXY Swap now swaps player 1's buttons only. Where they disagree, `player_slots_plan.md` wins.
