@@ -39,8 +39,12 @@ THIMSY_SDL3_THIMSY_LDFLAGS = -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,
 
 # KMSDRM only, and dynamically loaded (the hook routing needs SDL's libdrm, GBM
 # and EGL to come through SDL_LoadFunction). OpenGL ES only: desktop GL would
-# let SDL_Renderer pick its OpenGL renderer, which the patches do not turn; no
-# Vulkan or SDL_GPU (PanVK refuses Bifrost, overlay.md 3.1). No X11, Wayland
+# let SDL_Renderer pick its OpenGL renderer, which the patches do not turn.
+# Vulkan for a program that asks for a surface itself (SDL_Vulkan_*; Joey64's
+# parallel-RDP through sdl2-compat when thimsy-sdl2 is that choice, D11's
+# amendment CU-JOEY64-LINUX-9): SDL opens the loader at run time, so nothing
+# loads it unless a program asks. No Vulkan renderer and no SDL_GPU, so
+# SDL_Renderer still has only its GLES renderer, which the patches turn. No X11, Wayland
 # (O7's stage brings those) or HIDAPI (padd owns the pads, SDL_JOYSTICK_HIDAPI=0).
 # ALSA is the sound server-free image's audio (dmix). SDL_UNIX_CONSOLE_BUILD:
 # SDL 3.4's CMake stops when neither X11 nor Wayland is found unless the build
@@ -59,7 +63,7 @@ THIMSY_SDL3_SDL_OPTS = \
 	-DSDL_KMSDRM_SHARED=ON \
 	-DSDL_OPENGLES=ON \
 	-DSDL_OPENGL=OFF \
-	-DSDL_VULKAN=OFF \
+	-DSDL_VULKAN=ON \
 	-DSDL_RENDER_VULKAN=OFF \
 	-DSDL_GPU=OFF \
 	-DSDL_RENDER_GPU=OFF \

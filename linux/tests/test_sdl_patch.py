@@ -408,9 +408,16 @@ class RecipeTest(unittest.TestCase):
     def test_build_options(self):
         for pkg, var in (("thimsy-sdl2", "THIMSY_SDL2"), ("thimsy-sdl3", "THIMSY_SDL3")):
             mk = self.read(pkg, pkg + ".mk")
+            # Vulkan on in both (D11's amendment, CU-JOEY64-LINUX-9): thimsy-sdl2's sdl2-compat choice runs on
+            # thimsy-sdl3, so Joey64's SDL_Vulkan_* reach a Vulkan-capable SDL whichever SDL2 the image has.
             for opt in ("-DSDL_KMSDRM=ON", "-DSDL_KMSDRM_SHARED=ON", "-DSDL_OPENGLES=ON", "-DSDL_OPENGL=OFF",
-                        "-DSDL_VULKAN=OFF", "-DSDL_X11=OFF", "-DSDL_WAYLAND=OFF"):
+                        "-DSDL_VULKAN=ON", "-DSDL_X11=OFF", "-DSDL_WAYLAND=OFF"):
                 self.assertIn(opt, mk, (pkg, opt))
+            self.assertNotIn("-DSDL_VULKAN=OFF", mk, pkg)
+            if pkg == "thimsy-sdl3":
+                # No Vulkan renderer or SDL_GPU: SDL_Renderer keeps only the GLES renderer the patches turn.
+                for opt in ("-DSDL_RENDER_VULKAN=OFF", "-DSDL_GPU=OFF", "-DSDL_RENDER_GPU=OFF"):
+                    self.assertIn(opt, mk, (pkg, opt))
             self.assertIn("-DSDL_THIMSY=1", mk, pkg)
             self.assertIn("--no-as-needed -lthimsy-plane", mk, pkg)
             self.assertIn("-Wl,-rpath,/usr/lib/thimsy", mk, pkg)
