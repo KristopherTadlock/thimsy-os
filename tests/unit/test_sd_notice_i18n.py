@@ -18,7 +18,6 @@ from tests import util
 from tests.unit import test_screen_arrangement as arrangement
 
 NANO = "frameworks/base/cmds/gammaos-nano"
-PATCH = arrangement.PATCH
 # What the check reads: Nano's top-level sources, the translations, and the check itself.
 WANTED = re.compile(r"^%s/(?:[^/]+\.(?:cpp|h|inc)|ps3xmb/i18n/[^/]+\.json|test/i18n_check\.py)$" % re.escape(NANO))
 CARD_CHECKS = ("test_card_texts_translated", "test_card_texts_are_whole_sentences", "test_source_keys_translated",
@@ -61,7 +60,7 @@ class PatchedTree(util.TestCase):
         git = shutil.which("git")
         if not git:
             self.skipTest("git isn't on PATH")
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         sections = [(p, t) for p, t in patch_sections(patch) if WANTED.match(p)]
         self.assertTrue(sections, "the patch has no Nano translation or source section")
         root = self.path("tree")
@@ -138,7 +137,7 @@ class Checker(util.TestCase):
     """The checker on small trees of its own: what it holds a card text to, and what it lets be."""
 
     def checker(self):
-        text = arrangement.new_file(util.slurp(PATCH, text=True), f"{NANO}/test/i18n_check.py")
+        text = arrangement.new_file(util.thimsy_patch(text=True), f"{NANO}/test/i18n_check.py")
         self.assertIsNotNone(text, "the patch does not create Nano's i18n_check.py")
         return load_check(self.write("i18n_check.py", text))
 

@@ -58,7 +58,7 @@ OWNER_IDS = ("RUUE01", "SF8E01", "RFEE01", "RHMEE9", "RHOE8P", "SUKE01", "SLSEXJ
 
 def shipped(rel):
     """Nano's file REL as the patch creates it, or for a GammaOS file it only changes, the lines it adds."""
-    patch = util.slurp(units.PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     text = units.nano_sources([rel], patch)[0]
     return text if text is not None else units.SdAdoptWiring.added(patch, rel)
 
@@ -84,7 +84,7 @@ class NanoStep(util.TestCase):
 
     def test_built_with_nano(self):
         """Soong builds the step into Nano and its unit tests (the patch's Android.bp lines)."""
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         section = re.search(r"^diff --git a/%s/Android\.bp .*?(?=^diff --git )" % re.escape(NANO), patch, re.S | re.M)
         self.assertIsNotNone(section)
         added = [l for l in section.group(0).splitlines() if l.startswith("+") and "NanoDolphinWii.cpp" in l]
@@ -96,12 +96,16 @@ class NanoStep(util.TestCase):
         switch; and before a Dolphin launch, without waiting on a provisioning run."""
         src = shipped("NanoHotkeys.cpp")
         self.assertIn('#include "NanoDolphinWii.h"', src)
-        prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        # provision() is provisionWith the platform's Host (CU-SYNC54-4); the Android steps are gated on it.
+        self.assertIn("void provision(const std::string& skipPkg) { provisionWith(platformHost(), skipPkg); }",
+                      shipped("NanoHotkeysRun.cpp"))
+        self.assertLess(prov.find("if (host.androidSteps) {"), prov.find("dolphinWiiLocked(runningNow());"))
         call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
         self.assertGreater(call, prov.find("triggerPinsLocked(runningNow(), raConfig, moved);"))
-        self.assertIn("const std::set<std::string> now = runningPackages();", prov)
+        self.assertIn("const std::set<std::string> now = host.androidSteps ? runningPackages() : runningOf(host);", prov)
         # Before the rules, whose Universal Hotkeys check is in provisionProfileRules (hkfirst53).
-        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);"))
+        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state"))
         rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
         self.assertIn("if (!hotkeysOn && !rule.getBool(\"always\")) continue;", rules)
         fn = re.search(r"\nvoid dolphinWiiLocked\(.*?\n\}\n", src, re.S).group(0)
@@ -111,8 +115,11 @@ class NanoStep(util.TestCase):
                      "nanora::raRawPath(", "persist.gammaos.gamepad.device_name", "dolwii::kSwitchProp",
                      "nanoowned::kOwnedFile", "p.running = skip;", "dolwii::loadData(", "dolwii::run(p)"):
             self.assertIn(want, fn)
-        launch = re.search(r"\nvoid dolphinWiiBeforeLaunch\(const std::string& romPath, const std::string& systemId\) \{\n"
-                           r".*?\n\}\n", src, re.S).group(0)
+        launch = re.search(r"\nvoid dolphinWiiBeforeLaunchWith\(const Host& host, const std::string& romPath, "
+                           r"const std::string& systemId\) \{\n.*?\n\}\n", src, re.S).group(0)
+        self.assertIn("if (!host.androidSteps) return;", launch)
+        # dolphinWiiBeforeLaunch() is it with the platform's Host (NanoHotkeysRun.cpp, CU-SYNC54).
+        self.assertIn("dolphinWiiBeforeLaunchWith(platformHost(), romPath, systemId);", shipped("NanoHotkeysRun.cpp"))
         self.assertIn("LOCK_EX | LOCK_NB", launch)
         self.assertIn("bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId)", launch)
         self.assertIn("dolphinWiiLocked(runningPackages(), id3);", launch)
@@ -123,19 +130,20 @@ class NanoStep(util.TestCase):
     def test_called_before_every_dolphin_launch(self):
         """Every launch of a Dolphin game passes the game: the game list's, the Recently Played entry's
         (both in NanoMenuXmb.cpp) and the overlay's (overlayLaunchCommand, which takes the game its
-        caller recorded with setLaunchGame). Each before launch_app is set, when the AOSP tree is there
-        to see the lines around them."""
-        patch = util.slurp(units.PATCH, text=True)
+        caller recorded with setLaunchGame). Each before the launch is committed (commitLaunch, which sets
+        launch_app through the launch seam on the fork), when the AOSP tree is there to see the lines
+        around them."""
+        patch = util.thimsy_patch(text=True)
         calls = {"NanoMenuXmb.cpp": ("nanohotkeys::dolphinWiiBeforeLaunch(fullRomPath, sys.romDir);",
                                      "nanohotkeys::dolphinWiiBeforeLaunch(re.romPath, recentSystemIndex(re) >= 0"),
                  "NanoMenuOverlay.cpp": ("if (dolphin) nanohotkeys::dolphinWiiBeforeLaunch(dolphinRom, dolphinSystem);",
                                          "const std::string dolphinRom = dolphin && game ? overlayLaunchedRomPath() : std::string();")}
         after = {"nanohotkeys::dolphinWiiBeforeLaunch(fullRomPath, sys.romDir);":
-                 'android::base::SetProperty("sys.gammaos.nano.launch_app", sys.launchPkg);',
+                 "commitLaunch(LaunchTuple().app(sys.launchPkg));",
                  "nanohotkeys::dolphinWiiBeforeLaunch(re.romPath, recentSystemIndex(re) >= 0":
-                 'android::base::SetProperty("sys.gammaos.nano.launch_app", re.launchPkg);',
+                 "commitLaunch(LaunchTuple().app(re.launchPkg));",
                  "if (dolphin) nanohotkeys::dolphinWiiBeforeLaunch(dolphinRom, dolphinSystem);":
-                 'property_set("sys.gammaos.nano.launch_app", pkg.c_str());'}
+                 "commitLaunch(LaunchTuple().app(pkg.c_str()));"}
         for rel, wants in calls.items():
             added = shipped(rel)
             for want in wants:
@@ -155,7 +163,8 @@ class NanoStep(util.TestCase):
         ps3 = shipped("NanoMenuPS3Menu.cpp")
         self.assertIn('{"Wii Layouts", SettingSource::kProp, "persist.gammaos.dolphin.wii_layouts", "1", "0:Off,1:On"},',
                       ps3)
-        self.assertIn('gpLeaf(out, "Wii Layouts", nullptr, 5);', ps3)
+        # Guarded as every gpLeaf row with a description is (W6-caps): no row where the setting is not.
+        self.assertIn('if (gpLeaf(out, "Wii Layouts", nullptr, 5))', ps3)
         self.assertIn('!strcmp(b->key, "persist.gammaos.dolphin.wii_layouts")', ps3)
         tree = shipped("NanoMenuSettingsTree.cpp")
         self.assertIn('b.toggle("gp_wii_layouts", "Wii Layouts",', tree)
@@ -167,7 +176,7 @@ class Data(util.TestCase):
         proc = util.run([sys.executable, "-I", TOOL, "--check"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         # The unit tests' copy in the patch is the repository's data, byte for byte.
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         tool = load_tool()
         games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
         fx = units.nano_sources(["test/fixtures/dolphinwii/games.json"], patch)[0]
@@ -251,7 +260,7 @@ class Data(util.TestCase):
         """--wiimote: the owner's WiimoteNew.ini (2026-12-16, in the unit tests' fixtures) written back as
         Nano's step fills it (NanoDolphinWii_test TheOwnersWiiRemote1GetsTheNunchukLayout): the motion
         lines gone, the pad's name, extension and rumble kept, the Nunchuk body added, the rest as it was."""
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         owner = units.nano_sources(["test/fixtures/dolphinwii/owner/WiimoteNew.ini"], patch)[0]
         src = self.write("WiimoteNew.ini", owner)
         out = self.path("apply")
@@ -299,7 +308,7 @@ class Drawings(util.TestCase):
             "wii_drawings", os.path.join(util.ROOT, "tools", "controller-art", "wii_drawings.py"))
         cls.tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.tool)
-        cls.patch = util.slurp(units.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.catalog_text = units.nano_sources(["ps3xmb/controllers/controllers.json"], cls.patch)[0]
         cls.catalog = json.loads(cls.catalog_text)
 

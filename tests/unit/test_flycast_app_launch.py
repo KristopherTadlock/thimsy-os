@@ -16,7 +16,6 @@ from tests import util
 from tests.unit import test_screen_arrangement as arrangement
 
 NANO = "frameworks/base/cmds/gammaos-nano"
-PATCH = arrangement.PATCH
 PKG = "com.flycast.emulator"
 # From the manifest at the shipped tag (see the module text).
 ALIAS = "com.flycast.emulator.MainActivity"
@@ -26,7 +25,7 @@ COMPONENT = f"{PKG}/{ALIAS}"
 
 def shipped(rel):
     """REL as the release ships it: the file the patch creates, else the patch's lines of one it changes."""
-    patch = util.slurp(PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     text = arrangement.new_file(patch, rel) or arrangement.section_post(patch, rel)
     if text is None:
         raise AssertionError(f"{rel} is not in the patch")
@@ -53,18 +52,31 @@ class FlycastAppLaunch(util.TestCase):
         """The four places that open an app by itself (the overlay's Applications, the second screen's
         app list, the Control Center's bottom panel and its move to the panel) take the shell lookup from
         plainAppActCommand; none keeps its own resolve-activity text. The home's launch writes the
-        intent file from plainAppIntentTabbed."""
-        for rel, calls in (("NanoMenuOverlay.cpp", 2), ("NanoControlCenter.cpp", 2)):
-            text = shipped(f"{NANO}/{rel}")
-            self.assertEqual(text.count("nanolaunch::plainAppActCommand(pkg)"), calls, rel)
+        intent file from plainAppIntentTabbed. On the fork the Control Center's two go through the Apps
+        seam (nanoseam::apps::launchOnDisplay, platform/seams/Apps.h), whose firmware side takes the
+        lookup from plainAppActCommand (CU-SYNC54)."""
+        overlay = shipped(f"{NANO}/NanoMenuOverlay.cpp")
+        self.assertEqual(overlay.count("nanolaunch::plainAppActCommand(pkg)"), 2)
+        cc = shipped(f"{NANO}/NanoControlCenter.cpp")
+        self.assertEqual(cc.count("nanoseam::apps::launchOnDisplay("), 2)
+        apps = shipped(f"{NANO}/platform/firmware/Apps.cpp")
+        on_display = apps[apps.index("void launchOnDisplay("):]
+        on_display = on_display[:on_display.index("\n}\n")]
+        self.assertIn("nanolaunch::plainAppActCommand(package)", on_display)
+        for rel, text in (("NanoMenuOverlay.cpp", overlay), ("NanoControlCenter.cpp", cc),
+                          ("platform/firmware/Apps.cpp", apps)):
             self.assertNotIn("cmd package resolve-activity", text, rel)
         xmb = shipped(f"{NANO}/NanoMenuXmb.cpp")
         body = xmb[xmb.index("void NanoMenu::launchInstalledApp("):]
         body = body[:body.index("\n}\n")]
         self.assertIn("nanolaunch::plainAppIntentTabbed(pkg)", body)
-        self.assertIn('property_set("sys.gammaos.nano.launch_intent", wrote ? "file" : "")', body)
+        # The launch tuple's intent (launch_intent through the launch seam, CU-SYNC54); the file only where
+        # the platform has one (Apps seam: "" on Linux, which has no framework file).
+        self.assertIn('const char* intentFile = nanoseam::apps::plainAppIntentFile();', body)
+        self.assertIn('commitLaunch(LaunchTuple().intent(plainWrote ? "file" : ""));', body)
         # The file and the property come before the hand-off is armed, so the framework reads them.
         self.assertLess(body.index("plainAppIntentTabbed"), body.index("armAppLaunchTrigger()"))
+        self.assertLess(body.index("LaunchTuple().intent(plainWrote"), body.index("armAppLaunchTrigger()"))
         # The overlay path (overlayLaunchPackage) returns before the home's, so it has its own use above.
         self.assertLess(body.index("overlayLaunchPackage(pkg)"), body.index("plainAppIntentTabbed"))
 
