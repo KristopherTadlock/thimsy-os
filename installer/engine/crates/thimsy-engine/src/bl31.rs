@@ -519,7 +519,11 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
         bail!("ELF machine {machine} is not AArch64 (183)");
     }
     let entry = u64::from_le_bytes(blob[24..32].try_into().unwrap());
-    let phoff = u64::from_le_bytes(blob[32..40].try_into().unwrap()) as usize;
+    // Checked, not `as usize`: on a 32-bit host a phoff past 4 GiB would
+    // truncate into the file and the range check below would pass on
+    // the wrong bytes.
+    let phoff = usize::try_from(u64::from_le_bytes(blob[32..40].try_into().unwrap()))
+        .map_err(|_| anyhow::anyhow!("ELF program headers out of range"))?;
     let phentsize = u16::from_le_bytes(blob[54..56].try_into().unwrap()) as usize;
     let phnum = u16::from_le_bytes(blob[56..58].try_into().unwrap()) as usize;
     if phentsize < 56
@@ -1512,5 +1516,9 @@ mod tests {
         let segs = elf_segments(&blob).unwrap();
         assert_eq!(segs[0].data, b"FIRST!!!");
         assert_eq!(segs[1].load, 0x80000);
+        // A phoff past the file (and past 4 GiB, where a 32-bit `as
+        // usize` would truncate it back into the file) is refused.
+        blob[32..40].copy_from_slice(&(u64::MAX - 7).to_le_bytes());
+        assert!(elf_segments(&blob).is_err());
     }
 }
