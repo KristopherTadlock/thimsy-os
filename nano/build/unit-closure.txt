@@ -61,6 +61,7 @@ NanoPadMerge_test	NanoJson.cpp	-
 NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoPrompt_test	NanoJson.cpp NanoTextWrap.cpp NanoPrompt.cpp	-
 NanoProvisionFile_test	NanoJson.cpp NanoOwnedFiles.cpp NanoProvisionFile.cpp	-
+NanoQuickEmuMenu_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-

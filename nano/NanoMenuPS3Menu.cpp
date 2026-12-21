@@ -26,6 +26,7 @@
 
 #include "NanoMenu.h"
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
+#include "NanoQuickEmuMenu.h"   // the Quick Menu's "<Emulator> Menu" row (parity item 21)
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
@@ -114,6 +115,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
 #include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
+#include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
@@ -1438,6 +1440,7 @@ enum {
     QA_EXT_PAD_SET,      // a Player Number row: ask for that number (it.b = the number)
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
     QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
+    QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2047,6 +2050,18 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     // lands where it did (D11's row after Close: Kiosk Mode or Power) until the owner says otherwise
     // (OWNER_DECISIONS_45.md wiibmap53-8).
     if (bmapQuickRowShown()) out.push_back(quickActionItem("Button Map", QA_BUTTON_MAP, 5));
+    // The emulator's own menu (parity item 21, NanoQuickEmuMenu.h; DECISIONS.md CU-SEEDLESS-SCREENS-2):
+    // "SeedlessDS Menu" over a game whose profile says menu_row (Linux's only; Android opens it with
+    // Back). After Power and Button Map, so the cursor still lands where it did (D11, wiibmap53-8). The
+    // label is translated here: "%s Menu" with the profile's name filled in, which the draw passes as is.
+    {
+        std::string emuName;
+        if (emuMenuRowShown(&emuName)) {
+            char label[160];
+            snprintf(label, sizeof(label), trDyn("%s Menu"), emuName.c_str());
+            out.push_back(quickActionItem(label, QA_EMU_MENU, 5));
+        }
+    }
     // Resume Audio Player: only while music plays in the background (musicTick rebuilds the
     // categories as it starts and stops).
     if (mMusicResumeShown) out.push_back(quickActionItem("Resume Audio Player", QA_RESUME_AUDIO, 3));
@@ -2083,6 +2098,50 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
 bool NanoMenu::quickCloseRowShown() const {
     if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return false;
     return nanoclose::rowShown(mOverlayMode, mOverlayWallpaper, mRaiseFocus, closeLiveFacts());
+}
+
+// The Quick Menu's "<Emulator> Menu" row shows (parity item 21; NanoQuickEmuMenu.h): where Close shows,
+// over a game whose hotkey profile says menu_row and has a menu action, on a platform that can run that
+// action from here (nanoseam::gameMenuActionPresent: Linux). *name gets the profile's name for the label.
+// Read when the Quick Menu's rows are built, as bmapQuickRowShown is.
+bool NanoMenu::emuMenuRowShown(std::string* name) {
+    if (!nanoseam::gameMenuActionPresent() || !quickCloseRowShown()) return false;
+    const std::vector<nanohotkeys::Profile> profiles = nanohotkeys::loadProfiles();
+    if (!nanoquick::emuMenuRowShown(true, mRaiseFocus.game(), mRaiseFocus.pkg, profiles)) return false;
+    const nanohotkeys::Profile* p = nanoquick::emuMenuProfile(mRaiseFocus.pkg, profiles);
+    if (p == nullptr) return false;
+    if (name) *name = nanoquick::emuMenuName(*p);
+    return true;
+}
+
+// Quick Menu > "<Emulator> Menu" (parity item 21): the game's own menu, one overlay at a time, as the
+// Button Map row does (bmapOpenFromQuickMenu): the Quick Menu closes and the game resumes, then the
+// platform runs the profile's menu action (on Linux thimsy-padd taps its key once the game has thawed;
+// nanoseam::runGameMenuAction gives the pad back first). The emulator's menu is the game's own picture,
+// not a Nano overlay: the Anbernic button opens the Quick Menu over it as over any game.
+void NanoMenu::emuMenuOpenFromQuickMenu() {
+    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+    if (!overGame) {   // the row shows only over a game; nothing to send the action to
+        showXmbMessage(trDyn("Unavailable"), std::string(), 200);
+        return;
+    }
+    // A direction held on the Quick Menu stops repeating there; the Anbernic button's return point, the
+    // Applications summon and the PSP clock's raise are dropped, as for the Button Map row.
+    navRelease(NavDir::None);
+    mQsReturn = QsReturn();
+    mAppsSummoned = false;
+    mPspClockRaisedOverlay = false;
+    overlayResume();
+    if (mOverlayShown) {
+        // The game went while the menu was up: the overlay stayed as the launcher (overlayResume).
+        ALOGI("emu menu: the game is gone; its menu action not asked for");
+        return;
+    }
+    // The overlay is down (drop_input 0): the platform gives the menu's hold on the pad back and asks
+    // for the action, so the game, not Nano, gets the key. menuFeedPoll's next pass ends the silence as
+    // after any hide (a no-op once the lease went back here; the give-back itself when it could not).
+    const bool asked = nanoseam::runGameMenuAction();
+    ALOGI("emu menu: Quick Menu closed, the game's menu action %s", asked ? "asked for" : "could not be asked for");
 }
 
 // Where the cursor lands when the Quick Menu is raised (D11): the row after Close while it shows.
@@ -7833,6 +7892,7 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_PERFORMANCE:  openPerformanceChooser(); return;
                 case QA_CLOSE_APP:    overlayCloseChosen(); return;  // the firmware asks first (D12)
                 case QA_BUTTON_MAP:   bmapOpenFromQuickMenu(); mDisplayDirty = true; return;   // wiibmap53
+                case QA_EMU_MENU:     emuMenuOpenFromQuickMenu(); mDisplayDirty = true; return;   // parity item 21
                 case QA_PANEL_APP_BACK:
                     panelAppBack();
                     return;

@@ -212,6 +212,8 @@ platform/firmware/ExternalPads.cpp
 platform/firmware/FactoryReset.cpp
 # platform/firmware/FileOps.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/FileOps.cpp
+# platform/firmware/GameMenu.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/GameMenu.cpp
 # platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/GamePause.cpp
 # platform/firmware/HotkeyPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -501,6 +503,7 @@ test/unit/NanoPadMerge_test.cpp
 test/unit/NanoPadStandard_test.cpp
 test/unit/NanoPrompt_test.cpp
 test/unit/NanoProvisionFile_test.cpp
+test/unit/NanoQuickEmuMenu_test.cpp
 test/unit/NanoRaConfig_test.cpp
 test/unit/NanoRescueInput_test.cpp
 test/unit/NanoRescueMenu_test.cpp

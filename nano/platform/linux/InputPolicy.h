@@ -72,6 +72,7 @@ namespace input {
 // compiles too (libthimsy's thimsy/padd_protocol.h).
 using thimsy::padd::kDefaultTapPath;
 using thimsy::padd::kInterceptKey;
+using thimsy::padd::kTapActionRequest;
 using thimsy::padd::kTapPadRecord;
 using thimsy::padd::kTapLeaseOff;
 using thimsy::padd::kTapLeaseOn;
@@ -120,6 +121,16 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     // keyboard's key, and any event that is not a key, as read.
     size_t readTap(std::vector<struct input_event>* out, std::vector<int>* players = nullptr,
                    std::vector<int>* ruleCodes = nullptr);
+
+    // Asks padd to run the game's profile action `action` ("action <name>", kTapActionRequest; padd
+    // accepts only "menu"), for the Quick Menu's "<Emulator> Menu" row (seams/GameMenu.h, parity item
+    // 21). While silenced the lease is given back first ("intercept off") and the request follows on
+    // the same connection, so padd runs the action only once the menu has let the pad go; the
+    // connection is then closed, or kept as the standby one. Not silenced: on the standby connection,
+    // else on a new one that is closed at once (padd reads a closed connection's requests before its
+    // end). False (nothing asked) when padd's tap can't be reached or the request could not be sent;
+    // a lease held then stays held. Never blocks.
+    bool requestGameAction(const char* action);
 
     // The standby connection (nanoseam::menuFeedStandby, CU-W40-D3-1): on, the tap is kept connected
     // with no lease while the pad is the game's (tried again at most once a second while padd is not

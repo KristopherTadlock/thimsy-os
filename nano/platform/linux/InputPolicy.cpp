@@ -261,6 +261,55 @@ void LinuxInputPolicy::silenceGamePad(bool on) {
     }
 }
 
+bool LinuxInputPolicy::requestGameAction(const char* action) {
+    const std::string req = std::string(kTapActionRequest) + (action != nullptr ? action : "");
+    std::lock_guard<std::mutex> lock(mu_);
+    if (silenced_ && tap_ >= 0) {
+        // The menu's lease, then the action, in that order on one connection: padd runs the action
+        // only after this lease is given back (and the game has thawed).
+        if (!request(tap_, kTapLeaseOff)) {
+            ALOGW("game action %s: %s: %s; the lease kept", action, options_.tapPath.c_str(), strerror(errno));
+            return false;
+        }
+        if (!request(tap_, req.c_str())) {
+            const int e = errno;
+            // The action could not be asked: the menu keeps the pad it still shows.
+            const bool again = request(tap_, kTapLeaseOn);
+            ALOGW("game action %s: %s: %s; the lease %s", action, options_.tapPath.c_str(), strerror(e),
+                  again ? "taken again" : "lost, the connection closed");
+            if (!again) {
+                silenced_ = false;
+                closeTapLocked();
+            }
+            return false;
+        }
+        silenced_ = false;
+        wanted_ = false;
+        summonLeasePending_ = false;
+        if (!standby_) closeTapLocked();
+        ALOGI("game action %s: asked, after the lease given back%s", action,
+              tap_ >= 0 ? " (the connection kept for standby)" : "");
+        return true;
+    }
+    if (tap_ >= 0) {
+        if (request(tap_, req.c_str())) {
+            ALOGI("game action %s: asked on the standby connection", action);
+            return true;
+        }
+        closeTapLocked();  // padd went: the next standby() connects again
+    }
+    const int fd = connectTap();
+    if (fd < 0) {
+        ALOGW("game action %s: padd's tap %s: %s; nothing asked", action, options_.tapPath.c_str(), strerror(errno));
+        return false;
+    }
+    const bool ok = request(fd, req.c_str());
+    if (!ok) ALOGW("game action %s: %s: %s; nothing asked", action, options_.tapPath.c_str(), strerror(errno));
+    else ALOGI("game action %s: asked", action);
+    close(fd);
+    return ok;
+}
+
 bool LinuxInputPolicy::silenced() const {
     std::lock_guard<std::mutex> lock(mu_);
     return silenced_;

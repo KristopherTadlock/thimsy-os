@@ -25,6 +25,7 @@
 //   "time set <epochMs>", "time sync"        Clock's setTimeManually and setFromInternet
 //   "zone manual <tz>", "zone auto <tz>",    Clock's setTimeZoneManually, setAutoTimeZone (the zone
 //   "zone <tz>"                              may be empty) and setTimeZone
+//   "game-menu menu"                         GameMenu's runGameMenuAction (GameMenu.cpp, parity item 21)
 //
 // restoreDefaultsErases answers true, as Linux. setFromInternet answers what setFakeInternetTime
 // set (true by default).
