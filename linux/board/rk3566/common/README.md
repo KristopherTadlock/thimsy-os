@@ -204,15 +204,21 @@ TODO items). Nothing on the device reads or writes a BL31.
   `CONFIG_BT_HCIUART=m` with `CONFIG_BT_HCIUART_SERDEV=y` and
   `CONFIG_BT_HCIUART_RTL=y`, `CONFIG_BT_RTL=m`, `CONFIG_BT_HIDP=m` and
   `CONFIG_UHID=y` (HoG pads need uhid). The image has no uevent-driven module
-  loading (no mdev or udev), so a module-built UART driver is loaded only if
-  `device.json`'s `modules` names it; the ARC-D's lists none yet.
+  loading (no mdev or udev), so a module-built driver is loaded only if
+  `device.json`'s `modules` names it: the ARC-D's names `rtw88_8821cs` (Wi-Fi)
+  and `hci_uart` (Bluetooth) (DECISIONS.md BUILD-14).
   `bluetooth` and `btrtl` come with `hci_uart` (module dependencies), and
   `hidp` is loaded on demand by the kernel's socket module request.
-- **Phase 0 (b) check** (with plan open question 25): after the import, the
-  generated config still has the options above (`grep -E
-  '^CONFIG_(BT|BT_HCIUART|BT_HCIUART_SERDEV|BT_HCIUART_RTL|BT_RTL|BT_HIDP|UHID)='`);
-  the ARC-D's device tree gets a `bluetooth` node under its UART (mainline's
-  dtsi has none), `device.json`'s `modules` gains `hci_uart`, the RTL
-  firmware and config (`rtl_bt/`) pass the firmware policy, and
-  `/sys/class/bluetooth/hci0` appears before `D35bluetooth` runs. Else the
-  ARC-D's v1 ships without Bluetooth (`"bluetooth": false`).
+- The chip (BUILD-14): one RTL8821CS, Wi-Fi on SDIO (`sdmmc2`) and Bluetooth
+  on `uart1`, both described by mainline's `rk3566-anbernic-rgxx3.dtsi` at
+  7.3.5 (its `bluetooth` node is `"realtek,rtl8821cs-bt"`), which the ARC's
+  dtsi includes. `board/rk3566/linux.d/wifi-bt.fragment` and
+  `kernel-critical.d/wifi-bt.conf` pin the drivers; `package/thimsy-firmware`
+  installs the family's firmware list (`rtw88/rtw8821c_fw.bin`,
+  `rtl_bt/rtl8821cs_fw.bin`, `rtl_bt/rtl8821cs_config.bin` among it). The
+  kernel's serdev binds the UART: no `hciattach` or `btattach`.
+- **Phase 0 (b) check** (with plan open question 25): `rtw88_8821cs` and
+  `hci_uart` load, the firmware files load without "firmware not found",
+  `wlan0` appears for `D30net` and `/sys/class/bluetooth/hci0` before
+  `D35bluetooth` gives up (`THIMSY_BT_WAIT_S`). Else the ARC-D's v1 ships
+  without Bluetooth (`"bluetooth": false`).
