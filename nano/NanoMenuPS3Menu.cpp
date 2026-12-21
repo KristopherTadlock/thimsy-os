@@ -12362,8 +12362,7 @@ void NanoMenu::writeShaderParams() {
         gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
         text += line;
     }
-    shaderWriteValues(text, shaderCanonicalPreset(
-        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "")));
+    shaderWriteValues(text, mShaderParamsPreset);   // the preset checked above, not a re-read
 }
 
 // Save the custom preset's values in its override file (9.6), on a slider's confirm: only the
