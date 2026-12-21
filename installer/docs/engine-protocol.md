@@ -79,7 +79,7 @@ the real catalog.
 `unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`),
 `storage` (not `--dry-run`) and `preseed` write a log file of the run;
 `catalog`, `resolve`, `space`, `detect`, `drivers` without
-`--install` and `dev` don't.
+`--install`, `bl31` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
@@ -116,7 +116,7 @@ The first event of a logged run is `log_file` with its path (without
 ### When the last line is a `result`
 
 - `build`, `flash`, `unlock`, `drivers`, `clean`, `sdcard-write`,
-  `storage` and `preseed` (the streaming commands)
+  `storage`, `preseed` and `bl31` (the streaming commands)
   always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
   right after an `error` (plus `status`/`detail` for `drivers`, below).
 - `catalog`, `resolve`, `space` and `detect` print one line of their own type
@@ -721,7 +721,15 @@ or its algorithm is unsupported — the exit code stays 0, so read `ok`).
 With it: writes the FIT
 with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
-image and a signed FIT are refused. The result must fit the 8 MiB
+image and a signed FIT are refused. Each BL31 image of a FIT source must
+carry at least one hash node, and every hash must verify (a bad read of
+the unit must not be blessed with fresh hashes); an extract directory
+must record `source_kind` `fit` or `extract` with
+`source_hashes_verified` true, or `elf` with false, and is otherwise
+refused (re-extract it with `bl31_fit.py extract`). The release FIT
+itself may have BL31 images without hash nodes: the new images follow
+the template, and the read-back compares their bytes.
+`--bl31` and `--out` go together (`bad_input` alone). The result must fit the 8 MiB
 uboot partition; `--out` may not overwrite the FIT, the source, or a
 file inside an extract source. Result:
 `{"ok":true,"out":…,"segments":N,"bytes":N,"sha256":…}` (read back

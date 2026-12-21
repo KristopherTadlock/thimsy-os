@@ -11,7 +11,7 @@ use crate::Code;
 use crate::{
     bl31, detect, drivers, flash, job, preseed, resolve, runlog, sdcard, storage, Reporter,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -134,6 +134,20 @@ impl Command {
                 | Command::Preseed { .. }
                 | Command::Bl31 { .. }
         )
+    }
+}
+
+/// Whether `out` would be written inside the folder `dir`: its folder (the
+/// current one for a bare file name, whose `parent()` is the empty path)
+/// is `dir` or below it.
+pub(crate) fn out_inside(out: &std::path::Path, dir: &std::path::Path) -> bool {
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    match (std::fs::canonicalize(parent), std::fs::canonicalize(dir)) {
+        (Ok(p), Ok(d)) => p.starts_with(&d),
+        _ => false,
     }
 }
 
@@ -368,15 +382,7 @@ fn dispatch(
             bl31: src,
             out: out_path,
         } => {
-            let meta = std::fs::metadata(&fit)?;
-            if !meta.is_file() || meta.len() > bl31::UBOOT_PARTITION_BYTES as u64 {
-                return Err(EngineError::new(
-                    Code::BadInput,
-                    "the FIT is not a regular file within the uboot partition size",
-                )
-                .into());
-            }
-            let blob = std::fs::read(&fit)?;
+            let blob = bl31::read_fit(&fit)?;
             match (src, out_path) {
                 (Some(src), Some(out_path)) => {
                     let same = |a: &std::path::Path, b: &std::path::Path| {
@@ -384,13 +390,7 @@ fn dispatch(
                             .ok()
                             .is_some_and(|x| std::fs::canonicalize(b).ok().as_ref() == Some(&x))
                     };
-                    let inside_src = src.is_dir()
-                        && std::fs::canonicalize(&src).ok().is_some_and(|d| {
-                            out_path
-                                .parent()
-                                .and_then(|p| std::fs::canonicalize(p).ok())
-                                .is_some_and(|p| p == d || p.starts_with(&d))
-                        });
+                    let inside_src = src.is_dir() && out_inside(&out_path, &src);
                     if same(&out_path, &fit) || same(&out_path, &src) || inside_src {
                         return Err(EngineError::new(
                             Code::BadInput,
@@ -417,7 +417,11 @@ fn dispatch(
                     out(json!({"type": "result", "ok": bad.is_empty(),
                         "images": bl31::describe(&blob)?, "hash_problems": bad}));
                 }
-                _ => bail!("--bl31 and --out go together"),
+                _ => {
+                    return Err(
+                        EngineError::new(Code::BadInput, "--bl31 and --out go together").into(),
+                    )
+                }
             }
         }
         Command::Preseed {
