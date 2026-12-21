@@ -17,6 +17,7 @@ import unittest
 
 from tests import util
 from tests.unit.test_screen_arrangement import new_file
+from tests.unit.test_padmerge56 import live_patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH = ROOT / "patches/thimsy/0001-thimsy.patch"
@@ -77,6 +78,7 @@ class Phase6(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.patch = PATCH.read_text(errors="replace")
+        cls.live = live_patch(cls.patch)
 
     def test_nanoslots_host(self):
         header = new_file(self.patch, f"{NANO}/NanoSlots.h")
@@ -95,7 +97,7 @@ class Phase6(util.TestCase):
         self.assertIn("0 failed", ran.stdout)
 
     def test_wiring_in_patch(self):
-        patch = self.patch
+        patch = self.live  # postimage: removed lines must not pass
         # Product default on where unset (Q1); stored Off wins over build.prop (Q2).
         self.assertIn("persist.gammaos.gamepad.enable=1", patch)
         # No stored enable=0/false default written by the patch (section 24 check).

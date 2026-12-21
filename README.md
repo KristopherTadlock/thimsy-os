@@ -228,7 +228,19 @@ on, A and B, and X and Y, trade places on player 1, in every app and
 emulator (hakuX too); players 2 and up are always by position. There is no
 per-emulator exception.
 
-> **In progress, not shipped yet (padmerge56, PR #145, 2026-12-20).** The player-slot behaviour below is the design in `player_slots_plan.md`. Landed so far: the planner and PadSlots core in the AOSP patch (host-tested), the per-emulator provisioning rules and Nano's engine for them, `players.txt`, M64Plus FZ's injected keys addressed to Thimsy Player 1, and the External Controllers screen in Nano (phase 5: Merge Controllers, the built-in row, player numbers, Vibrate, row lights; its shared rule is host-tested, but it reads gammapad's slots file, which gammapad does not publish yet, so the screen cannot list controllers end-to-end until phase 3). Not yet: gammapad creating the slot devices, publishing the slots file or reading `players.txt`, the EventHub numbering, player-1 menu/hotkey filters, Controller Enable's new default, and the Dolphin/YabaSanshiro 2 device patches (deferred, out of their build series; shipped builds stay Dolphin thimsy3, Yaba thimsy7). No AOSP build or device run has verified any of this yet. Until those phases land, controllers behave as before this section.
+**Implemented on padmerge56 (PR #145, 2026-12-20), not shipped yet:**
+phases 1-9 and 11 of `player_slots_plan.md` are in the branch (planner and
+PadSlots core, EventHub slot numbering, gammapad's slot devices, gate,
+merger, force feedback, identify/Vibrate and slots file, player-1
+menu/hotkey filters, the External Controllers screen, Nano's
+readers/runners/settings, provisioning including the RetroArch multitap
+table, docs and release notes), host-tested. Dolphin is config-only by the
+owner's decision (no Dolphin patch; build 3 stands, and Wii Remotes 2-4
+stay connected while their player is absent - `player_slots_plan.md`
+section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8, but
+that build is not yet built, signed or mirrored, so the image still pins
+thimsy7 until the owner mirrors build 8. No AOSP build or device pass has
+verified this yet (phase 12, needs hardware).
 
 gammapad gives every controller a player number. The built-in controls are
 always player 1 and can never be given another number. With **Merge

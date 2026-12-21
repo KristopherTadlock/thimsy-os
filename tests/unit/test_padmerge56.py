@@ -23,6 +23,19 @@ NANO = "frameworks/base/cmds/gammaos-nano"
 GAMMAPAD = "frameworks/native/services/gammapad"
 
 
+def live_patch(patch):
+    """The patch's postimage text: added and context lines, first char
+    stripped. Wiring asserts run against this, never the raw patch: a
+    needle on a REMOVED line (the code deleted, the assert still green)
+    must fail. Mutation-checked in round 2."""
+    out = []
+    for line in patch.splitlines():
+        if line.startswith("-") and not line.startswith("---"):
+            continue
+        out.append(line[1:] if line[:1] in "+ " else line)
+    return "\n".join(out)
+
+
 def descriptor(n):
     return hashlib.sha1(f":045e:0b13:uniqueId:thimsy-player-{n}".encode()).hexdigest()
 
@@ -31,6 +44,7 @@ class Padmerge56(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.patch = PATCH.read_text(errors="replace")
+        cls.live = live_patch(cls.patch)
         cls.work = pathlib.Path(tempfile.mkdtemp(prefix="padmerge56-"))
         cls.files = {}
         for rel in (f"{NANO}/NanoPadMerge.h", f"{NANO}/test/unit/NanoPadMerge_test.cpp",
@@ -41,6 +55,7 @@ class Padmerge56(unittest.TestCase):
                     "frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp",
                     f"{NANO}/NanoHotkeys.h", f"{NANO}/NanoHotkeys.cpp",
                     f"{NANO}/NanoHotkeyCombo.h",
+                    f"{NANO}/NanoSlots.h",
                     f"{NANO}/NanoExtPads.h", f"{NANO}/NanoExternalPads.h",
                     f"{NANO}/NanoExternalPads.cpp",
                     f"{NANO}/test/unit/NanoExtPads_test.cpp"):
@@ -71,7 +86,7 @@ class Padmerge56(unittest.TestCase):
 
     def test_descriptors(self):
         for n in range(1, 17):
-            self.assertIn(descriptor(n), self.patch)
+            self.assertIn(descriptor(n), self.live)
 
     def test_planner_and_slots_host_tests(self):
         for rel, text in self.files.items():
@@ -167,10 +182,9 @@ int main(int, char** argv) {
         for n in range(1, 17):
             raw = f":045e:0b13:uniqueId:thimsy-player-{n}"
             self.assertEqual(hashlib.sha1(raw.encode()).hexdigest(), descriptor(n))
-        self.assertIn("thimsySlotFromPhys", self.patch)
-        self.assertIn("closeStaleThimsySlotLocked", self.patch)
-        self.assertIn("mSlotNumbers", self.patch)
-        self.assertIn("persist.gammaos.gamepad.enable", self.patch)
+        for needle in ("thimsySlotFromPhys", "closeStaleThimsySlotLocked",
+                       "mSlotNumbers", "persist.gammaos.gamepad.enable"):
+            self.assertIn(needle, self.live, needle)
 
     def test_device_keys_built_in_pad_profiles(self):
         data = json.loads((ROOT / "mods/device-keys.json").read_text())
@@ -227,17 +241,17 @@ int main(int, char** argv) {
     def test_selinux_and_gammapad_wiring(self):
         # §7.8.1 exact contexts and rules.
         for name in ("assign", "identify", "vibrate", "session"):
-            self.assertIn(f"sys.gammaos.gamepad.{name}", self.patch)
-            self.assertIn("gammaos_gamepad_cmd_prop", self.patch)
+            self.assertIn(f"sys.gammaos.gamepad.{name}", self.live)
+            self.assertIn("gammaos_gamepad_cmd_prop", self.live)
         for name in ("slots_gen", "pressed", "vibrated"):
-            self.assertIn(f"sys.gammaos.gamepad.{name}", self.patch)
-        self.assertIn("type gammaos_gamepad_cmd_prop, property_type;", self.patch)
-        self.assertIn("type gammaos_gamepad_state_prop, property_type;", self.patch)
-        self.assertIn("set_prop(bootanim, gammaos_gamepad_cmd_prop)", self.patch)
-        self.assertIn("get_prop(bootanim, gammaos_gamepad_state_prop)", self.patch)
-        self.assertIn("get_prop(gammapad, gammaos_gamepad_cmd_prop)", self.patch)
-        self.assertIn("set_prop(gammapad, gammaos_gamepad_state_prop)", self.patch)
-        self.assertIn("get_prop(system_server, gammaos_gamepad_state_prop)", self.patch)
+            self.assertIn(f"sys.gammaos.gamepad.{name}", self.live)
+        self.assertIn("type gammaos_gamepad_cmd_prop, property_type;", self.live)
+        self.assertIn("type gammaos_gamepad_state_prop, property_type;", self.live)
+        self.assertIn("set_prop(bootanim, gammaos_gamepad_cmd_prop)", self.live)
+        self.assertIn("get_prop(bootanim, gammaos_gamepad_state_prop)", self.live)
+        self.assertIn("get_prop(gammapad, gammaos_gamepad_cmd_prop)", self.live)
+        self.assertIn("set_prop(gammapad, gammaos_gamepad_state_prop)", self.live)
+        self.assertIn("get_prop(system_server, gammaos_gamepad_state_prop)", self.live)
         # §7 wiring anchors: slot devices, players.txt, slots file, commands,
         # property-wait thread, companion grabs, built-in assign refusal.
         for needle in ("/system/etc/gammapad/players.txt",
@@ -253,8 +267,21 @@ int main(int, char** argv) {
                        "sys.gammaos.gamepad.slots_gen",
                        "no built-in pad for profile",
                        "NanoPadMerge.h"):
-            self.assertIn(needle, self.patch, needle)
-
+            self.assertIn(needle, self.live, needle)
+        # Exact property_contexts entries (a prefix-only entry would let
+        # appdomain set the commands) and the neverallows.
+        for prop, typ in (("assign", "cmd"), ("identify", "cmd"),
+                          ("vibrate", "cmd"), ("session", "cmd"),
+                          ("slots_gen", "state"), ("pressed", "state"),
+                          ("vibrated", "state")):
+            self.assertRegex(
+                self.live,
+                r"(?m)^sys\.gammaos\.gamepad\.%s\s+u:object_r:"
+                r"gammaos_gamepad_%s_prop:s0\s+exact$" % (prop, typ), prop)
+        self.assertIn("neverallow { domain -init -vendor_init -bootanim } "
+                      "gammaos_gamepad_cmd_prop:property_service set;", self.live)
+        self.assertIn("neverallow { domain -init -vendor_init -gammapad } "
+                      "gammaos_gamepad_state_prop:property_service set;", self.live)
 
     def test_provisioning_checker(self):
         ran = subprocess.run(["python3", "scripts/check_player_provisioning.py"],
@@ -291,9 +318,10 @@ int main(int, char** argv) {
         # not the dolphin patch" (Q5 superseded, Q13 stands).
         dolphin_series = (ROOT / "tools/dolphin/patches/series").read_text()
         self.assertNotIn("\n0004-", "\n" + dolphin_series)
-        self.assertFalse((ROOT / "tools/dolphin/patches/"
-                          "0004-wii-remotes-follow-their-device.patch").exists())
-        self.assertIn("THIMSY_BUILD=3", (ROOT / "tools/dolphin/build.sh").read_text())
+        self.assertEqual([p.name for p in
+                          (ROOT / "tools/dolphin/patches").glob("0004*")], [])
+        self.assertRegex((ROOT / "tools/dolphin/build.sh").read_text(),
+                         r"(?m)^THIMSY_BUILD=3$")
         yaba_series = (ROOT / "tools/yabasanshiro2/patches/series").read_text()
         self.assertIn("\n0012-players-follow-their-device.sh", "\n" + yaba_series)
         yaba_patch = (ROOT / "tools/yabasanshiro2/patches/"
@@ -309,10 +337,14 @@ int main(int, char** argv) {
         self.assertNotIn("SOURCE_GAMEPAD !=", yaba_patch)
         self.assertIn("thimsyHeld", yaba_patch)
         self.assertIn("FLAG_FROM_SYSTEM, source", yaba_patch)
-        self.assertIn("THIMSY_BUILD=8", (ROOT / "tools/yabasanshiro2/build.sh").read_text())
+        self.assertRegex((ROOT / "tools/yabasanshiro2/build.sh").read_text(),
+                         r"(?m)^THIMSY_BUILD=8$")
         added = (ROOT / "mods/added-apps.txt").read_text()
-        self.assertIn("thimsy3", added)
-        self.assertIn("thimsy7", added)   # build 8 not yet mirrored
+        # Exact pins: Dolphin thimsy3 (config-only), Yaba thimsy7 until
+        # build 8 is built/signed/mirrored.
+        self.assertRegex(added, r"dolphin-[^\s]*-thimsy3\.apk")
+        self.assertIn("YabaSanshiro2-1.20.55-thimsy7.apk", added)
+        self.assertNotIn("YabaSanshiro2-1.20.55-thimsy8.apk", added)
 
     def test_shipped_multitap_table(self):
         table = json.loads((ROOT / "mods/retroarch-multitap/games.json").read_text())
@@ -367,7 +399,8 @@ int main(int, char** argv) {
         # and its gtest file as the patch ships them, plus Android's
         # ExternalPads compiled against a properties stub.
         ext = self.work / "extpads"
-        for name in ("NanoExtPads.h", "NanoExternalPads.h", "NanoExternalPads.cpp"):
+        for name in ("NanoSlots.h", "NanoExtPads.h", "NanoExternalPads.h",
+                     "NanoExternalPads.cpp"):
             self.assertIsNotNone(self.files[f"{NANO}/{name}"], name)
             self.write(f"extpads/{name}", self.files[f"{NANO}/{name}"])
         self.write("extpads/NanoExtPads_test.cpp",
@@ -404,57 +437,177 @@ int main(int, char** argv) {
                        "sys.gammaos.gamepad.pressed",
                        "sys.gammaos.gamepad.vibrated",
                        "identify(true)", "identify(false)"):
-            self.assertIn(needle, self.patch, needle)
+            self.assertIn(needle, self.live, needle)
         # No assign path for the built-in row (req 13).
-        self.assertIn("if (p.id == id && p.builtIn) return;", self.patch)
+        self.assertIn("if (p.id == id && p.builtIn) return;", self.live)
         # ABXY Swap description is player-1-only now (section 10.3).
         self.assertIn("ABXY Swap swaps A with B and X with Y for player 1 only",
-                      self.patch)
-        # (the old wording remains only as an orphan catalogue key)
-        self.assertNotIn('+    "With Controller Enable on, games get every '
-                         'controller\'s face buttons by position: the bottom '
-                         'button is A, as on an Xbox controller. ABXY Swap swaps '
-                         'A with B and X with Y on every controller.',
-                         self.patch)
+                      self.live)
+        # The old every-controller wording is gone everywhere, catalogue
+        # keys included (round 2 removed the orphan i18n entries).
+        self.assertNotIn("ABXY Swap swaps A with B and X with Y on every "
+                         "controller", self.live)
 
     def test_inner_patch_hunk_counts(self):
         # Round-1 review: a corrupt inner hunk (NanoExtPads_test.cpp was
         # "@@ -0,1 +0,199 @@") makes git apply refuse the whole monolith.
-        # Every inner hunk's counts must match its body, and no section
-        # may carry a zero index line.
+        # Round 2, strict: every section once, ---/+++ naming the section's
+        # file (or /dev/null), no zero index, each hunk body EXACTLY its
+        # counts (an extra body line after the counts must fail, not be
+        # skipped), new files -0,0 +1,N and deletions +0,0, and hunk
+        # starts advancing through the file.
         import re
-        self.assertNotIn("index 00000000000..00000000000", self.patch)
         lines = self.patch.splitlines()
         bad = []
+        seen = set()
         i = 0
         while i < len(lines):
-            m = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@",
-                         lines[i])
-            if not m:
+            if not lines[i].startswith("diff --git "):
                 i += 1
                 continue
-            want_old = int(m.group(2) or 1)
-            want_new = int(m.group(4) or 1)
-            old = new = 0
-            i += 1
-            while i < len(lines) and not lines[i].startswith("@@ -") \
-                    and not lines[i].startswith("diff --git "):
-                line = lines[i]
-                if line.startswith("+"):
-                    new += 1
-                elif line.startswith("-"):
-                    old += 1
-                elif line.startswith("\\"):
-                    pass
-                else:
-                    old += 1
-                    new += 1
+            m = re.match(r"diff --git a/(\S+) b/(\S+)$", lines[i])
+            if not m or m.group(1) != m.group(2):
+                bad.append(("diff header", lines[i]))
                 i += 1
-                if old >= want_old and new >= want_new:
-                    break
-            if (old, new) != (want_old, want_new):
-                bad.append((lines[i - 1][:60], want_old, want_new, old, new))
+                continue
+            name = m.group(1)
+            if name in seen:
+                bad.append(("duplicate section", name))
+            seen.add(name)
+            i += 1
+            old_name = new_name = None
+            binary = False
+            old_pos = new_pos = None
+            while i < len(lines) and not lines[i].startswith("diff --git "):
+                line = lines[i]
+                if line == "GIT binary patch":
+                    binary = True
+                elif line.startswith("index ") and set(line[6:].replace(".", "")) <= {"0", " "}:
+                    bad.append(("zero index", name, line))
+                elif line.startswith("--- "):
+                    old_name = line[4:]
+                elif line.startswith("+++ "):
+                    new_name = line[4:]
+                elif line.startswith("@@ -"):
+                    hm = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@",
+                                  line)
+                    if not hm:
+                        bad.append(("hunk header", name, line))
+                        i += 1
+                        continue
+                    o_start, o_count = int(hm.group(1)), int(hm.group(2) or 1)
+                    n_start, n_count = int(hm.group(3)), int(hm.group(4) or 1)
+                    if old_name == "/dev/null" and (o_start, o_count, n_start) != (0, 0, 1):
+                        bad.append(("new-file hunk", name, line))
+                    if new_name == "/dev/null" and (n_count, o_start) != (0, 1):
+                        bad.append(("deleted-file hunk", name, line))
+                    if old_pos is not None and o_count and o_start < old_pos:
+                        # git apply searches forward from the last hunk:
+                        # an old range behind it never applies (the
+                        # GamepadManager companion hunk, round 2).
+                        bad.append(("hunk old range overlaps previous", name, line))
+                    old_pos, new_pos = o_start + o_count, n_start + n_count
+                    i += 1
+                    old = new = 0
+                    while old < o_count or new < n_count:
+                        if i >= len(lines):
+                            break
+                        body = lines[i]
+                        if body.startswith("\\"):
+                            pass
+                        elif body.startswith("+"):
+                            new += 1
+                        elif body.startswith("-"):
+                            old += 1
+                        elif body.startswith(" ") or body == "":
+                            old += 1
+                            new += 1
+                        else:
+                            break
+                        i += 1
+                    if (old, new) != (o_count, n_count):
+                        bad.append(("hunk counts", name, line, old, new))
+                    # The next line must start something new: an extra
+                    # body line here is corruption git apply refuses.
+                    if i < len(lines) and lines[i][:1] in "+-" and \
+                            not lines[i].startswith(("--- ", "+++ ")):
+                        bad.append(("extra hunk body line", name, lines[i][:60]))
+                    continue
+                i += 1
+            for label, got in (("---", old_name), ("+++", new_name)):
+                if got is None and (binary or old_name is None and new_name is None):
+                    continue  # binary patch, or an empty new/deleted file
+                if got not in ("/dev/null", ("a/" if label == "---" else "b/") + name):
+                    bad.append((label + " name", name, got))
         self.assertEqual(bad, [])
+        self.assertGreater(len(seen), 1000)
+
+    def test_android_bp_wiring(self):
+        # New sources must be in their module's srcs/include path, or the
+        # AOSP build fails (or worse, silently does not ship them).
+        sections = {}
+        cur = None
+        for line in self.patch.splitlines():
+            if line.startswith("diff --git "):
+                cur = line.split(" b/")[-1]
+                sections[cur] = []
+            elif cur and line[:1] in "+ ":
+                sections[cur].append(line[1:])
+        nano_bp = "\n".join(sections[f"{NANO}/Android.bp"])
+        self.assertIn('"NanoExternalPads.cpp"', nano_bp)
+        self.assertIn('"test/unit/*_test.cpp"', nano_bp)  # NanoPadMerge/Slots/ExtPads tests
+        gammapad_bp = "\n".join(
+            sections["frameworks/native/services/gammapad/Android.bp"])
+        self.assertIn('include_dirs: ["frameworks/base/cmds/gammaos-nano"]',
+                      gammapad_bp)
+        self.assertIn('"test/*_test.cpp"', gammapad_bp)   # PadSlots_test
+        input_bp = "\n".join(sections[
+            "frameworks/native/services/inputflinger/tests/Android.bp"])
+        self.assertIn('"ThimsySlot_test.cpp"', input_bp)
+        # gammapad includes the shared planner by name, not a relative
+        # path out of its module (the bp include_dirs above is the route).
+        self.assertIn('#include "NanoPadMerge.h"', self.live)
+        self.assertNotIn('#include "../../../base/cmds/gammaos-nano/', self.live)
+
+    def test_provisioning_checker_mutations(self):
+        # The checker itself, mutation-checked (round 2): each of these
+        # slipped past it before. Copy the tree it reads, mutate, expect
+        # a failure naming the problem.
+        import shutil as _shutil
+        mutations = {}
+
+        def evade(root):
+            path = root / "mods/hotkeys/dolphin.json"
+            data = json.loads(path.read_text())
+            data["provision"].append({
+                "file": "${sdcard}/dolphin-emu/Config/GCPadNew.ini",
+                "format": "ini", "mode": "set", "section": "GCPad1",
+                "values": {"Device": "Android/9/Thimsy Player 9"}})
+            path.write_text(json.dumps(data))
+        mutations["evading player rule"] = evade
+
+        def dup_key(root):
+            path = root / "mods/hotkeys/yabasanshiro2.json"
+            path.write_text(path.read_text().replace(
+                '"id":', '"id": "dup", "id":', 1))
+        mutations["duplicate JSON key"] = dup_key
+
+        def comment_install(root):
+            path = root / "mods/60-player-slots.sh"
+            path.write_text(path.read_text().replace(
+                'install_system_file "$MODS/gammapad/players.txt"',
+                '# install_system_file "$MODS/gammapad/players.txt"'))
+        mutations["commented-out players.txt install"] = comment_install
+
+        for label, mutate in mutations.items():
+            root = self.work / ("mut-" + label.replace(" ", "-"))
+            for sub in ("mods", "tools/retroarch-multitap"):
+                _shutil.copytree(ROOT / sub, root / sub)
+            mutate(root)
+            ran = subprocess.run(
+                ["python3", "scripts/check_player_provisioning.py", str(root)],
+                cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(ran.returncode, 0, label + ": " + ran.stdout)
 
     def test_round1_review_wiring(self):
         # Pins for integration fixes that cannot link on the host.
@@ -476,9 +629,9 @@ int main(int, char** argv) {
                 "migrationFiles(m.sidecar, \"ra-multitap-\")",
                 "unsafe multitap rows",
         ):
-            self.assertIn(needle, self.patch, needle)
+            self.assertIn(needle, self.live, needle)
         self.assertNotIn("!mMemberFds.empty() && !mMemberFds.count(fd)",
-                         self.patch)
+                         self.live)
 
     def test_external_controllers_i18n_catalogues(self):
         # T-N28: every section 10.3 string has an entry in every locale
@@ -496,14 +649,31 @@ int main(int, char** argv) {
         for rel in locales:
             section = self.patch.split(f"diff --git a/{rel} ", 1)[1]
             section = section.split("\ndiff --git ", 1)[0]
-            keys = set()
+            if "\nnew file mode" in section:
+                # A catalogue the patch creates must be whole JSON: round 2
+                # found the External Controllers strings prepended before
+                # the "{" in all seven new locales.
+                body = "\n".join(line[1:] for line in section.splitlines()
+                                 if line.startswith("+")
+                                 and not line.startswith("+++"))
+                self.assertGreater(len(json.loads(body)), 1000, rel)
+            keys = {}
             for line in section.splitlines():
                 if line[:1] in "+ ":
-                    m = re.match(r' "((?:[^"\\]|\\.)*)": "', line[1:])
+                    m = re.match(r' "((?:[^"\\]|\\.)*)": "((?:[^"\\]|\\.)*)"',
+                                 line[1:])
                     if m:
-                        keys.add(json.loads(f'"{m.group(1)}"'))
+                        key = json.loads(f'"{m.group(1)}"')
+                        self.assertNotIn(key, keys,
+                                         f"{rel}: duplicate key {key!r}")
+                        keys[key] = json.loads(f'"{m.group(2)}"')
             for s in strings:
                 self.assertIn(s, keys, f"{rel}: {s!r}")
+                # Placeholders survive translation (identity included):
+                # a dropped %d would print the format string raw.
+                self.assertEqual(sorted(re.findall(r"%\d*\$?[ds]", s)),
+                                 sorted(re.findall(r"%\d*\$?[ds]", keys[s])),
+                                 f"{rel}: placeholders for {s!r}")
 
 
 if __name__ == "__main__":

@@ -78,4 +78,6 @@ on Back or Guide opens only for player 1, since those are system keys.
   shows an extra player, set that remote's Source to None in Dolphin
   for that game. GameCube controllers do come and go with their player.
 - **YabaSanshiro 2:** player 2 can join mid-game. Extra controllers do
-  nothing in it, menus included.
+  nothing in it, menus included. (Needs the Thimsy build 8 mirror;
+  until then the shipped build 7 lets an extra controller reach its
+  menu.)

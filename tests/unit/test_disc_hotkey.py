@@ -52,9 +52,11 @@ def action_keys(spec):
 
 
 def ra_values():
-    # The hotkey rules; the shader setting on the same file is a "once" rule with its own test (owner54-6).
+    # The hotkey rules; the shader setting on the same file is a "once" rule with its own test
+    # (owner54-6), and the player-slot reservations are a "onceIfDefault" rule (padmerge56,
+    # checked exactly by scripts/check_player_provisioning.py).
     rules = [r for r in profiles()["retroarch"].get("provision", [])
-             if r.get("file") == RA_CONFIG and r.get("mode") != "once"]
+             if r.get("file") == RA_CONFIG and r.get("mode") not in ("once", "onceIfDefault")]
     values = {}
     for r in rules:
         values.update(r["values"])
@@ -92,7 +94,9 @@ class Profiles(util.TestCase):
                 if pid == "retroarch" and action == "disc_next":
                     continue
                 self.assertFalse(disc & set(action_keys(spec)), f"{pid} {action}")
-            text = json.dumps(p.get("provision", []))
+            # Slot descriptors (40 hex, padmerge56) are not keycodes: their
+            # hex can contain "93" between letters (ARMSX2's pins).
+            text = re.sub(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", "", json.dumps(p.get("provision", [])))
             for code in (RA_KEYS[EJECT][0], RA_KEYS[NEXT][0]):
                 self.assertIsNone(re.search(r'(?<![\d.])%d(?![\d.])' % code, text), f"{pid} binds keycode {code}")
         self.assertFalse(disc & {"F9", "F10"})

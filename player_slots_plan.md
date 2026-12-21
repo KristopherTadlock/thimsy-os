@@ -1012,7 +1012,7 @@ com.gammaos.shadercontrol                    1      menu
 | **M64Plus FZ 3.0.335** (§15.6) | 4 | `playerMap` N$DN | 5-16 silent and unmapped | descriptor | players 2-4 plugged at launch: a pad joining mid-game plays from the next launch (Q10) |
 | **Joey64 0.2.14** (§15.7) | 4 | `players[N-1]` = DN | 5-16 silent | descriptor | none: standby slots keep players 1-4 present while it runs (Q9); its hotkey button as shipped, answering players 1-4 as today; its pause menu on Back is player 1's (§23 settled: Back/Guide, §15.7) |
 | **hakuX** (Thimsy build, §15.8) | 4 | `controllers.json` slot N = `u:DN` | 5-16 silent, unassigned | descriptor | none |
-| **YabaSanshiro 2** (Thimsy build 7, §15.9) | 2 | `pref_playerN_inputdevice` = DN | 3-16 silent; patch 0012 ignores them too | descriptor | P2 joins mid-game (upstream hotplug + stored descriptors); patch 0012 (build 8) keeps extra pads out and releases held keys (Q13) |
+| **YabaSanshiro 2** (Thimsy build 8 in series; added-apps pins build 7 until mirrored, §15.9) | 2 | `pref_playerN_inputdevice` = DN | 3-16 silent; patch 0012 ignores them too | descriptor | P2 joins mid-game (upstream hotplug + stored descriptors); patch 0012 (build 8) keeps extra pads out and releases held keys (Q13) |
 | **PPSSPP 2.0, Azahar, WatermelonDS, SeedlessDS, ScummVM, Shattered PD** (§15.10) | 1 | slot 1 drives the game | 2-16 silent | none | player 1 only (Q16); several pads on one player = set them all to Player 1 |
 | **drastic-nano, DrasticRunner** (§15.10) | 1 | slot 1 | 2-16 silent | `EVIOCGPHYS` | as above |
 | **Vita3K** (§15.10) | 1 in Thimsy (Vita3K itself: 4 in PSTV mode) | slot 1 | 2-16 silent at limit 1 | SDL order | PSTV-mode multiplayer is given up (Q17) |

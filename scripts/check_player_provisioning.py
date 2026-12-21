@@ -25,7 +25,14 @@ not a shape checker. It fails on:
   has Select other than 109, or carries a menu/hotkey key;
 - a multitap table (mods/retroarch-multitap/games.json, Q12) whose rows
   disagree with tools/retroarch-multitap/adapters.json variants or its
-  own coverage, or that 60-player-slots.sh does not install.
+  own coverage, or that 60-player-slots.sh does not install (players.txt
+  likewise: the exact install_system_file lines, not a mention);
+- a duplicate JSON key in any file it reads (json.load would keep the
+  last silently), or a provision rule that names a slot ("Thimsy
+  Player" or a slot descriptor) without being a player rule in the
+  expected table -- a set/ini rule cannot smuggle a player binding past
+  the exact-value check (the RetroArch autoconfig template excepted,
+  checked byte-for-byte above).
 """
 
 import hashlib
@@ -286,6 +293,20 @@ def fail(msg):
     return 1
 
 
+def load_json_strict(path):
+    """json.load that refuses duplicate keys (the last would win silently,
+    so a duplicated "values" could hide the rule Nano actually runs)."""
+    def hook(pairs):
+        out = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError("duplicate key %r" % key)
+            out[key] = value
+        return out
+    with open(path) as f:
+        return json.load(f, object_pairs_hook=hook)
+
+
 def parse_players_line(line):
     """PadSlots.h parsePlayersLine, token for token. None: not a row."""
     toks, i = [], 0
@@ -457,7 +478,11 @@ def check_hotkeys(root):
         path = os.path.join(hotkeys, name)
         text = open(path).read()
         bad += check_descriptors(text, name)
-        profile = json.loads(text)
+        try:
+            profile = load_json_strict(path)
+        except Exception as e:
+            bad += fail("%s: unreadable JSON: %s" % (name, e))
+            continue
         pid = profile.get("id")
         for key in profile:
             if key not in PROFILE_KEYS:
@@ -486,6 +511,18 @@ def check_hotkeys(root):
                 if not isinstance(levels, int) or not 1 <= levels <= 3:
                     bad += fail("%s: mkdir %r out of bounds" % (name, rule["mkdir"]))
             if not is_player_rule(pid, rule):
+                # A rule naming a slot is a player binding wherever it
+                # hides (mode/format changed to dodge is_player_rule);
+                # only the RetroArch autoconfig template may, and it is
+                # checked byte-for-byte in check_retroarch_autoconfig.
+                blob = json.dumps(rule)
+                autoconfig = (pid == "retroarch" and rule.get("onceFile")
+                              and "Thimsy Player" in rule.get("file", ""))
+                if not autoconfig and ("Thimsy Player" in blob or
+                                       any(d in blob for d in DESCRIPTORS)):
+                    bad += fail("%s: rule names a player slot but is not "
+                                "a checked player rule (%s)"
+                                % (name, rule.get("file")))
                 continue
             # Player rules: always, exact values/defaults, no hotkey keys.
             if rule.get("always") is not True:
@@ -544,7 +581,10 @@ def check_hotkeys(root):
     for name in sorted(os.listdir(hotkeys)):
         if not name.endswith(".json"):
             continue
-        profile = json.load(open(os.path.join(hotkeys, name)))
+        try:
+            profile = load_json_strict(os.path.join(hotkeys, name))
+        except Exception:
+            continue  # already failed above
         for rule in profile.get("provision", []):
             if is_player_rule(profile.get("id"), rule) and \
                     rule.get("format") not in ("json_players", "json_slots"):
@@ -566,7 +606,7 @@ def check_retroarch_autoconfig(root):
     bad = 0
     cfg_path = os.path.join(root, "mods/retroarch/Thimsy Player.cfg")
     cfg = open(cfg_path).read()
-    profile = json.load(open(os.path.join(root, "mods/hotkeys/retroarch.json")))
+    profile = load_json_strict(os.path.join(root, "mods/hotkeys/retroarch.json"))
     templates = [r for r in profile["provision"]
                  if r.get("onceFile") and "Thimsy Player" in r.get("file", "")]
     if len(templates) != 1 or templates[0].get("template") != cfg:
@@ -622,8 +662,8 @@ def check_multitap(root):
     table_path = os.path.join(root, "mods/retroarch-multitap/games.json")
     adapters_path = os.path.join(root, "tools/retroarch-multitap/adapters.json")
     try:
-        table = json.load(open(table_path))
-        systems = json.load(open(adapters_path))["systems"]
+        table = load_json_strict(table_path)
+        systems = load_json_strict(adapters_path)["systems"]
     except Exception as e:
         return fail("multitap table/adapters unreadable: %s" % e)
     counts = {}
@@ -666,8 +706,12 @@ def check_multitap(root):
             bad += fail("multitap: coverage %s says %d rows, table has %d"
                         % (system, cov["rows"], counts.get(system, 0)))
     install = open(os.path.join(root, "mods/60-player-slots.sh")).read()
-    if "retroarch-multitap/games.json" not in install:
-        bad += fail("60-player-slots.sh does not install the multitap table")
+    for line in ('install_system_file "$MODS/retroarch-multitap/games.json" '
+                 '"$dest/retroarch-multitap.json"',
+                 'install_system_file "$MODS/gammapad/players.txt" '
+                 '"$dest/players.txt"'):
+        if line not in install.splitlines():
+            bad += fail("60-player-slots.sh does not install: %s" % line)
     return bad
 
 

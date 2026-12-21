@@ -146170,7 +146170,7 @@ index 41460c4134e..d905c4a70dd 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1970,2153 @@
+@@ -1899,5 +1970,2152 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -148128,7 +148128,6 @@ index 41460c4134e..d905c4a70dd 100644
 + "Open on Monitor": "فتح على الشاشة الخارجية",
 + "Open on Built-in Screen": "فتح على الشاشة المدمجة",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "ما دامت شاشة خارجية متصلة، تبقى الشاشتان مُشغّلتين: تعمل الألعاب على الشاشة الخارجية وتظهر القوائم على الشاشة المدمجة. تُفتح التطبيقات على الشاشة الخارجية، أو على الشاشة المدمجة أثناء تشغيل لعبة.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "عند تفعيل وحدة التحكم، تتلقى الألعاب أزرار الوجه في كل وحدات التحكم حسب موضعها: الزر السفلي هو A، كما في وحدة تحكم Xbox. يبدّل خيار «تبديل ABXY» الزر A مع B والزر X مع Y في كل وحدات التحكم. في القوائم يظل الزر المطبوع عليه A هو زر التأكيد.",
 + "Audio Output": "إخراج الصوت",
 + "Built-in Speakers": "مكبرات الصوت المدمجة",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "مكان تشغيل الصوت أثناء توصيل شاشة خارجية. الشاشة الخارجية تشغّله على الشاشة أو التلفاز. مكبرات الصوت المدمجة تبقيه على مكبرات الصوت المدمجة (أو سماعات الرأس)، لشاشة بلا مكبرات صوت.",
@@ -148330,7 +148329,8 @@ new file mode 100644
 index 00000000000..85c1172d338
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -148358,7 +148358,6 @@ index 00000000000..85c1172d338
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
 + "  (External)": "  (Ekstern)",
@@ -152254,7 +152253,6 @@ index 00000000000..85c1172d338
 + "Open on Monitor": "Åbn på skærmen",
 + "Open on Built-in Screen": "Åbn på den indbyggede skærm",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Mens en skærm er tilsluttet, forbliver begge skærme tændt: spil kører på skærmen, og menuer vises på den indbyggede skærm. Apps åbner på skærmen, eller på den indbyggede skærm mens et spil kører.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Med controlleren slået til får spil frontknapperne på alle controllere efter placering: den nederste knap er A, som på en Xbox-controller. ABXY-bytning bytter A med B og X med Y på alle controllere. I menuerne bekræfter knappen mærket A stadig.",
 + "Audio Output": "Lydudgang",
 + "Built-in Speakers": "Indbyggede højttalere",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Hvor lyden afspilles, mens en skærm er tilsluttet. Skærm afspiller den på skærmen eller tv'et. Indbyggede højttalere beholder den i de indbyggede højttalere (eller hovedtelefoner), til en skærm uden højttalere.",
@@ -152847,7 +152845,7 @@ index 807f860d69d..0fc9665d2df 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -154807,7 +154805,6 @@ index 807f860d69d..0fc9665d2df 100644
 + "Open on Monitor": "Auf dem Monitor öffnen",
 + "Open on Built-in Screen": "Auf dem eingebauten Bildschirm öffnen",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Solange ein Monitor angeschlossen ist, bleiben beide Bildschirme an: Spiele laufen auf dem Monitor, Menüs erscheinen auf dem eingebauten Bildschirm. Apps öffnen sich auf dem Monitor oder, während ein Spiel läuft, auf dem eingebauten Bildschirm.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Mit eingeschaltetem Controller erhalten Spiele die Aktionstasten aller Controller nach ihrer Lage: Die untere Taste ist A, wie bei einem Xbox-Controller. ABXY-Tausch vertauscht bei allen Controllern A mit B und X mit Y. In den Menüs bestätigt weiterhin die mit A beschriftete Taste.",
 + "Audio Output": "Audioausgabe",
 + "Built-in Speakers": "Eingebaute Lautsprecher",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Wo der Ton wiedergegeben wird, während ein Monitor angeschlossen ist. Monitor gibt ihn über den Monitor oder Fernseher wieder. Eingebaute Lautsprecher behält ihn auf den eingebauten Lautsprechern (oder Kopfhörern), für einen Monitor ohne Lautsprecher.",
@@ -155009,7 +155006,8 @@ new file mode 100644
 index 00000000000..89f0b93241e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -155037,7 +155035,6 @@ index 00000000000..89f0b93241e
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
 + "  (External)": "  (Εξωτερική)",
@@ -158933,7 +158930,6 @@ index 00000000000..89f0b93241e
 + "Open on Monitor": "Άνοιγμα στην οθόνη",
 + "Open on Built-in Screen": "Άνοιγμα στην ενσωματωμένη οθόνη",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Όσο είναι συνδεδεμένη μια οθόνη, και οι δύο οθόνες μένουν αναμμένες: τα παιχνίδια τρέχουν στην οθόνη και τα μενού εμφανίζονται στην ενσωματωμένη οθόνη. Οι εφαρμογές ανοίγουν στην οθόνη, ή στην ενσωματωμένη οθόνη όσο τρέχει ένα παιχνίδι.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Με ενεργό το χειριστήριο, τα παιχνίδια λαμβάνουν τα κουμπιά δράσης κάθε χειριστηρίου κατά θέση: το κάτω κουμπί είναι το A, όπως σε χειριστήριο Xbox. Η Εναλλαγή ABXY αντιμεταθέτει το A με το B και το X με το Y σε όλα τα χειριστήρια. Στα μενού επιβεβαιώνει πάντα το κουμπί με την ένδειξη A.",
 + "Audio Output": "Έξοδος ήχου",
 + "Built-in Speakers": "Ενσωματωμένα ηχεία",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Πού παίζει ο ήχος όσο είναι συνδεδεμένη μια οθόνη. Η επιλογή Οθόνη τον παίζει στην οθόνη ή στην τηλεόραση. Η επιλογή Ενσωματωμένα ηχεία τον κρατά στα ενσωματωμένα ηχεία (ή στα ακουστικά), για οθόνη χωρίς ηχεία.",
@@ -159526,7 +159522,7 @@ index 8735fdbe40f..58c1be85d5f 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1982,2141 @@
+@@ -1911,5 +1982,2140 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -161472,7 +161468,6 @@ index 8735fdbe40f..58c1be85d5f 100644
 + "Open on Monitor": "Abrir en el monitor",
 + "Open on Built-in Screen": "Abrir en la pantalla integrada",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Mientras haya un monitor conectado, las dos pantallas siguen encendidas: los juegos se ejecutan en el monitor y los menús se muestran en la pantalla integrada. Las apps se abren en el monitor, o en la pantalla integrada mientras hay un juego en marcha.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Con el mando activado, los juegos reciben los botones frontales de todos los mandos por su posición: el botón inferior es A, como en un mando de Xbox. Intercambiar ABXY cambia A por B y X por Y en todos los mandos. En los menús, el botón con la letra A sigue confirmando.",
 + "Audio Output": "Salida de audio",
 + "Built-in Speakers": "Altavoces integrados",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Dónde suena el audio mientras hay un monitor conectado. Monitor lo reproduce en el monitor o el televisor. Altavoces integrados lo mantiene en los altavoces integrados (o los auriculares), para un monitor sin altavoces.",
@@ -161674,7 +161669,8 @@ new file mode 100644
 index 00000000000..1969fad9353
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -161702,7 +161698,6 @@ index 00000000000..1969fad9353
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
 + "  (External)": "  (Ulkoinen)",
@@ -165598,7 +165593,6 @@ index 00000000000..1969fad9353
 + "Open on Monitor": "Avaa näytöllä",
 + "Open on Built-in Screen": "Avaa sisäänrakennetulla näytöllä",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Kun näyttö on liitettynä, molemmat näytöt pysyvät päällä: pelit pyörivät näytöllä ja valikot näkyvät sisäänrakennetulla näytöllä. Sovellukset avautuvat näytölle, tai sisäänrakennetulle näytölle pelin ollessa käynnissä.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Kun ohjain on käytössä, pelit saavat kaikkien ohjainten etupainikkeet sijainnin mukaan: alin painike on A, kuten Xbox-ohjaimessa. ABXY-vaihto vaihtaa A:n ja B:n sekä X:n ja Y:n paikat kaikissa ohjaimissa. Valikoissa A-merkitty painike vahvistaa edelleen.",
 + "Audio Output": "Äänen ulostulo",
 + "Built-in Speakers": "Sisäänrakennetut kaiuttimet",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Missä ääni toistetaan, kun näyttö on liitetty. Näyttö toistaa sen näytössä tai televisiossa. Sisäänrakennetut kaiuttimet pitää sen sisäänrakennetuissa kaiuttimissa (tai kuulokkeissa) näytölle, jossa ei ole kaiuttimia.",
@@ -166193,7 +166187,7 @@ index 0ced4d0cba7..6c07f2bd714 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -168153,7 +168147,6 @@ index 0ced4d0cba7..6c07f2bd714 100644
 + "Open on Monitor": "Ouvrir sur le moniteur",
 + "Open on Built-in Screen": "Ouvrir sur l'écran intégré",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Tant qu'un moniteur est branché, les deux écrans restent allumés : les jeux tournent sur le moniteur et les menus s'affichent sur l'écran intégré. Les applis s'ouvrent sur le moniteur, ou sur l'écran intégré pendant qu'un jeu tourne.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Avec la manette activée, les jeux reçoivent les boutons de façade de toutes les manettes selon leur position : le bouton du bas est A, comme sur une manette Xbox. Inverser ABXY échange A et B, ainsi que X et Y, sur toutes les manettes. Dans les menus, le bouton marqué A valide toujours.",
 + "Audio Output": "Sortie audio",
 + "Built-in Speakers": "Haut-parleurs intégrés",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Où le son est joué quand un moniteur est branché. Moniteur le joue sur le moniteur ou la télévision. Haut-parleurs intégrés le garde sur les haut-parleurs intégrés (ou le casque), pour un moniteur sans haut-parleurs.",
@@ -168355,7 +168348,8 @@ new file mode 100644
 index 00000000000..fd39c9c932f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -168383,7 +168377,6 @@ index 00000000000..fd39c9c932f
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
 + "  (External)": "  (חיצוני)",
@@ -172279,7 +172272,6 @@ index 00000000000..fd39c9c932f
 + "Open on Monitor": "פתיחה בצג",
 + "Open on Built-in Screen": "פתיחה במסך המובנה",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "כל עוד צג מחובר, שני המסכים נשארים דולקים: המשחקים רצים בצג והתפריטים מוצגים במסך המובנה. אפליקציות נפתחות בצג, או במסך המובנה כשמשחק רץ.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "כשהבקר מופעל, המשחקים מקבלים את לחצני הפעולה של כל הבקרים לפי מיקומם: הלחצן התחתון הוא A, כמו בבקר Xbox. החלפת ABXY מחליפה בין A ל-B ובין X ל-Y בכל הבקרים. בתפריטים, הלחצן שמסומן A עדיין מאשר.",
 + "Audio Output": "פלט שמע",
 + "Built-in Speakers": "רמקולים מובנים",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "היכן הצליל מושמע כשצג מחובר. צג משמיע אותו בצג או בטלוויזיה. רמקולים מובנים משאיר אותו ברמקולים המובנים (או באוזניות), לצג ללא רמקולים.",
@@ -172872,7 +172864,7 @@ index fabc43cd0d8..b15eece0f12 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1975,2148 @@
+@@ -1904,5 +1975,2147 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -174825,7 +174817,6 @@ index fabc43cd0d8..b15eece0f12 100644
 + "Open on Monitor": "Apri sul monitor",
 + "Open on Built-in Screen": "Apri sullo schermo integrato",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Finché un monitor è collegato, entrambi gli schermi restano accesi: i giochi girano sul monitor e i menu compaiono sullo schermo integrato. Le app si aprono sul monitor, o sullo schermo integrato mentre è in corso un gioco.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Con il controller attivo, i giochi ricevono i pulsanti frontali di tutti i controller in base alla posizione: il pulsante in basso è A, come su un controller Xbox. Scambia ABXY scambia A con B e X con Y su tutti i controller. Nei menu conferma sempre il pulsante con la A stampata.",
 + "Audio Output": "Uscita audio",
 + "Built-in Speakers": "Altoparlanti integrati",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Dove viene riprodotto l'audio mentre è collegato un monitor. Monitor lo riproduce sul monitor o sul televisore. Altoparlanti integrati lo mantiene sugli altoparlanti integrati (o sulle cuffie), per un monitor senza altoparlanti.",
@@ -175418,7 +175409,7 @@ index 727476b8ab2..418fad793c5 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -177378,7 +177369,6 @@ index 727476b8ab2..418fad793c5 100644
 + "Open on Monitor": "モニターで開く",
 + "Open on Built-in Screen": "内蔵画面で開く",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "モニターの接続中は両方の画面がオンのままです。ゲームはモニターで動き、メニューは内蔵画面に表示されます。アプリはモニターで開き、ゲームの実行中は内蔵画面で開きます。",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "コントローラーを有効にしているとき、ゲームにはすべてのコントローラーのフェイスボタンが位置どおりに渡されます。Xbox コントローラーと同じく、下のボタンが A です。ABXY入れ替えは、すべてのコントローラーで A と B、X と Y を入れ替えます。メニューでは引き続き A と印字されたボタンで決定します。",
 + "Audio Output": "音声出力",
 + "Built-in Speakers": "内蔵スピーカー",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "モニター接続中に音声を再生する場所です。モニターはモニターまたはテレビで再生します。内蔵スピーカーは内蔵スピーカー(またはヘッドホン)で再生し続けます。スピーカーのないモニター向けです。",
@@ -177971,7 +177961,7 @@ index 88e9a1716f1..c19bdc4620f 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -179931,7 +179921,6 @@ index 88e9a1716f1..c19bdc4620f 100644
 + "Open on Monitor": "모니터에서 열기",
 + "Open on Built-in Screen": "내장 화면에서 열기",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "모니터가 연결되어 있는 동안 두 화면 모두 켜져 있습니다. 게임은 모니터에서 실행되고 메뉴는 내장 화면에 표시됩니다. 앱은 모니터에서 열리며, 게임 실행 중에는 내장 화면에서 열립니다.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "컨트롤러를 켜면 게임은 모든 컨트롤러의 페이스 버튼을 위치대로 받습니다. Xbox 컨트롤러처럼 아래쪽 버튼이 A입니다. ABXY 스왑은 모든 컨트롤러에서 A와 B, X와 Y를 서로 바꿉니다. 메뉴에서는 계속 A가 인쇄된 버튼으로 확인합니다.",
 + "Audio Output": "오디오 출력",
 + "Built-in Speakers": "내장 스피커",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "모니터가 연결되어 있을 때 소리가 나오는 곳입니다. 모니터는 모니터나 TV에서 재생합니다. 내장 스피커는 내장 스피커(또는 헤드폰)에서 계속 재생합니다. 스피커가 없는 모니터용입니다.",
@@ -180133,7 +180122,8 @@ new file mode 100644
 index 00000000000..cb4ff94f770
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -180161,7 +180151,6 @@ index 00000000000..cb4ff94f770
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
 + "  (External)": "  (ekstern)",
@@ -184057,7 +184046,6 @@ index 00000000000..cb4ff94f770
 + "Open on Monitor": "Åpne på skjermen",
 + "Open on Built-in Screen": "Åpne på den innebygde skjermen",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Mens en skjerm er tilkoblet, forblir begge skjermene på: spill kjører på skjermen, og menyer vises på den innebygde skjermen. Apper åpnes på skjermen, eller på den innebygde skjermen mens et spill kjører.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Med kontrolleren slått på får spill frontknappene på alle kontrollere etter plassering: den nederste knappen er A, som på en Xbox-kontroller. Bytt ABXY bytter A med B og X med Y på alle kontrollere. I menyene bekrefter knappen merket A fortsatt.",
 + "Audio Output": "Lydutgang",
 + "Built-in Speakers": "Innebygde høyttalere",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Hvor lyden spilles mens en skjerm er tilkoblet. Skjerm spiller den på skjermen eller TV-en. Innebygde høyttalere beholder den i de innebygde høyttalerne (eller hodetelefonene), for en skjerm uten høyttalere.",
@@ -184650,7 +184638,7 @@ index 4b29a41811b..0477138a0bd 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -186610,7 +186598,6 @@ index 4b29a41811b..0477138a0bd 100644
 + "Open on Monitor": "Openen op de monitor",
 + "Open on Built-in Screen": "Openen op het ingebouwde scherm",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Zolang er een monitor is aangesloten, blijven beide schermen aan: games draaien op de monitor en menu's verschijnen op het ingebouwde scherm. Apps openen op de monitor, of op het ingebouwde scherm terwijl er een game draait.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Met de controller aan krijgen games de actieknoppen van elke controller op positie: de onderste knop is A, zoals op een Xbox-controller. ABXY-wissel verwisselt A met B en X met Y op elke controller. In de menu's bevestigt nog steeds de knop met de opdruk A.",
 + "Audio Output": "Audio-uitvoer",
 + "Built-in Speakers": "Ingebouwde luidsprekers",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Waar het geluid speelt terwijl er een monitor is aangesloten. Monitor speelt het af op de monitor of tv. Ingebouwde luidsprekers houdt het op de ingebouwde luidsprekers (of hoofdtelefoon), voor een monitor zonder luidsprekers.",
@@ -187207,7 +187194,7 @@ index 15afaff1086..299d19a8415 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -189167,7 +189154,6 @@ index 15afaff1086..299d19a8415 100644
 + "Open on Monitor": "Otwórz na monitorze",
 + "Open on Built-in Screen": "Otwórz na wbudowanym ekranie",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Gdy monitor jest podłączony, oba ekrany pozostają włączone: gry działają na monitorze, a menu pojawiają się na wbudowanym ekranie. Aplikacje otwierają się na monitorze lub, gdy trwa gra, na wbudowanym ekranie.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Przy włączonym kontrolerze gry dostają przyciski akcji każdego kontrolera według położenia: dolny przycisk to A, jak w kontrolerze Xbox. Zamiana ABXY zamienia A z B oraz X z Y na każdym kontrolerze. W menu nadal zatwierdza przycisk oznaczony A.",
 + "Audio Output": "Wyjście audio",
 + "Built-in Speakers": "Wbudowane głośniki",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Gdzie odtwarzany jest dźwięk, gdy podłączony jest monitor. Monitor odtwarza go na monitorze lub telewizorze. Wbudowane głośniki zostawia go na wbudowanych głośnikach (lub słuchawkach), dla monitora bez głośników.",
@@ -189760,7 +189746,7 @@ index 319c4a507b1..289f27e593e 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -191720,7 +191706,6 @@ index 319c4a507b1..289f27e593e 100644
 + "Open on Monitor": "Abrir no monitor",
 + "Open on Built-in Screen": "Abrir na tela integrada",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Enquanto houver um monitor conectado, as duas telas ficam ligadas: os jogos rodam no monitor e os menus aparecem na tela integrada. Os apps abrem no monitor, ou na tela integrada enquanto um jogo está rodando.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Com o controle ativado, os jogos recebem os botões frontais de todos os controles pela posição: o botão de baixo é A, como num controle de Xbox. Trocar ABXY troca A com B e X com Y em todos os controles. Nos menus, o botão marcado com A continua confirmando.",
 + "Audio Output": "Saída de áudio",
 + "Built-in Speakers": "Alto-falantes integrados",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Onde o som é reproduzido enquanto um monitor está conectado. Monitor o reproduz no monitor ou na TV. Alto-falantes integrados o mantém nos alto-falantes integrados (ou nos fones de ouvido), para um monitor sem alto-falantes.",
@@ -192313,7 +192298,7 @@ index 82805fed7da..94efd9235f9 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -194273,7 +194258,6 @@ index 82805fed7da..94efd9235f9 100644
 + "Open on Monitor": "Открыть на мониторе",
 + "Open on Built-in Screen": "Открыть на встроенном экране",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Пока подключён монитор, оба экрана остаются включёнными: игры идут на мониторе, а меню показываются на встроенном экране. Приложения открываются на мониторе или, пока идёт игра, на встроенном экране.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Когда контроллер включён, игры получают кнопки действий любого контроллера по их положению: нижняя кнопка — A, как на контроллере Xbox. «Переставить ABXY» меняет местами A и B, X и Y на всех контроллерах. В меню по-прежнему подтверждает кнопка с надписью A.",
 + "Audio Output": "Вывод звука",
 + "Built-in Speakers": "Встроенные динамики",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Где воспроизводится звук, пока подключён монитор. Монитор выводит его на монитор или телевизор. Встроенные динамики оставляют его на встроенных динамиках (или наушниках), для монитора без динамиков.",
@@ -194475,7 +194459,8 @@ new file mode 100644
 index 00000000000..51fe32f47d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -194503,7 +194488,6 @@ index 00000000000..51fe32f47d1
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
 + "  (External)": "  (Extern)",
@@ -198399,7 +198383,6 @@ index 00000000000..51fe32f47d1
 + "Open on Monitor": "Öppna på bildskärmen",
 + "Open on Built-in Screen": "Öppna på den inbyggda skärmen",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Medan en bildskärm är ansluten är båda skärmarna på: spel körs på bildskärmen och menyer visas på den inbyggda skärmen. Appar öppnas på bildskärmen, eller på den inbyggda skärmen medan ett spel körs.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Med handkontrollen påslagen får spel frontknapparna på alla handkontroller efter placering: den nedre knappen är A, som på en Xbox-handkontroll. Byt ABXY byter plats på A och B samt X och Y på alla handkontroller. I menyerna bekräftar knappen märkt A fortfarande.",
 + "Audio Output": "Ljudutgång",
 + "Built-in Speakers": "Inbyggda högtalare",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Var ljudet spelas medan en bildskärm är ansluten. Bildskärm spelar det på bildskärmen eller tv:n. Inbyggda högtalare behåller det i de inbyggda högtalarna (eller hörlurarna), för en bildskärm utan högtalare.",
@@ -198601,7 +198584,8 @@ new file mode 100644
 index 00000000000..484d92d4583
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4119 @@
++{
 + "External Controllers": "External Controllers",
 + "Player Number": "Player Number",
 + "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
@@ -198629,7 +198613,6 @@ index 00000000000..484d92d4583
 + "No external controllers connected": "No external controllers connected",
 + "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
 + "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
-+{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
 + "  (External)": "  (ภายนอก)",
@@ -202525,7 +202508,6 @@ index 00000000000..484d92d4583
 + "Open on Monitor": "เปิดบนจอภาพ",
 + "Open on Built-in Screen": "เปิดบนหน้าจอในตัว",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "ขณะที่เชื่อมต่อจอภาพ หน้าจอทั้งสองจะเปิดอยู่: เกมทำงานบนจอภาพ และเมนูแสดงบนหน้าจอในตัว แอปจะเปิดบนจอภาพ หรือบนหน้าจอในตัวขณะที่เกมกำลังทำงาน",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "เมื่อเปิดใช้คอนโทรลเลอร์ เกมจะได้รับปุ่มหน้าของคอนโทรลเลอร์ทุกตัวตามตำแหน่ง: ปุ่มล่างคือ A เหมือนคอนโทรลเลอร์ Xbox สลับ ABXY จะสลับ A กับ B และ X กับ Y ในคอนโทรลเลอร์ทุกตัว ในเมนูยังคงใช้ปุ่มที่พิมพ์ว่า A เพื่อยืนยัน",
 + "Audio Output": "เอาต์พุตเสียง",
 + "Built-in Speakers": "ลำโพงในตัว",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "ตำแหน่งที่เล่นเสียงขณะเชื่อมต่อจอภาพ จอภาพจะเล่นเสียงที่จอภาพหรือทีวี ลำโพงในตัวจะเล่นเสียงที่ลำโพงในตัว (หรือหูฟัง) ต่อไป สำหรับจอภาพที่ไม่มีลำโพง",
@@ -203118,7 +203100,7 @@ index 858e735ad3e..2cfae270fbe 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1968,2155 @@
+@@ -1897,5 +1968,2154 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -205078,7 +205060,6 @@ index 858e735ad3e..2cfae270fbe 100644
 + "Open on Monitor": "Monitörde aç",
 + "Open on Built-in Screen": "Dahili ekranda aç",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "Bir monitör bağlıyken iki ekran da açık kalır: oyunlar monitörde çalışır, menüler dahili ekranda görünür. Uygulamalar monitörde açılır; bir oyun çalışırken ise dahili ekranda.",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "Kumanda etkinken oyunlar tüm kumandaların ön düğmelerini konumlarına göre alır: alttaki düğme, Xbox kumandasındaki gibi A'dır. ABXY Değiş, tüm kumandalarda A ile B'nin ve X ile Y'nin yerini değiştirir. Menülerde onaylama yine üzerinde A yazan düğmeyle yapılır.",
 + "Audio Output": "Ses Çıkışı",
 + "Built-in Speakers": "Dahili Hoparlörler",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "Bir monitör bağlıyken sesin çalındığı yer. Monitör sesi monitörde veya TV'de çalar. Dahili Hoparlörler sesi dahili hoparlörlerde (veya kulaklıkta) tutar; hoparlörü olmayan bir monitör için.",
@@ -205672,7 +205653,7 @@ index cfdda019e0b..d02c7c0c215 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1984,2139 @@
+@@ -1913,5 +1984,2138 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -207616,7 +207597,6 @@ index cfdda019e0b..d02c7c0c215 100644
 + "Open on Monitor": "在显示器上打开",
 + "Open on Built-in Screen": "在内置屏幕上打开",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "连接显示器期间，两块屏幕都保持开启：游戏在显示器上运行，菜单显示在内置屏幕上。应用在显示器上打开；有游戏运行时则在内置屏幕上打开。",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "开启手柄后，游戏按位置接收所有手柄的正面按键：下方按键是 A，与 Xbox 手柄相同。ABXY互换会在所有手柄上互换 A 与 B、X 与 Y。菜单中仍用印有 A 的按键确认。",
 + "Audio Output": "音频输出",
 + "Built-in Speakers": "内置扬声器",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "连接显示器时声音的播放位置。显示器：在显示器或电视上播放。内置扬声器：继续在内置扬声器(或耳机)上播放，适用于没有扬声器的显示器。",
@@ -208210,7 +208190,7 @@ index dfca5685285..2c2b9126eee 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1984,2139 @@
+@@ -1913,5 +1984,2138 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -210154,7 +210134,6 @@ index dfca5685285..2c2b9126eee 100644
 + "Open on Monitor": "在顯示器上開啟",
 + "Open on Built-in Screen": "在內建螢幕上開啟",
 + "While a monitor is connected, both screens stay on: games run on the monitor and menus show on the built-in screen. Apps open on the monitor, or on the built-in screen while a game runs.": "連接顯示器期間，兩個螢幕都保持開啟：遊戲在顯示器上執行，選單顯示在內建螢幕上。應用程式在顯示器上開啟；有遊戲執行時則在內建螢幕上開啟。",
-+ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.": "開啟手把後，遊戲依位置接收所有手把的正面按鍵：下方按鍵是 A，與 Xbox 手把相同。ABXY 互換會在所有手把上互換 A 與 B、X 與 Y。選單中仍以印有 A 的按鍵確認。",
 + "Audio Output": "音訊輸出",
 + "Built-in Speakers": "內建揚聲器",
 + "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.": "連接顯示器時聲音的播放位置。顯示器：在顯示器或電視上播放。內建揚聲器：繼續在內建揚聲器(或耳機)上播放，適用於沒有揚聲器的顯示器。",
@@ -282906,7 +282885,7 @@ new file mode 100644
 index 00000000000..dad6fbccce9
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,570 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -283477,20 +283456,6 @@ index 00000000000..dad6fbccce9
 +        }
 +    }
 +}
-+diff --git a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java b/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
-+index 8f4da32a70c..cf01c7ec8f5 100644
-+--- a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
-+++ b/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
-+@@ -763,6 +763,18 @@ public interface WindowManagerPolicy extends WindowManagerPolicyConstants {
-+      */
-+     void setTopFocusedDisplay(int displayId);
-+ 
-+    /**
-+     * GammaOS: briefly marks the screen that just took the controller in dual screen mode
-+     * (sys.gammaos.nano.focus.notice, set by Nano).
-+     */
-+    default void showNanoControllerNotice(int displayId) {}
-+
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java b/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
 index 8f4da32a70c..cf01c7ec8f5 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
@@ -298687,13 +298652,14 @@ diff --git a/frameworks/native/services/gammapad/Android.bp b/frameworks/native/
 index a164106f4c2..04381df7b5a 100644
 --- a/frameworks/native/services/gammapad/Android.bp
 +++ b/frameworks/native/services/gammapad/Android.bp
-@@ -11,6 +11,7 @@ cc_binary {
+@@ -11,6 +11,8 @@ cc_binary {
          "ForceFeedback.cpp",
          "KeyLayoutParser.cpp",
          "MouseMode.cpp",
 +        "BrowserMode.cpp",
          "ScreenMapMode.cpp",
      ],
++    include_dirs: ["frameworks/base/cmds/gammaos-nano"],   // NanoPadMerge.h, the shared planner (padmerge56 section 5)
      shared_libs: [
 @@ -35,3 +36,28 @@ cc_binary {
          "-Werror",
@@ -300823,6 +300789,36 @@ index 77d0b8b9aa0..64af1077d1b 100644
  }
  
  void GamepadManager::releaseAllDevices() {
+@@ -1020,1 +1394,29 @@
+ void GamepadManager::handleInputEvent(int fd) {
++    // A companion node of a player 2..16 / waiting pad: read and discard
++    // (§5.9), so its keys reach nobody.
++    if (mCompanionOwner.count(fd)) {
++        struct input_event discard;
++        bool gone = false;
++        while (true) {
++            const ssize_t n = read(fd, &discard, sizeof(discard));
++            if (n == static_cast<ssize_t>(sizeof(discard))) continue;
++            // EOF or a dead node: drop it, or epoll HUP busy-loops on it.
++            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) gone = true;
++            break;
++        }
++        if (gone) {
++            const int owner = mCompanionOwner[fd];
++            epoll_ctl(mEpollFd, EPOLL_CTL_DEL, fd, nullptr);
++            close(fd);
++            mCompanionOwner.erase(fd);
++            mCompanionGrabbed.erase(fd);
++            auto mit = mMembers.find(owner);
++            if (mit != mMembers.end()) {
++                auto& fds = mit->second.companionFds;
++                fds.erase(std::remove(fds.begin(), fds.end(), fd), fds.end());
++            }
++            return;
++        }
++        updateCompanionGrabs();
++        return;
++    }
 @@ -1024,10 +1398,52 @@ void GamepadManager::handleInputEvent(int fd) {
      if (!devIt->second.absMap.empty() || !devIt->second.keyMap.empty()) {
          mTransformer->setDeviceMaps(devIt->second.absMap, devIt->second.keyMap);
@@ -300877,36 +300873,6 @@ index 77d0b8b9aa0..64af1077d1b 100644
      while (true) {
          ssize_t n = read(fd, &ev, sizeof(ev));
          if (n < 0) {
-@@ -1024,1 +1440,29 @@
- void GamepadManager::handleInputEvent(int fd) {
-+    // A companion node of a player 2..16 / waiting pad: read and discard
-+    // (§5.9), so its keys reach nobody.
-+    if (mCompanionOwner.count(fd)) {
-+        struct input_event discard;
-+        bool gone = false;
-+        while (true) {
-+            const ssize_t n = read(fd, &discard, sizeof(discard));
-+            if (n == static_cast<ssize_t>(sizeof(discard))) continue;
-+            // EOF or a dead node: drop it, or epoll HUP busy-loops on it.
-+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) gone = true;
-+            break;
-+        }
-+        if (gone) {
-+            const int owner = mCompanionOwner[fd];
-+            epoll_ctl(mEpollFd, EPOLL_CTL_DEL, fd, nullptr);
-+            close(fd);
-+            mCompanionOwner.erase(fd);
-+            mCompanionGrabbed.erase(fd);
-+            auto mit = mMembers.find(owner);
-+            if (mit != mMembers.end()) {
-+                auto& fds = mit->second.companionFds;
-+                fds.erase(std::remove(fds.begin(), fds.end(), fd), fds.end());
-+            }
-+            return;
-+        }
-+        updateCompanionGrabs();
-+        return;
-+    }
 @@ -1047,26 +1472,48 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
@@ -302210,9 +302176,9 @@ index 2e09a0836ee..9fb2ccbfe85 100644
 +#include "TriggerGate.h"
 +#include "PadSlots.h"
 +// The player planner is shared with Nano (padmerge56 §5): one copy, included
-+// from its home. If the build cannot see across, copy it and pin the copies
-+// byte-identical in tests/unit/test_padmerge56.py instead.
-+#include "../../../base/cmds/gammaos-nano/NanoPadMerge.h"
++// The player planner is shared with Nano (padmerge56 section 5): one copy,
++// from its home via Android.bp include_dirs.
++#include "NanoPadMerge.h"
 +#include <array>
 +#include <atomic>
 +#include <map>
@@ -322511,7 +322477,7 @@ new file mode 100644
 index 00000000000..1927e9fc305
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,584 @@
 +// Merge Controllers and player numbers: which player every controller is.
 +// player_slots_plan.md §5 (owner56-1, req 6/7/8/13, Q6/Q7/Q8), extending the
 +// linux-next OA-76/OA-77 planner. Header only and plain C++, so Nano (the
@@ -322637,9 +322603,6 @@ index 00000000000..1927e9fc305
 +    return boolValue(v, kMergeDefault);
 +}
 +
-+// The lowest number the External Controllers picker offers: Player 1 in
-+// both Merge modes (§5.5; OA-77 offered 1 only with Merge on).
-+inline int firstChoice(bool /*merge*/) { return 1; }
 +
 +// One connected controller (all of its nodes are one member; the caller
 +// groups companions, §5.9). arrive() ignores player/manual and computes
@@ -323104,7 +323067,7 @@ new file mode 100644
 index 00000000000..319b40bf736
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
-@@ -0,0 +1,747 @@
+@@ -0,0 +1,745 @@
 +// Merge Controllers and player numbers (NanoPadMerge.h, player_slots_plan.md
 +// §5) on the shared cases (cases.json, T-M1..T-M19 and T-M22 in §20.1) that
 +// gammapad's and thimsy-padd's suites run too, plus direct checks of the
@@ -323499,8 +323462,6 @@ index 00000000000..319b40bf736
 +
 +void directChecks() {
 +    CHECK_EQ(kMaxPlayers, 16);
-+    CHECK_EQ(firstChoice(true), 1);   // Player 1 offered in both modes (§5.5)
-+    CHECK_EQ(firstChoice(false), 1);
 +    for (const char* on : {"1", "true", "on", "yes", "y"}) CHECK(boolValue(on, false));
 +    for (const char* off : {"0", "false", "off", "no", "n"}) CHECK(!boolValue(off, true));
 +    CHECK(boolValue("", true));
@@ -324585,7 +324546,7 @@ new file mode 100644
 index 00000000000..33f1797df6d
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,1095 @@
+@@ -0,0 +1,1090 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -324608,7 +324569,6 @@ index 00000000000..33f1797df6d
 +inline bool validSlot(int n) { return n >= 1 && n <= kMaxPlayers; }
 +inline std::string slotName(int n) { return "Thimsy Player " + std::to_string(n); }
 +inline std::string slotPhys(int n) { return "gammapad-virtual:p" + std::to_string(n); }
-+inline std::string slotUniqueId(int n) { return "thimsy-player-" + std::to_string(n); }
 +
 +// §6.4: phys "gammapad-virtual:p<N>" + 045e:0b13 -> slot, else 0.
 +inline int slotFromPhys(const std::string& phys, uint16_t vid, uint16_t pid) {
@@ -324642,10 +324602,6 @@ index 00000000000..33f1797df6d
 +    return validSlot(n) ? kTable[n - 1] : "";
 +}
 +
-+// The raw descriptor EventHub hashes for slot n (§6.2, T-E2).
-+inline std::string slotDescriptorRaw(int n) {
-+    return ":045e:0b13:uniqueId:" + slotUniqueId(n);
-+}
 +
 +// Linux input codes used by the gate (linux/input-event-codes.h values).
 +namespace key {
@@ -326229,7 +326185,7 @@ diff --git a/frameworks/base/cmds/gammaos-nano/NanoExtPads.h b/frameworks/base/c
 new file mode 100644
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoExtPads.h
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,478 @@
 +// External Controllers: the shared screen's rows, picker, Left/Right settle,
 +// row lights and the gammapad command/answer formats (player_slots_plan.md
 +// section 10, owner56-1 req 11/12/13). Header only and plain C++, so the
@@ -326248,13 +326204,15 @@ new file mode 100644
 +#include <string>
 +#include <vector>
 +
++#include "NanoSlots.h"   // the one slots-file parser (section 7.8)
++
 +namespace android {
 +namespace extpads {
 +
 +// GsScreenKind values (NanoMenu.h): after EXT_DISPLAY = 33.
 +inline constexpr int kExtPadsKind = 34;     // EXT_PADS: the controller list
 +inline constexpr int kExtPadPickKind = 35;  // EXT_PAD_PICK: Player Number
-+inline constexpr int kMaxPlayers = 16;
++inline constexpr int kMaxPlayers = nanoslots::kMaxPlayers;
 +inline constexpr int64_t kLightMs = 1000;   // a row light's life (req 12)
 +inline constexpr int64_t kLightFadeMs = 250;
 +inline constexpr int64_t kSettleMs = 700;   // Left/Right settle (section 10.5)
@@ -326284,69 +326242,32 @@ new file mode 100644
 +    std::vector<Pad> pads;  // connected only; `seen` lines are not listed
 +};
 +
-+// gammapad's slots file (section 7.8):
-+//   pad <id> <player> <builtin|ext> <auto|manual|waiting> <rumble|norumble>
-+//       <vid:pid:version> <uniq> <name...>
-+// `seen` lines (remembered numbers) and slot/boot/session lines are skipped:
-+// only connected controllers are listed (T-N37). A malformed pad line is
-+// skipped, never guessed at.
++// gammapad's slots file (section 7.8), parsed by nanoslots::parseSlots --
++// the one parser every Nano reader shares, so the screen cannot disagree
++// with the runners/button map about a pad line. Only connected controllers
++// are listed; `seen` lines are not (T-N37). The built-in row is forced to
++// player 1 with no Vibrate (req 13), whatever the line says.
 +inline SlotsFile parseSlots(const std::string& text) {
++    const nanoslots::Slots parsed = nanoslots::parseSlots(text);
 +    SlotsFile out;
++    out.ok = parsed.ok;
++    out.merge = parsed.merge;
 +    int order = 0;
-+    size_t pos = 0;
-+    while (pos <= text.size()) {
-+        size_t eol = text.find('\n', pos);
-+        if (eol == std::string::npos) eol = text.size();
-+        std::string line = text.substr(pos, eol - pos);
-+        pos = eol + 1;
-+        if (!line.empty() && line.back() == '\r') line.pop_back();
-+        if (line.rfind("boot ", 0) == 0) {
-+            out.ok = true;  // a gammapad slots file, not an empty/stale stub
-+            continue;
-+        }
-+        if (line.rfind("merge ", 0) == 0) {
-+            out.merge = line.substr(6) != "0";
-+            continue;
-+        }
-+        if (line.rfind("pad ", 0) != 0) continue;
-+        // Eight space-free fields, then the name is the rest of the line.
-+        std::string f[8];
-+        size_t p = 0;
-+        bool bad = false;
-+        for (int i = 0; i < 8; i++) {
-+            size_t sp = line.find(' ', p);
-+            if (sp == std::string::npos) { bad = true; break; }
-+            f[i] = line.substr(p, sp - p);
-+            p = sp + 1;
-+        }
-+        if (bad) continue;
++    for (const nanoslots::Member& m : parsed.members) {
 +        Pad pad;
-+        char* end = nullptr;
-+        long id = std::strtol(f[1].c_str(), &end, 10);
-+        if (!end || *end) continue;
-+        long player = std::strtol(f[2].c_str(), &end, 10);
-+        if (!end || *end) continue;
-+        pad.id = (int)id;
-+        pad.player = (int)player;
-+        pad.builtIn = f[3] == "builtin";
-+        if (!pad.builtIn && f[3] != "ext") continue;
-+        pad.manual = f[4] == "manual";
-+        if (f[4] != "auto" && f[4] != "manual" && f[4] != "waiting") continue;
-+        pad.canVibrate = f[5] == "rumble";
-+        if (f[5] != "rumble" && f[5] != "norumble") continue;
-+        pad.name = line.substr(p);
++        pad.id = m.id;
++        pad.name = m.name;
++        pad.player = m.player;
++        pad.builtIn = m.builtin;
++        pad.manual = m.manual;
++        pad.canVibrate = m.rumble;
 +        pad.order = order++;
-+        if (pad.builtIn) {  // req 13: whatever the line says
++        if (pad.builtIn) {
 +            pad.player = 1;
 +            pad.manual = false;
-+            pad.canVibrate = false;  // no Vibrate on the built-in row
++            pad.canVibrate = false;
 +        }
-+        if (pad.id < 0 || pad.player < 0 || pad.player > kMaxPlayers) continue;
-+        bool duplicate = false;
-+        for (const Pad& seen : out.pads)
-+            if (seen.id == pad.id) duplicate = true;
-+        if (!duplicate) out.pads.push_back(pad);
-+        if (eol == text.size()) break;
++        out.pads.push_back(pad);
 +    }
 +    return out;
 +}
@@ -326804,6 +326725,7 @@ new file mode 100644
 +#define LOG_TAG "GammaOSNano"
 +
 +#include "NanoExternalPads.h"
++#include "NanoSlots.h"   // kSlotsFile, the one slots-file path
 +
 +#include <cutils/properties.h>
 +
@@ -326813,13 +326735,12 @@ new file mode 100644
 +namespace android {
 +namespace {
 +
-+constexpr const char* kSlotsFile = "/data/misc/gammapad/slots";
 +constexpr const char* kAssignProp = "sys.gammaos.gamepad.assign";
 +constexpr const char* kVibrateProp = "sys.gammaos.gamepad.vibrate";
 +constexpr const char* kIdentifyProp = "sys.gammaos.gamepad.identify";
 +
 +bool readSlots(extpads::SlotsFile* out) {
-+    FILE* f = std::fopen(kSlotsFile, "r");
++    FILE* f = std::fopen(nanoslots::kSlotsFile, "r");
 +    if (!f) return false;
 +    std::string text;
 +    char buf[4096];

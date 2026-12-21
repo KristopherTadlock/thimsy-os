@@ -16,6 +16,7 @@ import unittest
 
 from tests import util
 from tests.unit.test_screen_arrangement import new_file
+from tests.unit.test_padmerge56 import live_patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH = ROOT / "patches/thimsy/0001-thimsy.patch"
@@ -147,6 +148,7 @@ class Phase4(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.patch = PATCH.read_text(errors="replace")
+        cls.live = live_patch(cls.patch)
 
     def test_nanoabxy_host(self):
         abxy = new_file(self.patch, f"{NANO}/NanoAbxy.h")
@@ -198,7 +200,7 @@ class Phase4(util.TestCase):
         self.assertIn("0 failed", ran.stdout)
 
     def test_wiring_in_patch(self):
-        patch = self.patch
+        patch = self.live  # postimage: removed lines must not pass
         # Nano: mFdPlayer filter in pollInput + anbernicPhysicallyDown (T-N20/T-N21).
         self.assertIn("std::map<int, int> mFdPlayer;", patch)
         self.assertIn("if (!mKeyReplaying && !fdMenuAllowed(fd)) continue;", patch)
