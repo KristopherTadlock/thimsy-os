@@ -57,9 +57,10 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
 }
 
 /// Validates install.json content someone else wrote: a JSON object of
-/// bare keys with string values. A key must survive thimsy-prop's
-/// sanitising unchanged (`[A-Za-z0-9_-]+`), and a value must fit a
-/// property value (91 bytes, no control characters).
+/// the three keys the installer writes (`device`, `installer`,
+/// `profile`), all bare names that thimsy-prop's sanitising leaves
+/// unchanged, with string values that fit a property value (91 bytes,
+/// no control characters).
 pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
     let map: BTreeMap<String, serde_json::Value> =
         serde_json::from_str(text).context("install.json does not parse")?;
@@ -69,13 +70,6 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
         // would become a ro.thimsy.install.* property nobody vetted.
         if !matches!(k.as_str(), "device" | "installer" | "profile") {
             bail!("install.json has an unexpected key {k:?}");
-        }
-        if k.is_empty()
-            || !k
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        {
-            bail!("install.json keys are bare names, not {k:?}");
         }
         let v = v
             .as_str()
@@ -129,16 +123,24 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
             bail!("thimsy/device.json is not a small regular file; keeping the card as it is")
         }
         SmallRead::Text(text) => {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                    if id != device.id {
-                        return Err(EngineError::new(
-                            Code::BadInput,
-                            format!("that card is for {id}, not {}", device.id),
-                        )
-                        .into());
-                    }
-                }
+            // The image always writes an id (20-data.sh): a marker that
+            // does not parse or names no device is a foreign or damaged
+            // card, the same "wrong card" signal, even with --force.
+            let id = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("id")?.as_str().map(str::to_owned))
+                .ok_or_else(|| {
+                    EngineError::new(
+                        Code::BadInput,
+                        "thimsy/device.json does not name a device; keeping the card as it is",
+                    )
+                })?;
+            if id != device.id {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    format!("that card is for {id}, not {}", device.id),
+                )
+                .into());
             }
         }
     }
@@ -374,5 +376,27 @@ mod tests {
         let map = check_install_json(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(map["profile"], "small");
         assert_eq!(std::fs::read(&stale).unwrap(), b"stale");
+    }
+
+    #[test]
+    fn a_marker_that_names_no_device_refuses_even_with_force() {
+        // The image always writes device.json with an id: a marker that
+        // does not parse, or names no device, is a foreign or damaged
+        // card, not "no marker".
+        let cat = Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-arc-s").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("thimsy");
+        std::fs::create_dir_all(&dir).unwrap();
+        for marker in ["not json", r#"{"model":"x"}"#, r#"{"id":5}"#] {
+            std::fs::write(dir.join("device.json"), marker).unwrap();
+            for force in [false, true] {
+                let err = write_preseed(root.path(), d, "small", force).unwrap_err();
+                assert_eq!(crate::error::code_of(&err).0, Code::BadInput, "{marker}");
+            }
+            assert!(!dir.join("install.json").exists(), "{marker}");
+        }
+        std::fs::write(dir.join("device.json"), r#"{"id":"anbernic-rg-arc-s"}"#).unwrap();
+        write_preseed(root.path(), d, "small", false).unwrap();
     }
 }

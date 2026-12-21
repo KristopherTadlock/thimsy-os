@@ -79,7 +79,7 @@ the real catalog.
 `unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`),
 `storage` (not `--dry-run`) and `preseed` write a log file of the run;
 `catalog`, `resolve`, `space`, `detect`, `drivers` without
-`--install`, `bl31` and `dev` don't.
+`--install` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
@@ -115,8 +115,8 @@ The first event of a logged run is `log_file` with its path (without
 
 ### When the last line is a `result`
 
-- `build`, `flash`, `unlock`, `drivers`, `clean`, `sdcard-write` and
-  `storage` (the streaming commands)
+- `build`, `flash`, `unlock`, `drivers`, `clean`, `sdcard-write`,
+  `storage` and `preseed` (the streaming commands)
   always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
   right after an `error` (plus `status`/`detail` for `drivers`, below).
 - `catalog`, `resolve`, `space` and `detect` print one line of their own type
@@ -707,7 +707,8 @@ profile the first-boot wizard preselects (A65/D12), as bare keys
 prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
 An existing different file is kept unless `--force` (the same device and
 profile from an older installer is a no-op); `--force` overrides neither
-links nor a `thimsy/device.json` naming another device (`bad_input`).
+links nor a `thimsy/device.json` naming another device, or one that does
+not parse or names no device (`bad_input`).
 Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
 `profile_unavailable`. Wi-Fi and time zone are not preseeded (no
 decision collects them in the installer).

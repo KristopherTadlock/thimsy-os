@@ -562,7 +562,8 @@ impl Catalog {
                 }
                 if l.profiles.is_empty() {
                     bail!(
-                        "device {}: linux.profiles is empty; name the profiles offered                          (Large/Ultra are not offered on RK3566 and H700)",
+                        "device {}: linux.profiles is empty; name the profiles offered \
+                         (Large/Ultra are not offered on RK3566 and H700)",
                         d.id
                     );
                 }
