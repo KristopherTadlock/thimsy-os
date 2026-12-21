@@ -87,6 +87,25 @@ Nano's copies of Akrobat (/system/etc/nano_xmb/fonts/akrobat-regular.ttf and
 akrobat-semibold.ttf, ES-DE's default face), with Barlow's OFL.txt beside
 them.
 
+The Linux build (linux/) uses ROCKNIX's hardware layer for its device
+families (https://github.com/ROCKNIX/distribution, GPL-2.0; Thimsy OS is not
+affiliated with ROCKNIX). For RK3566 (the RG ARC-D and ARC-S), thimsy-import
+wrote, from ROCKNIX tag 20261202 (commit 1f458414f03e):
+  - linux/gpl/generated/rk3566/: ROCKNIX's kernel patches (each kept under
+    its own file name, with a provenance line naming its ROCKNIX path; authors
+    are not recovered for patches without a From: line), its kernel config and
+    its out-of-tree device trees, under GPL-2.0 (linux/gpl/COPYING) or the
+    licence each file states; PROVENANCE lists every file's source;
+  - linux/generated/rk3566/: facts read from ROCKNIX as data (device lists,
+    model names, pad, audio and quirk facts, firmware lists with each file's
+    licence); no ROCKNIX script is copied.
+No firmware file is in this repository: the lists name linux-firmware files
+(their WHENCE licences recorded) and ROCKNIX's extra-firmware files
+(proprietary; listed, not redistributed here).
+The U-Boot options in linux/board/rk3566/uboot/uboot.fragment follow FlipBase
+(https://github.com/apommel/FlipBase, MIT, Copyright (c) 2026 Aurélien
+Pommel).
+
 GammaOS Nano, on the 1.4.4 base, ships:
   - the RetroArch "Monochrome" system icons from retroarch-assets
     (https://github.com/libretro/retroarch-assets), by the libretro project

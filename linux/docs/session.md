@@ -144,7 +144,7 @@ listed under System modules.
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, the wake, every 5 s), so it can turn `1` without a session restart (USB file transfer, below). |
-| `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up after 300 s, as Nano does); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
+| `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
 | `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch reads its `io_thread`'s byte count while `state` reads `connected` (W40-D8e, OA-81). |
 | `sys.thimsy.usb.serial` | session (`Usb` module) | Bumped when a connection ends (unplug, sleep, the responder's end): the next one is a fresh connection. |
@@ -219,7 +219,12 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    `nano.log`, `overlay.log`, `rescue.log` and `game.log` in it and gives them to nano, the four
    that Nano's programs open themselves. Nano can rename in its own folder, so its log ring keeps
    the older half, `nano.log.1`; root opens these logs only without following a link and without
-   waiting on a FIFO a game planted there.
+   waiting on a FIFO a game planted there. Two of them root opens for a child it starts (Nano's
+   `nano.log`, the direct path's `game.log`), and nano may have removed the name since: the session
+   gives that file again just before each such start, and the child's open does not create it
+   (`SpawnSpec::logMustExist`; a name gone by then gives `/dev/null`), so root never makes a file
+   of its own in Nano's folder. In a test root (`--root`) the folder and the files are the test
+   user's.
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**

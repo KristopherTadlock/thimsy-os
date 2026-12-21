@@ -326,13 +326,31 @@ def pick_firmware(pool: List[dict], patterns: List[Tuple[str, str]], who: str, f
                                % (who, what["name"], pattern, fam))
     for e in list(out.values()):
         target = e.get("link_to")
+        link = e
         while target and target not in out:
             i = next((i for i, x in enumerate(pool) if x["path"] == target and not x.get("unexpanded")), None)
             if i is None:
+                # The target is not in the pool: ROCKNIX's lists name the link (WHENCE "Link:")
+                # and cp -L copies its bytes, so its image has no file at the target's path.
+                # The card writes the link as a copy of its target (info-fat.md), so the target
+                # comes along from the link's own source, which names it in linux-firmware.
+                src = link.get("source") or {}
+                if link.get("unexpanded") or src.get("path") != target:
+                    break
+                t = OrderedDict((k, copy.deepcopy(v)) for k, v in link.items() if k != "link_to")
+                t["path"] = target
+                t["purpose"] = fwmod.purpose(target)
+                t["origin"] = list(link.get("origin", [])) + [
+                    "the target of %s (a WHENCE link): not in ROCKNIX's lists, on the card so the "
+                    "link can be written as its copy" % link["path"]]
+                out[target] = t
                 break
             used.add(i)
             t = OrderedDict(pool[i])
+            if not t.get("driver") and link.get("driver"):
+                t["driver"] = link["driver"]          # loaded under the link's name
             out[target] = t
+            link = t
             target = t.get("link_to")
     return list(out.values()), used
 

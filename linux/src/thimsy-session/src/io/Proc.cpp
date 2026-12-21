@@ -44,9 +44,11 @@ void childWrite(int fd, const std::string& s) {
 // The child's log, appended: never through a link (Nano's logs live in nano's own folder now,
 // where a link can be planted), and never waiting on a FIFO planted there either (O_NONBLOCK,
 // then only a regular file or a device like /dev/null is kept, with the flag cleared again).
-// -1 when it cannot be opened; the caller falls back to /dev/null.
-int openLog(const std::string& path) {
-    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+// With create false a missing log is not made (SpawnSpec::logMustExist). -1 when it cannot be
+// opened; the caller falls back to /dev/null.
+int openLog(const std::string& path, bool create) {
+    const int how = O_WRONLY | (create ? O_CREAT : 0) | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    const int fd = open(path.c_str(), how, 0644);
     if (fd < 0) return -1;
     struct stat st;
     if (fstat(fd, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISCHR(st.st_mode))) {
@@ -85,6 +87,7 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     for (std::string& s : argStore) argv.push_back(&s[0]);
     argv.push_back(nullptr);
     std::string logFile = spec.logFile.empty() ? std::string("/dev/null") : spec.logFile;
+    const bool createLog = !spec.logMustExist;
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -101,7 +104,7 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     if (spec.newSession) setsid();
     // O_CLOEXEC, so the originals never reach the program (dup2's copies on 0-2 are inheritable).
     int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    int out = openLog(logFile);
+    int out = openLog(logFile, createLog);
     if (out < 0) out = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (in >= 0) dup2(in, 0);
     if (out >= 0) {

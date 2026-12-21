@@ -1042,6 +1042,43 @@ static inline int gs_param_values_preset_is(const char* text, size_t len, const 
     return len == n && memcmp(text, preset, n) == 0;
 }
 
+/* How a file the Parameters rows depend on was found: absent, read whole, or there but not
+ * readable whole (unreadable, over the read limit, not a file). */
+typedef enum { GS_ROWS_FILE_ABSENT = 0, GS_ROWS_FILE_READ, GS_ROWS_FILE_BAD } gs_rows_file;
+
+/* Where a custom preset's Parameters rows take their values from, over the meta's defaults. */
+typedef enum {
+    GS_ROWS_VALUES = 0, /* .shader_params: the values are this preset's */
+    GS_ROWS_OVERRIDE,   /* the preset's own override file: .shader_params is not this preset's */
+    GS_ROWS_DEFAULTS,   /* the meta's defaults alone: no saved values to know of */
+    GS_ROWS_HIDE        /* no rows: the saved values are there but cannot be known */
+} gs_rows_source;
+
+/* The rows must hold the preset's whole set of values, or a slider's confirm saves (or, at the
+ * default, deletes) its override file from the defaults alone and the saved values are lost.
+ * .shader_params is the set only while it is this preset's: GS_PARAM_VALUES_PRESET_FILE (owner)
+ * names this preset, or is absent (from before it existed, as the migration reads it); a preset
+ * changed by another route (the Settings tree's row) leaves another preset's values there, and an
+ * owner there but unreadable says nothing. Otherwise, or with no .shader_params to read whole,
+ * the preset's own override file (ovr) is the set over the defaults; with none, the defaults are.
+ * An override file there but unreadable, or not this preset's valid file, hides the rows: no
+ * confirm may write over saved values it cannot read (the migration leaves a bad file alone too).
+ * canonical: the current preset's canonical path; "" or NULL (the preset is gone) is the
+ * defaults, which no confirm saves. owner and ovr are read only when *_state is
+ * GS_ROWS_FILE_READ. */
+static inline gs_rows_source gs_param_rows_source(const char* canonical, gs_rows_file owner_state, const char* owner,
+                                                  size_t owner_len, gs_rows_file values_state, gs_rows_file ovr_state,
+                                                  const char* ovr, size_t ovr_len) {
+    int mine;
+    if (canonical == NULL || canonical[0] == '\0') return GS_ROWS_DEFAULTS;
+    mine = owner_state == GS_ROWS_FILE_ABSENT ||
+           (owner_state == GS_ROWS_FILE_READ && gs_param_values_preset_is(owner, owner_len, canonical));
+    if (mine && values_state == GS_ROWS_FILE_READ) return GS_ROWS_VALUES;
+    if (ovr_state == GS_ROWS_FILE_ABSENT) return GS_ROWS_DEFAULTS;
+    if (ovr_state == GS_ROWS_FILE_READ && gs_override_valid(ovr, ovr_len, canonical)) return GS_ROWS_OVERRIDE;
+    return GS_ROWS_HIDE;
+}
+
 /* The one-time migration (9.6): .shader_params holds the current preset's values from before the
  * override file existed, which the caller has established from GS_PARAM_VALUES_PRESET_FILE. Entries start at their initial values and take the file's values for the
  * ids they have (an id the preset no longer declares is dropped); the caller then writes

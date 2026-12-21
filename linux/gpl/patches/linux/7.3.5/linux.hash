@@ -1,0 +1,9 @@
+# Linux 7.3.5, RK3566's kernel (generated/rk3566/rocknix.json; DECISIONS.md P2A-1).
+# Buildroot 2026.08.2 hashes no 7.3 kernel, and BR2_DOWNLOAD_FORCE_CHECK_HASHES
+# needs one: the tarball's line is kernel.org's sha256sums.asc for v7.x, the same
+# as ROCKNIX's PKG_SHA256 (generated/rk3566/linux.hash) and the download's own
+# sum (2026-12-21). The licence files' lines are computed from that tarball.
+sha256  8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990  linux-7.3.5.tar.xz
+sha256  fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0  COPYING
+sha256  8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa  LICENSES/preferred/GPL-2.0
+sha256  8e378ab93586eb55135d3bc119cce787f7324f48394777d00c34fa3d0be3303f  LICENSES/exceptions/Linux-syscall-note

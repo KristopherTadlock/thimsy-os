@@ -83,6 +83,32 @@ class ProvenanceTest(unittest.TestCase):
         self.assertTrue(bare[1].startswith("diff --git"))
         self.assertNotIn("From:", by["0025-arc-swap-touch-axes.patch"])
 
+    def test_author_note_follows_the_from_line(self):
+        # The provenance line names where the author is: the patch's own From: line when it
+        # has one, else Q22's "not recovered". Golden for both cases.
+        root, names = self.series("RK3566")
+        first = {n.rsplit("/", 1)[1]: (root / "patches" / n).read_text(encoding="utf-8").split("\n", 1)[0]
+                 for n in names}
+        rel = "projects/ROCKNIX/devices/RK3566/patches/linux/"
+        self.assertEqual(
+            first["0014-drm-panel-st7701-fixup-Anbernic-RG-Arc-panel-timings.patch"],
+            "Thimsy-Import-Provenance: ROCKNIX %s0014-drm-panel-st7701-fixup-Anbernic-RG-Arc-panel-timings.patch "
+            "at %s (tag next); GPL-2.0, used under ROCKNIX's licence; author in its From: line" % (rel, c.COMMIT))
+        self.assertEqual(
+            first["0025-arc-swap-touch-axes.patch"],
+            "Thimsy-Import-Provenance: ROCKNIX %s0025-arc-swap-touch-axes.patch at %s (tag next); GPL-2.0, "
+            "used under ROCKNIX's licence; author not recovered (Q22)" % (rel, c.COMMIT))
+        for fam in c.FAMILIES:
+            root, names = self.series(fam)
+            for n in names:
+                data = (root / "patches" / n).read_text(encoding="utf-8")
+                line, rest = data.split("\n", 1)
+                head = rest.split("\ndiff ", 1)[0].split("\n--- ", 1)[0]
+                has_from = any(l.startswith("From:") for l in head.split("\n"))
+                with self.subTest(patch=n):
+                    self.assertEqual(line.endswith("author in its From: line"), has_from)
+                    self.assertEqual(line.endswith("author not recovered (Q22)"), not has_from)
+
     def test_provenance_file_lists_every_file(self):
         for fam in c.FAMILIES:
             gpl = self.out / "gpl" / "generated" / fam.lower()
@@ -100,6 +126,21 @@ class ProvenanceTest(unittest.TestCase):
             encoding="utf-8").split("\n")
         self.assertIn("SPDX-License-Identifier", dts[0])
         self.assertTrue(dts[1].startswith("// " + patches.PROVENANCE_PREFIX))
+        # The licence on the provenance line is the file's own SPDX expression.
+        self.assertTrue(dts[1].endswith("; (GPL-2.0-only OR BSD-2-Clause)"), dts[1])
+
+    def test_dts_licence_without_an_spdx_line(self):
+        from thimsy_import import cli
+        self.assertEqual(cli._spdx_of("// SPDX-License-Identifier: (GPL-2.0+ OR MIT)\n/ {};\n"),
+                         "(GPL-2.0+ OR MIT)")
+        self.assertEqual(cli._spdx_of("/* SPDX-License-Identifier: GPL-2.0 */\n"), "GPL-2.0")
+        self.assertEqual(cli._spdx_of("/*\n  shared tree\n*/\n"), "GPL-2.0 (no SPDX line; ROCKNIX's licence)")
+
+    def test_custom_dts_not_repeated_in_the_in_tree_list(self):
+        # Buildroot adds every .dts of BR2_LINUX_KERNEL_CUSTOM_DTS_DIR to the list itself.
+        frag = (self.out / "generated/h700/defconfig.fragment").read_text(encoding="utf-8")
+        self.assertIn("BR2_LINUX_KERNEL_CUSTOM_DTS_DIR=", frag)
+        self.assertNotIn("sun50i-h700-anbernic-rg40xx-h", frag)
 
 
 if __name__ == "__main__":

@@ -108,6 +108,12 @@ PLAT_SRCS_hwdecode_test := media/HwDecode.cpp
 PLAT_SRCS_primeframe_test := media/PrimeFrame.cpp
 # CU-REG-NANO: each work package's tests, from a file of its own (mk.d/README.md), in name order.
 include $(sort $(wildcard $(PLAT_TEST_DIR)/mk.d/*.mk))
+# NanoLaunch.cpp and NanoRomSeed.cpp respell through nanoseam::storage::names() (CU-W40-C1-6), so
+# every platform test that links either one links the seam's Linux definition (StorageNames.cpp).
+# Derived here, after the fragments, so a new target that links them needs no line of its own.
+PLAT_STORAGE_NAMES_USERS := NanoLaunch.cpp NanoRomSeed.cpp
+$(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_SRCS_$(t))),\
+    $(if $(filter StorageNames.cpp,$(PLAT_SRCS_$(t))),,$(eval PLAT_SRCS_$(t) += StorageNames.cpp))))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'

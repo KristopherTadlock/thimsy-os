@@ -13,3 +13,7 @@ never edit `platform.mk`:
 The test sources are `../<name>.cpp`; the files named are relative to `nano/platform/linux/`
 (`PLAT_SRCS_`) or `nano/` (`PLAT_NANO_SRCS_`). `tools/nano-tree/tests/test_registries.py` checks
 that every `../*_test.cpp` is registered once, here or in `platform.mk`.
+
+A target that links `NanoLaunch.cpp` or `NanoRomSeed.cpp` (nano/ files that call
+`nanoseam::storage::names()`) needs no `StorageNames.cpp` line: `platform.mk` adds it after the
+fragments (`PLAT_STORAGE_NAMES_USERS`).

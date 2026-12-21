@@ -62,7 +62,7 @@ def int_const(text, name):
 class PolicySide(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.pm = arrangement.section_post(cls.patch, PM_REL)
         cls.keys = arrangement.new_file(cls.patch, KEYS_REL)
 
@@ -174,7 +174,7 @@ class Consistency(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.keys = arrangement.new_file(cls.patch, KEYS_REL)
 
     def test_trigger_gate_matches(self):

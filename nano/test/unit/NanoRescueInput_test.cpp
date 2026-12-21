@@ -183,3 +183,41 @@ TEST(RescueInput, DroppedEventsForgetTheHoldAndTheStick) {
     EXPECT_EQ(d.functionHeldMs(5000), 0);
     EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, 1, 30), Key::Right));
 }
+
+TEST(RescueInput, MenuKeyFeedsEveryEventAndPassesOnlyTheMenusKeys) {
+    // The composition both rescues' loops use: the decoder sees every event, shown or not, and only
+    // a key forMenu accepts comes out.
+    Decoder d = decoder();
+    const int64_t opened = 3000;
+    // Nothing is up: no key, but the press is still timed.
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1000, 1000, false, -1).has_value());
+    EXPECT_TRUE(d.functionHeld());
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 1100, 1100, false, -1).has_value());
+    // The menu opened at 3000 with the button down: its release is the opening hold's, refused.
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
+    EXPECT_FALSE(d.functionHeld());
+    // Read after the open but stamped before it (the summon's own pass): refused.
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 3010, 2990, true, opened).has_value());
+    // Stamped after the open: passed, whatever the read time.
+    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kBtnA, 1, 3400, 3350, true, opened), Key::A));
+    // A press and release made inside the menu: Resume by the function button.
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4000, true, opened).has_value());
+    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4100, true, opened), Key::Function));
+    // Releases and other events are never keys.
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
+}
+
+TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
+    // A reader that stops reading (Linux's tap between leases) misses releases: forget(fd) at the
+    // next start drops the stale press and direction, so the next ones count afresh.
+    Decoder d = decoder();
+    d.feed(0, kEvKey, kFn, 1, 1000);
+    EXPECT_TRUE(is(d.feed(0, kEvAbs, kAbsHat0X, 1, 1000), Key::Right));
+    d.forget(0);
+    EXPECT_FALSE(d.functionHeld());
+    const int64_t opened = 5000;
+    EXPECT_TRUE(is(menuKey(d, 0, kEvAbs, kAbsHat0X, 1, 5100, 5100, true, opened), Key::Right));
+    EXPECT_FALSE(menuKey(d, 0, kEvKey, kFn, 1, 5200, 5200, true, opened).has_value());
+    EXPECT_TRUE(is(menuKey(d, 0, kEvKey, kFn, 0, 5300, 5300, true, opened), Key::Function));
+    EXPECT_EQ(d.releasedPressMs(), 5200);
+}

@@ -2767,12 +2767,21 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         if (a->span_changes >= t->span_change_frames) {
             /* Straight to a confirmed grid, else to the lock's own grid when it fits the new span: no
              * bilinear frames either way. */
-            if (a->candidate_frames >= need)
+            if (a->candidate_frames >= need) {
                 lock_to(a, a->candidate);
-            else if (a->moved_fits)
+            } else if (a->moved_fits) {
                 lock_to(a, a->moved_grid);
-            else
+            } else if (lock_good && a->candidate_frames >= 1 && pg_same_grid(&a->candidate, &a->lock.grid, t)) {
+                /* The lock still holds and the frame's own estimate is the lock's grid: the content
+                 * reaches a little past its ends (an edge ramp, a part-lit row), not a new picture.
+                 * Kept, so that a doubtful grid isn't unlocked here only to lock again a frame later
+                 * (nano-144 build 51's grid lock loops). */
+                a->lock.grid = a->candidate;
+                a->span_changes = 0;
+                a->lock_span = measured;
+            } else {
                 unlock_axis(a);
+            }
             a->uni = measured;
         } else if (bad >= 2) {
             if (a->candidate_frames >= need && !pg_same_grid(&a->candidate, &a->lock.grid, t)) {
