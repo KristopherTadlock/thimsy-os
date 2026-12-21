@@ -34,14 +34,17 @@ ifeq ($(BR2_PACKAGE_THIMSY_FIRMWARE),y)
 ifeq ($(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/generated/$(THIMSY_FIRMWARE_FAMILY)/firmware.mk),)
 $(error thimsy-firmware: no generated/$(THIMSY_FIRMWARE_FAMILY)/firmware.mk; thimsy-import writes it for a family whose firmware.json can be installed)
 endif
-include $(BR2_EXTERNAL_THIMSY_PATH)/generated/$(THIMSY_FIRMWARE_FAMILY)/firmware.mk
+# Read with $(file <), not include: generic-package names the package after the folder of
+# the last makefile make read (pkg-utils.mk's pkgdir), so an include here would define a
+# package "rk3566" (GNU make 4.2 or later; the build's Ubuntu 24.04 has 4.3).
+$(eval $(file <$(BR2_EXTERNAL_THIMSY_PATH)/generated/$(THIMSY_FIRMWARE_FAMILY)/firmware.mk))
 endif
 
 THIMSY_FIRMWARE_VERSION = $(THIMSY_FIRMWARE_PIN)
 THIMSY_FIRMWARE_SITE = $(THIMSY_FIRMWARE_LF_SITE)
 THIMSY_FIRMWARE_SOURCE = $(THIMSY_FIRMWARE_LF_SOURCE)
 THIMSY_FIRMWARE_EXTRA_DOWNLOADS = $(THIMSY_FIRMWARE_FILE_URLS)
-THIMSY_FIRMWARE_LICENSE = linux-firmware's per-file licences (WHENCE), ROCKNIX's files (no licence stated)
+THIMSY_FIRMWARE_LICENSE = linux-firmware per-file licences (WHENCE), ROCKNIX files (no licence stated)
 THIMSY_FIRMWARE_LICENSE_FILES = WHENCE $(THIMSY_FIRMWARE_LF_LICENCES)
 THIMSY_FIRMWARE_DEPENDENCIES = host-python3
 

@@ -526,6 +526,35 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(firmware.licence_files("See LICENSE.QualcommAtheros_ar3k for details."),
                          ["LICENSE.QualcommAtheros_ar3k"])
 
+    def test_whence_licence_follows_the_files_it_covers(self):
+        # BUILD-14 review: WHENCE writes each Licence line after the files it covers, and a
+        # block may have several (linux-firmware 20260309's rtl_bt block: Intel's files, then
+        # Realtek's, where the RTL8821CS's are). Files after the last Licence line take it.
+        w = firmware.parse_whence(
+            "Driver: btrtl - Realtek Bluetooth\n"
+            "File: rtl_bt/rtl8723a_fw.bin\n"
+            "Licence: Redistributable. See LICENCE.ibt_firmware for details\n"
+            "File: rtl_bt/rtl8821cs_fw.bin\n"
+            "Link: rtl_bt/rtl8821cs_config.bin -> rtl8761b_config.bin\n"
+            "Licence: Redistributable. See LICENCE.rtlwifi_firmware.txt for details.\n"
+            "File: rtl_bt/after_the_last.bin\n"
+            "--------------------------------------------------------------------------\n"
+            "File: brcm/brcmfmac43430-sdio.AP6212.txt\n"
+            "Licence: GPLv2. See GPL-2 for details.\n"
+            "--------------------------------------------------------------------------\n"
+            "File: ath9k_htc/htc_9271-1.4.0.fw\n"
+            "Licence: Free software. See LICENCE.open-ath9k-htc-firmware for details\n")
+        self.assertEqual(firmware.licence_files(w.licence("rtl_bt/rtl8723a_fw.bin")), ["LICENCE.ibt_firmware"])
+        for p in ("rtl_bt/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_config.bin", "rtl_bt/after_the_last.bin"):
+            self.assertEqual(firmware.licence_files(w.licence(p)), ["LICENCE.rtlwifi_firmware.txt"], p)
+        self.assertEqual(firmware.licence_files(w.licence("brcm/brcmfmac43430-sdio.AP6212.txt")), ["GPL-2"])
+        self.assertEqual(firmware.licence_files(w.licence("ath9k_htc/htc_9271-1.4.0.fw")),
+                         ["LICENCE.open-ath9k-htc-firmware"])
+        # the GPL texts by their file names; a licence version is not a file
+        self.assertEqual(firmware.licence_files("GPLv2 or later. See GPL-2 and GPL-3 for details."),
+                         ["GPL-2", "GPL-3"])
+        self.assertEqual(firmware.licence_files("GPL-2.0-only, see GPL-2."), ["GPL-2"])
+
     def test_whence_names_are_read_as_the_shells_read_reads_them(self):
         # BUILD-14: copy-firmware.sh reads WHENCE with "while read l t" (no -r), so an escaped
         # blank stays in the name and the backslash goes: linux-firmware 20260309's Raspberry Pi

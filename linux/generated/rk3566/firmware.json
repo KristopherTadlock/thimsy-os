@@ -195,6 +195,25 @@
       ]
     },
     {
+      "path": "LICENCES/GPL-2",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "GPL-2"
+      },
+      "licence": null,
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
       "path": "LICENCES/LICENCE.atheros_firmware",
       "purpose": "licence",
       "driver": null,
@@ -252,25 +271,6 @@
       ]
     },
     {
-      "path": "LICENCES/LICENCE.ibt_firmware",
-      "purpose": "licence",
-      "driver": null,
-      "comment": null,
-      "load": "file",
-      "scope": "device",
-      "source": {
-        "kind": "linux-firmware",
-        "tag": "20260309",
-        "path": "LICENCE.ibt_firmware"
-      },
-      "licence": null,
-      "licence_note": "the licence text itself",
-      "licence_files": [],
-      "origin": [
-        "licence text named by WHENCE"
-      ]
-    },
-    {
       "path": "LICENCES/LICENCE.mali_csffw",
       "purpose": "licence",
       "driver": null,
@@ -300,6 +300,25 @@
         "kind": "linux-firmware",
         "tag": "20260309",
         "path": "LICENCE.mediatek"
+      },
+      "licence": null,
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
+      "path": "LICENCES/LICENCE.open-ath9k-htc-firmware",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "LICENCE.open-ath9k-htc-firmware"
       },
       "licence": null,
       "licence_note": "the licence text itself",
@@ -634,9 +653,9 @@
         "tag": "20260309",
         "path": "ath9k_htc/htc_7010-1.4.0.fw"
       },
-      "licence": "Redistributable. See LICENCE.atheros_firmware for details",
+      "licence": "Free software. See LICENCE.open-ath9k-htc-firmware for details",
       "licence_files": [
-        "LICENCE.atheros_firmware"
+        "LICENCE.open-ath9k-htc-firmware"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: ath9k_htc/*"
@@ -654,9 +673,9 @@
         "tag": "20260309",
         "path": "ath9k_htc/htc_9271-1.4.0.fw"
       },
-      "licence": "Redistributable. See LICENCE.atheros_firmware for details",
+      "licence": "Free software. See LICENCE.open-ath9k-htc-firmware for details",
       "licence_files": [
-        "LICENCE.atheros_firmware"
+        "LICENCE.open-ath9k-htc-firmware"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: ath9k_htc/*"
@@ -794,9 +813,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43012-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -815,9 +834,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43012-sdio.clm_blob"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -916,9 +935,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43241b4-sdio.Advantech-MICA-071.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -936,9 +955,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43241b4-sdio.Intel Corp.-VALLEYVIEW C0 PLATFORM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1036,9 +1055,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4330-sdio.Prowise-PT301.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1096,9 +1115,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43340-sdio.ASUSTeK COMPUTER INC.-TF103CE.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1116,9 +1135,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43340-sdio.Insyde-VESPA2.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1136,9 +1155,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43340-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1157,9 +1176,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43340-sdio.meegopad-t08.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1177,9 +1196,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43340-sdio.pov-tab-p1006w-data.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1197,9 +1216,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43340-sdio.predia-basic.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1237,9 +1256,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43362-sdio.ASUSTeK COMPUTER INC.-ME176C.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1257,9 +1276,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43362-sdio.WC121.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1277,9 +1296,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43362-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1298,9 +1317,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43362-sdio.cubietech,cubietruck.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1318,9 +1337,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43362-sdio.WC121.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1339,9 +1358,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43362-sdio.WC121.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1360,9 +1379,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43362-sdio.cubietech,cubietruck.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1381,9 +1400,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4339-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1402,9 +1421,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1422,9 +1441,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.Hampoo-D2D3_Vi8A1.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1442,9 +1461,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.MUR1DX.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1462,9 +1481,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1483,9 +1502,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1504,9 +1523,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43430-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1525,9 +1544,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43430-sdio.clm_blob"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1546,9 +1565,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1567,9 +1586,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1588,9 +1607,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.ilife-S806.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1608,9 +1627,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.raspberrypi,3-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1628,9 +1647,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.raspberrypi,3-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1649,9 +1668,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.raspberrypi,3-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1670,9 +1689,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1691,9 +1710,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1712,9 +1731,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1733,9 +1752,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1754,9 +1773,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1775,9 +1794,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430-sdio.AP6212.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1796,9 +1815,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430a0-sdio.ONDA-V80 PLUS.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1836,9 +1855,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430a0-sdio.ilife-S806.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1856,9 +1875,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43430a0-sdio.jumper-ezpad-mini3.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1876,9 +1895,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1896,9 +1915,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.MINIX-NEO Z83-4.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1916,9 +1935,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.Radxa-ROCK Pi X.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1936,9 +1955,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1957,9 +1976,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1978,9 +1997,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.acepc-t8.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -1998,9 +2017,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2019,9 +2038,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43455-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2040,9 +2059,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac43455-sdio.clm_blob"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2061,9 +2080,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2082,9 +2101,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2103,9 +2122,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2124,9 +2143,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2145,9 +2164,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2166,9 +2185,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2187,9 +2206,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2208,9 +2227,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2229,9 +2248,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2250,9 +2269,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2271,9 +2290,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2292,9 +2311,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.AW-CM256SM.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2313,9 +2332,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,3-model-b-plus.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2334,9 +2353,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,3-model-b-plus.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2354,9 +2373,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2375,9 +2394,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2395,9 +2414,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2416,9 +2435,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2437,9 +2456,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2458,9 +2477,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4354-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2479,9 +2498,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4354-sdio.clm_blob"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2500,9 +2519,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4354-sdio.nvidia,p2371-2180.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2520,9 +2539,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4356-sdio.AP6356S.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2540,9 +2559,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4356-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2561,9 +2580,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4356-sdio.clm_blob"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2582,9 +2601,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4356-sdio.AP6356S.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2603,9 +2622,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4356-sdio.AP6356S.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2624,9 +2643,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4356-sdio.AP6356S.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2645,9 +2664,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4356-sdio.AP6356S.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2666,9 +2685,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4356-sdio.AP6356S.txt"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "GPLv2. See GPL-2 for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "GPL-2"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2707,9 +2726,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4373-sdio.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2728,9 +2747,9 @@
         "tag": "20260309",
         "path": "cypress/cyfmac4373-sdio.clm_blob"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2749,9 +2768,9 @@
         "tag": "20260309",
         "path": "brcm/brcmfmac4373.bin"
       },
-      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence": "Redistributable. See LICENCE.cypress for details.",
       "licence_files": [
-        "LICENCE.broadcom_bcm43xx"
+        "LICENCE.cypress"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
@@ -2770,7 +2789,9 @@
         "path": "carl9170-1.fw"
       },
       "licence": "GPLv2 or later. Some build scripts use the New BSD (3-clause) licence. See GPL-2 for details.",
-      "licence_files": [],
+      "licence_files": [
+        "GPL-2"
+      ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: carl9170-1.fw"
       ]
@@ -3050,9 +3071,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8192ee_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3070,9 +3091,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8192eu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3090,9 +3111,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723a_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3110,9 +3131,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723bs_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3131,9 +3152,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723b_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3151,9 +3172,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723bs_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3172,9 +3193,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723bs_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3193,9 +3214,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723bs_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3213,9 +3234,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723bs_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3233,9 +3254,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723cs_xx_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3253,9 +3274,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723cs_xx_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3273,9 +3294,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8821c_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3294,9 +3315,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8723d_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3386,9 +3407,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761a_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3444,9 +3465,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3464,9 +3485,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3484,9 +3505,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761cu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3504,9 +3525,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761cu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3524,9 +3545,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8812ae_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3544,9 +3565,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8821c_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3565,9 +3586,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8821a_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3585,9 +3606,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8821c_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3605,9 +3626,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8821c_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3625,9 +3646,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761b_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3646,9 +3667,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8821cs_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3666,9 +3687,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8822b_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3686,9 +3707,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8822b_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3706,9 +3727,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8822cs_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3726,9 +3747,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8822cs_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3746,9 +3767,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3767,9 +3788,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8822cu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3787,9 +3808,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3808,9 +3829,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8851bu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3828,9 +3849,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3849,9 +3870,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8852au_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3905,9 +3926,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3926,9 +3947,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8852btu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3946,9 +3967,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3967,9 +3988,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8852bu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -3987,9 +4008,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8761bu_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -4008,9 +4029,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8852cu_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -4028,9 +4049,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8852cu_fw_v2.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -4048,9 +4069,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8922au_config.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
@@ -4068,9 +4089,9 @@
         "tag": "20260309",
         "path": "rtl_bt/rtl8922au_fw.bin"
       },
-      "licence": "Redistributable. See LICENCE.ibt_firmware for details",
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
       "licence_files": [
-        "LICENCE.ibt_firmware"
+        "LICENCE.rtlwifi_firmware.txt"
       ],
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"

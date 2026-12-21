@@ -517,6 +517,60 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("THIMSY_BAR_LICENSE_FILES is not set", errors)
         self.assertIn("FOO_SITE is not THIMSY_BAR_...", errors)
 
+    def test_an_included_makefile_is_an_error(self):
+        # BUILD-14 review: generic-package takes the package's name and folder from the last
+        # makefile read, so thimsy-firmware's include of generated/rk3566/firmware.mk defined a
+        # package "rk3566"; $(eval $(file <...)) reads a file without that.
+        self.add("thimsy-bar", mk=textwrap.dedent("""\
+            ################################################################################
+            #
+            # thimsy-bar
+            #
+            ################################################################################
+
+            include $(BR2_EXTERNAL_THIMSY_PATH)/generated/rk3566/firmware.mk
+            -include $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-bar/deps.d/x.mk
+            THIMSY_BAR_VERSION = 1.0
+            THIMSY_BAR_SITE = https://example.org
+            THIMSY_BAR_LICENSE = MIT
+            THIMSY_BAR_LICENSE_FILES = COPYING
+
+            $(eval $(generic-package))
+            """))
+        self.add("thimsy-baz", mk=textwrap.dedent("""\
+            ################################################################################
+            #
+            # thimsy-baz
+            #
+            ################################################################################
+
+            $(eval $(file <$(BR2_EXTERNAL_THIMSY_PATH)/generated/rk3566/firmware.mk))
+            $(foreach f,$(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/x/*.mk)),$(eval $(file <$(f))))
+            THIMSY_BAZ_VERSION = 1.0
+            THIMSY_BAZ_SITE = https://example.org
+            THIMSY_BAZ_LICENSE = MIT
+            THIMSY_BAZ_LICENSE_FILES = COPYING
+
+            $(eval $(generic-package))
+            """))
+        errors = self.lint().errors
+        self.assertEqual(len([e for e in errors if "thimsy-bar.mk:7: includes a makefile" in e]), 1, errors)
+        self.assertEqual(len([e for e in errors if "thimsy-bar.mk:8: includes a makefile" in e]), 1, errors)
+        self.assertEqual([e for e in errors if "thimsy-baz" in e], [])
+
+    def test_an_apostrophe_in_the_licence_is_an_error(self):
+        # legal-info echoes the licence inside single quotes (pkg-utils.mk's legal-manifest)
+        self.add("thimsy-bar", mk=self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "THIMSY_BAR_LICENSE = MIT", "THIMSY_BAR_LICENSE = MIT (Nano's headers)"))
+        errors = self.lint().errors
+        self.assertEqual([e for e in errors if "apostrophe" in e],
+                         ["package/thimsy-bar/thimsy-bar.mk: THIMSY_BAR_LICENSE has an apostrophe, "
+                          "which ends legal-info's single-quoted echo (pkg-utils.mk's legal-manifest)"])
+
+    def test_the_tree_has_no_include_and_no_apostrophe_in_a_licence(self):
+        rep = lp.lint(LINUX, None)
+        self.assertEqual([e for e in rep.errors if "includes a makefile" in e or "apostrophe" in e], [])
+
     def test_header_eval_and_sourcing(self):
         P = "THIMSY_BAR"
         self.add("thimsy-bar", mk=self.MK.format(name="wrong", P=P).replace(

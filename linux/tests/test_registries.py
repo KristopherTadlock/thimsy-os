@@ -161,12 +161,15 @@ class KernelCriticalD(unittest.TestCase):
 
 
 class NanoDepsD(unittest.TestCase):
-    """thimsy-nano.mk includes deps.d/*.mk; each -D a fragment passes is an option Nano declares."""
+    """thimsy-nano.mk reads deps.d/*.mk; each -D a fragment passes is an option Nano declares."""
 
     def test_the_recipe_includes_deps_d(self):
         mk = (LINUX / "package" / "thimsy-nano" / "thimsy-nano.mk").read_text(encoding="utf-8")
-        self.assertIn("include $(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-nano/deps.d/*.mk))",
-                      mk)
+        # read with $(file <), not include: Buildroot names the package after the folder of the
+        # last makefile read, which an include of deps.d/x.mk would make "deps.d" (BUILD-14 review)
+        self.assertIn("$(foreach f,$(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-nano/deps.d/*.mk)),"
+                      "$(eval $(file <$(f))))", mk)
+        self.assertNotRegex(mk, r"(?m)^\s*-?include\b")
         self.assertLess(mk.index("deps.d/*.mk"), mk.index("$(eval $(cmake-package))"))
         # external.mk reads package/*/*.mk only, so deps.d is read once, by thimsy-nano.mk.
         ext = (LINUX / "external.mk").read_text(encoding="utf-8")

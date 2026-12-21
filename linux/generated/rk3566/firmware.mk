@@ -17,12 +17,13 @@ THIMSY_FIRMWARE_FILE_URLS = \
 	https://raw.githubusercontent.com/ROCKNIX/distribution/1f458414f03e0ae6ce946c742f1580d1421c93b8/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8852bs_fw.bin \
 	https://raw.githubusercontent.com/ROCKNIX/extra-firmware/8834a0c80f5b24fee5ed9e18c1560dc48a6f1bd9/RK3566/aw88166_acf.bin
 THIMSY_FIRMWARE_LF_LICENCES = \
+	GPL-2 \
 	LICENCE.atheros_firmware \
 	LICENCE.broadcom_bcm43xx \
 	LICENCE.cypress \
-	LICENCE.ibt_firmware \
 	LICENCE.mali_csffw \
 	LICENCE.mediatek \
+	LICENCE.open-ath9k-htc-firmware \
 	LICENCE.ralink-firmware.txt \
 	LICENCE.ralink_a_mediatek_company_firmware \
 	LICENCE.rtlwifi_firmware.txt \

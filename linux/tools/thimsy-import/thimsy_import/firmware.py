@@ -57,7 +57,7 @@ EF_NAME = "extra-firmware"
 LICENCE_DIR = "LICENCES"
 
 _UNKNOWN_LICENCE = re.compile(r"unknown|not redistributable|no licen[cs]e", re.I)
-_LICENCE_FILE = re.compile(r"\b(LICEN[CS]E[A-Za-z0-9_.\-]*)")
+_LICENCE_FILE = re.compile(r"\b(LICEN[CS]E[A-Za-z0-9_.\-]*|GPL-[23](?!\.?[\w\-]))")
 _GLOB = re.compile(r"[*?\[]")
 _KCONFIG = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
 
@@ -77,14 +77,16 @@ class Whence:
 
 
 def parse_whence(text: str) -> Whence:
-    """Blocks between dashed lines; each File/RawFile/Link takes the block's first
-    Licence line. A Link's target is relative to the link's directory, as copy-firmware.sh
+    """Blocks between dashed lines; each File/RawFile/Link takes the next Licence line
+    after it in its block, as WHENCE writes a licence after the files it covers (a block may
+    have several: rtl_bt's Intel-licensed files, then Realtek's); files after a block's last
+    Licence line take that last one (BUILD-14 review). A Link's target is relative to the link's directory, as copy-firmware.sh
     makes it. Names are read as copy-firmware.sh reads them, with the shell's read: a
     backslash keeps the character after it and is dropped ("Raspberry\\ Pi" is
     "Raspberry Pi"; BUILD-14)."""
     w = Whence()
     pending: list = []
-    licence = None
+    licence = None    # the block's last Licence line so far
 
     def flush():
         lic = licence if licence and not _UNKNOWN_LICENCE.search(licence) else ""
@@ -92,10 +94,11 @@ def parse_whence(text: str) -> Whence:
             w.files.setdefault(name, lic)
             if kind == "link":
                 w.links[name] = target
+        pending.clear()
     for line in text.splitlines():
         if line.startswith("----------"):
             flush()
-            pending, licence = [], None
+            licence = None
             continue
         m = re.match(r"^(File|RawFile):\s*(.+?)\s*$", line)
         if m:
@@ -109,8 +112,9 @@ def parse_whence(text: str) -> Whence:
             pending.append(("link", link, norm_path(base + "/" + target if base else target)))
             continue
         m = re.match(r"^Licen[cs]e:\s*(.*?)\s*$", line)
-        if m and licence is None:
+        if m:
             licence = m.group(1)
+            flush()
     flush()
     return w
 
@@ -141,7 +145,8 @@ def norm_path(path: str) -> str:
 
 
 def licence_files(text) -> list:
-    """The licence texts a WHENCE licence line names (LICENCE.x, LICENSE.x)."""
+    """The licence texts a WHENCE licence line names (LICENCE.x, LICENSE.x, and the GPL texts
+    GPL-2 and GPL-3, as in "See GPL-2 for details."; not a version such as GPL-2.0)."""
     if not text:
         return []
     return sorted(set(m.rstrip(".") for m in _LICENCE_FILE.findall(text)))

@@ -216,8 +216,21 @@ class CommittedTest(unittest.TestCase):
         self.assertEqual(files["rtl_bt/rtl8821cs_fw.bin"], ("tree", "rtl_bt/rtl8821cs_fw.bin"))
         self.assertEqual(links["rtl_bt/rtl8821cs_config.bin"], "rtl8761b_config.bin")
         self.assertEqual(files["rtl_bt/rtl8761b_config.bin"], ("dl", "rtl8761b_config.bin"))
-        for lic in ("LICENCES/LICENCE.rtlwifi_firmware.txt", "LICENCES/LICENCE.ibt_firmware"):
-            self.assertIn(lic, files)
+        self.assertIn("LICENCES/LICENCE.rtlwifi_firmware.txt", files)
+        # WHENCE gives the RTL8821CS's Bluetooth files Realtek's licence, not the Intel licence
+        # of the files before them in the rtl_bt block (BUILD-14 review)
+        by_path = {e["path"]: e for e in self.doc["entries"]}
+        for p in ("rtw88/rtw8821c_fw.bin", "rtl_bt/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_config.bin"):
+            self.assertEqual(by_path[p]["licence_files"], ["LICENCE.rtlwifi_firmware.txt"], p)
+
+    def test_every_licence_text_named_is_installed(self):
+        # GPL-2 (brcm's NVRAM .txt files) and open-ath9k-htc's licence among them
+        files = {d for d, _k, _r in self.plan.files}
+        named = {n for e in self.doc["entries"] for n in e.get("licence_files") or []}
+        self.assertIn("GPL-2", named)
+        self.assertIn("LICENCE.open-ath9k-htc-firmware", named)
+        for n in named:
+            self.assertIn("LICENCES/" + n, files, n)
 
     def test_names_have_no_backslash(self):
         # copy-firmware.sh's read drops WHENCE's escapes (BUILD-14)
@@ -272,7 +285,12 @@ class CommittedTest(unittest.TestCase):
         rep = lp.lint(LINUX, None)
         self.assertEqual([e for e in rep.errors if "thimsy-firmware" in e], [])
         mk = (PKG / "thimsy-firmware.mk").read_text(encoding="utf-8")
-        self.assertIn("include $(BR2_EXTERNAL_THIMSY_PATH)/generated/$(THIMSY_FIRMWARE_FAMILY)/firmware.mk", mk)
+        # read with $(file <), never include: generic-package names the package after the
+        # folder of the last makefile read, which an include would make "rk3566" (BUILD-14 review)
+        self.assertIn("$(eval $(file <$(BR2_EXTERNAL_THIMSY_PATH)/generated/$(THIMSY_FIRMWARE_FAMILY)/firmware.mk))", mk)
+        self.assertNotRegex(mk, r"(?m)^\s*-?s?include\b")
+        self.assertLess(mk.index("$(file <"), mk.index("$(eval $(generic-package))"))
+        self.assertNotIn("'", recipe_licence(mk), "legal-info echoes the licence in single quotes")
         self.assertIn("tools/fw_install.py install", mk)
         self.assertIn("--dest $(TARGET_DIR)/lib/firmware", mk)
         recipe = lp.Recipe(PKG / "thimsy-firmware.mk")
@@ -291,6 +309,10 @@ class CommittedTest(unittest.TestCase):
         self.assertIn("LINUX_DEPENDENCIES += $(if $(BR2_PACKAGE_THIMSY_FIRMWARE),thimsy-firmware)", ext)
 
 
+def recipe_licence(mk: str) -> str:
+    return "\n".join(l for l in mk.splitlines() if l.startswith("THIMSY_FIRMWARE_LICENSE"))
+
+
 class ArcDeviceTest(unittest.TestCase):
     def test_the_arc_d_loads_the_chips_drivers(self):
         d = json.loads((LINUX / "board" / "rk3566" / "devices" / "anbernic-rg-arc-d.json").read_text(encoding="utf-8"))
@@ -299,6 +321,18 @@ class ArcDeviceTest(unittest.TestCase):
         s = json.loads((LINUX / "board" / "rk3566" / "devices" / "anbernic-rg-arc-s.json").read_text(encoding="utf-8"))
         self.assertFalse(s["bluetooth"])
         self.assertNotIn("modules", s)
+
+    def test_rtw88_runs_with_deep_lps_off_as_on_rocknix(self):
+        # ROCKNIX's RK3566 linux package installs modprobe.d/rtw88.conf: with Wi-Fi power saving
+        # on, rtw88_core needs disable_lps_deep=y or the chip crashes (BUILD-14 review). The
+        # family's overlay is in every RK3566 root; BusyBox's full modprobe reads /etc/modprobe.d.
+        conf = LINUX / "board" / "rk3566" / "common" / "rootfs-overlay" / "etc" / "modprobe.d" / "rtw88.conf"
+        lines = [l.strip() for l in conf.read_text(encoding="utf-8").splitlines()
+                 if l.strip() and not l.startswith("#")]
+        self.assertEqual(lines, ["options rtw88_core disable_lps_deep=y"])
+        bb = (LINUX / "board" / "common" / "busybox.fragment").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_MODPROBE=y\n", bb)
+        self.assertNotIn("CONFIG_MODPROBE_SMALL=y", bb)
 
     def test_the_kernel_keeps_the_chips_drivers(self):
         want = {}

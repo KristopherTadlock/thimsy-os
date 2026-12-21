@@ -18,7 +18,7 @@ THIMSY_PACKINS_SOURCE = pack-ins-$(THIMSY_PACKINS_VERSION).tar.gz
 # Each game's own license, beside it in ROMs/. legal-info saves the source
 # tarball, which holds them all, and bundled-roms.txt, which names each game's
 # license (its license= fields); build.sh puts it at the tarball's top.
-THIMSY_PACKINS_LICENSE = Freely redistributable, per game (see each game's license file)
+THIMSY_PACKINS_LICENSE = Freely redistributable, per game (see the license file of each game)
 THIMSY_PACKINS_LICENSE_FILES = bundled-roms.txt
 THIMSY_PACKINS_REDISTRIBUTE = YES
 

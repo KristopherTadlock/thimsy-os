@@ -69,7 +69,9 @@ endif
 # name, so a switch turned on there wins over its OFF above. The package a
 # dependency names is selected by the feature's
 # configs/fragments/features/<name>.fragment, not by thimsy-nano's Config.in.
-include $(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-nano/deps.d/*.mk))
+# Read with $(file <), not include: cmake-package names the package after the folder of the
+# last makefile make read (pkg-utils.mk's pkgdir), so an include would define "deps.d".
+$(foreach f,$(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-nano/deps.d/*.mk)),$(eval $(file <$(f))))
 
 define THIMSY_NANO_CHECK_SOURCE
 	@test -n "$(THIMSY_GIT_SHA)" || { \

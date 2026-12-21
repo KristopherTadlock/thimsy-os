@@ -20,12 +20,13 @@ sha256  3f8a6a7fdd2dd550de620caf51828b8d62385542d4aec47450b7e68ce9c23794  aw8816
 # The licence files at linux-firmware 20260309, summed from the tag's tarball (its .tar.xz,
 # kernel.org sum c74cc6f5...a96c, the same files), 2026-12-21.
 sha256  b763b1df1341d86664e8e881f5214333d5f904c31e8cc58bb5302774f0369630  WHENCE
+sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  GPL-2
 sha256  802b7014b26c606cf6248ae8b0ab1ce6d2d1b0db236d38dd269e676cd70710f2  LICENCE.atheros_firmware
 sha256  b16056fc91b82a0e3e8de8f86c2dac98201aa9dc3cbd33e8d38f1b087fcec30d  LICENCE.broadcom_bcm43xx
 sha256  ae0db6cc4db33941148df0f67de53e76a77b1b5a46b3165edb7040aa2750015f  LICENCE.cypress
-sha256  5181b0b51efc79d5acb2c9bb92042878fdbad97a92114d4ab5e32e2b5b52fce4  LICENCE.ibt_firmware
 sha256  ebedc86d1767186a66dcb59ce8dcb97c5fd9ac10de2adaacad226714e4712f6d  LICENCE.mali_csffw
 sha256  a90d3f66704d85889945fec5525ea77622549da83aced1aac99828383f8f1805  LICENCE.mediatek
+sha256  83870e84c54aa76be973a78387b342c80ef0908b8cb82edde6d54c511b18c16c  LICENCE.open-ath9k-htc-firmware
 sha256  d7bec70668ddd4aae8fb4aa32870e54b49fcdb0b9b007aa9f54b53a1ac7461bd  LICENCE.ralink-firmware.txt
 sha256  8568352b57f3574f9d5b2753cdb7c6e5eb2b79e82fbb9c9ba6566947467ef508  LICENCE.ralink_a_mediatek_company_firmware
 sha256  a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e  LICENCE.rtlwifi_firmware.txt

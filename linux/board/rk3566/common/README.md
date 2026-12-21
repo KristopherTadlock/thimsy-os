@@ -216,7 +216,10 @@ TODO items). Nothing on the device reads or writes a BL31.
   `kernel-critical.d/wifi-bt.conf` pin the drivers; `package/thimsy-firmware`
   installs the family's firmware list (`rtw88/rtw8821c_fw.bin`,
   `rtl_bt/rtl8821cs_fw.bin`, `rtl_bt/rtl8821cs_config.bin` among it). The
-  kernel's serdev binds the UART: no `hciattach` or `btattach`.
+  kernel's serdev binds the UART: no `hciattach` or `btattach`. The family
+  overlay's `etc/modprobe.d/rtw88.conf` sets `rtw88_core disable_lps_deep=y`,
+  as ROCKNIX does for RK3566 (with Wi-Fi power saving on, the chip crashes
+  without it).
 - **Phase 0 (b) check** (with plan open question 25): `rtw88_8821cs` and
   `hci_uart` load, the firmware files load without "firmware not found",
   `wlan0` appears for `D30net` and `/sys/class/bluetooth/hci0` before
