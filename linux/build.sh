@@ -20,6 +20,16 @@
 #              the tier was built with --publish at this commit
 #   (every build writes output-<target>/images/thimsy-build.stamp: sha, version,
 #   target, publish, dirty; a hardware pack warns when its tier's differs)
+#   --fetch    a first download, no build (BUILD-4): make source, and the extract
+#              step of each package with a licence file whose hash waits, in its
+#              own output tree output-<target>-fetch, with
+#              BR2_DOWNLOAD_FORCE_CHECK_HASHES off in that tree's defconfig only
+#              and the downloads whose hashes wait (tools/pin_hashes.py
+#              --placeholders) in BR_NO_CHECK_HASH_FOR (external.mk); then
+#              tools/pin_hashes.py --check fills the placeholders from dl/ and that
+#              tree and stops on a hash that does not match. Writes no stamp and
+#              no images; real builds keep every check (G2d-7). No --publish,
+#              card or make targets
 #   --dry-run  print the steps in order and run none of them
 #   --clean    start from an empty output tree
 #   --force=I-checked-no-android-build-runs
@@ -68,6 +78,11 @@
 # and each board/<family>/linux.d expanded; CU-REG-BUILD), written to
 # THIMSY_BUILD_DIR/thimsy-defconfig-<target>.
 #
+# make defconfig's warnings are shown, and tools/defconfig.py --verify-config
+# stops the build when the .config lacks a value the build-time defconfig sets
+# (a symbol Buildroot does not have, or one whose dependencies are not met;
+# BUILD-7); a real build also stops unless BR2_DOWNLOAD_FORCE_CHECK_HASHES=y.
+#
 # Exit status: 0 built (or dry run), 1 the build failed, 2 usage or an unknown
 # target, 3 refused by the guard, 4 refused by the target's checks.
 set -eu
@@ -92,11 +107,12 @@ SS_CREDS_H=""
 say() { printf 'build.sh: %s\n' "$*" >&2; }
 die() { code="$1"; shift; say "$*"; exit "$code"; }
 
-publish=0 dry=0 clean=0 force="" guarded=0
+publish=0 dry=0 clean=0 force="" guarded=0 fetch=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --publish) publish=1 ;;
     --dry-run) dry=1 ;;
+    --fetch) fetch=1 ;;
     --clean) clean=1 ;;
     --force=*) force="$1" ;;
     --guarded) guarded=1 ;;  # internal: re-run by build_guard.sh, holding the lock
@@ -112,6 +128,11 @@ TARGET="$1"
 shift
 MAKE_TARGETS="$*"
 DEVICES=""
+if [ "$fetch" = 1 ]; then
+  [ "$TARGET" != card ] || die 2 "--fetch: card re-runs a built pack's post-image and downloads nothing"
+  [ "$publish" = 0 ] || die 2 "--fetch downloads only; a public build is a real build (--publish)"
+  [ -z "$MAKE_TARGETS" ] || die 2 "--fetch takes no make targets (it runs make source and the extract steps)"
+fi
 if [ "$TARGET" = card ]; then
   # card DEVICE...: the family from the device JSONs, the hardware target from
   # the defconfig whose post-script arguments name that family.
@@ -259,11 +280,17 @@ if [ "$KIND" = hw ]; then
   if [ "$publish" = 1 ]; then
     { [ "$tsha" = "$SHA" ] && [ "$tpub" = 1 ] && [ "$tdirty" = 0 ]; } ||
       check "--publish $TARGET: $twhy; run linux/build.sh --publish $SDK_FROM first"
-  elif [ "$guarded" = 1 ] && { [ "$tsha" != "$SHA" ] || [ "$tdirty" != 0 ]; }; then
+  elif [ "$guarded" = 1 ] && [ "$fetch" = 0 ] && { [ "$tsha" != "$SHA" ] || [ "$tdirty" != 0 ]; }; then
     say "warning: $twhy: the cards will carry that root"
   fi
 fi
-if [ -z "$MAKE_TARGETS" ]; then
+# The output tree: a fetch run has its own, so its defconfig without the forced
+# hash checks never reaches a real build's tree.
+OUT_NAME="output-$TARGET"
+if [ "$fetch" = 1 ]; then
+  OUT_NAME="output-$TARGET-fetch"
+  MAKE_TARGETS="source"
+elif [ -z "$MAKE_TARGETS" ]; then
   if [ "$KIND" = tier ]; then MAKE_TARGETS="all sdk"; else MAKE_TARGETS="all"; fi
 fi
 [ "$publish" = 0 ] || MAKE_TARGETS="$MAKE_TARGETS legal-info"
@@ -280,6 +307,7 @@ if [ "$guarded" = 0 ]; then
     fi
     [ "$clean" = 0 ] || set -- --clean "$@"
     [ "$publish" = 0 ] || set -- --publish "$@"
+    [ "$fetch" = 0 ] || set -- --fetch "$@"
     exec sh "$HERE/tools/build_guard.sh" ${force:+"$force"} -- sh "$HERE/build.sh" --guarded "$@"
   fi
 fi
@@ -458,8 +486,10 @@ fi
 # extracted source before CMake runs. The raw file is only read; the tarballs
 # above, the source archive and legal-info never hold it or the header. Without
 # the file Nano builds without built-in credentials.
+# A fetch run builds nothing, so it reads no credentials.
+[ "$fetch" = 1 ] ||
 step creds "tools/ss_creds.py prepare: \$THIMSY_SS_CREDS or keys/screenscraper_dev.local.txt -> $SS_DIR/$SS_HEADER, obfuscated (no file: Nano without built-in credentials)"
-if [ "$dry" = 0 ]; then
+if [ "$dry" = 0 ] && [ "$fetch" = 0 ]; then
   "$PY" "$HERE/tools/ss_creds.py" prepare --repo "$REPO" --out "$BUILD_DIR/$SS_DIR/$SS_HEADER" \
     --not-under "$DL" --not-under "$WORK/images" >/dev/null ||
     die 1 "the ScreenScraper developer credentials could not be prepared (tools/ss_creds.py)"
@@ -480,7 +510,14 @@ fi
 # -- Buildroot in Docker. -----------------------------------------------------
 envtxt=""
 [ -z "$DEVICES" ] || envtxt=" THIMSY_DEVICES=\"$DEVICES\""
-step docker "$DOCKER_IMAGE ($PLATFORM): make O=/build/output-$TARGET ${TARGET}_defconfig, then make $MAKE_TARGETS (log: images/$TARGET/build.log; environment THIMSY_BUILD_TARGET=$TARGET$envtxt)"
+LOG_NAME="build.log"
+if [ "$fetch" = 1 ]; then
+  LOG_NAME="fetch.log"
+  step docker "$DOCKER_IMAGE ($PLATFORM): make O=/build/$OUT_NAME ${TARGET}_defconfig with BR2_DOWNLOAD_FORCE_CHECK_HASHES off in this tree only, tools/defconfig.py --verify-config, then make source and <package>-extract for the packages with a licence file whose hash waits, BR_NO_CHECK_HASH_FOR the downloads whose hashes wait (tools/pin_hashes.py --placeholders; log: images/$TARGET/$LOG_NAME)"
+  step pin "tools/pin_hashes.py --check --dl dl --build \$THIMSY_BUILD_DIR/$OUT_NAME/build: the placeholders filled in this tree's hash files, a mismatch stops"
+else
+  step docker "$DOCKER_IMAGE ($PLATFORM): make O=/build/$OUT_NAME ${TARGET}_defconfig, tools/defconfig.py --verify-config, then make $MAKE_TARGETS (log: images/$TARGET/$LOG_NAME; environment THIMSY_BUILD_TARGET=$TARGET$envtxt)"
+fi
 [ "$dry" = 0 ] || exit 0
 docker run --rm --platform "$PLATFORM" \
   -v "$BUILD_DIR":/build -v "$DL":/dl -v "$IMAGES":/images -v "$HERE":/thimsy:ro \
@@ -489,7 +526,7 @@ docker run --rm --platform "$PLATFORM" \
   -e THIMSY_GIT_SHA="$SHA" -e THIMSY_BUILD_TARGET="$TARGET" -e THIMSY_DEVICES="$DEVICES" \
   -e THIMSY_VERSION="$VERSION" -e THIMSY_DIRTY="$DIRTY" -e PUBLISH="$publish" -e STAMP_NAME="$STAMP_NAME" \
   -e THIMSY_COMMIT="$COMMIT" -e THIMSY_RELEASE="$RELEASE" -e THIMSY_OS_VERSION="$OS_VERSION" \
-  -e DEFCONFIG_NAME="$DEFCONFIG_NAME" \
+  -e DEFCONFIG_NAME="$DEFCONFIG_NAME" -e FETCH="$fetch" -e OUT_NAME="$OUT_NAME" -e LOG_NAME="$LOG_NAME" \
   -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" \
   "$DOCKER_IMAGE" sh -euc '
   export DEBIAN_FRONTEND=noninteractive FORCE_UNSAFE_CONFIGURE=1
@@ -499,7 +536,7 @@ docker run --rm --platform "$PLATFORM" \
     cmake >/dev/null
   B="/build/buildroot-$BR_VERSION"
   [ -d "$B" ] || tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build
-  O="/build/output-$TARGET"
+  O="/build/$OUT_NAME"
   [ "$CLEAN" = 0 ] || rm -rf "$O"
   # Seen by the post-build and post-image scripts (20-build-props.sh, card.sh).
   export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION THIMSY_COMMIT THIMSY_RELEASE THIMSY_OS_VERSION
@@ -509,7 +546,7 @@ docker run --rm --platform "$PLATFORM" \
   else
     unset THIMSY_DEVICES
   fi
-  if [ "$KIND" = hw ] && [ -z "${THIMSY_DEVICES:-}" ]; then
+  if [ "$KIND" = hw ] && [ -z "${THIMSY_DEVICES:-}" ] && [ "$FETCH" = 0 ]; then
     # A hardware pack builds with the SDK of its tier (hw-common.fragment).
     sdk="/build/output-$SDK_FROM/images/$SDK_NAME.tar.gz"
     [ -f "$sdk" ] || { echo "no SDK at $sdk: build $SDK_FROM first (its default targets include sdk)" >&2; exit 1; }
@@ -520,7 +557,43 @@ docker run --rm --platform "$PLATFORM" \
   cp "/build/$DEFCONFIG_NAME" /tmp/defconfig
   gpd="$(sed -n "s/^BR2_GLOBAL_PATCH_DIR=\"\(.*\)\"\$/\1/p" /tmp/defconfig)"
   printf "BR2_GLOBAL_PATCH_DIR=\"%s /dl/thimsy-src/hash\"\n" "$gpd" >>/tmp/defconfig
-  make -C "$B" O="$O" BR2_EXTERNAL=/thimsy BR2_DEFCONFIG=/tmp/defconfig defconfig >/dev/null
+  if [ "$FETCH" = 1 ]; then
+    # This run only (BUILD-4): under BR2_DOWNLOAD_FORCE_CHECK_HASHES Buildroot hands
+    # its download wrapper an empty BR_NO_CHECK_HASH_FOR, so the downloads whose
+    # hashes wait could not be taken. The tree is output-<target>-fetch, never
+    # the tree of a real build.
+    sed -i "/^BR2_DOWNLOAD_FORCE_CHECK_HASHES=/d; /^# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set/d" /tmp/defconfig
+    echo "# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set" >>/tmp/defconfig
+  fi
+  # make defconfig drops what it cannot use with at most a warning: the warnings
+  # are shown, and every value the defconfig sets must be in the .config (BUILD-7).
+  make -C "$B" O="$O" BR2_EXTERNAL=/thimsy BR2_DEFCONFIG=/tmp/defconfig defconfig >/tmp/defconfig.log 2>&1 ||
+    { cat /tmp/defconfig.log >&2; exit 1; }
+  grep -i "warning" /tmp/defconfig.log >&2 || true
+  python3 /thimsy/tools/defconfig.py --verify-config /tmp/defconfig "$O/.config" || exit 1
+  if [ "$FETCH" = 1 ]; then
+    ! grep -qx "BR2_DOWNLOAD_FORCE_CHECK_HASHES=y" "$O/.config" ||
+      { echo "--fetch: BR2_DOWNLOAD_FORCE_CHECK_HASHES is still on in $O/.config" >&2; exit 1; }
+    # The placeholders of the packages this .config enables: their downloads are
+    # taken without a hash, and a package with a licence file whose hash waits is
+    # extracted, so pin_hashes.py finds the file in the tree.
+    python3 /thimsy/tools/pin_hashes.py --placeholders --config "$O/.config" >/tmp/placeholders
+    nocheck="" extract=""
+    while read -r pkg kind f; do
+      if [ "$kind" = download ]; then
+        nocheck="$nocheck $f"
+      else
+        case " $extract " in *" $pkg-extract "*) ;; *) extract="$extract $pkg-extract" ;; esac
+      fi
+    done </tmp/placeholders
+    # shellcheck disable=SC2086
+    make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
+      THIMSY_FETCH_NO_CHECK_HASH_FOR="$nocheck" source $extract >"/images/$LOG_NAME" 2>&1 ||
+      { tail -40 "/images/$LOG_NAME" >&2; exit 1; }
+    exit 0
+  fi
+  grep -qx "BR2_DOWNLOAD_FORCE_CHECK_HASHES=y" "$O/.config" ||
+    { echo "$O/.config lacks BR2_DOWNLOAD_FORCE_CHECK_HASHES=y: a real build checks every download (G2d-7)" >&2; exit 1; }
   # The stamp says which commit the images are from; it goes first, so a failed
   # build leaves none (build.sh reads a tier stamp before a hardware pack).
   [ -n "${THIMSY_DEVICES:-}" ] || rm -f "$O/images/$STAMP_NAME"
@@ -541,7 +614,7 @@ docker run --rm --platform "$PLATFORM" \
   # shellcheck disable=SC2086
   make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
     ${SS_CREDS_H:+THIMSY_NANO_SS_CREDS_H="$SS_CREDS_H"} \
-    $MAKE_TARGETS >/images/build.log 2>&1 || { tail -40 /images/build.log >&2; exit 1; }
+    $MAKE_TARGETS >"/images/$LOG_NAME" 2>&1 || { tail -40 "/images/$LOG_NAME" >&2; exit 1; }
   if [ -z "${THIMSY_DEVICES:-}" ]; then
     mkdir -p "$O/images"
     printf "sha=%s\nversion=%s\ntarget=%s\npublish=%s\ndirty=%s\n" "$THIMSY_GIT_SHA" \
@@ -549,5 +622,15 @@ docker run --rm --platform "$PLATFORM" \
   fi
   cp -r --sparse=never "$O"/images/. /images/
   [ ! -d "$O/legal-info" ] || cp -r "$O/legal-info" /images/
-' || die 1 "the build failed; log: $IMAGES/build.log"
+' || die 1 "the build failed; log: $IMAGES/$LOG_NAME"
+if [ "$fetch" = 1 ]; then
+  # The placeholders filled from what the fetch run took (the files belong to
+  # root, which the container runs as; reading them is enough). A hash that
+  # differs from a pinned one stops here: a real alarm, never overwritten.
+  "$PY" "$HERE/tools/pin_hashes.py" --check --dl "$DL" --build "$BUILD_DIR/$OUT_NAME/build" ||
+    die 1 "tools/pin_hashes.py --check: a download does not match its pinned hash (see above)"
+  "$PY" "$HERE/tools/lint_packages.py" -q || true
+  say "fetched: $TARGET; commit the hash files tools/pin_hashes.py filled (git status linux/)"
+  exit 0
+fi
 say "done: $IMAGES"
