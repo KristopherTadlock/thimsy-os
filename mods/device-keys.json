@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "The function button (the Anbernic button on the RG Cube) and the Back button of each handheld GammaOS supports. PhoneWindowManager (ThimsyDeviceKeys.java), Nano and drastic-nano (NanoDeviceKeys.cpp) pick the first entry whose match fits the device's properties, else the default. HOTKEYS.md, Devices, explains the fields. linux is the evdev code Nano and drastic-nano read; android is the keycode PhoneWindowManager sees after the key layout; prompt, where the label is not the name printed on the button, is the name hotkey prompts use. built_in_pad names each handheld's own pad (name substring, vid/pid where known, phys_contains/bus where an external pad could report the same identity): gammapad reads it so the built-in controls are always player 1 (player_slots_plan.md section 5.10).",
+  "note": "The function button (the Anbernic button on the RG Cube) and the Back button of each handheld GammaOS supports. PhoneWindowManager (ThimsyDeviceKeys.java), Nano and drastic-nano (NanoDeviceKeys.cpp) pick the first entry whose match fits the device's properties, else the default. HOTKEYS.md, Devices, explains the fields. linux is the evdev code Nano and drastic-nano read; android is the keycode PhoneWindowManager sees after the key layout; prompt, where the label is not the name printed on the button, is the name hotkey prompts use. built_in_pad names each handheld's own pad (name substring, vid/pid where known, phys_contains/bus where an external pad could report the same identity): gammapad reads it so the built-in controls are always player 1 (player_slots_plan.md section 5.10). phys_contains null means the internal pad is on USB with an identity an external pad can share and its phys is not yet recorded on the device: tracked in that entry's verified note, and an external pad of the same identity matches as built-in until it is filled in.",
   "default": {
     "function": [
       {"label": "Anbernic", "prompt": "Function", "linux": 68, "android": "F10", "gamepad_only": true},
@@ -270,7 +270,7 @@
     },
     {
       "id": "gamemt-e6max",
-      "built_in_pad": {"name": "Lenovo GamePad", "bus": "usb"},
+      "built_in_pad": {"name": "Lenovo GamePad", "bus": "usb", "phys_contains": null},
       "name": "GameMT E6 Max",
       "soc": "Allwinner A527 (saturn)",
       "match": [
@@ -279,7 +279,7 @@
       "function": [
         {"label": "Home", "linux": 316, "android": "BUTTON_MODE"}
       ],
-      "verified": "partial: stock V2.1P dtb gpio-keys-polled 'btn mode' BTN_MODE, no Back key in the DT; GammaOS also drives a USB 'STMicroelectronics Lenovo GamePad' with unknown codes; Back from the default (unverified)"
+      "verified": "partial: stock V2.1P dtb gpio-keys-polled 'btn mode' BTN_MODE, no Back key in the DT; GammaOS also drives a USB 'STMicroelectronics Lenovo GamePad' with unknown codes; Back from the default (unverified); phys_contains unverified (null): record the internal pad's phys on the device before bring-up, until then an external pad of the same name on USB matches as the built-in pad (review thread 21)"
     },
     {
       "id": "mangmi-airx",
@@ -318,13 +318,13 @@
     },
     {
       "id": "ayaneo-pocketmicro",
-      "built_in_pad": {"name": "Microsoft X-Box 360 pad", "vid": 1118, "pid": 654, "bus": "usb"},
+      "built_in_pad": {"name": "Microsoft X-Box 360 pad", "vid": 1118, "pid": 654, "bus": "usb", "phys_contains": null},
       "name": "AYANEO Pocket Micro",
       "soc": "MediaTek (mt6789)",
       "match": [
         {"ro.product.vendor.model": "Pocket Micro", "ro.product.vendor.manufacturer": "AYANEO"}
       ],
-      "verified": "unverified: internal 'Microsoft X-Box 360 pad' plus gpio_keys, codes unknown; default list"
+      "verified": "unverified: internal 'Microsoft X-Box 360 pad' plus gpio_keys, codes unknown; default list; phys_contains unverified (null): record the internal pad's phys on the device before bring-up, until then an external Microsoft X-Box 360 pad 045e:028e on USB matches as the built-in pad and cannot be reassigned (review thread 21)"
     }
   ]
 }

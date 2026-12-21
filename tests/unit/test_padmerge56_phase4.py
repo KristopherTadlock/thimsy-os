@@ -10,6 +10,7 @@ as patch text; no AOSP build is verified here.
 """
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -108,6 +109,26 @@ public class PlayerOneCheck {
         check(ThimsyDeviceKeys.slotFromName("Thimsy Player 17") == 0, "slotFromName 17");
         check(ThimsyDeviceKeys.slotFromName("Thimsy Player 01") == 0, "slotFromName 01");
         check(ThimsyDeviceKeys.slotFromName(null) == 0, "slotFromName null");
+        // T-P2: the combo's other buttons and the trigger held keys are the
+        // sets nanoOtherPadButtonHeld/nanoKeyPhysicallyHeld poll on player 1
+        // only (wiring below); P1's own trigger still blocks P1's combo.
+        int[] combo = {0, 1};   // Start + Select
+        boolean hasA = false, hasStart = false, hasSelect = false;
+        for (int k : ThimsyDeviceKeys.comboOtherButtons(combo)) {
+            if (k == 96) hasA = true;          // BUTTON_A
+            if (k == 108) hasStart = true;     // BUTTON_START, the combo's own
+            if (k == 109) hasSelect = true;    // BUTTON_SELECT, the combo's own
+        }
+        check(hasA && !hasStart && !hasSelect, "comboOtherButtons excludes the combo");
+        check(ThimsyDeviceKeys.TRIGGER_HELD_KEYCODES.length == 2
+                && ThimsyDeviceKeys.TRIGGER_HELD_KEYCODES[0] == ThimsyDeviceKeys.KEYCODE_MACRO_1
+                && ThimsyDeviceKeys.TRIGGER_HELD_KEYCODES[1] == ThimsyDeviceKeys.KEYCODE_MACRO_2,
+                "trigger held keycodes");
+        check(ThimsyDeviceKeys.triggerPadButton(ThimsyDeviceKeys.KEYCODE_MACRO_1,
+                ThimsyDeviceKeys.TRIGGER_KEYS_VENDOR, ThimsyDeviceKeys.TRIGGER_KEYS_PRODUCT,
+                false) != 0, "trigger keys device maps to a pad button");
+        check(ThimsyDeviceKeys.triggerPadButton(ThimsyDeviceKeys.KEYCODE_MACRO_1,
+                0x1234, 0x5678, false) == 0, "a real macro keyboard does not");
         // T-P6: fallback keys.
         check(ThimsyDeviceKeys.fallbackBlocked(4, false), "slot 2 BUTTON_B: no BACK fallback");
         check(ThimsyDeviceKeys.fallbackBlocked(3, false), "no HOME fallback");
@@ -151,6 +172,8 @@ class Phase4(util.TestCase):
         cls.live = live_patch(cls.patch)
 
     def test_nanoabxy_host(self):
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
         abxy = new_file(self.patch, f"{NANO}/NanoAbxy.h")
         self.assertIsNotNone(abxy)
         work = pathlib.Path(tempfile.mkdtemp(prefix="pad56-p4-"))
@@ -212,7 +235,28 @@ class Phase4(util.TestCase):
         self.assertIn("private boolean nanoPlayerOneKey(KeyEvent event)", patch)
         self.assertIn("nanoHeldOnPlayerOne(keyCode)", patch)
         self.assertIn('"Thimsy Player 1".equals(dev.getName())', patch)
-        self.assertIn("public KeyEvent dispatchUnhandledKey(WindowState win, KeyEvent event, int policyFlags)",
+        # BASE's signature (IBinder focusedToken, review thread 9): the
+        # WindowState form does not exist in this tree and its hunk was
+        # rejected, leaving the fallback block out of the build.
+        self.assertIn("public KeyEvent dispatchUnhandledKey(IBinder focusedToken, KeyEvent event, int policyFlags)",
+                      patch)
+        self.assertNotIn("dispatchUnhandledKey(WindowState", patch)
+        # T-P4/T-P5: the Back/emergency holds and the function-hold
+        # ownership run only for player 1's key, so a slot 2 Back neither
+        # starts nor cancels slot 1's hold and a slot 2 key during P1's
+        # Anbernic hold neither completes nor cancels it. Order matters:
+        # the gate is in the condition, before the hold calls.
+        hold = patch.index("nanoEmergencyHoldKey(down);")
+        gate = patch.rindex("nanoPlayerOneKey(event)", 0, hold)
+        self.assertLess(gate, hold)
+        self.assertIn("nanoBackHoldKey(down, nanoKeys.sharedBack", patch[hold:hold + 400])
+        self.assertIn("if (nanoReadKey && anbernicKey && nanoPlayerOneKey(event))", patch)
+        # T-P2 wiring: held state is polled on player 1's devices only.
+        self.assertIn("for (int k : ThimsyDeviceKeys.comboOtherButtons(combo)) {\n"
+                      "            if (nanoHeldOnPlayerOne(k)) return true;", patch)
+        self.assertIn("for (int k : ThimsyDeviceKeys.TRIGGER_HELD_KEYCODES) {\n"
+                      "            if (nanoHeldOnPlayerOne(k)) return true;", patch)
+        self.assertIn("return mInputManagerInternal == null || nanoHeldOnPlayerOne(keyCode);",
                       patch)
         self.assertIn("ThimsyDeviceKeys.fallbackBlocked(nanoFallback.keyCode, false)", patch)
         # nano-rescue and drastic-nano filters (T-R1/T-D1).

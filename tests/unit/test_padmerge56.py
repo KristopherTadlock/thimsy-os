@@ -11,6 +11,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -72,6 +73,8 @@ class Padmerge56(unittest.TestCase):
         return path
 
     def compile_run(self, name, sources, includes, env=None):
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
         exe = self.work / name
         cmd = ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread"]
         for inc in includes:
@@ -121,6 +124,8 @@ class Padmerge56(unittest.TestCase):
                       self.files[f"{GAMMAPAD}/test/PadSlots_test.cpp"])
 
     def test_shipped_players_txt_through_parser(self):
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
         self.write("gammapad/PadSlots.h", self.files[f"{GAMMAPAD}/PadSlots.h"])
         harness = self.write("players_harness.cpp", r'''
 #include <cstdio>
@@ -193,10 +198,26 @@ int main(int, char** argv) {
         for profile in profiles:
             self.assertIn("built_in_pad", profile, profile.get("id"))
             self.assertTrue(profile["built_in_pad"].get("name"), profile.get("id"))
+            # Review thread 21: a built-in pad on USB shares its identity
+            # with external pads, so phys_contains must be recorded -- a
+            # string, or null with the unverified tracking note in
+            # "verified" (ayaneo-pocketmicro, gamemt-e6max today). A USB
+            # profile with no phys_contains key at all would silently
+            # claim every external pad of that identity as player 1.
+            pad = profile["built_in_pad"]
+            if pad.get("bus") == "usb":
+                self.assertIn("phys_contains", pad, profile.get("id"))
+                if pad["phys_contains"] is None:
+                    self.assertIn("phys_contains unverified", profile["verified"],
+                                  profile.get("id"))
+                else:
+                    self.assertTrue(pad["phys_contains"], profile.get("id"))
         # The shipped file through gammapad's own profile selection (§5.10):
         # the Cube picks retrogame_joypad; a simplepad picks the internal
         # Xbox pad on the non-Bluetooth bus, so a Bluetooth Xbox pad of the
         # same name/vid/pid stays external.
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
         self.write("gammapad/PadSlots.h", self.files[f"{GAMMAPAD}/PadSlots.h"])
         harness = self.write("profile_harness.cpp", r"""
 #include <cstdio>
@@ -284,7 +305,7 @@ int main(int, char** argv) {
                       "gammaos_gamepad_state_prop:property_service set;", self.live)
 
     def test_provisioning_checker(self):
-        ran = subprocess.run(["python3", "scripts/check_player_provisioning.py"],
+        ran = subprocess.run([sys.executable, "scripts/check_player_provisioning.py"],
                              cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         self.assertIn("OK", ran.stdout)
@@ -386,6 +407,21 @@ int main(int, char** argv) {
                          {"input_libretro_device_p1", "input_libretro_device_p2"})
         install = (ROOT / "mods/60-player-slots.sh").read_text()
         self.assertIn("retroarch-multitap.json", install)
+        # Review thread 20: alternating/hotseat titles get no row (users
+        # has no simultaneous/alternating distinction upstream), and the
+        # database commit is recorded -- null only with the honest note
+        # that this table predates recording it.
+        deny = set(table["deny_alternating"])
+        self.assertTrue({"Pinball Dreams", "Family Feud", "Claymates",
+                         "PGA Tour 96"} <= deny)
+        for row in games:
+            self.assertNotIn(row["game"].split(" (")[0].strip(), deny, row)
+        self.assertIn("libretro_database_commit", table)
+        if table["libretro_database_commit"] is None:
+            self.assertIn("before the commit was recorded", table["about"])
+        adapters = json.loads(
+            (ROOT / "tools/retroarch-multitap/adapters.json").read_text())
+        self.assertEqual(set(adapters["deny_alternating"]), deny)
 
     def test_players_txt_packages_on_image_lists(self):
         # Every players.txt package is an added app, a hotkeys profile
@@ -562,6 +598,127 @@ int main(int, char** argv) {
         self.assertEqual(bad, [])
         self.assertGreater(len(seen), 1000)
 
+    def test_inner_patch_anchors_and_crlf(self):
+        # Review threads 9/11/13, the parts checkable without an AOSP
+        # tree: BASE signatures/anchors, CRLF sections, and no new
+        # zero-context hunks beyond the known hand-written ones.
+        raw = PATCH.read_bytes()
+        text = raw.decode(errors="replace")
+        # Thread 9: BASE's dispatchUnhandledKey signature, in a hunk
+        # ordered before the registerDisplayFoldListener hunk (old 5720),
+        # so git apply's forward search can reach it.
+        self.assertIn("public KeyEvent dispatchUnhandledKey(IBinder focusedToken, "
+                      "KeyEvent event, int policyFlags) {", text)
+        self.assertNotIn("dispatchUnhandledKey(WindowState", text)
+        self.assertLess(text.index("@@ -5540,1 +6585,15 @@"),
+                        text.index("@@ -5720,6 +6779,91 @@"))
+        # Thread 13: the slot methods append at the BASE file's end
+        # (1718 lines), with no spurious fourth applyTriggerMode call.
+        self.assertIn("@@ -1718,0 +2202,1049 @@", text)
+        self.assertNotIn("@@ -1922,2", text)
+        # Thread 11: the CRLF files in BASE keep their CR bytes on every
+        # hunk body line (context, removed and added alike).
+        sec = None
+        in_hunk = False
+        crlf = ("GamepadTestFragment.java", "KeyLayoutParser.cpp",
+                "KeyLayoutParser.h")
+        checked = 0
+        for line in raw.split(b"\n"):
+            if line.startswith(b"diff --git "):
+                sec = line.split(b" b/")[-1].decode(errors="replace")
+                in_hunk = False
+                continue
+            if line.startswith(b"@@ -"):
+                in_hunk = bool(sec and sec.endswith(crlf))
+                continue
+            if in_hunk and line[:1] in b" +-" and \
+                    not line.startswith((b"--- ", b"+++ ")):
+                self.assertTrue(line.endswith(b"\r"), (sec, line[:60]))
+                checked += 1
+        self.assertGreater(checked, 200)
+        # Zero-context hunks: only the known one-line replacements whose
+        # neighbouring BASE lines are not in the patch (their preimage
+        # line is the anchor). A new one must be justified here, not
+        # slipped in; adjacent pairs were merged into two-line preimages.
+        import re
+        zero = []
+        lines = text.splitlines()
+        sec = None
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            if line.startswith("diff --git "):
+                sec = line.split(" b/")[-1]
+            m = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if m:
+                o_count = int(m.group(2) or 1)
+                n_count = int(m.group(4) or 1)
+                old = new_ = ctx = 0
+                j = i + 1
+                while (old < o_count or new_ < n_count) and j < len(lines):
+                    body = lines[j]
+                    if body.startswith("\\"):
+                        pass
+                    elif body.startswith("+"):
+                        new_ += 1
+                    elif body.startswith("-"):
+                        old += 1
+                    elif body.startswith(" ") or body == "":
+                        old += 1
+                        new_ += 1
+                        ctx += 1
+                    else:
+                        break
+                    j += 1
+                if ctx == 0 and o_count and n_count:
+                    zero.append((sec, line.split(" @@")[0] + " @@"))
+                i = j
+                continue
+            i += 1
+        self.assertEqual(sorted(zero), sorted([
+            ("frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp",
+             "@@ -1349,1 +1431,7 @@"),
+            ("frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp",
+             "@@ -10090,2 +11631,2 @@"),
+            ("frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp",
+             "@@ -537,1 +536,1 @@"),
+            ("frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp",
+             "@@ -539,1 +538,1 @@"),
+            ("packages/apps/LineageParts/src/org/lineageos/lineageparts/input/"
+             "GamepadSettings.java", "@@ -118,1 +118,1 @@"),
+            ("packages/apps/Settings/src/com/android/settings/handheld/"
+             "GammaOSToolboxFragment.java", "@@ -210,2 +206,2 @@"),
+            ("packages/apps/Settings/src/com/android/settings/handheld/"
+             "GammaOSToolboxFragment.java", "@@ -223,1 +219,1 @@"),
+            ("packages/apps/TvSettings/Settings/src/com/android/tv/settings/"
+             "gammaos/GamepadSettingsFragment.java", "@@ -118,1 +118,1 @@"),
+        ]))
+
+    def test_inner_patch_applies_to_base(self):
+        # Review thread 11: hunk arithmetic cannot tell whether context,
+        # positions or line endings match BASE (0bc531e2). Where an AOSP
+        # tree at BASE is available, git apply --check the whole patch
+        # against it. Without one this skips locally but FAILS in CI
+        # (CI or THIMSY_REQUIRE_AOSP set), so a CI run cannot go green
+        # on grep-only evidence.
+        aosp = pathlib.Path(util.AOSP)
+        have_tree = (aosp / "frameworks/base").is_dir() and \
+            (aosp / ".git").exists()
+        if not have_tree:
+            if os.environ.get("CI") or os.environ.get("THIMSY_REQUIRE_AOSP"):
+                self.fail(f"no AOSP tree at BASE under {aosp} "
+                          "(set AOSP to a 0bc531e2 checkout); CI must not "
+                          "skip the git apply --check")
+            self.skipTest(f"no AOSP tree at {aosp} to git apply --check against")
+        if not shutil.which("git"):
+            self.skipTest("git isn't on PATH")
+        ran = subprocess.run(
+            ["git", "-C", str(aosp), "apply", "--check", str(PATCH)],
+            capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0,
+                         "git apply --check against BASE failed:\n"
+                         + ran.stdout + ran.stderr)
+
     def test_android_bp_wiring(self):
         # New sources must be in their module's srcs/include path, or the
         # AOSP build fails (or worse, silently does not ship them).
@@ -656,7 +813,7 @@ int main(int, char** argv) {
                 _shutil.copytree(ROOT / sub, root / sub)
             mutate(root)
             ran = subprocess.run(
-                ["python3", "scripts/check_player_provisioning.py", str(root)],
+                [sys.executable, "scripts/check_player_provisioning.py", str(root)],
                 cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(ran.returncode, 0, label + ": " + ran.stdout)
 

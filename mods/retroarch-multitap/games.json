@@ -1,28 +1,33 @@
 {
- "about": "RetroArch multitap games (player_slots_plan.md section 15.1.3, Q12): generated from libretro-database's users field by tools/retroarch-multitap/generate_multitap.py. Nano writes each row's remap (and options) once, only where the game's file does not exist yet. Coverage records each system's database entries and emitted rows; a zero-row system has no users data upstream.",
+ "about": "RetroArch multitap games (player_slots_plan.md section 15.1.3, Q12): generated from libretro-database's users field by tools/retroarch-multitap/generate_multitap.py. Nano writes each row's remap (and options) once, only where the game's file does not exist yet. Coverage records each system's database entries and emitted rows; a zero-row system has no users data upstream. deny_alternating rows are excluded (alternating/hotseat titles; see adapters.json). libretro_database_commit is null for this table: it was generated 2026-12-20 before the commit was recorded, so regenerate from a pinned checkout to fill it (generate_multitap.py records HEAD).",
  "coverage": {
   "32x": {
    "dat": "metadat/maxusers/Sega - 32X.dat",
+   "denied_alternating": 0,
    "entries_with_users": 201,
    "rows": 41
   },
   "fds": {
    "dat": "metadat/maxusers/Nintendo - Family Computer Disk System.dat",
+   "denied_alternating": 0,
    "entries_with_users": 354,
    "rows": 10
   },
   "genesis": {
    "dat": "metadat/maxusers/Sega - Mega Drive - Genesis.dat",
+   "denied_alternating": 1,
    "entries_with_users": 2537,
-   "rows": 332
+   "rows": 331
   },
   "nes": {
    "dat": "metadat/maxusers/Nintendo - Nintendo Entertainment System.dat",
+   "denied_alternating": 0,
    "entries_with_users": 3167,
    "rows": 204
   },
   "nes-fceumm": {
    "dat": "metadat/maxusers/Nintendo - Nintendo Entertainment System.dat",
+   "denied_alternating": 0,
    "entries_with_users": 3167,
    "rows": 204
   },
@@ -38,40 +43,53 @@
   },
   "psx": {
    "dat": "metadat/Sony - PlayStation.dat",
+   "denied_alternating": 0,
    "entries_with_users": 9801,
    "rows": 664
   },
   "psx-pcsx": {
    "dat": "metadat/Sony - PlayStation.dat",
+   "denied_alternating": 0,
    "entries_with_users": 9801,
    "rows": 664
   },
   "psx-swanstation": {
    "dat": "metadat/Sony - PlayStation.dat",
+   "denied_alternating": 0,
    "entries_with_users": 9801,
    "rows": 664
   },
   "saturn": {
    "dat": "dat/Sega - Saturn.dat",
+   "denied_alternating": 0,
    "entries_with_users": 5,
    "rows": 0
   },
   "segacd": {
    "dat": "metadat/redump/Sega - Mega-CD - Sega CD.dat",
+   "denied_alternating": 0,
    "entries_with_users": 0,
    "rows": 0
   },
   "snes": {
    "dat": "metadat/maxusers/Nintendo - Super Nintendo Entertainment System.dat",
+   "denied_alternating": 14,
    "entries_with_users": 3759,
-   "rows": 444
+   "rows": 430
   },
   "snes-bsnes": {
    "dat": "metadat/maxusers/Nintendo - Super Nintendo Entertainment System.dat",
+   "denied_alternating": 14,
    "entries_with_users": 3759,
-   "rows": 444
+   "rows": 430
   }
  },
+ "deny_alternating": [
+  "Claymates",
+  "Family Feud",
+  "PGA Tour 96",
+  "Pinball Dreams"
+ ],
  "games": [
   {
    "core": "PicoDrive",
@@ -2862,16 +2880,6 @@
   {
    "core": "Genesis Plus GX",
    "game": "PGA European Tour (USA, Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "1793"
-   },
-   "system": "genesis",
-   "users": 4
-  },
-  {
-   "core": "Genesis Plus GX",
-   "game": "PGA Tour 96 (USA, Europe)",
    "options": {},
    "remap": {
     "input_libretro_device_p2": "1793"
@@ -28868,61 +28876,6 @@
   },
   {
    "core": "Snes9x",
-   "game": "Claymates (Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Claymates (Europe) (Beta)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Claymates (Europe) (Beta) (Alt)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Claymates (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Claymates (USA) (Beta)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
    "game": "Clue (USA)",
    "options": {},
    "remap": {
@@ -29264,28 +29217,6 @@
    },
    "system": "snes",
    "users": 5
-  },
-  {
-   "core": "Snes9x",
-   "game": "Family Feud (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Family Feud (USA) (Rev 1)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
   },
   {
    "core": "Snes9x",
@@ -30904,36 +30835,6 @@
   },
   {
    "core": "Snes9x",
-   "game": "PGA Tour 96 (Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 4
-  },
-  {
-   "core": "Snes9x",
-   "game": "PGA Tour 96 (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 4
-  },
-  {
-   "core": "Snes9x",
-   "game": "PGA Tour 96 (USA) (Rev 1)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 4
-  },
-  {
-   "core": "Snes9x",
    "game": "PGA Tour Golf (Europe)",
    "options": {},
    "remap": {
@@ -31011,50 +30912,6 @@
    },
    "system": "snes",
    "users": 5
-  },
-  {
-   "core": "Snes9x",
-   "game": "Pinball Dreams (Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Pinball Dreams (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Pinball Dreams (USA) (Beta 1)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
-  },
-  {
-   "core": "Snes9x",
-   "game": "Pinball Dreams (USA) (Beta 2)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p1": "257",
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes",
-   "users": 8
   },
   {
    "core": "Snes9x",
@@ -33354,56 +33211,6 @@
   },
   {
    "core": "bsnes",
-   "game": "Claymates (Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Claymates (Europe) (Beta)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Claymates (Europe) (Beta) (Alt)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Claymates (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Claymates (USA) (Beta)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
    "game": "Clue (USA)",
    "options": {},
    "remap": {
@@ -33741,26 +33548,6 @@
    },
    "system": "snes-bsnes",
    "users": 5
-  },
-  {
-   "core": "bsnes",
-   "game": "Family Feud (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Family Feud (USA) (Rev 1)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
   },
   {
    "core": "bsnes",
@@ -35364,36 +35151,6 @@
   },
   {
    "core": "bsnes",
-   "game": "PGA Tour 96 (Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 4
-  },
-  {
-   "core": "bsnes",
-   "game": "PGA Tour 96 (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 4
-  },
-  {
-   "core": "bsnes",
-   "game": "PGA Tour 96 (USA) (Rev 1)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 4
-  },
-  {
-   "core": "bsnes",
    "game": "PGA Tour Golf (Europe)",
    "options": {},
    "remap": {
@@ -35471,46 +35228,6 @@
    },
    "system": "snes-bsnes",
    "users": 5
-  },
-  {
-   "core": "bsnes",
-   "game": "Pinball Dreams (Europe)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Pinball Dreams (USA)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Pinball Dreams (USA) (Beta 1)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
-  },
-  {
-   "core": "bsnes",
-   "game": "Pinball Dreams (USA) (Beta 2)",
-   "options": {},
-   "remap": {
-    "input_libretro_device_p2": "257"
-   },
-   "system": "snes-bsnes",
-   "users": 8
   },
   {
    "core": "bsnes",
@@ -37503,5 +37220,6 @@
    "users": 4
   }
  ],
+ "libretro_database_commit": null,
  "version": 1
 }

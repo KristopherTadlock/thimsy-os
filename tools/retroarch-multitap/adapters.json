@@ -1,5 +1,11 @@
 {
- "about": "Per-system multitap adapters for generate_multitap.py (player_slots_plan.md section 15.1.3, Q12). 'core' is the core's RetroArch config folder (its library_name); 'dat' is the libretro-database file carrying users, as a path under the checkout. Adapter values read from each core's source 2026-12-20 (see per-system note). Variants: highest min_users <= game users applies. Alt cores get their own entry sharing the dat. PCE/PCE-CD excluded: multitap always on. Saturn/Sega CD adapters filled but upstream has no users data, so zero rows (coverage in the generated table says so). Generate mods/retroarch-multitap/games.json with: generate_multitap.py <libretro-database> adapters.json ../../mods/retroarch-multitap/games.json",
+ "about": "Per-system multitap adapters for generate_multitap.py (player_slots_plan.md section 15.1.3, Q12). 'core' is the core's RetroArch config folder (its library_name); 'dat' is the libretro-database file carrying users, as a path under the checkout. Adapter values read from each core's source 2026-12-20 (see per-system note). Variants: highest min_users <= game users applies. Alt cores get their own entry sharing the dat. PCE/PCE-CD excluded: multitap always on. Saturn/Sega CD adapters filled but upstream has no users data, so zero rows (coverage in the generated table says so). Generate mods/retroarch-multitap/games.json with: generate_multitap.py <libretro-database> adapters.json ../../mods/retroarch-multitap/games.json deny_alternating: base titles (region/revision suffixes stripped) whose users count is alternating/hotseat play on one pad, not simultaneous players needing an adapter (libretro-database has no simultaneous/alternating field; review thread 20). Seeded with the four titles the review named; a full curated list is still an owner decision, so this stays conservative.",
+ "deny_alternating": [
+  "Claymates",
+  "Family Feud",
+  "PGA Tour 96",
+  "Pinball Dreams"
+ ],
  "systems": {
   "32x": {
    "adapters": [

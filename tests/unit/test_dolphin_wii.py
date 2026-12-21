@@ -253,7 +253,8 @@ class Data(util.TestCase):
         for id3 in ("RUU", "RHM", "RHO", "R4Q"):
             self.assertFalse(any("/%s.ini" % id3 in l for l in games), id3)
         rmc = [l.split("\t")[0] for l in games if l.endswith("/GameSettings/RMC.ini")][0]
-        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith("SIDevice3 = 0\n"))
+        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith(
+            "[Core]\nSIDevice0 = 0\nSIDevice1 = 0\nSIDevice2 = 0\nSIDevice3 = 0\n"))
 
     def test_apply_fills_the_owners_wii_remote_1(self):
         """--wiimote: the owner's WiimoteNew.ini (2026-12-16, in the unit tests' fixtures) written back as
