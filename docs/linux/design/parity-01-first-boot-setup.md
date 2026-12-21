@@ -1,5 +1,5 @@
 # Linux: first-boot setup finishes
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 1 of 20). No code in this PR yet.
+> Implemented on this branch (fc040d60 and the review fixes after it); device checks pending. Part of the Linux parity plan of 2026-12-20 (plan item 1 of 20).
 
 ## Problem
 
@@ -56,15 +56,15 @@ Free functions in `nanoseam::setupinstall`, per `nano/platform/seams/README.md`:
 
 | Function | Thread, blocking | Firmware (Android, code moved unchanged) | Linux | Host |
 |---|---|---|---|---|
-| `void reset()` | render, no | writes `setupwizard_done=0`, `setupwizard_exit_code=0`, `setupwizard_run=0` (today's `startSetupScript` lines 497-499) | nothing | records |
-| `bool ready()` | log thread, no | `sys.boot_completed == 1 && isPrimaryStorageReady()` | `/run/thimsy/boot/deferred-done` exists | scripted (default true) |
-| `void start()` | log thread, no | the `setupwizard_run` 0-to-1 edge | nothing (D60firstboot already did the work as root) | records |
-| `bool done()` | log thread, no | `setupwizard_done == "1"` | true once `start()` ran | scripted (default true) |
+| `void reset()` | render, no | writes `setupwizard_done=0`, `setupwizard_exit_code=0`, `setupwizard_run=0` (today's `startSetupScript` lines 497-499) | forgets an earlier `start()` | records |
+| `bool ready()` | log thread, no | `sys.boot_completed == 1 && isPrimaryStorageReady()` | rcD has begun the deferred boot work (`/run/thimsy/boot/deferred-start` with its stamp, or `deferred-done`), or the folder is missing (no init of Thimsy's) | true at once |
+| `void start()` | log thread, no | the `setupwizard_run` 0-to-1 edge | notes the time (D60firstboot does the work as root, wizard or no wizard) | records |
+| `bool done()` | log thread, no | `setupwizard_done == "1"` | after `start()`, the boot's first drive scan has happened (`BootMarks.h`'s `firstScanDoneIn`: the session's `sys.thimsy.boot.deferred_done` is `1`, or rcD's `deferred-done` is there), the signal the drive list waits for; no cap, but a give-up `kDeferredGiveUpSec` (300 s) after `deferred-start`, or after `start()` when rcD never began | true at once |
 | `std::string logPath()` | any, no | `/data/data/org.lineageos.setupwizard/files/gammaos_setup.log` (`kSetupLogPath`, line 135) | `/run/thimsy/boot/setup.log` (section 1b) | a temp file the test writes |
 | `void markProvisioned()` | worker, may block | the five `settings` and `locksettings` commands of `finishSetupWizard`, in order | nothing | records |
 | `void markProvisionedEarly()` | render, no | `settings put global device_provisioned 1 &` (NanoMenu.cpp:4716) | nothing | records |
 
-The Linux `ready()` reads the breadcrumb with the same helper as `Volumes.cpp`'s `readDeferredMarks` (move it into a small shared Linux header, `nano/platform/linux/BootMarks.h`, rather than copy it). The breadcrumb folder is a constructor option, so tests point it at a temp dir.
+Linux follows Android's split: a short readiness gate, bounded by the wizard's shared 120 s cap, then a wait for the work's end with no cap of the wizard's own. The Linux `ready()` and `done()` read the breadcrumbs with the same helpers as Volumes (`readDeferredMarks`, `firstScanDoneIn` and `kDeferredGiveUpSec`, moved into a small shared Linux header, `nano/platform/linux/BootMarks.h`, rather than copied), so the page ends when the drive list has the games drive and the microSD step that follows sees it. The breadcrumb folder, the clock and the session key are constructor options (`SetupInstallOptions`), so tests drive them.
 
 ### 1b. The setup log on Linux (same as Android)
 
@@ -78,11 +78,11 @@ Android's page tails `setup.sh`'s log (`setupLogTailThreadFunc`, lines 549-596: 
 ### 2. Shared code changes (android-surface commit)
 
 - `startSetupScript()`: `nanoseam::setupinstall::reset()` replaces the three `property_set` lines.
-- `setupLogTailThreadFunc()`: the wait loop calls `ready()`; the 120 s cap stays shared, so a Linux boot whose deferred work hangs still proceeds (logged, as on Android). The trigger calls `start()`. The poll calls `done()`. `kSetupLogPath` becomes `logPath()`; an empty path skips the tail reads.
+- `setupLogTailThreadFunc()`: the wait loop calls `ready()`; the 120 s cap stays shared and bounds only that wait, as on Android. The trigger calls `start()`. The poll calls `done()`, with no cap of its own (Linux's `done()` gives up 300 s after `deferred-start`). `kSetupLogPath` becomes `logPath()`; an empty path skips the tail reads.
 - `finishSetupWizard()`: the worker thread calls `markProvisioned()` and keeps `nanoseam::keyboards::reset()` and `selectDefaultIme()` (already seams; Linux's do nothing). `setup_done=1`, the performance mode restore, `dp_wizard=0` and everything after stay as they are.
 - `NanoMenu.cpp:4716`: `markProvisionedEarly()` replaces the `system()` call; the `dp_wizard=1` write stays shared (it is Nano's own state and keeps the interrupted-wizard rule working on both builds).
 - `advanceSetupStep()` is unchanged: with a card in, `SETUP_INSTALLING` goes to `SETUP_SDCARD`, then `SETUP_SDMOVE` when a move was turned on, then `SETUP_BIOS` (lines 617-620), on both builds. On Linux `sdCardRoot()` (`NanoSdMove.cpp:525`) is the boot card's games drive, so the step shows on every ARC. It opens with "Keep ES-DE on microSD" already On, because `D60firstboot` put `ES-DE/` there and the step turns it On for a card with that folder (lines 741-745), and `esdeSdWant(card)` (`NanoSdMove.cpp:1129`) then names the folder CU-ESDE-STORE-2 already uses. "Emulator files" moves `emulator_config` through the Linux store seams (`nano/platform/linux/StorePathsCard.h`), the same path Settings' Move Emulator Files takes.
-- Patch regeneration (`patches/thimsy/0001-thimsy.patch`, `tools/nano-tree/block.sha256`), `nano/build/sources.d/setup-install.txt` (`[linux]`, `[host]`), `include-census.json`, and the lowered `linux-ratchets.json` `spawners[system]` count (two `system()` sites leave shared code on Linux).
+- Patch regeneration (the Nano patch under `patches/thimsy/`, a series with a `series` manifest on linux-next since #114; `tools/nano-tree/block.sha256`), `nano/build/sources.d/setup-install.txt` (`[linux]`, `[host]`), `include-census.json`, `props.txt` (the `setupwizard_*` keys leave shared code), and the lowered `linux-ratchets.json` `spawners[system]` count (six `system()` sites leave shared code on Linux: the wizard's five settings/locksettings commands and NanoMenu's early `device_provisioned`).
 
 ### 3. Keys: who writes what on Linux
 
@@ -99,7 +99,7 @@ ControlKeys enforces nothing new: the store keeps every write and handlers only 
 
 ### 4. Data flow on a fresh Linux boot
 
-rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD runs the deferred scripts and `D60firstboot` writes its step lines. At `SETUP_INSTALLING` the log thread sees `deferred-done` (usually already there), calls `start()`, shows the step lines from `setup.log`, sees `done()`, shows "Configuration Complete", and auto-advances after 10 s or on A. With the games drive mounted (`Volumes::cardRoot()` is the boot card's games drive on Linux), it goes to the microSD step, the moves if one was turned on, the BIOS step, then Finish, which writes `setup_done=1`. After a factory reset the games drive is kept, `D60firstboot` finds entry 6 already basic data and exits at once, so `deferred-done` comes quickly.
+rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD runs the deferred scripts and `D60firstboot` writes its step lines. At `SETUP_INSTALLING` the log thread sees that rcD has begun (`deferred-start`, usually long there), calls `start()`, shows the step lines from `setup.log` as D60firstboot writes them, sees `done()` once the session has reaped rcD and read the games drive's uevent (`sys.thimsy.boot.deferred_done`), shows "Configuration Complete", and auto-advances after 10 s or on A. With the games drive mounted (`Volumes::cardRoot()` is the boot card's games drive on Linux), it goes to the microSD step, the moves if one was turned on, the BIOS step, then Finish, which writes `setup_done=1`. After a factory reset the games drive is kept, `D60firstboot` finds entry 6 already basic data and exits at once, so `deferred-done` comes quickly.
 
 ## Dependencies
 
@@ -109,7 +109,7 @@ rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD r
 
 ## Risks
 
-- A deferred script that never ends (a hung `D40time` or `D62fwcheck`) holds the page for the shared 120 s cap. Same bound as Android; logged.
+- A deferred script that never ends (a hung `D40time` or `D62fwcheck`) holds the page until 300 s after `deferred-start`, Volumes' give-up, then the page ends; logged once. Android's `done()` has no give-up (setup.sh always writes `setupwizard_done`); Linux needs one because rcD can be killed or hang, and an rcD that never begins is given up 300 s after `start()`.
 - `deferred-done` is from rcD's run of this boot. If rcD is re-run later in the boot, the marker is already there; no risk of waiting forever.
 - The microSD step on Linux offers moves onto the drive the device already boots from. "Keep ES-DE on microSD" is a no-op there (the folder is already the store); "Emulator files" is a real move through the Linux store seams and is the one path in this wizard not yet run on a device. Device check 3 covers it.
 - `setup.log` is written by root and read by Nano; if `D60firstboot` cannot write it (a full `/run`), the page shows only "Starting system configuration..." and "Configuration Complete", as Android's does with no log.
@@ -119,7 +119,7 @@ rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD r
 
 ### Host
 
-- New `nano/platform/linux/tests/setup_install_test.cpp` (in `platform.mk` through `tests/mk.d/setup-install.mk`, run by `tests/run.sh cxx`): `ready()` false with an empty breadcrumb folder and true once `deferred-done` is written; `done()` false before `start()` and true after; `logPath()` is `/run/thimsy/boot/setup.log` under the test's root; no call writes any `persist.gammaos.setupwizard_*` key or runs a command (the shell gate's `refusalCount()` unchanged).
+- New `nano/platform/linux/tests/setup_install_test.cpp` (in `platform.mk` through `tests/mk.d/setup-install.mk`, run by `tests/run.sh cxx`): `ready()` false with an empty breadcrumb folder and true once `deferred-start` is written; ready and done at once without the folder; `done()` false before `start()`, false after it while only `deferred-start` is there (past the 120 s cap too), true once the session key is `1` or `deferred-done` is written, true 300 s after `deferred-start`, and 300 s after `start()` when rcD never began; `reset()` forgets `start()`; `logPath()` is `/run/thimsy/boot/setup.log` under the test's root; no call writes any `persist.gammaos.setupwizard_*` key or runs a command (the shell gate's `refusalCount()` unchanged).
 - `controlkeys_test.cpp`: a write of `persist.gammaos.setupwizard_run=1` is refused and logged once, and the store keeps the value.
 - `shellgate_test.cpp`: `kSharedExecs` drops the `settings put global device_provisioned 1 &` line and the finish commands, since shared code no longer sends them on Linux.
 - New headless scenario `nano/test/host/scenarios/first_boot_setup.jsonl` (played by `tests/e2e/test_nano_headless.py`, slow mode): boot with an empty store, press through Welcome, Language, Wi-Fi (off), Time Zone, wait for "Configuration Complete" with the scenario's two log lines shown above it, continue through the microSD step with both switches off, then BIOS and Finish; `expect_persist` `persist.gammaos.nano.setup_done == 1`; `expect_no_shell` `["settings ", "locksettings"]`; the home presents frames afterwards.
