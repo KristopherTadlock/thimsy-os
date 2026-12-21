@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/mainline-rockchip/001-power-supply-rk817-charger-Fix-NVRAM-SoC-Value.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/mainline-rockchip/001-power-supply-rk817-charger-Fix-NVRAM-SoC-Value.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From d6bc8b45fe18b1c8fdd7e4b8d5fa6f10d0eda4cd Mon Sep 17 00:00:00 2001
 From: Chris Morgan <macromorgan@hotmail.com>
 Date: Mon, 24 Aug 2026 17:10:11 -0500

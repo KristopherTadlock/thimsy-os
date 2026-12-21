@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0008-mmc-sd-retry-a-failed-resume-after-a-power-cycle.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0008-mmc-sd-retry-a-failed-resume-after-a-power-cycle.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From 446c837aa2e959fec1b7f32ed336e8772cceeee7 Mon Sep 17 00:00:00 2001
 From: Jacob Cook <jacobmcook1984@gmail.com>
 Date: Fri, 2 Oct 2026 19:50:04 -0400

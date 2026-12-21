@@ -1,0 +1,190 @@
+"""BUILD-12: a series refreshed to apply at zero fuzz, as Buildroot applies it (-F0 -g0 -p1 -t -N)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import sys
+import tarfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _common as c  # noqa: E402
+from thimsy_import import refresh  # noqa: E402
+
+HAVE_PATCH = shutil.which("patch") is not None
+LINUX = c.LINUX
+
+# A file as the "tarball" has it, and the same file as the patch author had it: line 3
+# differs, so a hunk whose context holds line 3 applies only with fuzz.
+PRISTINE = b"".join(b"line %d\n" % i for i in range(1, 41))
+AUTHORS = PRISTINE.replace(b"line 3\n", b"line three\n")
+
+FUZZY = b"""From: Someone <someone@example.org>
+Subject: [PATCH] change line 5 and line 30
+
+---
+ a.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/a.c b/a.c
+index 1111111..2222222 100644
+--- a/a.c
++++ b/a.c
+@@ -2,7 +2,7 @@
+ line 2
+ line three
+ line 4
+-line 5
++line FIVE
+ line 6
+ line 7
+ line 8
+@@ -27,7 +27,7 @@
+ line 27
+ line 28
+ line 29
+-line 30
++line THIRTY
+ line 31
+ line 32
+ line 33
+diff --git a/b.c b/b.c
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/b.c
+@@ -0,0 +1,2 @@
++new file
++no newline at the end
+\\ No newline at end of file
+--
+2.43.0
+"""
+
+CLEAN = b"""--- linux.orig/a.c\t2026-01-01 00:00:00.000000000 +0000
++++ linux/a.c\t2026-01-01 00:00:00.000000000 +0000
+@@ -38,3 +38,3 @@
+ line 38
+-line 39
++line 39 changed
+ line 40
+"""
+
+
+def make_tarball(dirpath: Path, version: str = "1.2.3") -> Path:
+    path = dirpath / ("linux-%s.tar.xz" % version)
+    with tarfile.open(str(path), "w:xz") as tf:
+        for name, data in (("a.c", PRISTINE), ("untouched.c", b"x\n")):
+            info = tarfile.TarInfo("linux-%s/%s" % (version, name))
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return path
+
+
+class SplitTest(unittest.TestCase):
+    def test_round_trip_and_paths(self):
+        for data in (FUZZY, CLEAN):
+            header, sections = refresh.split(data)
+            self.assertEqual(header + b"".join(s.data() for s in sections), data)
+        header, sections = refresh.split(FUZZY)
+        self.assertTrue(header.startswith(b"From: Someone"))
+        self.assertEqual([s.path for s in sections], ["a.c", "b.c"])
+        self.assertEqual([len(s.hunks) for s in sections], [2, 1])
+        self.assertEqual(sections[1].old, None)
+        self.assertEqual(b"".join(sections[1].tail), b"--\n2.43.0\n")
+        self.assertEqual(refresh.touched_paths(CLEAN), ["a.c"])
+
+    def test_round_trip_on_the_committed_series(self):
+        # Every patch the import wrote splits and joins back to the same bytes.
+        root = LINUX / "gpl" / "generated"
+        found = 0
+        for p in sorted(root.glob("*/linux/patches/*/*.patch")):
+            data = p.read_bytes()
+            body = data.split(b"\n", 1)[1]
+            header, sections = refresh.split(body)
+            with self.subTest(patch=p.name):
+                self.assertEqual(header + b"".join(s.data() for s in sections), body)
+                self.assertTrue(sections)
+            found += 1
+        self.assertGreater(found, 0)
+
+    def test_unified_hunks(self):
+        before = b"a\nb\nc\n"
+        after = b"a\nB\nc"
+        self.assertEqual(refresh.unified_hunks(before, after),
+                         [[b"@@ -1,3 +1,3 @@\n", b" a\n", b"-b\n", b"-c\n", b"+B\n",
+                           b"+c\n\\ No newline at end of file\n"]])
+        self.assertEqual(refresh.unified_hunks(b"", b"x\n"), [[b"@@ -0,0 +1 @@\n", b"+x\n"]])
+
+
+@unittest.skipUnless(HAVE_PATCH, "GNU patch is not on PATH")
+class RefreshTest(unittest.TestCase):
+    def test_fuzzy_patch_rewritten_clean_one_kept(self):
+        with c.TempDir() as tmp:
+            tb = make_tarball(tmp)
+            # The fuzzy patch fails Buildroot's -F0 as ROCKNIX ships it.
+            p1, p2 = tmp / "0001-fuzzy.patch", tmp / "0002-clean.patch"
+            p1.write_bytes(FUZZY)
+            p2.write_bytes(CLEAN)
+            lines = []
+            self.assertEqual(refresh.check_series([p1, p2], tb, say=lines.append), 1)
+            self.assertTrue(lines[0].startswith("FAILED"))
+            rows = refresh.refresh_series([("0001", FUZZY), ("0002", CLEAN)], tb)
+            (new1, paths1), (new2, paths2) = rows
+            self.assertEqual(paths1, ["a.c"])
+            self.assertEqual((new2, paths2), (CLEAN, []))
+            # Header, the sections' own lines and the trailer are kept; only a.c's hunks change.
+            h_old, s_old = refresh.split(FUZZY)
+            h_new, s_new = refresh.split(new1)
+            self.assertEqual(h_new, h_old)
+            self.assertEqual([s.preamble for s in s_new], [s.preamble for s in s_old])
+            self.assertEqual(s_new[1].data(), s_old[1].data())
+            self.assertNotIn(b" line three\n", new1)
+            self.assertIn(b"-line 5\n+line FIVE\n", new1)
+            self.assertIn(b"-line 30\n+line THIRTY\n", new1)
+            p1.write_bytes(new1)
+            self.assertEqual(refresh.check_series([p1, p2], tb, say=lines.append), 0)
+
+    def test_a_patch_that_needs_no_fuzz_comes_back_byte_for_byte(self):
+        with c.TempDir() as tmp:
+            tb = make_tarball(tmp)
+            self.assertEqual(refresh.refresh_series([("x", CLEAN)], tb), [(CLEAN, [])])
+
+    def test_a_patch_that_does_not_apply_even_with_fuzz_stops(self):
+        bad = CLEAN.replace(b"line 38\n-line 39\n+line 39 changed\n line 40\n",
+                            b"line 98\n-line 99\n+line 99 changed\n line 100\n").replace(b"@@ -38,3 +38,3 @@",
+                                                                                          b"@@ -98,3 +98,3 @@")
+        with c.TempDir() as tmp:
+            tb = make_tarball(tmp)
+            with self.assertRaises(refresh.ImportError_):
+                refresh.refresh_series([("bad", bad)], tb)
+
+
+class ImportGuardTest(unittest.TestCase):
+    def test_a_refreshed_family_needs_the_tarball(self):
+        # Re-importing a family whose committed series was refreshed, without the tarball,
+        # would quietly write ROCKNIX's fuzzy patches back.
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            rj = tmp / "generated" / "rk3566" / "rocknix.json"
+            doc = json.loads(rj.read_text(encoding="utf-8"))
+            doc["linux"]["refreshed"] = {"on": "linux-7.3.5", "patches": {"04-device/x.patch": ["a.c"]}}
+            rj.write_text(json.dumps(doc), encoding="utf-8")
+            code, _o, err = c.run(tmp, "RK3566")
+            self.assertEqual(code, 2)
+            self.assertIn("--kernel-tarball", err)
+
+    def test_tarball_name_and_hash_are_checked(self):
+        with c.TempDir() as tmp:
+            tb = make_tarball(tmp, "9.9.9")
+            code, _o, err = c.run(tmp / "out", "RK3566", None, "--kernel-tarball", str(tb))
+            self.assertEqual(code, 2)
+            self.assertIn("is not linux-", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-// Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/H700/linux/dts/allwinner/sun50i-h700-anbernic-rg40xx-h.dts at 0f4806b59bfd1d3e6b17e3a632e95ced82a28719 (tag next); GPL-2.0
+// Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/H700/linux/dts/allwinner/sun50i-h700-anbernic-rg40xx-h.dts at 0f4806b59bfd1d3e6b17e3a632e95ced82a28719 (tag next); (GPL-2.0-only OR BSD-2-Clause)
 /*
  * Copyright (C) 2024 Philippe Simons <simons.philippe@gmail.com>.
  */

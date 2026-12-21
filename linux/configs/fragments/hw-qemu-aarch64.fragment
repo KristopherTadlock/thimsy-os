@@ -3,10 +3,12 @@
 # GPU, input and net built in; EROFS); no U-Boot (QEMU's -kernel) and no DTB
 # (QEMU writes one). Not published.
 BR2_ROOTFS_POST_SCRIPT_ARGS="hw qemu-aarch64-virt --family=qemu-aarch64-virt"
-# Buildroot 2026.08.2's own 6.12 entry (BUILD-5): its linux.hash has the
-# tarball's sha256, which BR2_DOWNLOAD_FORCE_CHECK_HASHES needs (that option
-# also empties linux.mk's exemption for custom versions), and the tiers fetch
-# the same tarball for their 6.12 kernel headers.
+# Buildroot 2026.08.2's 6.12 point release (BUILD-5): the tiers fetch the same
+# tarball for their 6.12 kernel headers. BR2_DOWNLOAD_FORCE_CHECK_HASHES needs a
+# hash for it (and empties linux.mk's exemption for custom versions), and the
+# linux package does not find Buildroot's line for it (that is in
+# linux/before-6.17/linux.hash, linked only for the headers), so the hash is
+# ours: gpl/patches/linux/6.12.117/linux.hash.
 BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.12.117"
 BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/qemu-aarch64-virt/linux.d"

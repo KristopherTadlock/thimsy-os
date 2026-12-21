@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
-// Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/linux/dts/rockchip/rk3566-powkiddy-rk2023.dtsi at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0
+// Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/linux/dts/rockchip/rk3566-powkiddy-rk2023.dtsi at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); (GPL-2.0+ OR MIT)
 
 /dts-v1/;
 

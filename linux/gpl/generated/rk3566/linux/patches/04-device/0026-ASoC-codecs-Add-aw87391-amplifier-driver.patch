@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0026-ASoC-codecs-Add-aw87391-amplifier-driver.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0026-ASoC-codecs-Add-aw87391-amplifier-driver.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line; refreshed to zero fuzz on linux-7.3.5
 From ef3aaf886966348c7f5955f0e76517158dd667e9 Mon Sep 17 00:00:00 2001
 From: Noxwell <beebono@yahoo.com>
 Date: Sat, 10 Jan 2026 14:47:43 +0000
@@ -15,7 +15,7 @@ diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
 index 061791e61907..75f727854057 100644
 --- a/sound/soc/codecs/Kconfig
 +++ b/sound/soc/codecs/Kconfig
-@@ -56,6 +56,7 @@ config SND_SOC_ALL_CODECS
+@@ -55,6 +55,7 @@
  	imply SND_SOC_AUDIO_IIO_AUX
  	imply SND_SOC_AW8738
  	imply SND_SOC_AW87390
@@ -23,10 +23,11 @@ index 061791e61907..75f727854057 100644
  	imply SND_SOC_AW88395
  	imply SND_SOC_AW88081
  	imply SND_SOC_AW88166
-@@ -737,6 +738,17 @@ config SND_SOC_AW87390
- 	  sound quality, which is a new high efficiency, low
- 	  noise, constant large volume, 6th Smart K audio amplifier.
- 
+@@ -731,6 +732,17 @@
+ config SND_SOC_AW88399_LIB
+ 	tristate
+ 	select SND_SOC_AW88395_LIB
++
 +config SND_SOC_AW87391
 +	tristate "Soc Audio for awinic aw87391"
 +	depends on I2C
@@ -37,10 +38,9 @@ index 061791e61907..75f727854057 100644
 +	  the musical output dynamic range, enhance the overall
 +	  sound quality, which is a new high efficiency, low
 +	  noise, constant large volume, 6th Smart K audio amplifier.
-+
+ 
  config SND_SOC_AW88399
  	tristate "Soc Audio for awinic aw88399"
- 	depends on I2C
 diff --git a/sound/soc/codecs/Makefile b/sound/soc/codecs/Makefile
 index d687d4f74363..0d6a66408ddf 100644
 --- a/sound/soc/codecs/Makefile

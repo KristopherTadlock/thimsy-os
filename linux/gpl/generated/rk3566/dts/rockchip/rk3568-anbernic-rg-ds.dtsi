@@ -1,4 +1,4 @@
-// Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/linux/dts/rockchip/rk3568-anbernic-rg-ds.dtsi at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0
+// Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/linux/dts/rockchip/rk3568-anbernic-rg-ds.dtsi at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0 (no SPDX line; ROCKNIX's licence)
 /*
   This is a shared device tree between RG DS and RG DS Plus.
 */

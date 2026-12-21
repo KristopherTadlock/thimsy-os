@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/mainline/0005-Bluetooth-btrtl-Add-the-support-for-RTL8733BU.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/mainline/0005-Bluetooth-btrtl-Add-the-support-for-RTL8733BU.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line; refreshed to zero fuzz on linux-7.3.5
 From 656d871541b30fff1342f20a9cf61904579b94d2 Mon Sep 17 00:00:00 2001
 From: spycat88 <spycat88@users.noreply.github.com>
 Date: Wed, 1 Jan 2025 13:36:33 +0000
@@ -49,16 +49,16 @@ diff --git a/drivers/bluetooth/btusb.c b/drivers/bluetooth/btusb.c
 index e9534fbc92e3..e750e3011639 100644
 --- a/drivers/bluetooth/btusb.c
 +++ b/drivers/bluetooth/btusb.c
-@@ -665,6 +665,9 @@ static const struct usb_device_id quirks_table[] = {
+@@ -854,6 +854,9 @@
+ 	/* Additional Realtek 8723DE Bluetooth devices */
  	{ USB_DEVICE(0x0bda, 0xb009), .driver_info = BTUSB_REALTEK },
  	{ USB_DEVICE(0x2ff8, 0xb011), .driver_info = BTUSB_REALTEK },
- 
++
 +	/* Realtek 8733BU Bluetooth device */
 +	{ USB_DEVICE(0x0bda, 0xb733), .driver_info = BTUSB_REALTEK },
-+
+ 
  	/* Additional Realtek 8761BUV Bluetooth devices */
- 	{ USB_DEVICE(0x2357, 0x0604), .driver_info = BTUSB_REALTEK |
- 						     BTUSB_WIDEBAND_SPEECH },
+ 	{ USB_DEVICE(0x2c4e, 0x0115), .driver_info = BTUSB_REALTEK |
 -- 
 2.34.1
 
