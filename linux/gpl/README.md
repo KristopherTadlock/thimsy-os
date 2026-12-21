@@ -8,11 +8,11 @@ the tree stay directory lines (decisions D6 and I9):
 | Path | What | Licence |
 |---|---|---|
 | `COPYING` | the GNU General Public License, version 2 | |
-| `generated/<family>/linux/patches/`, `generated/<family>/linux/config`, `generated/<family>/dts/` | ROCKNIX's kernel patches, kernel config and out-of-tree device trees for a family, written by `thimsy-import` (or by hand for RK3566 in Phase 2a), ROCKNIX's file names kept, each with a provenance line | GPL-2.0 (`COPYING`) |
+| `generated/<family>/linux/patches/`, `generated/<family>/linux/config`, `generated/<family>/dts/` | ROCKNIX's kernel patches, kernel config and out-of-tree device trees for a family, written by `thimsy-import` (RK3566 from ROCKNIX `20261202`, `generated/rk3566/PROVENANCE`), ROCKNIX's file names kept, each with a provenance line | GPL-2.0 (`COPYING`) |
 | `board/<family>/linux/patches/` | FlipBase's kernel patches for the family and Thimsy's | GPL-2.0 (`COPYING`) |
 | `board/<family>/uboot/patches/` | FlipBase's U-Boot series and Thimsy's U-Boot fixes | GPL-2.0+ (U-Boot's licence) |
 | `package/` | Buildroot recipes ported from GPL sources (ROCKNIX's `package.mk` files, Buildroot's own recipes such as `thimsy-ffmpeg` from `package/ffmpeg/ffmpeg.mk`, `rocknix-joypad` later) | GPL-2.0 (`COPYING`), as Buildroot's own recipes |
-| `patches/<package>/` | Thimsy's patches to third-party packages, read through `BR2_GLOBAL_PATCH_DIR` | **each patch under the licence of the package it patches**: GPL-3.0 for RetroArch, zlib for SDL, GPL-2.0+ for PPSSPP, and so on |
+| `patches/<package>/` | Thimsy's patches to third-party packages, read through `BR2_GLOBAL_PATCH_DIR`; also `<package>/<version>/<package>.hash` for a download Buildroot has no hash for (`linux/7.3.5/`, `uboot/2026.10/`, DECISIONS.md P2A-3) | **each patch under the licence of the package it patches**: GPL-3.0 for RetroArch, zlib for SDL, GPL-2.0+ for PPSSPP, and so on |
 
 So `linux/gpl/` is "copyleft and third-party patches", not "GPL-2.0 only".
 Every patch file starts with an SPDX line naming its licence

@@ -223,8 +223,7 @@ TEST(CanvasTurn, EffectHalfTurnIsTheOtherHalfOfTheFragmentTurn) {
         } else {
             ct::rotationMatrix(installDeg, out);
         }
-        if (flipH) { out[0] = -out[0]; out[2] = -out[2]; }
-        if (flipV) { out[1] = -out[1]; out[3] = -out[3]; }
+        ct::applyPanelFlips(out, flipH, flipV);   // as initShaders and drmBuildInstallMatrix
     };
     // The shader's sampling (NanoMenuShaders.cpp) of the fragment a logical point lands on.
     auto sample = [](const float m[4], int contentDeg, bool xFlip, bool yFlip, Ndc p) {

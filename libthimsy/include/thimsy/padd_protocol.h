@@ -347,7 +347,8 @@ inline std::string padOpenValue(long long nowMs, std::string_view id) {
 inline constexpr long long kFnHoldFreshMs = 10000;
 
 // kFnHoldKey's value while the hold runs: the CLOCK_MONOTONIC ms it began; "0" when none does.
-inline std::string fnHoldValue(long long sinceMs) { return std::to_string(sinceMs); }
+// A hold beginning at monotonic 0 publishes "1", not the no-hold "0" parseFnHold refuses.
+inline std::string fnHoldValue(long long sinceMs) { return std::to_string(sinceMs < 1 ? 1 : sinceMs); }
 
 // Reads kFnHoldKey's value: true with the hold's start for a positive decimal ms, false for "0",
 // unset or anything else.

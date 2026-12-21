@@ -1,0 +1,94 @@
+"""Tests of linux/tools/kernel_patches.py: a hardware target's kernel and U-Boot patches apply
+as Buildroot applies them, at zero fuzz (BUILD-12).
+
+The whole-series check needs the pinned tarballs and GNU patch: set THIMSY_KERNEL_TARBALL to
+linux-7.3.5.tar.xz and THIMSY_UBOOT_TARBALL to u-boot-2026.10.tar.bz2 (for example from
+$THIMSY_WORK/dl/linux/ and dl/uboot/); without them those tests are skipped.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import unittest
+from pathlib import Path
+
+LINUX = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(LINUX / "tools"))
+
+import kernel_patches  # noqa: E402
+
+HAVE_PATCH = shutil.which("patch") is not None
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = kernel_patches.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class SeriesTest(unittest.TestCase):
+    def test_rk3566_kernel_series_in_buildroots_order(self):
+        version, patches = kernel_patches.series("thimsy_rk3566_hw", "linux")
+        self.assertEqual(version, "7.3.5")
+        rel = [p.relative_to(LINUX).as_posix() for p in patches]
+        gen = LINUX / "gpl" / "generated" / "rk3566" / "linux"
+        want = ["gpl/generated/rk3566/linux/patches/" + n
+                for n in (gen / "series").read_text(encoding="utf-8").split()]
+        board = sorted(p.name for p in (LINUX / "gpl" / "board" / "rk3566" / "linux" / "patches").glob("*.patch"))
+        want += ["gpl/board/rk3566/linux/patches/" + n for n in board]
+        # The generated series is scripts/unpack's order, which is BR2_LINUX_KERNEL_PATCH's
+        # folders in order and each folder in C-locale order; Thimsy's patches come last.
+        self.assertEqual(rel, want)
+        self.assertEqual(board, ["0102-soc-rockchip-pm-config.patch",
+                                 "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
+
+    def test_uboot_series(self):
+        version, patches = kernel_patches.series("thimsy_rk3566_hw", "uboot")
+        self.assertEqual(version, "2026.10")
+        self.assertEqual([p.name for p in patches], ["0900-rockchip-export-the-boot-mode-and-power-on-source.patch"])
+
+    def test_list_and_usage(self):
+        code, out, _err = run("list", "thimsy_qemu_aarch64_hw")
+        self.assertEqual((code, out), (0, ""))
+        code, _out, err = run("check", "nope")
+        self.assertEqual(code, 2)
+        self.assertIn("unknown target", err)
+        code, _out, err = run("check", "thimsy_rk3566_hw", "--tarball", str(LINUX / "README.md"))
+        self.assertEqual(code, 2)
+        self.assertIn("is not linux-7.3.5.tar.xz", err)
+
+    def test_refreshed_patches_say_so(self):
+        # rocknix.json's "refreshed" list and the patches' provenance lines agree.
+        rj = json.loads((LINUX / "generated" / "rk3566" / "rocknix.json").read_text(encoding="utf-8"))
+        listed = set(rj["linux"].get("refreshed", {}).get("patches", {}))
+        root = LINUX / "gpl" / "generated" / "rk3566" / "linux" / "patches"
+        said = {p.relative_to(root).as_posix() for p in root.glob("*/*.patch")
+                if p.read_text(encoding="utf-8").split("\n", 1)[0].endswith("refreshed to zero fuzz on linux-7.3.5")}
+        self.assertEqual(listed, said)
+        self.assertTrue(said, "the 20261202 import has ten refreshed patches")
+
+
+@unittest.skipUnless(HAVE_PATCH, "GNU patch is not on PATH")
+class WholeSeriesTest(unittest.TestCase):
+    def check(self, env, package):
+        tarball = os.environ.get(env)
+        if not tarball:
+            self.skipTest("%s is not set" % env)
+        code, out, err = run("check", "thimsy_rk3566_hw", "--package", package, "--tarball", tarball)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(" 0 fail at -F0 -g0 -p1 -t -N", out)
+
+    def test_rk3566_kernel_series_applies_at_zero_fuzz(self):
+        self.check("THIMSY_KERNEL_TARBALL", "linux")
+
+    def test_rk3566_uboot_series_applies_at_zero_fuzz(self):
+        self.check("THIMSY_UBOOT_TARBALL", "uboot")
+
+
+if __name__ == "__main__":
+    unittest.main()

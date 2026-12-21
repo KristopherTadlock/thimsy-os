@@ -241,3 +241,47 @@ TEST(ShaderOverride, AnIdThatIsNotAnIdentifierIsNotWritten) {
     strcpy(e[1].id, "_SCANLINE_WEIGHT2");
     EXPECT_NE(format(e).find("param _SCANLINE_WEIGHT2 2.0\n"), std::string::npos);
 }
+
+// Where the Parameters rows take their values from (gs_param_rows_source): the menu's rule, so a
+// slider confirm always writes back the preset's whole set of values, never the meta's defaults
+// over its saved ones or another preset's values into its file.
+TEST(ShaderOverride, TheRowsTakeThisPresetsValuesOrItsOwnFile) {
+    const std::string mine = std::string(kPreset) + "\n";
+    const std::string other = "/data/media/0/GammaShader/crt/other.slangp\n";
+    const std::string ovr = format(entries());
+    const std::string otherOvr = format(entries(), "/data/media/0/GammaShader/crt/other.slangp");
+    auto source = [](const char* canonical, gs_rows_file ownerState, const std::string& owner,
+                     gs_rows_file valuesState, gs_rows_file ovrState, const std::string& ovrText) {
+        return gs_param_rows_source(canonical, ownerState, owner.data(), owner.size(), valuesState, ovrState,
+                                    ovrText.data(), ovrText.size());
+    };
+    // The owner file names this preset: .shader_params is its set (the override file aside).
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_VALUES);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_VALUES);
+    // No owner file (from before it existed): the values are this preset's, as the migration reads them.
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_VALUES);
+    // The owner names another preset (the Settings tree's row changed it): never its values.
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_OVERRIDE);
+    // ... and a bad override file (another preset's copied over it, or unreadable) hides the rows.
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, otherOvr), GS_ROWS_HIDE);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, "garbage\n"),
+              GS_ROWS_HIDE);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_BAD, ""), GS_ROWS_HIDE);
+    // An owner file there but unreadable says nothing: not the values, the override file instead.
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_BAD, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_BAD, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_OVERRIDE);
+    // This preset's, but no .shader_params to read whole (deleted, or over the limit): the
+    // override file too, the defaults alone not being the whole set.
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_ABSENT, GS_ROWS_FILE_READ, ovr), GS_ROWS_OVERRIDE);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_BAD, GS_ROWS_FILE_BAD, ""), GS_ROWS_HIDE);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_ABSENT, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
+    // A preset path with a trailing \r\n in the owner file is still this preset's; a prefix is not.
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, std::string(kPreset) + "\r\n", GS_ROWS_FILE_READ,
+                     GS_ROWS_FILE_ABSENT, ""), GS_ROWS_VALUES);
+    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, std::string(kPreset).substr(0, 20) + "\n", GS_ROWS_FILE_READ,
+                     GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
+    // The preset is gone: the defaults, which no confirm saves (the menu names no preset then).
+    EXPECT_EQ(source("", GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_DEFAULTS);
+    EXPECT_EQ(source(nullptr, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_DEFAULTS);
+}

@@ -251,6 +251,12 @@ class FakeServices : public Services {
         *mask = jailMask;
         *dirs = jailDirs;
     }
+    // A log in Nano's own folder given before a spawn opens it (Session::giveNanoLog): recorded;
+    // true, as on a device or in a test root, so the spawn must not create it.
+    bool giveNanoLog(const std::string& name) override {
+        givenLogs.push_back(name);
+        return true;
+    }
 
     // Ends a child the fake spawned (if still running) and runs its exit callback with status st,
     // or with what killed it.
@@ -281,6 +287,7 @@ class FakeServices : public Services {
     std::vector<std::string> jailDirs{"/sys/class/typec"};
     std::vector<SpawnSpec> spawned;
     std::vector<pid_t> spawnedPids;
+    std::vector<std::string> givenLogs;
     std::map<pid_t, ExitFn> exits;
     std::set<int> watched;
     std::vector<std::string> logs, requests, answers;
@@ -778,6 +785,10 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_TRUE(g.newSession);
     EXPECT_TRUE(static_cast<bool>(g.preExec));
     EXPECT_EQ(g.logFile, services.root() + "/run/thimsy/log/nano/game.log");
+    // game.log is in Nano's folder: given again first, then opened without O_CREAT, so root never
+    // makes it there (PR #98 review).
+    EXPECT_EQ(services.givenLogs, (std::vector<std::string>{"game.log"}));
+    EXPECT_TRUE(g.logMustExist);
     EXPECT_TRUE(hasEntry(g.env, "GALLIUM_DRIVER=softpipe"));
     EXPECT_TRUE(hasEntry(g.env, "SDL_VIDEODRIVER=kmsdrm"));
     EXPECT_TRUE(hasEntry(g.env, "LANG=en_US.UTF-8"));
@@ -836,6 +847,8 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_KIND=retroarch"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-1"));
     EXPECT_EQ(st.logFile, services.root() + "/run/thimsy/log/stage.log");
+    EXPECT_FALSE(st.logMustExist);   // root's own log folder: made as usual
+    EXPECT_TRUE(services.givenLogs.empty());
     const pid_t stage = services.spawnedPids[0];
     EXPECT_EQ(key("sys.thimsy.stage.pid"), std::to_string(stage));
     EXPECT_EQ(services.answers.back(), "1:ok");
@@ -852,6 +865,8 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     host->fdReady(chan);
     ASSERT_EQ(services.spawned.size(), 2u);
     const pid_t game = services.spawnedPids[1];
+    EXPECT_TRUE(services.spawned[1].logMustExist);
+    EXPECT_EQ(services.givenLogs, (std::vector<std::string>{"game.log"}));
     EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock"));
     EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_RESCUE_SOCK=/run/thimsy/rescue.sock"));
     bool gotFd = false;
