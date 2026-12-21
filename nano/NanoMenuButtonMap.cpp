@@ -308,8 +308,6 @@ static std::string raHistoryPath(const BmapPlaces& places) {
     return h;
 }
 
-// The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
-// raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
 // The browser rows' platform part (CU-BROWSER). A platform that lists its browsers itself (Linux:
 // the runnable browser definitions, Cog among them) gives the default browser packages and their
 // names, and those browsers have no bookmarks; the firmware lists none, so gammapad's default
@@ -327,6 +325,8 @@ static void browserInputs(bmap::ContextInputs* in) {
     in->browserTabs = platform.has(nanoplat::Cap::BrowserTabs);
 }
 
+// The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
+// raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
 static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPlaces& places,
                                          std::string (*raw)(const std::string&)) {
     bmap::OverAppState s;

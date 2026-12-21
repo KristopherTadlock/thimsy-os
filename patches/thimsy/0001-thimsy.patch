@@ -50046,7 +50046,7 @@ index 88e7cae6699..f81a563fdce 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..9c08da1b748
+index 00000000000..d71aef540ea
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 @@ -0,0 +1,832 @@
@@ -50360,8 +50360,6 @@ index 00000000000..9c08da1b748
 +    return h;
 +}
 +
-+// The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
-+// raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
 +// The browser rows' platform part (CU-BROWSER). A platform that lists its browsers itself (Linux:
 +// the runnable browser definitions, Cog among them) gives the default browser packages and their
 +// names, and those browsers have no bookmarks; the firmware lists none, so gammapad's default
@@ -50379,6 +50377,8 @@ index 00000000000..9c08da1b748
 +    in->browserTabs = platform.has(nanoplat::Cap::BrowserTabs);
 +}
 +
++// The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
++// raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
 +static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPlaces& places,
 +                                         std::string (*raw)(const std::string&)) {
 +    bmap::OverAppState s;
