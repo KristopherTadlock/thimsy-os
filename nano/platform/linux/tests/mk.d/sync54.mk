@@ -8,5 +8,7 @@
 PLAT_NANO_SRCS_emulators_test += NanoOwnedFiles.cpp
 PLAT_NANO_SRCS_launcher_test += NanoOwnedFiles.cpp
 PLAT_NANO_SRCS_linuxplatform_test += NanoOwnedFiles.cpp
+# Parity item 4's overlay_launch_test links Launcher.cpp's set (overlay-launch.mk), so this too.
+PLAT_NANO_SRCS_overlay_launch_test += NanoOwnedFiles.cpp
 # HotkeyPaths.cpp reads the launcher's running list through the platform (slice 3).
 PLAT_NANO_SRCS_hotkeypaths_test += NanoPlatform.cpp
