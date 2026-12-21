@@ -109,6 +109,9 @@ bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& di
     FILE* fp = nullptr;
     png_structp png = nullptr;
     png_infop info = nullptr;
+    // Made before setjmp: libpng's longjmp on an error must not skip a destructor.
+    std::vector<png_bytep> rows(h);
+    for (uint32_t y = 0; y < h; ++y) rows[y] = static_cast<png_bytep>(map) + static_cast<size_t>(y) * stride;
     if (makeDirs(dir)) {
         tmp = dir + "/." + fileName(when) + "." + std::to_string(getpid()) + "." +
               std::to_string(gTmpSeq.fetch_add(1)) + ".tmp";
@@ -134,9 +137,6 @@ bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& di
                          PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
             png_write_info(png, info);
             png_set_filler(png, 0, PNG_FILLER_AFTER);
-            std::vector<png_bytep> rows(h);
-            for (uint32_t y = 0; y < h; ++y)
-                rows[y] = static_cast<png_bytep>(map) + static_cast<size_t>(y) * stride;
             png_write_image(png, rows.data());
             png_write_end(png, info);
             ok = fflush(fp) == 0 && fsync(fileno(fp)) == 0;
