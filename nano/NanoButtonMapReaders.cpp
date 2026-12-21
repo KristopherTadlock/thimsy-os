@@ -17,6 +17,8 @@
 // Each reader follows its emulator's source at the version Thimsy ships; the file:line references
 // are in button_map_overlay_plan.md §3.
 
+#define LOG_TAG "GammaOSNano"
+
 #include "NanoButtonMapReaders.h"
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 
@@ -26,6 +28,7 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <log/log.h>
 #include <zlib.h>
 
 #include <algorithm>
@@ -440,6 +443,28 @@ bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::strin
 
 namespace {
 
+// devicePath is a plain file (not a link, not a folder) that readAppFile could not read: larger than
+// the limit, not readable, or in an app folder that is a link. Logged, so a map that shows none of the
+// player's binds can be told from logcat (bmapsize56: Azahar's 1 MB SharedPreferences, read as no file,
+// made its map "Not mapped in Azahar").
+bool settingsUnread(const ReaderEnv& env, const std::string& devicePath) {
+    const std::string full = devicePath.empty() ? std::string() : fullPath(env, devicePath);
+    struct stat st;
+    if (full.empty() || lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    ALOGW("buttonmap: %s could not be read (%lld bytes)", devicePath.c_str(), (long long)st.st_size);
+    return true;
+}
+
+// The map when the emulator's settings file is there but unread: not known, and saying so. Never its
+// defaults, a first-run table or "not mapped", which would be shown as the player's own.
+ReadResult settingsUnreadResult(ReadResult res, const std::string& emulator) {
+    res.source = Source::kUnknown;
+    res.binds.clear();
+    res.notMappedWhere.clear();
+    res.notes.insert(res.notes.begin(), emulator + "'s settings file could not be read");
+    return res;
+}
+
 // Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...,
 // or the same on the card's own mount, /mnt/media_rw/<card>/emulator_config/... (GAMMAOS (Thimsy):
 // Nano's links name that when the emulators can write there, sdcard_speed_findings.md).
@@ -687,7 +712,7 @@ std::string get(const Cfg& c, const std::string& k, const std::string& def = std
 
 bool overlay(const ReaderEnv& env, const std::string& path, Cfg* into) {
     std::string t;
-    if (!readAppFile(env, path, &t, 1u << 20)) return false;
+    if (!readAppFile(env, path, &t, appdef::kMaxSettingsFile)) return false;
     for (const auto& kv : parseCfg(t)) (*into)[kv.first] = kv.second;
     return true;
 }
@@ -1058,7 +1083,9 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
 
     const ReaderPaths& paths = env.paths;
     Cfg cfg;
-    const bool haveCfg = overlay(env, env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig, &cfg);
+    const std::string raCfg = env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig;
+    const bool haveCfg = overlay(env, raCfg, &cfg);
+    if (!haveCfg && settingsUnread(env, raCfg)) return settingsUnreadResult(res, "RetroArch");
     res.source = haveCfg ? Source::kConfig : Source::kDefaults;
     std::string cfgDir = raRawOf(env, get(cfg, "rgui_config_directory"));
     if (cfgDir.empty() || cfgDir == "default") cfgDir = paths.raConfigDir.empty() ? std::string(kRaCfgDir) : paths.raConfigDir;
@@ -1463,7 +1490,10 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
             res.notes.push_back("Game settings: " + id);
         }
     }
-    if (!have) have = readAppFile(env, sys + "controls.ini", &text, 1u << 20);
+    if (!have) {
+        have = readAppFile(env, sys + "controls.ini", &text, appdef::kMaxSettingsFile);
+        if (!have && settingsUnread(env, sys + "controls.ini")) return settingsUnreadResult(res, "PPSSPP");
+    }
     const Ini ini = have ? parseIni(text) : Ini();
     auto sec = ini.find("ControlMapping");
     if (sec == ini.end()) {
@@ -2223,15 +2253,19 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
     res.console = wii ? "wii" : "gc";
     std::string dir;
     std::string text;
+    std::string unread;   // a controller file that is there but could not be read
     for (const char* d : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
                           "/storage/emulated/0/dolphin-emu/Config"}) {
         std::string t;
-        if (readMovedAppFile(env, std::string(d) + (wii ? "/WiimoteNew.ini" : "/GCPadNew.ini"), &t, 512u << 10)) {
+        const std::string f = std::string(d) + (wii ? "/WiimoteNew.ini" : "/GCPadNew.ini");
+        if (readMovedAppFile(env, f, &t, appdef::kMaxSettingsFile)) {
             dir = d;
             text = t;
             break;
         }
+        if (unread.empty() && settingsUnread(env, throughMoveLinks(env, f))) unread = f;
     }
+    if (dir.empty() && !unread.empty()) return settingsUnreadResult(res, "Dolphin");
     std::map<std::string, std::string> section, gcSection, controls, core;
     if (!dir.empty()) {
         const Ini ini = parseIni(text);
@@ -2265,7 +2299,7 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
         // the game is not known (a GameCube game then reads it).
         if (wii && (unknown || (core.count("SIDevice0") && trim(core["SIDevice0"]) == "6"))) {
             std::string gt;
-            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, 512u << 10)) {
+            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, appdef::kMaxSettingsFile)) {
                 const Ini gi = parseIni(gt);
                 if (auto g = gi.find("GCPad1"); g != gi.end()) gcSection = g->second;
             }
@@ -2491,13 +2525,22 @@ ReadResult readAzahar(const ReaderEnv& env, const Context&) {
     res.emulatorName = "Azahar";
     res.console = "n3ds";
     std::string xml;
-    const Prefs p = readAppFile(env, appdef::kAzaharPrefs, &xml, 1u << 20) ? parsePrefs(xml) : Prefs();
+    // Its SharedPreferences hold its game list too (a <set name="Games">, about 1 MB for 110 games):
+    // read to the settings limit. One that is there but unread says so: without it neither the user
+    // folder (config.ini) nor whether 2127 moved the binds is known, so "not mapped" would be a guess.
+    if (!readAppFile(env, appdef::kAzaharPrefs, &xml, appdef::kMaxSettingsFile)) {
+        xml.clear();
+        if (settingsUnread(env, appdef::kAzaharPrefs)) return settingsUnreadResult(res, "Azahar");
+    }
+    const Prefs p = xml.empty() ? Prefs() : parsePrefs(xml);
     // 2127.0 on: config.ini in the user folder. Its own binds once 2127 has run (it moved the
     // SharedPreferences' ones there: InputMapping_Migrated); before that the SharedPreferences below.
     {
         std::string uri, ini;
         const std::string dir = azaharDir(xml, &uri);
-        const bool haveIni = !dir.empty() && readAppFile(env, dir + "/config/config.ini", &ini, 1u << 20);
+        const std::string iniPath = dir.empty() ? std::string() : dir + "/config/config.ini";
+        const bool haveIni = !dir.empty() && readAppFile(env, iniPath, &ini, appdef::kMaxSettingsFile);
+        if (!haveIni && settingsUnread(env, iniPath)) return settingsUnreadResult(res, "Azahar");
         if (haveIni || p.get("InputMapping_Migrated") == "true") {
             ReadResult r2127 = res;
             static const char* const kIds[] = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "btn-select",
@@ -2639,7 +2682,7 @@ ReadResult readFlycast(const ReaderEnv& env, const Context&) {
     const std::string home = flycastHomeAt(env.root, &prefs);
     std::string mapDir = home + "/mappings";
     std::string emu;
-    if (!home.empty() && readAppFile(env, home + "/emu.cfg", &emu, 256u << 10)) {
+    if (!home.empty() && readAppFile(env, home + "/emu.cfg", &emu, appdef::kMaxSettingsFile)) {
         const std::string mp = iniValue(emu, "config", "Dreamcast.MappingsPath");
         if (!mp.empty() && mp[0] == '/') mapDir = mp;
     }
@@ -2713,7 +2756,8 @@ ReadResult readArmsx2(const ReaderEnv& env, const Context& ctx) {
     res.emulatorName = "ARMSX2";
     res.console = "ps2";
     std::string xml;
-    const bool have = readAppFile(env, appdef::kArmsx2Prefs, &xml, 2u << 20);
+    const bool have = readAppFile(env, appdef::kArmsx2Prefs, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, appdef::kArmsx2Prefs)) return settingsUnreadResult(res, "ARMSX2");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     const std::string game = ctx.romPath.empty() ? std::string() : "game." + stemOf(ctx.romPath) + ".";
@@ -2807,7 +2851,8 @@ ReadResult readVita3k(const ReaderEnv& env, const Context&) {
     res.emulatorName = "Vita3K";
     res.console = "vita";
     std::string text;
-    const bool have = readAppFile(env, appdef::kVita3kConfig, &text, 1u << 20);
+    const bool have = readAppFile(env, appdef::kVita3kConfig, &text, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, appdef::kVita3kConfig)) return settingsUnreadResult(res, "Vita3K");
     res.source = have ? Source::kConfig : Source::kDefaults;
     std::vector<int> binds = have ? yamlIntList(text, "controller-binds") : std::vector<int>();
     std::vector<int> axes = have ? yamlIntList(text, "controller-axis-binds") : std::vector<int>();
@@ -2911,8 +2956,10 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
     res.console = "nds";
     std::string text;
     njson::Value v;
-    const bool parsed = readAppFile(env, "/data/data/me.magnum.melondualds/files/controller_config.json", &text, 1u << 20) &&
-                        njson::parse(text, &v) && v.isObject();
+    static const char* const kMelonControls = "/data/data/me.magnum.melondualds/files/controller_config.json";
+    const bool gotFile = readAppFile(env, kMelonControls, &text, appdef::kMaxSettingsFile);
+    if (!gotFile && settingsUnread(env, kMelonControls)) return settingsUnreadResult(res, "WatermelonDS");
+    const bool parsed = gotFile && njson::parse(text, &v) && v.isObject();
     const njson::Value* list = parsed ? v.find("inputMapper") : nullptr;
     bool ok = list && list->isArray();
     // The app parses the whole file or uses its defaults: an unknown input name fails it all.
@@ -3099,7 +3146,9 @@ ReadResult readDrastic(const ReaderEnv& env, const Context&) {
     res.emulatorName = "DraStic";
     res.console = "nds";
     std::string xml;
-    const bool have = readAppFile(env, "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml", &xml, 1u << 20);
+    static const char* const kDrasticPrefs = "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml";
+    const bool have = readAppFile(env, kDrasticPrefs, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, kDrasticPrefs)) return settingsUnreadResult(res, "DraStic");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     // Which of DraStic's profiles is active is not stored where Nano can read it.
@@ -3446,9 +3495,11 @@ ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
     const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
     std::string profile = "Android Gamepad";
     std::string xml;
-    if (readAppFile(env, appdef::kMupenPrefs, &xml, 1u << 20)) {
+    if (readAppFile(env, appdef::kMupenPrefs, &xml, appdef::kMaxSettingsFile)) {
         const Prefs g = parsePrefs(xml);
         if (g.values.count("controllerProfile1")) profile = g.get("controllerProfile1");
+    } else if (settingsUnread(env, appdef::kMupenPrefs)) {
+        return settingsUnreadResult(res, "M64Plus FZ");   // which profile is player 1's is not known
     }
     if (!ctx.romPath.empty()) {
         const std::string md5 = fileMd5(env, ctx.romPath);
@@ -3469,10 +3520,13 @@ ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
     std::string map;
     bool found = false;
     std::string user;
-    if (readAppFile(env, "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg", &user, 512u << 10)) {
+    static const char* const kM64Profiles = "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg";
+    if (readAppFile(env, kM64Profiles, &user, appdef::kMaxSettingsFile)) {
         const Ini ini = parseIni(user);
         auto s = ini.find(profile);
         if (s != ini.end() && s->second.count("map")) { map = s->second.at("map"); found = true; }
+    } else if (settingsUnread(env, kM64Profiles)) {
+        return settingsUnreadResult(res, "M64Plus FZ");   // the user's profiles, the player's among them
     }
     for (const auto& b : kM64BuiltIn)
         if (!found && profile == b.first) { map = b.second; found = true; }
@@ -3513,8 +3567,9 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
     res.drawing = "-";   // a pointer-and-click table, not a drawing
     std::string text;
     const bool sdl = env.paths.sdlPads;
-    const bool have = readAppFile(env, env.paths.scummvmIni.empty() ? std::string(appdef::kScummvmIni) : env.paths.scummvmIni,
-                                  &text, 1u << 20);
+    const std::string iniPath = env.paths.scummvmIni.empty() ? std::string(appdef::kScummvmIni) : env.paths.scummvmIni;
+    const bool have = readAppFile(env, iniPath, &text, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, iniPath)) return settingsUnreadResult(res, "ScummVM");
     const Ini ini = have ? parseIni(text) : Ini();
     auto km = ini.find("keymapper");
     res.source = km != ini.end() ? Source::kConfig : Source::kDefaults;
@@ -3590,7 +3645,9 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     res.emulatorName = "SeedlessDS";
     res.console = "nds";
     std::string xml;
-    const bool have = readAppFile(env, "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", &xml, 1u << 20);
+    static const char* const kSeedlessKeymap = "/data/data/com.seedlessds.app/shared_prefs/keymap.xml";
+    const bool have = readAppFile(env, kSeedlessKeymap, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, kSeedlessKeymap)) return settingsUnreadResult(res, "SeedlessDS");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     static const char* const kDs[12] = {"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b",
@@ -3611,7 +3668,7 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
         {0, aaxis::kHatY, -1}, {1, aaxis::kHatY, 1}, {2, aaxis::kHatX, -1}, {3, aaxis::kHatX, 1}};
     for (const auto& f : kFixed) addIn(&bindFor(&res.binds, kDs[f.i])->in, Input::axis(f.axis, f.dir));
     std::string cfg;
-    const bool analogTriggers = !readAppFile(env, appdef::kSeedlessPrefs, &cfg, 1u << 20) ||
+    const bool analogTriggers = !readAppFile(env, appdef::kSeedlessPrefs, &cfg, appdef::kMaxSettingsFile) ||
                                 parsePrefs(cfg).get("_AnalogTriggers", "true") != "false";
     if (analogTriggers) {
         addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
@@ -3638,8 +3695,10 @@ ReadResult readHakuX(const ReaderEnv& env, const Context&) {
     njson::Value v;
     const njson::Value* bind = nullptr;
     std::string used;
-    if (readAppFile(env, "/data/data/com.rfandango.haku_x/files/controllers.json", &text, 1u << 20) &&
-        njson::parse(text, &v) && v.isObject()) {
+    static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
+    const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
+    if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
+    if (gotFile && njson::parse(text, &v) && v.isObject()) {
         const njson::Value* profiles = v.find("profiles");
         char model[320];
         snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
@@ -3793,7 +3852,7 @@ void joey64DefaultHotkeys(ReadResult* res) {
 void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
     std::string text;
     njson::Value v;
-    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, 256u << 10) ||
+    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, appdef::kMaxSettingsFile) ||
         !njson::parse(text, &v) || !v.isObject()) {
         joey64DefaultHotkeys(res);
         return;
@@ -3834,7 +3893,7 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
     const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
     std::string text;
     njson::Value all;
-    const bool haveAll = readAppFile(env, dir + "all.json", &text, 512u << 10) && njson::parse(text, &all) &&
+    const bool haveAll = readAppFile(env, dir + "all.json", &text, appdef::kMaxSettingsFile) && njson::parse(text, &all) &&
                          all.isObject();
     const njson::Value* players = haveAll ? all.find("players") : nullptr;
     const njson::Value* p1 = players && players->isArray() && !players->arr.empty() ? &players->arr[0] : nullptr;
@@ -3844,6 +3903,7 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
     // unread, not a Joey64 that was never set up: no first-run table is shown as theirs (review 52).
     struct stat allSt;
     if (!haveAll && lstat(fullPath(env, dir + "all.json").c_str(), &allSt) == 0) {
+        ALOGW("buttonmap: %sall.json could not be read (%lld bytes)", dir.c_str(), (long long)allSt.st_size);
         res.source = Source::kUnknown;
         res.notes.push_back("Joey64's controls file could not be read");
         joey64Hotkeys(env, &res);
@@ -4074,7 +4134,8 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
     res.console = "saturn";
     std::map<int, int> map;
     std::string text;
-    if (!readAppFile(env, kYabaKeymap, &text, 1u << 20)) {
+    if (!readAppFile(env, kYabaKeymap, &text, appdef::kMaxSettingsFile)) {
+        if (settingsUnread(env, kYabaKeymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
         res.source = Source::kDefaults;   // the app writes its pad's defaults on first use
         if (!yabaKeymap(yabaDeviceDefault(env.dev), &map)) map = yabaLoadDefault();
     } else if (yabaKeymap(text, &map)) {

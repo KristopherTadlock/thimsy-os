@@ -151,6 +151,12 @@ bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs
 // otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
 void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
 
+// An app's settings file as provisioning reads one (Azahar's SharedPreferences for its user folder
+// too): no link followed on the way or at the file, a plain file of one link, at most
+// appdef::kMaxSettingsFile (16 MB). false, and `out` empty, otherwise (bmapsize56 review: root once
+// read Azahar's preferences with no bound, through any link). The reading is NanoProvisionFile's.
+bool readSettingsFile(const std::string& path, std::string* out);
+
 // Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 // launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and
 // romPath: under the RetroArch config lock (not waited for: a busy lock leaves it to the next

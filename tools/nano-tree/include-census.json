@@ -117,6 +117,11 @@
     "nano:NanoBiosUtil.h"
    ]
   },
+  "NanoAppRefresh.cpp": {
+   "includes": [
+    "nano:NanoAppRefresh.h"
+   ]
+  },
   "NanoAppSuspendClient.cpp": {
    "includes": [
     "android:binder/Binder.h",
@@ -136,6 +141,7 @@
   },
   "NanoArcadeRemap.cpp": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoArcadeRemap.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoJson.h",
@@ -362,11 +368,13 @@
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDigest.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "NanoButtonMapReaders.h": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoButtonMap.h"
    ]
   },
@@ -698,6 +706,7 @@
     "nano:DrasticRunner.h",
     "nano:LibretroRunner.h",
     "nano:NanoAbxy.h",
+    "nano:NanoAppRefresh.h",
     "nano:NanoBacklight.h",
     "nano:NanoBootChime.h",
     "nano:NanoBtStable.h",
@@ -803,6 +812,17 @@
     "stub:compat/stubs/include/android/looper.h",
     "stub:compat/stubs/include/android/sensor.h",
     "stub:compat/stubs/include/binder/IBinder.h"
+   ]
+  },
+  "NanoMenuAppRefresh.cpp": {
+   "includes": [
+    "nano:NanoAppRefresh.h",
+    "nano:NanoHakuxSetup.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuUtils.h",
+    "nano:NanoSdMove.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuAudioBands.cpp": {
@@ -1722,6 +1742,7 @@
   "NanoMenuXmb.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoAppFiles.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
@@ -2015,6 +2036,7 @@
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
     "nano:NanoAppFiles.h",
+    "nano:NanoAppRefresh.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoButtonLabels.h",
     "nano:NanoDsLayoutApply.h",
@@ -5767,6 +5789,12 @@
     "nano:NanoLaunch.h"
    ]
   },
+  "test/unit/NanoAppRefresh_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAppRefresh.h"
+   ]
+  },
   "test/unit/NanoArcadeRemap_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6729,6 +6757,13 @@
    ],
    "needs": {}
   },
+  "NanoAppRefresh.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoAppSuspendClient.cpp": {
    "modules": [
     "gammaos-nano",
@@ -7337,6 +7372,27 @@
      "ui/PixelFormat.h",
      "ui/Rect.h",
      "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
+  "NanoMenuAppRefresh.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h"
     ]
    }
   },
@@ -9739,6 +9795,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAppRefresh_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoArcadeRemap_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10495,6 +10557,8 @@
    "NanoHakuxSetup.cpp": "",
    "NanoMaliSx2Upgrade.cpp": "",
    "NanoMenuMaliSx2.cpp": "",
+   "NanoAppRefresh.cpp": "",
+   "NanoMenuAppRefresh.cpp": "",
    "NanoScummvmList.cpp": "",
    "NanoMenuHakux.cpp": "",
    "NanoRomSeed.cpp": "",

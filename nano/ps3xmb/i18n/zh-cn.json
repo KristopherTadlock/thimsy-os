@@ -3594,6 +3594,7 @@
  "Key map profile %s": "键位配置 %s",
  "Macros not shown": "未显示宏",
  "Joey64's controls file could not be read": "无法读取 Joey64 的控制设置文件",
+ "%s's settings file could not be read": "无法读取 %s 的设置文件",
  "Mapping read from DraStic profile 1 (assumed)": "映射读取自 DraStic 配置 1（推测）",
  "Mapping: %s": "映射：%s",
  "No reader for %s": "暂不支持读取 %s",

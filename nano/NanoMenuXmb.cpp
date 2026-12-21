@@ -52,6 +52,7 @@
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"       // Emulators: which cores and apps can run here (W8-EMU)
 #include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
+#include "NanoAppFiles.h"     // appdef::kMaxSettingsFile: retroarch.cfg read for the disc save and state folders
 #include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
 #include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
 #include "NanoSystemsHeal.h"
@@ -4267,7 +4268,7 @@ std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& co
     const std::string content = nanolaunch::appVisiblePath(m3u);
     nanodiscs::SaveDir dir;
     dir.defaultDir = nanoseam::retroarchDefaultSaveDir();   // savefile_directory "default" (the Cube's)
-    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
+    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
     if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
     return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
 }
@@ -4279,7 +4280,7 @@ std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& c
     nanodiscs::SaveDir dir;
     dir.defaultDir = nanoseam::retroarchDefaultStateDir();   // savestate_directory "default" (the Cube's)
     dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
-    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
+    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
     if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
     return nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content);
 }

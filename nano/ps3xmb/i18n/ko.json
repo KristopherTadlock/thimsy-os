@@ -3594,6 +3594,7 @@
  "Key map profile %s": "키 맵 프로필 %s",
  "Macros not shown": "매크로는 표시되지 않음",
  "Joey64's controls file could not be read": "Joey64의 조작 설정 파일을 읽을 수 없습니다",
+ "%s's settings file could not be read": "%s의 설정 파일을 읽을 수 없습니다",
  "Mapping read from DraStic profile 1 (assumed)": "DraStic 프로필 1에서 읽은 매핑 (추정)",
  "Mapping: %s": "매핑: %s",
  "No reader for %s": "%s 설정을 읽을 수 없음",

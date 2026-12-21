@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Tuş eşleme profili %s",
  "Macros not shown": "Makrolar gösterilmiyor",
  "Joey64's controls file could not be read": "Joey64 kontrol dosyası okunamadı",
+ "%s's settings file could not be read": "%s ayar dosyası okunamadı",
  "Mapping read from DraStic profile 1 (assumed)": "Eşleme DraStic profil 1'den okundu (tahmini)",
  "Mapping: %s": "Eşleme: %s",
  "No reader for %s": "%s için okuyucu yok",

@@ -115,6 +115,8 @@ NanoAppFiles.cpp
 NanoHakuxSetup.cpp
 NanoMaliSx2Upgrade.cpp
 NanoMenuMaliSx2.cpp
+NanoAppRefresh.cpp
+NanoMenuAppRefresh.cpp
 NanoScummvmList.cpp
 NanoMenuHakux.cpp
 NanoRomSeed.cpp

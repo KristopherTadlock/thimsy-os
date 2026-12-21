@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Профиль раскладки %s",
  "Macros not shown": "Макросы не показаны",
  "Joey64's controls file could not be read": "Не удалось прочитать файл управления Joey64",
+ "%s's settings file could not be read": "Не удалось прочитать файл параметров %s",
  "Mapping read from DraStic profile 1 (assumed)": "Раскладка прочитана из профиля 1 DraStic (предположительно)",
  "Mapping: %s": "Раскладка: %s",
  "No reader for %s": "Нет модуля чтения для %s",

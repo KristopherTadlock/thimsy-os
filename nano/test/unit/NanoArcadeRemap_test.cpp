@@ -446,6 +446,17 @@ TEST(ArcadeRemap, NothingWhileRetroArchRunsOrRemapsAreOff) {
     EXPECT_FALSE(exists(f.remaps("FinalBurn Neo")));
 }
 
+// bmapsize56: a retroarch.cfg past 1 MB is still read (to Nano's settings limit, as the Button Map
+// reads it): remaps off there stay off, not taken for no file (RetroArch's default, remaps on).
+TEST(ArcadeRemap, LargeRetroArchConfigIsRead) {
+    Folder f;
+    std::string cfg = "auto_remaps_enable = \"false\"\nrgui_config_directory = \"" + f.cfgDir() + "\"\n";
+    while (cfg.size() <= (1u << 20) + 4096) cfg += "# " + std::string(8000, 'x') + "\n";
+    put(f.t / "retroarch.cfg", cfg);
+    EXPECT_EQ(Ran::kRemapsOff, beforeLaunch(f.launch("fbneo", kKof)));
+    EXPECT_FALSE(exists(f.remaps("FinalBurn Neo")));
+}
+
 // Game Options > Arcade Layout: Core default takes Thimsy's file away, Fight pad writes the fight
 // pad's device; the choice is stored per set.
 TEST(ArcadeRemap, ArcadeLayoutChoice) {

@@ -19,6 +19,7 @@
 // UI code, so host tests can use it.
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +28,12 @@ namespace android {
 
 // Emulator settings files and default folders.
 namespace appdef {
+// The most Nano reads of an app's own settings file (SharedPreferences XML, ini, cfg, yml, json) read
+// whole. Emulators keep their libraries and lists there: Azahar's SharedPreferences hold its game list
+// (1,066,080 bytes for about 110 games on the owner's Cube, test 56), ScummVM's ini a section per game,
+// PPSSPP's ini its recent games. A file past this is no settings file. Each is read once where it is
+// read (a map opening, a launch, a card change), never per frame (bmapsize56).
+inline constexpr size_t kMaxSettingsFile = 16u << 20;
 inline constexpr const char* kBackupRoot = "/storage/emulated/0/Nano Backup";
 inline constexpr const char* kEsdeInternal = "/storage/emulated/0/ES-DE";
 inline constexpr const char* kPpssppMemstickFile = "/data/data/org.ppsspp.ppsspp/files/memstick_dir.txt";

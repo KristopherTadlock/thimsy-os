@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "NanoAppFiles.h"
 #include "NanoButtonMap.h"
 
 namespace android {
@@ -108,18 +109,19 @@ ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog&
 
 // ---- shared pieces, exposed for the tests ----
 
-// A device path read under root: bounded (maxBytes), regular file, no link followed in the app's
+// A device path read under root: bounded (maxBytes; by default an app's settings file, which may
+// hold the app's library: appdef::kMaxSettingsFile), regular file, no link followed in the app's
 // folder. /sdcard and /storage/emulated/0 are read at /data/media/0, /data/user/0 at /data/data;
 // with env.paths.plainPaths (Linux) every absolute path is read as it is named.
 bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
-                 size_t maxBytes = 1u << 20);
+                 size_t maxBytes = appdef::kMaxSettingsFile);
 // devicePath with the links Move Emulator Files to microSD leaves on its way (Dolphin's folders)
 // replaced by the card folders they point to; "" when a link points anywhere but
 // <card>/emulator_config.
 std::string throughMoveLinks(const ReaderEnv& env, const std::string& devicePath);
 // readAppFile at throughMoveLinks(devicePath).
 bool readMovedAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
-                      size_t maxBytes = 1u << 20);
+                      size_t maxBytes = appdef::kMaxSettingsFile);
 // RetroArch-style "key = \"value\"" text: the value of the last line naming key ("" absent).
 std::string cfgValue(const std::string& text, const std::string& key, bool* found = nullptr);
 // An INI section's key ("" absent); section "" is before the first header.

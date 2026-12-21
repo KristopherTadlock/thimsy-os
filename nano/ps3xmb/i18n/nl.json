@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Toetsenprofiel %s",
  "Macros not shown": "Macro's niet getoond",
  "Joey64's controls file could not be read": "Het besturingsbestand van Joey64 kon niet worden gelezen",
+ "%s's settings file could not be read": "Het instellingenbestand van %s kon niet worden gelezen",
  "Mapping read from DraStic profile 1 (assumed)": "Toewijzing gelezen uit DraStic-profiel 1 (aangenomen)",
  "Mapping: %s": "Toewijzing: %s",
  "No reader for %s": "Instellingen van %s niet leesbaar",
