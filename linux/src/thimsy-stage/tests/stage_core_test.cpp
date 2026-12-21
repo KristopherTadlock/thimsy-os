@@ -786,6 +786,18 @@ TEST(StageCore, OverlayExitInBetweenEndsTheLaunchWithStatus4) {
     EXPECT_EQ(count(a, ActKind::StartOverlay), 0);
 }
 
+// The old game's ladder ended with it: its unkillable deadline (Killed + 10 s) does not fire in
+// Between, so only the 20 s switch timer ends a switch that never got its next game.
+TEST(StageCore, BetweenOutlivesTheOldGamesKillDeadline) {
+    Running r = betweenStage(false);
+    Acts a = r.core.onTick(200 + 10000 + 1);
+    EXPECT_EQ(count(a, ActKind::Exit), 0);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+    a = r.core.onTick(300 + 15000);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+}
+
 TEST(StageCore, BetweenTimerEndsTheLaunch) {
     Running r = betweenStage(false);
     Acts a = r.core.onTick(300 + 20000);
