@@ -876,6 +876,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPowerHold.h",
     "nano:NanoScreenCal.h",
     "nano:platform/seams/Dock.h",
     "nano:platform/seams/MenuFeed.h",
@@ -1048,6 +1049,7 @@
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPowerHold.h",
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
@@ -2871,7 +2873,9 @@
   "platform/host/FakePower.cpp": {
    "includes": [
     "nano:platform/host/FakePower.h",
-    "nano:platform/host/HostControl.h"
+    "nano:platform/host/HostControl.h",
+    "nano:platform/linux/SessionKeyWatch.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/FakePower.h": {
@@ -3453,6 +3457,7 @@
    "includes": [
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Power.h",
+    "nano:platform/linux/SessionKeyWatch.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3495,6 +3500,12 @@
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
+   ]
+  },
+  "platform/linux/SessionKeyWatch.h": {
+   "includes": [
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/sys/system_properties.h"
    ]
   },
   "platform/linux/Settings.cpp": {
@@ -5396,7 +5407,8 @@
     "gtest:gtest/gtest.h",
     "nano:platform/host/FakePower.h",
     "nano:platform/host/HostControl.h",
-    "nano:test/host/headless/tests/headless_test_util.h"
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "test/host/headless/tests/fake_settings_test.cpp": {
@@ -5956,6 +5968,12 @@
     "nano:NanoPadTransform.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoPowerHold_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPowerHold.h"
    ]
   },
   "test/unit/NanoPrompt_test.cpp": {
@@ -9674,6 +9692,12 @@
    "needs": {}
   },
   "test/unit/NanoPadTransform_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPowerHold_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

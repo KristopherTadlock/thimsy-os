@@ -484,6 +484,7 @@ test/unit/NanoPadActions_test.cpp
 test/unit/NanoPadLights_test.cpp
 test/unit/NanoPadMerge_test.cpp
 test/unit/NanoPadStandard_test.cpp
+test/unit/NanoPowerHold_test.cpp
 test/unit/NanoPrompt_test.cpp
 test/unit/NanoProvisionFile_test.cpp
 test/unit/NanoRaConfig_test.cpp

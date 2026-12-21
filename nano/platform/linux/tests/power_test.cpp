@@ -370,3 +370,18 @@ TEST_F(PowerTest, PowerHoldCountIsTakenOncePerChange) {
     ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "0"), 0);
     EXPECT_FALSE(p->shutdownStarted());
 }
+
+// No count when this Nano starts (the session writes the key at its first long press): the key's
+// first value is a hold. A shutdown flag that is not there is off, and is read again when it moves.
+TEST_F(PowerTest, PowerHoldCountCreatedAfterTheStartIsAHold) {
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    EXPECT_FALSE(p->takePowerHold());  // no key: records "" (no count)
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_FALSE(p->shutdownStarted());
+    ASSERT_EQ(property_set("sys.thimsy.key.power_long", "1"), 0);
+    EXPECT_TRUE(p->takePowerHold());
+    EXPECT_FALSE(p->takePowerHold());
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "1"), 0);
+    EXPECT_TRUE(p->shutdownStarted());
+    EXPECT_TRUE(p->shutdownStarted());  // unchanged: the cached answer
+}

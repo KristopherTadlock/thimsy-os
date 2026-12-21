@@ -7,9 +7,9 @@ these checks read the sources, as test_sysinfo.py's do. What they pin: the sessi
 press fires for Nano or a game; the answers are non-pure on nanoplat::Power (the firmware keeps
 the defaults, so Android is unchanged and no firmware file is touched); Linux and the host fake
 answer from the session's keys; the home opens Quick Menu > Power on a taken hold, the overlay
-toggles, and a started shutdown lets the held game go. The count's once-per-change behaviour is
-power_test.cpp's and fake_power_test.cpp's; the overlay's raise/hide is the overlay_power_hold
-scenario's.
+toggles, and a started shutdown lets the held game go. The decision itself is NanoPowerHold.h's,
+run by test/unit/NanoPowerHold_test.cpp; the count's once-per-change behaviour is power_test.cpp's
+and fake_power_test.cpp's; the overlay's raise/hide is the overlay_power_hold scenario's.
 """
 
 import pathlib
@@ -45,26 +45,45 @@ class TestPowerHold(unittest.TestCase):
             src = read(path)
             self.assertIn("sys.thimsy.key.power_long", src, path)
             self.assertIn("sys.thimsy.shutdown_started", src, path)
-            self.assertIn("powerHoldSeen_", src, path)
+            # One rule for both: Linux's watches, read only when the key's serial moves.
+            self.assertIn("sessionkeys::CountWatch", src, path)
+            self.assertIn("sessionkeys::FlagWatch", src, path)
+            self.assertNotIn("property_get(kPowerLongKey", src, path)
+            self.assertNotIn("property_get_bool(kShutdownStartedKey", src, path)
+
+    def test_watches_read_only_on_a_serial_change(self):
+        src = read("nano/platform/linux/SessionKeyWatch.h")
+        self.assertIn("__system_property_serial", src)
+        take = src[src.index("bool take()"):src.index("property_get(", src.index("bool take()"))]
+        self.assertIn("serial == serial_) return false;", take)
+        on = src[src.index("bool on()"):src.index("property_get(", src.index("bool on()"))]
+        self.assertIn("serial == serial_) return on_;", on)
 
     def test_home_opens_quick_power_menu(self):
         src = read("nano/NanoMenuInput.cpp")
+        # In overlay mode the hold is not taken here: overlayPoll takes it.
         self.assertRegex(
             src,
-            r"!mOverlayMode && nanoplat::get\(\)\.power->takePowerHold\(\) && !mPromptUp && mPs3Xmb\)\s*openQuickPowerMenu\(\);",
+            r"!mOverlayMode &&\s*powerhold::homePowerMenu\(nanoplat::get\(\)\.power->takePowerHold\(\), "
+            r"mOverlayMode, mPromptUp, mPs3Xmb\)\)\s*openQuickPowerMenu\(\);",
         )
 
     def test_overlay_toggles_and_lets_go_on_shutdown(self):
         src = read("nano/NanoMenuOverlay.cpp")
-        # Shutdown first: a hold is not taken while one is under way.
-        shutdown = src.index("power->shutdownStarted()")
-        hold = src.index("power->takePowerHold()")
-        self.assertLess(shutdown, hold)
-        block = src[shutdown:src.index('property_get("sys.gammaos.nano.show_overlay"', hold)]
-        self.assertIn("releaseCall(overlayGameRelease(), false, true, false)", block)
+        poll = src[src.index("void NanoMenu::overlayPoll()"):]
+        poll = poll[:poll.index("\nvoid NanoMenu::")]
+        # The shutdown flag is read once per poll, before the launch/killing early returns.
+        self.assertEqual(poll.count("shutdownStarted()"), 1)
+        shutdown = poll.index("power.shutdownStarted()")
+        self.assertLess(shutdown, poll.index("if (mOverlayLaunchPending)"))
+        self.assertIn("releaseCall(overlayGameRelease(), false, true, false)", poll[shutdown:poll.index("overlayOskPoll()")])
+        # No extra per-poll read of the killing key for the hold: the early returns drop it.
+        self.assertNotIn('takePowerHold();\n    } else if (mOverlayLaunchPending || property_get_bool', poll)
+        self.assertEqual(poll.count("(void)power.takePowerHold();"), 2)
+        block = poll[poll.index("powerhold::overlayAction("):poll.index('property_get("sys.gammaos.nano.show_overlay"')]
+        self.assertIn("power.takePowerHold(), shutdown, mOverlayShown, mOverlayWallpaper", block)
         self.assertIn('property_set("sys.gammaos.nano.show_overlay", "1")', block)
         self.assertIn('property_set("sys.gammaos.nano.show_overlay", "0")', block)
-        self.assertIn("mOverlayWallpaper", block)
         self.assertIn("openQuickPowerMenu()", block)
 
     def test_no_powerlong_control_key(self):

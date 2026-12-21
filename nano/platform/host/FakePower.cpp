@@ -25,6 +25,7 @@
 #include <cutils/properties.h>
 
 #include "HostControl.h"
+#include "platform/linux/SessionKeyWatch.h"
 
 namespace nanohost {
 
@@ -132,28 +133,20 @@ class FakePower : public nanoplat::Power {
         return gFileTransfer;
     }
 
-    // As Linux's, over the session's keys: the first call only records the count, each later
-    // change is one hold.
+    // Linux's watches over the session's keys (SessionKeyWatch.h): the first call only records the
+    // count, each later change is one hold, and each key is read only when its serial moves.
     bool takePowerHold() override {
-        char v[PROPERTY_VALUE_MAX] = {};
-        property_get(kPowerLongKey, v, "");
+        if (!powerHold_.take()) return false;
         std::lock_guard<std::mutex> lock(gMu);
-        if (!powerHoldSeen_) {
-            powerHoldSeen_ = true;
-            powerHoldLast_ = v;
-            return false;
-        }
-        if (powerHoldLast_ == v) return false;
-        powerHoldLast_ = v;
         gRecord.powerHolds++;
         return true;
     }
 
-    bool shutdownStarted() override { return property_get_bool(kShutdownStartedKey, false); }
+    bool shutdownStarted() override { return shutdownStarted_.on(); }
 
  private:
-    bool powerHoldSeen_ = false;
-    std::string powerHoldLast_;
+    nanolinux::sessionkeys::CountWatch powerHold_{kPowerLongKey};
+    nanolinux::sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};
 };
 
 }  // namespace

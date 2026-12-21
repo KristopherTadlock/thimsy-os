@@ -37,6 +37,7 @@
 #include <log/log.h>
 
 #include "ControlKeys.h"
+#include "SessionKeyWatch.h"  // takePowerHold, shutdownStarted: read on a serial change
 #include "display/Display.h"  // display::kBacklightKey (DISPLAY-2), a constant only
 
 namespace nanolinux {
@@ -177,26 +178,11 @@ class LinuxPower : public nanoplat::Power {
     void setScreenHold(bool /*overlay*/, bool /*hold*/) override {}
     void setOwnTimeout(bool /*own*/) override {}
 
-    // The session's power-hold count, taken once per change (Power.h). The value is compared as
-    // written, not parsed: a count that wraps or restarts still differs from the last one seen.
-    bool takePowerHold() override {
-        char v[PROPERTY_VALUE_MAX] = {};
-        property_get(kPowerLongKey, v, "");
-        if (!powerHoldSeen_) {
-            powerHoldSeen_ = true;
-            powerHoldLast_ = v;
-            return false;
-        }
-        if (powerHoldLast_ == v) return false;
-        powerHoldLast_ = v;
-        return true;
-    }
+    // The session's power-hold count, taken once per change, and its shutdown flag (Power.h). Every
+    // menu frame: each reads its key only when the key's serial moves (SessionKeyWatch.h).
+    bool takePowerHold() override { return powerHold_.take(); }
 
-    bool shutdownStarted() override {
-        char v[PROPERTY_VALUE_MAX] = {};
-        property_get(kShutdownStartedKey, v, "");
-        return trimmed(v) == "1";
-    }
+    bool shutdownStarted() override { return shutdownStarted_.on(); }
 
     // Every menu frame: the transfer key is read only while a computer is connected, so an
     // unplugged handheld reads one key, as before OA-81.
@@ -212,8 +198,8 @@ class LinuxPower : public nanoplat::Power {
  private:
     Options options_;
     int rangeMax_ = 0;  // backlightRangeMax, read at the first brightness
-    bool powerHoldSeen_ = false;      // takePowerHold's first call has recorded the count
-    std::string powerHoldLast_;       // the last sys.thimsy.key.power_long value seen
+    sessionkeys::CountWatch powerHold_{kPowerLongKey};               // takePowerHold
+    sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};    // shutdownStarted
 };
 
 }  // namespace

@@ -67,6 +67,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
+#include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
 #include "platform/seams/MenuFeed.h"   // menuFeedPoll: the menu feed (CU-W40-D3-1)
 #include "platform/seams/Dock.h"        // heldAwakeForDock: the platform's docked doze (CU-W40-D7-4)
 #include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input); .power: the screen holds
@@ -2989,7 +2990,10 @@ void NanoMenu::pollInput() {
     // over a game, and opens this menu when the overlay is the home), not over a pop-up (dropped,
     // as scripted nav is), and not where the menu is not on screen (the setup wizard and the
     // boot screens have mPs3Xmb false). The button map at the home is replaced, as on Android.
-    if (!mOverlayMode && nanoplat::get().power->takePowerHold() && !mPromptUp && mPs3Xmb)
+    // The overlay's hold is overlayPoll's to take, so it is not taken here in overlay mode
+    // (NanoPowerHold.h; Linux reads the count only when its key's serial moves).
+    if (!mOverlayMode &&
+        powerhold::homePowerMenu(nanoplat::get().power->takePowerHold(), mOverlayMode, mPromptUp, mPs3Xmb))
         openQuickPowerMenu();
     // Test navigation hook: `setprop sys.gammaos.nano.nav <action>` injects one
     // nav action (left/right/up/down/enter/back) then clears the prop. The
