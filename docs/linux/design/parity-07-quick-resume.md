@@ -1,5 +1,5 @@
 # Linux: Quick Resume for RetroArch games
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 7 of 20). No code in this PR yet.
+> Implemented in this PR. Part of the Linux parity plan of 2026-12-20 (plan item 7 of 20). What was built, with the review's fixes, is in `docs/linux/DECISIONS.md` CU-QUICK-RESUME-1 to 6.
 
 ## Problem
 
