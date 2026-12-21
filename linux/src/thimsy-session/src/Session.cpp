@@ -1543,9 +1543,19 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 // KEY_SLEEP (a button action's Sleep, CU-W40-D5-7): a sleep, never a wake.
                 if (!dozing_) doSleep();
                 break;
-            case KeyAction::PowerLongPress:
+            case KeyAction::PowerLongPress: {
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
+                // Who should act on the count (parity plan item 5): the home Nano opens Quick
+                // Menu > Power, the overlay over a game toggles the Quick Menu, and a game whose
+                // overlay path is none has no Nano menu to show.
+                const std::string overlayPath = store_->get("sys.thimsy.overlay.path");
+                const char* who = sup_.nanoRunning() ? "home"
+                                  : overlayPath.rfind("none", 0) == 0
+                                      ? "nobody: overlay path none"
+                                      : "overlay";
+                log(std::string("key: power long press for ") + who);
                 break;
+            }
             case KeyAction::VolumeUp: stepVolume(+1); break;
             case KeyAction::VolumeDown: stepVolume(-1); break;
             case KeyAction::BrightnessUp: stepBrightnessKey(+1); break;

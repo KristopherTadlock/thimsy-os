@@ -1,0 +1,58 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// What a power hold the platform reports (nanoplat::Power::takePowerHold, parity plan item 5) does,
+// at the home and over a game. Pure: no property read and no platform call, so the host unit tests
+// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks homeAction,
+// NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
+//
+// The rules are Android's: PhoneWindowManager toggles the overlay over an app on a power hold, and
+// on the overlay or wallpaper home it sends the "powermenu" nav hook, which opens Quick Menu > Power
+// when the menu is on screen. On Android the firmware's Power never reports a hold (PhoneWindowManager
+// does this work), so these run only where a platform's power owner reports one (Linux's session).
+#pragma once
+
+namespace android {
+namespace powerhold {
+
+// What the overlay does with a taken hold.
+enum class OverlayAct {
+    None,       // nothing: no hold, a shutdown under way, or a pop-up / no menu on the home
+    Raise,      // not shown: raise as a power hold (show_overlay with no summon code)
+    Hide,       // shown over a game: hide whatever overlay is up and resume the game
+    PowerMenu,  // shown as the home (the wallpaper): Quick Menu > Power, as at the home
+};
+
+// taken: the platform reported a new hold this poll. shutdown: the platform's shutdown is under way
+// (the hold is dropped, the game is being let go). shown: the overlay is up. wallpaper: it is up as
+// the home, no game behind it. promptUp: a Nano pop-up is up (a hold is dropped, as scripted nav is).
+// menuOn: the XMB menu is on screen (mPs3Xmb; false on the setup wizard and the boot screens).
+inline OverlayAct overlayAction(bool taken, bool shutdown, bool shown, bool wallpaper, bool promptUp,
+                                bool menuOn) {
+    if (!taken || shutdown) return OverlayAct::None;
+    if (!shown) return OverlayAct::Raise;
+    if (wallpaper) return (!promptUp && menuOn) ? OverlayAct::PowerMenu : OverlayAct::None;
+    return OverlayAct::Hide;
+}
+
+// Whether the home opens Quick Menu > Power on a taken hold. overlayMode: this Nano is the overlay
+// (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
+inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
+    return taken && !overlayMode && !promptUp && menuOn;
+}
+
+}  // namespace powerhold
+}  // namespace android

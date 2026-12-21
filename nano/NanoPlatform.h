@@ -349,6 +349,21 @@ class Power {
     // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
     // one key (Linux two while connected).
     virtual bool fileTransferActive() = 0;
+
+    // The power hold (parity plan item 5). On Android PhoneWindowManager owns the power button
+    // on a standard home: at the home it sends the "powermenu" nav hook, over an app it toggles
+    // the overlay, and Nano's own path runs only on a home that grabs every input device. So the
+    // firmware keeps these defaults and shared code acts only when a platform answers true.
+    // Linux's session owns the power key as PhoneWindowManager does and bumps
+    // sys.thimsy.key.power_long at its 0.5 s long press; takePowerHold() reports each new count
+    // once (the first call only records it, so a count left from before Nano started opens
+    // nothing). The home opens Quick Menu > Power on it; the overlay toggles the Quick Menu.
+    virtual bool takePowerHold() { return false; }
+    // A shutdown the platform started is under way (Linux: sys.thimsy.shutdown_started, set by
+    // thimsy-session's 7 s hold before it closes the game): the overlay lets go of a game it
+    // holds so the game can save on its close. The firmware's shutdown goes through
+    // prepareShutdown, which releases the game itself.
+    virtual bool shutdownStarted() { return false; }
 };
 // --- end Power -----------------------------------------------------------------------------------
 

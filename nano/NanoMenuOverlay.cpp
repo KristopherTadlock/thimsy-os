@@ -58,6 +58,7 @@
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoOverlayPause.h"
 #include "NanoOverlayRaise.h"
+#include "NanoPowerHold.h"     // overlayAction: the power hold over a game (parity plan item 5)
 #include "NanoPlatform.h"     // GamePause: the game's pause under the overlays
 #include "NanoScreenChoice.h"
 #include "NanoMoveApp.h"      // Move to Other Screen: system_server's task move
@@ -3489,6 +3490,18 @@ void NanoMenu::overlayOskPoll() {
 
 void NanoMenu::overlayPoll() {
     promptPoll();   // Nano mode's pop-ups, parked or not (NanoMenuPrompt.cpp)
+    // Parity item 5, before the launch/killing early returns below: a shutdown releases a held
+    // game even mid-launch. Read once per poll (Linux reads the key only when its serial moves);
+    // a power hold taken during a shutdown, a launch or a kill is dropped, not saved to toggle
+    // later (overlayAction below, and the early-return branches take and drop it).
+    nanoplat::Power& power = *nanoplat::get().power;
+    const bool shuttingDown = power.shutdownStarted();
+    if (shuttingDown && mOverlayShown && !mOverlayWallpaper) {
+        ALOGI("overlay: shutdown started, letting the game go so it can save");
+        overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
+        property_set("sys.gammaos.nano.show_overlay", "0");
+        overlayHide();
+    }
     overlayOskPoll();
     overlayTouchOnlyReconcile();
     // Thimsy: Back held 3 s asks for Nano's menu on top with nothing open on it (go_home, a number
@@ -3592,6 +3605,7 @@ void NanoMenu::overlayPoll() {
             // that can take 10+ s with an ESC wait, and is not the new app's time).
             const int64_t startedAt = mOverlayLaunchStartedMs.load();
             const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;
+            (void)power.takePowerHold();   // parity item 5: a hold during a launch is dropped
             if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart)) {
                 overlayLaunchFailed(mOverlayLaunchTarget);
                 return;
@@ -3635,9 +3649,33 @@ void NanoMenu::overlayPoll() {
             // Thimsy: not while the overlay's own Close is killing the app: it stays up as the
             // launcher, as for a launch (the dying, frozen app would show for up to 1.5 s).
             if (mOverlayShown && !mOverlayCloseKilling) overlayHide();
+            (void)power.takePowerHold();   // parity item 5: a hold during a kill is dropped
             return;
         }
         mOverlayCloseKilling = false;
+    }
+
+    // The power hold and the platform's shutdown (parity plan item 5; Linux only, through
+    // nanoplat::Power: the firmware answers false to both, PhoneWindowManager toggles the
+    // overlay itself there and prepareShutdown releases the game).
+    // Android's toggle (NanoPowerHold.h): not shown, raise as a power hold (show_overlay with no
+    // summon code, so overlayShow below lands on the Quick Menu's landing row and holds the game);
+    // shown over a game, hide whatever overlay is up and resume it; shown as the home, Quick
+    // Menu > Power, as at the home.
+    switch (powerhold::overlayAction(power.takePowerHold(), shuttingDown, mOverlayShown, mOverlayWallpaper,
+                                     mPromptUp, mPs3Xmb)) {
+        case powerhold::OverlayAct::Raise:
+            property_set("sys.gammaos.nano.qs_summon", "0");
+            property_set("sys.gammaos.nano.show_overlay", "1");
+            break;
+        case powerhold::OverlayAct::Hide:
+            property_set("sys.gammaos.nano.show_overlay", "0");
+            break;
+        case powerhold::OverlayAct::PowerMenu:
+            openQuickPowerMenu();
+            break;
+        case powerhold::OverlayAct::None:
+            break;
     }
 
     char v[PROPERTY_VALUE_MAX] = {};

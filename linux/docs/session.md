@@ -153,7 +153,7 @@ listed under System modules.
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
 | `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's slider. |
-| `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
+| `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
@@ -505,8 +505,8 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 
 | Input | Does |
 |---|---|
-| Power, released before 3 s | Sleep. |
-| Power, held 3 s | Nano running: `sys.thimsy.key.power_long`. Nano not running: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 3 s, while the key is still held. |
+| Power, released before 0.5 s | Sleep. |
+| Power, held 0.5 s | Nano or a game in front: `sys.thimsy.key.power_long` (PhoneWindowManager's long press; parity plan item 5). Neither: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 0.5 s, while the key is still held. |
 | Power, held 7 s | Whatever is in front: the orderly shutdown (the `poweroff` request's steps, the game closed first). At the deadline the session reads the key's state from the kernel (`EVIOCGKEY`), so a release it missed ends the hold. |
 | Power, held 12 s with no shutdown under way | Power off at once, without waiting for the game. |
 | 60 s after a shutdown that followed a 7 s hold began | If the device still runs: sync, every block-backed mount remounted read-only, power off from the kernel. A process the session forks when the shutdown is seen under way does it, so a stuck session cannot keep it from happening; on fake hardware it only writes `/run/thimsy/session/emergency`. |

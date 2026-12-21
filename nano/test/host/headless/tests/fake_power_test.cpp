@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <gtest/gtest.h>
 
 #include "headless_test_util.h"
@@ -151,4 +152,37 @@ TEST(FakeActions, RecordsEachCall) {
     std::unique_ptr<nanoplat::SystemActions> b = createFakeActions();
     EXPECT_TRUE(actionsRecord().empty());
     ASSERT_TRUE(openEvents(""));
+}
+
+// Parity plan item 5: the fake follows the session's keys as Linux's does.
+TEST(FakePower, PowerHoldAndShutdownFollowTheSessionKeys) {
+    setFakePowerHoldCount(3);
+    setFakeShutdownStarted(false);
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    EXPECT_FALSE(p->takePowerHold());  // the first call only records the count
+    EXPECT_FALSE(p->takePowerHold());
+    setFakePowerHoldCount(4);
+    EXPECT_TRUE(p->takePowerHold());
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_EQ(powerRecord().powerHolds, 1);
+    EXPECT_FALSE(p->shutdownStarted());
+    setFakeShutdownStarted(true);
+    EXPECT_TRUE(p->shutdownStarted());
+    setFakeShutdownStarted(false);
+    EXPECT_FALSE(p->shutdownStarted());
+}
+
+// A count the session has not written yet (no key when Nano starts): its first write is a hold, and
+// writing the same count again (a serial move with no new value) is not.
+TEST(FakePower, APowerHoldCountCreatedLaterIsAHold) {
+    property_set("sys.thimsy.key.power_long", "");
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    const int before = powerRecord().powerHolds;
+    EXPECT_FALSE(p->takePowerHold());  // records "" (no count)
+    EXPECT_FALSE(p->takePowerHold());
+    setFakePowerHoldCount(1);
+    EXPECT_TRUE(p->takePowerHold());
+    setFakePowerHoldCount(1);
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_EQ(powerRecord().powerHolds, before + 1);
 }
