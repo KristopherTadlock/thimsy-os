@@ -17,6 +17,7 @@
 #include "core/PadClass.h"
 #include "core/Xform.h"
 #include "thimsy/padd_protocol.h"
+#include "thimsy/pkg_list.h"
 
 namespace padd {
 
@@ -573,13 +574,14 @@ void Router::goHome(bool quitSent) {
     s.gameRunning = chords_.gameRunning();
     s.overlay = chords_.config().overlay;
     s.quitSent = quitSent;
-    // KEEPRUN: package in background list + marker/memory via sys key published by session/Nano.
+    // Keep Running in Background (parity item 19): a kept package goes home without its quit, as
+    // Android's nanoBackHoldKeeps. Only where the image keeps apps (the session's kKeepRunningKey),
+    // for a package on the list (its continuations too) that is not RetroArch or the DS player.
     {
-        std::string pkg = host_->get("sys.thimsy.game.package");
-        std::string list = host_->get("persist.gammaos.nano.background_pkgs");
-        s.keepRunning = !pkg.empty() && host_->get("sys.thimsy.launch.parked") != "lowmem" &&
-            (list == pkg || list.rfind(pkg+",",0)==0 || list.find(","+pkg+",")!=std::string::npos ||
-             (list.size()>pkg.size() && list.compare(list.size()-pkg.size()-1,pkg.size()+1,","+pkg)==0));
+        const std::string pkg = host_->get(pp::kGamePackageKey);
+        const thimsy::PkgListGet get = [this](const std::string& k) { return host_->get(k); };
+        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !thimsy::neverKept(pkg) &&
+                        thimsy::pkgListHas(get, pp::kKeepRunningPkgsKey, pkg);
     }
     const backhold::Plan p = backhold::plan(s);
     if (p.raise) {

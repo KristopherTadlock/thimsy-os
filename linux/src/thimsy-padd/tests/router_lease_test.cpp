@@ -458,6 +458,43 @@ TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
     EXPECT_FALSE(d.router->intercept());
 }
 
+// Keep Running in Background (parity item 19): Back held 3 s over a kept package goes home without the
+// quit, as Android's nanoBackHoldKeeps, and only where the image keeps apps (sys.thimsy.keep_running,
+// the session's: the marker and MemTotal above the cutoff, as the Quick Menu's Cap::KeepRunning).
+TEST(RouterBackHold, AKeptAppGoesHomeWithoutItsQuit) {
+    struct Case {
+        const char* why;
+        std::map<std::string, std::string> keys;
+        bool quit;
+    };
+    const std::string list = "persist.gammaos.nano.background_pkgs";
+    const std::vector<Case> cases = {
+        {"listed", {{"sys.thimsy.keep_running", "1"}, {"sys.thimsy.game.package", "org.ppsspp.ppsspp"},
+                    {list, "com.flycast.emulator,org.ppsspp.ppsspp"}}, false},
+        {"in a continuation", {{"sys.thimsy.keep_running", "1"}, {"sys.thimsy.game.package", "org.ppsspp.ppsspp"},
+                               {list, "com.flycast.emulator"}, {list + "_1", "org.ppsspp.ppsspp"}}, false},
+        {"not listed", {{"sys.thimsy.keep_running", "1"}, {"sys.thimsy.game.package", "org.ppsspp.ppsspp"},
+                        {list, "com.flycast.emulator"}}, true},
+        {"a prefix only", {{"sys.thimsy.keep_running", "1"}, {"sys.thimsy.game.package", "org.ppsspp"},
+                           {list, "org.ppsspp.ppsspp"}}, true},
+        {"the image keeps none", {{"sys.thimsy.keep_running", "0"}, {"sys.thimsy.game.package", "org.ppsspp.ppsspp"},
+                                  {list, "org.ppsspp.ppsspp"}}, true},
+        {"RetroArch", {{"sys.thimsy.keep_running", "1"}, {"sys.thimsy.game.package", "com.retroarch.aarch64"},
+                       {list, "com.retroarch.aarch64"}}, true},
+        {"no package", {{"sys.thimsy.keep_running", "1"}, {list, "org.ppsspp.ppsspp"}}, true},
+    };
+    for (const Case& c : cases) {
+        BackDev d;
+        for (const auto& kv : c.keys) d.host.store[kv.first] = kv.second;
+        ASSERT_TRUE(d.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));  // the menu is up
+        d.host.calls.clear();
+        d.back(1, 1000);
+        d.router->tick(4000 * kMs);
+        EXPECT_EQ(d.host.store[pp::kGoHomeKey], "1") << c.why;   // Nano's menu always comes up
+        EXPECT_EQ(d.host.called("stage close"), c.quit) << c.why;
+    }
+}
+
 // ---- the two-finger tap over a game (W40-D3d; nano/NanoTwoFingerTap.h, core/TouchTap.h) ----
 
 TEST(RouterTwoFingerTap, OffByDefault) {
