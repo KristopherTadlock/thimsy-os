@@ -39,6 +39,10 @@ enum class ActKind {
     Miss,           // text: persist.thimsy.overlay.miss.<key>, value: the reason (MissRecord.h;
                     // the shell adds the date with missValue)
     Exit,           // num: the stage's exit status
+    // Keep Running (parity item 19, the park):
+    Reply,          // text: the deferred answer to the stage.sock connection that asked `park`
+    CheckCgroup,    // read the game cgroup's cgroup.events again (the freeze's progress)
+    ServeSock,      // num: 1 serve stage.sock (bind it again), 0 stop serving it (a parked launch)
 };
 
 const char* toString(ActKind k);
@@ -67,6 +71,9 @@ struct Act {
         return Act{ActKind::Miss, 0, std::move(key), std::move(value)};
     }
     static Act exit(int status) { return Act{ActKind::Exit, status, {}, {}}; }
+    static Act reply(std::string text) { return Act{ActKind::Reply, 0, std::move(text), {}}; }
+    static Act checkCgroup() { return Act{ActKind::CheckCgroup, 0, {}, {}}; }
+    static Act serveSock(bool on) { return Act{ActKind::ServeSock, on ? 1 : 0, {}, {}}; }
 };
 
 using Acts = std::vector<Act>;

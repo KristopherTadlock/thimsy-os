@@ -114,3 +114,22 @@ TEST(Protocol, ReasonsText) {
     EXPECT_EQ(reasonsText(kReasonMenu | kReasonClock | kReasonSleep), "menu,clock,sleep");
     EXPECT_EQ(reasonsText(kReasonMenu | kReasonRescue), "menu,rescue");
 }
+
+// Keep Running (parity item 19): park and lease from stage.sock, unpark from the session only.
+TEST(Protocol, ParkLeaseAndUnpark) {
+    EXPECT_EQ(parseVerb("park").kind, VerbKind::Park);
+    EXPECT_EQ(parseVerb("park\n").kind, VerbKind::Park);
+    EXPECT_EQ(parseVerb("lease").kind, VerbKind::Lease);
+    EXPECT_EQ(parseVerb("park now").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("lease 9").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("unpark").kind, VerbKind::Invalid);   // the session's only
+    ChanMsg m = parseChannel("unpark");
+    EXPECT_EQ(m.kind, ChanKind::Verb);
+    EXPECT_EQ(m.verb.kind, VerbKind::Unpark);
+    EXPECT_EQ(parseChannel("park").kind, ChanKind::Invalid);   // only the overlay parks
+    EXPECT_EQ(parseChannel("unpark x").kind, ChanKind::Invalid);
+    EXPECT_STREQ(toString(VerbKind::Park), "park");
+    EXPECT_STREQ(toString(VerbKind::Lease), "lease");
+    EXPECT_STREQ(toString(VerbKind::Unpark), "unpark");
+    EXPECT_EQ(reasonsText(kReasonPark | kReasonSleep), "sleep,park");
+}

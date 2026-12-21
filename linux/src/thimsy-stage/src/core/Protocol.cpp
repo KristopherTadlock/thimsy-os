@@ -134,8 +134,19 @@ Verb parseAny(std::string_view packet, bool channel) {
         v.why = std::string(why);
         return v;
     }
-    if (word == "park" && rest.empty()) { v.kind = VerbKind::Park; return v; }
-    if (channel && word == "unpark" && rest.empty()) { v.kind = VerbKind::Unpark; return v; }
+    // Keep Running (parity item 19): park and lease come from stage.sock, unpark from the session.
+    if (!channel && word == "park" && rest.empty()) {
+        v.kind = VerbKind::Park;
+        return v;
+    }
+    if (!channel && word == "lease" && rest.empty()) {
+        v.kind = VerbKind::Lease;
+        return v;
+    }
+    if (channel && word == "unpark" && rest.empty()) {
+        v.kind = VerbKind::Unpark;
+        return v;
+    }
     if (word == "status" && rest.empty()) {
         v.kind = VerbKind::Status;
         return v;
@@ -178,6 +189,7 @@ const char* toString(VerbKind k) {
         case VerbKind::Path: return "path";
         case VerbKind::Status: return "status";
         case VerbKind::Park: return "park";
+        case VerbKind::Lease: return "lease";
         case VerbKind::Unpark: return "unpark";
         case VerbKind::FreezeSleep: return "freeze sleep";
         case VerbKind::ThawSleep: return "thaw sleep";
