@@ -483,6 +483,7 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
             format!("{base}.tmp.{}-{n}", std::process::id())
         });
         match std::fs::OpenOptions::new()
+            .read(true)
             .write(true)
             .create_new(true)
             .open(&cand)
@@ -524,8 +525,30 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
                 .into());
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: `to` is the open temporary; F_NOCACHE only sets
+            // the cache policy for reads through it, as in sdcard's
+            // verify. Checked: a failure is a verify failure.
+            let rc = unsafe { libc::fcntl(to.as_raw_fd(), libc::F_NOCACHE, 1) };
+            if rc != 0 {
+                return Err(EngineError::new(
+                    Code::VerifyFailed,
+                    format!(
+                        "{rel}: could not bypass the card's cache before checking it: {}",
+                        std::io::Error::last_os_error()
+                    ),
+                )
+                .into());
+            }
+        }
+        // Read back through the same handle the cache was dropped
+        // on (macOS F_NOCACHE is per-descriptor; reopening would
+        // lose it), not by path.
+        let len = to.metadata()?.len();
+        let written = crate::util::sha256_range(&mut to, 0, len, &mut |_, _| {})?;
         drop(to);
-        let written = crate::util::sha256_file(&tmp, |_, _| {})?;
         if written != src_hash {
             return Err(EngineError::new(
                 Code::VerifyFailed,
@@ -765,7 +788,9 @@ fn load_record(root: &Path) -> Result<Record> {
         Ok(Some(text)) => text,
         Ok(None) => return Ok(Record::default()),
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-            bail!("{RECORD} on the card is not a regular file; refusing to write past it")
+            // The reader's own words: not a regular file, too large,
+            // or not UTF-8 -- not all three are "not a regular file".
+            bail!("{RECORD} on the card is unusable ({e}); refusing to write past it")
         }
         Err(e) => {
             return Err(e).context(format!("{RECORD} on the card cannot be read"));
@@ -1342,5 +1367,18 @@ mod tests {
             record.files["ROMs/gb/game.gb"].sha256(),
             "a".repeat(64).as_str()
         );
+    }
+
+    #[test]
+    fn an_unusable_record_says_why() {
+        // Not UTF-8 and too large are not "not a regular file"; the
+        // refusal carries the reader's own reason.
+        let (d, _cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(RECORD), [0xff, 0xfe]).unwrap();
+        let err = load_record(&root).unwrap_err();
+        assert!(err.to_string().contains("UTF-8"), "{err}");
+        assert!(!err.to_string().contains("not a regular file"), "{err}");
     }
 }
