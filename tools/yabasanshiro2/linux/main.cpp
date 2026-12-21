@@ -410,7 +410,10 @@ int main(int argc, char** argv) {
   g_code = yabaStateDirName(code ? code : "");
   g_states = joinPath(joinPath(g_home, "states"), g_code);
 
-  bool prev[2][16] = {};
+  /* Indexed by kPadBinds position, not by the PERPAD_* value: those are
+   * the core's numbers, and nothing here bounds them under an array
+   * size this file picks. */
+  bool prev[2][sizeof(kPadBinds) / sizeof(kPadBinds[0])] = {};
   bool prev_trig[2][2] = {};
   while (!g_quit) {
     SDL_Event ev;
@@ -424,12 +427,13 @@ int main(int argc, char** argv) {
       }
     }
     for (size_t p = 0; p < pads.size(); p++) {
-      for (const PadBind& b : kPadBinds) {
+      for (size_t i = 0; i < sizeof(kPadBinds) / sizeof(kPadBinds[0]); i++) {
+        const PadBind& b = kPadBinds[i];
         bool down = SDL_GameControllerGetButton(pads[p], b.sdl) != 0;
-        if (down != prev[p][b.saturn]) {
+        if (down != prev[p][i]) {
           if (down) PerKeyDown((u32)((p << 24) | b.saturn));
           else PerKeyUp((u32)((p << 24) | b.saturn));
-          prev[p][b.saturn] = down;
+          prev[p][i] = down;
         }
       }
       const struct { SDL_GameControllerAxis axis; int saturn; } trigs[2] = {
