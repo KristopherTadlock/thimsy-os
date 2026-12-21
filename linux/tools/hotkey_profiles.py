@@ -19,6 +19,11 @@ A Linux file holds:
   "provision"    the rules on Linux's settings files (NanoHotkeys.cpp provisionFile); they replace
                  the shared rules, which name Android's files
   "note", "name" replace the shared text
+  "menu_row"     true: Nano's Quick Menu shows "<name> Menu" over the profile's games, which runs the
+                 profile's "menu" action (parity item 21, nano/NanoQuickEmuMenu.h): for an emulator
+                 whose own menu opens with a key the handheld lacks (SeedlessDS: Android's Back). A
+                 JSON boolean, and only with a "menu" action (the Linux file's or the shared one's).
+                 Linux only: a shared profile never carries it, so Android's Quick Menu is unchanged
 The output is one profile per Linux file: the shared profile with those members applied, and
 without the shared "provision" when the Linux file gives none.
 """
@@ -28,7 +33,7 @@ import json
 import os
 import sys
 
-LINUX_KEYS = {"id", "name", "note", "definitions", "actions", "provision"}
+LINUX_KEYS = {"id", "name", "note", "definitions", "actions", "provision", "menu_row"}
 
 
 class Error(Exception):
@@ -63,6 +68,11 @@ def merge(base, linux, where):
     provision = linux.get("provision")
     if provision is not None and not isinstance(provision, list):
         raise Error(f"{where}: \"provision\" is not a list")
+    menu_row = linux.get("menu_row")
+    if menu_row is not None and not isinstance(menu_row, bool):
+        raise Error(f"{where}: \"menu_row\" is not true or false")
+    if base is not None and "menu_row" in base:
+        raise Error(f"{where}: the shared profile has \"menu_row\"; it is Linux's only (Android's Quick Menu has no such row)")
     if base is None:
         if "name" not in linux:
             raise Error(f"{where}: a profile with no shared one needs a \"name\"")
@@ -82,6 +92,11 @@ def merge(base, linux, where):
         out["actions"][name] = action
     if provision:
         out["provision"] = provision
+    if menu_row is not None:
+        if menu_row and not isinstance(out["actions"].get("menu"), dict):
+            raise Error(f"{where}: \"menu_row\" needs a \"menu\" action, here or in the shared profile")
+        if menu_row:
+            out["menu_row"] = True
     return out
 
 

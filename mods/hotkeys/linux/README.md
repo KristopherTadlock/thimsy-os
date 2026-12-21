@@ -17,6 +17,13 @@ an Android emulator's and is not installed on Linux.
 - `provision`: the rules on Linux's settings files (the shared rules name
   Android's files and are dropped).
 - `name`, `note`: replace the shared text.
+- `menu_row`: `true` adds a "`<name>` Menu" row to Nano's Quick Menu over the
+  profile's games, which closes the Quick Menu and runs the profile's `menu`
+  action (parity item 21, `nano/NanoQuickEmuMenu.h`; thimsy-padd runs it once
+  the game has resumed). For an emulator whose own menu opens with a key the
+  handheld lacks (SeedlessDS: Android's Back). A JSON boolean, and only with a
+  `menu` action, here or in the shared profile. Linux only: a shared profile
+  never has it, so Android's Quick Menu is unchanged.
 
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
 profile; inside an action, a `"linux"` object replaces the action on Linux.
