@@ -35,7 +35,7 @@ Each row above shows on a Linux image exactly when its backend is in that image 
 ## Not in scope
 
 - Building any backend or installing any marker: Quick Resume is plan item 7, the browser 18, Keep Running 19, per-app orientation 20. Each of those PRs installs its marker and updates its Cap's owner text.
-- Quick Resume's stale-prime and relaunch fix, `mQuickResumeEnabled`'s gate and `prepareShutdown`'s re-arm: plan item 7.
+- Quick Resume's stale-prime and relaunch fix: plan item 7. (`mQuickResumeEnabled`'s gate and `prepareShutdown`'s re-arm moved into this item at review: without `Cap::QuickResume` the hidden switch must not stay on, CU-ROWS-2.)
 - Default Browser's row: stays hidden by its unsupported binding; whether it shows with one browser is item 18's.
 - Slide handling in padd for a future slide device (`Cap::SlideSwitch`'s rule says "padd acts on it", and padd has no slide code). The owner's rule is to assume the ARC has no slide switch; a hardware probe is a later follow-up. Noted in FEATURE-GAPS only.
 - Other Caps that gate nothing (TypecRole, Bfi, UsbDebugging and the rest): plan items 12 to 15.
