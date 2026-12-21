@@ -1268,6 +1268,7 @@
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
+    "nano:NanoPlatform.h",
     "nano:NanoSystemsHeal.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1739,6 +1740,7 @@
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -2583,8 +2585,10 @@
   },
   "platform/firmware/LaunchWatch.cpp": {
    "includes": [
+    "nano:NanoFocus.h",
     "nano:platform/seams/LaunchWatch.h",
-    "shim:compat/include/android-base/properties.h"
+    "shim:compat/include/android-base/properties.h",
+    "shim:compat/include/sys/system_properties.h"
    ]
   },
   "platform/firmware/Launcher.cpp": {
@@ -3141,8 +3145,10 @@
   },
   "platform/host/LaunchWatch.cpp": {
    "includes": [
+    "nano:NanoFocus.h",
     "nano:platform/seams/LaunchWatch.h",
-    "shim:compat/include/android-base/properties.h"
+    "shim:compat/include/android-base/properties.h",
+    "shim:compat/include/sys/system_properties.h"
    ]
   },
   "platform/host/MonitorModes.cpp": {
@@ -3445,6 +3451,7 @@
   "platform/linux/HotkeyPaths.cpp": {
    "includes": [
     "nano:NanoEmuDefs.h",
+    "nano:NanoPlatform.h",
     "nano:platform/linux/HotkeyPaths.h",
     "nano:platform/seams/HotkeyPaths.h",
     "shim:compat/include/cutils/properties.h"
@@ -3653,10 +3660,12 @@
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
     "libthimsy:thimsy/kms.h",
+    "nano:NanoDockState.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DrmBuffersGbm.h",
     "nano:platform/linux/display/SecondScreen.h",
+    "nano:platform/seams/Dock.h",
     "nano:platform/seams/SecondScreen.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -3892,8 +3901,10 @@
     "nano:NanoCanvasTurn.h",
     "nano:NanoDisplayColour.h",
     "nano:NanoDisplayTarget.h",
+    "nano:NanoDockState.h",
     "nano:NanoFrameFlag.h",
     "nano:platform/linux/display/Display.h",
+    "nano:platform/seams/Dock.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
@@ -4537,6 +4548,7 @@
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
    ]
   },
