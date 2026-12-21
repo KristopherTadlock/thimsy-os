@@ -29,6 +29,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -37,6 +39,23 @@
 namespace nanolinux {
 namespace screenshot {
 namespace {
+
+// Nano's owner (CU-W40-D14-4): a root overlay's folders and files are handed to it, so Nano and MTP
+// can add and delete there.
+constexpr uid_t kNanoUid = 1000;
+constexpr gid_t kNanoGid = 1000;
+
+// One writer at a time from saveAsync: the plane's one-shot rule ends when the hook answers, before
+// the PNG is written, so a quick second tap's writer could otherwise run beside the first.
+std::mutex gWriterMu;
+
+// Each save()'s own temporary file, so two writers of the same second never share one.
+std::atomic<unsigned> gTmpSeq{0};
+
+void giveToNano(const std::string& path) {
+    if (chown(path.c_str(), kNanoUid, kNanoGid) != 0 && errno != EPERM)
+        ALOGW("screenshot: chown %s: %s", path.c_str(), strerror(errno));
+}
 
 bool makeDirs(const std::string& dir) {
     std::string path;
@@ -52,7 +71,9 @@ bool makeDirs(const std::string& dir) {
         if (!part.empty() && part != ".") {
             if (path.size() > 1 && path.back() != '/') path += '/';
             path += part;
-            if (mkdir(path.c_str(), 0775) != 0 && errno != EEXIST) {
+            if (mkdir(path.c_str(), 0775) == 0) {
+                giveToNano(path);   // a folder this made, not one that was there
+            } else if (errno != EEXIST) {
                 ALOGW("screenshot: mkdir %s: %s", path.c_str(), strerror(errno));
                 return false;
             }
@@ -89,18 +110,30 @@ bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& di
     png_structp png = nullptr;
     png_infop info = nullptr;
     if (makeDirs(dir)) {
-        tmp = dir + "/." + fileName(when) + ".tmp";
-        fp = fopen(tmp.c_str(), "wb");
-        if (fp == nullptr) ALOGW("screenshot: %s: %s", tmp.c_str(), strerror(errno));
+        tmp = dir + "/." + fileName(when) + "." + std::to_string(getpid()) + "." +
+              std::to_string(gTmpSeq.fetch_add(1)) + ".tmp";
+        const int tfd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0664);
+        fp = tfd >= 0 ? fdopen(tfd, "wb") : nullptr;
+        if (fp == nullptr) {
+            ALOGW("screenshot: %s: %s", tmp.c_str(), strerror(errno));
+            if (tfd >= 0) {
+                close(tfd);
+                unlink(tmp.c_str());
+            }
+            tmp.clear();
+        }
     }
     if (fp != nullptr) {
         png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
         info = png ? png_create_info_struct(png) : nullptr;
         if (png != nullptr && info != nullptr && setjmp(png_jmpbuf(png)) == 0) {
             png_init_io(png, fp);
-            png_set_IHDR(png, info, w, h, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
+            // Opaque, as Android's screencap of the composed display is: the 4th byte of each
+            // pixel (a scanout's ignored alpha, perhaps 0) is dropped.
+            png_set_IHDR(png, info, w, h, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
                          PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
             png_write_info(png, info);
+            png_set_filler(png, 0, PNG_FILLER_AFTER);
             std::vector<png_bytep> rows(h);
             for (uint32_t y = 0; y < h; ++y)
                 rows[y] = static_cast<png_bytep>(map) + static_cast<size_t>(y) * stride;
@@ -125,15 +158,17 @@ bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& di
         unlink(tmp.c_str());
         return false;
     }
-    if (chown(dst.c_str(), 1000, 1000) != 0 && errno != EPERM)
-        ALOGW("screenshot: chown %s: %s", dst.c_str(), strerror(errno));
+    giveToNano(dst);
     ALOGI("screenshot: %s (%ux%u)", dst.c_str(), w, h);
     return true;
 }
 
 void saveAsync(int fd, uint32_t w, uint32_t h, uint32_t stride) {
     std::thread([fd, w, h, stride] {
-        save(fd, w, h, stride, kDefaultDir, std::time(nullptr));
+        {
+            std::lock_guard<std::mutex> lock(gWriterMu);
+            save(fd, w, h, stride, kDefaultDir, std::time(nullptr));
+        }
         close(fd);
     }).detach();
 }

@@ -33,15 +33,19 @@ constexpr const char* kDefaultDir = "/storage/emulated/0/Pictures/Screenshots";
 // Android's `Screenshot_$(date +%Y%m%d_%H%M%S).png`, local time. Pure.
 std::string fileName(std::time_t when);
 
-// Writes the fd's w x h RGBA8888 picture (stride bytes a row) as a PNG in dir (made if missing),
-// atomically: a dot-prefixed temporary name, fsync, rename; a file of the same name is replaced,
-// as `screencap -p` replaces it. Owner uid 1000 where the process may set it, as Nano's files
-// are (CU-W40-D14-4). `when` names the file. false (logged) on any failure; the fd stays the
-// caller's.
+// Writes the fd's w x h RGBA8888 picture (stride bytes a row) as an opaque RGB PNG in dir (made
+// if missing; the 4th byte of each pixel is dropped, as Android's screencap of the display is
+// opaque), atomically: a dot-prefixed temporary name of this call's own (O_EXCL), fsync, rename; a
+// file of the same name is replaced, as `screencap -p` replaces it, and two calls of the same
+// second each leave a whole file. The file and the folders it made are given uid 1000 where the
+// process may, as Nano's files are (CU-W40-D14-4). `when` names the file. false (logged) on any
+// failure; the fd stays the caller's.
 bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& dir, std::time_t when);
 
 // save() into kDefaultDir on a worker thread, taking ownership of fd: the tap that asked for the
-// shot never waits on the encode. One at a time is the caller's rule (the plane's pending shot).
+// shot never waits on the encode. The writers run one at a time: the plane's pending shot ends
+// when the hook answers, before the PNG is written, so a quick second tap's writer waits for the
+// first's.
 void saveAsync(int fd, uint32_t w, uint32_t h, uint32_t stride);
 
 }  // namespace screenshot

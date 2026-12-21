@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
-// The Screenshot tile's writer (parity-09): Android's file name, the folder made, a PNG libpng
-// reads back with the same pixels, and a same-name file replaced.
+// The Screenshot tile's writer (parity-09): Android's file name, the folder made, an opaque PNG
+// libpng reads back with the same pixels, a same-name file replaced, and two writers of the same
+// second each leaving a whole file.
 
 #include "Screenshot.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <png.h>
 #include <stdio.h>
@@ -29,6 +31,7 @@
 #include <unistd.h>
 
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -40,8 +43,8 @@ namespace shot = nanolinux::screenshot;
 
 namespace {
 
-// A memfd of w x h RGBA8888, pixel (x,y) = {x, y, x+y, 255}, stride w*4 + pad.
-int pictureFd(uint32_t w, uint32_t h, uint32_t stride) {
+// A memfd of w x h RGBA8888, pixel (x,y) = {x, y, x+y, alpha}, stride w*4 + pad.
+int pictureFd(uint32_t w, uint32_t h, uint32_t stride, uint8_t alpha = 255) {
     const int fd = memfd_create("shot-test", MFD_CLOEXEC);
     EXPECT_GE(fd, 0);
     EXPECT_EQ(ftruncate(fd, static_cast<off_t>(stride) * h), 0);
@@ -53,13 +56,14 @@ int pictureFd(uint32_t w, uint32_t h, uint32_t stride) {
             px[0] = static_cast<uint8_t>(x);
             px[1] = static_cast<uint8_t>(y);
             px[2] = static_cast<uint8_t>(x + y);
-            px[3] = 255;
+            px[3] = alpha;
         }
     munmap(map, static_cast<size_t>(stride) * h);
     return fd;
 }
 
-std::vector<uint8_t> readPng(const std::string& path, uint32_t* w, uint32_t* h) {
+// The PNG as RGBA8888 (an RGB file's pixels with 255 added); *type its colour type.
+std::vector<uint8_t> readPng(const std::string& path, uint32_t* w, uint32_t* h, int* type = nullptr) {
     FILE* fp = fopen(path.c_str(), "rb");
     EXPECT_NE(fp, nullptr) << path;
     std::vector<uint8_t> px;
@@ -71,6 +75,9 @@ std::vector<uint8_t> readPng(const std::string& path, uint32_t* w, uint32_t* h) 
         png_read_info(png, info);
         *w = png_get_image_width(png, info);
         *h = png_get_image_height(png, info);
+        if (type != nullptr) *type = png_get_color_type(png, info);
+        if (png_get_color_type(png, info) == PNG_COLOR_TYPE_RGB) png_set_filler(png, 0xff, PNG_FILLER_AFTER);
+        png_read_update_info(png, info);
         px.resize(static_cast<size_t>(*w) * *h * 4);
         std::vector<png_bytep> rows(*h);
         for (uint32_t y = 0; y < *h; ++y) rows[y] = px.data() + static_cast<size_t>(y) * *w * 4;
@@ -79,6 +86,17 @@ std::vector<uint8_t> readPng(const std::string& path, uint32_t* w, uint32_t* h) 
     png_destroy_read_struct(&png, &info, nullptr);
     fclose(fp);
     return px;
+}
+
+// The dot-files left in dir: a writer's temporary that was not renamed.
+int dotFiles(const std::string& dir) {
+    int n = 0;
+    DIR* d = opendir(dir.c_str());
+    if (d == nullptr) return -1;
+    while (struct dirent* e = readdir(d))
+        if (e->d_name[0] == '.' && strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) n++;
+    closedir(d);
+    return n;
 }
 
 }  // namespace
@@ -104,9 +122,11 @@ TEST(Screenshot, SavesAPngAndReplacesTheSameName) {
     close(fd);
     const std::string path = folder + "/" + shot::fileName(1797775424);
     uint32_t rw = 0, rh = 0;
-    const std::vector<uint8_t> px = readPng(path, &rw, &rh);
+    int type = -1;
+    const std::vector<uint8_t> px = readPng(path, &rw, &rh, &type);
     EXPECT_EQ(rw, w);
     EXPECT_EQ(rh, h);
+    EXPECT_EQ(type, PNG_COLOR_TYPE_RGB);
     ASSERT_EQ(px.size(), static_cast<size_t>(w) * h * 4);
     EXPECT_EQ(px[(2 * w + 3) * 4 + 0], 3);
     EXPECT_EQ(px[(2 * w + 3) * 4 + 1], 2);
@@ -118,6 +138,64 @@ TEST(Screenshot, SavesAPngAndReplacesTheSameName) {
     close(fd);
     struct stat st;
     EXPECT_EQ(stat(path.c_str(), &st), 0);
-    EXPECT_NE(stat((folder + "/." + shot::fileName(1797775424) + ".tmp").c_str(), &st), 0);
+    EXPECT_EQ(dotFiles(folder), 0);
     EXPECT_FALSE(shot::save(-1, w, h, stride, folder, 1797775424));
+}
+
+// A scanout's alpha is not the picture's: a frame whose 4th bytes are 0 still saves opaque, as
+// Android's screencap of the composed display is.
+TEST(Screenshot, TheFileIsOpaque) {
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    ScratchDir dir;
+    const uint32_t w = 4, h = 3, stride = w * 4;
+    const int fd = pictureFd(w, h, stride, 0);
+    ASSERT_TRUE(shot::save(fd, w, h, stride, dir.path(), 1797775424));
+    close(fd);
+    uint32_t rw = 0, rh = 0;
+    int type = -1;
+    const std::vector<uint8_t> px = readPng(dir.path() + "/" + shot::fileName(1797775424), &rw, &rh, &type);
+    EXPECT_EQ(type, PNG_COLOR_TYPE_RGB);
+    ASSERT_EQ(px.size(), static_cast<size_t>(w) * h * 4);
+    for (size_t i = 0; i < px.size(); i += 4) EXPECT_EQ(px[i + 3], 255) << "pixel " << i / 4;
+    EXPECT_EQ(px[(1 * w + 2) * 4 + 0], 2);
+    EXPECT_EQ(px[(1 * w + 2) * 4 + 1], 1);
+    EXPECT_EQ(px[(1 * w + 2) * 4 + 2], 3);
+}
+
+// Two writers of the same second (two quick taps) each write their own temporary file: the PNG
+// that stays is whole, one of the two pictures, and no temporary is left.
+TEST(Screenshot, TwoWritersOfTheSameSecondLeaveAWholeFile) {
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    ScratchDir dir;
+    const uint32_t w = 256, h = 192, stride = w * 4;
+    const int a = pictureFd(w, h, stride);
+    const int b = pictureFd(w, h, stride);
+    bool okA = false, okB = false;
+    for (int round = 0; round < 8; ++round) {
+        std::thread ta([&] { okA = shot::save(a, w, h, stride, dir.path(), 1797775424); });
+        std::thread tb([&] { okB = shot::save(b, w, h, stride, dir.path(), 1797775424); });
+        ta.join();
+        tb.join();
+        EXPECT_TRUE(okA) << "round " << round;
+        EXPECT_TRUE(okB) << "round " << round;
+        uint32_t rw = 0, rh = 0;
+        const std::vector<uint8_t> px = readPng(dir.path() + "/" + shot::fileName(1797775424), &rw, &rh);
+        ASSERT_EQ(rw, w);
+        ASSERT_EQ(rh, h);
+        ASSERT_EQ(px.size(), static_cast<size_t>(w) * h * 4);
+        int bad = 0;
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x) {
+                const uint8_t* p = &px[(static_cast<size_t>(y) * w + x) * 4];
+                if (p[0] != static_cast<uint8_t>(x) || p[1] != static_cast<uint8_t>(y) ||
+                    p[2] != static_cast<uint8_t>(x + y) || p[3] != 255)
+                    bad++;
+            }
+        EXPECT_EQ(bad, 0) << "round " << round;
+        EXPECT_EQ(dotFiles(dir.path()), 0) << "round " << round;
+    }
+    close(a);
+    close(b);
 }
