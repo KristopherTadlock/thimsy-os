@@ -512,4 +512,10 @@ Round 2 (2026-12-14):
 
 ## Android and Linux parity (OA-72)
 
+### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
+
+- [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.
+- [ ] **Host scenario** `overlay_emu_menu.jsonl` where nano-headless builds (G10): its two Down presses and waits are first guesses.
+- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device"), once plan item 17 and the fork's 21a and 21b are in the image. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
+
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
