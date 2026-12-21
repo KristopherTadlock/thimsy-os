@@ -20,7 +20,11 @@
 # no address list, so tcpsvd starts /usr/libexec/thimsy/ssh-gate for each
 # connection, and the gate starts "dropbear -i" only for a peer in a private,
 # link-local or loopback range (TCPREMOTEADDR). This needs no netfilter in
-# the kernel and fails closed.
+# the kernel and fails closed. Any network still goes through the gate, with
+# THIMSY_SSH_REACH=any: only the ranges are dropped, and the debugging rules
+# (the cable's peer needs USB Debugging, any other needs Wireless Debugging
+# on an allowed network; parity-14) still hold, so USB Debugging alone never
+# opens SSH on Wi-Fi.
 #
 # Actions: start, stop, and "password" (thimsy-ssh-passwd: the shadow again,
 # with the hash now on the card, if SSH runs). One at a time, under
@@ -257,11 +261,8 @@ start)
 	[ "$PERSIST_OUT" = 1 ] && reach=any
 	listen_addr
 	mkdir -p "$RUN_DIR"
-	if [ "$reach" = any ]; then
-		"$TCPSVD" -c 10 "$ADDR_OUT" 22 "$DROPBEAR" -i -r "$KEY" > /dev/null 2>&1 9>&- &
-	else
-		"$TCPSVD" -c 10 "$ADDR_OUT" 22 "$GATE" "$DROPBEAR" -i -r "$KEY" > /dev/null 2>&1 9>&- &
-	fi
+	THIMSY_SSH_REACH=$reach "$TCPSVD" -c 10 "$ADDR_OUT" 22 "$GATE" "$DROPBEAR" -i -r "$KEY" \
+		> /dev/null 2>&1 9>&- &
 	svd=$!
 	printf '%s\n' "$svd" > "$PIDFILE"
 	wait_exec "$svd" "$TCPSVD_NAME"

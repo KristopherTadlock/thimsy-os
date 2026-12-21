@@ -1153,6 +1153,22 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual([b[-1] for b in self.binds()], ["/root"])
 
+    def test_release_with_usb_debugging_alone_binds(self) -> None:
+        """Parity-14: USB Debugging starts SSH too, so a key-only user can log in over the cable."""
+        self.build_type("release")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual([b[-1] for b in self.binds()], ["/root"])
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.binds(), [])
+
     def test_root_home_link_is_not_followed(self) -> None:
         self.build_type("dev")
         self.w.mounted_root("179:19")
@@ -2228,13 +2244,32 @@ class TestD50Ssh(WorldCase):
                     self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"], [])
 
     def test_lan_only_unless_any_network(self) -> None:
-        for any_network, want in ((None, self.lan()), ("0", self.lan()),
-                                  ("1", ["-c", "10", "0.0.0.0", "22", self.dropbear, "-i", "-r",
-                                         HOST_KEY])):
+        """Any network still runs the gate (THIMSY_SSH_REACH=any drops only the ranges), so the
+        debugging rules hold there too (parity-14)."""
+        for any_network in (None, "0", "1"):
             with self.subTest(any_network=any_network):
-                self.assertEqual(self.start("release", "1", any_network), [want])
+                self.assertEqual(self.start("release", "1", any_network), [self.lan()])
                 self.assertIn("%s network" % ("any" if any_network == "1" else "lan"),
                               self.w.boot_log())
+        d50 = (self.w.root / self.D50).read_text(encoding="utf-8")
+        self.assertIn('THIMSY_SSH_REACH=$reach "$TCPSVD"', d50)
+
+    def test_usb_debugging_alone_starts_ssh(self) -> None:
+        """Parity-14: persist.thimsy.usb.debug=1 starts SSH on a release build with Wireless
+        Debugging off; with both off, start does nothing."""
+        self.build("release")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.w.clear_calls()
+        self.w.run(self.D50, "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "tcpsvd"], [self.lan()])
+        self.w.run(self.D50, "stop")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
 
     def test_listens_on_ipv6_when_the_kernel_has_it(self) -> None:
         self.w.write("proc/net/if_inet6", "00000000000000000000000000000001 01 80 10 80 lo\n")
@@ -2445,11 +2480,19 @@ class TestSshGate(WorldCase):
                      "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=1\n")
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
 
-    def gate(self, addr: Optional[str]) -> bool:
+    def gate(self, addr: Optional[str], local: Optional[str] = None,
+             extra: Optional[Dict[str, str]] = None) -> bool:
         env = {"TCPREMOTEADDR": addr} if addr is not None else {}
+        if local is not None:
+            env["TCPLOCALADDR"] = local
+        env.update(extra or {})
         e = self.w._env(env)
         if addr is None:
             e.pop("TCPREMOTEADDR", None)
+        if local is None:
+            e.pop("TCPLOCALADDR", None)
+            if "TCPLOCALIP" not in (extra or {}):
+                e.pop("TCPLOCALIP", None)
         self.w.clear_calls()
         r = subprocess.run(SH + [posix(self.w.root / GATE_REL), posix(self.w.bin / "dropbear"),
                                  "-i", "-r", "KEY"], env=e, stdout=subprocess.PIPE,
@@ -2476,10 +2519,12 @@ class TestSshGate(WorldCase):
     def test_parity14_debugging_gates(self) -> None:
         # The cable's peer needs USB Debugging; a Wi-Fi peer needs Wireless
         # Debugging on a trusted network; loopback is the device itself.
-        self.assertTrue(self.gate("10.73.0.2:51000"))
+        cable = "10.73.0.1:22"
+        self.assertTrue(self.gate("10.73.0.2:51000", cable))
+        self.assertTrue(self.gate("[::ffff:10.73.0.2]:51000", "[::ffff:10.73.0.1]:22"))
         self.w.write("storage/.config/thimsy/persist.props",
                      "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=0\n")
-        self.assertFalse(self.gate("10.73.0.2:51000"))
+        self.assertFalse(self.gate("10.73.0.2:51000", cable))
         self.assertTrue(self.gate("192.168.1.20:40000"))
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
         self.assertFalse(self.gate("192.168.1.20:40000"))
@@ -2488,6 +2533,48 @@ class TestSshGate(WorldCase):
                      "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
         self.assertFalse(self.gate("192.168.1.20:40000"))
+
+    def test_the_cable_is_told_by_the_local_address(self) -> None:
+        """A LAN host that took 10.73.0.2 reaches the device on its Wi-Fi address: USB Debugging
+        alone does not admit it (parity-14, design section 3)."""
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.assertTrue(self.gate("10.73.0.2:51000", "10.73.0.1:22"))
+        self.assertTrue(self.gate("10.73.0.2:51000", None, {"TCPLOCALIP": "10.73.0.1"}))
+        self.assertFalse(self.gate("10.73.0.2:51000", "192.168.1.5:22"))
+        self.assertFalse(self.gate("10.73.0.2:51000", None, {"TCPLOCALIP": "192.168.1.5"}))
+        self.assertFalse(self.gate("10.73.0.2:51000"))   # no local address: not the cable
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+
+    def test_dev_images_keep_the_ssh_default(self) -> None:
+        """Dev images: an unset persist.thimsy.ssh.enabled is D50ssh's default, on; release
+        images: off."""
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.usb.debug=0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.assertTrue(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+        # Set by the user on a dev image: the per-network rule.
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.ssh.enabled=1\n")
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.ssh.enabled=0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+
+    def test_any_network_keeps_the_debugging_rules(self) -> None:
+        """persist.thimsy.ssh.any_network=1 (THIMSY_SSH_REACH=any) drops the ranges only: USB
+        Debugging alone still refuses a peer that is not the cable's."""
+        anyr = {"THIMSY_SSH_REACH": "any"}
+        self.assertTrue(self.gate("8.8.8.8:53", "203.0.113.5:22", anyr))   # Wireless on, trusted
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.assertFalse(self.gate("8.8.8.8:53", "203.0.113.5:22", anyr))
+        self.assertTrue(self.gate("10.73.0.2:51000", "10.73.0.1:22", anyr))
+        for bad in ("", "garbage", "[::]:22", "0.0.0.0:1"):
+            with self.subTest(addr=bad):
+                self.assertFalse(self.gate(bad, "203.0.113.5:22", anyr))
 
     def test_no_program(self) -> None:
         r = subprocess.run(SH + [posix(self.w.root / GATE_REL)],

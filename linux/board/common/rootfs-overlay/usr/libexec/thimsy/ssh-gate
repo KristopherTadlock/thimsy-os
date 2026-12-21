@@ -9,15 +9,23 @@
 # taken too, in case a BusyBox leaves the port off). Allowed (decision
 # OA-3): 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7,
 # fe80::/10, ::1, and IPv4 peers written as ::ffff:a.b.c.d. Anything else,
-# or no address at all, closes the connection without a word. D50ssh does
-# not use the gate when persist.thimsy.ssh.any_network=1.
+# or no address at all, closes the connection without a word.
 #
-# Debugging (parity-14): the USB cable's peer (10.73.0.2 on the gadget's
-# /30) is admitted only while persist.thimsy.usb.debug=1. Any other peer is
-# admitted only while persist.thimsy.ssh.enabled=1 (Wireless Debugging) and
-# the session says the joined network is trusted or allowed
-# (sys.thimsy.ssh.wifi_trusted_now=1, the Debug module). Loopback stays
-# admitted: it is the device itself. Fails closed when a key is missing.
+# Debugging (parity-14): the USB cable's peer is admitted only while
+# persist.thimsy.usb.debug=1. It is the computer at 10.73.0.2 reached on the
+# gadget's own address, 10.73.0.1 (the local side, TCPLOCALADDR as BusyBox
+# tcpsvd sets it, or TCPLOCALIP): a host that took 10.73.0.2 on a Wi-Fi or
+# Ethernet network reaches another local address and gets the Wi-Fi rule.
+# Any other peer is admitted only while Wireless Debugging is on and the
+# session says the joined network is trusted or allowed
+# (sys.thimsy.ssh.wifi_trusted_now=1, the Debug module). On a dev image an
+# unset persist.thimsy.ssh.enabled is D50ssh's default, on, and admits as
+# before parity-14. Loopback stays admitted: it is the device itself. Fails
+# closed when a key is missing.
+#
+# THIMSY_SSH_REACH=any (D50ssh, persist.thimsy.ssh.any_network=1) drops only
+# the local-network ranges; the debugging rules above still apply, so USB
+# Debugging alone never opens SSH on Wi-Fi.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 # lan_peer ADDR: true when ADDR (no port, lower case) is on the local network.
@@ -43,37 +51,78 @@ lan_peer() {
 	return 1
 }
 
+# unwrap ADDR: UNWRAP_OUT is ADDR without its port, brackets, zone and
+# IPv4-mapped prefix, in lower case; "" when it is not an address.
+unwrap() {
+	_u=$1
+	case $_u in
+	'['*']:'*)
+		_u=${_u#\[}
+		_u=${_u%%\]*}
+		;;
+	*.*:*) _u=${_u%:*} ;;
+	*.*) ;;
+	*) _u= ;;
+	esac
+	_u=${_u%%\%*}
+	thimsy_lower_hex "$_u"
+	UNWRAP_OUT=$LOWER_OUT
+	case $UNWRAP_OUT in
+	::ffff:*.*) UNWRAP_OUT=${UNWRAP_OUT#::ffff:} ;;
+	esac
+}
+
 [ "$#" -gt 0 ] || exit 2
-peer=${TCPREMOTEADDR:-}
-case $peer in
-'['*']:'*)
-	peer=${peer#\[}
-	peer=${peer%%\]*}
-	;;
-*.*:*) peer=${peer%:*} ;;
-*.*) ;;
-*) peer= ;;
-esac
-peer=${peer%%\%*}
-thimsy_lower_hex "$peer"
-peer=$LOWER_OUT
-lan_peer "$peer" || exit 1
+unwrap "${TCPREMOTEADDR:-}"
+peer=$UNWRAP_OUT
+[ -n "$peer" ] || exit 1
+if [ "${THIMSY_SSH_REACH:-lan}" = any ]; then
+	# Any network: still an address of the right form, never "::" or 0.0.0.0.
+	case $peer in
+	0.0.0.0 | :: | *[!0-9a-f.:]*) exit 1 ;;
+	esac
+else
+	lan_peer "$peer" || exit 1
+fi
 case $peer in
 127.* | ::1)
 	exec "$@"
 	;;
-10.73.0.2 | ::ffff:10.73.0.2)
+esac
+local_addr=${TCPLOCALADDR:-}
+if [ -z "$local_addr" ] && [ -n "${TCPLOCALIP:-}" ]; then
+	local_addr=$TCPLOCALIP
+	case $local_addr in
+	*:*:*) local_addr="[$local_addr]:0" ;;
+	*:*) ;;
+	*) local_addr="$local_addr:0" ;;
+	esac
+fi
+unwrap "$local_addr"
+local_ip=$UNWRAP_OUT
+if [ "$peer" = 10.73.0.2 ] && [ "$local_ip" = 10.73.0.1 ]; then
+	# The USB cable: USB Debugging only.
 	thimsy_persist persist.thimsy.usb.debug 0
 	[ "$PERSIST_OUT" = 1 ] || exit 1
+	exec "$@"
+fi
+# Wi-Fi and every other network: Wireless Debugging.
+thimsy_persist persist.thimsy.ssh.enabled unset
+case $PERSIST_OUT in
+1)
+	# The run folder is nano's group's too: read without following a link or
+	# waiting on a FIFO (thimsy-readfile, CU-REVIEW-47).
+	_trusted=$("$READFILE" --max 16 "$R/run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now" 2>/dev/null) ||
+		_trusted=0
+	[ "$_trusted" = 1 ] || exit 1
+	;;
+unset)
+	# D50ssh's default: on in dev images (OA-3), off in release images.
+	thimsy_build_prop ro.thimsy.build.type release
+	[ "$BUILD_PROP_OUT" = dev ] || exit 1
 	;;
 *)
-	thimsy_persist persist.thimsy.ssh.enabled 0
-	[ "$PERSIST_OUT" = 1 ] || exit 1
-	_trusted=0
-	if [ -r "$R/run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now" ]; then
-		read -r _trusted < "$R/run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now" || :
-	fi
-	[ "$_trusted" = 1 ] || exit 1
+	exit 1
 	;;
 esac
 exec "$@"
