@@ -836,7 +836,8 @@ fn stream_image(
     disk.seek(SeekFrom::Start(backup_at))
         .and_then(|_| disk.write_all(&zeros[..(BACKUP_GPT_SECTORS * SECTOR) as usize]))
         .map_err(|e| failed("clearing the card's backup partition table", e))?;
-    disk.sync_all().map_err(|e| failed("flushing the card", e))?;
+    disk.sync_all()
+        .map_err(|e| failed("flushing the card", e))?;
 
     let hold = image_bytes.min(MIB);
     let mut head = vec![0u8; hold as usize];
@@ -863,12 +864,14 @@ fn stream_image(
         done += want as u64;
         rep.progress("Writing the card", done - hold, image_bytes);
     }
-    disk.sync_all().map_err(|e| failed("flushing the card", e))?;
+    disk.sync_all()
+        .map_err(|e| failed("flushing the card", e))?;
     // The partition table last: until here the card has none.
     disk.seek(SeekFrom::Start(0))
         .and_then(|_| disk.write_all(&head))
         .map_err(|e| failed("writing the card", e))?;
-    disk.sync_all().map_err(|e| failed("flushing the card", e))?;
+    disk.sync_all()
+        .map_err(|e| failed("flushing the card", e))?;
     rep.progress("Writing the card", image_bytes, image_bytes);
     Ok(hasher
         .finalize()
@@ -891,11 +894,10 @@ fn verify_linux_card(
     rep: &Reporter,
 ) -> Result<()> {
     let (first, last, adopted) = span;
-    let failed = |message: String| -> anyhow::Error {
-        EngineError::new(Code::VerifyFailed, message).into()
-    };
-    let gpt = read_gpt(disk)
-        .map_err(|e| failed(format!("the card's GPT did not read back: {e:#}")))?;
+    let failed =
+        |message: String| -> anyhow::Error { EngineError::new(Code::VerifyFailed, message).into() };
+    let gpt =
+        read_gpt(disk).map_err(|e| failed(format!("the card's GPT did not read back: {e:#}")))?;
     // Not check_linux_image: an adopted games drive is basic data, which
     // that check rightly refuses in an image.
     let e6 = gpt
@@ -912,7 +914,9 @@ fn verify_linux_card(
         || e6.type_guid != want_type
         || e6.name != "games"
     {
-        return Err(failed("the games entry did not read back as written".into()));
+        return Err(failed(
+            "the games entry did not read back as written".into(),
+        ));
     }
     // The backup GPT at the card's end must parse and agree.
     let total = card_bytes / SECTOR;
@@ -1692,7 +1696,10 @@ pub(crate) mod tests {
         let gpt = read_gpt(&mut Cursor::new(img.clone())).unwrap();
         preflight(&gpt, 12 * MIB, 128 * MIB).unwrap();
         // Not a whole number of sectors, or empty.
-        assert_eq!(code(preflight(&gpt, 12 * MIB + 1, 128 * MIB)), Code::BadInput);
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB + 1, 128 * MIB)),
+            Code::BadInput
+        );
         assert_eq!(code(preflight(&gpt, 0, 128 * MIB)), Code::BadInput);
         // An entry past the image's end (the file is cut short).
         assert_eq!(code(preflight(&gpt, 4 * MIB, 128 * MIB)), Code::BadPackage);
@@ -1700,8 +1707,14 @@ pub(crate) mod tests {
         // 11 MiB; the games drive starts 2 MiB later, at 13 MiB).
         assert_eq!(code(preflight(&gpt, 15 * MIB, 128 * MIB)), Code::BadPackage);
         // A card smaller than the image, and one with no room for games.
-        assert_eq!(code(preflight(&gpt, 12 * MIB, 8 * MIB)), Code::DriveTooSmall);
-        assert_eq!(code(preflight(&gpt, 12 * MIB, 64 * MIB)), Code::DriveTooSmall);
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB, 8 * MIB)),
+            Code::DriveTooSmall
+        );
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB, 64 * MIB)),
+            Code::DriveTooSmall
+        );
         // A foreign GPT image, and a file that is no GPT image at all.
         let mut foreign = img.clone();
         foreign[2 * 512 + 56] = b'x';
@@ -1752,11 +1765,20 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn whole_disks_and_their_partitions() {
-        for name in ["sda", "sdab", "vdb", "xvda", "mmcblk0", "mmcblk12", "nvme0n1"] {
+        for name in [
+            "sda", "sdab", "vdb", "xvda", "mmcblk0", "mmcblk12", "nvme0n1",
+        ] {
             assert!(linux::is_whole_disk(name), "{name}");
         }
         for name in [
-            "sda1", "sd", "mmcblk", "mmcblk0p1", "nvme0n1p1", "nvme0", "loop0", "dm-0",
+            "sda1",
+            "sd",
+            "mmcblk",
+            "mmcblk0p1",
+            "nvme0n1p1",
+            "nvme0",
+            "loop0",
+            "dm-0",
         ] {
             assert!(!linux::is_whole_disk(name), "{name}");
         }
