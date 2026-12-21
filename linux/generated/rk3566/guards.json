@@ -1,0 +1,85 @@
+{
+  "family": "RK3566",
+  "rocknix_tag": "20261202",
+  "rocknix_commit": "1f458414f03e0ae6ce946c742f1580d1421c93b8",
+  "blocks": {
+    "projects/ROCKNIX/packages/linux/package.mk:case:RK3566": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "case",
+      "line": 30,
+      "hash": "sha256:a7abadc8d5fd574e8ee0335f7134cf9ee2677f99c710dc2ee124cf98f4af8d11"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:patch-dirs": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "patch-dirs",
+      "line": 16,
+      "hash": "sha256:742e2f4282362a51eb481b1236d2a13ea38991fe4a05123125f2368b5bd90944"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:top:if#1": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "if",
+      "line": 87,
+      "hash": "sha256:ac30b13c125c217122b44d3d3e606c59e0d851232ec3923713d6d1f9dae47679"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:post_patch:if#1": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "if",
+      "line": 115,
+      "hash": "sha256:64eec530d1569d821e9337a758a7c420f4242eea71ae735bc6b8e07c3bcb069f"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:makeinstall_target:if#1": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "if",
+      "line": 426,
+      "hash": "sha256:061535b66853326110d7a08c77e82794ac12381163cad644f6557d8eb5f41f23"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:post_patch()": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "function",
+      "line": 105,
+      "hash": "sha256:f28230cd6186c27d113712f5ee5aac731c773089a14d871b87c2b7ff0c2b5179"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:top:cfg80211#1": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "cfg80211",
+      "line": 101,
+      "hash": "sha256:d00ac0a72d3e824dcebad5bfa845369c7e777b4ce4d035bcaa179714c5bbaebd"
+    },
+    "projects/ROCKNIX/packages/linux/package.mk:pre_make_target:cfg80211#2": {
+      "path": "projects/ROCKNIX/packages/linux/package.mk",
+      "kind": "cfg80211",
+      "line": 313,
+      "hash": "sha256:1281311c9eb277ed1c2a43d14d4d2b8593b4aba718efda730c91bf7390f534bb"
+    },
+    "scripts/unpack:patch-order": {
+      "path": "scripts/unpack",
+      "kind": "unpack",
+      "line": 135,
+      "hash": "sha256:e60b02537ce28a8cc7832ed17434085aeb3a3c07bf1e8ea964cd42f7e5775b74"
+    },
+    "projects/ROCKNIX/packages/hardware/quirks/package.mk:post_install:if#1": {
+      "path": "projects/ROCKNIX/packages/hardware/quirks/package.mk",
+      "kind": "if",
+      "line": 25,
+      "hash": "sha256:3db8833592ff7e17562b8579852cf3e56b19e6f957729bc7b4c84a6976612204"
+    },
+    "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk:post_patch()": {
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk",
+      "kind": "function",
+      "line": 18,
+      "hash": "sha256:b62f71bd65347c9398b86a24bf3a19ac37fb2bb2cf65cbddcff1cc7c7ffdc790"
+    },
+    "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk:makeinstall_target()": {
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk",
+      "kind": "function",
+      "line": 36,
+      "hash": "sha256:eb0414f08f763742b45db9e61ba86a0bb9df36244d0f6b502a4d97b2be5b656f"
+    },
+    "projects/ROCKNIX/packages/linux-firmware/extra-firmware/package.mk:makeinstall_target()": {
+      "path": "projects/ROCKNIX/packages/linux-firmware/extra-firmware/package.mk",
+      "kind": "function",
+      "line": 13,
+      "hash": "sha256:11822b578d085e4986c24c8e8b869a02121109b2b9c495088ae943a59842a539"
+    }
+  }
+}
