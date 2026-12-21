@@ -510,3 +510,4 @@ Round 2 (2026-12-14):
 - [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
 - [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
 - [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
+- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).

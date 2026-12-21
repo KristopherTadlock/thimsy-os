@@ -812,6 +812,11 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
     scp_rect src, dst;
     int mode_w = 0, mode_h = 0;
     gs_target_choice target;
+    /* A turned game (ORIENT D4c, and parity item 20's live turn): the shader draws the whole frame,
+     * and the turn places it (tp_turn_frame_locked sets the plane's rectangle for the turned
+     * buffer). Checked first: a live turn sent while the game is paused must not re-shade with the
+     * geometry the unturned frame had. */
+    if (tp_turn_active()) return 0;
     /* A re-shade (the game paused) keeps what the plane holds: the hook's re-shade commit changes only
      * the framebuffer, so a new target or type shows from the game's next frame (as the pixel grid's
      * locks do, 7.3.2). */
@@ -821,9 +826,6 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
         return 1;
     }
     if (!gs_type_is_custom(tp_g.settings.type) || tp_g.settings.test_overlay) return 0;
-    /* A turned game (ORIENT D4c): the shader draws the whole landscape frame, and the turn places
-     * it (tp_turn_frame_locked sets the plane's rectangle for the turned buffer). */
-    if (tp_g.turn_deg != 0) return 0;
     if ((tp_g.plane_rect_mask & 0xffu) != 0xffu) return 0;
     src.x = (int)(tp_g.plane_rect[0] >> 16);
     src.y = (int)(tp_g.plane_rect[1] >> 16);
