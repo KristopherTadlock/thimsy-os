@@ -97,7 +97,14 @@ Joey64 asks where to keep its data once. Nano also keeps Joey64's small settings
 the card (`emulator_config/joey64/app`, Keep Emulator Files on microSD). A Joey64 already
 used keeps everything it has, and an updated Cube keeps its saved N64 emulator
 (M64Plus FZ) and the old RetroArch core file. Decisions and unproven points:
-`OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. Android only: not on the Linux build.
+`OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. On the Linux build Joey64 is the N64 and 64DD
+default on every device, the 1 GB ones included: the image carries the Linux build of Kristopher's
+Joey64 fork (a release tarball pinned by SHA-256; not an official Joey64 release). Its first start
+gives it the same controls and hotkeys, the games drive's `ROMs/n64` and, on a boot card, its data
+folder in `emulator_config/joey64` on the games drive, so saves and states travel with the card
+between Android and Linux; Joey64's own library is in Applications; Install Your Own BIOS Files
+puts the 64DD IPL in its data folder; and on the RK3566 ARC it can use Vulkan (PanVK) for
+parallel-RDP (`docs/linux/DECISIONS.md` CU-JOEY64-LINUX).
 
 Aurora Store comes from IzzyOnDroid, which only keeps recent versions, so its
 link in `mods/15-update-apps.sh` will need updating for later builds.
