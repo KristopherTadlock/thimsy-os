@@ -177,3 +177,34 @@ TEST(Requests, GamePidOwnerCheck) {
     EXPECT_FALSE(gamePidAllowed(30, 0, 0, 10, 20, 30));   // Nano
     EXPECT_TRUE(gamePidAllowed(20, 0, 0, 10, 0, 0));      // no padd or Nano known
 }
+
+TEST(Requests, TheLaunchModulesNextVerb) {
+    // Parity item 4: the Launch module claims "next" beside "launch" (Nano's overlay asks for the next
+    // game of the running launch, with the shared sequence number, and waits for its answer).
+    VerbTable modules;
+    ASSERT_TRUE(modules.add("launch", 3));
+    ASSERT_TRUE(modules.add("next", 3));
+    Request r;
+    ASSERT_TRUE(parseRequest("41:next", &r, nullptr, &modules));
+    EXPECT_EQ(r.verb, Verb::Module);
+    EXPECT_EQ(r.name, "next");
+    EXPECT_EQ(r.module, 3);
+    EXPECT_EQ(r.seq, "41");
+    EXPECT_EQ(r.arg, "");
+    EXPECT_EQ(doneValue(r, "ok"), "41:ok");
+    EXPECT_EQ(doneValue(r, "error:not between games"), "41:error:not between games");
+    // An argument reaches the module, which refuses it ("next takes no argument").
+    ASSERT_TRUE(parseRequest("42:next:x", &r, nullptr, &modules));
+    EXPECT_EQ(r.name, "next");
+    EXPECT_EQ(r.arg, "x");
+    // Not a prefix of another word.
+    std::string err;
+    EXPECT_FALSE(parseRequest("43:nextgame", &r, &err, &modules));
+    // The same number on next after launch is another request.
+    RequestFilter f;
+    Request launch, next;
+    ASSERT_TRUE(parseRequest("44:launch", &launch, nullptr, &modules));
+    ASSERT_TRUE(parseRequest("44:next", &next, nullptr, &modules));
+    EXPECT_TRUE(f.accept(launch));
+    EXPECT_TRUE(f.accept(next));
+}

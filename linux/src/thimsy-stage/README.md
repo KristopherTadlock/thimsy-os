@@ -114,7 +114,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `close`, `close now` | the session closes the game (power, STAGE-2) |
 | stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
 | session to stage | `next` | start the new game `launch.json` names (Between only) |
-| stage to session | `next-failed <why>` | `next` refused (e.g. `display`); the stage stays Between |
+| stage to session | `next-failed <why>` | `next` refused: `not-between` (the game still runs or ends: nothing of it is touched, launch.json is not read), `launch.json`, `display`; a refusal in Between leaves the stage Between |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.
@@ -150,4 +150,7 @@ finishing: holds dropped, `sys.thimsy.game.drawn`/`.start_ms` and
 channel, 20 s timer. In Between, an overlay exit (no respawn), `close`, `close now` or the timer
 ends the launch with exit status **4**. `next` re-reads `launch.json`, takes definition, kind,
 output and rotation, refuses only a different `display` (`next-failed display`), resets the ladder,
-run state, unplug watch and drawn state, writes `start_ms`, and sends `spawn` with new pipes.
+run state, unplug watch and drawn state, writes `start_ms`, and sends `spawn` with new pipes. A
+`next` outside Between is answered `next-failed not-between` before the shell reads `launch.json` or
+closes any of the running game's pipes. The overlay opens the hook's gate itself once the stage took
+`close keep` (`GamePause::stopping`), so a game held for the menu reads the ladder's QUIT or SIGTERM.

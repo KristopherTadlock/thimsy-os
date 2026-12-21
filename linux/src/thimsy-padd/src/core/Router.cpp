@@ -692,16 +692,24 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
 }
 
 void Router::followGame() {
-    // The launch: the stage's pid and the game's (parity item 4: a switch starts a new game under
-    // the same stage, and its profiles/rules must be read), else (no stage) the game's (C-7a).
+    // The launch: the stage's pid, else (no stage) the game's (C-7a); a new value is another app.
     const std::string stagePid = host_->get(pp::kStagePidKey);
     const std::string gamePid = host_->get(pp::kGamePidKey);
-    const std::string launch = !stagePid.empty() ? "stage " + stagePid + " game " + gamePid
-                               : !gamePid.empty() ? "game " + gamePid : "";
+    const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
-    if (launch != hot_.launch() && !launch.empty()) {
-        // The profiles are read once per launch, never per frame or per key (a user's edit counts
-        // from the next launch).
+    bool read = !launch.empty() && launch != hot_.launch();
+    if (read) {
+        profilesGame_ = gamePid;
+    } else if (!launch.empty() && !gamePid.empty() && gamePid != profilesGame_) {
+        // Parity item 4: a switch starts a new game under the same stage, whose pid replaces the old
+        // one's after a gap with none (Between). Its profiles are read once, when its pid appears; the
+        // launch's first game, whose pid follows the stage's, was read with the launch.
+        read = !profilesGame_.empty();
+        profilesGame_ = gamePid;
+    }
+    if (read) {
+        // The profiles are read once per launch and once per game a switch starts in it, never per
+        // frame or per key (a user's edit counts from the next game).
         HotkeyProfiles profiles;
         if (!host_->hotkeyProfiles(host_->get(pp::kSafeModeKey) == "1", &profiles)) profiles = HotkeyProfiles();
         hot_.setProfiles(std::move(profiles));

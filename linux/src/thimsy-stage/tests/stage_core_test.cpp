@@ -803,3 +803,34 @@ TEST(StageCore, CloseKeepWithNoGameIsRefused) {
     EXPECT_EQ(r.reply(1000, "close keep"), "error no game");
     EXPECT_EQ(r.reply(1000, "pause"), "error no game");
 }
+
+TEST(StageCore, NextWhileRunningIsRefusedAndLeavesTheGame) {
+    // The shell asks the core first (Stage::onNext): a `next` outside Between reads no launch.json and
+    // touches neither the game's pipes nor its ladder.
+    Running r(true);
+    LaunchInfo info;
+    info.definition = "ppsspp";
+    info.kind = "standalone";
+    Acts a = r.core.nextGame(100, info, 0);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "next-failed not-between"), 1);
+    EXPECT_EQ(count(a, ActKind::SpawnGame), 0);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Running);
+    EXPECT_EQ(r.core.launch().definition, "retroarch");
+    EXPECT_FALSE(r.core.between());
+    // The running game still closes as RetroArch, with QUIT.
+    a = r.verb(200, "close");
+    EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+}
+
+TEST(StageCore, CloseKeepSendsQuitAndHoldsNoReasonForTheGate) {
+    // The overlay opens the hook's gate (GamePause::stopping) once the stage took `close keep`: the
+    // stage's part is the save ladder's QUIT with the menu's reason dropped, and no PAUSE_TOGGLE back
+    // (RetroArch quits paused), so the QUIT queued on its stdin is read as soon as the gate opens.
+    Running r(true);
+    r.verb(0, "pause");
+    Acts a = r.verb(100, "close keep");
+    ASSERT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    EXPECT_EQ(r.reply(150, "status").find("reasons=menu"), std::string::npos);
+    EXPECT_EQ(r.reply(160, "close keep"), "error no game");   // a second one while the ladder runs
+}

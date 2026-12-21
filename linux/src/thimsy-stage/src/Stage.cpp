@@ -465,6 +465,12 @@ void Stage::resetGamePipes() {
 }
 
 void Stage::onNext() {
+    // Only in Between: a `next` while a game runs (or ends) must not touch the running game's pipes,
+    // pidfd or launch, so the core answers it (next-failed not-between) before anything is read.
+    if (!core_->between()) {
+        execute(core_->nextGame(monotonicMs(), LaunchInfo(), bootMs()));
+        return;
+    }
     std::string text, err;
     LaunchInfo info;
     if (!readFile(opts_.launchFile, &text) || !parseLaunchInfo(text, &info, &err)) {
