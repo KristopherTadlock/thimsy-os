@@ -266,7 +266,10 @@ class RomSeed53(util.TestCase):
         self.assertIn("systems.push_back(nanoromseed::SystemFolders{s.id, other, dirs, std::string()});", body)
         seeders = function_body(glue, "std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {")
         self.assertIn("nanoromseed::seedersFor({s.id, s.romDir, esde}, player, raCan)", seeders)
-        self.assertIn('if (p == player || nanoseam::romSeedInstalled(p)) out.push_back(p);', seeders)
+        # CU-YABA2-LINUX-1: a writer the platform does not run (YabaSanshiro 2's on Linux, where Nano
+        # is the library) is dropped; firmware answers true for every writer, so Android is unchanged.
+        self.assertIn("if ((p == player || nanoseam::romSeedInstalled(p)) && nanoseam::romSeedWriterOnPlatform(p))"
+                      " out.push_back(p);", seeders)
         self.assertIn('k.compare(0, 5, "core:") == 0', seeders)
 
     def test_retroarch_every_config_and_its_folder_in_the_key(self):
