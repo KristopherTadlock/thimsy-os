@@ -1054,8 +1054,11 @@ TEST(LauncherPlan, StandaloneFromItsDefinition) {
 TEST(LauncherPlan, AnApplicationsStartTakesTheAppEntry) {
     std::string text = ppssppDef();
     const std::string app = R"(, {"id": "app", "argv": ["/usr/bin/ppsspp", "--fullscreen", "--app"],
-    "env": {"HOME": "/storage"}, "sdl": true, "close": {"step": "sigterm", "grace_ms": 4000}})";
-    text.insert(text.find("]}})"), app);
+    "env": {"HOME": "/storage"}, "hook": "preload", "sdl": true, "rotation": {"mode": "sdl"},
+    "first_frame_timeout_s": 30, "close": {"step": "sigterm", "grace_ms": 4000}, "exit_key": "hotkey+start"})";
+    const size_t entriesEnd = text.rfind("]}}");
+    ASSERT_NE(entriesEnd, std::string::npos);
+    text.insert(entriesEnd, app);
     const std::vector<emudefs::Definition> defs = {parseDef(text)};
     LaunchPlan plan;
     std::string err;
@@ -1724,24 +1727,26 @@ TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
 // KEEPRUN (parity item 19): the hand-off with a launch of the same package parked behind the home.
 // launch.json is written whatever the choice (a replace starts it once the parked one has closed),
 // and the request names the parked launch for the Launch module ("launch" prefix, then its argument).
-TEST_F(LauncherTest, AParkedLaunchOfThePackageIsResumedOrReplaced) {
-    using Leave = LinuxLauncher::Leave;
-    script("exit 0\n");
-    options.start = nanolinux::launcher::Start::HandOff;
-    LinuxLauncher* launcher = installPlatform();
-    ASSERT_TRUE(launcher != nullptr);
-    ASSERT_EQ(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST, true);
+// One hand-off per test: Nano exits after it, so the launcher takes no second one.
+class LauncherParkedTest : public LauncherTest {
+ protected:
     const std::string rom = "/storage/1234-ABCD/ROMs/snes/a.sfc";
-    auto handOff = [&](const std::string& parked, const std::string& content) {
+
+    // RetroArch's launch of rom handed off with parked.json holding PARKED.
+    void handOff(const std::string& parked) {
+        using Leave = LinuxLauncher::Leave;
+        script("exit 0\n");
+        options.start = nanolinux::launcher::Start::HandOff;
+        LinuxLauncher* launcher = installPlatform();
+        ASSERT_TRUE(launcher != nullptr);
+        ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
         FILE* f = fopen((options.runDir + "/parked.json").c_str(), "w");
         ASSERT_TRUE(f != nullptr);
         fputs(parked.c_str(), f);
         fclose(f);
-        unlink((options.runDir + "/launch.json").c_str());
-        requests.clear();
         android::commitLaunch(LaunchTuple()
-                                      .romPath(content)
-                                      .game("snes", content, "/c/snes9x_libretro_android.so")
+                                      .romPath(rom)
+                                      .game("snes", rom, "/c/snes9x_libretro_android.so")
                                       .core("/c/snes9x_libretro_android.so")
                                       .app("com.retroarch.aarch64")
                                       .doLaunch("1"));
@@ -1749,16 +1754,25 @@ TEST_F(LauncherTest, AParkedLaunchOfThePackageIsResumedOrReplaced) {
         int pid = 0;
         ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
         EXPECT_EQ(access((options.runDir + "/launch.json").c_str(), F_OK), 0);   // written first, always
-    };
-    // The same package and content: resumed.
+    }
+};
+
+// The same package and content: resumed.
+TEST_F(LauncherParkedTest, TheSamePackageAndContentIsResumed) {
     handOff(R"([{"n": 4, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": ")" + rom +
-                R"(", "parked_at": 1}])", rom);
+            R"(", "parked_at": 1}])");
     EXPECT_EQ(requests, (std::vector<std::string>{"launch:resume:4"}));
-    // The same package with another game: replaced (closed by its ladder, then this launch).
-    handOff(R"([{"n": 5, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc"}])", rom);
+}
+
+// The same package with another game: replaced (closed by its ladder, then this launch).
+TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsReplaced) {
+    handOff(R"([{"n": 5, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc"}])");
     EXPECT_EQ(requests, (std::vector<std::string>{"launch:replace:5"}));
-    // Another package's parked launch stays parked: a plain launch.
-    handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])", rom);
+}
+
+// Another package's parked launch stays parked: a plain launch.
+TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
+    handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])");
     EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
 }
 
