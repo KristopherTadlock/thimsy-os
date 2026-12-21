@@ -4874,7 +4874,7 @@ index 0f747c9a45c..1a089c73bd6 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +119,64 @@ cc_binary {
+@@ -111,13 +119,65 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -4922,6 +4922,7 @@ index 0f747c9a45c..1a089c73bd6 100644
 +        "NanoDiscs.cpp",    // multi-disc games: an .m3u's discs, RetroArch's .ldci, the last disc (host-tested)
 +        "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
 +        "NanoHotkeys.cpp",
++        "NanoExternalPads.cpp",  // External Controllers over gammapad (player_slots_plan.md 10)
 +        "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
 +        "NanoAppSuspendClient.cpp",   // thimsy_app_control: suspend, resume and close the app with focus
 +        "NanoButtonMap.cpp",          // button map: pad model, context, art catalogue (host-tested)
@@ -50885,7 +50886,7 @@ index dcd7bbaf475..086f082fcf0 100644
          bool ndsIdleSkip = false;
          {
              static int64_t sNdsLastDrawMs = 0;
-@@ -5204,53 +5369,113 @@ if (sRingPrimedCount >= 2) {
+@@ -5204,53 +5369,117 @@ if (sRingPrimedCount >= 2) {
              const bool esdeQuiet = mEsdeTheme && !mNdsTheme && !mMinimaTheme && !mEsdeWantsFastFrame
                  && !mPs3OptActive && !mPs3OptClosing;
              const bool ndsSettled = (ndsQuiet || minimaQuiet || esdeQuiet) && mPs3Xmb && !mOverlayMode && sNdsIdleRedrawMs > 0
@@ -50980,6 +50981,10 @@ index dcd7bbaf475..086f082fcf0 100644
 +                    waitMs = std::min<int64_t>(waitMs, 1500);
 +                }
 +                if (ambiance) waitMs = std::min<int64_t>(waitMs, 50);
++                if (extPadsScreenOpen()) {  // pressed/vibrated checks, capped at 100 ms (10.5)
++                    extPadsTick();
++                    waitMs = std::min<int64_t>(waitMs, 100);
++                }
 +                if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) {   // wake for mpAutoAdvance at the track's end
 +                    const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
 +                    if (dur > 0.0 && left > -1.0)
@@ -51298,7 +51303,7 @@ index dcd7bbaf475..086f082fcf0 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6157,7 +6408,140 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6408,145 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
@@ -51413,6 +51418,11 @@ index dcd7bbaf475..086f082fcf0 100644
 +    { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
 +    if (stScreenOpen()) return true;
 +    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
++    // External Controllers: frames only while a row light fades or a Vibrate
++    // answer is awaited; a still screen idles (player_slots_plan.md 10.5).
++    if (extPadsScreenOpen() &&
++        extpads::frameTicks(true, mExtPadLights, mExtPadVibrateUntilMs,
++                            (int64_t)android::uptimeMillis())) return true;
 +    if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
 +    if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
 +    for (const auto& l : mPs3Stack)
@@ -51460,7 +51470,7 @@ index 88e7cae6699..cc1f5e2680a 100644
  namespace android {
  // GammaOS: a std::thread started from the SCHED_FIFO 80 / nice -20 render thread
  // inherits that policy, priority and nice, and so does every process it then
-@@ -57,17 +60,45 @@ static inline void nanoThreadNormalPriority() {
+@@ -57,17 +60,46 @@ static inline void nanoThreadNormalPriority() {
  
  #include "NanoMenuSettingsTree.h"
  #include "NanoOsk.h"
@@ -51497,6 +51507,7 @@ index 88e7cae6699..cc1f5e2680a 100644
 +#include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 +#include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 +#include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
++#include "NanoExternalPads.h"  // External Controllers: gammapad list/assign/vibrate (player_slots_plan.md 10)
 +#include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
  
  #include <ft2build.h>
@@ -52364,15 +52375,19 @@ index 88e7cae6699..cc1f5e2680a 100644
          PS3_GS_SCANSRC,   // a configured scan-folder row (a = scanSources index; Y removes it)
          PS3_GS_DEFFOLDER,     // an active default scan folder (Y removes it; payloadStr = alias)
          PS3_GS_DEFFOLDER_OFF, // a removed default scan folder (Y restores it; payloadStr = alias)
-@@ -1461,7 +1912,7 @@ private:
+@@ -1461,7 +1912,11 @@ private:
                          CAT_ORDER = 20, ITEM_HIDE = 21,
                          ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                          ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
 -                        ST_LAST = ST_IGNORES };
-+                        ST_LAST = ST_IGNORES, BOXART_SRC = 32, EXT_DISPLAY = 33 };
++                        ST_LAST = ST_IGNORES, BOXART_SRC = 32, EXT_DISPLAY = 33,
++                        EXT_PADS = 34, EXT_PAD_PICK = 35 };  // External Controllers list / Player Number picker (player_slots_plan.md 10.4)
      struct Ps3Item {
          std::string label;
          std::string desc;
++        int padId = -1;             // External Controllers: the member id this row lights for (-2 = a picker number row, -1 = never lit)
++        bool padRow = false;        // External Controllers row: reserve the light-dot column before the label
++        bool padValue = false;      // draw value inline in the DSi/Minima lists (player number / Waiting)
 @@ -1513,6 +1964,7 @@ private:
                                   // lets a track/file's option menu there offer Remove from Playlist + Reorder.
          std::string itemHideCatId;  // the category id an ITEM_HIDE editor level is editing (set by
@@ -53089,7 +53104,7 @@ index 88e7cae6699..cc1f5e2680a 100644
      float mPspSwipeOffset = 0.0f;     // smoothed follower actually added to the clock Y (spring/fling)
      float mPspSwipeVel = 0.0f;        // px/frame velocity for the spring + fling
      bool  mPspSwipeDragging = false;  // finger down and driving the drag
-@@ -2808,16 +3587,70 @@ private:
+@@ -2808,16 +3587,103 @@ private:
      // Quick Menu (nano legacy global actions): the Power submenu builder, the
      // performance-mode side-panel chooser, and the kill-apps backend.
      void buildQuickPowerSubmenu(Ps3Level& out);
@@ -53098,6 +53113,39 @@ index 88e7cae6699..cc1f5e2680a 100644
 +    void buildQuickDisplaySubmenu(Ps3Level& out);
 +    void buildQuickDeviceSubmenu(Ps3Level& out);
 +    void buildQuickControllerSubmenu(Ps3Level& out);
++    // External Controllers (player_slots_plan.md section 10, NanoExtPads.h):
++    // the list, its Player Number picker, Vibrate (Y, player 1), row lights
++    // from every controller, Left/Right settling, identify mode.
++    void buildExtPadsSubmenu(Ps3Level& out);
++    void buildExtPadPicker(Ps3Level& out);
++    void extPadsTick();
++    bool extPadsRead();
++    bool extPadsDue();
++    void extPadOpen(int id);
++    bool extPadListed() const;
++    void extPadRequest(int id, int player);
++    void extPadAssign(int player);
++    void extPadMergeToggle();
++    bool extPadStepNav(int dir);   // Left/Right on the list; true when this screen took it
++    void extPadFlushStep();
++    void extPadVibrate();          // Y: buzz the focused / picker controller
++    bool extPadsScreenOpen() const;
++    float extPadLightAlpha(const Ps3Item& it) const;
++    bool extPadsMergeOn() const;
++    bool extPadsEnableOn() const;
++    ExternalPads mExtPadsSvc;
++    std::vector<extpads::Pad> mExtPads;
++    bool mExtPadsAvailable = false;
++    int64_t mExtPadsReadMs = 0;
++    int mExtPadId = -1;            // the picker's controller
++    std::string mExtPadName;
++    extpads::Lights mExtPadLights;
++    extpads::Stepper mExtPadStep;
++    bool mExtPadsIdentifyOn = false;
++    int mExtPadVibrateSeq = -1;
++    int mExtPadVibrateId = -1;
++    int64_t mExtPadVibrateUntilMs = 0;
++    int mExtPressedSeq = -1;
 +    Ps3Item quickActionItem(const char* label, int action, int icon);
 +    void quickLeafItem(std::vector<Ps3Item>& out, const char* label, const char* bindLabel, int icon,
 +                       const char* spec, const char* desc = nullptr);
@@ -61475,7 +61523,7 @@ index 4af4ff27eea..8aec909bd1c 100644
                          // Photo album grid: Y cycles the Sort By order (+ banner). Group
                          // Content lives in the Triangle option menu (a submenu).
                          if (mPs3Xmb && !mOskActive && !mPs3OptActive && !mPs3DlgActive
-@@ -2894,21 +4153,10 @@ void NanoMenu::pollInput() {
+@@ -2894,21 +4153,17 @@ void NanoMenu::pollInput() {
                              mOskQuery = mIconGridFilter; mOsk.caret = (int)mOskQuery.size();
                              break;
                          }
@@ -61496,6 +61544,13 @@ index 4af4ff27eea..8aec909bd1c 100644
 +                        if (mPs3Xmb && ps3TopScreenKind() == GS_EMUPICK) { emuPickerSearch(); break; }
                          // Game Systems list: Y removes a custom system (built-ins only disable).
 -                        if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
++                        // External Controllers: Y is Vibrate (player 1 only; players 2..16
++                        // never reach menu input, phase 4). Press only: this handler runs
++                        // on value 1, never autorepeat (player_slots_plan.md 10.4).
++                        if (mPs3Xmb && !ndsInModal() &&
++                            (ps3TopScreenKind() == EXT_PADS || ps3TopScreenKind() == EXT_PAD_PICK)) {
++                            extPadVibrate(); break;
++                        }
 +                        if (mPs3Xmb && !ndsInModal() && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
@@ -61949,23 +62004,28 @@ index 38089f122b6..9db71a7209f 100644
  
      // ---- resolve the current level's rows (categories at root, else the category/submenu items) ----
      // vals holds the inline right-aligned value for value-bearing rows (else empty). Only the
-@@ -187,15 +277,16 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -187,15 +277,21 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      // alongside or the Minima list loses it. The XMB theme draws these boxes; this keeps parity.
      std::vector<int> checks;
++    std::vector<float> padLights;  // External Controllers row lights, parallel to rows
++    std::vector<char> padRows;
      auto pushItem = [&](const Ps3Item& it) {
 -        rows.push_back(it.label);
 +        rows.push_back(trDyn(it.label.c_str()));
          checks.push_back(it.checkState);
++        padLights.push_back(extPadLightAlpha(it));
++        padRows.push_back(it.padRow ? 1 : 0);
          if (it.kind == PS3_GS_SYSTEM_ROW || it.kind == PS3_GS_FIELD || it.kind == PS3_CATORDER_ROW
 -            || it.kind == PS3_ITEMHIDE_ROW || it.kind == PS3_ST_ROW) vals.push_back(it.value);
-+            || it.kind == PS3_ITEMHIDE_ROW || it.kind == PS3_ST_ROW || ps3FolderRowKind(it.kind))
++            || it.kind == PS3_ITEMHIDE_ROW || it.kind == PS3_ST_ROW || ps3FolderRowKind(it.kind)
++            || it.padValue)
 +            vals.push_back(trDyn(it.value.c_str()));
          else vals.push_back(std::string());
      };
      int sel = 0;
      if (mNdsAtRoot) {
 -        for (auto& c : mPs3Cats) { rows.push_back(c.name); vals.push_back(std::string()); checks.push_back(-1); }
-+        for (auto& c : mPs3Cats) { rows.push_back(trDyn(c.name.c_str())); vals.push_back(std::string()); checks.push_back(-1); }
++        for (auto& c : mPs3Cats) { rows.push_back(trDyn(c.name.c_str())); vals.push_back(std::string()); checks.push_back(-1); padLights.push_back(0.0f); padRows.push_back(0); }
          sel = mPs3CatIdx;
      } else if (!mPs3Stack.empty()) {
          for (auto& it : mPs3Stack.back().items) pushItem(it);
@@ -62008,7 +62068,7 @@ index 38089f122b6..9db71a7209f 100644
      const float hintTop    = ry + rh - pad - rowH;          // hint bar occupies the bottom PILL_SIZE band
      const float listBottom = hintTop - btnMg;
      const int   visRows    = (int)fmaxf(1.0f, floorf((listBottom - listTop) / listRowH));
-@@ -319,15 +391,39 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -319,15 +391,48 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
  
      // (status-pill band geometry computed up-front, before listTop, so the list starts below it)
  
@@ -62046,6 +62106,15 @@ index 38089f122b6..9db71a7209f 100644
 +                mDisplayDirty = true;
 +                ndsNavSelect(true);
 +            });
++        // External Controllers row light (req 12): half the focus pill's strength
++        // as an accent tint, plus the accent dot in its reserved column.
++        if (padRows[i] && padLights[i] > 0.0f && i != sel) {
++            drawRoundedRect(lx, rowY + listRowH * 0.07f, rx + rw - pad - lx,
++                            listRowH * 0.86f, listRowH * 0.43f, ar, ag, ab,
++                            0.25f * padLights[i]);
++            ps3FillCircle(lx + btnPad * 0.7f, rowY + listRowH * 0.5f, 6.0f * sc,
++                          ar, ag, ab, padLights[i]);
++        }
          if (i == sel) continue;                                                    // selected drawn on the pill below
          float ty = rowY + (listRowH - MIN_FONT * sc * lfg) * 0.5f;
          // Multi-select rows draw a white checkbox in the left gutter; the label shifts right by
@@ -62097,7 +62166,7 @@ index 38089f122b6..9db71a7209f 100644
              const float lblMax = (vx - 12.0f * sc) - pillLblX;
              float lfs = fs; if (tw > lblMax && lblMax > 0.0f) lfs *= lblMax / tw;
              drawText(lbl.c_str(), pillLblX, ty, lfs, 0.0f, 0.0f, 0.0f, 1.0f);
-@@ -429,61 +549,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -429,61 +549,12 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      }
  
      // ---- status pill (top-right): real Wi-Fi / Bluetooth / battery icons + clock, in the accent pill ----
@@ -62156,6 +62225,11 @@ index 38089f122b6..9db71a7209f 100644
 -        }
 -        drawText(clockbuf, ix, py + (ph - MIN_FONT_S * sc) * 0.5f, fsHint, atc, atc, atc, 1.0f);
 -    }
++    // The selected row's light dot, over its pill (the tint is under it).
++    if (n > 0 && sel < (int)padRows.size() && padRows[sel] && padLights[sel] > 0.0f)
++        ps3FillCircle(lx + btnPad * 0.7f,
++                      listTop + (mMinimaSelAnim - mMinimaScroll) * listRowH + listRowH * 0.5f,
++                      6.0f * sc, ar, ag, ab, padLights[sel]);
 +    minimaStatusPill(rx, ry, rw, rh, true);
  
      // ---- focused game boxart, bottom-right, above the A Open pill ----
@@ -73538,7 +73612,7 @@ index b3221c1d5d6..492dd5ee392 100644
      mPs3DlgBody = s.scanSources[srcIdx].value;
      mPs3DlgOptions.push_back("Cancel");         mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove Folder");  mPs3DlgSwatch.push_back(-1);
-@@ -167,6 +188,54 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -167,6 +188,72 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgBlurValid = false;
  }
  
@@ -73561,12 +73635,28 @@ index b3221c1d5d6..492dd5ee392 100644
 +        case MUSIC_FOLDER: return it.kind == PS3_MUSIC_FOLDER_ROW ? "Remove" : nullptr;
 +        case PHOTO_FOLDER: return it.kind == PS3_PHOTO_FOLDER_ROW ? "Remove" : nullptr;
 +        case VIDEO_FOLDER: return it.kind == PS3_VIDEO_FOLDER_ROW ? "Remove" : nullptr;
++        case EXT_PADS: {  // Vibrate, only on a controller row with a motor (10.4)
++            for (const extpads::Pad& p : mExtPads)
++                if (p.id == it.b && !p.builtIn)
++                    return extpads::yActionLabel(EXT_PADS, extpads::RowKind::Controller,
++                                                 p.canVibrate, false);
++            return nullptr;  // Merge, built-in and note rows
++        }
++        case EXT_PAD_PICK: {
++            for (const extpads::Pad& p : mExtPads)
++                if (p.id == mExtPadId && !p.builtIn)
++                    return extpads::yActionLabel(EXT_PAD_PICK, extpads::RowKind::Note,
++                                                 false, p.canVibrate);
++            return nullptr;
++        }
 +        default: return nullptr;
 +    }
 +}
 +
 +// The XMB theme's prompt for menuYAction: the Y glyph and its label on a dark pill, centred at the
-+// foot of the visible frame, over the list rows there. Not a touch target: rows under it keep their
++// foot of the visible frame, over the list rows there. Not a touch target, except on External
++// Controllers and its picker, where a tap on the pill is Y (Vibrate) so touch alone can reach
++// it in Dual Screen (player_slots_plan.md 10.2/10.6): rows under it keep their
 +// taps.
 +void NanoMenu::drawXmbYPrompt() {
 +    const char* label = xmbHomeTouch() ? menuYAction() : nullptr;
@@ -73588,6 +73678,8 @@ index b3221c1d5d6..492dd5ee392 100644
 +    refreshFaceButtonPrefs();
 +    drawFaceGlyph(2, left + glyphR, y, glyphR, lw, ap);
 +    drawText(label, left + glyphR * 2.0f + gap, y - 0.45f * textH, fs, 1.0f, 1.0f, 1.0f, 0.95f * ap);
++    if (extPadsScreenOpen())
++        touchButtonZone(BTN_WEST, {left - pad, y - h * 0.5f, groupW + pad * 2.0f, h});
 +}
 +
  // ---- Native folder picker ----
@@ -74495,11 +74587,12 @@ diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/
 index c6a8e9c9dc1..a7280218515 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-@@ -25,7 +25,12 @@
+@@ -25,7 +25,13 @@
  #define LOG_TAG "GammaOSNano"
  
  #include "NanoMenu.h"
 +#include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
++#include "NanoPadMerge.h"   // Merge Controllers key (External Controllers, player_slots_plan.md 10/14)
 +#include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 +#include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 +#include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
@@ -74750,7 +74843,7 @@ index c6a8e9c9dc1..a7280218515 100644
      // Custom button-action editor (short/long press -> key/app/activity/prop/shell).
      QA_ACTION_MENU,      // open the custom button-action list (global scope)
      QA_ACTION_PERAPP_MENU,// open the per-app scope picker
-@@ -1220,6 +1331,24 @@ enum {
+@@ -1220,6 +1331,29 @@ enum {
      QA_ACTION_SEARCH,    // open the OSK to filter the active target picker
      QA_ACTION_SEARCH_CLEAR, // clear the active picker's text filter
      QA_ANDROID_SETTINGS, // launch the device's own Settings app (ACTION_SETTINGS, resolved at runtime)
@@ -74772,6 +74865,11 @@ index c6a8e9c9dc1..a7280218515 100644
 +    QA_PANEL_APP_BACK,   // dual screen: a Back press for the built-in screen's app
 +    QA_MAIN_SCREEN,      // External Display, Dual Screen with a monitor: Main Screen's chooser
 +    QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
++    QA_EXT_PADS_MENU,    // open External Controllers (Quick Menu > Controller)
++    QA_EXT_PAD,          // an External Controllers row: open its Player Number picker (it.b = member id)
++    QA_EXT_PAD_SET,      // a Player Number row: assign that number (it.b = 0 Automatic, else 1..16)
++    QA_EXT_PADS_MERGE,   // the Merge Controllers row in External Controllers: toggle it
++    QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (built-in, notes)
  };
  
  // True for the QA_ action codes whose row drills into a deeper submenu list, so
@@ -74793,7 +74891,7 @@ index c6a8e9c9dc1..a7280218515 100644
          case QA_SHADER_MENU:    case QA_SHADER_PARAMS:   case QA_SHADER_BROWSE:
          case QA_USB_MENU:
 +        case QA_DISPLAY_MENU:   case QA_DEVICE_MENU:     case QA_CONTROLLER_MENU:
-+        case QA_PANEL_APP_MENU:
++        case QA_PANEL_APP_MENU:  case QA_EXT_PADS_MENU:  case QA_EXT_PAD:
              return true;
          default: return false;
      }
@@ -74891,7 +74989,7 @@ index c6a8e9c9dc1..a7280218515 100644
              c.items.push_back(makeDataItem(&dc.items[ii], catHidePrefix));
          }
          if (strcmp(dc.id, "game") == 0)     gameCatRuntimeIdx     = (int)mPs3Cats.size();
-@@ -1787,6 +1885,226 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
+@@ -1787,6 +1885,603 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
      }
  }
  
@@ -75064,7 +75162,7 @@ index c6a8e9c9dc1..a7280218515 100644
 +}
 +
 +static const char* const kAbxySwapDesc =
-+    "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.";
++    "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.";
 +
 +// Quick Menu > Controller.
 +void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
@@ -75077,10 +75175,387 @@ index c6a8e9c9dc1..a7280218515 100644
 +            : fnText("Off until restart: browser controls and mouse mode stop. %s opens this menu.");
 +    quickLeafItem(out.items, "Controller Bindings", nullptr, 5, "bindings", bindingsDesc.c_str());
 +    quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
++    // External Controllers (player_slots_plan.md section 10): Merge
++    // Controllers, the built-in row, and each controller's player.
++    out.items.push_back(quickActionItem("External Controllers", QA_EXT_PADS_MENU, 5));
 +    quickLeafItem(out.items, "DPAD/Analog Swap",   nullptr, 5, "dpadAnalogToggle");
 +    quickLeafItem(out.items, "Global Sensitivity", nullptr, 5, "analogsensitivity");
 +    quickLeafItem(out.items, "Invert Left Stick",  nullptr, 5, "analogaxis");
 +    quickLeafItem(out.items, "Invert Right Stick", nullptr, 5, "rightanalogaxis");
++}
++
++
++// ---- External Controllers (player_slots_plan.md section 10) -----------------
++// Quick Menu > Controller > External Controllers: Merge Controllers, the
++// built-in row (always player 1, information only, req 13), then every
++// connected controller with its player. Player 1 drives it alone (phase 4's
++// per-fd filter keeps players 2..16 out of Nano's menu input; until then
++// gammapad's gate is what silences them in menu context). Y (Vibrate)
++// buzzes the focused controller only; a button pressed on any controller
++// lights its row (req 12). The rows, picker, settle and lights are
++// NanoExtPads.h's shared rule; Android's list/assign/vibrate are
++// ExternalPads over gammapad's slots file and properties (section 7.8).
++static extpads::Tr extTr() {
++    return [](const char* s) { return std::string(trDyn(s)); };
++}
++
++bool NanoMenu::extPadsMergeOn() const {
++    return padmerge::mergeOn(
++        [this](const std::string& k) { return readSettingValue(SettingSource::kProp, k, ""); });
++}
++
++bool NanoMenu::extPadsEnableOn() const {
++    // Controller Enable's on-by-default-where-unset is phase 6 (Q1/Q2); an
++    // explicit Off is the note row (Q18), anything else lists controllers.
++    const std::string v =
++        readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.enable", "");
++    return v != "0" && v != "false";
++}
++
++bool NanoMenu::extPadsRead() {
++    mExtPadsReadMs = (int64_t)android::uptimeMillis();
++    const bool available = mExtPadsSvc.available();
++    std::vector<extpads::Pad> now = available ? mExtPadsSvc.list()
++                                              : std::vector<extpads::Pad>();
++    if (available == mExtPadsAvailable && now == mExtPads) return false;
++    mExtPadsAvailable = available;
++    mExtPads = std::move(now);
++    return true;
++}
++
++bool NanoMenu::extPadsDue() {
++    if ((int64_t)android::uptimeMillis() - mExtPadsReadMs < 500) return false;
++    return extPadsRead();
++}
++
++void NanoMenu::buildExtPadsSubmenu(Ps3Level& out) {
++    const int keepSel = out.sel;
++    out.items.clear();
++    out.title = "External Controllers";
++    out.screenKind = EXT_PADS;
++    for (const extpads::Row& r :
++         extpads::buildRows(mExtPads, extPadsMergeOn(), extPadsEnableOn(), extTr())) {
++        Ps3Item it;
++        it.label = "    " + r.label;  // the light-dot column (10.2)
++        it.desc = r.desc;
++        it.value = r.value;
++        it.kind = PS3_QUICK;
++        it.iconTex = iconTexForIcon(5);
++        it.nmapTex = nmapForIcon(5);
++        it.iconR = it.iconG = it.iconB = 1.0f;
++        it.padRow = true;      // the light-dot column, empty when unlit
++        it.padValue = true;    // DSi/Minima draw the value inline
++        switch (r.kind) {
++            case extpads::RowKind::Merge:
++                it.a = QA_EXT_PADS_MERGE;
++                it.padId = -1;  // never lit, no Vibrate
++                break;
++            case extpads::RowKind::BuiltIn:
++                it.a = QA_EXT_PADS_NOTE;  // information only: no picker
++                it.b = r.id;
++                it.padId = r.id;  // lit by the handheld's own buttons
++                break;
++            case extpads::RowKind::Controller: {
++                it.a = QA_EXT_PAD;
++                it.b = r.id;
++                it.padId = r.id;
++                // A pending Left/Right step shows its number at once; the
++                // assign itself waits for the settle (section 10.5).
++                if (mExtPadStep.active && mExtPadStep.id == r.id)
++                    it.value = extpads::fmt1(trDyn("Player %d"), mExtPadStep.shown);
++                break;
++            }
++            case extpads::RowKind::Note:
++                it.a = QA_EXT_PADS_NOTE;
++                it.padId = -1;
++                break;
++        }
++        out.items.push_back(it);
++    }
++    out.sel = std::max(0, std::min(keepSel, (int)out.items.size() - 1));
++}
++
++void NanoMenu::buildExtPadPicker(Ps3Level& out) {
++    const extpads::Picker pick = extpads::buildPicker(mExtPads, mExtPadId, extTr());
++    out.items.clear();
++    out.title = "Player Number";
++    out.screenKind = EXT_PAD_PICK;
++    for (const extpads::PickerRow& r : pick.rows) {
++        Ps3Item it;
++        it.label = "    " + r.label;  // the light-dot column (10.2)
++        it.desc = r.desc;
++        it.value = r.value;
++        it.kind = PS3_QUICK;
++        it.a = QA_EXT_PAD_SET;
++        it.b = r.player;
++        it.iconTex = iconTexForIcon(5);
++        it.nmapTex = nmapForIcon(5);
++        it.iconR = it.iconG = it.iconB = 1.0f;
++        it.padRow = true;
++        it.padValue = true;
++        it.padId = -2;  // a number row: lit by its holders' presses
++        out.items.push_back(it);
++    }
++    out.sel = pick.sel;
++}
++
++void NanoMenu::extPadOpen(int id) {
++    mExtPadId = id;
++    mExtPadName.clear();
++    for (const extpads::Pad& p : mExtPads)
++        if (p.id == id) mExtPadName = p.name;
++}
++
++bool NanoMenu::extPadListed() const {
++    for (const extpads::Pad& p : mExtPads)
++        if (p.id == mExtPadId && p.name == mExtPadName) return true;
++    return false;
++}
++
++// The request goes to gammapad; the list shows the answer at once (the
++// number the rule gives is the one asked for - overlap, no swap, section
++// 5.5) and the next slots file confirms it half a second on.
++void NanoMenu::extPadRequest(int id, int player) {
++    for (const extpads::Pad& p : mExtPads)
++        if (p.id == id && p.builtIn) return;  // req 13: never assigned
++    if (!mExtPadsSvc.assign(id, player)) return;
++    for (extpads::Pad& p : mExtPads) {
++        if (p.id != id) continue;
++        if (player == 0) {  // Automatic: lowest free now, manual mark dropped
++            bool taken[extpads::kMaxPlayers + 1] = {};
++            for (const extpads::Pad& q : mExtPads)
++                if (q.id != id && q.player >= 1 && q.player <= extpads::kMaxPlayers)
++                    taken[q.player] = true;
++            p.player = 0;
++            for (int n = 1; n <= extpads::kMaxPlayers; n++)
++                if (!taken[n]) { p.player = n; break; }
++            p.manual = false;
++        } else {
++            p.player = player;
++            p.manual = true;
++        }
++    }
++    mExtPadsReadMs = (int64_t)android::uptimeMillis();
++}
++
++void NanoMenu::extPadAssign(int player) {
++    const int id = mExtPadId;
++    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PAD_PICK)
++        mPs3Stack.pop_back();
++    extPadRequest(id, player);
++    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PADS) {
++        Ps3Level& lvl = mPs3Stack.back();
++        buildExtPadsSubmenu(lvl);
++        for (size_t i = 0; i < lvl.items.size(); i++)
++            if (lvl.items[i].kind == PS3_QUICK && lvl.items[i].a == QA_EXT_PAD &&
++                lvl.items[i].b == id)
++                lvl.sel = (int)i;
++    }
++    mDisplayDirty = true;
++}
++
++void NanoMenu::extPadMergeToggle() {
++    // The one Merge key (section 14); readers fall back to the old key
++    // while this is unset, and a toggle writes only the new one.
++    writeSettingValue(SettingSource::kProp, padmerge::kMergeKey,
++                      extPadsMergeOn() ? "0" : "1");
++    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PADS) {
++        const int keep = mPs3Stack.back().sel;
++        buildExtPadsSubmenu(mPs3Stack.back());
++        mPs3Stack.back().sel = keep;
++    }
++    mDisplayDirty = true;
++}
++
++// Left/Right on the list (section 10.5). True when the press was this
++// screen's (step, Merge toggle, or nothing on the built-in/note/picker
++// rows), so no theme falls through to back/drill/page moves.
++bool NanoMenu::extPadStepNav(int dir) {
++    if (mPs3Stack.empty() || ndsInModal()) return false;
++    const Ps3Level& lvl = mPs3Stack.back();
++    if (lvl.screenKind == EXT_PAD_PICK) return true;  // Left/Right: nothing
++    if (lvl.screenKind != EXT_PADS) return false;
++    if (lvl.sel < 0 || lvl.sel >= (int)lvl.items.size()) return true;
++    const Ps3Item& it = lvl.items[lvl.sel];
++    if (it.a == QA_EXT_PADS_MERGE) {
++        extPadMergeToggle();
++        return true;
++    }
++    if (it.a != QA_EXT_PAD) return true;  // built-in row and notes: nothing
++    int player = 0;
++    for (const extpads::Pad& p : mExtPads)
++        if (p.id == it.b) player = p.player;
++    mExtPadStep.press(it.b, player, dir, (int64_t)android::uptimeMillis());
++    Ps3Level& top = mPs3Stack.back();
++    const int keep = top.sel;
++    buildExtPadsSubmenu(top);
++    top.sel = keep;
++    mDisplayDirty = true;
++    return true;
++}
++
++void NanoMenu::extPadFlushStep() {
++    int id = -1;
++    const int player = mExtPadStep.flush(&id);
++    if (player >= 1 && id >= 0) extPadRequest(id, player);
++}
++
++// Y (Vibrate), player 1 only (section 10.4): on the list, the focused
++// controller; in the picker, the picker's controller. A motorless row
++// answers with the banner and writes nothing; Merge/built-in/note: nothing.
++void NanoMenu::extPadVibrate() {
++    if (mPs3Stack.empty() || ndsInModal()) return;
++    const Ps3Level& lvl = mPs3Stack.back();
++    int id = -1;
++    if (lvl.screenKind == EXT_PADS) {
++        if (lvl.sel < 0 || lvl.sel >= (int)lvl.items.size()) return;
++        const Ps3Item& it = lvl.items[lvl.sel];
++        if (it.a != QA_EXT_PAD) return;
++        id = it.b;
++    } else if (lvl.screenKind == EXT_PAD_PICK) {
++        id = mExtPadId;
++    } else {
++        return;
++    }
++    const extpads::Pad* pad = nullptr;
++    for (const extpads::Pad& p : mExtPads)
++        if (p.id == id) pad = &p;
++    if (!pad || pad->builtIn) return;
++    if (!pad->canVibrate) {
++        photoShowBanner(trDyn("No vibration motor"));
++        return;
++    }
++    if (!mExtPadsSvc.vibrate(id)) {
++        photoShowBanner(trDyn("This controller didn't vibrate."));
++        return;
++    }
++    mExtPadVibrateSeq = mExtPadsSvc.lastVibrateSeq();
++    mExtPadVibrateId = id;
++    mExtPadVibrateUntilMs = (int64_t)android::uptimeMillis() + 1000;
++    mDisplayDirty = true;
++}
++
++bool NanoMenu::extPadsScreenOpen() const {
++    if (mPs3Stack.empty()) return false;
++    const int kind = mPs3Stack.back().screenKind;
++    return kind == EXT_PADS || kind == EXT_PAD_PICK;
++}
++
++float NanoMenu::extPadLightAlpha(const Ps3Item& it) const {
++    if (!it.padRow) return 0.0f;
++    const int64_t now = (int64_t)android::uptimeMillis();
++    if (it.padId >= 0) return mExtPadLights.alpha(it.padId, now);
++    if (it.padId == -2) {  // a picker number row: any holder's press
++        float a = 0.0f;
++        for (const extpads::Pad& p : mExtPads)
++            if (p.player == it.b) a = std::max(a, mExtPadLights.alpha(p.id, now));
++        return a;
++    }
++    return 0.0f;  // Merge and note rows are never lit
++}
++
++// While the screen (or its picker) is shown: identify mode on, the list
++// re-read every half second, pressed/vibrated answers checked each pass,
++// a settled Left/Right sent, and identify off + the step flushed when the
++// screen closes or the overlay hides (sections 10.4-10.6). Runs from
++// render (every theme) and from the idle loop's capped wait, so a still
++// screen over a game costs no redraws (T-N39).
++void NanoMenu::extPadsTick() {
++    const bool open = extPadsScreenOpen() && !(mOverlayMode && !mOverlayShown);
++    if (!open) {
++        if (mExtPadsIdentifyOn) {
++            extPadFlushStep();  // the screen closing sends the step
++            mExtPadsSvc.identify(false);
++            mExtPadsIdentifyOn = false;
++        }
++        return;
++    }
++    if (!mExtPadsIdentifyOn) {
++        mExtPadsSvc.identify(true);
++        mExtPadsIdentifyOn = true;
++        extPadsRead();
++    }
++    const int64_t now = (int64_t)android::uptimeMillis();
++    bool changed = false;
++    // Press reports from every controller (req 12): light, never navigate.
++    char value[PROPERTY_VALUE_MAX] = {};
++    property_get("sys.gammaos.gamepad.pressed", value, "");
++    int seq = -1;
++    std::vector<int> ids;
++    if (extpads::parsePressed(value, mExtPressedSeq, &seq, &ids)) {
++        mExtPressedSeq = seq;
++        for (int id : ids) mExtPadLights.light(id, now);
++        changed = true;
++    }
++    // The Vibrate answer, by seq (section 10.4 step 4).
++    if (mExtPadVibrateSeq >= 0) {
++        property_get("sys.gammaos.gamepad.vibrated", value, "");
++        switch (extpads::parseVibrated(value, mExtPadVibrateSeq)) {
++            case extpads::Vibrated::Ok:
++                mExtPadLights.light(mExtPadVibrateId, now);
++                changed = true;
++                break;
++            case extpads::Vibrated::Busy:
++                break;  // the first buzz is still going: nothing shown
++            case extpads::Vibrated::NoMotor:
++                photoShowBanner(trDyn("No vibration motor"));
++                break;
++            case extpads::Vibrated::Gone:
++                photoShowBanner(trDyn("This controller is no longer connected."));
++                extPadsRead();
++                changed = true;
++                break;
++            case extpads::Vibrated::Fail:
++                photoShowBanner(trDyn("This controller didn't vibrate."));
++                break;
++            case extpads::Vibrated::Ignore:
++                break;
++        }
++        if (extpads::parseVibrated(value, mExtPadVibrateSeq) != extpads::Vibrated::Ignore ||
++            now >= mExtPadVibrateUntilMs) {
++            mExtPadVibrateSeq = -1;
++            mExtPadVibrateUntilMs = 0;
++        }
++    }
++    // A settled step, or the cursor leaving the stepped row, sends it.
++    if (mExtPadStep.active) {
++        const Ps3Level& lvl = mPs3Stack.back();
++        const bool onRow = lvl.screenKind == EXT_PADS && lvl.sel >= 0 &&
++                           lvl.sel < (int)lvl.items.size() &&
++                           lvl.items[lvl.sel].a == QA_EXT_PAD &&
++                           lvl.items[lvl.sel].b == mExtPadStep.id;
++        if (!onRow || mExtPadStep.due(now)) {
++            extPadFlushStep();
++            changed = true;
++        }
++    }
++    if (extPadsDue()) changed = true;
++    if (changed) {
++        for (Ps3Level& l : mPs3Stack) {
++            if (l.screenKind != EXT_PADS) continue;
++            const int keepSel = l.sel;
++            int keepId = -1;
++            if (keepSel >= 0 && keepSel < (int)l.items.size() &&
++                l.items[keepSel].a == QA_EXT_PAD)
++                keepId = l.items[keepSel].b;
++            buildExtPadsSubmenu(l);
++            l.sel = std::max(0, std::min(keepSel, (int)l.items.size() - 1));
++            for (size_t i = 0; keepId >= 0 && i < l.items.size(); i++)
++                if (l.items[i].a == QA_EXT_PAD && l.items[i].b == keepId) l.sel = (int)i;
++        }
++        if (mPs3Stack.back().screenKind == EXT_PAD_PICK) {
++            if (!extPadListed()) {
++                mPs3Stack.pop_back();  // its controller went: back to the list
++            } else {
++                Ps3Level& l = mPs3Stack.back();
++                const int keep = l.sel;
++                buildExtPadPicker(l);
++                l.sel = std::max(0, std::min(keep, (int)l.items.size() - 1));
++            }
++        }
++        mDisplayDirty = true;
++    }
++    mExtPadLights.prune(now);
 +}
 +
 +// Kiosk Mode changed: its row moves (first while on, last while off), wherever the Quick Menu is
@@ -76852,7 +77327,7 @@ index c6a8e9c9dc1..a7280218515 100644
              // Prefer the item's pre-resolved binding (Quick Settings leaves bind a
              // tile-named row to an existing setting), else match by label.
              if (const Ps3SettingBinding* b = it.binding ? it.binding : ps3BindingFor(it.label)) { openBoundChooser(b); return; }
-@@ -6050,9 +6925,118 @@ void NanoMenu::ps3XmbSelect() {
+@@ -6050,9 +6925,123 @@ void NanoMenu::ps3XmbSelect() {
              switch (it.a) {
                  case QA_RESUME_AUDIO: resumeMusicPlayer(); return;   // reopen Now-Playing on the live queue
                  case QA_POWER_SUBMENU: { Ps3Level lvl; buildQuickPowerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
@@ -76863,6 +77338,11 @@ index c6a8e9c9dc1..a7280218515 100644
 +                case QA_DISPLAY_MENU:    { Ps3Level lvl; buildQuickDisplaySubmenu(lvl);    mPs3Stack.push_back(lvl); break; }
 +                case QA_DEVICE_MENU:     { Ps3Level lvl; buildQuickDeviceSubmenu(lvl);     mPs3Stack.push_back(lvl); break; }
 +                case QA_CONTROLLER_MENU: { Ps3Level lvl; buildQuickControllerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
++                case QA_EXT_PADS_MENU:   { extPadsRead(); Ps3Level lvl; buildExtPadsSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
++                case QA_EXT_PAD:         { extPadOpen(it.b); Ps3Level lvl; buildExtPadPicker(lvl); mPs3Stack.push_back(lvl); break; }
++                case QA_EXT_PAD_SET:     extPadAssign(it.b); return;
++                case QA_EXT_PADS_MERGE:  extPadMergeToggle(); return;
++                case QA_EXT_PADS_NOTE:   return;  // built-in row and notes: information only
                  case QA_APP_ORIENT_MENU: { Ps3Level lvl; buildAppOrientSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                  case QA_USB_MENU:        { Ps3Level lvl; buildUsbSubmenu(lvl);       mPs3Stack.push_back(lvl); break; }
 -                case QA_QUICK_SETTINGS: { Ps3Level lvl; buildQuickSettingsSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
@@ -77482,7 +77962,7 @@ index c6a8e9c9dc1..a7280218515 100644
              float baseIsz = isRetroIcon(it.kind) ? ps3::ITEM_ICON_SIZE * ps3::RETRO_ICON_SCALE
                                                   : ps3::ITEM_ICON_SIZE;
              float isz = isActive ? (baseIsz * 1.18f) : baseIsz;
-@@ -7431,29 +8403,48 @@ void NanoMenu::renderPs3Xmb() {
+@@ -7431,29 +8403,62 @@ void NanoMenu::renderPs3Xmb() {
                  vs = ps3::fontScale(ps3::ITEM_TEXT_SIZE);
                  vw = measureText(itVal.c_str(), vs);
                  vx = vRight - vw;
@@ -77512,6 +77992,20 @@ index c6a8e9c9dc1..a7280218515 100644
                                        : ((float)mWidth - ps3::devS(ps3::ITEM_VALUE_RIGHT_PAD));
              float availW = labelRight - tx;
              if (availW < ps3::devS(20.0f)) availW = ps3::devS(20.0f);
++            // External Controllers row light (req 12): half-strength tint plus the
++            // accent dot in its reserved column; on the cursor row the dot alone
++            // shows over the full focus glow. Fades over the last 250 ms.
++            if (it.padRow) {
++                const float padLight = extPadLightAlpha(it);
++                if (padLight > 0.0f) {
++                    drawRoundedRect(tx - ps3::devS(6.0f), ty - ps3::devS(4.0f),
++                                    availW + ps3::devS(12.0f), ps3::devS(tSize * 1.6f),
++                                    ps3::devS(8.0f), 0.62f, 0.80f, 1.0f,
++                                    0.16f * padLight * alphaMul);
++                    ps3FillCircle(tx + ps3::devS(9.0f), (ty + ps3::devY(y)) * 0.5f,
++                                  ps3::devS(7.0f), 0.62f, 0.80f, 1.0f, padLight * alpha);
++                }
++            }
 -            // Long ACTIVE labels ticker-scroll (ping-pong with end pauses) within
 +            // A label too long for its row wraps at a space onto a second line above it; the row's
 +            // own line keeps the value, and the description stays below.
@@ -84735,7 +85229,7 @@ index b0e278f3bc0..c326597e94d 100644
      if (!mPs3Stack.empty()) {
          ps3XmbBack();
          mNdsCamera = mPs3Stack.empty() ? (float)mPs3ItemIdx : (float)mPs3Stack.back().sel;
-@@ -1034,6 +1277,9 @@ bool NanoMenu::ndsCurLevelIsList() const {
+@@ -1034,6 +1277,10 @@ bool NanoMenu::ndsCurLevelIsList() const {
              // Home Categories (CAT_ORDER) holds PS3_CATORDER_ROW rows for the same reason, and the
              // per-item show/hide editor (ITEM_HIDE) holds PS3_ITEMHIDE_ROW rows.
              case GS_LIST: case GS_EDITOR: case CAT_ORDER: case ITEM_HIDE:
@@ -84745,6 +85239,7 @@ index b0e278f3bc0..c326597e94d 100644
              // The Syncthing screens hold PS3_ST_ROW rows (status, toggles, choosers, actions).
              case ST_ROOT: case ST_FOLDERS: case ST_FOLDER: case ST_DEVICES: case ST_DEVICE:
              case ST_PENDING: case ST_OPTIONS: case ST_LOG: case ST_SHARE: case ST_IGNORES:
++            case EXT_PADS: case EXT_PAD_PICK:  // External Controllers: lists in DSi/Minima too
 @@ -1155,7 +1401,9 @@ void NanoMenu::drawNdsGlossyBtn(float x, float y, float w, float h, float r, boo
  // (white grip pad + #1069f3 grip lines) sized to the visible fraction. cx/offY/scale rebuild the
  // caller's X/Y/S mapping so the same routine serves the settings list and the picker list.
@@ -84791,7 +85286,7 @@ index b0e278f3bc0..c326597e94d 100644
  
      // dark scanline background (#383838 base, #414141 every other DS row) + darker header band.
      drawQuad(rx, ry, rw, rh, 0.220f, 0.220f, 0.220f, 1.0f);
-@@ -1285,11 +1552,18 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1285,11 +1552,30 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
          top0 = roundf(94.0f - (float)(n - 1) * pitch * 0.5f - 12.0f);   // _btnY centring
      }
  
@@ -84807,16 +85302,29 @@ index b0e278f3bc0..c326597e94d 100644
          drawNdsGlossyBtn(X(bx), Y(rowY), S(bw), S(bh), S(5.0f), i == sel);
 -        const std::string& lbl = items[i].label;
 +        if (tz) mTouch.tap(TouchRect{X(bx), Y(rowY), S(bw), S(bh)}.clippedTo(listBox), [this, depth, i]() { ndsListTouchTap(depth, i); });
++        // External Controllers row light (req 12): half-strength tint over the
++        // glossy button plus the accent dot before the name (its column is
++        // reserved in the label); visible on the selected row too.
++        if (items[i].padRow) {
++            const float padLight = extPadLightAlpha(items[i]);
++            if (padLight > 0.0f) {
++                float lr = 0.09f, lg = 0.66f, lb = 0.66f; ndsRecolor(lr, lg, lb);
++                drawRoundedRect(X(bx + 2.0f), Y(rowY + 2.0f), S(bw - 4.0f), S(bh - 4.0f),
++                                S(4.0f), lr, lg, lb, 0.25f * padLight);
++                ps3FillCircle(X(bx + 26.0f), Y(rowY + bh * 0.5f), S(3.0f), lr, lg, lb, padLight);
++            }
++        }
 +        const std::string lbl = trDyn(items[i].label.c_str());
          // label: DSi banner font, cap ~12 DS px with baseline at rowTop+19 (measured off the
          // settings ref); nano drawText baseline is top+0.8*em, so S(16) at rowY+6 matches
          // (the old S(14) at rowY+4 rendered ~2px small and ~4px high in the 24px button).
-@@ -1307,7 +1581,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1307,7 +1581,8 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
          const bool hasIcon     = items[i].iconTex && !genericIcon;
          const bool showVal     = (items[i].kind == PS3_GS_SYSTEM_ROW || items[i].kind == PS3_GS_FIELD
                                    || items[i].kind == PS3_CATORDER_ROW || items[i].kind == PS3_ITEMHIDE_ROW
 -                                  || items[i].kind == PS3_ST_ROW)
-+                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind))
++                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind)
++                                  || items[i].padValue)
                                   && !items[i].value.empty();
          // Multi-select / toggle rows (Slide Up/Down actions, Devices to Capture, Passthrough
          // Blacklist) carry their membership in it.checkState (0 = unchecked, 1 = checked, -1 =
@@ -86825,7 +87333,7 @@ index b0e278f3bc0..c326597e94d 100644
                                    && mPs3Stack.empty()
                                    && (mEsdeMenuActive || mEsdeMenuClosing
                                        || (!ndsInModal() && !mOskActive));
-@@ -6181,31 +7008,41 @@ void NanoMenu::render() {
+@@ -6181,31 +7008,42 @@ void NanoMenu::render() {
      // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
@@ -86866,6 +87374,7 @@ index b0e278f3bc0..c326597e94d 100644
          if (!oskOnSecondary) renderOsk();   // dual-screen: keyboard on the bottom (secondary pass)
      } else if (mPs3Xmb) {
 +        externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
++        extPadsTick();           // External Controllers: lights, answers, list (same reason)
          // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
 -        // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT, and
 -        // drives + renders the cold-boot intro when mPs3BootActive.
@@ -97366,10 +97875,11 @@ index a0824b29e6e..0d8e867d96f 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2526,11 +3511,21 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2526,11 +3511,22 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
  // ---------------------------------------------------------------------------
  
  void NanoMenu::handleLeft() {
++    if (extPadStepNav(-1)) return;  // External Controllers Left/Right settle (10.5)
 -    if (mScrapeProgActive || mMtpActive) return;   // modal swallows navigation
 +    if (biosDlgShown()) { if (!mSetupTransitioning || !mBiosDlgSetup) biosDlgHoriz(-1); return; }   // BIOS dialog: its buttons
 +    if (esdeOverlayNav(NavDir::Left)) return;   // ES-DE media viewer / game information
@@ -97398,10 +97908,11 @@ index a0824b29e6e..0d8e867d96f 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3560,21 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3560,22 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
++    if (extPadStepNav(1)) return;  // External Controllers Left/Right settle (10.5)
 -    if (mScrapeProgActive || mMtpActive) return;   // modal swallows navigation
 +    if (biosDlgShown()) { if (!mSetupTransitioning || !mBiosDlgSetup) biosDlgHoriz(1); return; }   // BIOS dialog: its buttons
 +    if (esdeOverlayNav(NavDir::Right)) return;   // ES-DE media viewer / game information
@@ -143931,7 +144442,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/
 index 41460c4134e..d905c4a70dd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " اكتمل.",
   " failed.": " فشل.",
   "%d / %d   (%d found)": "%d / %d   (تم العثور على %d)",
@@ -146454,7 +146994,34 @@ new file mode 100644
 index 00000000000..85c1172d338
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -150552,7 +151119,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/
 index 807f860d69d..0fc9665d2df 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " abgeschlossen.",
   " failed.": " fehlgeschlagen.",
   "%d / %d   (%d found)": "%d / %d   (%d gefunden)",
@@ -153077,7 +153673,34 @@ new file mode 100644
 index 00000000000..89f0b93241e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -157175,7 +157798,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/
 index 8735fdbe40f..58c1be85d5f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " completado.",
   " failed.": " fallido.",
   "%d / %d   (%d found)": "%d / %d   (%d encontrados)",
@@ -159686,7 +160338,34 @@ new file mode 100644
 index 00000000000..1969fad9353
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -163784,7 +164463,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/
 index 0ced4d0cba7..6c07f2bd714 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " terminé.",
   " failed.": " échoué.",
   "%d / %d   (%d found)": "%d / %d   (%d trouvé(s))",
@@ -166311,7 +167019,34 @@ new file mode 100644
 index 00000000000..fd39c9c932f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -170409,7 +171144,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/
 index fabc43cd0d8..b15eece0f12 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " completato.",
   " failed.": " non riuscito.",
   "%d / %d   (%d found)": "%d / %d   (%d trovati)",
@@ -172926,7 +173690,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/
 index 727476b8ab2..418fad793c5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " が完了しました。",
   " failed.": " に失敗しました。",
   "%d / %d   (%d found)": "%d / %d   (%d件検出)",
@@ -175450,7 +176243,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/
 index 88e9a1716f1..c19bdc4620f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " 완료되었습니다.",
   " failed.": " 실패했습니다.",
   "%d / %d   (%d found)": "%d / %d   (%d개 발견)",
@@ -177975,7 +178797,34 @@ new file mode 100644
 index 00000000000..cb4ff94f770
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -182073,7 +182922,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/
 index 4b29a41811b..0477138a0bd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " voltooid.",
   " failed.": " mislukt.",
   "%d / %d   (%d found)": "%d / %d   (%d gevonden)",
@@ -184597,7 +185475,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/
 index 15afaff1086..299d19a8415 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " zakończone.",
   " failed.": " nie powiodło się.",
   "%d / %d   (%d found)": "%d / %d   (znaleziono %d)",
@@ -187125,7 +188032,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/
 index 319c4a507b1..289f27e593e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " concluído.",
   " failed.": " falhou.",
   "%d / %d   (%d found)": "%d / %d   (%d encontrados)",
@@ -189649,7 +190585,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/
 index 82805fed7da..94efd9235f9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " завершено.",
   " failed.": " не удалось.",
   "%d / %d   (%d found)": "%d / %d   (%d найдено)",
@@ -192174,7 +193139,34 @@ new file mode 100644
 index 00000000000..51fe32f47d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -196273,7 +197265,34 @@ new file mode 100644
 index 00000000000..484d92d4583
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4093 @@
+@@ -0,0 +1,4120 @@
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -200371,7 +201390,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/
 index 858e735ad3e..2cfae270fbe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " tamamlandı.",
   " failed.": " başarısız oldu.",
   "%d / %d   (%d found)": "%d / %d   (%d bulundu)",
@@ -202895,7 +203943,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/framewor
 index cfdda019e0b..d02c7c0c215 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " 已完成。",
   " failed.": " 失败。",
   "%d / %d   (%d found)": "%d / %d   (找到%d个)",
@@ -205404,7 +206481,36 @@ diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/framewor
 index dfca5685285..2c2b9126eee 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,36 @@
++ "Merge Controllers": "Merge Controllers",
++ "External Controllers": "External Controllers",
++ "Player Number": "Player Number",
++ "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.": "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++ "Built-in controls": "Built-in controls",
++ "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.": "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++ "Player %d": "Player %d",
++ "Waiting": "Waiting",
++ "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.": "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++ "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.": "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++ "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.": "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++ "Waiting for a free player. You can give it a player now.": "Waiting for a free player. You can give it a player now.",
++ "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.": "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++ "To find it, press a button on it: its row lights up.": "To find it, press a button on it: its row lights up.",
++ "Shares player %1$d with %2$s.": "Shares player %1$d with %2$s.",
++ "Vibrate": "Vibrate",
++ "No vibration motor": "No vibration motor",
++ "This controller didn't vibrate.": "This controller didn't vibrate.",
++ "This controller is no longer connected.": "This controller is no longer connected.",
++ "Automatic": "Automatic",
++ "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.": "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++ "This controller": "This controller",
++ "%d controllers": "%d controllers",
++ "Plays together with the built-in controls, and can use the menus and hotkeys.": "Plays together with the built-in controls, and can use the menus and hotkeys.",
++ "All 16 players are taken. This controller waits for a free player.": "All 16 players are taken. This controller waits for a free player.",
++ "No external controllers connected": "No external controllers connected",
++ "Needs Controller Enable (Settings > Gamepad Settings).": "Needs Controller Enable (Settings > Gamepad Settings).",
++ "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.": "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
   " completed.": " 已完成。",
   " failed.": " 失敗。",
   "%d / %d   (%d found)": "%d / %d   (找到 %d 個)",
@@ -319835,4 +320941,836 @@ index 00000000000..569470c2434
 +        EXPECT_FALSE(parsePlayersLine(bad, pkg, pl)) << bad;
 +    }
 +    EXPECT_TRUE(parsePlayersLine("bad 4 # a comment", pkg, pl));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoExtPads.h b/frameworks/base/cmds/gammaos-nano/NanoExtPads.h
+new file mode 100644
+index 00000000000..00000000000
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoExtPads.h
+@@ -0,0 +1,488 @@
++// External Controllers: the shared screen's rows, picker, Left/Right settle,
++// row lights and the gammapad command/answer formats (player_slots_plan.md
++// section 10, owner56-1 req 11/12/13). Header only and plain C++, so the
++// Android screen (NanoMenuPS3Menu.cpp) and the host tests share one rule;
++// the Linux screen takes the same header when phase 10 lands. Every user
++// string below goes through the caller's trDyn() (section 10.3, T-N28):
++// buildRows/buildPicker take it as `tr`.
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <functional>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace extpads {
++
++// GsScreenKind values (NanoMenu.h): after EXT_DISPLAY = 33.
++inline constexpr int kExtPadsKind = 34;     // EXT_PADS: the controller list
++inline constexpr int kExtPadPickKind = 35;  // EXT_PAD_PICK: Player Number
++inline constexpr int kMaxPlayers = 16;
++inline constexpr int64_t kLightMs = 1000;   // a row light's life (req 12)
++inline constexpr int64_t kLightFadeMs = 250;
++inline constexpr int64_t kSettleMs = 700;   // Left/Right settle (section 10.5)
++
++// One connected controller, as gammapad's slots file lists it (section 7.8).
++// The shared interface's ExternalPad (linux-next NanoPlatform.h) grows
++// canVibrate the same way; on Android list() reads the `rumble` field.
++struct Pad {
++    int id = -1;          // member id; never reused while gammapad runs
++    std::string name;     // as its driver reports it ("" = not said)
++    int player = 0;       // 1..16; 0 = waiting (section 5.7)
++    bool builtIn = false; // the handheld's own controls: always player 1
++    bool manual = false;  // its number was set by hand (kept until restart)
++    bool canVibrate = false;  // it has a motor (`rumble` in the slots file)
++    int order = 0;        // connection order, for shared rows and name suffixes
++    bool operator==(const Pad& o) const {
++        return id == o.id && name == o.name && player == o.player &&
++               builtIn == o.builtIn && manual == o.manual &&
++               canVibrate == o.canVibrate && order == o.order;
++    }
++    bool operator!=(const Pad& o) const { return !(*this == o); }
++};
++
++struct SlotsFile {
++    bool ok = false;      // the file was there and read
++    bool merge = true;    // its `merge` line
++    std::vector<Pad> pads;  // connected only; `seen` lines are not listed
++};
++
++// gammapad's slots file (section 7.8):
++//   pad <id> <player> <builtin|ext> <auto|manual|waiting> <rumble|norumble>
++//       <vid:pid:version> <uniq> <name...>
++// `seen` lines (remembered numbers) and slot/boot/session lines are skipped:
++// only connected controllers are listed (T-N37). A malformed pad line is
++// skipped, never guessed at.
++inline SlotsFile parseSlots(const std::string& text) {
++    SlotsFile out;
++    out.ok = true;
++    int order = 0;
++    size_t pos = 0;
++    while (pos <= text.size()) {
++        size_t eol = text.find('\n', pos);
++        if (eol == std::string::npos) eol = text.size();
++        std::string line = text.substr(pos, eol - pos);
++        pos = eol + 1;
++        if (!line.empty() && line.back() == '\r') line.pop_back();
++        if (line.rfind("merge ", 0) == 0) {
++            out.merge = line.substr(6) != "0";
++            continue;
++        }
++        if (line.rfind("pad ", 0) != 0) continue;
++        // Eight space-free fields, then the name is the rest of the line.
++        std::string f[8];
++        size_t p = 0;
++        bool bad = false;
++        for (int i = 0; i < 8; i++) {
++            size_t sp = line.find(' ', p);
++            if (sp == std::string::npos) { bad = true; break; }
++            f[i] = line.substr(p, sp - p);
++            p = sp + 1;
++        }
++        if (bad) continue;
++        Pad pad;
++        char* end = nullptr;
++        long id = std::strtol(f[1].c_str(), &end, 10);
++        if (!end || *end) continue;
++        long player = std::strtol(f[2].c_str(), &end, 10);
++        if (!end || *end) continue;
++        pad.id = (int)id;
++        pad.player = (int)player;
++        pad.builtIn = f[3] == "builtin";
++        if (!pad.builtIn && f[3] != "ext") continue;
++        pad.manual = f[4] == "manual";
++        if (f[4] != "auto" && f[4] != "manual" && f[4] != "waiting") continue;
++        pad.canVibrate = f[5] == "rumble";
++        if (f[5] != "rumble" && f[5] != "norumble") continue;
++        pad.name = line.substr(p);
++        pad.order = order++;
++        if (pad.builtIn) {  // req 13: whatever the line says
++            pad.player = 1;
++            pad.manual = false;
++            pad.canVibrate = false;  // no Vibrate on the built-in row
++        }
++        if (pad.player < 0 || pad.player > kMaxPlayers) continue;
++        out.pads.push_back(pad);
++        if (eol == text.size()) break;
++    }
++    return out;
++}
++
++using Tr = std::function<std::string(const char*)>;
++inline std::string identityTr(const char* s) { return s; }
++
++// Section 10.3's strings, for the translation catalogues (T-N28). The
++// composed descriptions are built from these pieces, never whole.
++inline constexpr const char* kStrings[] = {
++    "External Controllers",
++    "Player Number",
++    "Merge Controllers",
++    "On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.",
++    "Built-in controls",
++    "The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.",
++    "Player %d",
++    "Waiting",
++    "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++    "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.",
++    "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.",
++    "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then.",
++    "Waiting for a free player. You can give it a player now.",
++    "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row.",
++    "To find it, press a button on it: its row lights up.",
++    "Shares player %1$d with %2$s.",
++    "Vibrate",
++    "No vibration motor",
++    "This controller didn't vibrate.",
++    "This controller is no longer connected.",
++    "Automatic",
++    "The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.",
++    "This controller",
++    "%d controllers",
++    "Plays together with the built-in controls, and can use the menus and hotkeys.",
++    "All 16 players are taken. This controller waits for a free player.",
++    "No external controllers connected",
++    "Needs Controller Enable (Settings > Gamepad Settings).",
++    "Controller",
++    "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
++};
++
++inline std::string fmt1(const std::string& f, int v) {
++    char buf[256];
++    std::snprintf(buf, sizeof(buf), f.c_str(), v);
++    return buf;
++}
++
++// Display names with same-name suffixes in connection order (section 10.2):
++// the second "Xbox Wireless Controller" is "Xbox Wireless Controller (2)".
++// Built-in pads are not named here (their row is "Built-in controls").
++inline std::map<int, std::string> displayNames(const std::vector<Pad>& pads, const Tr& tr) {
++    std::vector<const Pad*> ext;
++    for (const Pad& p : pads) if (!p.builtIn) ext.push_back(&p);
++    std::stable_sort(ext.begin(), ext.end(),
++                     [](const Pad* a, const Pad* b) { return a->order < b->order; });
++    std::map<std::string, int> seen;
++    std::map<int, std::string> out;
++    for (const Pad* p : ext) {
++        std::string base = p->name.empty() ? tr("Controller") : p->name;
++        int n = ++seen[base];
++        out[p->id] = n == 1 ? base : base + " (" + std::to_string(n) + ")";
++    }
++    return out;
++}
++
++enum class RowKind { Merge, BuiltIn, Controller, Note };
++struct Row {
++    RowKind kind = RowKind::Note;
++    int id = -1;              // member id (Controller/BuiltIn rows)
++    std::string label;
++    std::string value;        // "Player 3 *", "Waiting", "On"/"Off"
++    std::string desc;
++    bool canVibrate = false;  // the Y prompt shows only then (section 10.2)
++    int player = 0;
++    bool manual = false;
++};
++
++// The list, row by row (section 10.2): Merge Controllers; the built-in row
++// (missing only in section 5.10's defensive case); controllers by player
++// number, a shared player's together in connection order, waiting last; or
++// the one note row. With Controller Enable off the list is the note alone
++// after Merge (Q18: there are no players then).
++inline std::vector<Row> buildRows(const std::vector<Pad>& pads, bool mergeOn,
++                                  bool controllerEnableOn, const Tr& tr) {
++    std::vector<Row> out;
++    Row merge;
++    merge.kind = RowKind::Merge;
++    merge.label = tr("Merge Controllers");
++    merge.value = tr(mergeOn ? "On" : "Off");
++    merge.desc = tr("On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.");
++    out.push_back(merge);
++    if (!controllerEnableOn) {
++        Row note;
++        note.label = tr("Needs Controller Enable (Settings > Gamepad Settings).");
++        out.push_back(note);
++        return out;
++    }
++    const Pad* builtIn = nullptr;
++    std::vector<const Pad*> ext;
++    for (const Pad& p : pads) {
++        if (p.builtIn) builtIn = &p;
++        else ext.push_back(&p);
++    }
++    if (builtIn) {
++        Row r;
++        r.kind = RowKind::BuiltIn;
++        r.id = builtIn->id;
++        r.label = tr("Built-in controls");
++        r.value = fmt1(tr("Player %d"), 1);
++        r.desc = tr("The handheld's own controls. They are always player 1 and can't be given another player. Pressing them lights this row.");
++        r.player = 1;
++        out.push_back(r);
++    }
++    if (ext.empty()) {
++        Row note;
++        note.label = tr("No external controllers connected");
++        out.push_back(note);
++        return out;
++    }
++    const std::map<int, std::string> names = displayNames(pads, tr);
++    std::stable_sort(ext.begin(), ext.end(), [](const Pad* a, const Pad* b) {
++        int pa = a->player == 0 ? kMaxPlayers + 1 : a->player;
++        int pb = b->player == 0 ? kMaxPlayers + 1 : b->player;
++        if (pa != pb) return pa < pb;
++        return a->order < b->order;
++    });
++    for (const Pad* p : ext) {
++        Row r;
++        r.kind = RowKind::Controller;
++        r.id = p->id;
++        r.label = names.at(p->id);
++        r.canVibrate = p->canVibrate;
++        r.player = p->player;
++        r.manual = p->manual;
++        r.value = p->player == 0 ? tr("Waiting")
++                                 : fmt1(tr("Player %d"), p->player) + (p->manual ? " *" : "");
++        // Composed description (section 10.3): start, one of automatic /
++        // hand-set / waiting, end, then the shared sentence.
++        std::string desc = tr(p->canVibrate
++            ? "Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player."
++            : "No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player.");
++        desc += " ";
++        desc += tr(p->player == 0
++            ? "Waiting for a free player. You can give it a player now."
++            : p->manual
++            ? "You chose this player. It is kept until the handheld restarts, even if this controller disconnects or the handheld sleeps, and it comes back to it even if another controller has it then."
++            : "A new controller takes the lowest free player; a controller that reconnects gets its old player back if it is free.");
++        desc += " ";
++        desc += tr(p->canVibrate
++            ? "Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row."
++            : "To find it, press a button on it: its row lights up.");
++        if (p->player != 0) {
++            std::string others;
++            for (const Pad* q : ext) {
++                if (q->id == p->id || q->player != p->player) continue;
++                if (!others.empty()) others += ", ";
++                others += names.at(q->id);
++            }
++            if (!others.empty()) {
++                char buf[512];
++                std::snprintf(buf, sizeof(buf), tr("Shares player %1$d with %2$s.").c_str(),
++                              p->player, others.c_str());
++                desc += " ";
++                desc += buf;
++            }
++        }
++        r.desc = desc;
++        out.push_back(r);
++    }
++    return out;
++}
++
++struct PickerRow {
++    int player = 0;  // 0 = Automatic, else 1..16
++    std::string label;
++    std::string value;  // "This controller", a name, or "2 controllers"
++    std::string desc;
++    bool self = false;
++};
++struct Picker {
++    std::vector<PickerRow> rows;
++    int sel = 0;
++};
++
++// Player Number (section 10.2): Automatic, then Player 1..16 in both Merge
++// modes. The cursor starts on the controller's current number, or on
++// Automatic for a waiting controller.
++inline Picker buildPicker(const std::vector<Pad>& pads, int id, const Tr& tr) {
++    Picker out;
++    const Pad* self = nullptr;
++    for (const Pad& p : pads) if (p.id == id && !p.builtIn) self = &p;
++    if (!self) return out;
++    const std::map<int, std::string> names = displayNames(pads, tr);
++    for (int n = 0; n <= kMaxPlayers; n++) {
++        PickerRow r;
++        r.player = n;
++        r.label = n == 0 ? tr("Automatic") : fmt1(tr("Player %d"), n);
++        if (n == 0) {
++            r.desc = tr("The lowest free player now. If this controller disconnects and comes back, it gets its old player back only if that player is free.");
++            r.self = self->player == 0;
++        } else {
++            std::vector<const Pad*> holders;
++            for (const Pad& p : pads)
++                if (!p.builtIn && p.player == n) holders.push_back(&p);
++            if (holders.size() == 1 && holders[0]->id == id) {
++                r.value = tr("This controller");
++                r.self = true;
++            } else if (holders.size() == 1) {
++                r.value = names.at(holders[0]->id);
++            } else if (holders.size() > 1) {
++                r.value = fmt1(tr("%d controllers"), (int)holders.size());
++                r.self = self->player == n;
++            }
++            if (n == 1)
++                r.desc = tr("Plays together with the built-in controls, and can use the menus and hotkeys.");
++        }
++        if (r.self) out.sel = (int)out.rows.size();
++        out.rows.push_back(r);
++    }
++    return out;
++}
++
++// Left/Right on the list (sections 5.5, 10.5): the shown number steps at
++// once, the assign is sent once it settles - 700 ms without another press,
++// the cursor leaving the row, or the screen closing (flush()). Stepping
++// back to the number the controller already has sends nothing. A waiting
++// row: Right shows 1, Left shows 16. Wraps 1<->16 in both Merge modes.
++struct Stepper {
++    int id = -1;
++    int current = 0;   // the controller's number when stepping began (0 = waiting)
++    int shown = 0;     // the number the row shows now
++    int64_t lastMs = 0;
++    bool active = false;
++    // One Left (-1) / Right (+1) press on controller `padId` (never the
++    // built-in member: the caller does not step it, req 13).
++    void press(int padId, int player, int dir, int64_t nowMs) {
++        if (!active || id != padId) {
++            id = padId;
++            current = player;
++            shown = player == 0 ? (dir > 0 ? 1 : kMaxPlayers)
++                                : player + dir;
++        } else {
++            shown += dir;
++        }
++        if (shown > kMaxPlayers) shown = 1;
++        if (shown < 1) shown = kMaxPlayers;
++        lastMs = nowMs;
++        active = true;
++    }
++    bool due(int64_t nowMs) const { return active && nowMs - lastMs >= kSettleMs; }
++    // The assign to send now, or -1 for none (nothing stepped, or stepped
++    // back to the current number). Clears the stepper either way.
++    int flush(int* outId) {
++        if (!active) return -1;
++        active = false;
++        if (outId) *outId = id;
++        return shown == current ? -1 : shown;
++    }
++};
++
++// Row lights (req 12): a press or a buzz lights a controller's row for 1 s,
++// fading over the last 250 ms. Several rows can be lit at once; a new
++// report while lit starts the second again.
++struct Lights {
++    std::map<int, int64_t> until;  // member id -> light ends at (ms)
++    void light(int id, int64_t nowMs) {
++        if (id >= 0) until[id] = nowMs + kLightMs;
++    }
++    float alpha(int id, int64_t nowMs) const {
++        auto it = until.find(id);
++        if (it == until.end() || nowMs >= it->second) return 0.0f;
++        int64_t left = it->second - nowMs;
++        if (left >= kLightFadeMs) return 1.0f;
++        return (float)left / (float)kLightFadeMs;
++    }
++    bool anyActive(int64_t nowMs) const {
++        for (const auto& kv : until) if (nowMs < kv.second) return true;
++        return false;
++    }
++    void prune(int64_t nowMs) {
++        for (auto it = until.begin(); it != until.end();) {
++            if (nowMs >= it->second) it = until.erase(it);
++            else ++it;
++        }
++    }
++};
++
++// In the picker a press lights the number row that names that controller
++// (its current player); a waiting controller lights nothing there. Returns
++// the picker row index (Automatic is 0, Player N is N), or -1.
++inline int pickerLightRow(const std::vector<Pad>& pads, int pressedId) {
++    for (const Pad& p : pads)
++        if (p.id == pressedId) return p.player == 0 ? -1 : p.player;
++    return -1;
++}
++
++// The Y prompt (section 10.4): "Vibrate" only where Y buzzes a controller
++// with a motor; null on Merge, the built-in row, a motorless row and notes.
++inline const char* yActionLabel(int screenKind, RowKind focused, bool focusedCanVibrate,
++                                bool pickerCanVibrate) {
++    if (screenKind == kExtPadsKind)
++        return focused == RowKind::Controller && focusedCanVibrate ? "Vibrate" : nullptr;
++    if (screenKind == kExtPadPickKind)
++        return pickerCanVibrate ? "Vibrate" : nullptr;
++    return nullptr;
++}
++
++// The still-screen frame-tick rule (section 10.5, T-N39): redraw each frame
++// only while a light is on/fading or a vibrated answer is awaited.
++inline bool frameTicks(bool screenOpen, const Lights& lights, int64_t vibrateAwaitUntilMs,
++                       int64_t nowMs) {
++    if (!screenOpen) return false;
++    return lights.anyActive(nowMs) || nowMs < vibrateAwaitUntilMs;
++}
++
++// Command/answer formats (section 7.8). seq is the last seq found in the
++// property + 1, as assign has always done.
++inline int nextSeq(const std::string& value) {
++    char* end = nullptr;
++    long seq = std::strtol(value.c_str(), &end, 10);
++    if (end == value.c_str() || seq < 0) return 1;
++    return (int)seq + 1;
++}
++inline std::string formatAssign(int seq, int id, int player) {
++    return std::to_string(seq) + " " + std::to_string(id) + " " + std::to_string(player);
++}
++inline std::string formatVibrate(int seq, int id) {
++    return std::to_string(seq) + " " + std::to_string(id);
++}
++inline std::string formatIdentify(int seq, bool on) {
++    return std::to_string(seq) + (on ? " on" : " off");
++}
++
++// sys.gammaos.gamepad.pressed: "<seq> <member id> [<member id> ...]".
++// True (with ids filled) only for a seq newer than lastSeq.
++inline bool parsePressed(const std::string& value, int lastSeq, int* seq,
++                         std::vector<int>* ids) {
++    const char* p = value.c_str();
++    char* end = nullptr;
++    long s = std::strtol(p, &end, 10);
++    if (end == p || s <= lastSeq) return false;
++    if (seq) *seq = (int)s;
++    if (ids) {
++        ids->clear();
++        p = end;
++        while (*p) {
++            long id = std::strtol(p, &end, 10);
++            if (end == p) break;
++            ids->push_back((int)id);
++            p = end;
++        }
++    }
++    return true;
++}
++
++enum class Vibrated { Ignore, Ok, Busy, NoMotor, Gone, Fail };
++// sys.gammaos.gamepad.vibrated: "<seq> <ok|busy|nomotor|gone|fail>", the seq
++// of the request it answers; another seq is ignored (T-N32).
++inline Vibrated parseVibrated(const std::string& value, int expectSeq) {
++    char* end = nullptr;
++    long s = std::strtol(value.c_str(), &end, 10);
++    if (end == value.c_str() || s != expectSeq) return Vibrated::Ignore;
++    std::string word = end;
++    size_t b = word.find_first_not_of(' ');
++    if (b == std::string::npos) return Vibrated::Ignore;
++    word = word.substr(b);
++    if (word == "ok") return Vibrated::Ok;
++    if (word == "busy") return Vibrated::Busy;
++    if (word == "nomotor") return Vibrated::NoMotor;
++    if (word == "gone") return Vibrated::Gone;
++    if (word == "fail") return Vibrated::Fail;
++    return Vibrated::Ignore;
++}
++
++}  // namespace extpads
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoExternalPads.h b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.h
+new file mode 100644
+index 00000000000..00000000000
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.h
+@@ -0,0 +1,45 @@
++// Android's ExternalPads (player_slots_plan.md section 10.1): the shared
++// interface (linux-next nano/NanoPlatform.h ExternalPad/ExternalPads, grown
++// by canVibrate and vibrate) over gammapad. list() reads gammapad's slots
++// file (/data/misc/gammapad/slots, section 7.8; canVibrate is its `rumble`
++// field); assign/vibrate/identify write the sys.gammaos.gamepad.*
++// properties gammapad watches. Until gammapad publishes the file (phase 3)
++// available() is false and the screen shows its note rows.
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "NanoExtPads.h"
++
++namespace android {
++
++using ExternalPad = extpads::Pad;
++
++class ExternalPads {
++ public:
++    // Whether gammapad lists its controllers (the slots file is there).
++    bool available() const;
++    // The connected controllers, built-in first as the file lists them;
++    // empty when none or not available. `seen` lines are not listed.
++    std::vector<ExternalPad> list() const;
++    // Ask gammapad to make controller `id` player `player` (0 = Automatic).
++    // False when the request could not be sent. Never for the built-in
++    // member: the screen offers no path, and gammapad ignores one (req 13).
++    bool assign(int id, int player);
++    // Ask gammapad to buzz controller `id` once (400 ms, section 7.7).
++    // False when the request could not be sent; the answer comes back on
++    // sys.gammaos.gamepad.vibrated with this request's seq (lastVibrateSeq).
++    bool vibrate(int id);
++    int lastVibrateSeq() const { return mVibrateSeq; }
++    // Identify mode (section 10.4): on while External Controllers or its
++    // picker is open, so presses light rows and vibrate is acted on.
++    bool identify(bool on);
++
++ private:
++    bool writeCommand(const char* prop, std::string (*format)(int, int), int id,
++                      int* seqOut);
++    int mVibrateSeq = -1;
++};
++
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoExternalPads.cpp b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.cpp
+new file mode 100644
+index 00000000000..00000000000
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.cpp
+@@ -0,0 +1,77 @@
++// Android's ExternalPads: see NanoExternalPads.h (player_slots_plan.md
++// sections 7.8, 10.1). Reads gammapad's slots file; writes the
++// sys.gammaos.gamepad.assign / .vibrate / .identify properties.
++#define LOG_TAG "GammaOSNano"
++
++#include "NanoExternalPads.h"
++
++#include <cutils/properties.h>
++
++#include <cstdio>
++#include <string>
++
++namespace android {
++namespace {
++
++constexpr const char* kSlotsFile = "/data/misc/gammapad/slots";
++constexpr const char* kAssignProp = "sys.gammaos.gamepad.assign";
++constexpr const char* kVibrateProp = "sys.gammaos.gamepad.vibrate";
++constexpr const char* kIdentifyProp = "sys.gammaos.gamepad.identify";
++
++bool readSlots(extpads::SlotsFile* out) {
++    FILE* f = std::fopen(kSlotsFile, "r");
++    if (!f) return false;
++    std::string text;
++    char buf[4096];
++    size_t n;
++    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
++    std::fclose(f);
++    *out = extpads::parseSlots(text);
++    return out->ok;
++}
++
++std::string propValue(const char* prop) {
++    char value[PROPERTY_VALUE_MAX] = {};
++    property_get(prop, value, "");
++    return value;
++}
++
++}  // namespace
++
++bool ExternalPads::available() const {
++    extpads::SlotsFile slots;
++    return readSlots(&slots);
++}
++
++std::vector<ExternalPad> ExternalPads::list() const {
++    extpads::SlotsFile slots;
++    if (!readSlots(&slots)) return {};
++    return slots.pads;
++}
++
++bool ExternalPads::writeCommand(const char* prop,
++                                std::string (*format)(int, int), int id,
++                                int* seqOut) {
++    const int seq = extpads::nextSeq(propValue(prop));
++    if (property_set(prop, format(seq, id).c_str()) != 0) return false;
++    if (seqOut) *seqOut = seq;
++    return true;
++}
++
++bool ExternalPads::assign(int id, int player) {
++    const int seq = extpads::nextSeq(propValue(kAssignProp));
++    return property_set(kAssignProp,
++                        extpads::formatAssign(seq, id, player).c_str()) == 0;
++}
++
++bool ExternalPads::vibrate(int id) {
++    return writeCommand(kVibrateProp, &extpads::formatVibrate, id, &mVibrateSeq);
++}
++
++bool ExternalPads::identify(bool on) {
++    const int seq = extpads::nextSeq(propValue(kIdentifyProp));
++    return property_set(kIdentifyProp,
++                        extpads::formatIdentify(seq, on).c_str()) == 0;
++}
++
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp
+new file mode 100644
+index 00000000000..00000000000
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp
+@@ -0,0 +1,198 @@
++// External Controllers (NanoExtPads.h, player_slots_plan.md section 10) on
++// the host: rows and their order, composed descriptions, the picker,
++// Left/Right settling, row lights, the Vibrate prompt and answers, the
++// slots-file list and the still-screen frame-tick rule (T-N23..T-N33,
++// T-N37..T-N39 in section 20.4; the menu/input/render halves are device
++// checks). A gammaos_nano_unit_tests test (test/unit/*_test.cpp glob):
++// GoogleTest provides main. The repo's test_padmerge56.py also builds it on
++// the host with the nano_gtest stand-in.
++
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "NanoExtPads.h"
++
++using namespace android::extpads;
++
++namespace {
++
++Pad pad(int id, const char* name, int player, bool manual = false,
++        bool canVibrate = true, int order = 0) {
++    Pad p;
++    p.id = id;
++    p.name = name;
++    p.player = player;
++    p.manual = manual;
++    p.canVibrate = canVibrate;
++    p.order = order;
++    return p;
++}
++Pad builtIn(int id = 1) {
++    Pad p = pad(id, "retrogame_joypad", 1, false, false, -1);
++    p.builtIn = true;
++    return p;
++}
++bool contains(const std::string& s, const char* sub) {
++    return s.find(sub) != std::string::npos;
++}
++
++}  // namespace
++
++// T-N23: order, same-name suffixes, shared description, built-in always
++// Player 1, Waiting, the note rows.
++TEST(ExtPads, Rows) {
++    std::vector<Pad> pads = {
++        builtIn(),
++        pad(7, "Xbox Wireless Controller", 1, false, true, 0),
++        pad(9, "DualSense Wireless Controller", 2, false, true, 1),
++        pad(12, "Pro Controller", 3, true, true, 2),
++        pad(13, "8BitDo SN30 Pro", 3, true, false, 3),
++        pad(14, "Xbox Wireless Controller", 4, false, true, 4),
++        pad(15, "Wireless Gamepad", 0, false, true, 5),
++    };
++    for (bool merge : {true, false}) {
++        auto rows = buildRows(pads, merge, true, identityTr);
++        ASSERT_EQ(rows.size(), 8u);
++        EXPECT_EQ(rows[0].kind, RowKind::Merge);
++        EXPECT_EQ(rows[0].value, merge ? "On" : "Off");
++        EXPECT_EQ(rows[1].kind, RowKind::BuiltIn);
++        EXPECT_EQ(rows[1].label, "Built-in controls");
++        EXPECT_EQ(rows[1].value, "Player 1");
++        EXPECT_FALSE(rows[1].canVibrate);
++        EXPECT_EQ(rows[2].id, 7);
++        EXPECT_EQ(rows[2].value, "Player 1");
++        EXPECT_EQ(rows[3].id, 9);
++        EXPECT_EQ(rows[4].id, 12);
++        EXPECT_EQ(rows[4].value, "Player 3 *");
++        EXPECT_EQ(rows[5].id, 13);
++        EXPECT_FALSE(rows[5].canVibrate);
++        EXPECT_TRUE(contains(rows[4].desc, "Shares player 3 with 8BitDo SN30 Pro."));
++        EXPECT_TRUE(contains(rows[5].desc, "Shares player 3 with Pro Controller."));
++        EXPECT_EQ(rows[6].label, "Xbox Wireless Controller (2)");
++        EXPECT_EQ(rows[7].id, 15);
++        EXPECT_EQ(rows[7].value, "Waiting");
++    }
++    auto none = buildRows({builtIn()}, true, true, identityTr);
++    ASSERT_EQ(none.size(), 3u);
++    EXPECT_EQ(none[2].label, "No external controllers connected");
++    auto off = buildRows(pads, true, false, identityTr);
++    ASSERT_EQ(off.size(), 2u);
++    EXPECT_EQ(off[1].label, "Needs Controller Enable (Settings > Gamepad Settings).");
++}
++
++// T-N37: composed descriptions, and only connected controllers listed.
++TEST(ExtPads, DescriptionsAndSeen) {
++    auto rows = buildRows({builtIn(), pad(7, "Pad", 2), pad(8, "Pad2", 3, true),
++                           pad(9, "Pad3", 0), pad(10, "Pad4", 4, false, false)},
++                          true, true, identityTr);
++    EXPECT_TRUE(contains(rows[2].desc, "gets its old player back if it is free"));
++    EXPECT_TRUE(contains(rows[3].desc, "kept until the handheld restarts"));
++    EXPECT_FALSE(contains(rows[3].desc, "gets its old player back if it is free"));
++    EXPECT_TRUE(contains(rows[5].desc, "Waiting for a free player"));
++    EXPECT_TRUE(rows[4].desc.rfind("No vibration motor.", 0) == 0);
++    EXPECT_TRUE(contains(rows[4].desc, "press a button on it: its row lights up"));
++    SlotsFile slots = parseSlots(
++        "boot abc\nmerge 1\nslot 1 live\n"
++        "pad 1 1 builtin auto norumble 484b:1101:0100 - retrogame_joypad\n"
++        "pad 7 2 ext auto rumble 045e:0b13:0517 aa:bb Xbox Wireless Controller\n"
++        "seen 5 manual 2dc8:3106:8BitDo Ultimate 2.4G:usb-1.2\n");
++    ASSERT_TRUE(slots.ok);
++    ASSERT_EQ(slots.pads.size(), 2u);  // no row for the seen controller
++    EXPECT_TRUE(slots.pads[0].builtIn);
++    EXPECT_EQ(slots.pads[0].player, 1);
++    EXPECT_TRUE(slots.pads[1].canVibrate);  // T-N26: from the rumble field
++    EXPECT_EQ(slots.pads[1].name, "Xbox Wireless Controller");
++}
++
++// T-N24: the picker and Left/Right settling.
++TEST(ExtPads, PickerAndStepper) {
++    std::vector<Pad> pads = {builtIn(), pad(7, "A", 2, false, true, 0),
++                             pad(9, "B", 3, false, true, 1),
++                             pad(11, "C", 3, false, true, 2),
++                             pad(15, "W", 0, false, true, 3)};
++    for (bool merge : {true, false}) {
++        (void)merge;  // Player 1 is offered in both Merge modes
++        Picker pick = buildPicker(pads, 7, identityTr);
++        ASSERT_EQ(pick.rows.size(), 17u);
++        EXPECT_EQ(pick.rows[0].label, "Automatic");
++        EXPECT_EQ(pick.rows[1].label, "Player 1");
++        EXPECT_EQ(pick.rows[16].label, "Player 16");
++        EXPECT_EQ(pick.rows[2].value, "This controller");
++        EXPECT_EQ(pick.rows[3].value, "2 controllers");
++        EXPECT_EQ(pick.sel, 2);
++    }
++    Picker waiting = buildPicker(pads, 15, identityTr);
++    EXPECT_EQ(waiting.sel, 0);  // opens on Automatic
++    Stepper st;
++    int id = -1;
++    for (int i = 0; i < 5; i++) st.press(7, 2, +1, 1000 + i * 100);
++    EXPECT_EQ(st.shown, 7);
++    EXPECT_FALSE(st.due(1000 + 400 + 699));
++    EXPECT_TRUE(st.due(1000 + 400 + 700));
++    EXPECT_EQ(st.flush(&id), 7);
++    EXPECT_EQ(id, 7);
++    st.press(7, 2, +1, 0);
++    st.press(7, 2, -1, 10);  // back to the current number: sends nothing
++    EXPECT_EQ(st.flush(&id), -1);
++    st.press(7, 16, +1, 0);
++    EXPECT_EQ(st.shown, 1);  // wraps, no assign for 1 on the way past
++    st.press(15, 0, +1, 0);
++    EXPECT_EQ(st.shown, 1);
++    Stepper left;
++    left.press(15, 0, -1, 0);
++    EXPECT_EQ(left.shown, 16);
++}
++
++// T-N25/T-N29..T-N33: lights, the prompt, answers, command formats.
++TEST(ExtPads, LightsVibrateAnswers) {
++    Lights lights;
++    lights.light(9, 1000);
++    EXPECT_NEAR(lights.alpha(9, 1000), 1.0f, 0.001f);
++    EXPECT_NEAR(lights.alpha(9, 1750), 1.0f, 0.001f);
++    EXPECT_NEAR(lights.alpha(9, 1875), 0.5f, 0.01f);
++    EXPECT_NEAR(lights.alpha(9, 2000), 0.0f, 0.001f);
++    lights.light(9, 1600);  // a second report starts the second again
++    EXPECT_NEAR(lights.alpha(9, 2300), 1.0f, 0.001f);
++    std::vector<Pad> pads = {builtIn(), pad(7, "A", 1), pad(9, "B", 2), pad(15, "W", 0)};
++    EXPECT_EQ(pickerLightRow(pads, 9), 2);
++    EXPECT_EQ(pickerLightRow(pads, 15), -1);  // waiting: nothing in the picker
++    EXPECT_EQ(pickerLightRow(pads, 99), -1);
++    EXPECT_STREQ(yActionLabel(kExtPadsKind, RowKind::Controller, true, false), "Vibrate");
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::Controller, false, false), nullptr);
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::Merge, true, false), nullptr);
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::BuiltIn, true, false), nullptr);
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::Note, true, false), nullptr);
++    EXPECT_STREQ(yActionLabel(kExtPadPickKind, RowKind::Note, false, true), "Vibrate");
++    EXPECT_EQ(yActionLabel(kExtPadPickKind, RowKind::Note, false, false), nullptr);
++    EXPECT_EQ(nextSeq(""), 1);
++    EXPECT_EQ(nextSeq("41 9"), 42);
++    EXPECT_EQ(formatAssign(42, 9, 7), "42 9 7");    // T-N26
++    EXPECT_EQ(formatVibrate(42, 9), "42 9");
++    EXPECT_EQ(formatIdentify(42, true), "42 on");
++    EXPECT_EQ(parseVibrated("42 ok", 42), Vibrated::Ok);
++    EXPECT_EQ(parseVibrated("42 busy", 42), Vibrated::Busy);
++    EXPECT_EQ(parseVibrated("42 nomotor", 42), Vibrated::NoMotor);
++    EXPECT_EQ(parseVibrated("42 gone", 42), Vibrated::Gone);
++    EXPECT_EQ(parseVibrated("42 fail", 42), Vibrated::Fail);
++    EXPECT_EQ(parseVibrated("41 ok", 42), Vibrated::Ignore);
++    int seq = -1;
++    std::vector<int> ids;
++    EXPECT_TRUE(parsePressed("5 7 9", 4, &seq, &ids));
++    EXPECT_EQ(seq, 5);
++    ASSERT_EQ(ids.size(), 2u);
++    EXPECT_FALSE(parsePressed("5 7", 5, &seq, &ids));
++}
++
++// T-N39: the still-screen frame-tick rule.
++TEST(ExtPads, FrameTicks) {
++    Lights lights;
++    EXPECT_FALSE(frameTicks(true, lights, 0, 1000));
++    EXPECT_FALSE(frameTicks(false, lights, 5000, 1000));
++    lights.light(9, 1000);
++    EXPECT_TRUE(frameTicks(true, lights, 0, 1500));
++    EXPECT_FALSE(frameTicks(true, lights, 0, 2001));
++    EXPECT_TRUE(frameTicks(true, lights, 3000, 2500));  // answer awaited
++    EXPECT_FALSE(frameTicks(true, lights, 3000, 3001));
 +}
