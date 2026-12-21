@@ -343,6 +343,11 @@ archive thimsy-hotkeys hotkeys mods/hotkeys
 # Thimsy's 4:3 and 8:7 Cropped presets, which the retroarch package unpacks
 # beside RetroArch's own shaders (CU-RA-PATCH-7).
 archive - retroarch-presets mods/retroarch-shaders
+# Thimsy's shaders for the emulators (owner54-6): sharp-bilinear-simple, the same
+# files Android's mods/54-shaders.sh ships, which the retroarch package installs
+# in shaders_glsl/thimsy (and shaders_slang/thimsy) for the Linux provisioning
+# rules to select once (CU-SYNC56-7).
+archive - emulator-shaders mods/shaders/thimsy
 # The assets: nano_tree.py's export (tracked files plus the fetched upstream
 # assets, decision I2), filtered through package/thimsy-data/assets.list before
 # it is packed reproducibly. Everything committed ships (OA-64 A45: no licence

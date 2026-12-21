@@ -126,6 +126,20 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("v" + pp + " tag's peeled commit", mk)
         self.assertEqual(version("scummvm"), sv)
 
+    def test_ppsspp_holds_the_sharp_bilinear_upscaler(self):
+        # SYNC56 (owner54-6, CU-SYNC56-7): the Linux hotkey rule selects PPSSPP's UpscaleSharpBilinear
+        # once (mods/hotkeys/linux/ppsspp.json); the recipe fails the build when the installed assets
+        # lose that shader, rather than leave the setting naming one PPSSPP does not have.
+        mk = (LINUX / "package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
+        hook = re.search(r"(?ms)^define PPSSPP_CHECK_SHARP_BILINEAR\n(.*?)^endef", mk)
+        self.assertIsNotNone(hook)
+        self.assertIn("grep -q '^\\[UpscaleSharpBilinear\\]' "
+                      "$(TARGET_DIR)/usr/share/ppsspp/assets/shaders/defaultshaders.ini", hook.group(1))
+        self.assertIn("exit 1", hook.group(1))
+        self.assertRegex(mk, r"(?m)^PPSSPP_POST_INSTALL_TARGET_HOOKS \+= PPSSPP_CHECK_SHARP_BILINEAR$")
+        rule = json.loads((REPO / "mods/hotkeys/linux/ppsspp.json").read_text(encoding="utf-8"))["provision"]
+        self.assertIn({"PostShader1": "UpscaleSharpBilinear"}, [r.get("values") for r in rule])
+
     def test_core_repositories_match_core_sources(self):
         script = REPO / "scripts" / "core_sources.py"
         if not script.is_file():

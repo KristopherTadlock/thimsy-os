@@ -19,6 +19,23 @@
         "input_disk_eject_toggle": "pageup",
         "input_disk_next": "pagedown"
       }
+    },
+    {
+      "file": "/storage/.config/retroarch/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "once",
+      "always": true,
+      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", "contains": "shader0"},
+      "values": {"video_shader_enable": "true"}
+    },
+    {
+      "file": "/storage/.config/retroarch/config/global.glslp",
+      "format": "ini",
+      "onceFile": true,
+      "always": true,
+      "mkdir": true,
+      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", "contains": "shader0"},
+      "template": "#reference \"/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp\"\n"
     }
   ]
 }

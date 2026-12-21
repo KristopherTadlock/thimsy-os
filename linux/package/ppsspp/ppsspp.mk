@@ -49,4 +49,14 @@ define PPSSPP_INSTALL_TARGET_CMDS
 	ln -sf ../share/ppsspp/PPSSPPSDL $(TARGET_DIR)/usr/bin/ppsspp
 endef
 
+# The Sharp Bilinear upscaler the hotkey profile's Linux rule selects once as
+# the first post-shader (mods/hotkeys/linux/ppsspp.json, owner54-6; CU-SYNC56-7):
+# held here, so a PPSSPP whose assets lost it stops the build instead of
+# leaving the setting naming a shader PPSSPP does not have.
+define PPSSPP_CHECK_SHARP_BILINEAR
+	grep -q '^\[UpscaleSharpBilinear\]' $(TARGET_DIR)/usr/share/ppsspp/assets/shaders/defaultshaders.ini || { \
+		echo "ppsspp: assets/shaders/defaultshaders.ini has no [UpscaleSharpBilinear] (CU-SYNC56-7)"; exit 1; }
+endef
+PPSSPP_POST_INSTALL_TARGET_HOOKS += PPSSPP_CHECK_SHARP_BILINEAR
+
 $(eval $(cmake-package))
