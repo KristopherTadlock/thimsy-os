@@ -2838,7 +2838,7 @@ Ship the full systems list on Linux (design #123; merges after #124).
   ROM folder, else its id) is `nanosys::findImageDefault`, shared by
   `takeImageDefaults` and `NanoMenu::emuDefaultFields` (review fix), so a
   seeded system and one adopted from a card find the same default.
-  PARITY.md PA-240 records the list; PA-209 gains the three new defaults.
+  PARITY.md PA-234 records the list; PA-209 gains the three new defaults.
 - CU-PARITY02-3: interactions: Saturn stays off on devices without the
   YabaSanshiro 2 standalone (#119) until it ships there; SeedlessDS (plan
   item 17) becomes the DS default through its definition, no list change.

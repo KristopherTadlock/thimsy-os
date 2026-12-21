@@ -1,5 +1,5 @@
 # Linux: ship the full systems list
-> Part of the Linux parity plan of 2026-12-20 (plan item 2 of 20). Implemented in #123 (DECISIONS.md, PARITY-02; PARITY.md PA-240); device checks in TEST-PLAN.md.
+> Part of the Linux parity plan of 2026-12-20 (plan item 2 of 20). Implemented in #123 (DECISIONS.md, PARITY-02; PARITY.md PA-234); device checks in TEST-PLAN.md.
 
 ## Problem
 
