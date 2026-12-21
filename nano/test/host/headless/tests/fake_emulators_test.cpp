@@ -129,7 +129,8 @@ TEST(FakeEmulators, PerAppActionsAppsAsListed) {
 TEST(FakeEmulators, ApplicationsAndPlatformSystemsAsListed) {
     FakeEmulatorsConfig cfg;
     cfg.applications = std::vector<nanoplat::ListedApp>{{"emu:portmaster-gui", "PortMaster"}};
-    cfg.platformSystems = {{"ports", "PortMaster", "PM", "/roms/ports", "emu:portmaster", ".sh"}};
+    cfg.platformSystems = {{"ports", "PortMaster", "PM", "/roms/ports", "emu:portmaster", ".sh",
+                            "/roms/ports/gamelist.xml"}};
     std::unique_ptr<nanoplat::Emulators> e = makeFakeEmulators(cfg);
     std::optional<std::vector<nanoplat::ListedApp>> apps = e->applications();
     ASSERT_TRUE(apps.has_value());
@@ -137,6 +138,7 @@ TEST(FakeEmulators, ApplicationsAndPlatformSystemsAsListed) {
     EXPECT_EQ((*apps)[0].package, "emu:portmaster-gui");
     ASSERT_EQ(e->platformSystems().size(), 1u);
     EXPECT_EQ(e->platformSystems()[0].folder, "/roms/ports");
+    EXPECT_EQ(e->platformSystems()[0].gamelist, "/roms/ports/gamelist.xml");
 }
 
 }  // namespace

@@ -1,0 +1,210 @@
+{
+  "family": "rk3566",
+  "rocknix_tag": "20261202",
+  "rocknix_commit": "1f458414f03e0ae6ce946c742f1580d1421c93b8",
+  "dtb_prefix": "rockchip",
+  "images": [
+    {
+      "name": "Generic",
+      "mkimage_options": [
+        "dtb",
+        "extlinux",
+        "uboot"
+      ],
+      "fdt": "device_trees",
+      "fdt_type": "fdtdir",
+      "dtbs": [
+        "rk3566-anbernic-rg-arc-d",
+        "rk3566-anbernic-rg-arc-s",
+        "rk3566-anbernic-rg353p",
+        "rk3566-anbernic-rg353ps",
+        "rk3566-anbernic-rg353v",
+        "rk3566-anbernic-rg353vs",
+        "rk3566-anbernic-rg503",
+        "rk3566-powkiddy-rgb10max3",
+        "rk3566-powkiddy-rgb20-pro",
+        "rk3566-powkiddy-rgb20sx",
+        "rk3566-powkiddy-rgb30",
+        "rk3566-powkiddy-rk2023"
+      ]
+    },
+    {
+      "name": "Specific",
+      "mkimage_options": [
+        "dtb",
+        "extlinux",
+        "uboot"
+      ],
+      "fdt": "device_trees/rk3566-powkiddy-x55.dtb",
+      "fdt_type": "fdt",
+      "dtbs": [
+        "rk3566-powkiddy-x55",
+        "rk3566-powkiddy-x35s",
+        "rk3568-anbernic-rg-ds",
+        "rk3568-anbernic-rg-ds-plus"
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "anbernic-rg-arc-d",
+      "dtb": "rockchip/rk3566-anbernic-rg-arc-d.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG ARC-D",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg-arc-d.json"
+    },
+    {
+      "id": "anbernic-rg-arc-s",
+      "dtb": "rockchip/rk3566-anbernic-rg-arc-s.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG ARC-S",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg-arc-s.json"
+    },
+    {
+      "id": "anbernic-rg353p",
+      "dtb": "rockchip/rk3566-anbernic-rg353p.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG353P",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg353p.json"
+    },
+    {
+      "id": "anbernic-rg353ps",
+      "dtb": "rockchip/rk3566-anbernic-rg353ps.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG353PS",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg353ps.json"
+    },
+    {
+      "id": "anbernic-rg353v",
+      "dtb": "rockchip/rk3566-anbernic-rg353v.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG353V",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg353v.json"
+    },
+    {
+      "id": "anbernic-rg353vs",
+      "dtb": "rockchip/rk3566-anbernic-rg353vs.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG353VS",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg353vs.json"
+    },
+    {
+      "id": "anbernic-rg503",
+      "dtb": "rockchip/rk3566-anbernic-rg503.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Anbernic RG503",
+      "model_source": "kernel-src",
+      "device_json": "devices/anbernic-rg503.json"
+    },
+    {
+      "id": "powkiddy-rgb10max3",
+      "dtb": "rockchip/rk3566-powkiddy-rgb10max3.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Powkiddy RGB10MAX3",
+      "model_source": "kernel-src",
+      "device_json": "devices/powkiddy-rgb10max3.json"
+    },
+    {
+      "id": "powkiddy-rgb20-pro",
+      "dtb": "rockchip/rk3566-powkiddy-rgb20-pro.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Powkiddy RGB20 Pro",
+      "model_source": "patch",
+      "device_json": "devices/powkiddy-rgb20-pro.json"
+    },
+    {
+      "id": "powkiddy-rgb20sx",
+      "dtb": "rockchip/rk3566-powkiddy-rgb20sx.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Powkiddy RGB20SX",
+      "model_source": "kernel-src",
+      "device_json": "devices/powkiddy-rgb20sx.json"
+    },
+    {
+      "id": "powkiddy-rgb30",
+      "dtb": "rockchip/rk3566-powkiddy-rgb30.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Powkiddy RGB30",
+      "model_source": "kernel-src",
+      "device_json": "devices/powkiddy-rgb30.json"
+    },
+    {
+      "id": "powkiddy-rk2023",
+      "dtb": "rockchip/rk3566-powkiddy-rk2023.dtb",
+      "images": [
+        "Generic"
+      ],
+      "model": "Powkiddy RK2023",
+      "model_source": "kernel-src",
+      "device_json": "devices/powkiddy-rk2023.json"
+    },
+    {
+      "id": "powkiddy-x55",
+      "dtb": "rockchip/rk3566-powkiddy-x55.dtb",
+      "images": [
+        "Specific"
+      ],
+      "model": "Powkiddy x55",
+      "model_source": "kernel-src",
+      "device_json": "devices/powkiddy-x55.json"
+    },
+    {
+      "id": "powkiddy-x35s",
+      "dtb": "rockchip/rk3566-powkiddy-x35s.dtb",
+      "images": [
+        "Specific"
+      ],
+      "model": "Powkiddy x35s",
+      "model_source": "patch",
+      "device_json": "devices/powkiddy-x35s.json"
+    },
+    {
+      "id": "anbernic-rg-ds",
+      "dtb": "rockchip/rk3568-anbernic-rg-ds.dtb",
+      "images": [
+        "Specific"
+      ],
+      "model": "Anbernic RG DS",
+      "model_source": "dts",
+      "device_json": "devices/anbernic-rg-ds.json"
+    },
+    {
+      "id": "anbernic-rg-ds-plus",
+      "dtb": "rockchip/rk3568-anbernic-rg-ds-plus.dtb",
+      "images": [
+        "Specific"
+      ],
+      "model": "Anbernic RG DS Plus",
+      "model_source": "dts",
+      "device_json": "devices/anbernic-rg-ds-plus.json"
+    }
+  ]
+}

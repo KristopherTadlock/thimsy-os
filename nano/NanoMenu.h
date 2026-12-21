@@ -68,6 +68,7 @@
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoFocus.h"       // who has focus when the overlay is raised
+#include "NanoCloseLabel.h"  // nanoclose::LiveFacts, closeLiveFacts's answer
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
 #include "NanoOverlayGate.h" // one overlay at a time over a game (single53)
 #include "NanoScreenChoice.h" // the main screen swap: holds and the settle wait
@@ -501,6 +502,11 @@ private:
     void platformSystemsAdd();     // W40-D10: the platform's own systems (Linux's PortMaster), once each
     // The platform systems' folders added once, kept in nano_systems.json ("platformAdded").
     std::set<std::string> mPlatformSystemsAdded;
+    // W40-D10: each platform system's own gamelist.xml (PlatformSystem::gamelist), by its folder name
+    // in lower case, read after ES-DE's for the system of that folder (esdeEnsureGamelistLoaded).
+    // Empty on Android: the firmware has no platform systems.
+    std::unordered_map<std::string, std::string> mPlatformGamelists;
+    std::string platformGamelistFor(int sysIdx) const;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
@@ -1309,8 +1315,13 @@ private:
     bool overlayGameRelease();
     // Carries out overlaypause::releaseCall's answer on the platform (nanoplat::GamePause): the one
     // place every exit lets the game go. Blocks unless the answer is kNone or kResume
-    // (overlaypause::releaseBlocks). Any thread.
-    static void overlayPauseRelease(overlaypause::Release r);
+    // (overlaypause::releaseBlocks). Any thread. held: the game the hold paused, read on the render
+    // thread when the exit decided (overlayHoldTarget); a kResume lets only that game go
+    // (GamePause::resumeTarget, so a swap's waiting resume for another game stands), and with none
+    // it resumes what the platform holds.
+    static void overlayPauseRelease(overlaypause::Release r,
+                                    const overlaypause::Target& held = overlaypause::Target());
+    overlaypause::Target overlayHoldTarget() const;   // render thread: the game the hold pauses
     // Called with the same answer just before the exit stops the game (its force-stop, the stage's
     // `close` on Linux, or Close Game's close, `close now` on Linux): GamePause::stopping when
     // overlaypause::releaseStopsFirst, so a gated game can read the ladder's QUIT or SIGTERM. Returns

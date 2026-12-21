@@ -109,7 +109,7 @@ class ServiceRetriesAField(util.TestCase):
         input connection" and stop, so a SearchView that asks for the keyboard as it takes focus got none until it
         was touched again. The service now looks again (NanoImeChoice.retryStart), and every path that leaves the
         field stops the look."""
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         service = arrangement.new_file(patch, "packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java")
         self.assertIsNotNone(service)
         self.assertIn("NanoImeChoice.retryStart(false, mStartTries)", service)
@@ -129,7 +129,7 @@ class KeyboardOfARealSize(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.service = arrangement.new_file(
             cls.patch, "packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java")
         cls.choice = arrangement.new_file(cls.patch, REL)

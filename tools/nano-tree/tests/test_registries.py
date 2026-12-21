@@ -164,6 +164,22 @@ class PlatformTests(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^PLAT_TESTS\s*:?=", n)
             self.assertNotRegex(text, r"(?m)^PLAT_(CPPFLAGS|WRAPS|O|DIR|TEST_DIR|NANO_DIR)\s*:?=", n)
 
+    def test_storage_names_users_link_the_seam(self):
+        # CU-W40-C1-6 (#105 review): platform.mk derives StorageNames.cpp for every target that
+        # links a nano/ file calling nanoseam::storage::names(), after the fragments and before
+        # the test rules, so no fragment keeps that per-target list by hand.
+        mk = _read(os.path.join(TESTS, "platform.mk"))
+        m = re.search(r"(?m)^PLAT_STORAGE_NAMES_USERS\s*:=\s*([^#\n]*)$", mk)
+        self.assertIsNotNone(m, "platform.mk: PLAT_STORAGE_NAMES_USERS")
+        users = m.group(1).split()
+        derive = mk.index("$(eval PLAT_SRCS_$(t) += StorageNames.cpp)")
+        self.assertLess(mk.index("include $(sort $(wildcard $(PLAT_TEST_DIR)/mk.d/*.mk))"), m.start())
+        self.assertLess(m.start(), derive)
+        self.assertLess(derive, mk.index("$(foreach t,$(PLAT_TESTS),$(eval $(call PLAT_TEST_RULE,$(t))))"))
+        callers = [n for n in _listdir(NANO, ".cpp") if "storage::names()" in _read(os.path.join(NANO, n))]
+        self.assertIn("NanoLaunch.cpp", callers)
+        self.assertEqual(sorted(users), callers, "PLAT_STORAGE_NAMES_USERS: the nano/*.cpp that call storage::names()")
+
 
 @unittest.skipUnless(HAVE, "no nano/ here")
 class Capabilities(unittest.TestCase):

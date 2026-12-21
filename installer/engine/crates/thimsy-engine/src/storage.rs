@@ -152,10 +152,10 @@ pub fn layout_folders(cat: &Catalog) -> Vec<String> {
 /// separators of either flavour, no FAT-illegal characters, no trailing
 /// dot or space, not a Windows device name.
 fn plain_name(name: &str) -> bool {
-    // Room for the temp suffix and the card's 255-unit name limit.
+    // Room for the temp suffix and the card's 255-unit name limit
+    // (exFAT counts UTF-16 units: a CJK character is one, an emoji two).
     if name.is_empty()
-        || name.len() > 240
-        || name.chars().count() > 240
+        || name.encode_utf16().count() > 240
         || name == "."
         || name == ".."
         || name.ends_with(['.', ' '])
@@ -368,8 +368,18 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
         // on (macOS F_NOCACHE is per-descriptor; reopening would
         // lose it), not by path.
         let len = to.metadata()?.len();
+        #[cfg(not(windows))]
         let written = crate::util::sha256_range(&mut to, 0, len, &mut |_, _| {})?;
         drop(to);
+        // Windows: reopened unbuffered, so the read-back comes from the
+        // card, not the cache the copy just filled.
+        #[cfg(windows)]
+        let written = sha256_unbuffered(&tmp, len).map_err(|e| {
+            EngineError::new(
+                Code::VerifyFailed,
+                format!("{rel}: reading it back from the card: {e}"),
+            )
+        })?;
         if written != src_hash {
             return Err(EngineError::new(
                 Code::VerifyFailed,
@@ -388,6 +398,48 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// The sha256 of the first `len` bytes of `path`, read with
+/// FILE_FLAG_NO_BUFFERING: straight from the device, never from the
+/// system cache (Windows' counterpart of the fadvise and F_NOCACHE above).
+/// Unbuffered reads need a sector-aligned buffer, offset and size: the
+/// buffer is aligned to 4 KiB (every sector size up to it) and read in
+/// whole 1 MiB steps, so each offset stays aligned; the read at the end
+/// of the file returns only what is left. A short read before the end
+/// would leave the next offset unaligned, which fails (never a pass).
+#[cfg(windows)]
+fn sha256_unbuffered(path: &Path, len: u64) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+    const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+    const STEP: usize = 1 << 20;
+    const ALIGN: usize = 4096;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN)
+        .open(path)?;
+    let mut raw = vec![0u8; STEP + ALIGN];
+    let at = raw.as_ptr().align_offset(ALIGN);
+    let buf = &mut raw[at..at + STEP];
+    let mut hasher = Sha256::new();
+    let mut left = len;
+    while left > 0 {
+        let n = f.read(buf)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        let take = (n as u64).min(left) as usize;
+        hasher.update(&buf[..take]);
+        left -= take as u64;
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Copies one file onto the card under the record rules. `claims` is
@@ -460,7 +512,6 @@ fn copy_recorded(
             claims.remove(&rel.to_lowercase());
             return Ok(CopyOutcome::KeptChanged);
         }
-        rep.progress("Preparing storage", 1, 1);
     }
     record.files.insert(
         rel.to_string(),
@@ -502,16 +553,32 @@ const GENERIC_EXTS: [&str; 16] = [
 /// a system (case-insensitively, as the card is), else a distinctive
 /// extension from Nano's list. `None` is reported, never guessed.
 pub fn place_rom(cat: &Catalog, rel: &str) -> Option<String> {
+    rom_place(cat, rel).map(|(system, _)| system)
+}
+
+/// Where a ROM goes on the card, `ROMs/<system>/...`. A ROM placed by a
+/// system folder keeps every folder below that one: a multi-disc game's
+/// folder (its discs and the .m3u that names them), a ScummVM or Sierra
+/// game's folder (two games' RESOURCE.MAP must not meet). A ROM placed by
+/// its extension alone goes in the system folder by its name.
+pub fn rom_dest(cat: &Catalog, rel: &str) -> Option<String> {
+    let (system, below) = rom_place(cat, rel)?;
+    Some(format!("ROMs/{system}/{below}"))
+}
+
+/// The system and the path below the folder that placed it.
+fn rom_place(cat: &Catalog, rel: &str) -> Option<(String, String)> {
     let parts: Vec<&str> = rel.split('/').collect();
     // The nearest ancestor folder that names a system wins, so
     // nes/sub/game.bin and scummvm/monkey/x.scummvm still place.
-    for parent in parts[..parts.len().saturating_sub(1)].iter().rev() {
+    let folders = &parts[..parts.len().saturating_sub(1)];
+    for (i, parent) in folders.iter().enumerate().rev() {
         if let Some(s) = cat
             .systems
             .iter()
             .find(|s| s.folder.eq_ignore_ascii_case(parent))
         {
-            return Some(s.folder.clone());
+            return Some((s.folder.clone(), parts[i + 1..].join("/")));
         }
     }
     let name = parts.last().copied().unwrap_or(rel);
@@ -530,7 +597,7 @@ pub fn place_rom(cat: &Catalog, rel: &str) -> Option<String> {
         .map(|s| s.folder.as_str())
         .collect();
     match hits.as_slice() {
-        [only] => Some(only.to_string()),
+        [only] => Some((only.to_string(), name.to_string())),
         _ => None,
     }
 }
@@ -636,9 +703,33 @@ fn write_record(root: &Path, record: &Record) -> Result<()> {
     result
 }
 
+/// This computer's system root, canonical: `/`, or on Windows the system
+/// drive's root (`%SystemDrive%\`).
+fn system_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut root = PathBuf::from(std::env::var_os("SystemDrive")?);
+        root.push("\\");
+        std::fs::canonicalize(root).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        Some(PathBuf::from("/"))
+    }
+}
+
+/// Whether a canonical card root may be prepared: anything but the
+/// system root. A drive root such as `E:\` is a card on Windows (its
+/// `parent()` is None, so that is no test for "/").
+fn root_allowed(canon_root: &Path, system_root: Option<&Path>) -> bool {
+    system_root != Some(canon_root)
+}
+
 /// Runs the Prepare-storage job on a mounted card root.
 pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<StorageReport> {
-    if !opts.root.is_dir() || opts.root.parent().is_none() {
+    let allowed =
+        std::fs::canonicalize(&opts.root).is_ok_and(|c| root_allowed(&c, system_root().as_deref()));
+    if !opts.root.is_dir() || !allowed {
         return Err(EngineError::new(
             Code::BadInput,
             format!("{} is not a mounted card or drive", opts.root.display()),
@@ -745,7 +836,8 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         if let Some((files, skipped)) = &packins {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
-            for (src, rel) in files {
+            for (i, (src, rel)) in files.iter().enumerate() {
+                rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
                 // Only the pack-in layout crosses: ROMs/ and ES-DE/.
                 // Anything else is reported, not silently dropped.
                 if !(rel.starts_with("ROMs/") || rel.starts_with("ES-DE/")) {
@@ -770,11 +862,10 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         if let Some((files, skipped)) = &roms {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
-            for (src, rel) in files {
-                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
-                match place_rom(cat, rel) {
-                    Some(system) => {
-                        let dest_rel = format!("ROMs/{system}/{name}");
+            for (i, (src, rel)) in files.iter().enumerate() {
+                rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+                match rom_dest(cat, rel) {
+                    Some(dest_rel) => {
                         let outcome = copy_recorded(
                             &opts.root,
                             src,
@@ -796,7 +887,8 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         if let Some((files, skipped)) = &bios {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
-            for (src, rel) in files {
+            for (i, (src, rel)) in files.iter().enumerate() {
+                rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
                 let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
                 let dest_rel = format!("bios/{name}");
                 let outcome = copy_recorded(
@@ -1101,5 +1193,118 @@ mod tests {
         let err = load_record(&root).unwrap_err();
         assert!(err.to_string().contains("UTF-8"), "{err}");
         assert!(!err.to_string().contains("not a regular file"), "{err}");
+    }
+
+    #[test]
+    fn a_rom_keeps_the_folders_below_its_system_folder() {
+        let (_d, cat) = fixture();
+        let dest = |rel: &str| rom_dest(&cat, rel);
+        assert_eq!(
+            dest("psx/Game A/disc1.chd").as_deref(),
+            Some("ROMs/psx/Game A/disc1.chd")
+        );
+        assert_eq!(
+            dest("collection/PSX/Game B/Game B.m3u").as_deref(),
+            Some("ROMs/psx/Game B/Game B.m3u")
+        );
+        assert_eq!(
+            dest("scummvm/monkey/x.scummvm").as_deref(),
+            Some("ROMs/scummvm/monkey/x.scummvm")
+        );
+        assert_eq!(dest("nes/game.bin").as_deref(), Some("ROMs/nes/game.bin"));
+        // Placed by its extension alone: by name, in the system folder.
+        assert_eq!(dest("misc/game.n64").as_deref(), Some("ROMs/n64/game.n64"));
+        assert_eq!(dest("misc/game.iso"), None);
+    }
+
+    #[test]
+    fn two_multi_disc_games_keep_their_own_discs() {
+        // Both games have a disc1.chd; flattened, the second game's disc
+        // was never copied and its .m3u started the first game.
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let roms = d.path().join("roms");
+        for (game, disc) in [("Game A", b"AAAA"), ("Game B", b"BBBB")] {
+            let dir = roms.join("psx").join(game);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("disc1.chd"), disc).unwrap();
+            std::fs::write(dir.join(format!("{game}.m3u")), b"disc1.chd\n").unwrap();
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert!(r.kept_changed.is_empty(), "{:?}", r.kept_changed);
+        assert_eq!(r.copied.len(), 4, "{:?}", r.copied);
+        let psx = root.join("ROMs/psx");
+        assert_eq!(
+            std::fs::read(psx.join("Game A/disc1.chd")).unwrap(),
+            b"AAAA"
+        );
+        assert_eq!(
+            std::fs::read(psx.join("Game B/disc1.chd")).unwrap(),
+            b"BBBB"
+        );
+        assert!(psx.join("Game B/Game B.m3u").is_file());
+        assert!(!psx.join("disc1.chd").exists());
+    }
+
+    #[test]
+    fn a_drive_root_is_a_card_and_the_system_root_is_not() {
+        // A Windows card root has no parent, which the old check took
+        // for "/" and refused: every Windows card failed.
+        assert!(root_allowed(Path::new(r"E:\"), Some(Path::new(r"C:\"))));
+        assert!(!root_allowed(Path::new(r"C:\"), Some(Path::new(r"C:\"))));
+        assert!(!root_allowed(Path::new("/"), Some(Path::new("/"))));
+        assert!(root_allowed(Path::new("/media/card"), Some(Path::new("/"))));
+        #[cfg(windows)]
+        assert!(Path::new(r"E:\").parent().is_none());
+        #[cfg(unix)]
+        {
+            let err = prepare(
+                &Catalog::bundled().unwrap(),
+                &opts(Path::new("/")),
+                &reporter(),
+            )
+            .unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+        }
+    }
+
+    #[test]
+    fn names_are_measured_in_utf16_units() {
+        // 100 CJK characters are 300 bytes but 100 units: a fine name.
+        assert!(plain_name(&format!("{}.iso", "\u{30b2}".repeat(100))));
+        assert!(plain_name(&"a".repeat(240)));
+        assert!(!plain_name(&"a".repeat(241)));
+        // An emoji is two units: 121 of them are 242.
+        assert!(!plain_name(&"\u{1f3ae}".repeat(121)));
+        assert!(plain_name(&"\u{1f3ae}".repeat(120)));
+    }
+
+    #[test]
+    fn progress_counts_files_not_one_event_each_at_100_percent() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let roms = d.path().join("roms");
+        std::fs::create_dir_all(roms.join("gb")).unwrap();
+        for n in 0u8..3 {
+            std::fs::write(roms.join(format!("gb/g{n}.gb")), [n]).unwrap();
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
+        prepare(&cat, &o, &rep).unwrap();
+        let events = sink.0.lock().unwrap();
+        let last = events
+            .iter()
+            .rev()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .find(|v| v["type"] == "progress")
+            .unwrap();
+        assert_eq!(last["done"], 3, "{last}");
+        assert_eq!(last["total"], 3, "{last}");
     }
 }

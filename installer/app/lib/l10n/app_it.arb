@@ -214,5 +214,10 @@
   "connectNowTitle": "Collega ora il tuo {device}",
   "waitingForDevice": "Il programma attende il tuo {device} fino a 5 minuti. Non è stato ancora scritto nulla.",
   "macAccessoryTitle": "Su un Mac, consenti subito l'accessorio",
-  "macAccessoryBody": "La prima volta che il tuo {device} si collega, macOS potrebbe chiedere «Consentire la connessione dell'accessorio?». La modalità download dura solo pochi secondi, quindi fai subito clic su «Consenti». Oppure configuralo prima: in Impostazioni di Sistema, Privacy e sicurezza, imposta «Consenti la connessione degli accessori» su «Automaticamente quando sbloccato»."
+  "macAccessoryBody": "La prima volta che il tuo {device} si collega, macOS potrebbe chiedere «Consentire la connessione dell'accessorio?». La modalità download dura solo pochi secondi, quindi fai subito clic su «Consenti». Oppure configuralo prima: in Impostazioni di Sistema, Privacy e sicurezza, imposta «Consenti la connessione degli accessori» su «Automaticamente quando sbloccato».",
+  "errTitleDriveProtected": "Non è possibile scrivere su quell'unità",
+  "errTitleDriveTooSmall": "Quella scheda è troppo piccola",
+  "errTitleDriveChanged": "L'unità è cambiata",
+  "errTitleWriteFailed": "La scrittura della scheda non è riuscita",
+  "errTitleVerifyFailed": "La scheda non ha superato il suo controllo"
 }

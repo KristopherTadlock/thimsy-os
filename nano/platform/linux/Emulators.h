@@ -100,7 +100,9 @@ std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<android::nano
 // The systems the platform brings (W40-D10, CU-W40-D10-2): for each definition of kind port that can
 // run here, one playlist of its games, the counterpart of Android Games: ES-DE's "ports" folder
 // (/roms/ports, its scripts there and not below), named as the definition names itself, launched by
-// "emu:<id>". Nano adds each once (NanoMenu::platformSystemsAdd).
+// "emu:<id>". Nano adds each once (NanoMenu::platformSystemsAdd). Its gamelist is the one
+// thimsy-portmaster's gamelist-merge.py keeps beside the ports (/roms/ports/gamelist.xml), each
+// port's gameinfo.xml merged in, which Nano reads after ES-DE's (esdeEnsureGamelistLoaded).
 std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                          const android::nanoemudefs::DeviceFacts& facts,
                                                          const std::string& root = std::string());

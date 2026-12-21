@@ -18,6 +18,11 @@ struct SpawnSpec {
     std::vector<std::string> argv;   // argv[0] is the program: a path, or a name looked up in PATH
     std::vector<std::string> env;    // extra NAME=VALUE entries
     std::string logFile;             // stdout and stderr appended here; empty: /dev/null
+    // logFile is opened without O_CREAT: one that is not there gives /dev/null. For a log in a
+    // folder of another user's (Nano's log/nano), which the caller has just made as that user's
+    // (io/RunPaths.h giveFileIn): the child opens it as root before preExec drops its rights, and
+    // root must never make a file of its own there (a name removed between the two stays gone).
+    bool logMustExist = false;
     bool newSession = true;          // setsid(): its own process group (pgid == pid)
     int nice = 0;
     int oomScoreAdj = 0;             // written when non-zero

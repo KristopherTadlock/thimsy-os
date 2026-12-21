@@ -59,7 +59,6 @@ constexpr int kIdleMs = 100;
 int main() {
     using namespace nanolinux::rescue;
     namespace nrc = android::nanorescuecore;
-    namespace nri = android::nanorescueinput;
     signal(SIGPIPE, SIG_IGN);
     ALOGI("starting");
 
@@ -89,8 +88,8 @@ int main() {
                    [&text](const char* key) { return text.translate(key); });
     // The tap's events are padd's, read by their print (NanoAbxy), so the shared device keys name the
     // function button and Back as Nano's menu reads them.
-    nri::Decoder decoder([](int c) { return android::devkeys::isFunctionCode(c); },
-                         [](int c) { return c == KEY_BACK || android::devkeys::current().isBack(c); });
+    TapKeys tapKeys([](int c) { return android::devkeys::isFunctionCode(c); },
+                    [](int c) { return c == KEY_BACK || android::devkeys::current().isBack(c); });
     if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) ALOGW("mlockall: %s", strerror(errno));
     ALOGI("ready");
 
@@ -101,14 +100,14 @@ int main() {
         (void)poll(&p, 1, timeout);  // an fd of -1 is skipped: a plain wait
         const int64_t now = clock.nowMs();
         events.clear();
-        if (input.silenced()) input.readTap(&events);
+        const bool leased = input.silenced();
+        tapKeys.leased(leased);  // a new lease starts from a forgotten tap (TapKeys)
+        if (leased) input.readTap(&events);
         for (const struct input_event& e : events) {
-            const auto key = decoder.feed(0, e.type, e.code, e.value, now);
-            const int64_t pressMs =
-                key && *key == android::nanoconfirm::Key::Function ? decoder.releasedPressMs() : -1;
             // Not an event from before the menu opened, nor the release of the press that opened it.
             const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
-            if (key && core.shown() && nri::forMenu(*key, evMs, pressMs, core.openedAtMs())) core.key(*key);
+            const auto key = tapKeys.key(e.type, e.code, e.value, now, evMs, core.shown(), core.openedAtMs());
+            if (key) core.key(*key);
         }
         core.tick();
         if (!core.shown()) {
