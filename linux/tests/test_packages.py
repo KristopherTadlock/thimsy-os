@@ -1531,10 +1531,6 @@ class Fragments(unittest.TestCase):
         self.assertIn("--family=qemu-aarch64-virt", qemu)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Parity13Markers(unittest.TestCase):
     """parity-13: thimsy-nano installs the stay-awake and touch-viz markers."""
 
@@ -1542,3 +1538,7 @@ class Parity13Markers(unittest.TestCase):
         mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
         self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/stay-awake", mk)
         self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/touch-viz", mk)
+
+
+if __name__ == "__main__":
+    unittest.main()
