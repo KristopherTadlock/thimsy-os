@@ -119,6 +119,7 @@ int fk_blobs_live(void); /* blobs made by drmModeCreatePropertyBlob and not dest
 #define FK_PROP_GAMMA_LUT_SIZE 302u
 #define FK_PROP_MODE_ID 303u
 #define FK_PROP_ACTIVE 304u
+#define FK_PROP_OUT_FENCE_PTR 305u /* a CRTC's: the kernel writes the out-fence fd at the pointer */
 #define FK_PROP_FB_ID 1u   /* a plane's */
 #define FK_PROP_CRTC_ID 2u /* a plane's */
 

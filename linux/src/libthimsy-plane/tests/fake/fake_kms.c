@@ -616,13 +616,18 @@ static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t fla
             return 0;
         return 1;
     }
+    if (prop == FK_PROP_OUT_FENCE_PTR) return (flags & DRM_MODE_ATOMIC_TEST_ONLY) == 0; /* no fence for a test */
     return prop == FK_PROP_ACTIVE;
 }
 
 /* With s_lock held, after crtc_item_ok. */
 static void crtc_item_apply(crtc_t* c, uint32_t prop, uint64_t v) {
-    const ublob_t* b = v != 0 ? blob_by_id(v) : NULL;
-    if (prop == FK_PROP_CTM) {
+    const ublob_t* b = v != 0 && prop != FK_PROP_OUT_FENCE_PTR ? blob_by_id(v) : NULL;
+    if (prop == FK_PROP_OUT_FENCE_PTR) {
+        /* The kernel writes the commit's out-fence fd into the caller's s32 at the commit; the fake
+         * writes -1 (no fence object), so a test sees whether the commit was made at the call. */
+        if (v != 0) *(int32_t*)(uintptr_t)v = -1;
+    } else if (prop == FK_PROP_CTM) {
         c->has_ctm = b != NULL;
         if (b != NULL) memcpy(c->ctm, b->data, sizeof(c->ctm));
     } else if (prop == FK_PROP_GAMMA_LUT) {
@@ -1150,8 +1155,8 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
     int k = (int)id;
     plane_t* zp = NULL;
     (void)fd;
-    if (id >= FK_PROP_CTM && id <= FK_PROP_ACTIVE) {
-        static const char* const kCrtcNames[5] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE"};
+    if (id >= FK_PROP_CTM && id <= FK_PROP_OUT_FENCE_PTR) {
+        static const char* const kCrtcNames[6] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE", "OUT_FENCE_PTR"};
         p = (drmModePropertyPtr)calloc(1, sizeof(*p));
         if (p == NULL) return NULL;
         p->prop_id = id;
@@ -1161,7 +1166,8 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
         } else if (id == FK_PROP_MODE_ID) {
             p->flags = DRM_MODE_PROP_BLOB | DRM_MODE_PROP_ATOMIC;
         } else {
-            p->flags = DRM_MODE_PROP_RANGE | (id == FK_PROP_ACTIVE ? DRM_MODE_PROP_ATOMIC : DRM_MODE_PROP_IMMUTABLE);
+            const int settable = id == FK_PROP_ACTIVE || id == FK_PROP_OUT_FENCE_PTR;
+            p->flags = DRM_MODE_PROP_RANGE | (settable ? DRM_MODE_PROP_ATOMIC : DRM_MODE_PROP_IMMUTABLE);
             p->values = (uint64_t*)calloc(2, sizeof(uint64_t));
             p->count_values = p->values ? 2 : 0;
             if (p->values) p->values[1] = id == FK_PROP_ACTIVE ? 1 : 0xffffffffu;
@@ -1343,7 +1349,8 @@ int drmModeObjectSetProperty(int fd, uint32_t object_id, uint32_t object_type, u
     pthread_mutex_lock(&s_lock);
     c = object_type == DRM_MODE_OBJECT_CRTC ? crtc_by_id(object_id) : NULL;
     /* A legacy property set is a blocking commit of that one property: never a mode change. */
-    if (c != NULL && property_id != FK_PROP_MODE_ID && crtc_item_ok(c, property_id, value, 0)) {
+    if (c != NULL && property_id != FK_PROP_MODE_ID && property_id != FK_PROP_OUT_FENCE_PTR &&
+        crtc_item_ok(c, property_id, value, 0)) {
         crtc_item_apply(c, property_id, value);
         ok = 1;
     }
@@ -1548,8 +1555,8 @@ static int item_cmp(const void* a, const void* b) {
 }
 
 static const char* prop_name(uint32_t id) {
-    static const char* const kCrtcNames[5] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE"};
-    if (id >= FK_PROP_CTM && id <= FK_PROP_ACTIVE) return kCrtcNames[id - FK_PROP_CTM];
+    static const char* const kCrtcNames[6] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE", "OUT_FENCE_PTR"};
+    if (id >= FK_PROP_CTM && id <= FK_PROP_OUT_FENCE_PTR) return kCrtcNames[id - FK_PROP_CTM];
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return "zpos";
     if (id >= 1 && id < P_ZPOS) return kNames[id];
     return "?";

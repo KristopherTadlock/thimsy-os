@@ -92,6 +92,8 @@
  *   bfi_toggle      bfi.enable written during the game: BFI starts and stops without a relaunch, the
  *                   game goes on
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
+ *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
+ *                   written at the call), BFI stays off for the launch
  */
 #define _GNU_SOURCE
 
@@ -2290,10 +2292,11 @@ static void scenario_osk_overlay_gone(void) {
  * paces it to its own frame rate on top of that (0: as fast as its events come). */
 typedef struct {
     game g;
-    int atomic, bypass;
+    int atomic, bypass, fence;
     int64_t period_ns;
     int run; /* atomic */
     int flips, errors, events, dups, unknown; /* atomic */
+    int late_fences; /* atomic: commits whose OUT_FENCE_PTR was not written by the time the call returned */
     unsigned char got[BFI_FLIPS];
     pthread_t thread;
 } bfi_game;
@@ -2333,11 +2336,15 @@ static void* bfi_game_loop(void* arg) {
         void* ud = (void*)(uintptr_t)(i + 1);
         int r;
         if (b->atomic) {
+            int32_t out_fence = -2;
             drmModeAtomicReqPtr req = drmModeAtomicAlloc();
             drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, b->g.fbs[i & 1]);
             drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
+            if (b->fence) drmModeAtomicAddProperty(req, CRTC, FK_PROP_OUT_FENCE_PTR, (uint64_t)(uintptr_t)&out_fence);
             r = drmModeAtomicCommit(b->g.fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, ud);
             drmModeAtomicFree(req);
+            if (b->fence && r == 0 && __atomic_load_n(&out_fence, __ATOMIC_ACQUIRE) != -1)
+                __atomic_add_fetch(&b->late_fences, 1, __ATOMIC_RELAXED);
         } else {
             r = drmModePageFlip(b->g.fd, CRTC, b->g.fbs[i & 1], EVENT, ud);
         }
@@ -2395,10 +2402,31 @@ static void bfi_stop(bfi_game* b) {
 
 static int bfi_count(int* v) { return __atomic_load_n(v, __ATOMIC_RELAXED); }
 
-/* What the hook put on the primary from log line from on, in order: 'c' a game frame, 'b' black.
- * busy counts the commits the fake refused as busy (fk_strict_flips). */
+/* The black buffer's framebuffer: the one dumb buffer the hook maps, to fill it with the Black Floor
+ * (the scenarios that look for it set a floor above 0), then adds; 0 while there is none. A frame
+ * BFI shows is a copy in one of the hook's own buffers, so black is told apart by this id. */
+static unsigned bfi_black_fb(void) {
+    int i, lines = fk_log_lines();
+    unsigned mapped = 0, h = 0, fb = 0;
+    for (i = 0; i < lines; i++) {
+        const char* l = fk_log_line(i);
+        const char* p;
+        if (sscanf(l, "map-dumb handle=%u", &h) == 1) {
+            mapped = h;
+            continue;
+        }
+        if (mapped == 0 || strncmp(l, "addfb ", 6) != 0 || (p = strstr(l, " handle=")) == NULL) continue;
+        if (sscanf(p, " handle=%u", &h) == 1 && h == mapped && sscanf(l, "addfb fb=%u", &fb) == 1) return fb;
+    }
+    return 0;
+}
+
+/* What the hook put on the primary from log line from on, in order: 'b' the black buffer, 'c'
+ * anything else (a game frame, or the hook's copy of one). busy counts the commits the fake refused
+ * as busy (fk_strict_flips). */
 static int bfi_sequence(const bfi_game* b, int from, char* out, int cap, int* busy) {
     int i, n = 0, lines = fk_log_lines();
+    const unsigned black = bfi_black_fb();
     *busy = 0;
     for (i = from; i < lines && n < cap - 1; i++) {
         const char* l = fk_log_line(i);
@@ -2415,7 +2443,7 @@ static int bfi_sequence(const bfi_game* b, int from, char* out, int cap, int* bu
             if (strncmp(l, "flip crtc=40 ", 13) != 0 || (f = strstr(l, "fb=")) == NULL || sscanf(f, "fb=%u", &fb) != 1)
                 continue;
         }
-        out[n++] = fb == b->g.fbs[0] || fb == b->g.fbs[1] ? 'c' : 'b';
+        out[n++] = black != 0 && fb == black ? 'b' : 'c';
     }
     out[n] = '\0';
     return n;
@@ -2486,12 +2514,18 @@ static void scenario_bfi_legacy(void) {
     CHECK(count_char(seq, 'c') < bfi_count(&b.flips), "every other frame is dropped (%d shown of %d)",
           count_char(seq, 'c'), bfi_count(&b.flips));
     CHECK(fk_log_count("vblank-event") > 0, "the game's fd is woken by vblank events");
+    CHECK(fk_plane_fb(PRIMARY) != b.g.fbs[0] && fk_plane_fb(PRIMARY) != b.g.fbs[1],
+          "the frames BFI shows are the hook's copies, never the game's own buffers (fb %u)", fk_plane_fb(PRIMARY));
     bfi_events_ok(&b, "59.96 Hz legacy");
-    /* The black buffer, filled with the Black Floor's grey. */
-    line = fk_log_index("dumb", 0);
-    CHECK(line >= 0 && sscanf(fk_log_line(line), "dumb handle=%u %ux%u", &handle, &w, &h) == 3 && w >= 640 && h >= 480,
-          "one black buffer at the mode's size: '%s'", line >= 0 ? fk_log_line(line) : "");
-    CHECK(fk_log_index("dumb", line + 1) < 0 || fk_log_index("dumb", line + 1) >= mark, "made once");
+    /* The black buffer, filled with the Black Floor's grey: the one dumb buffer mapped. */
+    line = fk_log_index("map-dumb", 0);
+    CHECK(line >= 0 && sscanf(fk_log_line(line), "map-dumb handle=%u", &handle) == 1, "the black buffer is filled");
+    for (line = 0; line < mark && handle != 0; line++) {
+        unsigned hh = 0;
+        if (sscanf(fk_log_line(line), "dumb handle=%u %ux%u", &hh, &w, &h) == 3 && hh == handle) break;
+    }
+    CHECK(line < mark && w >= 640 && h >= 480, "the black buffer at the mode's size (%ux%u)", w, h);
+    CHECK(fk_log_count("map-dumb") == 1, "made once");
     CHECK(handle > 0 && handle < BFI_HANDLES &&
               pread(b.g.fd, &px, sizeof(px), (off_t)(handle * FK_DUMB_MAP_STRIDE)) == (ssize_t)sizeof(px) &&
               px == 0xff333333u,
@@ -2505,7 +2539,7 @@ static void scenario_bfi_atomic_120(void) {
     bfi_game b;
     char seq[512];
     int busy = 0, n;
-    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\n");
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
     dev_h700();
     bfi_game_start(&b, 1, 120000);
     b.period_ns = 16666667;
@@ -2521,7 +2555,7 @@ static void scenario_bfi_atomic_120(void) {
     CHECK(busy == 0, "no commit lands on a vblank still pending (%d refused)", busy);
     CHECK(count_char(seq, 'c') + 3 >= bfi_count(&b.flips),
           "at 120 Hz every 60 fps frame is shown (%d shown of %d)", count_char(seq, 'c'), bfi_count(&b.flips));
-    CHECK(fk_log_count("dumb") == 1 && fk_log_count("map-dumb") == 0, "one black buffer, left zeroed for a floor of 0");
+    CHECK(fk_log_count("map-dumb") == 1, "one black buffer, made and filled once");
     bfi_events_ok(&b, "120 Hz atomic");
     no_violations();
 }
@@ -2595,7 +2629,7 @@ static void scenario_bfi_toggle(void) {
     bfi_game b;
     char seq[512];
     int busy = 0, flips, mark, i;
-    write_settings("persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=layer\n");
+    write_settings("persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
     dev_h700();
     bfi_game_start(&b, 0, 59960);
     sleep_ms(50);
@@ -2603,12 +2637,12 @@ static void scenario_bfi_toggle(void) {
     bfi_run(&b);
     sleep_ms(300);
     CHECK(fk_log_count("vblank") == 0 && fk_log_count("dumb") == 0, "off: no BFI");
-    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\n");
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
     for (i = 0; i < 50 && fk_log_count("dumb") == 0; i++) sleep_ms(20);
     sleep_ms(500);
     bfi_sequence(&b, 0, seq, sizeof(seq), &busy);
     CHECK(count_char(seq, 'b') >= 10, "turned on during the game: black refreshes (%s)", seq);
-    write_settings("persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=layer\n");
+    write_settings("persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
     sleep_ms(300);
     mark = fk_log_lines();
     flips = bfi_count(&b.flips);
@@ -2628,7 +2662,7 @@ static void scenario_bfi_rescue_link(void) {
     bfi_game b;
     char seq[512], want[64];
     int busy = 0;
-    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\n");
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
     dev_h700();
     sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
     bfi_game_start(&b, 0, 60000);
@@ -2642,6 +2676,31 @@ static void scenario_bfi_rescue_link(void) {
     bfi_sequence(&b, 0, seq, sizeof(seq), &busy);
     CHECK(count_char(seq, 'b') >= 10, "BFI runs with the rescue link up and no menu shown (%s)", seq);
     bfi_events_ok(&b, "rescue link");
+    no_violations();
+}
+
+/* An atomic game whose commits set OUT_FENCE_PTR (the kernel writes the fence's fd into the game's
+ * memory at the commit): a held copy would write it later, into memory the game may have reused, so
+ * no such commit is held and BFI stays off for the launch. */
+static void scenario_bfi_fence(void) {
+    bfi_game b;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\n");
+    dev_h700();
+    bfi_game_start(&b, 1, 60000);
+    b.fence = 1;
+    b.period_ns = 16666667;
+    fk_strict_flips(1);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(600);
+    bfi_stop(&b);
+    CHECK(bfi_count(&b.flips) >= 20, "the game runs: %d commits in 0.6 s", bfi_count(&b.flips));
+    CHECK(bfi_count(&b.late_fences) == 0, "each commit's out-fence written at the call, never held (%d late)",
+          bfi_count(&b.late_fences));
+    CHECK(fk_log_count("dumb") == 0 && fk_log_count("vblank") == 0 && fk_log_count("vblank-event") == 0,
+          "BFI off for the launch: no black buffer, no vblank wait:\n%s", fk_log());
+    bfi_events_ok(&b, "fence");
     no_violations();
 }
 
@@ -2672,7 +2731,7 @@ static const scenario kScenarios[] = {
     {"bfi_off", scenario_bfi_off},             {"bfi_legacy", scenario_bfi_legacy},
     {"bfi_atomic_120", scenario_bfi_atomic_120}, {"bfi_ctm", scenario_bfi_ctm},
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
-    {"bfi_rescue_link", scenario_bfi_rescue_link},
+    {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_fence", scenario_bfi_fence},
 };
 
 int main(int argc, char** argv) {
