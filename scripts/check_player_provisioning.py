@@ -22,7 +22,10 @@ not a shape checker. It fails on:
   key (req 10);
 - a RetroArch autoconfig template that is not byte-identical to
   mods/retroarch/Thimsy Player.cfg, or that names the wrong players/alts,
-  has Select other than 109, or carries a menu/hotkey key.
+  has Select other than 109, or carries a menu/hotkey key;
+- a multitap table (mods/retroarch-multitap/games.json, Q12) whose rows
+  disagree with tools/retroarch-multitap/adapters.json variants or its
+  own coverage, or that 60-player-slots.sh does not install.
 """
 
 import hashlib
@@ -614,6 +617,42 @@ def check_hook(root):
     return bad
 
 
+def check_multitap(root):
+    bad = 0
+    table_path = os.path.join(root, "mods/retroarch-multitap/games.json")
+    adapters_path = os.path.join(root, "tools/retroarch-multitap/adapters.json")
+    try:
+        table = json.load(open(table_path))
+        systems = json.load(open(adapters_path))["systems"]
+    except Exception as e:
+        return fail("multitap table/adapters unreadable: %s" % e)
+    counts = {}
+    seen = set()
+    for row in table.get("games", []):
+        counts[row["system"]] = counts.get(row["system"], 0) + 1
+        key = (row["core"], row["game"], bool(row["remap"]), bool(row["options"]))
+        if key in seen:
+            bad += fail("multitap: duplicate file for %r" % (key,))
+        seen.add(key)
+        spec = systems.get(row["system"])
+        if spec is None or spec["core"] != row["core"] or row["users"] < 3:
+            bad += fail("multitap: bad row %r" % (row,))
+            continue
+        variants = [v for v in spec.get("adapters", [])
+                    if v["min_users"] <= row["users"]]
+        want = max(variants, key=lambda v: v["min_users"]) if variants else None
+        if want is None or row["remap"] != want["remap"] or row["options"] != want["options"]:
+            bad += fail("multitap: row disagrees with adapters.json %r" % (row,))
+    for system, cov in table.get("coverage", {}).items():
+        if cov["rows"] != counts.get(system, 0):
+            bad += fail("multitap: coverage %s says %d rows, table has %d"
+                        % (system, cov["rows"], counts.get(system, 0)))
+    install = open(os.path.join(root, "mods/60-player-slots.sh")).read()
+    if "retroarch-multitap/games.json" not in install:
+        bad += fail("60-player-slots.sh does not install the multitap table")
+    return bad
+
+
 def main(argv):
     root = argv[1] if len(argv) > 1 else os.path.dirname(
         os.path.dirname(os.path.abspath(__file__)))
@@ -621,6 +660,7 @@ def main(argv):
     bad += check_hotkeys(root)
     bad += check_retroarch_autoconfig(root)
     bad += check_hook(root)
+    bad += check_multitap(root)
     print("player provisioning: %s" % ("OK" if not bad else "%d failures" % bad))
     return 1 if bad else 0
 

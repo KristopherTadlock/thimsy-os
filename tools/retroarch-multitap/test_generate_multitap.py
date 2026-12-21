@@ -88,14 +88,18 @@ class GenerateTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             gm.generate(self.dir, adapters)
 
-    def test_shipped_adapters_are_unfilled(self):
-        # Until phase 7 reads each core, the shipped table must not guess.
+    def test_shipped_adapters_are_filled(self):
+        # Phase 7 read each core (2026-12-20): every system has adapter
+        # variants or an explicit exclusion, never an empty guess.
         here = os.path.dirname(os.path.abspath(__file__))
         with open(os.path.join(here, "adapters.json")) as f:
             systems = json.load(f)["systems"]
         for name, spec in systems.items():
-            self.assertEqual(spec["adapter"], {"remap": {}, "options": {}},
-                             name)
+            if spec.get("adapter") is None and "adapters" not in spec:
+                self.assertTrue(spec.get("excluded"), name)
+            else:
+                for v in spec["adapters"]:
+                    self.assertTrue(v["remap"] or v["options"], name)
 
 
 if __name__ == "__main__":

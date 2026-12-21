@@ -14,19 +14,27 @@ A user's own remap or options file is never touched or merged into.
 
 usage: generate_multitap.py DATABASE_DIR ADAPTERS_JSON OUT_JSON
 
-DATABASE_DIR is a libretro-database checkout (its `metadat/` or `rdb/`
-`.dat` files are read; either layout works, the search is recursive).
-ADAPTERS_JSON (adapters.json beside this script) names, per system, the
-database file, the shipped core, and the adapter: the remap keys and/or
-the core option. Each core's exact device id and option name is UNVERIFIED
-until read per core (design section 24, phase 7 reads them), so a system
-whose adapter is not filled in yet is an error here, never a guess: fill
-adapters.json from the core's own device list first.
+DATABASE_DIR is a libretro-database checkout. ADAPTERS_JSON (adapters.json
+beside this script) names, per system, the database file as a path under
+DATABASE_DIR (the `users` data lives in `metadat/maxusers/*.dat`, where the
+game name is the entry's `comment` field, and for PlayStation in
+`metadat/Sony - PlayStation.dat`, where it is `name`), the shipped core's
+RetroArch config folder, and the adapter variants: a list of
+{"min_users", "remap", "options"}; the variant with the highest
+min_users <= the game's users applies (some cores need a second multitap
+for 6+ players). A legacy single "adapter" object counts as min_users 3.
+A system with "adapter": null and an "excluded" reason is skipped on
+purpose (PC Engine: Beetle PCE Fast's multitap is always on, so there is
+nothing to write). Any other empty adapter is an error, never a guess.
+
+The output table carries a "coverage" object: per system, how many
+database entries carried a users field and how many rows were emitted, so
+a system whose database has no users data (Saturn, Sega CD at the time of
+writing) shows up as an explicit zero, not a silent gap.
 
 Output rows: {"system", "core", "game", "users", "remap": {key: value},
 "options": {key: value}} sorted by (system, game, core), keys sorted in
-the JSON, duplicate game entries merged at the highest users count, and an
-ambiguous .dat basename (the same file name in two folders) refused: the
+the JSON, duplicate game entries merged at the highest users count: the
 output is byte-identical whatever order the filesystem or the adapters
 file lists things in (M8).
 """
@@ -36,10 +44,12 @@ import os
 import re
 import sys
 
-# A .dat entry: game ( ... ) with name "..." and users N, in any order.
-# Values may be quoted; names may contain escaped quotes.
+# A .dat entry: game ( ... ) with name "..." (or comment "..." in
+# metadat/maxusers) and users N, in any order. Values may be quoted;
+# names may contain escaped quotes.
 GAME_RE = re.compile(r"\bgame\s*\(", re.S)
 NAME_RE = re.compile(r'\bname\s+"((?:[^"\\]|\\.)*)"')
+COMMENT_RE = re.compile(r'\bcomment\s+"((?:[^"\\]|\\.)*)"')
 USERS_RE = re.compile(r'\busers\s+"?(\d+)"?')
 
 
@@ -50,7 +60,7 @@ def dat_games(text):
     starts.append(len(text))
     for a, b in zip(starts, starts[1:]):
         entry = text[a:b]
-        name = NAME_RE.search(entry)
+        name = NAME_RE.search(entry) or COMMENT_RE.search(entry)
         users = USERS_RE.search(entry)
         if name and users:
             out.append((name.group(1).replace('\\"', '"'), int(users.group(1))))
@@ -58,6 +68,12 @@ def dat_games(text):
 
 
 def find_dat(database, filename):
+    # A path with a folder is taken as given, under the database root:
+    # basenames alone are ambiguous (the same system name appears in dat/,
+    # metadat/ and metadat/maxusers/, and only some carry users).
+    if "/" in filename:
+        path = os.path.join(database, filename)
+        return path if os.path.isfile(path) else None
     matches = []
     for root, dirs, files in os.walk(database):
         dirs.sort()
@@ -71,17 +87,48 @@ def find_dat(database, filename):
     return matches[0] if matches else None
 
 
-def generate(database, adapters):
-    rows = []
-    for system in sorted(adapters):
-        spec = adapters[system]
-        adapter = spec.get("adapter") or {}
-        remap = adapter.get("remap") or {}
-        options = adapter.get("options") or {}
+def variants_of(system, spec):
+    """[(min_users, remap, options)] sorted, or None if excluded."""
+    if spec.get("adapter") is None and "adapters" not in spec:
+        if spec.get("excluded"):
+            return None
+        raise SystemExit(
+            "%s: adapter not filled in (device id / core option "
+            "UNVERIFIED, design section 24); read the core first" % system)
+    raw = spec.get("adapters")
+    if raw is None:
+        raw = [dict(spec["adapter"], min_users=3)]
+    out = []
+    for v in raw:
+        remap = v.get("remap") or {}
+        options = v.get("options") or {}
         if not remap and not options:
             raise SystemExit(
-                "%s: adapter not filled in (device id / core option "
-                "UNVERIFIED, design section 24); read the core first" % system)
+                "%s: adapter variant not filled in (device id / core "
+                "option UNVERIFIED, design section 24); read the core "
+                "first" % system)
+        out.append((int(v.get("min_users", 3)),
+                    dict(sorted(remap.items())),
+                    dict(sorted(options.items()))))
+    out.sort(key=lambda v: v[0])
+    return out
+
+
+def generate(database, adapters):
+    rows, _coverage = generate_with_coverage(database, adapters)
+    return rows
+
+
+def generate_with_coverage(database, adapters):
+    rows = []
+    coverage = {}
+    for system in sorted(adapters):
+        spec = adapters[system]
+        variants = variants_of(system, spec)
+        if variants is None:
+            coverage[system] = {"excluded": spec["excluded"],
+                                "entries_with_users": 0, "rows": 0}
+            continue
         path = find_dat(database, spec["dat"])
         if path is None:
             raise SystemExit("%s: %s not found under %s"
@@ -90,45 +137,68 @@ def generate(database, adapters):
             games = dat_games(f.read())
         for name, users in games:
             if users >= 3:
+                _min, remap, options = max(
+                    (v for v in variants if v[0] <= users),
+                    key=lambda v: v[0], default=variants[0])
                 rows.append({
                     "system": system,
                     "core": spec["core"],
                     "game": name,
                     "users": users,
-                    "remap": dict(sorted(remap.items())),
-                    "options": dict(sorted(options.items())),
+                    "remap": dict(remap),
+                    "options": dict(options),
                 })
+        coverage[system] = {"dat": spec["dat"],
+                            "entries_with_users": len(games),
+                            "rows": 0}
     # One row per (system, core, game): duplicate database entries merge at
-    # the highest users count, never two rows in filesystem order.
+    # the highest users count, never two rows in filesystem order. The
+    # variant follows the merged (highest) users count.
     merged = {}
     for row in rows:
         key = (row["system"], row["core"], row["game"])
         if key not in merged or row["users"] > merged[key]["users"]:
             merged[key] = row
-    return sorted(merged.values(),
+    rows = sorted(merged.values(),
                   key=lambda r: (r["system"], r["game"], r["core"], r["users"]))
+    for system in coverage:
+        if "excluded" not in coverage[system]:
+            coverage[system]["rows"] = sum(
+                1 for r in rows if r["system"] == system)
+    return rows, coverage
 
 
 def main(argv):
     if len(argv) != 4:
-        print(__doc__.strip().splitlines()[-8], file=sys.stderr)
+        print("usage: generate_multitap.py DATABASE_DIR ADAPTERS_JSON "
+              "OUT_JSON", file=sys.stderr)
         return 2
     database, adapters_path, out_path = argv[1:4]
     with open(adapters_path, encoding="utf-8") as f:
         adapters = json.load(f)["systems"]
-    rows = generate(database, adapters)
+    rows, coverage = generate_with_coverage(database, adapters)
     table = {
         "version": 1,
         "about": "RetroArch multitap games (player_slots_plan.md section "
                  "15.1.3, Q12): generated from libretro-database's users "
                  "field by tools/retroarch-multitap/generate_multitap.py. "
                  "Nano writes each row's remap (and options) once, only "
-                 "where the game's file does not exist yet.",
+                 "where the game's file does not exist yet. Coverage "
+                 "records each system's database entries and emitted "
+                 "rows; a zero-row system has no users data upstream.",
+        "coverage": coverage,
         "games": rows,
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(table, f, indent=1, ensure_ascii=False, sort_keys=True)
         f.write("\n")
+    for system in sorted(coverage):
+        c = coverage[system]
+        if "excluded" in c:
+            print("%s: excluded (%s)" % (system, c["excluded"]))
+        else:
+            print("%s: %d rows from %d entries with users (%s)"
+                  % (system, c["rows"], c["entries_with_users"], c["dat"]))
     print("%d multitap games -> %s" % (len(rows), out_path))
     return 0
 
