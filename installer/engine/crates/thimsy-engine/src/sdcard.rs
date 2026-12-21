@@ -652,7 +652,9 @@ fn blkflsbuf_is_fatal(e: &std::io::Error) -> bool {
 /// Drops the OS page/buffer cache for `disk` so the read-back verify
 /// reads the card, not the bytes just written through the same fd: a
 /// fake-capacity card that silently drops writes would otherwise
-/// verify from cache. The caller has `sync_all`ed first, so the pages
+/// verify from cache. (A card that aliases high addresses onto low
+/// ones can still pass a read-back of what was just written; no
+/// read-back catches that.) The caller has `sync_all`ed first, so the pages
 /// are clean and droppable. On Linux every target gets
 /// `posix_fadvise(POSIX_FADV_DONTNEED)` -- checked, and a failure is a
 /// verify failure, never a pass from cache -- and a block device also
