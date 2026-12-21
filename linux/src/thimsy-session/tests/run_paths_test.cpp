@@ -204,6 +204,36 @@ TEST(RunPaths, ALogFileIsMadeForItsUserInAnOwnerOnlyFolderOnly) {
     ASSERT_TRUE(giveFileIn(t.p("log"), "fifo.log", geteuid(), getegid(), 0644, &err)) << err;
     ASSERT_EQ(mkdir(t.p("log/dir.log").c_str(), 0755), 0);
     ASSERT_TRUE(giveFileIn(t.p("log"), "dir.log", geteuid(), getegid(), 0644, &err)) << err;
+    // Another owner's regular file renamed in, as any user can run it (CI is not root): the test's
+    // own file is another owner's for uid + 1. It is dropped, never handed over: the remade log's
+    // chown to uid + 1 then fails (EPERM, not root; as root it is made uid + 1's), but the renamed
+    // inode lost its name in the folder and kept its owner and contents. An open descriptor keeps
+    // that inode alive, so the remade file cannot reuse its number.
+    {
+        t.write("props-secret", "secret\n");
+        struct stat before;
+        ASSERT_EQ(stat(t.p("props-secret").c_str(), &before), 0);
+        const int keep = open(t.p("props-secret").c_str(), O_RDONLY | O_CLOEXEC);
+        ASSERT_GE(keep, 0);
+        ASSERT_EQ(rename(t.p("props-secret").c_str(), t.p("log/renamed2.log").c_str()), 0);
+        EXPECT_EQ(giveFileIn(t.p("log"), "renamed2.log", geteuid() + 1, getegid(), 0644, &err), geteuid() == 0)
+            << err;
+        ASSERT_EQ(lstat(t.p("log/renamed2.log").c_str(), &st), 0);
+        EXPECT_TRUE(S_ISREG(st.st_mode));
+        EXPECT_NE(st.st_ino, before.st_ino);
+        text.clear();
+        ASSERT_TRUE(readRegularIn(t.p("log"), "renamed2.log", 64, &text, &err)) << err;
+        EXPECT_EQ(text, "");
+        struct stat kept;
+        ASSERT_EQ(fstat(keep, &kept), 0);
+        EXPECT_EQ(kept.st_nlink, 0u);
+        EXPECT_EQ(kept.st_uid, before.st_uid);
+        EXPECT_EQ(kept.st_mode, before.st_mode);
+        char buf[16] = {};
+        EXPECT_EQ(pread(keep, buf, sizeof buf - 1, 0), 7);
+        EXPECT_STREQ(buf, "secret\n");
+        close(keep);
+    }
     // Another owner's regular file renamed in (one name, no link): never
     // handed over. It is dropped and the log remade as uid's, empty; the
     // renamed inode is not the log. (Root only: the test must chown.)
