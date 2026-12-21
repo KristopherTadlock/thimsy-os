@@ -39,7 +39,13 @@ What it does:
   `retroarch_cmd` driver uses, by include path only). RetroArch 1.22.2 writes its
   `GET_STATUS CONTENTLESS` answer with no newline; the stage takes it as a whole answer
   (CU-STAGE-CORE-12). Reason `sleep` (the session's
-  `freeze sleep`) is the cgroup freezer; `thaw sleep` leaves `menu` in place.
+  `freeze sleep`) is the cgroup freezer; `thaw sleep` leaves `menu` in place. Reason `park` (Keep
+  Running, parity item 19; DECISIONS KEEPRUN-2) is the freezer too: `park` from the overlay is
+  answered `ok` only once `cgroup.events` reads `frozen 1` (else `error frozen` after 500 ms), then
+  the overlay and thimsy-rescue are stopped (SIGTERM, SIGKILL after 1 s; no crash counted, not
+  restarted), stage.sock is given up for the next launch's stage, the launch keys are cleared and
+  the session hears `parked`. `thaw sleep` leaves a parked game frozen; `close` thaws it for its
+  ladder; the session's `unpark` serves stage.sock again, thaws it and starts both children.
 - **Keeps the overlay alive.** A crashed overlay is started again after 1 s, 2 s, then 4 s; the
   5th crash within a minute gives up and sets `sys.thimsy.overlay.path=none`, so padd's hotkey tap
   opens the emulator's own menu. Any exit of the overlay drops its reasons (RetroArch gets its
@@ -95,7 +101,9 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
 | `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1): the overlay's restart waits; down (0) |
 | `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
-| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... overlay=... [rescue=... rescue-active=1] path=... heartbeat=...` |
+| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... overlay=... [rescue=... rescue-active=1] path=... heartbeat=... [parked=1\|pending]` |
+| `park` | the overlay (`GamePause::park`, Keep Running) | reason `park`; the answer waits for `frozen 1`: `ok`, or `error frozen` after 500 ms; `error no game`, `error no cgroup`, `error already parked` |
+| `lease` | the kept game's plane hook, after a resume | `lease` with the game's new display lease (`SCM_RIGHTS`), or `error no lease` |
 
 ## The launch channel
 
@@ -110,7 +118,9 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `spawn-failed <why>` | the stage exits 1 |
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |
 | session to stage | `freeze sleep`, `thaw sleep` | reason `sleep`; answered `frozen sleep` / `thawed sleep`, or `freeze-failed sleep <why>` / `thaw-failed sleep <why>` |
-| session to stage | `close`, `close now` | the session closes the game (power, STAGE-2) |
+| session to stage | `close`, `close now` | the session closes the game (power, STAGE-2); a parked game is thawed first (`close`) |
+| stage to session | `parked` | Keep Running: the game is frozen behind the home, the overlay and the rescue stopped |
+| session to stage | `unpark` + the game's new display lease (or no fd) | a parked launch comes back: stage.sock served again, reason `park` removed, both children started; answered `unparked`, or `unpark-failed <why>` |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.

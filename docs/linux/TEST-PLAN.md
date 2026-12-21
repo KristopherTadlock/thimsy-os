@@ -500,5 +500,25 @@ Round 2 (2026-12-14):
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
 
-## Keep Running (parity 19)
-- [ ] Device checks 1-10 (park/resume/replace/evict/power/sleep/standalone) — not run.
+## Keep Running in Background (parity item 19, KEEPRUN): written, uncompiled; the marker ships off
+
+Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
+protocol, stage_core, launch, router_lease, libthimsy config). Device checks, from
+`docs/linux/design/parity-19-keep-running.md` (build with `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN=y`):
+
+- [ ] **1. ARC-D, PortMaster's GUI with Keep Running on: Quick Menu > Home.** The home shows; the
+  launch's `game/cgroup.events` reads `frozen 1`; `sys.thimsy.launch.parked` lists it.
+- [ ] **2. Start it again from Applications.** It is where it was, with sound and input, within 2 s;
+  the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
+  they fail, the option stays off and PARITY records the gap.)
+- [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
+  disk), then B starts.
+- [ ] **4. Park an app, play and quit a RetroArch game.** The app is still parked; resume it.
+- [ ] **5. Back held 3 s over the kept app; Close App over a resumed kept app.** Home, the app kept; the
+  close ends it at once.
+- [ ] **6. ARC-D: park two apps, start a heavy PSP game.** Record PSI and whether the oldest is evicted
+  before the home stalls (sets the PSI threshold and kEvictAvailableKb, both guesses).
+- [ ] **7. Power off with one active and one parked launch.** Both close within 8 s.
+- [ ] **8. Sleep and wake with a parked app.** It stays frozen.
+- [ ] **9. The home's menu sounds play while an app with sound is parked.**
+- [ ] **10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.**

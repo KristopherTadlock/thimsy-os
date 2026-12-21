@@ -730,6 +730,44 @@ powers the controller on and connects the paired, trusted input devices again (b
 without the agent it starts `bluetoothctl power on` and does not wait. With Bluetooth off the module
 starts nothing. The doze runs no module step, so Bluetooth stays on through a scrape.
 
+### Parked launches (Keep Running in Background, parity item 19)
+
+Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -7; written, uncompiled
+(CI compiles); the marker ships off until device checks 1 and 2 pass.
+
+- **Who is kept.** A launch whose launch.json `package` is on `persist.gammaos.nano.background_pkgs`
+  (base and `_1`, `_2`, ...; `thimsy/pkg_list.h`), not RetroArch or the DS player, on an image with
+  `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
+  unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
+  Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`
+  (`1` or `0`, the marker and the cutoff) at start, for padd's Back hold.
+- **Its lease.** The Launch module takes master and leases the launch's output to the game
+  (descriptor 9, `THIMSY_DRM_LEASE_FD`), and gives it `THIMSY_STAGE_SOCK`. A launch that is not kept
+  runs as before, and the log says why.
+- **`parked`** (from its stage, after the overlay's `park`): each game process's `oom_score_adj`
+  becomes 900 (the old value kept), the lease is revoked, master dropped and the card closed,
+  `sys.thimsy.game.pid`, `sys.thimsy.stage.pid`, `sys.thimsy.game.definition` and
+  `sys.thimsy.game.package` are cleared, and Nano comes back. The launch's cgroups and processes stay.
+  A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
+- **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
+  `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
+  atomic write). A parked launch being closed is left out of both.
+- **`<seq>:launch:resume:<n>`** (Nano's Launcher, the same package and content, or no content): Nano is
+  held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
+  `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok`. Without a lease
+  the stage is told `close` and the answer is `error:<why>`.
+- **`<seq>:launch:replace:<n>`** (the same package with other content): launch.json is checked first;
+  the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
+  parked launch's stage has exited and its cgroups are removed, or after 10 s, when what is left is
+  killed.
+- **Beside the active launch** any number may be parked. A parked stage or game that exits is reaped,
+  its cgroups removed and the list updated, without starting Nano.
+- **Memory.** While one is parked: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`),
+  else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
+  (`cgroup.kill`), at most one a second. Nothing is watched while none is parked.
+- **Power and sleep.** A power-off or reboot sends every parked launch `close` (or `close now`) with
+  the active launch; the wait is one ladder's. A sleep freezes and thaws only the active launch.
+
 ### Drives
 
 The session hears of block devices from kernel uevents. `D10cards` (a deferred service) re-sends

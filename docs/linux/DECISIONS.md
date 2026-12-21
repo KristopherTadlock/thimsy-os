@@ -2807,5 +2807,81 @@ By Claude (autonomous; for owner audit). The pull requests of the linux-next sta
 - **CU-REVIEW-46, the overlay's second-screen buffers keep no handle on the lease, and a new overlay removes what a dead one left (round 2's D1, the owner's choice of 2026-12-14 to fix it; amends CU-DUAL-12).** The overlay makes its second screen's three buffers on its Dual Screen lease (`SecondScreenSeam.cpp`, `drmAllocAhbTargetOn`), and their GEM handles and framebuffers belong to the lease's open file, which thimsy-stage keeps for the whole launch and hands to each overlay it starts. An overlay that was killed or crashed never freed them, so each restart inside one launch left about three screens' worth of memory (about 25 MB at 1080p) until the game ended. Removing the framebuffers alone would free nothing while the handles still held the memory. So: (1) `drmAllocAhbTargetOn` takes `dropHandle`, which the overlay passes: once `ADDFB2` has made the framebuffer the gbm_bo is destroyed, which closes its GEM handle on the lease's file, and the framebuffer, the dma-buf descriptor and the EGL image (on the render node) keep the memory. Such a buffer cannot be locked for reading, which only the home's colour sampler does. (2) When the overlay first opens its lease (`leaseFd()`), `secondscreen::removeFileFbs` removes every framebuffer the lease's file still lists (`GETRESOURCES` lists a file's own only) with `RMFB`, and logs how many. With no handle left, that frees a dead overlay's buffers; a CRTC that still showed one is turned off by the kernel, and the overlay lights it again on its own buffers. The stage and the session make no framebuffer on the lease. The fake card's `GETRESOURCES` now lists `fbs`. Not chosen: a new lease for each overlay start (the stage's and the session's lease handling would change), and buffers made on the render node and imported to the lease (the same handle closing, with more code). *Left:* an overlay that crashes and is not started again keeps its buffers until the launch ends, as before. *Not compiled on the host:* `DrmBuffersGbm.cpp` and `SecondScreenSeam.cpp` (libdrm, GBM and EGL; G10's syntax check on the image). *Tests:* `secondscreen_test` (`RemovesTheFramebuffersTheLeaseFileStillHolds`, `ARefusedRemovalIsToldAndTheRestStillGo`, `AnUnreadableListRemovesNothing`). *Not run:* on a device, where the driver must keep a buffer shown after its gbm_bo is destroyed (TEST-PLAN.md).
 - **CU-REVIEW-47, root reads nano's names in one step: the shell's reads, thimsy-btagent's whole path and `board-stop`'s folder (three rows that round 2's fixes left, the owner's choice of 2026-12-14 to fix them; amends CU-REVIEW-26, CU-REVIEW-28, CU-REVIEW-32 and CU-REVIEW-38).** (1) **The shell's reads.** `thimsy_persist` (the deferred scripts and `wpa-action`) and D60firstboot's look into an existing `index.json` tested that the name was a regular file and then opened it, so a FIFO nano put there in between held the script. libthimsy gains `thimsy-readfile [--max BYTES] FILE` (`libthimsy/tools/thimsy-readfile.cpp`, installed in `/usr/bin` beside `thimsy-prop`): it opens with `O_NOFOLLOW | O_NONBLOCK`, takes only a regular file of at most BYTES (1 MiB by default) and writes it whole to stdout, else exits 1 (quietly when the name is missing). `thimsy_persist` reads through it (`$READFILE`) and parses what it wrote. The rcS path may start no program, so S00base's read of the SSH switch, before any nano process runs, uses `thimsy_persist_rcs`, the builtin reader as it was; `check_rcs.py` refuses `thimsy_persist` and `$READFILE` on the rcS path and `thimsy_persist_rcs` anywhere else. D60firstboot copies Nano's index through the tool into root's own `/storage/.config` (at most 64 MiB) and looks for games there; a regular file the tool refuses is over that limit, and so has games, and is kept. `persist.props` had no size limit when root read it: `readRegularFile` gains a limit (`EFBIG` past it), and the store reads the file with `kMaxPersistFileBytes`, 1 MiB, so a bigger file reads as a link or a FIFO does (defaults, and writes fail). (2) **thimsy-btagent's path.** `readMetaFile` protected only the file's own name, and `/data/system` is nano's folder, so a link put in its place took root's read to a file of that name anywhere. The path is now walked one folder at a time from `/`, each opened `O_DIRECTORY | O_NOFOLLOW`; a link on the way is followed only when it and its folder are root's (or the reader's own) and the folder is written by no one else or is sticky, at most 8 links, and `..` is refused. `/data`, root's link in `/`, passes; nano's links do not. (3) **`board-stop`'s folder.** A file of root's that nano cannot write but can rename out of `/run/thimsy/props` (a secret key, 0640) passed CU-REVIEW-38's check. S04board now writes `board-stop` in S00base's `/run/thimsy/boot`, root's and 0755, and Nano's `boardStopModel()` opens that folder without following a link and takes it only when its owner is root and no one else may write it, then opens the file in it with CU-REVIEW-38's checks; `/run/thimsy/board-stop` is no longer read. *Tests:* libthimsy's `thimsy_readfile_test` (7), `atomic_file_test`'s `ReadRegularFileRefusesAFileOverItsLimit`, `config_test`'s `APersistFileOverItsLimitIsNotRead`; `test_rcs.py`'s `TestPersistReader` (both readers; a FIFO, a link and a file over 1 MiB read as the default; no script but S00base calls the builtin one), `TestCheckRcsFaults`' new cases and `TestS04Board` (the stop in `/run/thimsy/boot` only), with a fake `thimsy-readfile` that opens as the real one does; thimsy-btagent's `media_test` `TheMetaFileReaderFollowsNoLinkAnotherUserCanMake`; `deviceinfo_test`'s two board-stop tests. *Not run:* on a device: the tool under BusyBox's shell, the deferred scripts with a FIFO in place of `persist.props`, the agent's read through `/data`, and the stop on an enforced family (TEST-PLAN.md). `linux/docs/init.md`, `linux/docs/bluetooth.md`.
 
-## KEEPRUN (parity item 19, 2026-12-20)
-- KEEPRUN-1: Low-memory (MemTotal <= 1300000 kB) has no Keep Running; above, every parked app frozen. Same package another game: normal ladder then launch. Marker off until device checks 1-2 pass; no second hand-over.
+## KEEPRUN (parity item 19, 2026-12-20): Keep Running in Background on Linux
+
+Design: `docs/linux/design/parity-19-keep-running.md` (the owner's answers Q4 to Q7 and the low-memory
+rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
+
+- **KEEPRUN-1, who keeps apps, and how (the owner's rules of 2026-12-20).** `Cap::KeepRunning` is
+  thimsy-session's marker (`/usr/share/thimsy/features/keep-running`, installed only with
+  `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN`, off until device checks 1 and 2 pass on the ARC-D) and
+  `memAbove(kLowMemKb)`, the condition and the header `nano/NanoLowMem.h` item 18 (#139) adds, taken
+  verbatim (an Apache-2.0 OR MIT SPDX line added so thimsy-session may read it, I5): MemTotal at or
+  below Android's 1300000 kB is a low-memory device, an unreadable one too. There the row is not
+  offered (`addKeepAlive`), `backgroundHas` is false, `LinuxGamePause::park()` asks nothing, padd's Back
+  hold quits (the session's `sys.thimsy.keep_running`, published at its start from the same marker and
+  header) and the session refuses a park. Above the cutoff every parked app is frozen (Q5); the same
+  package with another game closes the parked one by its definition's ladder, then launches (Q4,
+  `launch:replace:<n>`); there is no second hand-over method (Q7). RetroArch and the DS player are
+  never kept (shared `isGame`; `thimsy::neverKept` for the MIT programs). *Tests:* capabilities_test
+  `KeepRunningNeedsMemory`; launch_test `KeepRunning.TheImagesRuleAndTheParkedList`,
+  `NotKeptOnALowMemoryDeviceAndItsParkIsAClose`, `NotKeptWithoutTheMarkerOrTheList`; gamepause_test
+  `ParkNeedsKeepRunningAndTheStagesOk`; router_lease_test `AKeptAppGoesHomeWithoutItsQuit`. Not compiled
+  here (CI compiles); not run on a device.
+- **KEEPRUN-2, the park (stage and Nano).** The overlay's way home (`overlayQuitToHome`'s keep branch,
+  after `overlayGameRelease`; `LeaveRunning` after its release) calls `GamePause::park()`; Linux sends
+  the stage `park` and waits at most 600 ms. The stage adds reason `park` (the cgroup freezer, like
+  `sleep`; `thaw sleep` leaves it, `close` thaws it for the ladder) and answers `ok` only when
+  `cgroup.events` reads `frozen 1`, else `error frozen` after 500 ms (the game runs on, and the way home
+  closes it as before). Then it stops the overlay and thimsy-rescue (SIGTERM, SIGKILL after 1 s; their
+  exits are no crash, `Respawner::park`), gives stage.sock up (the next launch's stage binds the same
+  path), clears its launch keys and tells the session `parked`. The firmware's `park()` is false, so
+  Android is unchanged. *Tests:* stage_core_test (the five park cases), run_state_test, protocol_test.
+- **KEEPRUN-3, the display hand-over by lease (section 4).** A kept launch (listed package, Cap rule,
+  KMS with the plane hook under the stage, no Dual Screen lease, `sys.thimsy.display.leases` = 1) gets
+  the Launch module's own lease of its output (`kms::planLeases` with one screen), as descriptor 9 for
+  the hook's `open()`, and `THIMSY_STAGE_SOCK`. At `parked` the module revokes it, drops master and
+  closes the card before Nano starts, so Nano is master. At `launch:resume:<n>` (Nano gone) it takes
+  master, makes a new lease and sends it with `unpark` (SCM_RIGHTS); the stage keeps it and serves it to
+  the game's plane hook on stage.sock (`lease`), whose re-target moves the game onto it. A launch that
+  is not kept runs as before; its `parked` is answered with `close`, so going home ends it, and the log
+  says why (section 9). *Known gap, recorded for the device test:* the hook's re-target (libthimsy-plane)
+  is not on this branch yet; until it is, a resumed game cannot draw, and device checks 1 and 2 fail by
+  construction (the marker stays off). Dual Screen's kept launch is a later follow-up. *Tests:* launch_test
+  `AKeptLaunchParksBehindTheHomeAndResumes` (on `testing/fake_kms.h`).
+- **KEEPRUN-4, parked launches in the session, resume and replace.** The Launch module keeps any number
+  of parked launches beside the active one, handled by their channel and pids: a parked stage or game
+  that exits is reaped, its cgroups removed and `parked.json` updated, without starting Nano. At a park
+  each game process's `oom_score_adj` becomes 900 (Android's lowest cached-app adj), put back at the
+  resume. `sys.thimsy.launch.parked` (`<n>:<package>`, oldest first) and `/run/thimsy/parked.json`
+  (`n`, `definition`, `package`, `rom`, `parked_at`; the session's JSON writer, an atomic write) list
+  them; Nano's Launcher reads `parked.json` with njson per entry and asks `launch:resume:<n>` (the same
+  package and content, or no content) or `launch:replace:<n>` (other content), launch.json always
+  written first. A replace checks launch.json, sends the parked launch `close` only, holds Nano and
+  starts the new launch when the parked one's stage has exited (10 s at most, then what is left is
+  killed). The keys a running launch sets (game and stage pids, definition, package) are cleared at a
+  park and set again at a resume, so padd never sees a game at the home. *Tests:* launch_test
+  `AReplaceRunsTheLadderToItsEndThenLaunches`, `AReplaceWhoseLadderHangsIsKilledAfterItsWait`,
+  `AParkedLaunchWhoseStageEndsIsReaped`, `ASecondLaunchBesideAParkedOneAndThePowerOff`; launcher_test
+  `TheChoiceFromParkedJson`, `AParkedLaunchOfThePackageIsResumedOrReplaced`.
+- **KEEPRUN-5, memory, power and sleep (sections 6 and 7).** While a launch is parked the session
+  watches memory pressure: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`, AOSP lmkd's
+  partial stall; the session's epoll takes EPOLLPRI for module descriptors), else MemAvailable once a
+  second (under 100 MB); either ends the oldest parked launch with cgroup.kill, one a second at most.
+  Both thresholds are guesses for device check 6. `memory.reclaim` at a park is not written (the design
+  keeps it off unless check 6 shows it helps). A power-off sends every parked launch `close` (or `close
+  now`) with the active one, so the wait stays one ladder's; a sleep freezes and thaws only the active
+  launch. *Tests:* launch_test `MemoryPressureEvictsTheOldestFirst`, `WithoutPsiMemAvailableIsPolled`,
+  `ASecondLaunchBesideAParkedOneAndThePowerOff`.
+- **KEEPRUN-6, Applications and the "app" entry (Q6).** `applicationsFor` lists a standalone whose
+  definition has a launch entry `"id": "app"` (PPSSPP, Flycast, ScummVM; Mupen64Plus has no screen of its
+  own) under its first package, the key `background_pkgs` holds on Android. The Launcher's `pickEntry`
+  takes that entry only for a start with no content, and never for content. *Tests:* emulators_test
+  `ApplicationsListsStandalonesThatStartWithoutAGame`, launcher_test `AnApplicationsStartTakesTheAppEntry`,
+  test_emulator_defs.py `test_app_entries_start_without_content`.
+- **KEEPRUN-7, what is left (2026-12-21).** The plane hook's re-target (KEEPRUN-3); padd letting go of
+  held keys at a resume as after a sleep's thaw (padd sees the game's keys come back); Back held 3 s over a
+  kept app raises the overlay as the launcher over the held game (Android's home over the live app)
+  instead of parking it; the hand-offs `keep=1` and `replace` of plan item 4; a host E2E case for the
+  park (the host has no `--overlay` instance yet, FakeGamePause.h). Device checks 1 to 10 are in
+  TEST-PLAN.md.
