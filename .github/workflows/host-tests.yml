@@ -58,17 +58,6 @@ jobs:
           python3 tools/nano-tree/nano_tree.py fetch
           python3 tools/nano-tree/nano_tree.py compose work/nano-composed
 
-      # TEMPORARY (fix/linux-next-ci-sync54): the CMake build first, every error at once (-k), to
-      # iterate on compile errors quickly; removed before the merge.
-      - name: TEMP CMake first
-        run: |
-          cmake -S nano -B build/nano-temp -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
-            -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
-            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed"
-          cmake --build build/nano-temp -j"$(nproc)" -- -k
-          ctest --test-dir build/nano-temp --output-on-failure -j"$(nproc)"
-          rm -rf build/nano-temp
-
       - name: Quick tests
         run: tests/run.sh quick
 
