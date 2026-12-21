@@ -98,11 +98,14 @@ files are thimsy-session's to make and give on a descriptor (`giveFileIn`:
 no link, no second name), never a shell chown by name in nano's folder,
 where a planted hard link to a root file would be handed to nano. Root and
 the stage open them there only without following a link and without waiting
-on a FIFO, and the session drops a planted name and remakes the log; root
-never creates one there (the session gives `nano.log` and `game.log` again
-before each start that opens them, and that open has no `O_CREAT`). Not covered yet: D60firstboot's lock, probe and seed
+on a FIFO, and the session drops a planted name and remakes the log. Not covered yet: D60firstboot's lock, probe and seed
 names in `/run/thimsy`, D15swap's swap file and its run keys, and D20sound's
 and D62fwcheck's files in the config folder.
+
+Root never creates a file in `log/nano`: the two logs it opens there for a
+child it starts (Nano's `nano.log`, the direct path's `game.log`) are given
+again just before each such start, and that open has no `O_CREAT`, so a name
+nano removed in between gives `/dev/null` (`session.md`, step 3).
 
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
