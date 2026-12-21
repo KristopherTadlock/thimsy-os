@@ -137,6 +137,28 @@ TEST(AccelRules, FindAndReadTheSensor) {
     s.write(std::string(kDir) + "/in_accel_scale", "0.00981\n");
     s.write(std::string(kDir) + "/in_accel_x_scale", "0\n");
     EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
+
+    // The IIO ABI's normal case: a shared scale with one per-axis override is scaled.
+    s.write(std::string(kDir) + "/in_accel_x_scale", "0.001\n");
+    ASSERT_TRUE(accel::readSample(s.sysfs(), kDir, c, &v));
+    EXPECT_TRUE(v.scaled);
+
+    // Some axes scaled and no shared scale: m/s^2 beside raw counts, where neither the
+    // magnitude nor the ratios mean anything (a wrong turn, not just none), so refused.
+    unlink((s.root() + kDir + "/in_accel_scale").c_str());
+    EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));   // one of three: mixed units refused
+    s.write(std::string(kDir) + "/in_accel_y_scale", "0.001\n");
+    EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));   // two of three: mixed units refused
+    s.write(std::string(kDir) + "/in_accel_z_scale", "0.001\n");
+    ASSERT_TRUE(accel::readSample(s.sysfs(), kDir, c, &v));
+    EXPECT_TRUE(v.scaled);   // every axis scaled, per-axis
+
+    // No scale file at all: raw counts on every axis, read for their ratios alone.
+    for (const char* axis : {"x", "y", "z"}) {
+        unlink((s.root() + kDir + "/in_accel_" + axis + "_scale").c_str());
+    }
+    ASSERT_TRUE(accel::readSample(s.sysfs(), kDir, c, &v));
+    EXPECT_FALSE(v.scaled);
 }
 
 TEST(AccelRules, TheTurnForEachPose) {

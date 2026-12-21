@@ -38,8 +38,13 @@
 # anything runs as nano, removing a name that is not root's own folder
 # (CU-REVIEW-48); this script still refuses one that is not root's, in case
 # S00base could not. A list in the config folder itself (where it was
-# before) is moved there once, only when it is root's own file. /run/thimsy/net
-# is S00base's, made before Nano runs. Each is used only while it is a folder
+# before) is not moved in: thimsy_own_file cannot tell root's own file from
+# a hard link nano planted to a root file it may read and write
+# (persist.lock, root:nano 0660 in the same folder), and wpa_supplicant
+# would then run as root on a configuration nano still writes. The old name
+# is left where it is, unused, and a new list is seeded in wifi/ (the saved
+# networks of an image that kept them there are entered again).
+# /run/thimsy/net is S00base's, made before Nano runs. Each is used only while it is a folder
 # root owns and no link (own_dir): the config folder and /run/thimsy are
 # sticky, so nano cannot replace what root made there.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
@@ -49,7 +54,6 @@ thimsy_tool WPA_CLI wpa_cli
 TAG=D30net
 CONF_DIR=$THIMSY_CONFIG/wifi
 CONF=$CONF_DIR/wpa_supplicant.conf
-OLD_CONF=$THIMSY_CONFIG/wpa_supplicant.conf
 WPA_PID=$R/run/wpa_supplicant.pid
 WPACLI_PID=$R/run/wpa_cli.pid
 DHCP_PID=$R/run/udhcpc.pid
@@ -78,18 +82,16 @@ own_dir() {
 	[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]
 }
 
-# conf_dir: the list's folder, root's alone, with the list from the config
-# folder moved into it (see the header). False when the name is not root's.
+# conf_dir: the list's folder, root's alone (see the header); a missing
+# list is seeded new there by seed_conf, never taken from the config folder.
+# False when the name is not root's.
 conf_dir() {
-	mkdir -p "$CONF_DIR" 2>/dev/null
+	# umask 077: the folder inherits setgid and group nano from the config
+	# folder, so under a group-writable umask nano could make a name in it
+	# before the chmod below.
+	(umask 077 && mkdir -p "$CONF_DIR") 2>/dev/null
 	# g-s as well: a numeric chmod leaves a folder's setgid bit.
-	own_dir "$CONF_DIR" && chmod 0700 "$CONF_DIR" && chmod g-s "$CONF_DIR" || return 1
-	[ -e "$CONF" ] && return 0
-	if [ -f "$OLD_CONF" ] && [ ! -L "$OLD_CONF" ] && [ -O "$OLD_CONF" ]; then
-		mv -f "$OLD_CONF" "$CONF" ||
-			thimsy_warn $TAG "the saved networks were not moved to wifi/"
-	fi
-	return 0
+	own_dir "$CONF_DIR" && chmod 0700 "$CONF_DIR" && chmod g-s "$CONF_DIR"
 }
 
 # The control socket's group is nano (OA-27; nonroot_nano_plan.md 4.2), so

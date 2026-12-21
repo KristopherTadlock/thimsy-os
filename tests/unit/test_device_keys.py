@@ -427,7 +427,7 @@ class ChordHoldWiring(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.pm = arrangement.section_post(util.slurp(arrangement.PATCH, text=True), PWM_REL)
+        cls.pm = arrangement.section_post(util.thimsy_patch(text=True), PWM_REL)
 
     def setUp(self):
         super().setUp()

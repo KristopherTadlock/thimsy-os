@@ -475,7 +475,8 @@ persist_files() {
 # (ash stats through the link), and alsactl would write through a
 # planted asound.state.new. Their scripts check root/ again; a file an
 # earlier image left in the config folder is not moved in (a hard link
-# nano planted to a root:nano file there would pass thimsy_own_file).
+# nano planted to a root:nano file there would pass thimsy_own_file):
+# old_names removes those names instead.
 config_names() {
 	[ -d "$THIMSY_CONFIG" ] || return 0
 	_rc=0
@@ -485,7 +486,9 @@ config_names() {
 			thimsy_warn $TAG "${_p#"$R"} is not root's own folder: removed and made again"
 			rm -rf "$_p" || _rc=1
 		fi
-		[ -d "$_p" ] || mkdir "$_p" 2>/dev/null || _rc=1
+		# umask 077: the folder inherits setgid and group nano from the
+		# config folder, and is 0700 from its first moment.
+		[ -d "$_p" ] || (umask 077 && mkdir "$_p") 2>/dev/null || _rc=1
 		# g-s as well: a numeric chmod leaves a folder's setgid bit, and a
 		# folder made in a setgid config folder inherits it.
 		thimsy_own_dir "$_p" && chmod 0700 "$_p" && chmod g-s "$_p" || _rc=1
@@ -503,6 +506,35 @@ config_names() {
 			(umask 077 && set -C && : > "$_p") 2>/dev/null || _rc=1
 		fi
 		thimsy_own_file "$_p" && chmod "$_m" "$_p" || _rc=1
+	done
+	return $_rc
+}
+
+# old_names: the config-folder names root's scripts used before root/
+# (CU-REVIEW-48) -- D15swap's swapfile and swapfile.mb, D20sound's
+# asound.state and asound.state.new, D62fwcheck's firmware-check.tmp and
+# firmware-check.key -- removed at every boot, whatever is under them. No
+# script reads them any more (a file there is never adopted: a hard link
+# nano planted to persist.lock would pass thimsy_own_file), and D15swap
+# and D62fwcheck, which run while Nano is up, remove them only without
+# recursing, so a folder nano planted there with files in it is left to
+# this. Recursively here, as config_names does: nothing runs as nano yet,
+# so no path component can be swapped for a link while rm walks the
+# tree, and rm -rf removes a link itself, never what it names. An old
+# swap file's space is free again before D15swap measures its room. An
+# earlier image's network list, wpa_supplicant.conf, is not among them:
+# D30net does not adopt it either (it seeds a new list in wifi/), but it
+# is left in place, unused, so the saved networks are not deleted with it.
+old_names() {
+	[ -d "$THIMSY_CONFIG" ] || return 0
+	_rc=0
+	for _n in swapfile swapfile.mb asound.state asound.state.new \
+		firmware-check.tmp firmware-check.key; do
+		_p=$THIMSY_CONFIG/$_n
+		if [ -e "$_p" ] || [ -L "$_p" ]; then
+			thimsy_log $TAG "${_p#"$R"}: an earlier image's name, removed"
+			rm -rf "$_p" || _rc=1
+		fi
 	done
 	return $_rc
 }
@@ -610,6 +642,7 @@ start)
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	nano_owner || thimsy_warn $TAG "Nano's trees on /storage stay root's"
 	config_names || thimsy_warn $TAG "root's names in the config folder were not all made"
+	old_names || thimsy_warn $TAG "an earlier image's names in the config folder were not all removed"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"
 	thimsy_mark s00-done
 	;;

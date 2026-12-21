@@ -24,17 +24,19 @@
 MUPEN64PLUS_VERSION = 2.6.0
 MUPEN64PLUS_SITE = $(call github,mupen64plus,mupen64plus-core,$(MUPEN64PLUS_VERSION))
 MUPEN64PLUS_LICENSE = GPL-2.0+
-# The core's licence summary; each part's own file is copied too. File names
-# as remembered (guess, checked at the first download: legal-info stops on a
-# missing one).
-MUPEN64PLUS_LICENSE_FILES = LICENSES ui-console/COPYING GLideN64/LICENSE
+# The core's licence summary; each part's own file is copied too: the
+# ui-console's is LICENSES too (it has no COPYING; read at the 2.6.0 tag
+# 2026-12-20), GLideN64's is LICENSE (read at its pin). legal-info stops on a
+# missing one.
+MUPEN64PLUS_LICENSE_FILES = LICENSES ui-console/LICENSES GLideN64/LICENSE
 MUPEN64PLUS_DEPENDENCIES = host-pkgconf $(BR2_CMAKE_HOST_DEPENDENCY) thimsy-sdl2 zlib libpng libegl libgles
 
 # The plugins and the front end come from their own repositories at the same
 # tag; GLideN64 has made no release since 4.0 (2020), so it is pinned to an
-# upstream commit, chosen at the first build (TODO, G10; TODO.md CORES).
+# upstream commit: the head of its master on 2026-12-05, the day of the
+# Android build's core nightlies (BUILD-2; master's commit of 2026-10-11).
 MUPEN64PLUS_PARTS = ui-console input-sdl audio-sdl rsp-hle video-rice
-MUPEN64PLUS_GLIDEN64_VERSION = TODO
+MUPEN64PLUS_GLIDEN64_VERSION = a04081ad6a966a9413bea63a55f502e0dc98bb18
 MUPEN64PLUS_GLIDEN64_SOURCE = GLideN64-$(MUPEN64PLUS_GLIDEN64_VERSION).tar.gz
 MUPEN64PLUS_EXTRA_DOWNLOADS = \
 	$(foreach p,$(MUPEN64PLUS_PARTS),https://github.com/mupen64plus/mupen64plus-$(p)/archive/$(MUPEN64PLUS_VERSION)/mupen64plus-$(p)-$(MUPEN64PLUS_VERSION).tar.gz) \

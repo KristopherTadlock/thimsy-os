@@ -3,9 +3,10 @@
 """Merge each installed port's gameinfo.xml into <ports>/gamelist.xml (W40-D10).
 
 The file sits with the ports in ROCKNIX's place (docs/linux/research/
-portmaster.md section 4) for Nano's ports playlist; Nano reading it instead
-of ES-DE's gamelists/ports/gamelist.xml is still to do, so today nothing
-shows it. Paths stay relative (./<Name>.sh, covers relative to the ports
+portmaster.md section 4) for Nano's ports playlist, which reads it before
+ES-DE's gamelists/ports/gamelist.xml (PlatformSystem::gamelist; ES-DE's
+entry wins for a game both list). Nano does not show its covers yet: they
+come from its own scrape store. Paths stay relative (./<Name>.sh, covers relative to the ports
 folder) so the list follows the card. Existing entries keep unknown tags
 and the user's edits (favourites, play counts): only the fields
 gameinfo.xml owns are refreshed, and a field it gives empty is cleared.
@@ -369,7 +370,7 @@ def merge(ports: Path) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) > 2:
-        print(__doc__.splitlines()[-2], file=sys.stderr)
+        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         sys.exit(2)
     sys.exit(merge(Path(sys.argv[1]) if len(sys.argv) > 1
                    else Path("/storage/ports")))

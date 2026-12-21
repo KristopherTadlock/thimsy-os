@@ -32,7 +32,7 @@ THIMSY_NANO_DEPENDENCIES = \
 	freetype \
 	libpng \
 	jpeg \
-	libwebp \
+	webp \
 	giflib \
 	zlib \
 	tinyxml2 \

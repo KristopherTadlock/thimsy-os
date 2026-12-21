@@ -456,6 +456,24 @@ TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
               std::string(kPreset) + "\n");
 }
 
+TEST(ShadeCompile, TheMigrationTextIsOneCopyForTheMenuAndTheLaunchPolicy) {
+    // overrideMigrateText: the menu's migration (Android, and a preset picked away from) and the
+    // launch policy's give the same file, and the same answer for .shader_params.
+    const std::string meta = "CURV|Curvature|0.5|0|1|0.05\nSCAN|Scanlines|1.0|0|2|0.1\n";
+    std::string out = "stale";
+    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.75\nSCAN=1.0\nGONE=3.0\n", kPreset, &out), 1);
+    EXPECT_EQ(out, overrideText(kPreset, "param CURV 0.75\n"));
+    // Nothing differs (at the meta's decimals): 0, no text, and the callers empty .shader_params.
+    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.501\nSCAN=1.0\n", kPreset, &out), 0);
+    EXPECT_TRUE(out.empty());
+    // No meta lines: nothing can differ.
+    EXPECT_EQ(overrideMigrateText("", "CURV=0.75\n", kPreset, &out), 0);
+    // A preset path a preset line cannot hold: the values differ but no file can be written, so
+    // the callers leave .shader_params as it is rather than lose them.
+    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.75\n", "/user/bad\npath.slangp", &out), 1);
+    EXPECT_TRUE(out.empty());
+}
+
 TEST(ShadeCompile, AnotherPresetsValuesAreNeverMigratedIntoThisOne) {
     // The preset was changed by a route that does not write .shader_params (the Settings tree's
     // shader_custom_preset row, a restored backup): the values still hold the previous preset's
@@ -679,6 +697,67 @@ TEST(ShadeCompile, OneCompileAtATimeAndAStaleResultIsNotPublished) {
     ASSERT_EQ(io.spawned.size(), 2u);
     EXPECT_EQ(io.spawned[1].preset, other);
     EXPECT_EQ(io.props[kCompileKey], "compiling");
+}
+
+TEST(ShadeCompile, APresetPickedDuringACompileRemovesTheOldMeta) {
+    // The Settings tree's row changes the preset while the previous one compiles: its
+    // .shader_param_meta and .shader_target are not the new preset's, so they go at once, and the
+    // Parameters rows wait for the new preset's own rather than offer the old list under its name
+    // (a slider confirm would save the new preset's override file from the old ids). The old
+    // compile, still running, writes its meta again before it ends: removed again when the new
+    // preset's compile starts, and a new preset that fails to parse leaves none.
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    const std::string other = "/user/GammaShader/lcd.slangp";
+    io.put(other, "shaders = 1\n");
+    const std::string meta = std::string(kUser) + "/" + GS_PARAM_META_FILE;
+    const std::string target = std::string(kUser) + "/" + GS_TARGET_FILE;
+    ShadeLauncher l(io, config());
+    l.moment(Moment::PresetPicked, true);
+    ASSERT_TRUE(l.running());
+    io.put(meta, "CURV|Curvature|0.5|0|1|0.05\n");  // shaderc parsed the first preset
+    io.put(target, "surface default\n");
+    io.props[kPresetKey] = other;
+    l.moment(Moment::PresetPicked, true);
+    EXPECT_FALSE(io.has(meta));
+    EXPECT_FALSE(io.has(target));
+    EXPECT_EQ(io.spawned.size(), 1u);  // waits for the first to end
+    io.put(meta, "CURV|Curvature|0.5|0|1|0.05\n");  // the first compile wrote it before it ended
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    ASSERT_EQ(io.spawned.size(), 2u);
+    EXPECT_EQ(io.spawned[1].preset, other);
+    EXPECT_FALSE(io.has(meta));
+    io.put(kStatus, "parse_fail\nlcd.slangp:1: shader0 is missing\n");
+    l.ended(exited(1));
+    EXPECT_EQ(io.props[kCompileKey], "parse_fail");
+    EXPECT_FALSE(io.has(meta));
+    EXPECT_FALSE(io.has(target));
+}
+
+TEST(ShadeCompile, AReuseWithNoParameterListLeavesNoOtherPresetsList) {
+    // A cached bundle with no param_meta: the meta on disk was the previous preset's, so it goes
+    // rather than stand as this one's; the same for the target when the manifest cannot say it.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.removeFile(std::string(kCache) + "/" + kKeyA + "/param_meta");
+    io.put(std::string(kUser) + "/" + GS_PARAM_META_FILE, "OLD|Old|1|0|2|1\n");
+    io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_TRUE(io.spawned.empty());
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_FALSE(io.has(std::string(kUser) + "/" + GS_PARAM_META_FILE));
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_TARGET_FILE), "surface default\n");
+    // A manifest with no target: no bundle, and no other preset's target file either.
+    io.put(std::string(kCache) + "/" + kKeyA + "/manifest", "thimsy-bundle 2\n", 110 * kSec);
+    io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
+    l.moment(Moment::PresetPicked, true);
+    EXPECT_EQ(io.props[kCompileKey], "compile_fail");
+    EXPECT_FALSE(io.has(std::string(kUser) + "/" + GS_TARGET_FILE));
 }
 
 TEST(ShadeCompile, TurningTheShaderOffClearsWhatWasPublished) {
