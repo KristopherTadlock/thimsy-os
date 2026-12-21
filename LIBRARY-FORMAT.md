@@ -206,6 +206,8 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
     emulators/*.json                    user emulator definitions (4.23)          user
     PortMaster.img                      PortMaster, its runtimes, the ports and   Linux
                                         their list, an ext4 image (4.20)
+  .thimsy-installer.json                what the Universal Installer wrote:       the installer
+                                        path, sha256, origin (4.28)
 ```
 
 "Both" means both platforms read and write it under the rules of its section. "Shared" means one copy for every device on both platforms, which only the emulators write inside, with no device mirror (OA-52, OA-53). "Android" or "Linux" means only that platform writes it; the other reads it where its section says so and never deletes it. "That device" means only the device whose id the folder carries writes it; every other device leaves it alone (4.24). "Shipped Android builds" means only builds from before the floor write it; builds with this contract read it once, at migration, and never write it again.
@@ -548,6 +550,12 @@ User emulator definitions to import (`user_emulators_plan.md` §1 and §1a: `sch
 - **Where:** shipped definitions are in the image (Android `/system/etc/gammaos/hotkeys/`, Linux `/usr/share/thimsy/emulators/` *(proposed)*); user definitions are local (Android `/data/system/gammaos/hotkeys/`, Linux `/storage/.config/thimsy/emulators/` *(proposed)*). On the card there are only `Thimsy/emulators/*.json` to import (4.23) and a set's copy of its device's user definitions (4.24).
 - **Format:** plain, documented JSON a user can read and write. Its schema, `linux/schema/emulator-def.schema.json`, is shared with `user_emulators_plan.md`; its Linux half (`launch.linux`, extensions, BIOS targets, devices) is written, uncompiled (EMU-DEFS, DECISIONS.md CU-EMU-DEFS-1), as are an image definition's `defaults` (Linux's default emulator per system) and a core definition's `core_options` (CORES, CU-CORES-1, -4), and the `files.*` fields come with PCFG-B.
 - **Not implemented now** (OA-54): `per_device_config_plan.md` §2.8 and `user_emulators_plan.md` carry the design, and nothing built now may hard-code what a definition should say.
+
+### 4.28 `.thimsy-installer.json` (the Universal Installer's record)
+
+- **What:** the files the Universal Installer's Prepare-storage job (`thimsy-installer storage`, `installer/docs/engine-protocol.md`) wrote onto the card, so a later run refreshes only its own unmodified pack-ins and never overwrites a file the user changed or put there (universal_installer.md section 15, decision 14).
+- **Format:** JSON, `{"version": 2, "files": {"<card-relative path>": {"sha256": "<64 lowercase hex>", "origin": "packin" | "user"}}}`. Paths are `/`-separated and relative to the card's root. `packin` is a pack-in the installer may refresh while the card's copy still has the recorded hash; `user` is a file the user chose (ROMs, BIOS), recorded so it is never taken for a pack-in. A version 1 entry is a bare hash string, read as `origin: user`; a hash in upper case is read in lower case. Unknown fields, at the top and in an entry, are kept (1.3). A record of another version, or one that is not a small regular file (a link, a FIFO, over 64 MiB), is refused: the job stops with the card unchanged.
+- **Who writes it:** only the installer, through the temporary-name rule of 1.2 (`.thimsy-installer.json.tmp.<pid>`, then a rename). Nano and the Linux and Android builds never read, change or delete it, and a card mover copies it as any other file.
 
 ## 5. Emulator choice
 

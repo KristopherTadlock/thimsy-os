@@ -43,6 +43,7 @@ namespace buttonmap {
 const char kPpssppMemstick[] = "/storage/.config/ppsspp";
 const char kScummvmIni[] = "/storage/.config/scummvm/scummvm.ini";
 const char kDrasticCfg[] = "/storage/.config/drastic/config/drastic.cfg";
+const char kYabasanshiro2Keymap[] = "/storage/.config/yabasanshiro2/keymap_v2.json";
 const char kPortsSystem[] = "ports";
 const char kCoreCommitDir[] = "/usr/share/libretro/thimsy-commits";
 const char kJoypadDriver[] = "udev";
@@ -162,6 +163,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     p.ppssppMemstick = kPpssppMemstick;
     p.scummvmIni = kScummvmIni;
     p.drasticCfg = kDrasticCfg;
+    p.yabasanshiro2Keymap = kYabasanshiro2Keymap;
     p.portsSystem = kPortsSystem;
     return p;
 }

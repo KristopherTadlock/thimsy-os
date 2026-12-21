@@ -16,6 +16,11 @@ abstract class LanguageStore {
 /// The walkthrough steps, in order.
 enum WizardStep {
   device,
+
+  /// Thimsy Linux boot-card job (only for `linux: true` devices; the
+  /// flashing steps below are skipped for them, and this step is skipped
+  /// for every other device).
+  linuxCard,
   profile,
   journey,
   build,
@@ -395,7 +400,13 @@ class AppState extends ChangeNotifier {
 
   /// A build, unlock or install is running (or waiting to start): the
   /// selection and the step rail are locked until it ends.
-  bool get busy => buildRun.running || flashRun.running || unlockRun.running;
+  bool get busy =>
+      buildRun.running ||
+      flashRun.running ||
+      unlockRun.running ||
+      cardRun.running ||
+      storageRun.running ||
+      preseedBusy;
 
   /// Set by [shutdown]: the app is closing, nothing new starts.
   bool _shutDown = false;
@@ -403,14 +414,135 @@ class AppState extends ChangeNotifier {
   /// A real install is past its checks and writing (or about to write) the
   /// device: stopping now needs a confirmation.
   bool get stopNeedsConfirmation =>
-      flashRun.running &&
-      !flashRunDry &&
-      _writingStages.contains(flashRun.stage);
+      (flashRun.running &&
+          !flashRunDry &&
+          _writingStages.contains(flashRun.stage)) ||
+      (cardRun.running && !cardRunDry);
 
   /// Stages where the device is connected and being installed. Before them
   /// (checks, preparing, waiting for the device) nothing has been written,
   /// so stopping needs no confirmation.
   static const _writingStages = {'flash', 'backup', 'reboot'};
+
+  // ------------------------------------------------------------ linux card
+  /// The preseed profile chosen for a Linux device: one of its
+  /// `linux_profiles`, never a catalog profile (those are Android plans).
+  String? linuxProfileId;
+
+  /// Boot-card inputs. [cardConfirmSize] is the exact drive size in
+  /// bytes the user typed/confirmed; the engine refuses any other size.
+  String cardImage = '';
+  String cardDrive = '';
+  String cardConfirmSize = '';
+
+  /// The user ticked "erase everything on this drive". Any input change
+  /// unticks it and drops the check below.
+  bool cardEraseConfirmed = false;
+  final RunState cardRun = RunState();
+  EngineRun? _cardHandle;
+
+  /// Whether [cardRun] is (or was) the dry-run check, not a real write.
+  bool cardRunDry = true;
+
+  /// The exact inputs the last successful dry-run check approved. A real
+  /// write may only repeat these; changing any input clears them.
+  String? _checkedCardKey;
+
+  /// The drive identity (`drive_serial`) that check reported, or null
+  /// when it reported none. The write repeats it (`--confirm-serial`,
+  /// empty for none), so the engine refuses a same-size card swapped
+  /// in at the same path since the check: the approval binds to the
+  /// drive, not only its path and size.
+  String? _checkedCardSerial;
+
+  /// The image hash (`image_sha256`) that check reported: the engine
+  /// always hashes the image it checked, pinned or not, so this is
+  /// set by every passed check. The write repeats it
+  /// (`--expect-sha256`), so an image file swapped since the check is
+  /// refused before anything is erased.
+  String? _checkedImageSha;
+
+  int? get cardConfirmBytes {
+    final text = cardConfirmSize.trim();
+    if (!RegExp(r'^\d+$').hasMatch(text)) return null;
+    final v = int.tryParse(text);
+    return (v != null && v > 0) ? v : null;
+  }
+
+  String get _cardKey =>
+      '$deviceId\n${cardImage.trim()}\n${cardDrive.trim()}\n$cardConfirmBytes';
+
+  bool get cardInputsReady =>
+      device?.linux == true &&
+      cardImage.trim().isNotEmpty &&
+      cardDrive.trim().isNotEmpty &&
+      cardConfirmBytes != null;
+
+  /// The dry-run check passed for exactly the inputs shown now.
+  bool get cardChecked => cardInputsReady && _checkedCardKey == _cardKey;
+
+  /// A real write may start: checked inputs, erase confirmed, not busy.
+  bool get canWriteCard => cardChecked && cardEraseConfirmed && !busy;
+
+  /// Whether the check reported a drive serial. Even when it did, the
+  /// serial may be the USB reader's rather than the card's (the usual
+  /// Linux path), so the screen warns either way not to swap cards
+  /// between the check and the write.
+  bool get checkedCardSerialReported =>
+      _checkedCardSerial != null && _checkedCardSerial!.isNotEmpty;
+
+  /// Prepare storage inputs (mounted folders; the optional three may be
+  /// left empty). Changing any of them drops the last report, so a
+  /// preview is never read as belonging to other folders.
+  String storageRoot = '';
+  String storagePackins = '';
+  String storageRoms = '';
+  String storageBios = '';
+  final RunState storageRun = RunState();
+  EngineRun? _storageHandle;
+  bool storageRunDry = true;
+
+  /// The exact folders the last successful preview reported on. A real
+  /// Prepare may only repeat those, so it never writes into a folder
+  /// the user hasn't seen the report for.
+  String? _previewedStorageKey;
+
+  /// The mounted root's identity (`root_id`) that preview reported, or
+  /// null when it reported none. The real run repeats it
+  /// (`--confirm-root-id`, empty for none), so a different card
+  /// mounted at the same path since the preview is refused.
+  String? _previewedStorageRootId;
+
+  String get _storageKey =>
+      '$storageRoot\n$storagePackins\n$storageRoms\n$storageBios';
+
+  bool get storagePreviewed =>
+      storageRoot.trim().isNotEmpty && _previewedStorageKey == _storageKey;
+
+  bool get canPrepareStorage => storagePreviewed && !busy;
+
+  /// Whether the preview reported a root identity. When it did not,
+  /// preparing binds only to "still no identity", so a different card
+  /// mounted at the same path would not be refused; the screen warns
+  /// not to swap cards between the preview and preparing.
+  bool get previewedStorageRootIdReported =>
+      _previewedStorageRootId != null && _previewedStorageRootId!.isNotEmpty;
+
+  /// Preseed inputs: the mounted data root and the replace choice.
+  String preseedRoot = '';
+  bool preseedForce = false;
+  bool preseedBusy = false;
+  Future<void>? _preseedFuture;
+  ResultEvent? preseedResult;
+  ErrorEvent? preseedError;
+  String? preseedLogPath;
+
+  /// A real (not dry-run) Linux job finished: the card is written, the
+  /// storage prepared, or the preseed placed. Next may go to Done.
+  bool get linuxJobDone =>
+      (cardRun.ok && !cardRunDry) ||
+      (storageRun.ok && !storageRunDry) ||
+      preseedResult?.ok == true;
 
   // ----------------------------------------------------------------- clean
   /// What `clean --dry-run` listed for the workspace.
@@ -496,7 +628,8 @@ class AppState extends ChangeNotifier {
     driverLogPath = null;
     driverBusy = false;
     _driverGen++;
-    final done = _resetFrom(WizardStep.profile);
+    linuxProfileId = device?.linuxProfiles.firstOrNull;
+    final done = _resetFrom(WizardStep.linuxCard);
     notifyListeners();
     await done;
   }
@@ -506,6 +639,15 @@ class AppState extends ChangeNotifier {
   DeviceNext deviceNext() {
     final d = device;
     if (d == null) return DeviceNext.nothingSelected;
+    // A Linux boot-card device goes to its own step on any host: card
+    // writing itself is Linux-host only for now (the step says so), but
+    // Prepare storage and the preseed work on mounted folders anywhere.
+    if (d.linux) {
+      exportOnly = false;
+      linuxProfileId ??= d.linuxProfiles.firstOrNull;
+      _advanceTo(WizardStep.linuxCard);
+      return DeviceNext.proceeded;
+    }
     if (!d.installableOn(host)) return DeviceNext.needsWindows;
     exportOnly = false;
     _advanceTo(WizardStep.profile);
@@ -998,18 +1140,313 @@ class AppState extends ChangeNotifier {
     await _flashHandle?.cancel();
   }
 
+  // ------------------------------------------------------- linux card jobs
+
+  void selectLinuxProfile(String id) {
+    if (busy || !(device?.linuxProfiles.contains(id) ?? false)) return;
+    if (linuxProfileId == id) return;
+    linuxProfileId = id;
+    preseedForce = false;
+    preseedResult = null;
+    preseedError = null;
+    _linuxJobInvalidated();
+    notifyListeners();
+  }
+
+  /// A boot-card input changed: the check and the erase confirmation no
+  /// longer describe what is shown, so both are dropped.
+  /// An input change invalidated the last finished job: Done is no
+  /// longer reachable from the rail until a job finishes again.
+  void _linuxJobInvalidated() {
+    if (!linuxJobDone && furthest.index > WizardStep.linuxCard.index) {
+      furthest = WizardStep.linuxCard;
+    }
+  }
+
+  void _cardInputsChanged() {
+    _checkedCardKey = null;
+    _checkedCardSerial = null;
+    _checkedImageSha = null;
+    cardEraseConfirmed = false;
+    if (!cardRun.running) cardRun.reset();
+    _linuxJobInvalidated();
+  }
+
+  void setCardImage(String v) {
+    if (busy || cardImage == v) return;
+    cardImage = v;
+    _cardInputsChanged();
+    notifyListeners();
+  }
+
+  void setCardDrive(String v) {
+    if (busy || cardDrive == v) return;
+    cardDrive = v;
+    _cardInputsChanged();
+    notifyListeners();
+  }
+
+  void setCardConfirmSize(String v) {
+    if (busy || cardConfirmSize == v) return;
+    cardConfirmSize = v;
+    _cardInputsChanged();
+    notifyListeners();
+  }
+
+  /// The erase tick can only be set once the check has passed for the
+  /// exact drive and size shown.
+  void setCardEraseConfirmed(bool v) {
+    if (busy || (v && !cardChecked)) return;
+    cardEraseConfirmed = v;
+    notifyListeners();
+  }
+
+  /// The dry-run check: every pre-write refusal (protected drive, wrong
+  /// size, too small, foreign image) without writing anything.
+  void checkCard() => _startCard(dryRun: true);
+
+  /// The real write. Only the checked inputs, only after the erase
+  /// confirmation; never a repeat of a check as a write by accident.
+  void writeCard() {
+    if (!canWriteCard) return;
+    _startCard(dryRun: false);
+  }
+
+  void _startCard({required bool dryRun}) {
+    final d = deviceId, size = cardConfirmBytes;
+    if (busy || _shutDown || !cardInputsReady || d == null || size == null) {
+      return;
+    }
+    final key = _cardKey;
+    // The write repeats the checked drive's serial (empty when the
+    // check reported none); the check itself binds to nothing.
+    final confirmSerial = dryRun ? null : (_checkedCardSerial ?? '');
+    // The write is bound to the image the check hashed. A check that
+    // reported no hash approves nothing (below), so this is only a
+    // guard: never start a write that would omit --expect-sha256 and
+    // run unbound.
+    if (!dryRun && (_checkedImageSha == null || _checkedImageSha!.isEmpty)) {
+      return;
+    }
+    final expectSha256 = dryRun ? null : _checkedImageSha;
+    // Every run spends the approval: a failed/cancelled re-check or a
+    // finished write leaves nothing writable until a fresh check passes
+    // and the erase is ticked again.
+    _checkedCardKey = null;
+    _checkedCardSerial = null;
+    _checkedImageSha = null;
+    cardEraseConfirmed = false;
+    cardRun.reset();
+    _linuxJobInvalidated();
+    cardRun.running = true;
+    cardRunDry = dryRun;
+    notifyListeners();
+    final run = engine.sdcardWrite(
+      device: d,
+      image: cardImage.trim(),
+      drive: cardDrive.trim(),
+      confirmSize: size,
+      dryRun: dryRun,
+      confirmSerial: confirmSerial,
+      expectSha256: expectSha256,
+    );
+    _cardHandle = run;
+    _follow(
+      run,
+      cardRun,
+      onDone: () {
+        if (identical(_cardHandle, run)) _cardHandle = null;
+        // Only a check that passed for the inputs still shown approves
+        // the erase tick; a failed or stale check approves nothing.
+        // The approval carries the checked drive's serial, so the
+        // write is bound to that drive, not just its path and size.
+        if (dryRun && cardRun.ok && _cardKey == key) {
+          final sha = cardRun.result?.str('image_sha256');
+          if (sha == null || sha.isEmpty) {
+            // The dry run always hashes the image it checked, so a
+            // check with no hash is not one this app can bind a write
+            // to: it approves nothing, and says why, instead of the
+            // write silently omitting --expect-sha256.
+            cardRun.error = const ErrorEvent(
+              code: 'check_no_hash',
+              message: 'the check reported no image_sha256',
+              local: true,
+            );
+          } else {
+            _checkedCardKey = key;
+            _checkedCardSerial = cardRun.result?.str('drive_serial');
+            _checkedImageSha = sha;
+          }
+        }
+        notifyListeners();
+      },
+    );
+  }
+
+  Future<void> cancelCard() async {
+    await _cardHandle?.cancel();
+  }
+
+  void _storageInputsChanged() {
+    _previewedStorageKey = null;
+    _previewedStorageRootId = null;
+    if (!storageRun.running) storageRun.reset();
+    _linuxJobInvalidated();
+  }
+
+  void setStorageRoot(String v) {
+    if (busy || storageRoot == v) return;
+    storageRoot = v;
+    _storageInputsChanged();
+    notifyListeners();
+  }
+
+  void setStoragePackins(String v) {
+    if (busy || storagePackins == v) return;
+    storagePackins = v;
+    _storageInputsChanged();
+    notifyListeners();
+  }
+
+  void setStorageRoms(String v) {
+    if (busy || storageRoms == v) return;
+    storageRoms = v;
+    _storageInputsChanged();
+    notifyListeners();
+  }
+
+  void setStorageBios(String v) {
+    if (busy || storageBios == v) return;
+    storageBios = v;
+    _storageInputsChanged();
+    notifyListeners();
+  }
+
+  /// Prepare storage, or preview it ([dryRun]: same report, no writes).
+  /// A real run only repeats a preview that passed for these folders.
+  void startStorage({required bool dryRun}) {
+    if (busy || _shutDown || storageRoot.trim().isEmpty) return;
+    if (!dryRun && !storagePreviewed) return;
+    final key = _storageKey;
+    // The real run repeats the previewed root's identity (empty when
+    // the preview reported none); the preview itself binds to nothing.
+    final confirmRootId = dryRun ? null : (_previewedStorageRootId ?? '');
+    // Every run spends the preview, like the card approval: a failed
+    // or cancelled re-preview leaves nothing preparable, and preparing
+    // again needs a fresh preview of what is there now.
+    _previewedStorageKey = null;
+    _previewedStorageRootId = null;
+    String? orNull(String v) => v.trim().isEmpty ? null : v.trim();
+    storageRun.reset();
+    _linuxJobInvalidated();
+    storageRun.running = true;
+    storageRunDry = dryRun;
+    notifyListeners();
+    final run = engine.storage(
+      root: storageRoot.trim(),
+      packins: orNull(storagePackins),
+      roms: orNull(storageRoms),
+      bios: orNull(storageBios),
+      dryRun: dryRun,
+      confirmRootId: confirmRootId,
+    );
+    _storageHandle = run;
+    _follow(
+      run,
+      storageRun,
+      onDone: () {
+        if (identical(_storageHandle, run)) _storageHandle = null;
+        if (dryRun && storageRun.ok && _storageKey == key) {
+          _previewedStorageKey = key;
+          _previewedStorageRootId = storageRun.result?.str('root_id');
+        }
+        notifyListeners();
+      },
+    );
+  }
+
+  Future<void> cancelStorage() async {
+    await _storageHandle?.cancel();
+  }
+
+  void setPreseedRoot(String v) {
+    if (busy || preseedRoot == v) return;
+    preseedRoot = v;
+    preseedForce = false;
+    preseedResult = null;
+    preseedError = null;
+    _linuxJobInvalidated();
+    notifyListeners();
+  }
+
+  void setPreseedForce(bool v) {
+    if (busy || preseedForce == v) return;
+    preseedForce = v;
+    // The refusal that offered replacing stays shown until the retry.
+    preseedResult = null;
+    notifyListeners();
+  }
+
+  Future<void> runPreseed() async {
+    final d = deviceId, profile = linuxProfileId;
+    if (busy ||
+        _shutDown ||
+        d == null ||
+        profile == null ||
+        preseedRoot.trim().isEmpty) {
+      return;
+    }
+    preseedBusy = true;
+    preseedResult = null;
+    _linuxJobInvalidated();
+    preseedError = null;
+    preseedLogPath = null;
+    notifyListeners();
+    final done = _runPreseed(d, profile);
+    _preseedFuture = done;
+    await done;
+  }
+
+  Future<void> _runPreseed(String d, String profile) async {
+    try {
+      preseedResult = await engine.preseed(
+        device: d,
+        profile: profile,
+        root: preseedRoot.trim(),
+        force: preseedForce,
+      );
+      preseedForce = false;
+    } on EngineException catch (e) {
+      preseedError = e.event;
+      preseedLogPath = e.logPath;
+    } catch (e) {
+      preseedError = ErrorEvent(code: 'internal', message: '$e');
+    } finally {
+      preseedBusy = false;
+      _preseedFuture = null;
+      if (!_shutDown) notifyListeners();
+    }
+  }
+
   /// The app is closing: stops the install, build and unlock (waiting for
   /// each engine to be told) and the device watch, and starts nothing new.
   /// Safe to call more than once.
   Future<void> shutdown() async {
     _shutDown = true;
     _spaceDebounce?.cancel();
-    final handles = [_flashHandle, _buildHandle, _unlockHandle];
+    final handles = [
+      _flashHandle,
+      _buildHandle,
+      _unlockHandle,
+      _cardHandle,
+      _storageHandle,
+    ];
     await Future.wait([
       for (final h in handles)
         if (h != null) h.cancel(),
       stopDetect(),
       _cancelPrepare(),
+      ?_preseedFuture,
     ]);
   }
 
@@ -1134,8 +1571,16 @@ class AppState extends ChangeNotifier {
           notifyListeners();
           return;
         }
-        if (e is ErrorEvent && e.code == 'unsupported_host') hostError = e;
-        if (e is ErrorEvent && e.code == 'not_enough_space') {
+        if (e is ErrorEvent &&
+            e.code == 'unsupported_host' &&
+            !identical(state, cardRun) &&
+            !identical(state, storageRun)) {
+          hostError = e;
+        }
+        if (e is ErrorEvent &&
+            e.code == 'not_enough_space' &&
+            !identical(state, cardRun) &&
+            !identical(state, storageRun)) {
           spaceProblem = SpaceProblem(
             identical(state, flashRun)
                 ? SpaceProblemKind.flash
@@ -1172,7 +1617,25 @@ class AppState extends ChangeNotifier {
   /// they're connected after Install starts, where the Install page says
   /// how. The flash installs the Windows driver itself; Review offers the
   /// Linux device rule.
+  /// Steps a Linux boot-card device never takes: it is not built,
+  /// unlocked or flashed; its job is the card step, then Done.
+  static const _linuxSkipped = {
+    WizardStep.profile,
+    WizardStep.journey,
+    WizardStep.build,
+    WizardStep.backup,
+    WizardStep.unlock,
+    WizardStep.connect,
+    WizardStep.review,
+    WizardStep.install,
+    WizardStep.firstBoot,
+  };
+
+  bool get _isLinuxDevice => device?.linux == true;
+
   bool isSkipped(WizardStep s) =>
+      (s == WizardStep.linuxCard && !_isLinuxDevice) ||
+      (_isLinuxDevice && _linuxSkipped.contains(s)) ||
       (exportOnly && (_flashSteps.contains(s) || s == WizardStep.journey)) ||
       (s == WizardStep.unlock &&
           ((unlockRoute == 'none' && plan != null) ||
@@ -1183,6 +1646,8 @@ class AppState extends ChangeNotifier {
     switch (s) {
       case WizardStep.device:
         return device != null;
+      case WizardStep.linuxCard:
+        return linuxJobDone;
       case WizardStep.profile:
         return plan?.available ?? false;
       case WizardStep.journey:
@@ -1258,7 +1723,7 @@ class AppState extends ChangeNotifier {
     if (s == WizardStep.build && space == null && workspace.isNotEmpty) {
       checkSpace();
     }
-    if (s == WizardStep.done) loadCleanItems();
+    if (s == WizardStep.done && !_isLinuxDevice) loadCleanItems();
     notifyListeners();
   }
 
@@ -1276,12 +1741,33 @@ class AppState extends ChangeNotifier {
     }
     backedUp = false;
     unlockConfirmed = false;
+    if (s.index <= WizardStep.linuxCard.index) {
+      cardRun.reset();
+      storageRun.reset();
+      _previewedStorageKey = null;
+      _previewedStorageRootId = null;
+      _checkedCardKey = null;
+      _checkedCardSerial = null;
+      _checkedImageSha = null;
+      cardEraseConfirmed = false;
+      preseedResult = null;
+      preseedError = null;
+      preseedLogPath = null;
+      preseedForce = false;
+    }
     unlockRun.reset();
     flashRun.reset();
     _confirmed = null;
     firstBootChecks.clear();
-    final handles = [_buildHandle, _flashHandle, _unlockHandle];
+    final handles = [
+      _buildHandle,
+      _flashHandle,
+      _unlockHandle,
+      _cardHandle,
+      _storageHandle,
+    ];
     _buildHandle = _flashHandle = _unlockHandle = null;
+    _cardHandle = _storageHandle = null;
     await Future.wait([
       for (final h in handles)
         if (h != null) h.cancel(),

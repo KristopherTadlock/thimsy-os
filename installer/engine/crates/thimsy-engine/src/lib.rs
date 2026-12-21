@@ -6,6 +6,7 @@
 //! detection and running the bundled flashing tools.
 
 pub mod archive;
+pub mod bl31;
 pub mod bundle;
 pub mod catalog;
 pub mod cli;
@@ -25,8 +26,11 @@ pub mod manifest;
 pub mod pac;
 pub mod pack;
 pub mod package;
+pub mod preseed;
 pub mod resolve;
 pub mod runlog;
+pub mod sdcard;
+pub mod storage;
 pub mod tools;
 pub mod util;
 

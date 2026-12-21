@@ -192,6 +192,68 @@ class ProcessEngine extends Engine {
         device,
         if (install) '--install',
       ]);
+
+  @override
+  EngineRun sdcardWrite({
+    required String device,
+    required String image,
+    required String drive,
+    required int confirmSize,
+    bool dryRun = false,
+    String? confirmSerial,
+    String? expectSha256,
+  }) => _start([
+    'sdcard-write',
+    '--device',
+    device,
+    '--image',
+    image,
+    '--drive',
+    drive,
+    '--confirm-size',
+    '$confirmSize',
+    // Empty is a binding too (the check reported no serial), so only
+    // null -- the check itself -- leaves the flag out.
+    if (confirmSerial != null) ...['--confirm-serial', confirmSerial],
+    if (expectSha256 != null) ...['--expect-sha256', expectSha256],
+    if (dryRun) '--dry-run',
+  ]);
+
+  @override
+  EngineRun storage({
+    required String root,
+    String? packins,
+    String? roms,
+    String? bios,
+    bool dryRun = false,
+    String? confirmRootId,
+  }) => _start([
+    'storage',
+    '--root',
+    root,
+    if (packins != null && packins.isNotEmpty) ...['--packins', packins],
+    if (roms != null && roms.isNotEmpty) ...['--roms', roms],
+    if (bios != null && bios.isNotEmpty) ...['--bios', bios],
+    if (confirmRootId != null) ...['--confirm-root-id', confirmRootId],
+    if (dryRun) '--dry-run',
+  ]);
+
+  @override
+  Future<ResultEvent> preseed({
+    required String device,
+    required String profile,
+    required String root,
+    bool force = false,
+  }) => _one<ResultEvent>([
+    'preseed',
+    '--device',
+    device,
+    '--profile',
+    profile,
+    '--root',
+    root,
+    if (force) '--force',
+  ]);
 }
 
 class _ProcessRun implements EngineRun {

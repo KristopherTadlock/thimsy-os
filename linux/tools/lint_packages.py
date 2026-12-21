@@ -313,6 +313,13 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         method = recipe.vars.get(prefix + "_SITE_METHOD", "")
         is_core = name.startswith("libretro-")
         is_repo_tarball = "$(THIMSY_SRC_DIR)" in site
+        # An upstream package that also takes a build.sh tarball as an extra
+        # download (yabasanshiro2's fork): legal-info saves that tarball as
+        # corresponding source, and build.sh writes the package's hash file
+        # (the tarball's per-commit hash, then extra-downloads.hash's lines),
+        # so there is no .hash here either.
+        is_buildsh_extra = "$(THIMSY_GIT_SHA)" in recipe.vars.get(
+            prefix + "_EXTRA_DOWNLOADS", "")
         if is_repo_tarball and version != "$(THIMSY_GIT_SHA)":
             rep.error("%s: a build.sh tarball package's _VERSION must be $(THIMSY_GIT_SHA)" % rel_mk)
         if method == "local" and "$(BR2_EXTERNAL_THIMSY_PATH)" in site and "$(THIMSY_GIT_SHA)" not in version:
@@ -323,7 +330,7 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
                       "saves no source for a local site)" % rel_mk)
 
         hashes = hash_files(d, name)
-        if method == "local" or is_repo_tarball:
+        if method == "local" or is_repo_tarball or is_buildsh_extra:
             if hashes:
                 rep.error("%s: a %s package takes no .hash file here"
                           % (rel_mk, "local" if method == "local" else "build.sh tarball"))
@@ -354,11 +361,16 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         # A build.sh tarball package's other downloads (build.sh appends these lines).
         extra = d / "extra-downloads.hash"
         if extra.is_file():
-            if not is_repo_tarball:
+            if not (is_repo_tarball or is_buildsh_extra):
                 rep.error("%s/%s/extra-downloads.hash: only build.sh tarball packages take one"
                           % (base, name))
             elif check_hash_file(rep, "%s/%s/extra-downloads.hash" % (base, name), extra) == 0:
                 rep.error("%s/%s/extra-downloads.hash has no hash" % (base, name))
+        elif is_buildsh_extra and not is_repo_tarball:
+            # build.sh's generated hash file holds only the tarball's hash;
+            # the upstream downloads' pinned lines belong in this file.
+            rep.error("%s/%s/extra-downloads.hash is missing (the pinned "
+                      "downloads' hashes for build.sh's hash file)" % (base, name))
 
         if is_core and FULL_COMMIT_RE.match(version) and hashes:
             want = "%s-%s%s.tar.gz" % (name, version, "-git4" if method == "git" else "")

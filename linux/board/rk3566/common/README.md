@@ -80,9 +80,12 @@ unit and never redistributed; rkbin's BL31 is the fallback. The path:
    --out <new>`: the BL31 images are replaced, the configuration's
    `firmware`/`loadables` follow, hashes are recomputed, U-Boot and its DTB
    (and any OP-TEE) are kept byte for byte, and the result is read back and
-   must fit the 8 MiB partition. `bl31_fit.py extract` writes the segments to
-   a directory (`bl31.json` plus `atf-N.bin`) for a developer making a card by
-   hand; that directory is the user's own firmware and is never committed or
+   must fit the 8 MiB partition. A FIT read as the source must vouch for its
+   BL31: each BL31 image carries a hash node and every hash verifies, or it is
+   refused. `bl31_fit.py extract` checks the same, then writes the segments to
+   a directory (`bl31.json` plus `atf-N.bin`, recording `source_kind` and
+   `source_hashes_verified`; `swap` refuses an extract directory without that
+   record) for a developer making a card by hand; that directory is the user's own firmware and is never committed or
    shared. `bl31_fit.py show` lists a card's BL31 images.
 4. **No vendor BL31 to read** (a unit whose stock card is gone): the card keeps
    rkbin's, and Phase 0 has confirmed (or not) that rkbin's also reaches deep

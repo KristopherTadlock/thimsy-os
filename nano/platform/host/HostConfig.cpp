@@ -176,7 +176,11 @@ bool parseNetwork(Reader& r, const Value& v, const std::string& where, FakeNetCo
 
 // "emulators" (FakeEmulators.h, W8-EMU).
 bool parseEmulators(Reader& r, const Value& v, const std::string& where, FakeEmulatorsConfig* e) {
-    if (!r.object(v, where, {"cores", "apps", "defaults"})) return false;
+    if (!r.object(v, where, {"cores", "apps", "defaults", "catalog_app_ready", "auto_add_image_default"}))
+        return false;
+    if (!r.boolean(v, "catalog_app_ready", where, &e->catalogAppReadyBeyondList) ||
+        !r.boolean(v, "auto_add_image_default", where, &e->autoAddImageDefault))
+        return false;
     for (const char* key : {"cores", "apps"}) {
         const Value* list = v.find(key);
         if (!list) continue;

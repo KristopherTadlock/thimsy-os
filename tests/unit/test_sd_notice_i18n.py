@@ -105,12 +105,12 @@ class PatchedTree(util.TestCase):
         nano_dir = os.path.join(root, NANO)
         mod = load_check(os.path.join(nano_dir, "test", "i18n_check.py"))
         # The card checks only: test_source_keys_translated also judges every other string,
-        # whose keys the AOSP base may carry (PatchedTree above).
+        # whose keys the AOSP base may carry (the AOSP base's own strings).
         card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated")
         result = run_checks(mod, nano_dir, card)
         problems = [text for _, text in result.failures + result.errors]
         self.assertFalse(problems, "\n".join(problems))
-        self.assertEqual(result.testsRun, len(CARD_CHECKS))
+        self.assertEqual(result.testsRun, len(card))
         self.assertFalse(result.skipped, result.skipped)
 
 

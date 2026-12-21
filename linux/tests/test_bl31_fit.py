@@ -263,6 +263,9 @@ class SwapTest(unittest.TestCase):
             with open(os.path.join(ext, "bl31.json"), encoding="utf-8") as f:
                 meta = json.load(f)
             self.assertEqual([s["load"] for s in meta["segments"]], ["0x00040000", "0xfdcd0000"])
+            # The extract records that its source FIT's BL31 hashes verified.
+            self.assertEqual(meta["source_kind"], "fit")
+            self.assertIs(meta["source_hashes_verified"], True)
             card = os.path.join(d, "u-boot.itb")
             with open(card, "wb") as f:
                 f.write(make_fit("offset"))
@@ -280,6 +283,102 @@ class SwapTest(unittest.TestCase):
             with redirect_stderr(err):
                 self.assertEqual(bl31_fit.main(["swap", card, "--bl31", ext, "--out", new]), 2)
             self.assertIn("sha256", err.getvalue())
+
+    def test_unverified_fit_is_not_extracted_or_swapped_in(self):
+        # A bad read of the unit's FIT: one BL31 byte flipped, so its
+        # hash nodes no longer match. Extract must refuse it rather
+        # than write fresh segment hashes over corrupt BL31, and so
+        # must fit_segments/swap-as-source.
+        fit = bytearray(make_fit("embedded", atf=[(0x40000, b"\xb1" * 400)]))
+        i = fit.index(b"\xb1" * 64)
+        fit[i] ^= 0xFF
+        with self.assertRaises(bl31_fit.InputError) as cm:
+            bl31_fit.fit_segments(bytes(fit))
+        self.assertIn("does not verify", str(cm.exception))
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "uboot.part")
+            with open(src, "wb") as f:
+                f.write(bytes(fit))
+            ext = os.path.join(d, "bl31")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(bl31_fit.main(["extract", src, "--out", ext]), 2)
+            self.assertFalse(os.path.exists(os.path.join(ext, "bl31.json")))
+        # A BL31 image with no hash node at all is refused the same way.
+        root, _size, rsv = bl31_fit.parse_fdt(make_fit("embedded"))
+        for img in root.child("images").children:
+            if bl31_fit.is_bl31(img):
+                img.children = [c for c in img.children if not c.name.startswith("hash")]
+        with self.assertRaises(bl31_fit.InputError) as cm:
+            bl31_fit.fit_segments(bl31_fit.build_fdt(root, rsv))
+        self.assertIn("no hash node", str(cm.exception))
+
+    def test_a_template_whose_bl31_has_no_hash_node_still_swaps(self):
+        # Hash nodes on a release FIT's atf images depend on its U-Boot
+        # config: the new images copy the template's, so with none the
+        # read-back must not demand them (it compares the bytes).
+        root, _size, rsv = bl31_fit.parse_fdt(make_fit("embedded"))
+        for img in root.child("images").children:
+            if bl31_fit.is_bl31(img):
+                img.children = [c for c in img.children if not c.name.startswith("hash")]
+        template = bl31_fit.build_fdt(root, rsv)
+        with self.assertRaises(bl31_fit.InputError):
+            bl31_fit.fit_segments(template)
+        segs = bl31_fit.elf_segments(make_elf(VENDOR, 0x40000))
+        out = bl31_fit.swap(template, segs)
+        self.assertEqual(bl31_fit.check_hashes(out), [])
+        self.assertEqual([(s.load, s.entry, s.data) for s in bl31_fit.fit_segments_raw(out)],
+                         [(s.load, s.entry, s.data) for s in segs])
+
+    def test_extract_without_a_verified_source_record_is_refused(self):
+        # An extract written before the extract step verified the
+        # source FIT records no source_kind/source_hashes_verified:
+        # its segment hashes prove nothing about the source, so it is
+        # refused until re-extracted. An ELF extract records honestly
+        # that there were no hashes, and is accepted.
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "uboot.part")
+            with open(src, "wb") as f:
+                f.write(make_fit("position", atf=[(0x40000, b"\xb1" * 400)]))
+            ext = os.path.join(d, "bl31")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(bl31_fit.main(["extract", src, "--out", ext]), 0)
+            meta_path = os.path.join(ext, "bl31.json")
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+            for drop in (("source_kind", "source_hashes_verified"),
+                         ("source_hashes_verified",)):
+                old = {k: v for k, v in meta.items() if k not in drop}
+                with open(meta_path, "w", encoding="utf-8") as f:
+                    json.dump(old, f)
+                with self.assertRaises(bl31_fit.InputError) as cm:
+                    bl31_fit.read_extract(ext)
+                self.assertIn("re-extract", str(cm.exception))
+            unverified = dict(meta, source_hashes_verified=False)
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(unverified, f)
+            with self.assertRaises(bl31_fit.InputError):
+                bl31_fit.read_extract(ext)
+            # ELF source: no hashes to verify, recorded as such.
+            elf = os.path.join(d, "rk3568_bl31.elf")
+            with open(elf, "wb") as f:
+                f.write(make_elf(VENDOR, 0x40000))
+            elf_ext = os.path.join(d, "bl31-elf")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(bl31_fit.main(["extract", elf, "--out", elf_ext]), 0)
+            with open(os.path.join(elf_ext, "bl31.json"), encoding="utf-8") as f:
+                elf_meta = json.load(f)
+            self.assertEqual(elf_meta["source_kind"], "elf")
+            self.assertIs(elf_meta["source_hashes_verified"], False)
+            self.assertEqual(len(bl31_fit.read_extract(elf_ext)[0]), 2)
+            # Re-extracting an ELF-sourced extract preserves the
+            # honest record; it must not gain verified hashes.
+            elf_ext2 = os.path.join(d, "bl31-elf-2")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(bl31_fit.main(["extract", elf_ext, "--out", elf_ext2]), 0)
+            with open(os.path.join(elf_ext2, "bl31.json"), encoding="utf-8") as f:
+                elf_meta2 = json.load(f)
+            self.assertEqual(elf_meta2["source_kind"], "elf")
+            self.assertIs(elf_meta2["source_hashes_verified"], False)
 
     def test_signed_fit_refused(self):
         with self.assertRaises(bl31_fit.InputError):

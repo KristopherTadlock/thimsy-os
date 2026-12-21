@@ -23,6 +23,7 @@ String formatBytes(int bytes) {
 /// Localized label of a walkthrough step.
 String stepLabel(AppLocalizations l, WizardStep s) => switch (s) {
   WizardStep.device => l.stepDevice,
+  WizardStep.linuxCard => l.stepLinuxCard,
   WizardStep.profile => l.stepProfile,
   WizardStep.journey => l.stepJourney,
   WizardStep.build => l.stepBuild,
@@ -169,12 +170,18 @@ class RunView extends StatelessWidget {
 
   /// Added to the error notice's text, for the error the run ended with.
   final String? Function(ErrorEvent e)? errorExtra;
+
+  /// Show an `unsupported_host` error here instead of leaving it to the
+  /// needs-Windows dialog (the Linux card job, where that dialog would
+  /// name the wrong computer).
+  final bool showUnsupportedHost;
   const RunView(
     this.run, {
     super.key,
     this.idleText = '',
     this.errorAction,
     this.errorExtra,
+    this.showUnsupportedHost = false,
   });
 
   @override
@@ -221,7 +228,7 @@ class RunView extends StatelessWidget {
     }
     final e = run.error;
     if (e != null &&
-        e.code != 'unsupported_host' &&
+        (showUnsupportedHost || e.code != 'unsupported_host') &&
         e.code != 'not_enough_space') {
       children.add(const SizedBox(height: 12));
       children.add(
@@ -397,6 +404,34 @@ Future<SpaceChoice> showSpaceDialog(
   return r ?? SpaceChoice.cancel;
 }
 
+/// Stopping a real boot-card write (Stop button or window close): the
+/// card's own warning, not Install's download-mode story.
+Future<bool> confirmStopCard(BuildContext context) async {
+  final l = AppLocalizations.of(context);
+  final stop = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      key: const ValueKey('stop-card-dialog'),
+      icon: const Icon(Icons.warning_amber),
+      title: Text(l.linuxStopCardTitle),
+      content: Text(l.linuxStopCardBody),
+      actions: [
+        TextButton(
+          key: const ValueKey('stop-card-confirm'),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(l.stop),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(l.keepInstalling),
+        ),
+      ],
+    ),
+  );
+  return stop ?? false;
+}
+
 /// Opens the native folder picker. Replaceable in tests.
 Future<String?> Function() pickDirectory = _pickWithFileSelector;
 
@@ -435,6 +470,25 @@ Future<List<String>> _pickPackWithFileSelector(AppLocalizations l) async {
   }
 }
 
+/// Opens the native picker for a Thimsy Linux card image file. Returns
+/// the chosen path, or null when cancelled. Replaceable in tests.
+Future<String?> Function(AppLocalizations l) pickImageFile =
+    _pickImageWithFileSelector;
+
+Future<String?> _pickImageWithFileSelector(AppLocalizations l) async {
+  try {
+    final file = await openFile(
+      acceptedTypeGroups: [
+        XTypeGroup(label: l.linuxImageFileType, extensions: ['img']),
+        XTypeGroup(label: l.allFiles),
+      ],
+    );
+    return file?.path;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The translated title of every error code the engine sends (see
 /// installer/engine/crates/thimsy-engine/src/error.rs and
 /// docs/engine-protocol.md); null for a code this app doesn't know.
@@ -446,7 +500,7 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'not_enough_space' => l.spaceTitle,
   'tool_missing' => l.errTitleToolMissing,
   'tool_failed' => l.errTitleToolFailed,
-  'unsupported_host' => l.needsWindowsTitle,
+  'unsupported_host' => l.errTitleUnsupportedHost,
   'profile_unavailable' => l.errTitleProfileUnavailable,
   'unlock_guided' => l.errTitleUnlockGuided,
   'cancelled' => l.errCancelled,
@@ -455,6 +509,11 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'internal' => l.errTitleInternal,
   'busy' => l.errTitleBusy,
   'full_install_needed' => l.errTitleFullInstallNeeded,
+  'drive_protected' => l.errTitleDriveProtected,
+  'drive_too_small' => l.errTitleDriveTooSmall,
+  'drive_changed' => l.errTitleDriveChanged,
+  'write_failed' => l.errTitleWriteFailed,
+  'verify_failed' => l.errTitleVerifyFailed,
   _ => null,
 };
 
@@ -476,6 +535,7 @@ String errorMessage(AppLocalizations l, ErrorEvent e) {
     'cancelled' => l.errCancelled,
     'no_answer' => l.errNoAnswer,
     'detect_stopped' => l.detectStopped,
+    'check_no_hash' => l.errCheckNoHash,
     _ => e.message,
   };
 }

@@ -131,6 +131,81 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// List a U-Boot FIT, or put a unit's own BL31 into it (decision 18):
+    /// --bl31 is an ELF, a FIT read from the unit, or an extract directory.
+    Bl31 {
+        /// The FIT (u-boot.itb or a uboot partition image).
+        fit: PathBuf,
+        #[arg(long)]
+        bl31: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Write thimsy/install.json (the preselected Linux profile) on a
+    /// mounted data partition.
+    Preseed {
+        #[arg(long)]
+        device: String,
+        /// Linux profile: small, medium, large or ultra.
+        #[arg(long)]
+        profile: String,
+        /// The mounted data partition root.
+        #[arg(long)]
+        root: PathBuf,
+        /// Replace an existing different install.json.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Prepare storage on a mounted card: layout, pack-ins, your ROMs and
+    /// BIOS. Never formats, never deletes, never overwrites your files.
+    Storage {
+        /// The mounted card or drive root.
+        #[arg(long)]
+        root: PathBuf,
+        /// A pack-in tree (ROMs/ and ES-DE/, as thimsy-packins ships).
+        #[arg(long)]
+        packins: Option<PathBuf>,
+        /// Your ROM folder to sort onto the card.
+        #[arg(long)]
+        roms: Option<PathBuf>,
+        /// Your BIOS folder to copy into bios/.
+        #[arg(long)]
+        bios: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+        /// The root identity a preview reported (`root_id`); a real
+        /// run repeating it refuses a different card at the same path.
+        /// Empty means the preview reported none.
+        #[arg(long)]
+        confirm_root_id: Option<String>,
+    },
+    /// Write a Thimsy Linux boot card: the image, then the games drive
+    /// created at full card size. Erases the whole card.
+    SdcardWrite {
+        #[arg(long)]
+        device: String,
+        /// The Linux disk image file.
+        #[arg(long)]
+        image: PathBuf,
+        /// The card or USB drive (whole disk, e.g. /dev/sdb).
+        #[arg(long)]
+        drive: PathBuf,
+        /// The drive size you confirmed, in bytes. The write refuses a
+        /// drive of any other size.
+        #[arg(long)]
+        confirm_size: u64,
+        /// The image's expected sha256 (64 hex digits). The write refuses
+        /// an image that doesn't hash to it, before erasing the card.
+        #[arg(long)]
+        expect_sha256: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+        /// The drive serial a dry run reported (`drive_serial`); a
+        /// write repeating it refuses a same-size card swapped in
+        /// since the check. Empty means the check reported none.
+        #[arg(long)]
+        confirm_serial: Option<String>,
+    },
     /// Maintainer tools.
     #[command(subcommand)]
     Dev(Dev),
@@ -326,6 +401,50 @@ fn main() {
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Bl31 { fit, bl31, out } => cli::Command::Bl31 { fit, bl31, out },
+        Cmd::Preseed {
+            device,
+            profile,
+            root,
+            force,
+        } => cli::Command::Preseed {
+            device,
+            profile,
+            root,
+            force,
+        },
+        Cmd::Storage {
+            root,
+            packins,
+            roms,
+            bios,
+            dry_run,
+            confirm_root_id,
+        } => cli::Command::Storage {
+            root,
+            packins,
+            roms,
+            bios,
+            dry_run,
+            confirm_root_id,
+        },
+        Cmd::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            expect_sha256,
+            dry_run,
+            confirm_serial,
+        } => cli::Command::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            expect_sha256,
+            dry_run,
+            confirm_serial,
+        },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
     std::process::exit(code);

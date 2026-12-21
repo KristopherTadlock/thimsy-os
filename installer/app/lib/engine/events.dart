@@ -185,6 +185,18 @@ class DeviceInfo {
   final List<String> notes;
   final List<String> blocks;
   final String? hostMessage;
+
+  /// True when the device runs Thimsy Linux from a boot card (catalog
+  /// `linux: true`); [linuxProfiles] are the profiles its preseed may
+  /// offer, in the catalog's order.
+  final bool linux;
+  final List<String> linuxProfiles;
+
+  /// The card needs the unit's own BL31 swapped in before it can boot
+  /// (catalog `linux_bl31_swap`); [linuxMinCardBytes] is the smallest
+  /// card the device accepts (0 for non-Linux devices).
+  final bool linuxBl31Swap;
+  final int linuxMinCardBytes;
   const DeviceInfo({
     required this.id,
     required this.name,
@@ -198,6 +210,10 @@ class DeviceInfo {
     this.notes = const [],
     this.blocks = const [],
     this.hostMessage,
+    this.linux = false,
+    this.linuxProfiles = const [],
+    this.linuxBl31Swap = false,
+    this.linuxMinCardBytes = 0,
   });
 
   static const defaultHostMessage =
@@ -225,6 +241,10 @@ class DeviceInfo {
       notes: [for (final n in _l(j['notes'])) n.toString()],
       blocks: [for (final b in _l(j['blocks'])) b.toString()],
       hostMessage: j['host_message'] as String?,
+      linux: j['linux'] == true,
+      linuxProfiles: [for (final x in _l(j['linux_profiles'])) x.toString()],
+      linuxBl31Swap: j['linux_bl31_swap'] == true,
+      linuxMinCardBytes: _i(j['linux_min_card_bytes']),
     );
   }
 
@@ -235,8 +255,12 @@ class DeviceInfo {
   /// device at all (`none`); `untested` still lets the user try.
   bool installableOn(String host) => installOn(host) != 'none';
 
-  /// True when this computer is a tested route to a flash.
+  /// True when this computer is a tested route to a flash, or the
+  /// device is a Linux boot-card device and this is a computer its
+  /// card/storage/preseed job runs on (untested on candidate
+  /// hardware; never an Android host, which installs nothing).
   bool worksOn(String host) {
+    if (linux) return host != 'android';
     final s = installOn(host);
     return s == 'automated' || s == 'guided';
   }

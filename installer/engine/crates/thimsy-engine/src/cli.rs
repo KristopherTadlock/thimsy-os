@@ -4,9 +4,13 @@
 //! docs/protocol-samples) see the same lines the app does.
 
 use crate::catalog::{Catalog, InstallSupport};
+use crate::error::EngineError;
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, Reporter};
+use crate::Code;
+use crate::{
+    bl31, detect, drivers, flash, job, preseed, resolve, runlog, sdcard, storage, Reporter,
+};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +79,48 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Put a unit's own BL31 into a FIT (decision 18), or list a FIT.
+    Bl31 {
+        fit: PathBuf,
+        bl31: Option<PathBuf>,
+        out: Option<PathBuf>,
+    },
+    /// Write the first-start preseed (thimsy/install.json) on a mounted
+    /// data partition.
+    Preseed {
+        device: String,
+        profile: String,
+        root: PathBuf,
+        force: bool,
+    },
+    /// Prepare storage on a mounted card (universal_installer.md 7.3).
+    Storage {
+        root: PathBuf,
+        packins: Option<PathBuf>,
+        roms: Option<PathBuf>,
+        bios: Option<PathBuf>,
+        dry_run: bool,
+        /// The root identity the preview reported (`root_id`); the
+        /// real run repeats it. See `storage::StorageOptions`.
+        confirm_root_id: Option<String>,
+    },
+    /// Write a Thimsy Linux boot card (universal_installer.md 7.3).
+    SdcardWrite {
+        device: String,
+        image: PathBuf,
+        drive: PathBuf,
+        /// The drive size the user confirmed, bytes.
+        confirm_size: u64,
+        /// The image sha256 the caller expects, when it knows one (e.g.
+        /// from the download it approved). Checked before the card is
+        /// touched, as is the catalog's `linux.image_sha256` when set;
+        /// the two must agree.
+        expect_sha256: Option<String>,
+        dry_run: bool,
+        /// The serial the dry-run check reported (`drive_serial`);
+        /// the write repeats it. See `sdcard::check_confirm_serial`.
+        confirm_serial: Option<String>,
+    },
 }
 
 impl Command {
@@ -89,7 +135,25 @@ impl Command {
                 | Command::Unlock { .. }
                 | Command::Drivers { .. }
                 | Command::Clean { .. }
+                | Command::SdcardWrite { .. }
+                | Command::Storage { .. }
+                | Command::Preseed { .. }
+                | Command::Bl31 { .. }
         )
+    }
+}
+
+/// Whether `out` would be written inside the folder `dir`: its folder (the
+/// current one for a bare file name, whose `parent()` is the empty path)
+/// is `dir` or below it.
+pub(crate) fn out_inside(out: &std::path::Path, dir: &std::path::Path) -> bool {
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    match (std::fs::canonicalize(parent), std::fs::canonicalize(dir)) {
+        (Ok(p), Ok(d)) => p.starts_with(&d),
+        _ => false,
     }
 }
 
@@ -194,7 +258,10 @@ fn dispatch(
                         "status": d.status, "support": d.support, "blocks": d.blocks.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "host_message": (d.install_on(host) == InstallSupport::None).then(|| resolve::host_text(d, host)),
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
-                        "buildable": d.buildable(),
+                        "buildable": d.buildable(), "linux": d.linux.is_some(),
+                        "linux_profiles": d.linux.as_ref().map(|l| l.profiles.clone()).unwrap_or_default(),
+                        "linux_bl31_swap": d.linux.as_ref().is_some_and(|l| l.bl31_swap),
+                        "linux_min_card_bytes": d.linux.as_ref().map_or(0, |l| l.min_card_bytes),
                     })
                 })
                 .collect();
@@ -317,6 +384,273 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::Bl31 {
+            fit,
+            bl31: src,
+            out: out_path,
+        } => {
+            let blob = bl31::read_fit(&fit)?;
+            match (src, out_path) {
+                (Some(src), Some(out_path)) => {
+                    let same = |a: &std::path::Path, b: &std::path::Path| {
+                        std::fs::canonicalize(a)
+                            .ok()
+                            .is_some_and(|x| std::fs::canonicalize(b).ok().as_ref() == Some(&x))
+                    };
+                    let inside_src = src.is_dir() && out_inside(&out_path, &src);
+                    if same(&out_path, &fit) || same(&out_path, &src) || inside_src {
+                        return Err(EngineError::new(
+                            Code::BadInput,
+                            "--out must not overwrite the FIT or the BL31 source",
+                        )
+                        .into());
+                    }
+                    let segs = bl31::read_source(&src)?;
+                    let new = bl31::swap(&blob, &segs, Some(bl31::UBOOT_PARTITION_BYTES))?;
+                    crate::util::write_atomic(&out_path, &new)?;
+                    let sha = crate::util::sha256_file(&out_path, |_, _| {})?;
+                    if sha != crate::util::sha256_hex(&new) {
+                        return Err(EngineError::new(
+                            Code::VerifyFailed,
+                            "the written FIT did not read back as written",
+                        )
+                        .into());
+                    }
+                    out(json!({"type": "result", "ok": true, "out": out_path,
+                        "segments": segs.len(), "bytes": new.len(), "sha256": sha}));
+                }
+                (None, None) => {
+                    let bad = bl31::check_hashes(&blob)?;
+                    out(json!({"type": "result", "ok": bad.is_empty(),
+                        "images": bl31::describe(&blob)?, "hash_problems": bad}));
+                }
+                _ => {
+                    return Err(
+                        EngineError::new(Code::BadInput, "--bl31 and --out go together").into(),
+                    )
+                }
+            }
+        }
+        Command::Preseed {
+            device,
+            profile,
+            root,
+            force,
+        } => {
+            let d = cat.device(&device)?;
+            let path = preseed::write_preseed(&root, d, &profile, force)?;
+            out(json!({"type": "result", "ok": true, "path": path,
+                "profile": profile}));
+        }
+        Command::Storage {
+            root,
+            packins,
+            roms,
+            bios,
+            dry_run,
+            confirm_root_id,
+        } => {
+            let opts = storage::StorageOptions {
+                root,
+                packins,
+                roms,
+                bios,
+                dry_run,
+                confirm_root_id,
+            };
+            let r = storage::prepare(&cat, &opts, rep)?;
+            out(json!({"type": "result", "ok": true, "dry_run": dry_run,
+                "root_id": r.root_id,
+                "folders_made": r.folders_made, "copied": r.copied,
+                "kept_identical": r.kept_identical, "kept_changed": r.kept_changed,
+                "unplaced": r.unplaced}));
+        }
+        Command::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            expect_sha256,
+            dry_run,
+            confirm_serial,
+        } => {
+            let d = cat.device(&device)?;
+            let linux = d.linux.as_ref().ok_or_else(|| {
+                crate::EngineError::new(
+                    crate::Code::BadInput,
+                    format!("{device} has no Thimsy Linux card image"),
+                )
+            })?;
+            // The catalog's published hash and the caller's must agree;
+            // whichever is known is checked before the card is touched.
+            let expected_sha256 = match (&expect_sha256, &linux.image_sha256) {
+                (Some(caller), Some(catalog))
+                    if crate::util::normalize_sha256(caller).as_deref()
+                        != Some(catalog.as_str()) =>
+                {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "the expected image sha256 does not match the catalog's",
+                    )
+                    .into());
+                }
+                (Some(caller), _) => Some(caller.clone()),
+                (None, catalog) => catalog.clone(),
+            };
+            let target = sdcard::check_target(&drive, confirm_size)?;
+            // The check's approval binds to this drive, not just its
+            // path and size: a same-size card swapped in since the
+            // dry run is refused here, before anything is erased.
+            sdcard::check_confirm_serial(&target, confirm_serial.as_deref())?;
+            if target.size < linux.min_card_bytes {
+                return Err(crate::EngineError::new(
+                    crate::Code::DriveTooSmall,
+                    format!(
+                        "the card is {} bytes; {device} needs at least {}",
+                        target.size, linux.min_card_bytes
+                    ),
+                )
+                .into());
+            }
+            let mut img = std::fs::File::open(&image)
+                .with_context(|| format!("opening the Linux image {}", image.display()))?;
+            // The image must not be the drive: writing it onto itself
+            // would destroy the source as it is read. The canonical
+            // paths catch the same path on every host; dev+inode
+            // below also catches a hard link or a second node for the
+            // same disk on Unix.
+            if std::fs::canonicalize(&image)
+                .ok()
+                .is_some_and(|p| std::fs::canonicalize(&drive).ok().as_ref() == Some(&p))
+            {
+                return Err(crate::EngineError::new(
+                    crate::Code::BadInput,
+                    "the image and the drive are the same file",
+                )
+                .into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let (im, dm) = (img.metadata()?, std::fs::metadata(&drive)?);
+                if im.dev() == dm.dev() && im.ino() == dm.ino() {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "the image and the drive are the same file",
+                    )
+                    .into());
+                }
+            }
+            if dry_run {
+                let gpt = sdcard::read_image_gpt(&mut img)?;
+                let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                // The dry run approves this exact image, hash included:
+                // it always hashes the image it checked and reports
+                // the hash, pinned or not, so the write repeats it as
+                // --expect-sha256 and an image file swapped since the
+                // check is refused. (No device pins a hash yet, so
+                // reporting only a pinned hash reported null and bound
+                // nothing.)
+                let image_sha256 = match &expected_sha256 {
+                    Some(expected) => sdcard::check_image_sha256(&mut img, expected, rep)?,
+                    None => sdcard::hash_image(&mut img, rep)?,
+                };
+                // What a real write would keep and still owe, so the app
+                // can say both before anything is erased: an old library
+                // re-adopted at its own extent, and the BL31 swap.
+                let mut disk = std::fs::File::open(&drive).map_err(|e| {
+                    crate::EngineError::new(
+                        crate::Code::DriveProtected,
+                        format!("opening the drive {}: {e}", drive.display()),
+                    )
+                })?;
+                // The handle must be the drive that was checked, as on
+                // the real write path.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
+                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                        return Err(crate::EngineError::new(
+                            crate::Code::DriveChanged,
+                            "the drive changed before the check",
+                        )
+                        .into());
+                    }
+                }
+                let adopted = sdcard::probe_library(&mut disk, first, last).map_err(|e| {
+                    crate::EngineError::new(
+                        crate::Code::DriveProtected,
+                        format!("reading the drive where the games drive goes: {e:#}"),
+                    )
+                })?;
+                let (games_last, games_adopted) = match adopted {
+                    Some(sectors) if sectors > 0 => (first + sectors - 1, true),
+                    _ => (last, false),
+                };
+                out(json!({"type": "result", "ok": true, "dry_run": true,
+                    "image_sha256": image_sha256,
+                    "drive_serial": target.serial,
+                    "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
+                    "games_adopted": games_adopted,
+                    "bl31_swap_required": linux.bl31_swap}));
+            } else {
+                let mut open = std::fs::OpenOptions::new();
+                open.read(true).write(true);
+                // Claim the drive exclusively (Linux): fails if a
+                // partition is mounted, and keeps an automounter from
+                // mounting one mid-write. Not for test-hook files.
+                #[cfg(target_os = "linux")]
+                if !target.is_file {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    open.custom_flags(libc::O_EXCL);
+                }
+                let mut disk = open
+                    .open(&drive)
+                    .with_context(|| format!("opening the drive {}", drive.display()))?;
+                // Re-check after opening, and that the handle is the
+                // drive that was checked (not a swapped path).
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
+                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                        return Err(crate::EngineError::new(
+                            crate::Code::DriveChanged,
+                            "the drive changed before writing started",
+                        )
+                        .into());
+                    }
+                }
+                let again = sdcard::check_target(&drive, confirm_size)?;
+                if again.size != target.size || again.serial != target.serial {
+                    return Err(crate::EngineError::new(
+                        crate::Code::DriveChanged,
+                        "the drive changed before writing started",
+                    )
+                    .into());
+                }
+                if linux.bl31_swap {
+                    rep.warn(
+                        "this device needs its own BL31 swapped in (decision 18); \
+                         that step is not part of sdcard-write yet",
+                    );
+                }
+                let r = sdcard::write_linux_card(
+                    &mut img,
+                    &mut disk,
+                    target.size,
+                    expected_sha256.as_deref(),
+                    rep,
+                )?;
+                out(
+                    json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
+                    "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
+                    "games_adopted": r.games_adopted, "drive_serial": target.serial,
+                    "bl31_swap_required": linux.bl31_swap}),
+                );
+            }
         }
         Command::Drivers { device, install } => {
             let d = cat.device(&device)?;

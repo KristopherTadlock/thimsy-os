@@ -231,6 +231,43 @@ fn default_wait() -> u32 {
     300
 }
 
+/// Thimsy Linux on this device: a boot-card disk image instead of an
+/// Android package (universal_installer.md 7.3, A65). The image carries
+/// GPT entries 1-5 (uboot, boot, root, data, info); the installer writes
+/// it to a card and creates entry 6, the games drive, at full card size.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinuxInstall {
+    /// Where the Linux disk image is published, when it is. Absent: the
+    /// user chooses an image file they already have.
+    #[serde(default)]
+    pub image: Option<Package>,
+    /// The published image's sha256 (of the assembled file, when it is
+    /// published in parts). Required whenever `image` is set (the
+    /// catalog is refused without it): a published image is never
+    /// written with no integrity check. `sdcard-write` refuses any
+    /// image that doesn't hash to it, before the card is touched -- a
+    /// corrupt or wrong download is never written. Absent only when
+    /// no image is published and the user chooses a file; then only a
+    /// caller-supplied `--expect-sha256` is checked (the app's flow that
+    /// obtains it lands in slice 5). Kept beside `image`, not in `Package`: an Android
+    /// package pins nothing (its own manifest is the check), a disk
+    /// image has no manifest.
+    #[serde(default)]
+    pub image_sha256: Option<String>,
+    /// Smallest card the installer accepts, bytes.
+    pub min_card_bytes: u64,
+    /// The unit's own vendor BL31 is swapped into the card's u-boot
+    /// (RK3566, decision 18). The swap itself is a later slice; the flag
+    /// records that this device needs it.
+    #[serde(default)]
+    pub bl31_swap: bool,
+    /// Linux profiles offered on this device (small/medium/large/ultra),
+    /// for the install.json preseed. Required: no default offer.
+    #[serde(default)]
+    pub profiles: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -303,6 +340,9 @@ pub struct Device {
     pub packages: BTreeMap<String, Package>,
     #[serde(default)]
     pub flash: Option<Flash>,
+    /// Thimsy Linux boot-card install, when the device has one.
+    #[serde(default)]
+    pub linux: Option<LinuxInstall>,
     /// What an already-unlocked device must be running for an update
     /// (keeps data) to be safe.
     #[serde(default)]
@@ -325,11 +365,32 @@ impl Device {
     }
 }
 
+/// One game system on a prepared card (catalog/systems.yaml, generated
+/// from mods/nano-systems.txt by installer/tools/gen_systems.py).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFolder {
+    /// The `ROMs/<folder>` name.
+    pub folder: String,
+    /// Extensions Nano's list names for it, where it names any. Sorting a
+    /// user's ROMs by extension only ever uses these; a shared extension
+    /// is reported, never guessed (open decision 15).
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemsFile {
+    systems: Vec<SystemFolder>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Catalog {
     pub root: CatalogRoot,
     pub profiles: Vec<Profile>,
     pub devices: Vec<Device>,
+    pub systems: Vec<SystemFolder>,
     /// Raw files, for translation tables (`i18n/<code>.yaml`).
     pub files: Vec<(String, String)>,
 }
@@ -369,6 +430,7 @@ impl Catalog {
         let mut root = None;
         let mut profiles = Vec::new();
         let mut devices = Vec::new();
+        let mut systems = Vec::new();
         for (name, text) in &files {
             if name == "catalog.yaml" {
                 root = Some(
@@ -379,6 +441,10 @@ impl Catalog {
                 profiles.push(
                     serde_yaml::from_str::<Profile>(text).with_context(|| format!("in {name}"))?,
                 );
+            } else if name == "systems.yaml" {
+                systems = serde_yaml::from_str::<SystemsFile>(text)
+                    .with_context(|| format!("in {name}"))?
+                    .systems;
             } else if name.starts_with("devices/") {
                 devices.push(
                     serde_yaml::from_str::<Device>(text).with_context(|| format!("in {name}"))?,
@@ -391,6 +457,7 @@ impl Catalog {
             root,
             profiles,
             devices,
+            systems,
             files: files.clone(),
         };
         cat.validate()?;
@@ -419,6 +486,30 @@ impl Catalog {
     }
 
     fn validate(&self) -> Result<()> {
+        let mut folders = std::collections::HashSet::new();
+        for s in &self.systems {
+            // The card is case-insensitive and FAT-shaped: folders that
+            // differ only by case, or carry illegal characters, would
+            // collide or fail on the card.
+            if s.folder.is_empty()
+                || s.folder
+                    .contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || s.folder.ends_with(['.', ' '])
+                || s.folder == "."
+                || s.folder == ".."
+                || !folders.insert(s.folder.to_lowercase())
+            {
+                bail!("bad or duplicate system folder {:?}", s.folder);
+            }
+            for e in &s.extensions {
+                if !e.starts_with('.')
+                    || e.len() < 2
+                    || !e[1..].bytes().all(|b| b.is_ascii_alphanumeric())
+                {
+                    bail!("system {}: bad extension {e:?}", s.folder);
+                }
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         let plain = |f: &str| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..";
         for d in &self.devices {
@@ -454,6 +545,55 @@ impl Catalog {
                     }
                     if !f.update.is_empty() && f.writes_update.is_empty() {
                         bail!("device {}: flash recipe has no writes_update", d.id);
+                    }
+                }
+            }
+            if let Some(l) = &d.linux {
+                if let Some(s) = &l.image_sha256 {
+                    if crate::util::normalize_sha256(s).as_deref() != Some(s.as_str()) {
+                        bail!(
+                            "device {}: linux image_sha256 must be 64 lowercase hex digits",
+                            d.id
+                        );
+                    }
+                }
+                if l.min_card_bytes < 1024 * 1024 * 1024 {
+                    bail!("device {}: linux min_card_bytes is implausibly small", d.id);
+                }
+                if l.profiles.is_empty() {
+                    bail!(
+                        "device {}: linux.profiles is empty; name the profiles offered \
+                         (Large/Ultra are not offered on RK3566 and H700)",
+                        d.id
+                    );
+                }
+                let mut seen_profiles = std::collections::HashSet::new();
+                for p in &l.profiles {
+                    if !crate::preseed::LINUX_PROFILES.contains(&p.as_str())
+                        || !seen_profiles.insert(p)
+                    {
+                        bail!("device {}: unknown or duplicate linux profile {p:?}", d.id);
+                    }
+                }
+                if let Some(img) = &l.image {
+                    if l.image_sha256.is_none() {
+                        bail!(
+                            "device {}: linux image is published but linux image_sha256 \
+                             is not set; a published image must be pinned by its hash",
+                            d.id
+                        );
+                    }
+                    if !plain(&img.file) || img.parts.iter().any(|x| !plain(&x.file)) {
+                        bail!(
+                            "device {}: linux image file names must be plain names",
+                            d.id
+                        );
+                    }
+                    if !img.parts.is_empty() && !img.urls.is_empty() {
+                        bail!(
+                            "device {}: the linux image has both urls and parts; the parts carry the urls",
+                            d.id
+                        );
                     }
                 }
             }
@@ -494,6 +634,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bundled_systems_match_nanos_list() {
+        // systems.yaml is generated from mods/nano-systems.txt by
+        // installer/tools/gen_systems.py; this holds it current.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../mods/nano-systems.txt");
+        let text = std::fs::read_to_string(&path).unwrap();
+        // Folder and extensions both: the extensions decide where ROMs
+        // go, so a stale or hand-edited list must fail here, not only
+        // in CI's `gen_systems.py --check`. The parsing mirrors the
+        // generator: `exts=` once, comma-split, `.d64`/`.ciso` dropped
+        // (another system's format; see the generator), duplicates out.
+        let want: Vec<(String, Vec<String>)> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let folder = l.split_whitespace().next().unwrap().to_string();
+                let mut found = l.split_whitespace().filter_map(|w| w.strip_prefix("exts="));
+                let mut exts: Vec<String> = Vec::new();
+                if let Some(list) = found.next() {
+                    assert!(found.next().is_none(), "{folder} lists exts= twice");
+                    for e in list.split(',') {
+                        if e.eq_ignore_ascii_case(".d64")
+                            || e.eq_ignore_ascii_case(".ciso")
+                            || exts.iter().any(|x| x == e)
+                        {
+                            continue;
+                        }
+                        exts.push(e.to_string());
+                    }
+                }
+                (folder, exts)
+            })
+            .collect();
+        let c = Catalog::bundled().unwrap();
+        let got: Vec<(String, Vec<String>)> = c
+            .systems
+            .iter()
+            .map(|s| (s.folder.clone(), s.extensions.clone()))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
     fn bundled_catalog_loads() {
         let c = Catalog::bundled().unwrap();
         assert!(c.device("anbernic-rg-cube").is_ok());
@@ -501,5 +685,44 @@ mod tests {
             c.profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
             ["light", "medium", "heavy"]
         );
+    }
+
+    /// A published Linux image with no pinned hash is refused: it
+    /// would otherwise be written with no integrity check. No image
+    /// published (the user chooses a file) needs no hash, and a
+    /// published image with its hash loads.
+    #[test]
+    fn published_linux_image_requires_its_sha256() {
+        let device = |linux: &str| {
+            format!(
+                "id: d\nname: Dev\nmaker: M\nsoc: S\ndisplay: \"1x1\"\n\
+                 status: candidate\n\
+                 hardware: {{ android_api: 0, armv82: false, vulkan: false, \
+                 ram_gb: 2, gpu: g }}\n\
+                 support: {{ build: candidate, boot: candidate, \
+                 install: {{ linux: untested }} }}\n\
+                 linux:\n{linux}\
+                 guides: {{ unlock: {{ route: none, steps: [] }} }}\n"
+            )
+        };
+        let load = |linux: &str| {
+            Catalog::from_files(vec![
+                ("catalog.yaml".into(), "version: t\nrelease: R\n".into()),
+                ("devices/d.yaml".into(), device(linux)),
+            ])
+        };
+        let image = "  image: { file: thimsy.img, approx_size: 1, \
+                     urls: [\"https://example.invalid/thimsy.img\"] }\n  \
+                     min_card_bytes: 4294967296\n  profiles: [small]\n";
+        let err = load(image).unwrap_err();
+        assert!(err.to_string().contains("image_sha256"), "{err}");
+        // The same image pinned by its hash loads.
+        let pinned = format!(
+            "{image}  image_sha256: \"{}\"\n",
+            "0123456789abcdef".repeat(4)
+        );
+        assert!(load(&pinned).is_ok());
+        // No image published: no hash needed.
+        assert!(load("  min_card_bytes: 4294967296\n  profiles: [small]\n").is_ok());
     }
 }

@@ -66,13 +66,11 @@
     {"system": "wonderswan", "core": "mednafen_wswan"},
     {"system": "wonderswancolor", "core": "mednafen_wswan"},
     {"system": "pico8", "core": "fake08"},
-    {"system": "3do", "core": "opera"},
-    {"system": "saturn", "core": "yabasanshiro"},
-    {"system": "saturn", "core": "mednafen_saturn", "devices": {"families": ["rk3588", "sm8250", "sm8550", "sm8650", "sm8750"]}}
+    {"system": "3do", "core": "opera"}
   ],
   "notes": [
     "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is DraStic's (drastic.json), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
-    "saturn follows nano-144's yaba2-2 (Beetle Saturn is the Saturn default) wherever mednafen-saturn.json shows Beetle Saturn: the strong families. Everywhere else the light yabasanshiro core stays the default until the owner settles weak devices (yaba2-4); the families list here is mednafen-saturn.json's devices block, kept equal by test_emulator_defs.py (W39-SYNC035B).",
+    "saturn's Linux default is the YabaSanshiro 2 standalone (yabasanshiro2.json, CU-YABA2-LINUX-1) on every family; Beetle Saturn (mednafen-saturn.json, strong families) and the yabasanshiro core stay picks. Android's Saturn default is unchanged (Beetle where it shows, yaba2-2).",
     "Phase 0 measurements may add a device-specific default here (CU-CORES-3): gpsp for gba on rk3326 if mgba is short of full speed there.",
     "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",
     "The hook is linked into RetroArch's drm_ctx (docs/linux/overlay.md). Rotation mode none, here and in every other retroarch-kind definition: RetroArch turns its own picture by video_rotation, which Nano writes into the per-launch append config (CU-W40-D2-4); mode hook would have the plane hook's copy turn it a second time (CU-W40-D4-4), and the Linux launcher reads a retroarch-kind launch as none whatever is written (test_emulator_defs.py)."

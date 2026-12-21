@@ -40,6 +40,27 @@ class FakeEngine extends Engine {
   /// Linux: whether the udev rule is missing (`drivers` says `missing`).
   bool linuxRuleMissing;
 
+  /// When set, the next Linux card/storage/preseed call fails with this
+  /// error (e.g. `drive_protected`, `drive_changed`); cleared once used.
+  ErrorEvent? cardFailure;
+  ErrorEvent? storageFailure;
+  ErrorEvent? preseedFailure;
+
+  /// The identity the fake drive reports (`drive_serial`); tests
+  /// change it between check and write to stand in for a swapped
+  /// same-size card. Null: the host reports none.
+  String? cardSerial = 'FAKE-CARD-0001';
+
+  /// The image hash the fake check reports (`image_sha256`); tests
+  /// change it between check and write for a swapped image file. The
+  /// real check always reports the hash of the image it checked.
+  String? cardImageSha =
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+  /// The identity token the fake storage root reports (`root_id`);
+  /// tests change it between preview and Prepare for a swapped card.
+  String? storageRootId = 'fake-root-1';
+
   /// Windows: whether Unisoc's USB driver is installed (after `drivers --install`).
   bool _driverInstalled = false;
 
@@ -127,6 +148,58 @@ class FakeEngine extends Engine {
     'notes': ['Thimsy is built for this device first.'],
     'blocks': <String>[],
     'host_message': null,
+  };
+
+  /// Linux boot-card devices (candidate, untested), as the real catalog
+  /// lists the RG ARC-D/S: `linux: true` with their preseed profiles.
+  static const _arcD = {
+    'id': 'anbernic-rg-arc-d',
+    'name': 'Anbernic RG ARC-D',
+    'maker': 'Anbernic',
+    'soc': 'Rockchip RK3566',
+    'display': '480×640',
+    'status': 'candidate',
+    'linux': true,
+    'linux_profiles': ['small', 'medium'],
+    'linux_bl31_swap': true,
+    'linux_min_card_bytes': 4294967296,
+    'support': {
+      'build': 'candidate',
+      'boot': 'candidate',
+      'install': {
+        'windows': 'none',
+        'linux': 'untested',
+        'macos': 'none',
+        'android': 'none',
+      },
+    },
+    'notes': <String>[],
+    'blocks': <String>[],
+  };
+
+  static const _arcS = {
+    'id': 'anbernic-rg-arc-s',
+    'name': 'Anbernic RG ARC-S',
+    'maker': 'Anbernic',
+    'soc': 'Rockchip RK3566',
+    'display': '480×640',
+    'status': 'candidate',
+    'linux': true,
+    'linux_profiles': ['small'],
+    'linux_bl31_swap': true,
+    'linux_min_card_bytes': 4294967296,
+    'support': {
+      'build': 'candidate',
+      'boot': 'candidate',
+      'install': {
+        'windows': 'none',
+        'linux': 'untested',
+        'macos': 'none',
+        'android': 'none',
+      },
+    },
+    'notes': <String>[],
+    'blocks': <String>[],
   };
 
   static const _rp4 = {
@@ -323,7 +396,7 @@ class FakeEngine extends Engine {
     'type': 'catalog',
     'version': '0.1.0-fake',
     'host': host,
-    'devices': [_rgCube, _rp4, _rg557, _e6, _rg406h, _rg405m, ..._more],
+    'devices': [_rgCube, _arcD, _arcS, _rp4, _rg557, _e6, _rg406h, _rg405m, ..._more],
     'profiles': [
       {
         'id': 'light',
@@ -816,6 +889,175 @@ class FakeEngine extends Engine {
           : host == 'windows'
           ? "Unisoc's USB driver will be installed for 1782:4d00 the first time you flash"
           : 'No udev rule gives access to 1782:4d00',
+    });
+  }
+
+  @override
+  EngineRun sdcardWrite({
+    required String device,
+    required String image,
+    required String drive,
+    required int confirmSize,
+    bool dryRun = false,
+    String? confirmSerial,
+    String? expectSha256,
+  }) {
+    calls.add(
+      'sdcard-write $device $image $drive $confirmSize'
+      '${confirmSerial == null ? '' : ' confirm-serial=$confirmSerial'}'
+      '${expectSha256 == null ? '' : ' expect-sha256=$expectSha256'}'
+      '${dryRun ? ' dry-run' : ''}',
+    );
+    final failure = cardFailure;
+    cardFailure = null;
+    // The identity binding, as the real engine: the write repeats the
+    // check's serial (empty for none), and a different drive at the
+    // same path is refused before anything is erased.
+    final swapped = confirmSerial != null && confirmSerial != (cardSerial ?? '');
+    final imageSwapped = expectSha256 != null && expectSha256 != cardImageSha;
+    // Real-card writing is a Linux-host job for now.
+    final error =
+        failure ??
+        (imageSwapped
+            ? const ErrorEvent(
+                code: 'hash_mismatch',
+                message: 'the Linux image has a different sha256',
+              )
+            : swapped
+            ? const ErrorEvent(
+                code: 'drive_changed',
+                message: 'that is not the drive that was checked',
+              )
+            : host != 'linux'
+            ? const ErrorEvent(
+                code: 'unsupported_host',
+                message: 'Writing a boot card needs a Linux computer for now.',
+              )
+            : null);
+    return _script(
+      () => [
+        if (error != null) ...[
+          error,
+          ResultEvent(false, {'type': 'result', 'ok': false}),
+        ] else if (dryRun)
+          ResultEvent(true, {
+            'type': 'result',
+            'ok': true,
+            'dry_run': true,
+            'drive_serial': cardSerial,
+            'image_sha256': cardImageSha,
+            'games_bytes': confirmSize ~/ 2,
+            'games_adopted': false,
+            'bl31_swap_required': true,
+          })
+        else ...[
+          const StageEvent('write_card', 'Writing the boot card'),
+          const ProgressEvent(
+            stage: 'write_card',
+            label: 'Writing',
+            done: 1,
+            total: 2,
+          ),
+          const StageEvent('verify_card', 'Checking the card'),
+          ResultEvent(true, {
+            'type': 'result',
+            'ok': true,
+            'image_bytes': 2147483648,
+            'image_sha256': cardImageSha ?? 'fake',
+            'drive_serial': cardSerial,
+            'games_bytes': confirmSize ~/ 2,
+            'games_adopted': false,
+            'bl31_swap_required': true,
+          }),
+        ],
+      ],
+      // A dry run writes no log file, like the real engine.
+      log: dryRun ? null : _logPath('sdcard-write', device),
+    );
+  }
+
+  @override
+  EngineRun storage({
+    required String root,
+    String? packins,
+    String? roms,
+    String? bios,
+    bool dryRun = false,
+    String? confirmRootId,
+  }) {
+    calls.add(
+      'storage $root'
+      '${packins == null ? '' : ' packins=$packins'}'
+      '${roms == null ? '' : ' roms=$roms'}'
+      '${bios == null ? '' : ' bios=$bios'}'
+      '${confirmRootId == null ? '' : ' confirm-root-id=$confirmRootId'}'
+      '${dryRun ? ' dry-run' : ''}',
+    );
+    // The preview binding, as the real engine.
+    final swapped =
+        confirmRootId != null && confirmRootId != (storageRootId ?? '');
+    final failure =
+        storageFailure ??
+        (swapped
+            ? const ErrorEvent(
+                code: 'drive_changed',
+                message: 'that is not the card that was previewed',
+              )
+            : null);
+    storageFailure = null;
+    return _script(
+      () => [
+        const StageEvent('storage_layout', 'Preparing storage'),
+        const StageEvent('storage_copy', 'Preparing storage'),
+        if (failure != null) ...[
+          failure,
+          ResultEvent(false, {'type': 'result', 'ok': false}),
+        ] else
+          ResultEvent(true, {
+            'type': 'result',
+            'ok': true,
+            'dry_run': dryRun,
+            'root_id': storageRootId,
+            'folders_made': ['ES-DE', 'ROMs/gb', 'bios'],
+            'copied': ['ROMs/gb/game.gb', 'bios/scph1001.bin'],
+            'kept_identical': ['ES-DE/gamelists/gb/gamelist.xml'],
+            'kept_changed': ['ROMs/gb/notes.txt'],
+            'unplaced': ['mystery.zip'],
+          }),
+      ],
+      log: dryRun ? null : _logPath('storage', ''),
+    );
+  }
+
+  @override
+  Future<ResultEvent> preseed({
+    required String device,
+    required String profile,
+    required String root,
+    bool force = false,
+  }) async {
+    calls.add('preseed $device $profile $root${force ? ' force' : ''}');
+    await _tick();
+    final failure = preseedFailure;
+    preseedFailure = null;
+    if (failure != null) {
+      throw EngineException(failure, logPath: _logPath('preseed', device));
+    }
+    final profiles = DeviceInfo.fromJson(_device(device)).linuxProfiles;
+    if (!profiles.contains(profile)) {
+      throw EngineException(
+        ErrorEvent(
+          code: 'profile_unavailable',
+          message: '$profile is not offered for $device',
+        ),
+        logPath: _logPath('preseed', device),
+      );
+    }
+    return ResultEvent(true, {
+      'type': 'result',
+      'ok': true,
+      'path': '$root/thimsy/install.json',
+      'profile': profile,
     });
   }
 }

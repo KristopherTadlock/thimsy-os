@@ -462,6 +462,8 @@ struct ReaderPaths {
     std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
     std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
     std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
+    std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
+                                      // button names); "": the Android app's keymap and codes
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

@@ -1,4 +1,5 @@
 //! Cross-module unit tests on synthetic firmware.
+mod bl31_cli;
 mod build;
 mod catalog;
 mod events;
@@ -11,4 +12,5 @@ mod parity;
 mod resolve;
 mod runlog;
 mod samples;
+mod sdcard_cli;
 mod tools;

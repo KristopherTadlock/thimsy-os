@@ -240,6 +240,10 @@ std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 bool romSeedInstalled(const std::string& package) {
     return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
 }
+bool romSeedWriterOnPlatform(const std::string& package) {
+    return package == "com.retroarch.aarch64" || package == "com.flycast.emulator" ||
+           package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold";
+}
 std::string romSeedSettingsFile(const std::string& package) {
     return nanolinux::romSeedSettingsFileFor(defs(), package);
 }

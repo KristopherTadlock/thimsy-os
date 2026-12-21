@@ -1,0 +1,267 @@
+/* Copyright 2026 Thimsy OS
+ *
+ * This file is part of YabaSanshiro (Thimsy's Linux frontend).
+ *
+ * YabaSanshiro is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * The Linux frontend's settings file: key=value lines, '#' comments.
+ * The defaults are the Android app's (readPreferences in Yabause.kt), so a
+ * game runs the same on both builds until the owner changes a setting.
+ * Pure parsing, no SDL and no core headers, so a host test can compile it.
+ */
+#ifndef YABA_LINUX_CONFIG_H
+#define YABA_LINUX_CONFIG_H
+
+#include <cstdlib>
+#include <string>
+
+struct YabaLinuxConfig {
+  int filter = 0;             /* pref_filter: 0 none .. 6 CRT NewPixie, 7 custom (patch 0010) */
+  std::string custom_shader;  /* pref_custom_shader: a RetroArch shader/preset path */
+  int aspect_rate = 0;        /* 0 original, 1 4:3, 2 16:9, 3 full */
+  int resolution = 0;         /* 0 native, 1 4x, 2 2x, 3 original, 4 720p, 5 1080p */
+  int rbg_resolution = 0;
+  int frame_limit = 0;        /* 0 60 Hz, 1 unlimited, 2 120 Hz */
+  bool frameskip = true;      /* auto frame skip (the struct's frameskip stays 0) */
+  bool analog_pad = false;    /* 3D pad instead of the digital pad */
+  bool fps = false;
+  std::string bios;           /* a file name in the bios folder; empty: the built-in BIOS */
+  int cart = 7;               /* CART_DRAM32MBIT */
+  int volume = 100;           /* percent, handed to ScspSetVolume */
+  bool auto_state_save = false; /* F8 saves a state first, as the app's Exit does */
+};
+
+inline std::string yabaTrim(const std::string& s) {
+  size_t b = s.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) return "";
+  size_t e = s.find_last_not_of(" \t\r\n");
+  return s.substr(b, e - b + 1);
+}
+
+/* An integer in [lo, hi], or the fallback when the text is not one. */
+inline int yabaConfigInt(const std::string& text, int lo, int hi, int fallback) {
+  if (text.empty()) return fallback;
+  char* end = nullptr;
+  long v = std::strtol(text.c_str(), &end, 10);
+  if (!end || *end || v < lo || v > hi) return fallback;
+  return (int)v;
+}
+
+inline bool yabaConfigBool(const std::string& text, bool fallback) {
+  if (text == "1" || text == "true" || text == "yes" || text == "on") return true;
+  if (text == "0" || text == "false" || text == "no" || text == "off") return false;
+  return fallback;
+}
+
+/* Parse settings text into cfg (starting from the defaults). Unknown keys
+ * are ignored, so a file written by a newer build still loads. */
+inline void yabaParseConfig(const std::string& text, YabaLinuxConfig* cfg) {
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    size_t nl = text.find('\n', pos);
+    std::string line = yabaTrim(text.substr(pos, nl == std::string::npos ? nl : nl - pos));
+    pos = nl == std::string::npos ? text.size() + 1 : nl + 1;
+    if (line.empty() || line[0] == '#' || line[0] == '[') continue;
+    size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    std::string key = yabaTrim(line.substr(0, eq));
+    std::string val = yabaTrim(line.substr(eq + 1));
+    if (key == "filter") cfg->filter = yabaConfigInt(val, 0, 7, cfg->filter);
+    else if (key == "custom_shader") cfg->custom_shader = val;
+    else if (key == "aspect_rate") cfg->aspect_rate = yabaConfigInt(val, 0, 3, cfg->aspect_rate);
+    else if (key == "resolution") cfg->resolution = yabaConfigInt(val, 0, 5, cfg->resolution);
+    else if (key == "rbg_resolution") cfg->rbg_resolution = yabaConfigInt(val, 0, 5, cfg->rbg_resolution);
+    else if (key == "frame_limit") cfg->frame_limit = yabaConfigInt(val, 0, 2, cfg->frame_limit);
+    else if (key == "frameskip") cfg->frameskip = yabaConfigBool(val, cfg->frameskip);
+    else if (key == "analog_pad") cfg->analog_pad = yabaConfigBool(val, cfg->analog_pad);
+    else if (key == "fps") cfg->fps = yabaConfigBool(val, cfg->fps);
+    else if (key == "bios") cfg->bios = val;  /* "" or "builtin": the built-in BIOS */
+    else if (key == "cart") cfg->cart = yabaConfigInt(val, 0, 16, cfg->cart);
+    else if (key == "volume") cfg->volume = yabaConfigInt(val, 0, 100, cfg->volume);
+    else if (key == "auto_state_save") cfg->auto_state_save = yabaConfigBool(val, cfg->auto_state_save);
+  }
+}
+
+/* The settings file the frontend writes when there is none: every key at its
+ * default, so the owner can edit it in place. */
+inline std::string yabaDefaultConfigText() {
+  return "# YabaSanshiro 2 on Linux (Thimsy's build). The defaults are the Android\n"
+         "# app's; edit a value and restart the game.\n"
+         "filter=0\n"
+         "custom_shader=\n"
+         "aspect_rate=0\n"
+         "resolution=0\n"
+         "rbg_resolution=0\n"
+         "frame_limit=0\n"
+         "frameskip=1\n"
+         "analog_pad=0\n"
+         "fps=0\n"
+         "bios=\n"
+         "cart=7\n"
+         "volume=100\n"
+         "auto_state_save=0\n";
+}
+
+/* Every key of yabaDefaultConfigText() that `text` does not set, appended
+ * (the file the BIOS installer made holds bios= alone; the owner edits the
+ * file in place, so every key belongs in it). What is there is kept byte for
+ * byte; returns `text` unchanged when nothing is missing. */
+inline std::string yabaCompleteConfig(const std::string& text) {
+  /* The keys a settings text sets, as "\nkey\n...". */
+  auto keysOf = [](const std::string& t) {
+    std::string keys = "\n";
+    size_t pos = 0;
+    while (pos < t.size()) {
+      size_t nl = t.find('\n', pos);
+      std::string line = yabaTrim(t.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+      pos = nl == std::string::npos ? t.size() : nl + 1;
+      size_t eq = line.find('=');
+      if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+      keys += yabaTrim(line.substr(0, eq)) + "\n";
+    }
+    return keys;
+  };
+  const std::string have = keysOf(text);
+  const std::string defaults = yabaDefaultConfigText();
+  std::string missing;
+  size_t pos = 0;
+  while (pos < defaults.size()) {
+    size_t nl = defaults.find('\n', pos);
+    std::string line = defaults.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+    pos = nl == std::string::npos ? defaults.size() : nl + 1;
+    size_t eq = line.find('=');
+    if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+    if (have.find("\n" + line.substr(0, eq) + "\n") == std::string::npos) missing += line + "\n";
+  }
+  if (missing.empty()) return text;
+  std::string out = text;
+  if (!out.empty() && out.back() != '\n') out += '\n';
+  return out + missing;
+}
+
+/* The pad keys of the app's keymap_v2.json the frontend plays (MENU is the
+ * app's in-game menu, which the Linux frontend does not have), in the app's
+ * order (PadManagerV16 loadSettings), and their defaults as SDL
+ * game-controller names (C the right shoulder, Z the left, as loadDefault). */
+enum YabaPadSlot {
+  kYabaUp, kYabaDown, kYabaLeft, kYabaRight, kYabaLTrig, kYabaRTrig, kYabaStart,
+  kYabaA, kYabaB, kYabaC, kYabaX, kYabaY, kYabaZ,
+  kYabaAnX, kYabaAnY, kYabaAnL, kYabaAnR, kYabaPadSlots
+};
+inline const char* yabaPadKey(int slot) {
+  static const char* const kKeys[kYabaPadSlots] = {
+      "BUTTON_UP", "BUTTON_DOWN", "BUTTON_LEFT", "BUTTON_RIGHT", "BUTTON_LEFT_TRIGGER",
+      "BUTTON_RIGHT_TRIGGER", "BUTTON_START", "BUTTON_A", "BUTTON_B", "BUTTON_C", "BUTTON_X",
+      "BUTTON_Y", "BUTTON_Z", "PERANALOG_AXIS_X", "PERANALOG_AXIS_Y", "PERANALOG_AXIS_LTRIGGER",
+      "PERANALOG_AXIS_RTRIGGER"};
+  return slot >= 0 && slot < kYabaPadSlots ? kKeys[slot] : "";
+}
+inline const char* yabaPadDefault(int slot) {
+  static const char* const kDefaults[kYabaPadSlots] = {
+      "dpup", "dpdown", "dpleft", "dpright", "lefttrigger", "righttrigger", "start",
+      "a", "b", "rightshoulder", "x", "y", "leftshoulder",
+      "leftx", "lefty", "lefttrigger", "righttrigger"};
+  return slot >= 0 && slot < kYabaPadSlots ? kDefaults[slot] : "";
+}
+
+/* An SDL game-controller button or axis name (SDL_GameControllerGetButtonFromString's and
+ * ...GetAxisFromString's), the values keymap_v2.json may hold. */
+inline bool yabaPadName(const std::string& name) {
+  static const char* const kNames[] = {
+      "a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder",
+      "rightshoulder", "dpup", "dpdown", "dpleft", "dpright", "misc1", "paddle1", "paddle2",
+      "paddle3", "paddle4", "touchpad", "leftx", "lefty", "rightx", "righty", "lefttrigger",
+      "righttrigger"};
+  for (const char* n : kNames)
+    if (name == n) return true;
+  return false;
+}
+
+/* A JSON string literal at text[*pos] (the opening quote), its value unescaped; false when there
+ * is none. Only what a keymap holds needs reading: \" \\ \/ and the one-letter escapes. */
+inline bool yabaJsonString(const std::string& text, size_t* pos, std::string* out) {
+  if (*pos >= text.size() || text[*pos] != '"') return false;
+  out->clear();
+  for (size_t i = *pos + 1; i < text.size(); i++) {
+    char c = text[i];
+    if (c == '"') {
+      *pos = i + 1;
+      return true;
+    }
+    if (c == '\\') {
+      if (++i >= text.size()) return false;
+      char e = text[i];
+      *out += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
+      continue;
+    }
+    *out += c;
+  }
+  return false;
+}
+
+/* The frontend's pad map from keymap_v2.json's text: names[slot] is the SDL name the slot reads.
+ * Every slot starts at its default; a key whose value is a known SDL name replaces it (the last
+ * such value of a repeated key wins, as org.json keeps); anything else -- an unknown name, a
+ * number, a key the frontend does not play (MENU), text that is not a JSON object -- keeps the
+ * default. Returns false when the text is not a JSON object at all. */
+inline bool yabaParseKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
+  for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
+  size_t pos = text.find_first_not_of(" \t\r\n");
+  if (pos == std::string::npos || text[pos] != '{') return false;
+  pos++;
+  for (;;) {
+    pos = text.find_first_not_of(" \t\r\n,", pos);
+    if (pos == std::string::npos) return false;
+    if (text[pos] == '}') return true;
+    std::string key, value;
+    if (!yabaJsonString(text, &pos, &key)) return false;
+    pos = text.find_first_not_of(" \t\r\n", pos);
+    if (pos == std::string::npos || text[pos] != ':') return false;
+    pos = text.find_first_not_of(" \t\r\n", pos + 1);
+    if (pos == std::string::npos) return false;
+    if (text[pos] == '"') {
+      if (!yabaJsonString(text, &pos, &value)) return false;
+      for (int s = 0; s < kYabaPadSlots; s++)
+        if (key == yabaPadKey(s) && yabaPadName(value)) names[s] = value;
+    } else {
+      /* A number, true/false/null: not a pad name; skip to the next member. */
+      size_t end = text.find_first_of(",}", pos);
+      if (end == std::string::npos) return false;
+      pos = end;
+    }
+  }
+}
+
+/* The keymap the frontend writes when there is none: the defaults above. */
+inline std::string yabaDefaultKeymapText() {
+  std::string out = "{\n";
+  for (int s = 0; s < kYabaPadSlots; s++) {
+    out += "  \"";
+    out += yabaPadKey(s);
+    out += "\": \"";
+    out += yabaPadDefault(s);
+    out += s + 1 < kYabaPadSlots ? "\",\n" : "\"\n";
+  }
+  return out + "}\n";
+}
+
+/* A game code as a folder name: the disc's item number, with anything that
+ * is not a plain file-name character replaced, never empty, never a dot
+ * name. The app keeps states under the code as read; a code from a disc is
+ * not trusted as a path on Linux. */
+inline std::string yabaStateDirName(const std::string& code) {
+  std::string out;
+  for (char c : code) {
+    bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_';
+    out += ok ? c : '_';
+  }
+  while (!out.empty() && out.front() == '_') out.erase(out.begin());
+  while (!out.empty() && out.back() == '_') out.pop_back();
+  return out.empty() ? "unknown" : out;
+}
+
+#endif

@@ -81,6 +81,7 @@ std::string biosManifestDir() { return android::nanobios::Layout().manifestDir; 
 
 // As Linux: the host seeds nothing, and RetroArch's "default" folders put files beside the content.
 bool romSeedInstalled(const std::string& /*package*/) { return false; }
+bool romSeedWriterOnPlatform(const std::string& /*package*/) { return true; }
 // Never ready: the firmware's test (Android's storage and bridge keys) never passed on a host either.
 bool romSeedReady() { return false; }
 std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
