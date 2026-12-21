@@ -3030,3 +3030,12 @@ Slice 01 (mechanics) merged nano-144 e71728c4; shared code is in, Linux wiring r
 - [x] 9. Xbox triggers/axes + owner identity decision (045e:0b13 vs 5448:0001) — host audit CU-SYNC54-15, identity unchanged pending owner.
 - [x] 10. Wii/DS/3DS/Dolphin/Azahar/Yaba standalone wave (Q-21/Q-23b/Q-25) — inert-on-Linux verified CU-SYNC54-16, packages owner-gated.
 - [x] 11. Audio-resume gate-lift audit; AudioFlinger mechanism stays Android exception (CU-SYNC54-17, device audibility owed).
+
+## Linux parity 16: sharp bilinear set once (SYNC56, 2026-12-21)
+nano-144 1db06f9f merged (owner54, owner54-7, bmapsize56; DECISIONS.md CU-SYNC56-1 to 9, PARITY PA-260 to PA-264). Written, uncompiled on the PC (CI's host suites build it).
+- [x] Merge nano-144 1db06f9f with `import-patch --old e71728c4`; once, onceFile and json_keys in `NanoProvisionFile` with host tests; owner54-6's shader copy and owner54-7's app refresh behind the HotkeyPaths and Apps seams.
+- [x] Linux rules for RetroArch (`global.glslp`, `video_shader_enable`) and PPSSPP (`PostShader1`); Thimsy's shader in `shaders_glsl/thimsy`; PPSSPP's asset guard.
+- [ ] YabaSanshiro 2's rule in #119 (CU-SYNC56-9): the rule with its template, `/storage/.config/yabasanshiro2` in S00base's tree, #119's own pin.
+- [ ] Device checks (RG ARC-D / ARC-S): first RetroArch game sharp bilinear and RetroArch's Shaders menu shows the global preset; shader off and saved stays off after a restart; first PPSSPP game at 1x shows Sharp Bilinear Upscaler first, removed stays removed; a Global Shader (CRT Simple) over a RetroArch game: both apply, no crash; Button Map on a pad with no binds opens on the table, thicker leader lines.
+- [ ] First build: `ppsspp.mk`'s `[UpscaleSharpBilinear]` guard passes on PPSSPP 2.0's assets; the retroarch recipe installs `shaders_glsl/thimsy/sharp-bilinear-simple.glslp`.
+- [ ] Ratchets left from the merge (CU-SYNC56-6): `azaharDriverListed`'s `/data` and `/system` literals and `NanoAppRefresh.h`'s `kAppsList` in `[core]`'s count.
