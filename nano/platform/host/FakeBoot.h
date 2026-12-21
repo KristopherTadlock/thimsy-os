@@ -20,6 +20,10 @@
 // {"ev":"boot","op":"hand_over","overlay":true|false}, closes the fd it is given and ends the process
 // with status 0. Nothing waits: the store is opened before Nano starts (HostPlatform.cpp), so the
 // settings are loaded, and the fake audio needs no service. Every call is recorded.
+// Quick Resume at boot (parity-07) answers as the firmware does (a preview, always allowed, always
+// ready), or, with the config's "quick_resume_boot": "linux", as Linux's does: no preview, allowed
+// only while persist.thimsy.qr.closed is "graceful" (the session's record of a saved close), and
+// ready at once (Linux's drive check is platform/linux/Boot.cpp's, tested by boot_test).
 #pragma once
 
 #include <memory>
@@ -41,7 +45,7 @@ struct BootRecord {
     int qrReadyChecks = 0;     // quickResumeReady()
 };
 
-std::unique_ptr<nanoplat::Boot> createFakeBoot(bool nanoOwnsBootScreen);
+std::unique_ptr<nanoplat::Boot> createFakeBoot(bool nanoOwnsBootScreen, bool linuxQuickResume = false);
 
 // The record of the most recently made fake boot (zeros before one is made).
 BootRecord bootRecord();

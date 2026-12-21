@@ -45,6 +45,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
+| `expect_no_launch` | `true` | fails if the fake launcher recorded a launch since this Nano process started, or since the launch the last `expect_launch` matched (put a `wait_ms` before it) |
 | `expect_shader` | `{"enabled": bool, "type": name\|"off"\|"unknown", "params": {suffix: number}, "orientation": "auto"\|"vertical"\|"horizontal"}` | waits until libthimsy-shade's runner reads these from the jail's store: `thimsy-shade-settings` (`make -C linux/src/libthimsy-shade tools`), named by `THIMSY_SHADE_SETTINGS`, on `persist.props` and the run dir |
 | `press` | key name or code | key down, `hold_ms` (default 80), key up, each followed by `SYN_REPORT` |
 | `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
@@ -78,9 +79,12 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `emulators`: `{"cores": [...], "apps": [...], "defaults": [{"system", "core", "package",
   "intent"}]}`, the emulators that run here and the image's defaults (`FakeEmulators.h`, W8-EMU).
   Left out, no core and no app runs, so a scenario that launches lists its core.
+- `quick_resume`: `"firmware"` (the default) or `"linux"`: whose Quick Resume answers at boot the fake
+  boot gives (`FakeBoot.h`, parity-07): the firmware's (a preview, always allowed, always ready) or
+  Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
 - `caps`: `NanoPlatform.h`'s Caps as the host answers them, by their enumerator names
   (`FakeCapabilities.h`): `{"GlobalShaders": bool, "ShaderStatusEveryCustomType": bool,
-  "CustomShaders": bool}`, or `"linux"` for Linux's shader answers (true, true, false). Unset Caps
+  "CustomShaders": bool, "QuickResume": bool}`, or `"linux"` for Linux's shader answers (true, true, false). Unset Caps
   keep the firmware's answers (the shader ones true, false, true; every other true).
 - `http`: `{"files": {"<host>/<path>": text}, "zips": {"<host>/<path>": {entry path: text}}}`, what
   the local HTTP fixture (`nano/test/host/fixtures/http/http_fixture.py`) serves. The host's fake
@@ -141,7 +145,10 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 |---|---|
 | `boot_home.jsonl` | boot to the home: the DRM path, presents, the pad opened and grabbed, a captured frame, no launch |
 | `navigate.jsonl` | presses reach Nano; it keeps presenting; nothing launches |
-| `launch_game.jsonl` | a system opened and a game launched with a core; the handshake and the ROM file; the game ends and Nano comes back with it played |
+| `launch_game.jsonl` | a system opened and a game launched with a core; the handshake and the ROM file; the game ends and Nano comes back with it played, and stays at the XMB: with Linux's Quick Resume answers the launch's prime has no saved close, so it is cleared and nothing starts again (parity-07) |
+| `quick_resume_linux.jsonl` | parity-07: armed with the session's record of a saved close, Linux's answers: no preview, the launch of the primed ROM and core with the one-shot `sys.thimsy.launch.resume`; the home after the game does not resume again |
+| `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
+| `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
 | `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
@@ -151,7 +158,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download` and `overlay_quick_menu` are first guesses at the XMB's layout,
+The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu` and `quick_resume_cap_off` are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events.
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)
@@ -166,8 +173,8 @@ SystemSettings) land, each assertion becomes one on a platform event (the fake p
 
 | File | Line | Android string | Becomes |
 |---|---|---|---|
-| `launch_game.jsonl` | 7 | shell rule `am start` | nothing: the launch already goes through the fake launcher's `launch` event |
-| `launch_game.jsonl` | 20 | `expect_no_shell`: `settings put`, `pm uninstall` | no `shell` event at all |
+| `launch_game.jsonl` | 10 | shell rule `am start` | nothing: the launch already goes through the fake launcher's `launch` event |
+| `launch_game.jsonl` | 23 | `expect_no_shell`: `settings put`, `pm uninstall` | no `shell` event at all |
 | `launch_recent_fallback.jsonl` | 19 | `expect_no_shell`: `settings put`, `pm uninstall` | no `shell` event at all |
 | `setting_persisted.jsonl` | 7 | (was: shell rules `settings put system font_scale `, `settings get `) | done (W6-caps): no shell rules; the fake `Settings` keeps the font scale |
 | `setting_persisted.jsonl` | 18 | (was: `shell` event with rule 0, `settings put system font_scale`) | done (W6-caps): the fake `Settings` event `{"ev": "setting", "op": "put", "source": "system", "key": "font_scale"}`, and `expect_no_shell` `settings ` |

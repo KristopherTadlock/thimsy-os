@@ -2716,6 +2716,7 @@
    "includes": [
     "nano:platform/host/FakeBoot.h",
     "nano:platform/host/HostControl.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -5291,6 +5292,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Boot.h",
     "nano:platform/host/FakeBoot.h",
+    "nano:platform/host/HostConfig.h",
     "nano:platform/host/HostControl.h",
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h",

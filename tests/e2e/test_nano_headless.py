@@ -118,6 +118,13 @@ class ScenarioFormat(util.TestCase):
         self.assertIn("expect_persist", kinds["setting_persisted.jsonl"])
         self.assertIn("capture", kinds["boot_home.jsonl"])
         self.assertIn("press", kinds["navigate.jsonl"])
+        # parity-07's (docs/linux/design/parity-07-quick-resume.md, Testing): the Linux branch of the
+        # boot resume, a prime with no saved close, no Quick Resume without the Cap, and the home
+        # coming back after a game without starting it again.
+        self.assertIn("expect_launch", kinds["quick_resume_linux.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_stale.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_cap_off.jsonl"])
+        self.assertIn("expect_no_launch", kinds["launch_game.jsonl"])
 
     def test_errors(self):
         bad = [
@@ -166,6 +173,10 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"feed": [{"event": [1, 2]}]}',
             '{"boot": {}}\n{"feed": [{"event": [70000, 1, 1]}]}',
             '{"boot": {}}\n{"feed": [{"key": "A"}]}',
+            '{"boot": {"quick_resume": "android"}}',                # parity-07: firmware or linux
+            '{"boot": {"quick_resume": true}}',
+            '{"boot": {}}\n{"expect_no_launch": false}',
+            '{"boot": {"caps": {"QuickResume": "no"}}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -240,6 +251,15 @@ class ScenarioFormat(util.TestCase):
                          {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False})
         boot = nano_scenario.parse('{"boot": {"caps": {"CustomShaders": false}}}')[0]["boot"]
         self.assertEqual(nano_scenario.host_config(boot)["caps"], {"CustomShaders": False})
+        # parity-07: the fake boot's Quick Resume answers, the firmware's unless the scenario says
+        # "linux"; and Cap::QuickResume by its name.
+        self.assertNotIn("quick_resume_boot", nano_scenario.host_config({}))
+        boot = nano_scenario.parse('{"boot": {"quick_resume": "firmware"}}')[0]["boot"]
+        self.assertNotIn("quick_resume_boot", nano_scenario.host_config(boot))
+        boot = nano_scenario.parse('{"boot": {"quick_resume": "linux", "caps": {"QuickResume": false}}}')[0]["boot"]
+        cfg = nano_scenario.host_config(boot)
+        self.assertEqual(cfg["quick_resume_boot"], "linux")
+        self.assertEqual(cfg["caps"], {"QuickResume": False})
 
     def test_shader_settings(self):
         """expect_shader against thimsy-shade-settings' output (libthimsy-shade/tools)."""

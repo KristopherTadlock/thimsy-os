@@ -156,6 +156,7 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     std::unique_ptr<nanoplat::Volumes> volumes = makeFakeVolumes(cfg.volumes);   // G7-volumes
     std::unique_ptr<nanoplat::Network> net = createFakeNetwork(cfg.network);   // G7-net
     const bool nanoOwnsBootScreen = cfg.nanoOwnsBootScreen;   // W6-boot
+    const bool linuxQuickResume = cfg.linuxQuickResume;       // parity-07
     std::unique_ptr<nanoplat::Capabilities> caps = createFakeCapabilities(cfg.caps);   // W6-caps
     std::unique_ptr<nanoplat::Settings> settings = createFakeSettings(cfg.settings);   // W6-caps
     std::unique_ptr<nanoplat::Emulators> emulators = makeFakeEmulators(cfg.emulators);   // W8-EMU
@@ -170,7 +171,8 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->input = createFakeInput();  // G7-input
     installMenuFeed();   // W40-D3c: the menu feed the runner's `feed` lines fill (FakeMenuFeed.h)
     platform->net = std::move(net);   // G7-net: the config's scripted networks and devices
-    platform->boot = createFakeBoot(nanoOwnsBootScreen);   // W6-boot: the config's answer; nothing waits
+    platform->boot = createFakeBoot(nanoOwnsBootScreen, linuxQuickResume);   // W6-boot: the config's answer;
+                                                                              // nothing waits
     platform->caps = std::move(caps);   // W6-caps: the firmware's answers unless the config's "caps" says
                                         // otherwise (FakeCapabilities.h)
     platform->settings = std::move(settings);   // W6-caps: the config's "settings"; tables in memory, Linux's

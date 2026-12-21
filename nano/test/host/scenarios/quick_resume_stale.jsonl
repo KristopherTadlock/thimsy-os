@@ -1,0 +1,11 @@
+# parity-07 (docs/linux/design/parity-07-quick-resume.md, Testing): a prime with no record that its
+# state was saved, as after a normal exit on an older image, a forced power-off or a close that did not
+# save. With Linux's answers the boot resume is not allowed: the home clears qr_prepared and shows the
+# XMB, with no "Quick Resuming..." splash and no launch (the owner's rule: never resume an older state).
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_rom": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc", "persist.gammaos.nano.qr_core": "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/Test Game.sfc": "not a real ROM\n", "/data/system/nano_qr_rom.txt": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc"}, "shell": {"rules": [{"match": "am start", "status": 0}]}, "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"expect_persist": {"key": "persist.gammaos.nano.qr_prepared", "equals": "0"}, "within_ms": 5000}
+{"wait_ms": 2000}
+{"expect_no_launch": true}
+{"expect_prop": {"key": "sys.thimsy.launch.resume", "nonempty": false}}
+{"expect_prop": {"key": "sys.gammaos.nano.handoff_fired", "nonempty": false}}
