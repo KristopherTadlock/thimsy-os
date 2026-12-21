@@ -6258,6 +6258,13 @@
     "nano:shade/ShadeBundle.h"
    ]
   },
+  "test/unit/shaderc/ShaderOverride_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shade/GlobalShaderModel.h",
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
   "test/unit/shaderc/ShadercCorpus_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
