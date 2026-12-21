@@ -76,6 +76,10 @@ CONFIG_RE = re.compile(r"^\s*(?:menu)?config\s+(BR2_[A-Za-z0-9_]+)\s*$")
 SOURCE_RE = re.compile(r'^\s*source\s+"\$BR2_EXTERNAL_THIMSY_PATH/([^"]+)"\s*$')
 GITHUB_RE = re.compile(r"^\$\(call github,([^,]+),([^,]+),")
 FULL_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+# Cores the Android build does not have, pinned in their recipe to an upstream release tag's commit
+# instead of mods/retroarch-cores.src.lock (an exception to decision I10, CU-PARITY03-4);
+# scripts/core_sources.py writes no line for them (its LINUX_PINNED, kept equal by test_packages).
+LINUX_PINNED_CORES = {"melondsds"}
 # A hash file's line for a file whose hash waits for its first download (pin_hashes.py fills it).
 PLACEHOLDER_RE = re.compile(r"^#\s*sha256\s+<hash>\s+(\S+)\s*$", re.M)
 
@@ -347,7 +351,14 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             repo_url = site_repository(site)
             if repo_url is None:
                 rep.error("%s: _SITE must be a github site ($(call github,...) or a .git URL)" % rel_mk)
-            if src_lock is None:
+            if core in LINUX_PINNED_CORES:
+                # Pinned in the recipe (CU-PARITY03-4); the source lock is not consulted.
+                if "TODO" in version:
+                    rep.wait("%s: _VERSION is TODO (Linux-pinned, CU-PARITY03-4)" % name)
+                elif not FULL_COMMIT_RE.match(version):
+                    rep.error("%s: _VERSION %s is not a full commit (a Linux-pinned core pins the "
+                              "release tag's commit, CU-PARITY03-4)" % (rel_mk, version))
+            elif src_lock is None:
                 cores_pending.append(core)
             elif core not in src_lock:
                 rep.error("%s: core %s has no line in mods/retroarch-cores.src.lock" % (rel_mk, core))
@@ -467,6 +478,8 @@ def sync_cores(linux: Path, repo: Path) -> int:
         mk = d / (d.name + ".mk")
         recipe = Recipe(mk)
         core = core_name(d.name, recipe)
+        if core in LINUX_PINNED_CORES:
+            continue   # pinned in its recipe, never from the lock (CU-PARITY03-4)
         commit = lock.get(core, ("", ""))[1]
         if not FULL_COMMIT_RE.match(commit):
             continue

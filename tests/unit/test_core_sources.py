@@ -82,12 +82,13 @@ class TestSourceLock(util.TestCase):
     def test_writes_every_linux_core(self):
         self.assertEqual(self.run_main(), 0)
         rows = self.rows()
-        self.assertEqual(sorted(rows), sorted(cs.LINUX_CORES))
+        self.assertEqual(sorted(rows), sorted(set(cs.LINUX_CORES) - cs.LINUX_PINNED))
         self.assertEqual(rows["snes9x"], ("https://github.com/libretro/snes9x", "short:abc1234",
                                           "snes9x_libretro_android.so.zip@" + self.snes_sha))
         self.assertEqual(rows["mgba"][1], "pending:not-in-cache")
         self.assertEqual(rows["fake08"][1], "pending:bundled")
-        self.assertEqual(rows["melondsds"][1], "pending:not-in-android-build")
+        self.assertEqual(rows["yabasanshiro"][1], "pending:not-in-android-build")
+        self.assertNotIn("melondsds", rows)   # Linux-pinned: no line (CU-PARITY03-4)
         self.assertEqual(rows["flycast"][1], "pending:not-in-lock")
         with open(self.out, encoding="utf-8") as f:
             text = f.read()
@@ -158,4 +159,4 @@ class TestRealCache(util.TestCase):
         out = self.path("src.lock")
         self.assertEqual(quiet_main(["--cache", util.TEST_CACHE, "--out", out]), 0)
         rows = cs.read_src_lock(out)
-        self.assertEqual(sorted(rows), sorted(cs.LINUX_CORES))
+        self.assertEqual(sorted(rows), sorted(set(cs.LINUX_CORES) - cs.LINUX_PINNED))
