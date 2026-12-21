@@ -1752,7 +1752,8 @@ static void scenario_shot(void) {
     char want[96];
     dev_h700();
     fk_gl_read_fill(0x11223344u);
-    CHECK(connect_game(&o, &g, 640, 480), "connected");
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected, the hook's setup done");
+    sleep_ms(50);
     game_flip(&g, 1, EVENT);
     mark = fk_log_lines();
     ov_send(&o, "shot 3\n");
