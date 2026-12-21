@@ -3668,6 +3668,7 @@
     "libthimsy:thimsy/json.h",
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Volumes.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
@@ -4048,6 +4049,7 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
    ]
   },
@@ -4391,6 +4393,7 @@
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
    ]
   },
@@ -6295,6 +6298,13 @@
   "test/unit/shaderc/ShadeBundle_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "test/unit/shaderc/ShaderOverride_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shade/GlobalShaderModel.h",
     "nano:shade/ShadeBundle.h"
    ]
   },
