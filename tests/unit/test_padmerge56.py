@@ -35,6 +35,8 @@ class Padmerge56(unittest.TestCase):
                     f"{NANO}/test/fixtures/players/cases.json",
                     f"{NANO}/test/unit/nano_test_util.h",
                     f"{GAMMAPAD}/PadSlots.h", f"{GAMMAPAD}/test/PadSlots_test.cpp",
+                    "frameworks/native/services/inputflinger/reader/include/ThimsySlot.h",
+                    "frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp",
                     f"{NANO}/NanoHotkeys.h", f"{NANO}/NanoHotkeys.cpp",
                     f"{NANO}/NanoHotkeyCombo.h"):
             cls.files[rel] = new_file(cls.patch, rel)
@@ -142,6 +144,112 @@ int main(int, char** argv) {
         self.assertIn("ROWS 37 BAD 0", ran.stdout)
         self.assertIn("ROW com.joeysretro.joey64 4 4 0", ran.stdout)
         self.assertIn("ROW runner:libretro 8 0 0", ran.stdout)
+
+    def test_eventhub_slot_helper_host_tests(self):
+        # T-E1..T-E4: phys parsing, uniqueId/descriptor raw form, controller
+        # numbering with the enable property, stale-slot release.
+        rel_h = "frameworks/native/services/inputflinger/reader/include/ThimsySlot.h"
+        rel_t = "frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp"
+        self.assertIsNotNone(self.files[rel_h])
+        self.assertIsNotNone(self.files[rel_t])
+        self.write("inputflinger/reader/include/ThimsySlot.h", self.files[rel_h])
+        self.write("inputflinger/tests/ThimsySlot_test.cpp", self.files[rel_t])
+        out = self.compile_run(
+            "thimsy_slot_test", [self.work / "inputflinger/tests/ThimsySlot_test.cpp"],
+            [ROOT / "tests/fixtures/nano_gtest"])
+        self.assertIn("0 failed", out)
+        # T-E2: the descriptor EventHub hashes is exactly this raw form.
+        for n in range(1, 17):
+            raw = f":045e:0b13:uniqueId:thimsy-player-{n}"
+            self.assertEqual(hashlib.sha1(raw.encode()).hexdigest(), descriptor(n))
+        self.assertIn("thimsySlotFromPhys", self.patch)
+        self.assertIn("closeStaleThimsySlotLocked", self.patch)
+        self.assertIn("mSlotNumbers", self.patch)
+        self.assertIn("persist.gammaos.gamepad.enable", self.patch)
+
+    def test_device_keys_built_in_pad_profiles(self):
+        data = json.loads((ROOT / "mods/device-keys.json").read_text())
+        profiles = data["devices"]
+        self.assertGreaterEqual(len(profiles), 20)
+        for profile in profiles:
+            self.assertIn("built_in_pad", profile, profile.get("id"))
+            self.assertTrue(profile["built_in_pad"].get("name"), profile.get("id"))
+        # The shipped file through gammapad's own profile selection (§5.10):
+        # the Cube picks retrogame_joypad; a simplepad picks the internal
+        # Xbox pad on the non-Bluetooth bus, so a Bluetooth Xbox pad of the
+        # same name/vid/pid stays external.
+        self.write("gammapad/PadSlots.h", self.files[f"{GAMMAPAD}/PadSlots.h"])
+        harness = self.write("profile_harness.cpp", r"""
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include "gammapad/PadSlots.h"
+int main(int, char** argv) {
+    std::ifstream f(argv[1]);
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    std::string json = ss.str();
+    using namespace android::padslots;
+    auto cube = selectBuiltInProfile(json, {{"ro.product.vendor.model", "RGCUBE"}});
+    std::printf("CUBE %s %s %d %d\n", cube.profileId.c_str(), cube.name.c_str(),
+                cube.vid, cube.pid);
+    auto simple = selectBuiltInProfile(json, {{"ro.gammaos.device", "trimuibrick"}});
+    std::printf("SIMPLE %s %s %s\n", simple.profileId.c_str(), simple.name.c_str(),
+                simple.bus.c_str());
+    bool btExternal = !matchesBuiltInProfile(simple, "Xbox Wireless Controller",
+                                             0x045e, 0x02fd, "aa:bb", "bluetooth");
+    bool internal = matchesBuiltInProfile(simple, "Xbox Wireless Controller",
+                                          0x045e, 0x02fd, "usb-1/input0", "other");
+    std::printf("BT_EXTERNAL %d INTERNAL %d\n", btExternal ? 1 : 0, internal ? 1 : 0);
+    return 0;
+}
+""")
+        exe = self.work / "profile_harness"
+        built = subprocess.run(
+            ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(self.work),
+             str(harness), "-o", str(exe)], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        ran = subprocess.run([str(exe), str(ROOT / "mods/device-keys.json")],
+                             capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("CUBE anbernic-rgcube retrogame_joypad 18507 4353", ran.stdout)
+        self.assertIn("SIMPLE allwinner-a133p Xbox Wireless Controller other", ran.stdout)
+        self.assertIn("BT_EXTERNAL 1 INTERNAL 1", ran.stdout)
+
+    def test_selinux_and_gammapad_wiring(self):
+        # §7.8.1 exact contexts and rules.
+        for name in ("assign", "identify", "vibrate", "session"):
+            self.assertIn(f"sys.gammaos.gamepad.{name}", self.patch)
+            self.assertIn("gammaos_gamepad_cmd_prop", self.patch)
+        for name in ("slots_gen", "pressed", "vibrated"):
+            self.assertIn(f"sys.gammaos.gamepad.{name}", self.patch)
+        self.assertIn("type gammaos_gamepad_cmd_prop, property_type;", self.patch)
+        self.assertIn("type gammaos_gamepad_state_prop, property_type;", self.patch)
+        self.assertIn("set_prop(bootanim, gammaos_gamepad_cmd_prop)", self.patch)
+        self.assertIn("get_prop(bootanim, gammaos_gamepad_state_prop)", self.patch)
+        self.assertIn("get_prop(gammapad, gammaos_gamepad_cmd_prop)", self.patch)
+        self.assertIn("set_prop(gammapad, gammaos_gamepad_state_prop)", self.patch)
+        self.assertIn("get_prop(system_server, gammaos_gamepad_state_prop)", self.patch)
+        # §7 wiring anchors: slot devices, players.txt, slots file, commands,
+        # property-wait thread, companion grabs, built-in assign refusal.
+        for needle in ("/system/etc/gammapad/players.txt",
+                       "/data/misc/gammapad/slots",
+                       "gammapad-virtual:p",
+                       "Thimsy Player",
+                       "__system_property_wait",
+                       "EVIOCGRAB",
+                       "the built-in controls cannot move from player 1",
+                       "All 16 players are taken",
+                       "sys.gammaos.gamepad.vibrated",
+                       "sys.gammaos.gamepad.pressed",
+                       "sys.gammaos.gamepad.slots_gen",
+                       "no built-in pad for profile",
+                       "NanoPadMerge.h"):
+            self.assertIn(needle, self.patch, needle)
+
 
     def test_provisioning_checker(self):
         ran = subprocess.run(["python3", "scripts/check_player_provisioning.py"],

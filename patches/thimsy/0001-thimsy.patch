@@ -296463,7 +296463,7 @@ index ee13a103273..3b4ac512f3c 100644
      std::string newPath = resolveFFDevicePath(ffDevice);
      if (!ffDevice.empty() && newPath.empty()) {
          LOG(WARNING) << "Could not resolve FF device: " << ffDevice;
-@@ -141,33 +150,27 @@ void ForceFeedback::handleUpload(int uinputFd,
+@@ -141,33 +150,28 @@ void ForceFeedback::handleUpload(int uinputFd,
  
      upload.retval = 0;
  
@@ -296474,7 +296474,8 @@ index ee13a103273..3b4ac512f3c 100644
 +    // it already gets the new version in the same slot (a new slot each time would fill the pad's
 +    // few). A pad that doesn't have it yet gets it when it is played there.
 +    for (auto& [fd, dev] : devices) {
-+        auto it = dev.ffEffects.find(upload.effect.id);
++        if (!mMemberFds.empty() && !mMemberFds.count(fd)) continue;
++        auto it = dev.ffEffects.find(android::padslots::ffEffectKey(mCurrentSlot, upload.effect.id));
 +        if (it == dev.ffEffects.end()) continue;
          struct ff_effect physEffect = upload.effect;
 -        physEffect.id = -1;  // Let kernel assign ID
@@ -296496,7 +296497,7 @@ index ee13a103273..3b4ac512f3c 100644
 -    // Also store locally for PWM fallback path
 -    VirtualEffect ve;
 +    // Kept for the pad it plays on next and for the built-in motor.
-+    VirtualEffect& ve = mEffects[upload.effect.id];
++    VirtualEffect& ve = mEffects[android::padslots::ffEffectKey(mCurrentSlot, upload.effect.id)];
      ve.effect = upload.effect;
 -    ve.playing = false;
 -    mEffects[upload.effect.id] = ve;
@@ -296513,14 +296514,14 @@ index ee13a103273..3b4ac512f3c 100644
  
      if (ioctl(uinputFd, UI_END_FF_UPLOAD, &upload) < 0) {
          LOG(ERROR) << "UI_END_FF_UPLOAD failed: " << strerror(errno);
-@@ -196,94 +199,208 @@ void ForceFeedback::handleErase(int uinputFd,
+@@ -196,94 +200,256 @@ void ForceFeedback::handleErase(int uinputFd,
          }
      }
  
 -    // Erase from local tracking
 -    mEffects.erase(erase.effect_id);
 +    // Erase from local tracking (the built-in motor stops if it plays it)
-+    auto it = mEffects.find(erase.effect_id);
++    auto it = mEffects.find(android::padslots::ffEffectKey(mCurrentSlot, erase.effect_id));
 +    if (it != mEffects.end()) {
 +        if (it->second.onBuiltIn) stopBuiltIn(it->second);
 +        mEffects.erase(it);
@@ -296535,6 +296536,7 @@ index ee13a103273..3b4ac512f3c 100644
 +    std::vector<RumblePad> pads;
 +    pads.reserve(devices.size());
 +    for (const auto& [fd, dev] : devices) {
++        if (!mMemberFds.empty() && !mMemberFds.count(fd)) continue;
 +        RumblePad p;
 +        p.fd = fd;
 +        p.name = dev.name;
@@ -296580,7 +296582,7 @@ index ee13a103273..3b4ac512f3c 100644
 +                 << " tracked_effects=" << mEffects.size();
  
 -    // PWM fallback path
-     auto it = mEffects.find(effectId);
+     auto it = mEffects.find(android::padslots::ffEffectKey(mCurrentSlot, effectId));
      if (it == mEffects.end()) {
          LOG(WARNING) << "FF effect " << effectId << " not found in tracked effects";
          return;
@@ -296600,6 +296602,16 @@ index ee13a103273..3b4ac512f3c 100644
 +        return;
 +    }
 +
++    if (mPlayAll) {
++        // Slots 2..16 (§7.7): every member with FF_RUMBLE rumbles, so two pads
++        // sharing a player both do; the Cube never buzzes for player 2.
++        for (auto& [fd, dev] : devices) {
++            if (!mMemberFds.empty() && !mMemberFds.count(fd)) continue;
++            if (dev.hasFF && !dev.motor) playOnPad(fd, dev, effectId, ve, ev.value);
++        }
++        ve.playing = true;
++        return;
++    }
 +    RumbleRoute r = route(devices);
 +    if (r.kind != mLastRouteKind || r.fd != mLastRouteFd) {
 +        auto devIt = devices.find(r.fd);
@@ -296645,7 +296657,7 @@ index ee13a103273..3b4ac512f3c 100644
 -            sendPwmVibration(strong, weak, duration);
 +void ForceFeedback::playOnPad(int fd, PhysicalDevice& dev, int effectId, VirtualEffect& ve,
 +                              int value) {
-+    auto m = dev.ffEffects.find(effectId);
++    auto m = dev.ffEffects.find(android::padslots::ffEffectKey(mCurrentSlot, effectId));
 +    if (m == dev.ffEffects.end()) {
 +        struct ff_effect physEffect = ve.effect;
 +        physEffect.id = -1;  // Let kernel assign ID
@@ -296660,7 +296672,7 @@ index ee13a103273..3b4ac512f3c 100644
 -            sendDirectFFVibration(0, 0, 0);
 -        } else {
 -            sendPwmVibration(0, 0, 0);
-+        m = dev.ffEffects.emplace(effectId, physEffect.id).first;
++        m = dev.ffEffects.emplace(android::padslots::ffEffectKey(mCurrentSlot, effectId), physEffect.id).first;
 +        LOG(VERBOSE) << "FF upload: virtual " << effectId << " -> physical " << physEffect.id;
 +    }
 +    struct input_event playEv = {};
@@ -296685,7 +296697,7 @@ index ee13a103273..3b4ac512f3c 100644
          }
 +        auto devIt = devices.find(fd);
 +        if (devIt != devices.end()) {
-+            auto m = devIt->second.ffEffects.find(effectId);
++            auto m = devIt->second.ffEffects.find(android::padslots::ffEffectKey(mCurrentSlot, effectId));
 +            if (m != devIt->second.ffEffects.end()) {
 +                struct input_event stopEv = {};
 +                stopEv.type = EV_FF;
@@ -296738,6 +296750,43 @@ index ee13a103273..3b4ac512f3c 100644
 +    ve.onBuiltIn = false;
 +}
 +
++bool ForceFeedback::playOnce(int fd, PhysicalDevice& dev, const struct ff_effect& effect,
++                             int key, int value) {
++    struct ff_effect physEffect = effect;
++    physEffect.id = -1;  // Let kernel assign ID
++    if (ioctl(fd, EVIOCSFF, &physEffect) < 0) {
++        LOG(WARNING) << "FF upload to " << dev.name << " failed: " << strerror(errno);
++        return false;
++    }
++    dev.ffEffects[key] = physEffect.id;
++    struct input_event playEv = {};
++    playEv.type = EV_FF;
++    playEv.code = static_cast<uint16_t>(physEffect.id);
++    playEv.value = value;
++    if (write(fd, &playEv, sizeof(playEv)) != static_cast<ssize_t>(sizeof(playEv))) {
++        LOG(WARNING) << "FF play on " << dev.name << " failed: " << strerror(errno);
++        return false;
++    }
++    return true;
++}
++
++void ForceFeedback::clearDeviceEffects(int fd, PhysicalDevice& dev, bool keepVibrate) {
++    for (auto it = dev.ffEffects.begin(); it != dev.ffEffects.end();) {
++        if (keepVibrate && !android::padslots::ffKeyClearedOnPart(it->first)) {
++            ++it;
++            continue;
++        }
++        struct input_event stopEv = {};
++        stopEv.type = EV_FF;
++        stopEv.code = static_cast<uint16_t>(it->second);
++        stopEv.value = 0;
++        write(fd, &stopEv, sizeof(stopEv));
++        ioctl(fd, EVIOCRMFF, it->second);
++        it = dev.ffEffects.erase(it);
++    }
++    for (auto& [id, ve] : mEffects) ve.onPads.erase(fd);
++}
++
 +void ForceFeedback::cancelDevice(int physicalFd, PhysicalDevice& dev) {
 +    // That device's effects stop and are erased (it is closed next).
 +    for (const auto& [virtualId, physicalId] : dev.ffEffects) {
@@ -296772,7 +296821,7 @@ index ee13a103273..3b4ac512f3c 100644
          return;
      }
  
-@@ -307,16 +424,16 @@ void ForceFeedback::sendPwmVibration(uint16_t strong, uint16_t weak,
+@@ -307,16 +473,16 @@ void ForceFeedback::sendPwmVibration(uint16_t strong, uint16_t weak,
      msg.weak = weak;
      msg.duration = durationMs;
  
@@ -296793,7 +296842,7 @@ index ee13a103273..3b4ac512f3c 100644
      }
  }
  
-@@ -462,7 +579,7 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+@@ -462,7 +628,7 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
          ev.code = static_cast<uint16_t>(mDirectFFEffectId);
          ev.value = 0;
          write(mDirectFFfd, &ev, sizeof(ev));
@@ -296802,7 +296851,7 @@ index ee13a103273..3b4ac512f3c 100644
          return;
      }
  
-@@ -497,8 +614,8 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+@@ -497,8 +663,8 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
          ev.value = 1;
          write(mDirectFFfd, &ev, sizeof(ev));
  
@@ -296813,7 +296862,7 @@ index ee13a103273..3b4ac512f3c 100644
          return;
      }
  
-@@ -535,9 +652,9 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+@@ -535,9 +701,9 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
                                     this, onUs, offUs,
                                     static_cast<int>(durationMs));
  
@@ -296826,7 +296875,7 @@ index ee13a103273..3b4ac512f3c 100644
  }
  
  void ForceFeedback::sendToast(const std::string& text) {
-@@ -567,12 +684,4 @@ void ForceFeedback::sendToast(const std::string& text) {
+@@ -567,12 +733,4 @@ void ForceFeedback::sendToast(const std::string& text) {
      }
  }
  
@@ -296843,7 +296892,7 @@ diff --git a/frameworks/native/services/gammapad/ForceFeedback.h b/frameworks/na
 index 22c715c2d83..26cfbb4320e 100644
 --- a/frameworks/native/services/gammapad/ForceFeedback.h
 +++ b/frameworks/native/services/gammapad/ForceFeedback.h
-@@ -3,11 +3,14 @@
+@@ -3,11 +3,15 @@
  #include <linux/input.h>
  #include <linux/uinput.h>
  #include <atomic>
@@ -296853,12 +296902,13 @@ index 22c715c2d83..26cfbb4320e 100644
  #include <unordered_map>
  #include <vector>
  
++#include "PadSlots.h"
 +#include "RumbleRoute.h"
 +
  namespace gammapad {
  
  struct PhysicalDevice;
-@@ -43,25 +46,39 @@ public:
+@@ -43,25 +47,57 @@ public:
                       std::unordered_map<int, PhysicalDevice>& devices,
                       int requestId);
  
@@ -296869,6 +296919,24 @@ index 22c715c2d83..26cfbb4320e 100644
  
 +    // A button on this pad was pressed: Auto's rumble follows it (RumbleRoute.h).
 +    void setLastPad(int physicalFd, const PhysicalDevice& dev);
++
++    // The slot whose FF upload/erase/play follows (padmerge56 §7.7): effect
++    // ids are scoped per slot, and slots 2..16 play on every member with a
++    // motor (playAll) instead of slot 1's Auto route. Set by GamepadManager
++    // before each handle* call (one epoll thread).
++    void setCurrentSlot(int slot, bool playAll, std::set<int> memberFds = {}) {
++        mCurrentSlot = slot;
++        mPlayAll = playAll;
++        mMemberFds = std::move(memberFds);
++    }
++    // Upload effect on one physical node and play it, keeping the physical
++    // id in dev.ffEffects under key: the one upload-and-play path playOnPad
++    // and the Vibrate buzz (kVibrateEffectKey) share (§7.7).
++    bool playOnce(int fd, PhysicalDevice& dev, const struct ff_effect& effect, int key,
++                  int value = 1);
++    // Stop and erase a node's effects, except a Vibrate buzz still playing:
++    // a member that moves slots leaves its old slot's effects behind (T-G27).
++    void clearDeviceEffects(int fd, PhysicalDevice& dev, bool keepVibrate);
 +
      // Connect to the PWM vibration bridge socket.
      bool connectBridge();
@@ -296902,13 +296970,16 @@ index 22c715c2d83..26cfbb4320e 100644
  
      // Direct FF output (bypasses HAL for low-latency PWM)
      bool openDirectFF();
-@@ -72,6 +89,13 @@ private:
+@@ -72,6 +108,16 @@ private:
      int mPwmIntensity;  // 0-255
      int mBridgeFd;
  
 +    // The Vibration Device as set ("" = Auto), and the pad whose button was pressed last (-1: none).
 +    std::string mVibrationDevice;
 +    int mLastPadFd = -1;
++    int mCurrentSlot = 1;
++    bool mPlayAll = false;
++    std::set<int> mMemberFds;  // empty: every device (pre-slots callers)
 +    // Where the last effect played, so a change is logged once.
 +    RumbleRoute::Kind mLastRouteKind = RumbleRoute::kBuiltIn;
 +    int mLastRouteFd = -1;
@@ -296916,7 +296987,7 @@ index 22c715c2d83..26cfbb4320e 100644
      // Direct FF state
      std::string mDirectFFPath;
      int mDirectFFfd;
-@@ -83,10 +107,13 @@ private:
+@@ -83,10 +129,13 @@ private:
      void stopDirectPwm();
      void directPwmLoop(int onUs, int offUs, int totalMs);
  
@@ -296937,17 +297008,34 @@ diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks
 index 77d0b8b9aa0..64af1077d1b 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,26 @@
  #define LOG_TAG "gammapad"
  
  #include "GamepadManager.h"
 +#include "PadAxes.h"
 +
 +#include "AnalogTriggers.h"
++#include <dirent.h>
++#include <fstream>
++#include <sstream>
++#include <sys/eventfd.h>
++#include <sys/stat.h>
++#include <sys/system_properties.h>
++#include <sys/timerfd.h>
++
++namespace {
++// EVIOCGUNIQ/EVIOCGPHYS into a string ("" when the node has none).
++std::string ioctlString(int fd, unsigned long request) {
++    char buf[256] = {};
++    if (ioctl(fd, request, buf) < 0) return "";
++    buf[sizeof(buf) - 1] = '\0';
++    return buf;
++}
++}  // namespace
  
  #include <android-base/logging.h>
  #include <android-base/properties.h>
-@@ -15,6 +18,7 @@
+@@ -15,6 +35,7 @@
  #include <sys/sysmacros.h>
  #include <sys/wait.h>
  #include <signal.h>
@@ -296955,15 +297043,18 @@ index 77d0b8b9aa0..64af1077d1b 100644
  #include <unistd.h>
  
  #include <cctype>
-@@ -44,6 +48,7 @@ enum EpollTag : uint32_t {
+@@ -44,6 +65,10 @@ enum EpollTag : uint32_t {
      TAG_UINPUT          = 0xFFFF0002,
      TAG_MOUSE_TIMER     = 0xFFFF0003,
      TAG_SCREENMAP_TIMER = 0xFFFF0004,
 +    TAG_BROWSER_TIMER   = 0xFFFF0005,
++    TAG_PROP_WAKE       = 0xFFFF0006,
++    TAG_VIBRATE_TIMER   = 0xFFFF0007,
++    TAG_UINPUT_SLOT_BASE = 0xFFFE0000,  // + player number (2..16) for slot FF
      // Physical device fds use the fd value directly
  };
  
-@@ -58,13 +63,8 @@ static const std::set<int> kDefaultButtons = {
+@@ -58,13 +83,8 @@ static const std::set<int> kDefaultButtons = {
      BTN_THUMBL, BTN_THUMBR,
  };
  
@@ -296979,7 +297070,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
  GamepadManager::GamepadManager()
      : mEpollFd(-1),
-@@ -94,7 +94,9 @@ bool GamepadManager::init() {
+@@ -94,7 +114,9 @@ bool GamepadManager::init() {
      mForceFeedback = std::make_unique<ForceFeedback>();
      mVirtualGamepad = std::make_unique<VirtualGamepad>();
      mVirtualKeyboard = std::make_unique<VirtualKeyboard>();
@@ -296989,7 +297080,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
      mScreenMapMode = std::make_unique<ScreenMapMode>();
  
      // Fire button actions (key emit / launch / setprop / shell) via this manager.
-@@ -118,6 +120,8 @@ bool GamepadManager::init() {
+@@ -118,6 +140,8 @@ bool GamepadManager::init() {
          LOG(ERROR) << "Failed to create virtual gamepad";
          return false;
      }
@@ -296998,7 +297089,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      // Monitor uinput fd for FF events
      struct epoll_event ev = {};
-@@ -157,6 +161,19 @@ bool GamepadManager::init() {
+@@ -157,6 +181,23 @@ bool GamepadManager::init() {
          mForceFeedback->sendToast(msg);
      });
  
@@ -297015,10 +297106,14 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +        mForceFeedback->sendToast(msg);
 +    });
 +
++    // Player slots (padmerge56 §7): profile, players table, restore, the
++    // property-wait thread, and the boot numbering.
++    slotInit();
++
      // Initialize screen map mode
      int screenMapTimerFd = mScreenMapMode->init();
      if (screenMapTimerFd >= 0) {
-@@ -260,6 +277,13 @@ void GamepadManager::loadConfig() {
+@@ -260,6 +301,13 @@ void GamepadManager::loadConfig() {
          }
      }
  
@@ -297032,7 +297127,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
      mTransformer->loadConfig();
      mForceFeedback->loadConfig();
      if (mMouseMode) mMouseMode->loadConfig();
-@@ -309,6 +333,10 @@ void GamepadManager::run() {
+@@ -309,6 +357,23 @@ void GamepadManager::run() {
                  if (mMouseMode) mMouseMode->tick();
              } else if (tag == TAG_SCREENMAP_TIMER) {
                  if (mScreenMapMode) mScreenMapMode->tick();
@@ -297040,19 +297135,33 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +                // A stick held as Nano's overlay opens must not keep scrolling into its menu.
 +                updateBrowserMode();
 +                mBrowserMode->tick();
++            } else if (tag == TAG_PROP_WAKE) {
++                uint64_t wakes = 0;
++                ssize_t ignored = read(mPropWakeFd, &wakes, sizeof(wakes));
++                (void)ignored;
++                slotTick();
++            } else if (tag == TAG_VIBRATE_TIMER) {
++                uint64_t expirations = 0;
++                ssize_t ignored = read(mVibrateTimerFd, &expirations, sizeof(expirations));
++                (void)ignored;
++                eraseDueVibrate();
++            } else if (tag >= TAG_UINPUT_SLOT_BASE + 2 &&
++                       tag <= TAG_UINPUT_SLOT_BASE + 16) {
++                handleSlotUinputEvent(static_cast<int>(tag - TAG_UINPUT_SLOT_BASE));
              } else {
                  // Physical device input — tag holds the fd
                  handleInputEvent(static_cast<int>(tag));
-@@ -351,6 +379,8 @@ void GamepadManager::run() {
+@@ -351,6 +416,9 @@ void GamepadManager::run() {
          if (elapsed >= CONFIG_CHECK_INTERVAL_MS) {
              checkConfigChange();
              checkForegroundApp();
 +            updateBrowserMode();
 +            refreshHotkeyCombo();
++            slotTick();
              // Check for external mouse mode toggle (QS tile) and combo timeout
              if (mMouseMode) {
                  if (mMouseMode->checkExternalToggle()) {
-@@ -503,10 +533,11 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -503,10 +571,11 @@ bool GamepadManager::grabDevice(const std::string& path) {
  
      // Get vendor/product ID
      struct input_id devId = {};
@@ -297065,7 +297174,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
          LOG(INFO) << "Device ID: vendor=0x" << std::hex << vendor
                    << " product=0x" << product << std::dec;
      }
-@@ -526,6 +557,15 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -526,6 +595,15 @@ bool GamepadManager::grabDevice(const std::string& path) {
          return false;
      }
  
@@ -297081,22 +297190,40 @@ index 77d0b8b9aa0..64af1077d1b 100644
      // Add to epoll — use fd as the tag
      struct epoll_event ev = {};
      ev.events = EPOLLIN;
-@@ -543,10 +583,14 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -543,10 +621,32 @@ bool GamepadManager::grabDevice(const std::string& path) {
      dev.name = nameStr;
      dev.vendor = vendor;
      dev.product = product;
 +    dev.version = version;
      dev.hasFF = hasFF;
-+    dev.builtIn = isBuiltInPad(vendor, product);
 +    dev.motor = isVibratorMotor(nameStr);
++    // Built-in detection (§5.10): the device profile's pad by vid:pid and
++    // name (phys/bus where an external pad could match), the legacy
++    // retrogame_joypad, or a key-only node the profile names. A name in the
++    // user's device list never makes a pad built-in.
++    ensureSlotConfig();
++    dev.uniq = ioctlString(fd, EVIOCGUNIQ(256));
++    dev.phys = ioctlString(fd, EVIOCGPHYS(256));
++    dev.bus = devId.bustype;
++    dev.builtIn = isBuiltInPad(vendor, product) ||
++                  android::padslots::matchesBuiltInProfile(
++                          mBuiltInProfile, nameStr, vendor, product, dev.phys,
++                          dev.bus == BUS_USB ? "usb"
++                                             : dev.bus == BUS_BLUETOOTH ? "bluetooth" : "other") ||
++                  android::padslots::isBuiltInKeyNode(nameStr);
  
      // Discover this device's capabilities (keys, axes, absinfo)
      discoverDeviceCapabilities(fd, dev);
 +    dev.pad = !dev.motor && hasPadButtons(dev.discoveredKeys);
  
      mDevices[fd] = std::move(dev);
++    registerMemberNode(fd);
++    if (mSlotInitDone) {
++        planPendingMembers();
++        if (mSlotsDirty) publishSlots();
++    }
  
-@@ -579,6 +623,7 @@ void GamepadManager::discoverDeviceCapabilities(int fd, PhysicalDevice& dev) {
+@@ -579,6 +679,7 @@ void GamepadManager::discoverDeviceCapabilities(int fd, PhysicalDevice& dev) {
                  ai.max = info.maximum;
                  ai.fuzz = info.fuzz;
                  ai.flat = info.flat;
@@ -297104,7 +297231,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
                  dev.absInfo[code] = ai;
                  LOG(INFO) << "  Axis sc=" << code << " min=" << ai.min
                            << " max=" << ai.max << " fuzz=" << ai.fuzz
-@@ -622,24 +667,32 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -622,24 +723,32 @@ void GamepadManager::rebuildGlobalMaps() {
          for (int code : dev.discoveredKeys) dev.keyMap[code] = code;
  
          // Parse .kl for this device's VID/PID
@@ -297152,7 +297279,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
          LOG(INFO) << "Device " << dev.name << " maps: "
                    << dev.absMap.size() << " abs, " << dev.keyMap.size() << " key";
-@@ -648,6 +701,7 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -648,6 +757,7 @@ void GamepadManager::rebuildGlobalMaps() {
          mDiscoveredAxes.insert(dev.discoveredAxes.begin(), dev.discoveredAxes.end());
          mDiscoveredKeys.insert(dev.discoveredKeys.begin(), dev.discoveredKeys.end());
          for (const auto& [sc, fc] : dev.absMap) {
@@ -297160,18 +297287,19 @@ index 77d0b8b9aa0..64af1077d1b 100644
              if (mAbsMap.find(sc) == mAbsMap.end()) mAbsMap[sc] = fc;
          }
          for (const auto& [sc, fc] : dev.keyMap) {
-@@ -748,6 +802,18 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -748,6 +858,19 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
      using android::base::GetProperty;
      using android::base::GetIntProperty;
  
 +    // digital_triggers and the identity, read at every virtual pad create.
 +    readTriggerMode();
 +
-+    // Read custom device identity from properties
-+    std::string deviceName = GetProperty("persist.gammaos.gamepad.device_name",
-+                                         "Xbox Wireless Controller");
-+    int vid = GetIntProperty("persist.gammaos.gamepad.device_vid", 0x045e);
-+    int pid = GetIntProperty("persist.gammaos.gamepad.device_pid", 0x0b13);
++    // Player 1's fixed identity (padmerge56 §6.1): every slot is a Thimsy
++    // Player N at 045e:0b13; the old device_name/vid/pid identity settings
++    // no longer rename it (their UI goes in phase 6).
++    std::string deviceName = android::padslots::slotName(1);
++    int vid = 0x045e;
++    int pid = 0x0b13;
 +    // The identity's axes, and only those (PadAxes.h): a real Xbox Wireless Controller has no RX/RY.
 +    const std::set<int> identity = identityAxes(pid);
 +    const PadAxisRange stick = stickRange(pid);
@@ -297179,7 +297307,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
      // Build axis setup list from discovered+mapped axes
      std::set<int> finalAxes;
      std::vector<VirtualGamepad::AxisSetup> axisSetups;
-@@ -784,6 +850,7 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -784,6 +907,7 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          if (finalCode < 0 || finalCode > ABS_MAX) continue;
          if (!mDiscoveredAxes.count(sc)) continue;
          if (finalAxes.count(finalCode)) continue; // already added
@@ -297187,7 +297315,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
          // Skip HAT1X/HAT1Y — these are non-standard axes from some source
          // controllers that real Xbox controllers don't have.
-@@ -803,8 +870,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -803,8 +927,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
              setup.min = -1; setup.max = 1;
              setup.fuzz = 0; setup.flat = 0;
          } else {
@@ -297198,7 +297326,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
          }
  
          // Detect trigger axes: set virtual device range to 0..32767 for triggers.
-@@ -871,37 +938,27 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -871,37 +995,27 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          axisSetups.push_back(setup);
      }
  
@@ -297248,7 +297376,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
      }
  
      // Add button-to-axis (btn_axis) target axes so the virtual pad advertises
-@@ -912,11 +969,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -912,11 +1026,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
  
          VirtualGamepad::AxisSetup setup;
          setup.code = ax;
@@ -297262,7 +297390,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
          axisSetups.push_back(setup);
      }
  
-@@ -944,11 +998,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -944,11 +1055,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          buttons.erase(code);
      }
  
@@ -297276,7 +297404,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      // Remove old uinput fd from epoll
      if (mVirtualGamepad->isValid()) {
-@@ -979,13 +1030,211 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -979,13 +1087,223 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
                << axisSetups.size() << " axes, "
                << "name=\"" << deviceName << "\" "
                << "vid=0x" << std::hex << vid << " pid=0x" << pid << std::dec;
@@ -297320,6 +297448,18 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    c.keyL = c.enabled && !buttons.count(BTN_TL2);
 +    c.keyR = c.enabled && !buttons.count(BTN_TR2);
 +    mTriggerGate.configure(c, &mPendingTriggerKeys);
++    // Slots 2..16 gate their triggers the same way, without Trigger Keys
++    // crossings (§7.6): the one Trigger Keys device stays player 1's.
++    {
++        TriggerGate::Config slotConfig = c;
++        slotConfig.keyL = false;
++        slotConfig.keyR = false;
++        for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
++            std::vector<KeyEdge> keys;
++            mSlotGates[slot].configure(slotConfig, &keys);
++        }
++    }
++    syncSlotDevices(true);
 +    flushTriggerKeys();
 +    mTransformer->setAnalogTriggers(mTriggerAxesOnly, mTriggerLt, mTriggerRt);
 +    // The Trigger Keys device: keyboard-only (KEY_MACRO1/2, no EV_REP), made only when the
@@ -297489,7 +297629,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      // Restore hidden device node before closing
      restoreDeviceNode(it->second);
-@@ -996,7 +1245,20 @@ void GamepadManager::releaseDevice(int fd) {
+@@ -996,7 +1314,21 @@ void GamepadManager::releaseDevice(int fd) {
  
      LOG(INFO) << "Released device: " << it->second.path
                << " (" << it->second.name << ")";
@@ -297497,6 +297637,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    // left a policy key down; another node going away leaves the built-in pad's held trigger alone.
 +    const bool droveTrigger = it->second.triggerL || it->second.triggerR
 +            || it->second.discoveredKeys.count(BTN_TL2) || it->second.discoveredKeys.count(BTN_TR2);
++    unregisterMemberNode(fd);
      mDevices.erase(it);
 +
 +    if (mBrowserMode) {
@@ -297510,7 +297651,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1024,10 +1286,41 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1024,10 +1356,52 @@ void GamepadManager::handleInputEvent(int fd) {
      if (!devIt->second.absMap.empty() || !devIt->second.keyMap.empty()) {
          mTransformer->setDeviceMaps(devIt->second.absMap, devIt->second.keyMap);
      }
@@ -297518,66 +297659,96 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    // The handheld's own pad (retrogame_joypad, 484b:1101 on every supported handheld) has the
 +    // Nintendo layout and reports its face buttons by their print; the transformer gives them to apps
 +    // by position, as other pads already report them.
-+    const bool nintendo = isBuiltInPad(devIt->second.vendor, devIt->second.product);
++    const bool nintendo = devIt->second.builtIn ||
++                          isBuiltInPad(devIt->second.vendor, devIt->second.product);
 +    mTransformer->setSourceNintendo(nintendo);
 +    mTransformer->setSourceTriggers(devIt->second.triggerL, devIt->second.triggerR);
-+    if (mVirtualGamepad)
-+        mVirtualGamepad->setSource(nintendo ? VirtualGamepad::kSourceNintendo : VirtualGamepad::kSourceXbox);
++    // The member's slot (0 = waiting): ABXY Swap, press actions and the
++    // modes are slot 1's; calibration is the built-in source's (§7.3).
++    const int memberId = devIt->second.memberId;
++    const int slot = memberId ? slotOfMember(memberId) : 1;
++    mTransformer->setSlot(slot);
++    mTransformer->setBuiltInSource(devIt->second.builtIn);
++    if (VirtualGamepad* pad = slotPad(slot))
++        pad->setSource(nintendo ? VirtualGamepad::kSourceNintendo : VirtualGamepad::kSourceXbox);
 +
 +    // Checked per batch, so the first press after Nano's overlay or keyboard opens reaches it.
++    // Browser/Mouse/ScreenMap take slot 1 only (§7.5).
 +    updateBrowserMode();
-+    bool browserActive = mBrowserMode && mBrowserMode->isActive();
++    bool browserActive = slot == 1 && mBrowserMode && mBrowserMode->isActive();
      bool mouseActive = mMouseMode && mMouseMode->isActive();
      bool screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
++    if (slot != 1) {
++        mouseActive = false;
++        screenMapActive = false;
++    }
++    std::vector<struct input_event> slotSynth;
  
 +    // Routes an event other than the one just transformed: an extra event, or the trigger gate's
 +    // chord start/end values.
 +    auto routeExtra = [&](const struct input_event& extra) {
 +        if (browserActive) {
-+            if (!mBrowserMode->processEvent(extra)) mVirtualGamepad->writeEvent(extra);
++            if (!mBrowserMode->processEvent(extra)) slotWrite(slot, memberId, extra, nintendo);
 +            drainBrowserPadEvents();
 +        } else if (screenMapActive && mScreenMapMode->processEvent(extra)) {
 +            // consumed by screen map
-+        } else if (mMouseMode && mMouseMode->isActive()) {
++        } else if (slot == 1 && mMouseMode && mMouseMode->isActive()) {
 +            mMouseMode->processEvent(extra);
 +        } else {
-+            mVirtualGamepad->writeEvent(extra);
++            slotWrite(slot, memberId, extra, nintendo);
 +        }
 +    };
-+    auto routeGateSynth = [&]() {
-+        if (mGateSynth.empty()) return;
-+        for (const auto& synth : mGateSynth) routeExtra(synth);
-+        mGateSynth.clear();
++    auto routeGateSynth = [&](const std::vector<struct input_event>& synth) {
++        for (const auto& ev : synth) routeExtra(ev);
 +    };
 +
      while (true) {
          ssize_t n = read(fd, &ev, sizeof(ev));
          if (n < 0) {
-@@ -1047,26 +1340,42 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1024,1 +1398,10 @@
+ void GamepadManager::handleInputEvent(int fd) {
++    // A companion node of a player 2..16 / waiting pad: read and discard
++    // (§5.9), so its keys reach nobody.
++    if (mCompanionOwner.count(fd)) {
++        struct input_event discard;
++        while (read(fd, &discard, sizeof(discard)) == static_cast<ssize_t>(sizeof(discard))) {
++        }
++        updateCompanionGrabs();
++        return;
++    }
+@@ -1047,26 +1430,48 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
-+        // Auto's rumble follows the pad whose button was pressed last (RumbleRoute.h).
-+        if (devIt->second.pad && isPadPress(ev)) mForceFeedback->setLastPad(fd, devIt->second);
++        // Auto's rumble follows the pad whose button was pressed last (RumbleRoute.h);
++        // slot 1's members only, so player 2 never steals player 1's rumble.
++        if (slot == 1 && devIt->second.pad && isPadPress(ev))
++            mForceFeedback->setLastPad(fd, devIt->second);
 +        // Docked and asleep under an app, a button wakes the Cube (DockWake.h).
 +        if (devIt->second.pad && isPadPress(ev)) dockWakeOnPress();
++        // Identify mode hears every member, waiting pads included (§10.4).
++        if (memberId && mMembers.count(memberId)) {
++            identifyReport(mMembers[memberId], ev, devIt->second);
++        }
 +
          // SYN events: forward to virtual gamepad only when mouse mode is off
          if (ev.type == EV_SYN) {
 -            if (mMouseMode && mMouseMode->processEvent(ev)) {
 +            if (browserActive) {
 +                mVirtualGamepad->writeSyn();
-+            } else if (mMouseMode && mMouseMode->processEvent(ev)) {
++            } else if (slot == 1 && mMouseMode && mMouseMode->processEvent(ev)) {
                  // Consumed by mouse mode (combo or active)
-             } else {
-                 mVirtualGamepad->writeSyn();
+-            } else {
+-                mVirtualGamepad->writeSyn();
++            } else if (VirtualGamepad* pad = slotPad(slot)) {
++                pad->writeSyn();
              }
              // Flush any pending events from mouse mode toggle
              drainMouseFlushEvents();
 +            // The frame's policy keys right after its pad frame: Android reads the two devices in
 +            // that order (EventHub's ready list is FIFO), so the Anbernic button and R2 in one scan
-+            // frame still chord.
-+            flushTriggerKeys();
++            // frame still chord. Trigger Keys are player 1's (§7.6).
++            if (slot == 1) flushTriggerKeys();
              continue;
          }
  
@@ -297591,9 +297762,9 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +
 +        // The trigger gate (TriggerGate.h) runs before any routing, so BrowserMode, the screen
 +        // mapper, mouse mode and the game all see a trigger held back during a hotkey chord.
-+        if (mTransformer->transform(ev, deviceAbsInfo) && gateEvent(ev)) {
++        if (mTransformer->transform(ev, deviceAbsInfo) && gateEventForSlot(slot, ev, &slotSynth)) {
 +            if (browserActive) {
-+                if (!mBrowserMode->processEvent(ev)) mVirtualGamepad->writeEvent(ev);
++                if (!mBrowserMode->processEvent(ev)) slotWrite(slot, memberId, ev, nintendo);
 +                drainBrowserPadEvents();
              // Screen map mode takes priority (only consumes mapped buttons/axes)
 -            if (screenMapActive && mScreenMapMode->processEvent(ev)) {
@@ -297601,17 +297772,18 @@ index 77d0b8b9aa0..64af1077d1b 100644
                  // Event consumed by screen map mode
              } else if (mMouseMode && mMouseMode->processEvent(ev)) {
                  // Event consumed by mouse mode
-@@ -1074,25 +1383,26 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1074,25 +1479,26 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Update mouseActive flag in case mode just toggled
                  mouseActive = mMouseMode->isActive();
                  screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
 -                mTransformer->setMouseMode(mouseActive || screenMapActive);
 +                mTransformer->setMouseMode(mouseActive || screenMapActive || browserActive);
              } else {
-                 mVirtualGamepad->writeEvent(ev);
+-                mVirtualGamepad->writeEvent(ev);
++                slotWrite(slot, memberId, ev, nintendo);
              }
          }
-+        routeGateSynth();
++        routeGateSynth(slotSynth);
  
          // Write any extra events generated by axis-to-button
          const auto& extras = mTransformer->getExtraEvents();
@@ -297626,17 +297798,17 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +            struct input_event out = extra;
 +            // An L2/R2 from a combo, a tap or axis_btn is a full trigger pull once the pad has
 +            // trigger axes only; the gate then sees it as the trigger it is.
-+            if (!mTransformer->triggerKeyToAxis(out) || !gateEvent(out)) continue;
++            if (!mTransformer->triggerKeyToAxis(out) || !gateEventForSlot(slot, out, &slotSynth)) continue;
 +            routeExtra(out);
-+            routeGateSynth();
++            routeGateSynth(slotSynth);
          }
          mTransformer->clearExtraEvents();
      }
-+    flushTriggerKeys();
++    if (slot == 1) flushTriggerKeys();
  }
  
  void GamepadManager::drainMouseFlushEvents() {
-@@ -1104,6 +1414,29 @@ void GamepadManager::drainMouseFlushEvents() {
+@@ -1104,6 +1510,29 @@ void GamepadManager::drainMouseFlushEvents() {
      mMouseMode->clearFlushEvents();
  }
  
@@ -297666,12 +297838,13 @@ index 77d0b8b9aa0..64af1077d1b 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1199,14 +1532,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1628,16 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
 -            LOG(INFO) << "FF upload/erase: code=" << ev.code << " request_id=" << ev.value;
 +            LOG(VERBOSE) << "FF upload/erase: code=" << ev.code << " request_id=" << ev.value;
++            mForceFeedback->setCurrentSlot(1, false, slotMemberFds(1));
              if (ev.code == UI_FF_UPLOAD) {
                  mForceFeedback->handleUpload(mVirtualGamepad->fd(), mDevices, ev.value);
              } else if (ev.code == UI_FF_ERASE) {
@@ -297680,18 +297853,27 @@ index 77d0b8b9aa0..64af1077d1b 100644
          } else if (ev.type == EV_FF) {
 -            LOG(INFO) << "FF play/stop: effect=" << ev.code << " value=" << ev.value;
 +            LOG(VERBOSE) << "FF play/stop: effect=" << ev.code << " value=" << ev.value;
++            mForceFeedback->setCurrentSlot(1, false, slotMemberFds(1));
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1249,6 +1582,7 @@ void GamepadManager::checkConfigChange() {
+@@ -1249,6 +1680,15 @@ void GamepadManager::checkConfigChange() {
          } else {
              LOG(INFO) << "Lightweight config reload (calibration/transform only)";
              mTransformer->loadConfig();
 +            resetTriggerGate();
++            {
++                std::set<int> remapTargets;
++                for (const auto& [from, to] : mTransformer->getButtonRemaps()) {
++                    (void)from;
++                    remapTargets.insert(to);
++                }
++                mFixedButtons = android::padslots::fixedSlotButtons(remapTargets);
++            }
              if (mMouseMode) mMouseMode->loadConfig();
              if (mScreenMapMode) mScreenMapMode->loadConfig();
          }
-@@ -1428,11 +1762,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +1868,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -297710,7 +297892,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1525,7 +1861,10 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1525,7 +1967,10 @@ void GamepadManager::refreshVirtualKeyboard() {
  std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() const {
      // Start with default sets
      std::set<int> buttons(kDefaultButtons);
@@ -297722,7 +297904,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      // Include all EV_KEY codes discovered from physical devices
      buttons.insert(mDiscoveredKeys.begin(), mDiscoveredKeys.end());
-@@ -1534,9 +1873,7 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
+@@ -1534,9 +1979,7 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
      for (const auto& [from, to] : mTransformer->getButtonRemaps()) {
          buttons.insert(to);
      }
@@ -297733,7 +297915,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      // Add combo emit target buttons
      for (int btn : mTransformer->getComboEmitCodes()) {
-@@ -1553,12 +1890,9 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
+@@ -1553,12 +1996,9 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
      }
      buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
  
@@ -297749,7 +297931,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      return {buttons, axes};
  }
-@@ -1588,6 +1922,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2028,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -297757,11 +297939,1015 @@ index 77d0b8b9aa0..64af1077d1b 100644
      return true;
  }
  
+@@ -1922,2 +2363,1003 @@
++    applyTriggerMode();
+     return true;
+ }
++
++
++// ---- padmerge56 player slots (§7) ----
++// gammapad creates one virtual pad per player ("Thimsy Player N", phys
++// gammapad-virtual:p<N>); the planner in NanoPadMerge.h numbers the members,
++// PadSlots.h holds the gate/merger/lifecycle rules. Slot 1 is the existing
++// mVirtualGamepad, so every player-1 path (modes, Trigger Keys, rumble Auto)
++// keeps working as it did; slots 2..16 are quieter copies.
++
++namespace {
++
++constexpr const char* kPlayersTxtPath = "/system/etc/gammapad/players.txt";
++constexpr const char* kDeviceKeysPath = "/system/etc/gammaos/device_keys.json";
++constexpr const char* kSlotsPath = "/data/misc/gammapad/slots";
++constexpr const char* kBootIdPath = "/proc/sys/kernel/random/boot_id";
++
++// The properties the wait thread watches (§7.8): Nano's commands and the
++// context the gate reads. gammapad's own answers (slots_gen, pressed,
++// vibrated) are deliberately absent, so answering never wakes itself.
++constexpr const char* kWatchedProps[] = {
++        "sys.gammaos.gamepad.assign",
++        "sys.gammaos.gamepad.identify",
++        "sys.gammaos.gamepad.vibrate",
++        "sys.gammaos.gamepad.session",
++        "persist.gammaos.gamepad.merge_external",
++        "sys.gammaos.gamepad.fg_pkg",
++        "sys.gammaos.nano.show_overlay",
++        "sys.gammaos.nano.drop_input",
++        "sys.gammaos.nano.rescue_active",
++        "sys.gammaos.nano.touch_only",
++        "sys.gammaos.nano.app_launched",
++        "sys.gammaos.drastic_nano.session",
++};
++
++std::string readWholeFile(const char* path) {
++    std::ifstream in(path);
++    if (!in) return "";
++    std::ostringstream ss;
++    ss << in.rdbuf();
++    return ss.str();
++}
++
++std::string trimLine(const std::string& s) {
++    size_t b = s.find_first_not_of(" \t\r\n");
++    if (b == std::string::npos) return "";
++    size_t e = s.find_last_not_of(" \t\r\n");
++    return s.substr(b, e - b + 1);
++}
++
++int plannerBus(int bus) {
++    if (bus == BUS_USB) return android::padmerge::kBusUsb;
++    if (bus == BUS_BLUETOOTH) return android::padmerge::kBusBluetooth;
++    return android::padmerge::kBusOther;
++}
++
++}  // namespace
++
++int64_t GamepadManager::slotNowMs() const {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(
++                   std::chrono::steady_clock::now().time_since_epoch())
++            .count();
++}
++
++VirtualGamepad* GamepadManager::slotPad(int slot) {
++    if (slot == 1) return mVirtualGamepad.get();
++    if (slot < 2 || slot > android::padslots::kMaxPlayers) return nullptr;
++    return mSlotPads[slot].get();
++}
++
++int GamepadManager::slotOfMember(int memberId) const {
++    return mPlan.playerOf(memberId);
++}
++
++std::set<int> GamepadManager::slotMemberFds(int slot) const {
++    std::set<int> fds;
++    for (int memberId : mPlan.membersOf(slot)) {
++        auto it = mMembers.find(memberId);
++        if (it == mMembers.end()) continue;
++        for (int fd : it->second.nodeFds) fds.insert(fd);
++    }
++    if (slot == 1) {
++        // Slot 1's Auto rumble may also use the built-in motor node.
++        for (const auto& [fd, dev] : mDevices) {
++            if (dev.motor) fds.insert(fd);
++        }
++    }
++    return fds;
++}
++
++// The built-in profile and the players table, loaded once (grabDevice may run
++// before slotInit, and built-in detection needs the profile there).
++void GamepadManager::ensureSlotConfig() {
++    if (mSlotConfigLoaded) return;
++    mSlotConfigLoaded = true;
++    std::string json = readWholeFile(kDeviceKeysPath);
++    if (!json.empty()) {
++        std::map<std::string, std::string> props;
++        for (const std::string& name : android::padslots::deviceKeysMatchProps(json)) {
++            props[name] = android::base::GetProperty(name, "");
++        }
++        mBuiltInProfile = android::padslots::selectBuiltInProfile(json, props);
++        if (!mBuiltInProfile.profileId.empty()) {
++            LOG(INFO) << "Built-in pad profile " << mBuiltInProfile.profileId << ": "
++                      << mBuiltInProfile.name;
++        }
++    }
++    readPlayersTxt(true);
++    mFixedButtons = android::padslots::fixedSlotButtons({});
++}
++
++void GamepadManager::readPlayersTxt(bool force) {
++    struct stat st = {};
++    int64_t mtime = stat(kPlayersTxtPath, &st) == 0 ? static_cast<int64_t>(st.st_mtime) : 0;
++    if (!force && mtime == mPlayersMtime) return;
++    mPlayersMtime = mtime;
++    std::ifstream in(kPlayersTxtPath);
++    if (!in) {
++        LOG(WARNING) << "No " << kPlayersTxtPath << "; every app gets 16 players";
++        return;
++    }
++    android::padslots::PlayersTable table;
++    std::string line;
++    int lineNo = 0;
++    while (std::getline(in, line)) {
++        ++lineNo;
++        std::string pkg;
++        android::padslots::PlayerLimit row;
++        if (android::padslots::parsePlayersLine(line, pkg, row)) {
++            table[pkg] = row;
++        } else if (!trimLine(line).empty() && trimLine(line)[0] != '#') {
++            LOG(WARNING) << kPlayersTxtPath << ":" << lineNo << " ignored: " << line;
++        }
++    }
++    mPlayers = table;
++    LOG(INFO) << "Players table: " << mPlayers.size() << " rows";
++}
++
++void GamepadManager::slotInit() {
++    ensureSlotConfig();
++    mBootId = trimLine(readWholeFile(kBootIdPath));
++    // Restart restore (§7.10): the slots file from before the restart, only
++    // when it is this boot's. Seen lines seed the planner's memory either way
++    // the pads come back; pad lines match members as they register.
++    std::string saved = readWholeFile(kSlotsPath);
++    android::padslots::SlotsFile restored;
++    if (!saved.empty() && android::padslots::parseSlotsFile(saved, restored) &&
++        restored.bootId == mBootId) {
++        mRestored = restored;
++        mRestoredValid = true;
++        mSessionSeq = restored.sessionSeq;
++        for (const auto& seen : restored.seen) {
++            mPlan.remember(seen.key, seen.player, seen.manual);
++        }
++        LOG(INFO) << "Restoring player slots: " << restored.pads.size() << " pads, "
++                  << restored.seen.size() << " seen";
++    }
++    // Command sequences: whatever is already in the properties was sent
++    // before this start and is not acted on again (§7.8) — except identify,
++    // whose on state is restored while Nano is in front or its overlay shows.
++    mAssignSeq.initFrom(android::base::GetProperty("sys.gammaos.gamepad.assign", ""));
++    mVibrateSeq.initFrom(android::base::GetProperty("sys.gammaos.gamepad.vibrate", ""));
++    mSessionSeqTracker.initFrom(android::base::GetProperty("sys.gammaos.gamepad.session", ""));
++    std::string identify = android::base::GetProperty("sys.gammaos.gamepad.identify", "");
++    mIdentifySeq.initFrom(identify);
++    bool identifyOn = false;
++    int64_t identifySeq = 0;
++    if (android::padslots::parseIdentify(identify, &identifyOn) && identifyOn &&
++        android::padslots::SeqTracker::parseSeq(identify, &identifySeq)) {
++        mIdentifyOn = true;
++    }
++    mPlan.setMerge(android::padmerge::mergeOn([](const std::string& name) {
++        return android::base::GetProperty(name, "");
++    }));
++    // The Vibrate erase timer and the property-wait wake (§7.8): the run loop
++    // sleeps in epoll; either fd wakes it into slotTick().
++    mVibrateTimerFd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
++    if (mVibrateTimerFd >= 0) {
++        struct epoll_event ev = {};
++        ev.events = EPOLLIN;
++        ev.data.u32 = TAG_VIBRATE_TIMER;
++        epoll_ctl(mEpollFd, EPOLL_CTL_ADD, mVibrateTimerFd, &ev);
++    }
++    mPropWakeFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
++    if (mPropWakeFd >= 0) {
++        struct epoll_event ev = {};
++        ev.events = EPOLLIN;
++        ev.data.u32 = TAG_PROP_WAKE;
++        epoll_ctl(mEpollFd, EPOLL_CTL_ADD, mPropWakeFd, &ev);
++        startPropThread();
++    }
++    planPendingMembers();
++    updateGate();
++    mSlotInitDone = true;
++    publishSlots();
++}
++
++// Wait on the global property serial; when a watched property's serial moves,
++// wake the run loop. Properties that do not exist yet are re-found on every
++// wake, so Nano creating one later is still seen. Own answers are not
++// watched, and the 1 s config poll is the backstop either way.
++void GamepadManager::startPropThread() {
++    mPropThread = std::thread([this]() {
++        auto serials = []() {
++            std::map<std::string, uint32_t> out;
++            for (const char* name : kWatchedProps) {
++                const prop_info* pi = __system_property_find(name);
++                out[name] = pi ? __system_property_serial(pi) : 0;
++            }
++            return out;
++        };
++        std::map<std::string, uint32_t> last = serials();
++        uint32_t globalSerial = 0;
++        {
++            const prop_info* pi = __system_property_find("sys.gammaos.gamepad.slots_gen");
++            globalSerial = pi ? __system_property_serial(pi) : 0;
++        }
++        while (!mPropThreadStop.load()) {
++            uint32_t next = globalSerial;
++            if (!__system_property_wait(nullptr, globalSerial, &next, nullptr)) continue;
++            globalSerial = next;
++            std::map<std::string, uint32_t> now = serials();
++            bool watched = false;
++            for (const auto& [name, serial] : now) {
++                if (last[name] != serial) watched = true;
++            }
++            last = now;
++            if (watched && mPropWakeFd >= 0) {
++                uint64_t one = 1;
++                ssize_t ignored = write(mPropWakeFd, &one, sizeof(one));
++                (void)ignored;
++            }
++        }
++    });
++    mPropThread.detach();
++}
++
++// A grabbed node joins its member: the built-in nodes are one member, an
++// external pad's nodes group by controller key (§5.4). Planning is deferred
++// to planPendingMembers so the boot set is numbered together (§5.3).
++void GamepadManager::registerMemberNode(int fd) {
++    auto dit = mDevices.find(fd);
++    if (dit == mDevices.end() || dit->second.motor) return;
++    PhysicalDevice& dev = dit->second;
++    std::string key = dev.builtIn ? "builtin"
++                                  : android::padslots::controllerKey(dev.uniq, dev.vendor,
++                                                                     dev.product, dev.name,
++                                                                     dev.phys);
++    int memberId = 0;
++    for (auto& [id, member] : mMembers) {
++        if (member.key == key) {
++            memberId = id;
++            break;
++        }
++    }
++    if (memberId == 0) {
++        // Restart restore reuses the member id the slots file had, when free.
++        if (mRestoredValid && !dev.builtIn) {
++            for (const auto& pad : mRestored.pads) {
++                bool same = (!pad.uniq.empty() && pad.uniq == dev.uniq) ||
++                            (pad.vid == dev.vendor && pad.pid == dev.product &&
++                             pad.name == dev.name);
++                if (same && !mMembers.count(pad.memberId)) {
++                    memberId = pad.memberId;
++                    break;
++                }
++            }
++        }
++        if (memberId == 0) memberId = mNextMemberId;
++        if (memberId >= mNextMemberId) mNextMemberId = memberId + 1;
++        SlotMember member;
++        member.id = memberId;
++        member.key = key;
++        member.builtIn = dev.builtIn;
++        mMembers[memberId] = member;
++    }
++    dev.memberId = memberId;
++    SlotMember& member = mMembers[memberId];
++    if (std::find(member.nodeFds.begin(), member.nodeFds.end(), fd) == member.nodeFds.end()) {
++        member.nodeFds.push_back(fd);
++    }
++}
++
++void GamepadManager::unregisterMemberNode(int fd) {
++    auto dit = mDevices.find(fd);
++    if (dit == mDevices.end()) return;
++    int memberId = dit->second.memberId;
++    if (memberId == 0) return;
++    auto mit = mMembers.find(memberId);
++    if (mit == mMembers.end()) return;
++    SlotMember& member = mit->second;
++    member.nodeFds.erase(std::remove(member.nodeFds.begin(), member.nodeFds.end(), fd),
++                         member.nodeFds.end());
++    if (!member.nodeFds.empty()) return;  // the controller still has nodes here
++    int slot = slotOfMember(memberId);
++    if (slot >= 1) releaseMemberSlot(slot, memberId);
++    for (int cfd : member.companionFds) {
++        epoll_ctl(mEpollFd, EPOLL_CTL_DEL, cfd, nullptr);
++        close(cfd);
++        mCompanionOwner.erase(cfd);
++        mCompanionGrabbed.erase(cfd);
++    }
++    mMembers.erase(mit);
++    if (member.planned) {
++        applyPlanChanges(mPlan.leave(memberId));
++    }
++    mSlotsDirty = true;
++    if (mSlotInitDone) publishSlots();
++}
++
++// Number every member that has not been planned yet. At boot (and after a
++// gammapad restart) the set is sorted into boot order and restored members
++// get their saved player back; later arrivals take the next number (§5.3).
++void GamepadManager::planPendingMembers() {
++    std::vector<SlotMember*> pending;
++    for (auto& [id, member] : mMembers) {
++        if (!member.planned && !member.nodeFds.empty()) pending.push_back(&member);
++    }
++    if (pending.empty()) return;
++    auto plannerMember = [this](const SlotMember& member) {
++        android::padmerge::Member m;
++        m.id = member.id;
++        m.builtIn = member.builtIn;
++        m.key = member.key;
++        auto dit = mDevices.find(member.nodeFds.front());
++        if (dit != mDevices.end()) {
++            m.bus = plannerBus(dit->second.bus);
++            m.phys = dit->second.phys;
++            m.uniq = dit->second.uniq;
++        }
++        return m;
++    };
++    if (mFirstPlan) {
++        std::vector<android::padmerge::Member> boot;
++        for (SlotMember* member : pending) {
++            member->planned = true;
++            android::padmerge::Member m = plannerMember(*member);
++            bool restored = false;
++            if (mRestoredValid && !member->builtIn) {
++                for (const auto& pad : mRestored.pads) {
++                    if (pad.memberId == member->id && pad.player >= 1) {
++                        m.player = pad.player;
++                        m.manual = pad.manual;
++                        applyPlanChanges(mPlan.restore(m));
++                        restored = true;
++                        break;
++                    }
++                }
++            }
++            if (!restored) boot.push_back(m);
++        }
++        applyPlanChanges(mPlan.arriveBoot(boot));
++        mFirstPlan = false;
++        bool anyBuiltIn = false;
++        for (const auto& [id, member] : mMembers) anyBuiltIn = anyBuiltIn || member.builtIn;
++        if (!anyBuiltIn && !mBuiltInWarned) {
++            mBuiltInWarned = true;
++            LOG(ERROR) << "no built-in pad for profile "
++                       << (mBuiltInProfile.profileId.empty() ? "(none)"
++                                                             : mBuiltInProfile.profileId)
++                       << "; the first external pad takes player 1 (§5.10)";
++        }
++    } else {
++        for (SlotMember* member : pending) {
++            member->planned = true;
++            applyPlanChanges(mPlan.arrive(plannerMember(*member)));
++        }
++    }
++    scanCompanions();
++    updateCompanionGrabs();
++    mSlotsDirty = true;
++}
++
++void GamepadManager::releaseMemberSlot(int slot, int memberId) {
++    // Held keys come up and the old slot's rumble stops on this member
++    // before it moves or leaves (§7.4, T-G27); a Vibrate buzz keeps playing.
++    for (int code : mSlotOut[slot].releaseMember(memberId)) {
++        VirtualGamepad* pad = slotPad(slot);
++        if (!pad) break;
++        struct input_event ev = {};
++        ev.type = EV_KEY;
++        ev.code = static_cast<uint16_t>(code);
++        ev.value = 0;
++        pad->writeEvent(ev);
++    }
++    if (VirtualGamepad* pad = slotPad(slot)) pad->writeSyn();
++    auto mit = mMembers.find(memberId);
++    if (mit != mMembers.end()) {
++        for (int fd : mit->second.nodeFds) {
++            auto dit = mDevices.find(fd);
++            if (dit != mDevices.end()) {
++                mForceFeedback->clearDeviceEffects(fd, dit->second, true);
++            }
++        }
++    }
++}
++
++void GamepadManager::applyPlanChanges(
++        const std::vector<android::padmerge::PlayerPlan::Change>& changes) {
++    for (const auto& change : changes) {
++        auto mit = mMembers.find(change.id);
++        if (change.kind == android::padmerge::PlayerPlan::Change::Kind::Part) {
++            if (change.player >= 1) releaseMemberSlot(change.player, change.id);
++            mLifecycle.part(change.player,
++                            static_cast<int>(mPlan.membersOf(change.player).size()));
++            if (mLifecycle.life(change.player) == android::padslots::SlotLife::Gone) {
++                destroySlotDevice(change.player);
++            }
++            LOG(INFO) << "Member " << change.id << " left player " << change.player;
++        } else if (change.kind == android::padmerge::PlayerPlan::Change::Kind::Join) {
++            mLifecycle.join(change.player);
++            ensureSlotDevice(change.player);
++            updateGate();
++            LOG(INFO) << "Member " << change.id << " is player " << change.player;
++        } else {  // Wait
++            if (mit != mMembers.end() && !mit->second.waitingToast) {
++                mit->second.waitingToast = true;
++                mForceFeedback->sendToast(
++                        "All 16 players are taken. This controller waits for a free player.");
++            }
++            LOG(INFO) << "Member " << change.id << " waits for a free player";
++        }
++    }
++    if (!changes.empty()) {
++        updateCompanionGrabs();
++        mSlotsDirty = true;
++    }
++}
++
++void GamepadManager::ensureSlotDevice(int slot) {
++    if (slot <= 1 || slot > android::padslots::kMaxPlayers) return;
++    if (mSlotPads[slot] && mSlotPads[slot]->isValid()) return;
++    auto pad = std::make_unique<VirtualGamepad>();
++    pad->setIdentity(android::padslots::slotName(slot), android::padslots::slotPhys(slot));
++    std::set<int> buttons = mFixedButtons;
++    if (mVirtualGamepad && !mVirtualGamepad->getButtons().empty()) {
++        buttons = mVirtualGamepad->getButtons();
++    }
++    if (!pad->create(buttons, identityAxes(0x0b13))) {
++        LOG(ERROR) << "Failed to create " << android::padslots::slotName(slot);
++        return;
++    }
++    struct epoll_event ev = {};
++    ev.events = EPOLLIN;
++    ev.data.u32 = TAG_UINPUT_SLOT_BASE + static_cast<uint32_t>(slot);
++    if (epoll_ctl(mEpollFd, EPOLL_CTL_ADD, pad->fd(), &ev) < 0) {
++        LOG(ERROR) << "Failed to watch player " << slot << " FF: " << strerror(errno);
++    }
++    mSlotPads[slot] = std::move(pad);
++    setSlotGated(slot, mSlotOut[slot].gated());
++}
++
++void GamepadManager::destroySlotDevice(int slot) {
++    if (slot <= 1 || slot > android::padslots::kMaxPlayers || !mSlotPads[slot]) return;
++    if (mSlotPads[slot]->fd() >= 0) {
++        epoll_ctl(mEpollFd, EPOLL_CTL_DEL, mSlotPads[slot]->fd(), nullptr);
++    }
++    mSlotPads[slot]->destroy();
++    mSlotPads[slot].reset();
++    mSlotOut[slot] = android::padslots::SlotOutput();
++}
++
++// Slot 1 was recreated (trigger mode, discovery): the other slots follow so
++// every player advertises the same fixed set, destroyed before created and
++// in slot order (§7.9).
++void GamepadManager::syncSlotDevices(bool recreate) {
++    for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
++        if (mLifecycle.life(slot) == android::padslots::SlotLife::Gone) continue;
++        if (recreate && mSlotPads[slot]) destroySlotDevice(slot);
++        ensureSlotDevice(slot);
++    }
++}
++
++void GamepadManager::setSlotGated(int slot, bool gated) {
++    std::vector<int> releases = mSlotOut[slot].setGated(gated);
++    VirtualGamepad* pad = slotPad(slot);
++    if (!pad || !gated) return;
++    for (int code : releases) {
++        struct input_event ev = {};
++        ev.type = EV_KEY;
++        ev.code = static_cast<uint16_t>(code);
++        ev.value = 0;
++        pad->writeEvent(ev);
++    }
++    for (int axis : identityAxes(0x0b13)) {
++        struct input_event ev = {};
++        ev.type = EV_ABS;
++        ev.code = static_cast<uint16_t>(axis);
++        ev.value = 0;
++        pad->writeEvent(ev);
++    }
++    pad->writeSyn();
++}
++
++void GamepadManager::updateGate() {
++    android::padslots::GateInputs in;
++    in.fgPkg = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
++    in.session = mSessionPkg;
++    auto is1 = [](android::base::CachedProperty& p) { return strcmp(p.Get(), "1") == 0; };
++    auto running = [](android::base::CachedProperty& p) {
++        return strcmp(p.Get(), "running") == 0;
++    };
++    in.appFocus = appHasFocus(is1(mAppLaunchedProp), in.fgPkg, running(mOverlaySvcProp),
++                              running(mNanoSvcProp));
++    in.overlayTakesPad = (is1(mShowOverlayProp) && !is1(mTouchOnlyProp)) ||
++                         is1(mDropInputProp) || is1(mRescueProp);
++    in.drasticSession = is1(mDrasticSessionProp);
++    mGate = android::padslots::decideGate(mPlayers, in);
++    android::padslots::GateContext ctx{mGate.menuContext, mGate.appLimit};
++    for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
++        setSlotGated(slot, !android::padslots::slotPassesGate(slot, ctx));
++    }
++}
++
++// One event out of a slot, through the merger and the gate (§7.4/§7.5).
++// Returns false when the event was dropped (gated, merged away, or a key
++// only player 1 may send).
++bool GamepadManager::slotWrite(int slot, int memberId, const struct input_event& ev,
++                               bool sourceNintendo) {
++    if (slot < 1) return false;  // waiting: grabbed and silent
++    VirtualGamepad* pad = slotPad(slot);
++    if (!pad) return false;
++    if (ev.type == EV_KEY) {
++        if (slot > 1) {
++            bool rotateF9 = android::base::GetProperty("ro.gammaos.device", "") == "rgrotate";
++            if (android::padslots::playerOneOnlyKey(ev.code, rotateF9)) return false;
++            // A remap target outside the fixed set is keyboard-routed and
++            // belongs to player 1 (§7.5); the fixed set is what slots
++            // advertise, so anything else cannot go out here either.
++            if (!mFixedButtons.count(ev.code)) return false;
++        }
++        if (ev.value == 2) {  // autorepeat of a held, sent key
++            if (mSlotOut[slot].gated()) return false;
++        } else if (!mSlotOut[slot].onKey(memberId, ev.code, ev.value != 0)) {
++            return false;
++        }
++    } else if (ev.type == EV_ABS) {
++        if (mSlotOut[slot].gated()) return false;  // last mover wins otherwise
++    } else if (ev.type == EV_SW) {
++        if (slot > 1) return false;  // the tablet switch is player 1's
++    }
++    pad->setSource(sourceNintendo ? VirtualGamepad::kSourceNintendo
++                                  : VirtualGamepad::kSourceXbox);
++    return pad->writeEvent(ev);
++}
++
++bool GamepadManager::gateEventForSlot(int slot, struct input_event& ev,
++                                      std::vector<struct input_event>* synth) {
++    synth->clear();
++    if (slot == 1) {
++        bool pass = gateEvent(ev);
++        *synth = mGateSynth;
++        mGateSynth.clear();
++        return pass;
++    }
++    if (slot < 1) return false;
++    TriggerGate& gate = mSlotGates[slot];
++    if (!gate.enabled()) return true;
++    int64_t now = slotNowMs();
++    if (ev.type == EV_ABS && gate.handlesAxis(ev.code)) {
++        // No Trigger Keys crossings outside slot 1 (§7.6): policy keys from
++        // a slot gate are dropped, the axis itself is gated as slot 1's.
++        std::vector<KeyEdge> keys;
++        bool drop = false;
++        ev.value = gate.onAxis(ev.code, ev.value, &keys, &drop);
++        return !drop;
++    }
++    if (ev.type == EV_KEY && ev.value != 2 && gate.isChordKey(ev.code)) {
++        std::vector<struct input_event> gateSynth;
++        // Function keys and combos are slot 1's (§7.5): fn=false, combo=false.
++        gate.onKey(ev.code, ev.value, false, false, &gateSynth, now);
++    }
++    return true;
++}
++
++void GamepadManager::startSlotSession(const std::string& pkg, bool fromFg) {
++    if (mSessionPkg == pkg) return;
++    if (!mSessionPkg.empty()) endSlotSession();
++    mSessionPkg = pkg;
++    mSessionFromFg = fromFg;
++    int standby = android::padslots::limitFor(mPlayers, pkg).standby;
++    mLifecycle.startSession(pkg, standby);
++    syncSlotDevices(false);
++    updateGate();
++    mSlotsDirty = true;
++    LOG(INFO) << "Player session: " << pkg << " standby=" << standby;
++}
++
++void GamepadManager::endSlotSession() {
++    if (mSessionPkg.empty()) return;
++    LOG(INFO) << "Player session ended: " << mSessionPkg;
++    mSessionPkg.clear();
++    mSessionFromFg = false;
++    mLifecycle.endSession();
++    for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
++        if (mLifecycle.life(slot) == android::padslots::SlotLife::Gone) {
++            destroySlotDevice(slot);
++        }
++    }
++    updateGate();
++    mSlotsDirty = true;
++}
++
++bool GamepadManager::identifyEffective() {
++    if (!mIdentifyOn) return false;
++    // Treated as off while a game has the pad (§10.4): Nano's overlay up, a
++    // touch-only Dual Screen menu, or no app focus at all.
++    auto is1 = [](android::base::CachedProperty& p) { return strcmp(p.Get(), "1") == 0; };
++    auto running = [](android::base::CachedProperty& p) {
++        return strcmp(p.Get(), "running") == 0;
++    };
++    std::string fg = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
++    bool focus = appHasFocus(is1(mAppLaunchedProp), fg, running(mOverlaySvcProp),
++                             running(mNanoSvcProp));
++    return is1(mShowOverlayProp) || is1(mTouchOnlyProp) || !focus;
++}
++
++// A counted press from any member, reported to Nano's identify screen. Read
++// from the raw event, after positional normalisation (the source layout is
++// the member's own) and before ABXY Swap, remaps, and the gate (§10.4).
++void GamepadManager::identifyReport(SlotMember& member, const struct input_event& ev,
++                                    PhysicalDevice& dev) {
++    if (!identifyEffective()) return;
++    bool counted = false;
++    if (ev.type == EV_KEY && ev.value == 1) {
++        counted = android::padslots::countedKeyPress(ev.code, ev.value);
++    } else if (ev.type == EV_ABS) {
++        auto mapIt = dev.absMap.find(ev.code);
++        int outAxis = mapIt != dev.absMap.end() ? mapIt->second : ev.code;
++        if (outAxis == ABS_HAT0X || outAxis == ABS_HAT0Y) {
++            // The hat as a direction; a change to a real direction counts.
++            static thread_local std::map<int, std::pair<int, int>> hatState;
++            auto& state = hatState[member.id];
++            if (outAxis == ABS_HAT0X) state.first = ev.value;
++            if (outAxis == ABS_HAT0Y) state.second = ev.value;
++            int dir = android::padslots::hatDirection(state.first, state.second);
++            counted = android::padslots::countedHat(member.hatDir, dir);
++            member.hatDir = dir;
++        } else if (outAxis == ABS_GAS || outAxis == ABS_BRAKE) {
++            int idx = outAxis == ABS_GAS ? 0 : 1;
++            auto infoIt = dev.absInfo.find(ev.code);
++            int value = ev.value;
++            if (infoIt != dev.absInfo.end() && infoIt->second.max > infoIt->second.min) {
++                value = static_cast<int>(static_cast<int64_t>(ev.value - infoIt->second.min) *
++                                         32767 / (infoIt->second.max - infoIt->second.min));
++            }
++            counted = android::padslots::triggerCrossed(&member.triggerHeld[idx], value);
++        }
++    }
++    if (!counted) return;
++    std::string report = mPressReporter.report(member.id, slotNowMs());
++    if (!report.empty()) {
++        android::base::SetProperty("sys.gammaos.gamepad.pressed", report);
++    }
++}
++
++void GamepadManager::armVibrateTimer() {
++    if (mVibrateTimerFd < 0 || mVibrateErase.empty()) return;
++    int64_t earliest = mVibrateErase.front().first;
++    for (const auto& due : mVibrateErase) earliest = std::min(earliest, due.first);
++    int64_t delayMs = std::max<int64_t>(0, earliest - slotNowMs());
++    struct itimerspec its = {};
++    its.it_value.tv_sec = delayMs / 1000;
++    its.it_value.tv_nsec = (delayMs % 1000) * 1000000;
++    if (its.it_value.tv_sec == 0 && its.it_value.tv_nsec == 0) its.it_value.tv_nsec = 1000000;
++    timerfd_settime(mVibrateTimerFd, 0, &its, nullptr);
++}
++
++void GamepadManager::eraseDueVibrate() {
++    int64_t now = slotNowMs();
++    std::vector<std::pair<int64_t, std::pair<int, int>>> keep;
++    for (const auto& due : mVibrateErase) {
++        if (due.first > now) {
++            keep.push_back(due);
++            continue;
++        }
++        int fd = due.second.first;
++        int physId = due.second.second;
++        auto dit = mDevices.find(fd);
++        if (dit != mDevices.end()) {
++            auto fit = dit->second.ffEffects.find(android::padslots::kVibrateEffectKey);
++            if (fit != dit->second.ffEffects.end() && fit->second == physId) {
++                ioctl(fd, EVIOCRMFF, physId);
++                dit->second.ffEffects.erase(fit);
++            }
++        }
++    }
++    mVibrateErase = keep;
++    armVibrateTimer();
++}
++
++// Nano's commands (§7.8): each is "<seq> ..." and runs once per seq.
++void GamepadManager::handleSlotCommands() {
++    std::string assign = android::base::GetProperty("sys.gammaos.gamepad.assign", "");
++    int assignMember = 0, assignPlayer = 0;
++    int64_t seq = 0;
++    if (android::padslots::parseAssign(assign, &assignMember, &assignPlayer) &&
++        mAssignSeq.accept(assign, &seq)) {
++        auto mit = mMembers.find(assignMember);
++        if (mit == mMembers.end()) {
++            LOG(WARNING) << "assign: unknown member " << assignMember;
++        } else if (mit->second.builtIn) {
++            // The built-in controls are always player 1 (§5.1).
++            LOG(WARNING) << "assign: the built-in controls cannot move from player 1";
++        } else {
++            applyPlanChanges(mPlan.assign(assignMember, assignPlayer));
++        }
++        mSlotsDirty = true;
++    }
++    std::string identify = android::base::GetProperty("sys.gammaos.gamepad.identify", "");
++    bool identifyOn = false;
++    if (android::padslots::parseIdentify(identify, &identifyOn) &&
++        mIdentifySeq.accept(identify, &seq)) {
++        mIdentifyOn = identifyOn;
++        LOG(INFO) << "Identify mode " << (identifyOn ? "on" : "off");
++    }
++    std::string vibrate = android::base::GetProperty("sys.gammaos.gamepad.vibrate", "");
++    int vibrateMember = 0;
++    if (android::padslots::parseVibrate(vibrate, &vibrateMember) &&
++        mVibrateSeq.accept(vibrate, &seq)) {
++        if (identifyEffective()) {
++            auto mit = mMembers.find(vibrateMember);
++            bool known = mit != mMembers.end();
++            bool hasMotor = false;
++            if (known) {
++                for (int fd : mit->second.nodeFds) {
++                    auto dit = mDevices.find(fd);
++                    if (dit != mDevices.end() && dit->second.hasFF && !dit->second.motor) {
++                        hasMotor = true;
++                    }
++                }
++            }
++            int64_t now = slotNowMs();
++            std::string answer = android::padslots::vibrateDecision(
++                    known, hasMotor, known ? mit->second.lastVibrateMs : 0, now);
++            if (answer == "ok") {
++                mit->second.lastVibrateMs = now;
++                struct ff_effect effect = {};
++                effect.type = FF_RUMBLE;
++                effect.u.rumble.strong_magnitude = android::padslots::kVibrateMagnitude;
++                effect.u.rumble.weak_magnitude = android::padslots::kVibrateMagnitude;
++                effect.replay.length = android::padslots::kVibrateLengthMs;
++                bool played = false;
++                for (int fd : mit->second.nodeFds) {
++                    auto dit = mDevices.find(fd);
++                    if (dit == mDevices.end() || !dit->second.hasFF || dit->second.motor) {
++                        continue;
++                    }
++                    if (mForceFeedback->playOnce(fd, dit->second, effect,
++                                                 android::padslots::kVibrateEffectKey)) {
++                        played = true;
++                        int physId = dit->second.ffEffects[android::padslots::kVibrateEffectKey];
++                        mVibrateErase.push_back(
++                                {now + android::padslots::kVibrateLengthMs + 100, {fd, physId}});
++                    }
++                }
++                if (!played) answer = "fail";
++                armVibrateTimer();
++            }
++            android::base::SetProperty("sys.gammaos.gamepad.vibrated",
++                                       std::to_string(seq) + " " + answer);
++        }
++    }
++    std::string session = android::base::GetProperty("sys.gammaos.gamepad.session", "");
++    int64_t sessionSeq = 0;
++    std::string sessionPkg;
++    if (android::padslots::parseSession(session, &sessionSeq, &sessionPkg) &&
++        mSessionSeqTracker.accept(session, &seq)) {
++        mSessionSeq = sessionSeq;
++        if (sessionPkg.empty()) {
++            endSlotSession();
++        } else {
++            startSlotSession(sessionPkg, false);
++        }
++        // The acknowledgement: the slots file rewritten with the new session
++        // seq and slots_gen bumped, even when no slot changed (§7.8).
++        mSlotsDirty = true;
++        publishSlots();
++    }
++    bool merge = android::padmerge::mergeOn([](const std::string& name) {
++        return android::base::GetProperty(name, "");
++    });
++    if (merge != mPlan.merge()) {
++        applyPlanChanges(mPlan.setMerge(merge));
++        mSlotsDirty = true;
++    }
++}
++
++// Companion nodes (§5.9): an external pad's other nodes (consumer control,
++// touchpad, motion) are grabbed and discarded while the pad is player 2..16
++// or waiting, and left alone while it is player 1, as today.
++void GamepadManager::scanCompanions() {
++    DIR* dir = opendir("/dev/input");
++    if (!dir) return;
++    std::set<std::string> knownPaths;
++    for (const auto& [fd, dev] : mDevices) knownPaths.insert(dev.path);
++    struct dirent* entry;
++    while ((entry = readdir(dir)) != nullptr) {
++        std::string name = entry->d_name;
++        if (name.rfind("event", 0) != 0) continue;
++        std::string path = "/dev/input/" + name;
++        if (knownPaths.count(path)) continue;
++        bool already = false;
++        for (const auto& [cfd, owner] : mCompanionOwner) {
++            (void)owner;
++            char link[256] = {};
++            std::string procPath = "/proc/self/fd/" + std::to_string(cfd);
++            if (readlink(procPath.c_str(), link, sizeof(link) - 1) > 0 && path == link) {
++                already = true;
++            }
++        }
++        if (already) continue;
++        int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0) continue;
++        std::string phys = ioctlString(fd, EVIOCGPHYS(256));
++        if (phys.rfind("gammapad-", 0) == 0) {
++            close(fd);
++            continue;
++        }
++        struct input_id id = {};
++        if (ioctl(fd, EVIOCGID, &id) < 0) {
++            close(fd);
++            continue;
++        }
++        // A node with gamepad buttons is a pad node grabDevice owns, not a
++        // companion.
++        unsigned long keyBits[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
++        bool padNode = false;
++        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0) {
++            for (int code = BTN_GAMEPAD; code <= BTN_THUMBR; ++code) {
++                if (keyBits[code / (8 * sizeof(long))] &
++                    (1UL << (code % (8 * sizeof(long))))) {
++                    padNode = true;
++                }
++            }
++        }
++        if (padNode) {
++            close(fd);
++            continue;
++        }
++        std::string uniq = ioctlString(fd, EVIOCGUNIQ(256));
++        int owner = 0;
++        for (auto& [memberId, member] : mMembers) {
++            if (member.builtIn) continue;
++            for (int nodeFd : member.nodeFds) {
++                auto dit = mDevices.find(nodeFd);
++                if (dit == mDevices.end()) continue;
++                if (android::padslots::isCompanionNode(id.vendor, id.product, uniq, phys,
++                                                       dit->second.vendor, dit->second.product,
++                                                       dit->second.uniq, dit->second.phys)) {
++                    owner = memberId;
++                }
++            }
++        }
++        if (owner == 0) {
++            close(fd);
++            continue;
++        }
++        struct epoll_event ev = {};
++        ev.events = EPOLLIN;
++        ev.data.u32 = static_cast<uint32_t>(fd);
++        if (epoll_ctl(mEpollFd, EPOLL_CTL_ADD, fd, &ev) < 0) {
++            close(fd);
++            continue;
++        }
++        mCompanionOwner[fd] = owner;
++        mMembers[owner].companionFds.push_back(fd);
++        LOG(INFO) << "Companion node " << path << " of member " << owner;
++    }
++    closedir(dir);
++    updateCompanionGrabs();
++}
++
++void GamepadManager::updateCompanionGrabs() {
++    for (const auto& [fd, owner] : mCompanionOwner) {
++        bool wantGrab = android::padslots::companionGrabbed(slotOfMember(owner));
++        bool grabbed = mCompanionGrabbed.count(fd) != 0;
++        if (wantGrab && !grabbed) {
++            // Grab only with no key down, so a held key is not stuck for the
++            // app that saw it; slotTick retries (§5.9).
++            unsigned long keyState[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
++            bool anyDown = false;
++            if (ioctl(fd, EVIOCGKEY(sizeof(keyState)), keyState) >= 0) {
++                for (unsigned long word : keyState) anyDown = anyDown || word != 0;
++            }
++            if (!anyDown && ioctl(fd, EVIOCGRAB, 1) >= 0) mCompanionGrabbed.insert(fd);
++        } else if (!wantGrab && grabbed) {
++            ioctl(fd, EVIOCGRAB, 0);
++            mCompanionGrabbed.erase(fd);
++        }
++    }
++}
++
++// The slots file Nano reads (§7.8): written whole to a temp file and
++// renamed, then slots_gen bumped, so a reader never sees half a file.
++void GamepadManager::publishSlots() {
++    android::padslots::SlotsFile file;
++    file.bootId = mBootId;
++    file.sessionSeq = mSessionSeq;
++    file.merge = mPlan.merge();
++    for (int slot = 1; slot <= android::padslots::kMaxPlayers; ++slot) {
++        android::padslots::SlotLife life = mLifecycle.life(slot);
++        if (life != android::padslots::SlotLife::Gone) {
++            file.slots[slot] = life;
++        }
++    }
++    for (const auto& [memberId, member] : mMembers) {
++        if (member.nodeFds.empty()) continue;
++        auto dit = mDevices.find(member.nodeFds.front());
++        if (dit == mDevices.end()) continue;
++        const PhysicalDevice& dev = dit->second;
++        android::padslots::SlotPadLine pad;
++        pad.memberId = memberId;
++        pad.player = slotOfMember(memberId);
++        pad.builtIn = member.builtIn;
++        pad.manual = mPlan.manualOf(memberId);
++        pad.rumble = false;
++        for (int fd : member.nodeFds) {
++            auto nit = mDevices.find(fd);
++            if (nit != mDevices.end() && nit->second.hasFF && !nit->second.motor) {
++                pad.rumble = true;
++            }
++        }
++        if (member.builtIn) pad.rumble = false;  // the Cube's buzz is not the pad's
++        pad.vid = dev.vendor;
++        pad.pid = dev.product;
++        pad.version = dev.version;
++        pad.uniq = dev.uniq;
++        pad.name = dev.name;
++        file.pads.push_back(pad);
++    }
++    for (const auto& [key, remembered] : mPlan.remembered()) {
++        file.seen.push_back({remembered.player, remembered.manual, key});
++    }
++    std::string text = android::padslots::formatSlotsFile(file);
++    std::string tmpPath = std::string(kSlotsPath) + ".tmp";
++    {
++        std::ofstream out(tmpPath, std::ios::trunc);
++        if (!out) {
++            LOG(WARNING) << "Cannot write " << tmpPath;
++            return;
++        }
++        out << text;
++    }
++    chmod(tmpPath.c_str(), 0644);
++    if (rename(tmpPath.c_str(), kSlotsPath) < 0) {
++        LOG(WARNING) << "Cannot rename " << tmpPath << ": " << strerror(errno);
++        return;
++    }
++    mSlotsDirty = false;
++    android::base::SetProperty("sys.gammaos.gamepad.slots_gen",
++                               std::to_string(++mSlotsGen));
++}
++
++// FF from a slot device (§7.7): slot 1 keeps the Auto route over its own
++// members, slots 2..16 play on every member with a motor.
++void GamepadManager::handleSlotUinputEvent(int slot) {
++    VirtualGamepad* pad = slotPad(slot);
++    if (!pad || pad->fd() < 0) return;
++    mForceFeedback->setCurrentSlot(slot, slot > 1, slotMemberFds(slot));
++    struct input_event ev;
++    while (read(pad->fd(), &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
++        if (ev.type == EV_UINPUT && ev.code == UI_FF_UPLOAD) {
++            mForceFeedback->handleUpload(pad->fd(), mDevices, ev.value);
++        } else if (ev.type == EV_UINPUT && ev.code == UI_FF_ERASE) {
++            mForceFeedback->handleErase(pad->fd(), mDevices, ev.value);
++        } else if (ev.type == EV_FF) {
++            mForceFeedback->handlePlayStop(ev, mDevices);
++        }
++    }
++}
++
++void GamepadManager::slotTick() {
++    planPendingMembers();
++    handleSlotCommands();
++    // Foreground sessions for apps Nano did not launch (§7.9): a game in
++    // front starts one, home ends it. A Nano session is never ended here.
++    std::string fg = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
++    bool appLaunched = strcmp(mAppLaunchedProp.Get(), "1") == 0;
++    if (fg != mLastFgPkg) {
++        mLastFgPkg = fg;
++        if (!appLaunched) {
++            bool home = fg.empty() || android::padslots::limitFor(mPlayers, fg).menu;
++            if (home) {
++                if (mSessionFromFg) endSlotSession();
++            } else if (fg != mSessionPkg) {
++                startSlotSession(fg, true);
++            }
++        }
++    }
++    readPlayersTxt(false);
++    updateGate();
++    int64_t now = slotNowMs();
++    if (now - mLastCompanionScanMs >= 1000) {
++        mLastCompanionScanMs = now;
++        scanCompanions();
++    }
++    updateCompanionGrabs();
++    eraseDueVibrate();
++    if (mSlotsDirty) publishSlots();
++}
 diff --git a/frameworks/native/services/gammapad/GamepadManager.h b/frameworks/native/services/gammapad/GamepadManager.h
 index 2e09a0836ee..9fb2ccbfe85 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.h
 +++ b/frameworks/native/services/gammapad/GamepadManager.h
-@@ -1,12 +1,17 @@
+@@ -1,12 +1,27 @@
  #pragma once
  
 +#include <android-base/properties.h>
@@ -297776,10 +298962,20 @@ index 2e09a0836ee..9fb2ccbfe85 100644
  #include "MouseMode.h"
  #include "ScreenMapMode.h"
 +#include "TriggerGate.h"
++#include "PadSlots.h"
++// The player planner is shared with Nano (padmerge56 §5): one copy, included
++// from its home. If the build cannot see across, copy it and pin the copies
++// byte-identical in tests/unit/test_padmerge56.py instead.
++#include "../../../base/cmds/gammaos-nano/NanoPadMerge.h"
++#include <array>
++#include <atomic>
++#include <map>
++#include <thread>
++#include <utility>
  
  #include <linux/input.h>
  #include <set>
-@@ -24,7 +29,13 @@ struct PhysicalDevice {
+@@ -24,7 +39,13 @@ struct PhysicalDevice {
      std::string name;
      uint16_t vendor = 0;
      uint16_t product = 0;
@@ -297793,7 +298989,7 @@ index 2e09a0836ee..9fb2ccbfe85 100644
      // Map virtual FF effect IDs -> physical effect IDs
      std::unordered_map<int, int> ffEffects;
      // Per-device axis info (scancode -> absinfo) for correct normalization
-@@ -36,6 +47,10 @@ struct PhysicalDevice {
+@@ -36,6 +57,17 @@ struct PhysicalDevice {
      // Per-device .kl-based axis/key mappings (scancode -> final code)
      std::unordered_map<int, int> absMap;
      std::unordered_map<int, int> keyMap;
@@ -297803,8 +298999,15 @@ index 2e09a0836ee..9fb2ccbfe85 100644
 +    bool triggerR = false;
      // Whether we unlinked the /dev node to hide it from games
      bool nodeHidden = false;
++    // padmerge56: the member (controller) this node belongs to, and the
++    // kernel identity grouping/built-in detection read (§5.4, §5.10).
++    int memberId = 0;
++    std::string uniq;
++    std::string phys;
++    int bus = 0;
++    bool companion = false;  // a grabbed companion node, read and discarded
      // major/minor saved before unlink for mknod restore
-@@ -74,6 +89,10 @@ private:
+@@ -74,6 +106,10 @@ private:
      void checkConfigChange();
      void checkForegroundApp();
      void drainMouseFlushEvents();
@@ -297815,7 +299018,7 @@ index 2e09a0836ee..9fb2ccbfe85 100644
  
      // Load per-app profiles (btn/combo remaps + action rules) from properties.
      void loadPerAppProfiles();
-@@ -158,9 +177,67 @@ private:
+@@ -158,9 +194,156 @@ private:
      std::unique_ptr<VirtualKeyboard> mVirtualKeyboard;
      std::unique_ptr<InputTransformer> mTransformer;
      std::unique_ptr<ForceFeedback> mForceFeedback;
@@ -297880,6 +299083,95 @@ index 2e09a0836ee..9fb2ccbfe85 100644
 +    android::base::CachedProperty mHotkeysEnableProp{"persist.gammaos.hotkeys.enable"};
 +    android::base::CachedProperty mQuickSettingsProp{"persist.gammaos.nano.mode_quick_settings"};
 +
++    // ---- padmerge56 player slots (§7) ----
++    // One member is one controller (the built-in controls, or one external
++    // pad with all its nodes). The planner (NanoPadMerge.h) owns numbering;
++    // SlotLifecycle owns device existence; SlotOutput owns the merger and
++    // the gate's held-key state, per slot.
++    struct SlotMember {
++        int id = 0;
++        std::string key;      // controller key (§5.4); "builtin" for the built-in
++        bool builtIn = false;
++        std::vector<int> nodeFds;
++        std::vector<int> companionFds;
++        bool planned = false;
++        bool waitingToast = false;
++        int64_t lastVibrateMs = 0;
++        uint8_t hatDir = 4;   // last hat direction, for identify reports
++        bool triggerHeld[2] = {false, false};
++    };
++    std::map<int, SlotMember> mMembers;
++    int mNextMemberId = 1;
++    android::padmerge::PlayerPlan mPlan;
++    android::padslots::SlotLifecycle mLifecycle;
++    std::array<std::unique_ptr<VirtualGamepad>, 17> mSlotPads;  // 2..16; 1 is mVirtualGamepad
++    std::array<android::padslots::SlotOutput, 17> mSlotOut;
++    std::array<TriggerGate, 17> mSlotGates;                     // 2..16 (1 is mTriggerGate)
++    std::array<std::vector<KeyEdge>, 17> mSlotGateKeys;
++    android::padslots::PlayersTable mPlayers;
++    android::padslots::GateDecision mGate;
++    std::set<int> mFixedButtons;
++    std::string mSessionPkg;
++    bool mSessionFromFg = false;
++    int64_t mSessionSeq = 0;
++    std::string mLastFgPkg;
++    bool mIdentifyOn = false;
++    android::padslots::PressReporter mPressReporter;
++    android::padslots::SeqTracker mAssignSeq, mIdentifySeq, mVibrateSeq, mSessionSeqTracker;
++    std::string mBootId;
++    int mSlotsGen = 0;
++    bool mSlotsDirty = false;
++    android::padslots::BuiltInPadProfile mBuiltInProfile;
++    bool mBuiltInWarned = false;
++    android::padslots::SlotsFile mRestored;
++    bool mRestoredValid = false;
++    bool mFirstPlan = true;
++    bool mSlotInitDone = false;
++    bool mSlotConfigLoaded = false;
++    int64_t mPlayersMtime = 0;
++    int64_t mLastCompanionScanMs = 0;
++    std::map<int, int> mCompanionOwner;  // companion fd -> member id
++    std::set<int> mCompanionGrabbed;
++    int mPropWakeFd = -1;
++    std::thread mPropThread;
++    std::atomic<bool> mPropThreadStop{false};
++    int mVibrateTimerFd = -1;
++    // (deadline ms, (fd, physical effect id)) for Vibrate buzzes to erase.
++    std::vector<std::pair<int64_t, std::pair<int, int>>> mVibrateErase;
++
++    void ensureSlotConfig();
++    void slotInit();
++    void slotTick();
++    int64_t slotNowMs() const;
++    VirtualGamepad* slotPad(int slot);
++    int slotOfMember(int memberId) const;
++    std::set<int> slotMemberFds(int slot) const;
++    void registerMemberNode(int fd);
++    void unregisterMemberNode(int fd);
++    void planPendingMembers();
++    void applyPlanChanges(const std::vector<android::padmerge::PlayerPlan::Change>& changes);
++    void ensureSlotDevice(int slot);
++    void destroySlotDevice(int slot);
++    void syncSlotDevices(bool recreate);
++    void publishSlots();
++    void readPlayersTxt(bool force);
++    void updateGate();
++    void setSlotGated(int slot, bool gated);
++    bool slotWrite(int slot, int memberId, const struct input_event& ev, bool sourceNintendo);
++    bool gateEventForSlot(int slot, struct input_event& ev, std::vector<struct input_event>* synth);
++    void handleSlotCommands();
++    bool identifyEffective();
++    void identifyReport(SlotMember& member, const struct input_event& ev, PhysicalDevice& dev);
++    void startSlotSession(const std::string& pkg, bool fromFg);
++    void endSlotSession();
++    void scanCompanions();
++    void updateCompanionGrabs();
++    void releaseMemberSlot(int slot, int memberId);
++    void handleSlotUinputEvent(int slot);
++    void startPropThread();
++    void armVibrateTimer();
++    void eraseDueVibrate();
++
      // Collect all EV_KEY bits from a physical device
      void discoverDeviceKeys(int fd, std::set<int>& keys);
  
@@ -297897,7 +299189,11 @@ index a3876776e21..841fdca624d 100644
  #include <android-base/logging.h>
  #include <android-base/properties.h>
  #include <chrono>
-@@ -209,6 +212,8 @@ void InputTransformer::loadConfig() {
+@@ -190,1 +193,3 @@
+ int InputTransformer::applyCalibration(int axis, int value) {
++    // padmerge56 §7.3: cal_axisN is the built-in pad's calibration only.
++    if (!mBuiltInSource) return value;
+@@ -209,6 +214,8 @@ void InputTransformer::loadConfig() {
  
  void InputTransformer::setDeviceMaps(const std::unordered_map<int, int>& absMap,
                                        const std::unordered_map<int, int>& keyMap) {
@@ -297906,19 +299202,23 @@ index a3876776e21..841fdca624d 100644
      mDeviceAbsMap = absMap;
      mDeviceKeyMap = keyMap;
  
-@@ -265,8 +270,9 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -265,8 +272,13 @@ bool InputTransformer::transform(struct input_event& ev,
              }
          }
  
 -        // 1b. ABXY swap (before user button remap so swaps stack correctly)
 -        if (mAbxySwap) {
++        // 1a. View as KEY_BACK (padmerge56 §7.5): outside slot 1 it is Select,
++        // so player 2 keeps the arcade coin; slot 1 keeps KEY_BACK as today.
++        if (ev.code == KEY_BACK && mSlot != 1) ev.code = BTN_SELECT;
++
 +        // 1b. The face buttons by position (bottom is A, as on an Xbox pad): a Nintendo-layout pad's are
 +        // swapped. ABXY Swap then swaps every pad's. Before the user button remap so swaps stack correctly.
-+        if (mSourceNintendo != mAbxySwap) {
++        if (mSourceNintendo != (mAbxySwap && mSlot == 1)) {
              if (ev.code == BTN_A) ev.code = BTN_B;
              else if (ev.code == BTN_B) ev.code = BTN_A;
              else if (ev.code == BTN_X) ev.code = BTN_Y;
-@@ -274,11 +280,24 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -274,11 +286,24 @@ bool InputTransformer::transform(struct input_event& ev,
          }
  
          // 2. Apply user button remap
@@ -297943,7 +299243,7 @@ index a3876776e21..841fdca624d 100644
          // 2b. Button-to-axis: a digital button emulates an analog axis (e.g.
          //     L2/R2 -> ABS_BRAKE/ABS_GAS trigger). Convert this key event into an
          //     absolute-axis event in place: press -> value, release -> 0. Emitted
-@@ -289,8 +308,9 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -289,8 +314,9 @@ bool InputTransformer::transform(struct input_event& ev,
                  // Optionally forward the original digital button too, so apps
                  // that read L2/R2 as a button still see it. Emitted as an extra
                  // event (the axis event goes out in-place below); a SYN flushes
@@ -297955,17 +299255,17 @@ index a3876776e21..841fdca624d 100644
                      struct input_event btnEv = ev;   // EV_KEY, mapped code, press/release
                      mExtraEvents.push_back(btnEv);
                      struct input_event synEv{};
-@@ -313,7 +333,8 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -313,7 +339,8 @@ bool InputTransformer::transform(struct input_event& ev,
          if (!mButtonActions.empty()) {
              auto ait = mButtonActions.find(ev.code);
              if (ait != mButtonActions.end()) {
 -                return !processButtonAction(ev, ait->second);
-+                if (processButtonAction(ev, ait->second)) return false;
++                if (mSlot == 1 && processButtonAction(ev, ait->second)) return false;
 +                return triggerKeyOut ? triggerKeyToAxis(ev) : true;
              }
          }
  
-@@ -326,17 +347,22 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -326,17 +353,22 @@ bool InputTransformer::transform(struct input_event& ev,
          if (mBlacklistPass.count(ev.code)) {
              return false;
          }
@@ -297989,7 +299289,7 @@ index a3876776e21..841fdca624d 100644
              ev.code = klIt->second;
          }
          int code = ev.code;
-@@ -383,6 +409,58 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -383,6 +415,58 @@ bool InputTransformer::transform(struct input_event& ev,
                  // Standard axis: rescale full range to signed 16-bit
                  value = (int)((int64_t)(value - pMin) * 65535 / pRange) - 32768;
              }
@@ -298048,7 +299348,7 @@ index a3876776e21..841fdca624d 100644
          }
  
          // 3. Process axis-to-button triggers (after normalization, before calibration)
-@@ -484,10 +562,23 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -484,10 +568,23 @@ bool InputTransformer::transform(struct input_event& ev,
      return true;
  }
  
@@ -298084,7 +299384,7 @@ index 06d4733bde6..61334abf40d 100644
  
  #include <linux/input.h>
  #include <cmath>
-@@ -91,6 +92,11 @@ public:
+@@ -91,6 +92,18 @@ public:
      bool transform(struct input_event& ev,
                     const std::unordered_map<int, AxisInfo>& deviceAbsInfo);
  
@@ -298093,10 +299393,17 @@ index 06d4733bde6..61334abf40d 100644
 +    // pad's bottom button is A). ABXY Swap then swaps every pad's.
 +    void setSourceNintendo(bool nintendo) { mSourceNintendo = nintendo; }
 +
++    // The slot the events that follow belong to (padmerge56 §7.3): ABXY Swap
++    // and Thimsy's press actions apply to slot 1 only; a View sent as
++    // KEY_BACK becomes BTN_SELECT outside slot 1 (§7.5). Set per batch, as
++    // the device maps are. Calibration is the built-in source's only.
++    void setSlot(int slot) { mSlot = slot; }
++    void setBuiltInSource(bool builtIn) { mBuiltInSource = builtIn; }
++
      // Set .kl-based device maps (called by GamepadManager after discovery)
      void setDeviceMaps(const std::unordered_map<int, int>& absMap,
                         const std::unordered_map<int, int>& keyMap);
-@@ -157,6 +163,26 @@ public:
+@@ -157,6 +170,26 @@ public:
      // DPAD buttons but no HAT axes.
      void setDpadKeysToHat(bool enable) { mDpadKeysToHat = enable; }
  
@@ -298123,7 +299430,7 @@ index 06d4733bde6..61334abf40d 100644
  private:
      int applyCalibration(int axis, int value);
      int applyDeadzone(int value, int deadzone);
-@@ -203,6 +229,21 @@ private:
+@@ -203,6 +236,21 @@ private:
      std::unordered_map<int, int> mLastNormalized;
      // Last post-calibration output per axis (for circle-to-square partner lookup)
      std::unordered_map<int, int> mLastOutput;
@@ -298145,15 +299452,17 @@ index 06d4733bde6..61334abf40d 100644
  
      bool mAnalogToDpad;
      bool mDpadToAnalog;
-@@ -213,6 +254,7 @@ private:
+@@ -213,6 +261,9 @@ private:
  
      // Global quick-access toggles (set from QS tiles / Settings)
      bool mAbxySwap;
 +    bool mSourceNintendo = true;   // the pad being read has the Nintendo layout (face buttons by print)
++    int mSlot = 1;                 // the slot being read (padmerge56 §7.3)
++    bool mBuiltInSource = false;   // calibration applies to the built-in pad only
      bool mInvertLeft;
      bool mInvertRight;
      int mGlobalSensitivity;   // -3..+3
-@@ -243,6 +285,11 @@ private:
+@@ -243,6 +294,11 @@ private:
      // DPAD key → HAT axis conversion
      bool mDpadKeysToHat;
      bool mDpadUpHeld, mDpadDownHeld, mDpadLeftHeld, mDpadRightHeld;
@@ -299572,7 +300881,7 @@ index 1334dc89453..f9957c7b091 100644
      // Set up device identity (Xbox controller compatible)
      struct uinput_setup setup = {};
 -    strncpy(setup.name, "GammaOS Virtual Gamepad", UINPUT_MAX_NAME_SIZE - 1);
-+    strncpy(setup.name, "Thimsy Virtual Gamepad", UINPUT_MAX_NAME_SIZE - 1);
++    strncpy(setup.name, mName.c_str(), UINPUT_MAX_NAME_SIZE - 1);
      setup.id.bustype = BUS_BLUETOOTH;
      setup.id.vendor = 0x045e;   // Microsoft
      setup.id.product = 0x0b13;  // Xbox Wireless Controller
@@ -299584,7 +300893,7 @@ index 1334dc89453..f9957c7b091 100644
  
      // Set up device identity with custom name/VID/PID
      struct uinput_setup setup = {};
-@@ -166,10 +165,21 @@ void VirtualGamepad::destroy() {
+@@ -166,10 +165,24 @@ void VirtualGamepad::destroy() {
  
  bool VirtualGamepad::writeEvent(const struct input_event& ev) {
      if (mFd < 0) return false;
@@ -299600,13 +300909,16 @@ index 1334dc89453..f9957c7b091 100644
  }
  
 +bool VirtualGamepad::setupSourceTag() {
-+    return ioctl(mFd, UI_SET_EVBIT, EV_MSC) >= 0 && ioctl(mFd, UI_SET_MSCBIT, MSC_SERIAL) >= 0;
++    // The source tag, and the slot phys EventHub/Nano read (§6.1). The
++    // "gammapad-" prefix keeps grabDevice skipping Thimsy's own devices.
++    return ioctl(mFd, UI_SET_EVBIT, EV_MSC) >= 0 && ioctl(mFd, UI_SET_MSCBIT, MSC_SERIAL) >= 0 &&
++           ioctl(mFd, UI_SET_PHYS, mPhys.c_str()) >= 0;
 +}
 +
  bool VirtualGamepad::writeSyn() {
      struct input_event syn = {};
      syn.type = EV_SYN;
-@@ -203,25 +213,13 @@ bool VirtualGamepad::setupAxes(const std::set<int>& axes) {
+@@ -203,25 +216,13 @@ bool VirtualGamepad::setupAxes(const std::set<int>& axes) {
          struct uinput_abs_setup absSetup = {};
          absSetup.code = code;
  
@@ -299643,7 +300955,10 @@ diff --git a/frameworks/native/services/gammapad/VirtualGamepad.h b/frameworks/n
 index 103ad7f8dba..a77f75448d3 100644
 --- a/frameworks/native/services/gammapad/VirtualGamepad.h
 +++ b/frameworks/native/services/gammapad/VirtualGamepad.h
-@@ -42,6 +42,14 @@ public:
+@@ -1,1 +1,2 @@
+ #pragma once
++#include <string>
+@@ -42,7 +43,22 @@ public:
      // Write a SYN_REPORT.
      bool writeSyn();
  
@@ -299654,11 +300969,19 @@ index 103ad7f8dba..a77f75448d3 100644
 +    // the device after the source last changed.
 +    static constexpr int kSourceNintendo = 1, kSourceXbox = 2;
 +    void setSource(int source) { mSource = source; }
+ 
++    // The slot identity (padmerge56 §6.1): "Thimsy Player N" with phys
++    // "gammapad-virtual:p<N>", 045e:0b13 on BUS_BLUETOOTH. Set before create;
++    // the defaults are player 1's. EventHub numbers the slot from the phys.
++    void setIdentity(const std::string& name, const std::string& phys) {
++        mName = name;
++        mPhys = phys;
++    }
 +
      // Get the uinput fd (for epoll monitoring of FF events).
      int fd() const { return mFd; }
  
-@@ -61,6 +69,7 @@ private:
+@@ -61,6 +77,7 @@ private:
      // the physical node, so without re-advertising these on the virtual device the kernel drops the
      // forwarded EV_SW events and the switch becomes invisible to the framework.
      bool setupSwitches();
@@ -299666,11 +300989,13 @@ index 103ad7f8dba..a77f75448d3 100644
      bool createDevice(const std::set<int>& buttons, const std::set<int>& axes);
      bool createDevice(const std::set<int>& buttons,
                        const std::vector<AxisSetup>& axes,
-@@ -68,6 +77,7 @@ private:
+@@ -68,6 +85,9 @@ private:
                        uint16_t vendor, uint16_t product);
  
      int mFd;
 +    int mSource = kSourceNintendo;
++    std::string mName = "Thimsy Player 1";
++    std::string mPhys = "gammapad-virtual:p1";
      std::set<int> mButtons;
      std::set<int> mAxes;
  };
@@ -302786,7 +304111,11 @@ diff --git a/frameworks/native/services/inputflinger/reader/EventHub.cpp b/frame
 index 2697ae1d368..5dc03644768 100644
 --- a/frameworks/native/services/inputflinger/reader/EventHub.cpp
 +++ b/frameworks/native/services/inputflinger/reader/EventHub.cpp
-@@ -660,6 +660,14 @@ bool EventHub::Device::hasKeycodeLocked(int keycode) const {
+@@ -111,1 +111,3 @@
+ #include "EventHub.h"
++
++#include "ThimsySlot.h"
+@@ -660,6 +662,14 @@ bool EventHub::Device::hasKeycodeLocked(int keycode) const {
      }
  
      std::vector<int32_t> scanCodes = keyMap.keyLayoutMap->findScanCodesForKey(keycode);
@@ -302801,16 +304130,271 @@ index 2697ae1d368..5dc03644768 100644
      const size_t N = scanCodes.size();
      for (size_t i = 0; i < N && i <= KEY_MAX; i++) {
          int32_t sc = scanCodes[i];
+@@ -2338,2 +2348,19 @@
++    // Thimsy player slots (padmerge56, player_slots_plan.md §6.4): a gammapad
++    // slot device (phys "gammapad-virtual:p<N>", 045e:0b13) gets the fixed
++    // uniqueId "thimsy-player-N" before its descriptor is assigned, so the
++    // descriptor is the shipped constant for player N (§6.2). A stale device
++    // for the same slot is closed first, so the nonce below is never applied.
++    const int thimsySlot =
++            thimsy::thimsySlotFromPhys(identifier.location, identifier.vendor, identifier.product);
++    if (thimsySlot != 0) {
++        closeStaleThimsySlotLocked(thimsySlot);
++        identifier.uniqueId = thimsy::thimsySlotUniqueId(thimsySlot);
++        identifier.bluetoothAddress.reset();
++    }
++
+     // Fill in the descriptor.
+     assignDescriptorLocked(identifier);
++    if (thimsySlot != 0 && identifier.nonce != 0) {
++        ALOGE("Thimsy Player %d still needed a descriptor nonce; a stale slot device "
++              "was not closed", thimsySlot);
++    }
+@@ -2543,5 +2570,16 @@
+     if (device->classes.any(InputDeviceClass::JOYSTICK | InputDeviceClass::DPAD) &&
+             device->classes.test(InputDeviceClass::GAMEPAD)) {
+-        device->controllerNumber = getNextControllerNumberLocked(device->identifier.name);
++        // Thimsy (§6.4): slot N is controller number N. The slot bit is marked
++        // here, not in mControllerNumbers, and released by thimsySlot on close.
++        const int slot = thimsy::thimsySlotFromPhys(device->identifier.location,
++                                                    device->identifier.vendor,
++                                                    device->identifier.product);
++        if (slot != 0) {
++            device->thimsySlot = slot;
++            device->controllerNumber = slot;
++            mSlotNumbers |= 1u << (slot - 1);
++        } else {
++            device->controllerNumber = getNextControllerNumberLocked(device->identifier.name);
++        }
+         device->setLedForControllerLocked();
+     }
+@@ -2703,10 +2741,29 @@
+ int32_t EventHub::getNextControllerNumberLocked(const std::string& name) {
+-    if (mControllerNumbers.isFull()) {
++    // Thimsy (§6.4 step 3): while Controller Enable is on, numbers 1..16 are
++    // the player slots, so an ordinary gamepad takes the lowest free number
++    // at or above 17. The property is read once per device open; only "1" is
++    // on. With it off, numbering is stock. A pad opened while it was off
++    // keeps its stock number (the known limit in §6.4).
++    char enable[PROP_VALUE_MAX] = {};
++    property_get("persist.gammaos.gamepad.enable", enable, "");
++    const bool reserveSlots = thimsy::thimsyControllerEnableOn(enable);
++    if (reserveSlots) {
++        for (int32_t num = thimsy::kMaxPlayers + 1; num <= 32; ++num) {
++            if (!mControllerNumbers.hasBit(static_cast<uint32_t>(num - 1))) {
++                mControllerNumbers.markBit(static_cast<uint32_t>(num - 1));
++                return num;
++            }
++        }
++        ALOGI("Maximum number of controllers reached, assigning controller number 0 to device %s",
++              name.c_str());
++        return 0;
++    }
++    if (mControllerNumbers.isFull()) {
+         ALOGI("Maximum number of controllers reached, assigning controller number 0 to device %s",
+                 name.c_str());
+         return 0;
+     }
+     // Since the controller number 0 is reserved for non-controllers, translate all numbers up by
+     // one
+     return static_cast<int32_t>(mControllerNumbers.markFirstUnmarkedBit() + 1);
+ }
+@@ -2714,5 +2771,31 @@
+ void EventHub::releaseControllerNumberLocked(int32_t num) {
+     if (num > 0) {
+         mControllerNumbers.clearBit(static_cast<uint32_t>(num - 1));
+     }
+ }
++
++void EventHub::closeStaleThimsySlotLocked(int32_t slot) {
++    // A slot device still opening has not been reported as added yet; drop it
++    // silently. One already added is closed normally, so InputReader sees it
++    // removed before the new slot device is added (§6.4 step 4).
++    for (auto it = mOpeningDevices.begin(); it != mOpeningDevices.end();) {
++        if ((*it)->thimsySlot == slot) {
++            ALOGI("Thimsy Player %d: closing stale opening device %s", slot,
++                  (*it)->identifier.name.c_str());
++            (*it)->close();
++            it = mOpeningDevices.erase(it);
++        } else {
++            ++it;
++        }
++    }
++    std::vector<Device*> stale;
++    for (const auto& [id, device] : mDevices) {
++        if (device->thimsySlot == slot) stale.push_back(device.get());
++    }
++    for (Device* device : stale) {
++        ALOGI("Thimsy Player %d: closing stale device %s", slot,
++              device->identifier.name.c_str());
++        closeDeviceLocked(*device);
++    }
++    mSlotNumbers &= ~(1u << (slot - 1));
++}
+@@ -2770,2 +2853,9 @@
+-    releaseControllerNumberLocked(device.controllerNumber);
++    // Thimsy (§6.4): a slot's number is released by its slot field, never by
++    // number, so this can never free an ordinary pad's number (or the reverse).
++    if (device.thimsySlot != 0) {
++        mSlotNumbers &= ~(1u << (device.thimsySlot - 1));
++        device.thimsySlot = 0;
++    } else {
++        releaseControllerNumberLocked(device.controllerNumber);
++    }
+     device.controllerNumber = 0;
+diff --git a/frameworks/native/services/inputflinger/reader/include/EventHub.h b/frameworks/native/services/inputflinger/reader/include/EventHub.h
+--- a/frameworks/native/services/inputflinger/reader/include/EventHub.h
++++ b/frameworks/native/services/inputflinger/reader/include/EventHub.h
+@@ -632,3 +632,7 @@
+     std::shared_ptr<const AssociatedDevice> associatedDevice;
+ 
+     int32_t controllerNumber;
++    // Thimsy player slot (padmerge56, player_slots_plan.md §6.4): 1..16 for a
++    // gammapad slot device, else 0. Its controller number is released by this
++    // field, not by number, so a raw pad can never clear a slot's bit.
++    int32_t thimsySlot = 0;
+@@ -712,5 +716,9 @@
+     int32_t getNextControllerNumberLocked(const std::string& name) REQUIRES(mLock);
+ 
+     bool hasDeviceWithDescriptorLocked(const std::string& descriptor) const REQUIRES(mLock);
+ 
+     void releaseControllerNumberLocked(int32_t num) REQUIRES(mLock);
++
++    // Thimsy (§6.4 step 4): close any device still registered for slot N, so a
++    // re-created slot device never gets a descriptor nonce.
++    void closeStaleThimsySlotLocked(int32_t slot) REQUIRES(mLock);
+@@ -774,3 +782,7 @@
+     int32_t mNextDeviceId;
+ 
+     BitSet32 mControllerNumbers;
++    // Thimsy slot numbers in use, bit (slot - 1) (§6.4). Separate from
++    // mControllerNumbers, which numbers ordinary gamepads (17+ while
++    // Controller Enable is on).
++    uint32_t mSlotNumbers = 0;
+diff --git a/frameworks/native/services/inputflinger/reader/include/ThimsySlot.h b/frameworks/native/services/inputflinger/reader/include/ThimsySlot.h
+new file mode 100644
+index 00000000000..57339a7af5a
+--- /dev/null
++++ b/frameworks/native/services/inputflinger/reader/include/ThimsySlot.h
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy player slots in EventHub (padmerge56, player_slots_plan.md §6.4).
++// Pure helpers, so the numbering rule is host-tested (ThimsySlot_test.cpp,
++// T-E1..T-E4) without an inputflinger build. gammapad's slot devices are
++// "Thimsy Player N" (045e:0b13, phys "gammapad-virtual:p<N>"); EventHub gives
++// slot N controller number N and uniqueId "thimsy-player-N", so its descriptor
++// is the fixed sha1 of ":045e:0b13:uniqueId:thimsy-player-N" (§6.2). While
++// Controller Enable is on, every other gamepad numbers from 17 up, so 1..16
++// are the players'. No other device can claim a slot: phys and vid:pid must
++// both match, never the name.
++#pragma once
++
++#include <cstdint>
++#include <string>
++
++namespace android::thimsy {
++
++inline constexpr int kMaxPlayers = 16;
++inline constexpr uint16_t kSlotVendor = 0x045e;
++inline constexpr uint16_t kSlotProduct = 0x0b13;
++
++// "gammapad-virtual:p<N>" with 1 <= N <= 16 and 045e:0b13 -> N, else 0.
++inline int thimsySlotFromPhys(const std::string& phys, uint16_t vendor, uint16_t product) {
++    if (vendor != kSlotVendor || product != kSlotProduct) return 0;
++    const std::string prefix = "gammapad-virtual:p";
++    if (phys.rfind(prefix, 0) != 0) return 0;
++    const std::string rest = phys.substr(prefix.size());
++    if (rest.empty() || rest.size() > 2) return 0;
++    int n = 0;
++    for (char c : rest) {
++        if (c < '0' || c > '9') return 0;
++        n = n * 10 + (c - '0');
++    }
++    if (std::to_string(n) != rest) return 0;  // one spelling per slot ("p01" is not slot 1)
++    return n >= 1 && n <= kMaxPlayers ? n : 0;
++}
++
++inline std::string thimsySlotUniqueId(int slot) {
++    return "thimsy-player-" + std::to_string(slot);
++}
++
++// The raw descriptor generateDescriptor hashes for a slot (§6.2, T-E2).
++inline std::string thimsySlotDescriptorRaw(int slot) {
++    return ":045e:0b13:uniqueId:" + thimsySlotUniqueId(slot);
++}
++
++// Controller Enable for the numbering rule: only "1" is on, the same test
++// gammapad.rc's =1 trigger makes (§6.4 step 3). Unset, "0" and "false" are off.
++inline bool thimsyControllerEnableOn(const std::string& value) { return value == "1"; }
++
++// The numbering masks, as EventHub keeps them: bit (number - 1) of the raw
++// mask (mControllerNumbers, 32 numbers) for ordinary gamepads, and of the
++// slot mask (mSlotNumbers) for slot devices. A slot's number is released by
++// its slot, never by number, so releasing a raw pad can never clear a slot
++// bit and a slot closing can never free a raw pad's number (T-E3).
++struct ControllerNumbers {
++    uint32_t rawMask = 0;
++    uint32_t slotMask = 0;
++
++    bool slotTaken(int slot) const {
++        return slot >= 1 && slot <= kMaxPlayers && (slotMask & (1u << (slot - 1))) != 0;
++    }
++    // Opening slot N: false when a stale device for the same slot is still
++    // registered (the caller closes it first, then marks again, §6.4 step 4).
++    bool markSlot(int slot) {
++        if (slot < 1 || slot > kMaxPlayers || slotTaken(slot)) return false;
++        slotMask |= 1u << (slot - 1);
++        return true;
++    }
++    void releaseSlot(int slot) {
++        if (slot >= 1 && slot <= kMaxPlayers) slotMask &= ~(1u << (slot - 1));
++    }
++    // The next ordinary gamepad's number: with Controller Enable on, the
++    // lowest free number at or above 17 (17..32; full -> 0, as stock); off,
++    // stock numbering from 1. Pads opened while it was off keep their numbers
++    // (the known limit, §6.4): they are already in rawMask and stay.
++    int nextRaw(bool enableOn) {
++        const int first = enableOn ? kMaxPlayers + 1 : 1;
++        for (int n = first; n <= 32; ++n) {
++            if ((rawMask & (1u << (n - 1))) == 0) {
++                rawMask |= 1u << (n - 1);
++                return n;
++            }
++        }
++        return 0;
++    }
++    void releaseRaw(int num) {
++        if (num >= 1 && num <= 32) rawMask &= ~(1u << (num - 1));
++    }
++};
++
++}  // namespace android::thimsy
 diff --git a/frameworks/native/services/inputflinger/tests/Android.bp b/frameworks/native/services/inputflinger/tests/Android.bp
 index a26153ec5ba..0dc6490e00e 100644
 --- a/frameworks/native/services/inputflinger/tests/Android.bp
 +++ b/frameworks/native/services/inputflinger/tests/Android.bp
-@@ -48,6 +48,8 @@ cc_test {
+@@ -48,6 +48,9 @@ cc_test {
          "FakeInputTracingBackend.cpp",
          "FakePointerController.cpp",
          "FocusResolver_test.cpp",
 +        "GammaosDroppedActivity_test.cpp",
 +        "GammaosInputMode_test.cpp",
++        "ThimsySlot_test.cpp",
          "GestureConverter_test.cpp",
          "HardwareProperties_test.cpp",
          "HardwareStateConverter_test.cpp",
@@ -303212,6 +304796,118 @@ index 00000000000..bf7dcf57a56
 +}
 +
 +} // namespace android::inputdispatcher::gammaos
+diff --git a/frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp b/frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp
+new file mode 100644
+index 00000000000..c321e3144c8
+--- /dev/null
++++ b/frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp
+@@ -0,0 +1,106 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// padmerge56 phase 2 (player_slots_plan.md §6.4, T-E1..T-E4): the pure
++// EventHub slot helpers. The EventHub wiring itself needs a device build.
++#include <gtest/gtest.h>
++
++#include <string>
++
++#include "../reader/include/ThimsySlot.h"
++
++using namespace android::thimsy;
++
++
++TEST(ThimsySlot, FromPhys) {  // T-E1
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p3", 0x045e, 0x0b13), 3);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p16", 0x045e, 0x0b13), 16);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p1", 0x045e, 0x0b13), 1);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p3", 0x045e, 0x02fd), 0);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p3", 0x054c, 0x0b13), 0);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p0", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p17", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p01", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(thimsySlotFromPhys("gammapad-virtual:p3x", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(thimsySlotFromPhys("", 0x045e, 0x0b13), 0);
++}
++
++TEST(ThimsySlot, Descriptors) {  // T-E2, §6.2
++    static const char* kExpected[16] = {
++            "13295b2d080291d8e751f037f844c0226cd17f35", "63a73400230e9f5a500c46059b938258c80a3140",
++            "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "70f9eb3877ee4ad33378289473a93ebe27780933",
++            "88882a4173241e5d01a4c24d05e68d94a8ed0d76", "f3eb4ca48921c091cbd8a982f766884e4050b445",
++            "8476319db368efedb66818de40440dd68ded1d15", "8bde232fb1da0b8b9c087033d36f4f1ec246196a",
++            "5d7de25a1edacc66d9dce7def04aa2d2791e7954", "451ac7d44f2341a9760d7beec231d86f3ab38374",
++            "912b995a688c1aff7a6a168c0b27438b639d52ec", "c95066383fc7d40b21dd318dcab1ac587d680fec",
++            "a97885464dc99a4c1ed6aa1ddfdfedc82ad3eaff", "e96e086b49d297a9c3f55ea04f1daccfe6fde3a0",
++            "69df08d33687b3b5ae8bc14548641f6390f9d6ce", "5ce6775943e63058ab871d3e36db917ec0aad75c",
++    };
++    for (int n = 1; n <= 16; ++n) {
++        EXPECT_EQ(thimsySlotUniqueId(n), "thimsy-player-" + std::to_string(n));
++        EXPECT_EQ(thimsySlotDescriptorRaw(n), ":045e:0b13:uniqueId:thimsy-player-" + std::to_string(n));
++        EXPECT_EQ(std::string(kExpected[n - 1]).size(), 40u);  // sha1 checked host-side (test_padmerge56.py)
++    }
++}
++
++TEST(ThimsySlot, Numbers) {  // T-E3
++    ControllerNumbers nums;
++    // Slots get their own number; other pads number from 17 while enabled.
++    EXPECT_TRUE(nums.markSlot(1));
++    EXPECT_TRUE(nums.markSlot(2));
++    EXPECT_EQ(nums.nextRaw(true), 17);   // the raw built-in pad at boot
++    EXPECT_EQ(nums.nextRaw(true), 18);
++    nums.releaseRaw(17);
++    EXPECT_EQ(nums.nextRaw(true), 17);   // lowest free again, still 17+
++    // Releasing a raw pad never clears a slot bit.
++    nums.releaseRaw(1);
++    EXPECT_TRUE(nums.slotTaken(1));
++    // A slot closing never frees a raw number.
++    nums.releaseSlot(1);
++    EXPECT_FALSE(nums.slotTaken(1));
++    EXPECT_EQ(nums.nextRaw(true), 19);
++    // Enable off / unset / false: stock numbering.
++    EXPECT_FALSE(thimsyControllerEnableOn("0"));
++    EXPECT_FALSE(thimsyControllerEnableOn("false"));
++    EXPECT_FALSE(thimsyControllerEnableOn(""));
++    EXPECT_TRUE(thimsyControllerEnableOn("1"));
++    ControllerNumbers stock;
++    EXPECT_EQ(stock.nextRaw(false), 1);
++    EXPECT_EQ(stock.nextRaw(false), 2);
++    // Runtime switch-on (the known limit): a pad opened with enable off keeps
++    // number 1; slot 1 then also reports 1 until that pad is re-plugged.
++    ControllerNumbers runtime;
++    EXPECT_EQ(runtime.nextRaw(false), 1);
++    EXPECT_TRUE(runtime.markSlot(1));
++    EXPECT_EQ(runtime.nextRaw(true), 17);
++    // The 32-bit mask full -> 0.
++    ControllerNumbers full;
++    for (int n = 17; n <= 32; ++n) EXPECT_EQ(full.nextRaw(true), n);
++    EXPECT_EQ(full.nextRaw(true), 0);
++}
++
++TEST(ThimsySlot, StaleSlot) {  // T-E4
++    ControllerNumbers nums;
++    EXPECT_TRUE(nums.markSlot(3));
++    // Destroy then create the same slot: the stale device is closed first
++    // (releaseSlot), so the new one marks cleanly and no nonce is needed.
++    EXPECT_FALSE(nums.markSlot(3));
++    nums.releaseSlot(3);
++    EXPECT_TRUE(nums.markSlot(3));
++    EXPECT_EQ(nums.rawMask, 0u);
++    EXPECT_EQ(nums.slotMask, 1u << 2);
++}
 diff --git a/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp b/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp
 index f0f4d93ecd3..0f59512afa4 100644
 --- a/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp
@@ -317227,7 +318923,7 @@ diff --git a/system/sepolicy/private/bootanim.te b/system/sepolicy/private/boota
 index 53cbaaa50f2..8527887054c 100644
 --- a/system/sepolicy/private/bootanim.te
 +++ b/system/sepolicy/private/bootanim.te
-@@ -58,6 +58,17 @@ set_prop(bootanim, ctl_bootanim_prop)
+@@ -58,6 +58,20 @@ set_prop(bootanim, ctl_bootanim_prop)
  set_prop(bootanim, persist_gammaos_prop)
  # nano writes the gamepad button-action config (restricted type)
  set_prop(bootanim, gammaos_gpaction_prop)
@@ -317237,6 +318933,9 @@ index 53cbaaa50f2..8527887054c 100644
 +# nano shows Nano mode's pop-ups: it reads the request and sets the reply (ThimsyPromptService)
 +get_prop(bootanim, gammaos_prompt_req_prop)
 +set_prop(bootanim, gammaos_prompt_reply_prop)
++# nano commands gammapad's player slots and reads its answers (padmerge56 §7.8.1)
++set_prop(bootanim, gammaos_gamepad_cmd_prop)
++get_prop(bootanim, gammaos_gamepad_state_prop)
 +allow bootanim gammaos_prompt_data_file:dir r_dir_perms;
 +allow bootanim gammaos_prompt_data_file:file r_file_perms;
 +# nano suspends, resumes and closes the app with focus (thimsy_app_control in system_server)
@@ -317245,7 +318944,7 @@ index 53cbaaa50f2..8527887054c 100644
  
  # GammaOS Nano: read RetroArch playlist from /data/media/0/
  # Traverse /data/media/ directory (media_userdir_file)
-@@ -114,6 +125,11 @@ allow bootanim mnt_media_rw_file:dir { search getattr open read };
+@@ -114,6 +128,11 @@ allow bootanim mnt_media_rw_file:dir { search getattr open read };
  allow bootanim mnt_media_rw_file:file { read getattr open };
  allow bootanim mnt_media_rw_file:lnk_file { read getattr };
  
@@ -317321,7 +319020,7 @@ diff --git a/system/sepolicy/private/property.te b/system/sepolicy/private/prope
 index ce86f930056..1f3e056c780 100644
 --- a/system/sepolicy/private/property.te
 +++ b/system/sepolicy/private/property.te
-@@ -769,3 +769,16 @@ type gammaos_gpaction_prop, property_type;
+@@ -769,3 +769,23 @@ type gammaos_gpaction_prop, property_type;
  type ctl_gammaosota_prop, property_type;
  # gammaos-sharefs connection state (sys.gammaos.share.<n>.error): written only by the daemon.
  type gammaos_share_state_prop, property_type;
@@ -317338,11 +319037,18 @@ index ce86f930056..1f3e056c780 100644
 +type gammaos_prompt_reply_prop, property_type;
 +neverallow { domain -init -vendor_init -system_server } gammaos_prompt_req_prop:property_service set;
 +neverallow { domain -init -vendor_init -bootanim } gammaos_prompt_reply_prop:property_service set;
++# Player slots (padmerge56 §7.8.1): Nano's commands to gammapad, set by Nano
++# (bootanim) only; gammapad's answers, set by gammapad only. The slots file
++# stays system_data_file in /data/misc/gammapad.
++type gammaos_gamepad_cmd_prop, property_type;
++type gammaos_gamepad_state_prop, property_type;
++neverallow { domain -init -vendor_init -bootanim } gammaos_gamepad_cmd_prop:property_service set;
++neverallow { domain -init -vendor_init -gammapad } gammaos_gamepad_state_prop:property_service set;
 diff --git a/system/sepolicy/private/property_contexts b/system/sepolicy/private/property_contexts
 index 5866b3f3986..e92d042449b 100644
 --- a/system/sepolicy/private/property_contexts
 +++ b/system/sepolicy/private/property_contexts
-@@ -1686,9 +1686,15 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
+@@ -1686,9 +1686,22 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
  persist.gammaos.gamepad.act    u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.gamepad.pa     u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.    u:object_r:persist_gammaos_prop:s0  prefix
@@ -317355,6 +319061,13 @@ index 5866b3f3986..e92d042449b 100644
 +sys.gammaos.prompt.reply  u:object_r:gammaos_prompt_reply_prop:s0  exact
 +sys.gammaos.prompt.ready  u:object_r:gammaos_prompt_reply_prop:s0  exact
 +sys.gammaos.prompt.toast  u:object_r:gammaos_prompt_req_prop:s0    exact
++sys.gammaos.gamepad.assign     u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.identify   u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.vibrate    u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.session    u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.slots_gen  u:object_r:gammaos_gamepad_state_prop:s0  exact
++sys.gammaos.gamepad.pressed    u:object_r:gammaos_gamepad_state_prop:s0  exact
++sys.gammaos.gamepad.vibrated   u:object_r:gammaos_gamepad_state_prop:s0  exact
  sys.gammaos.ota.    u:object_r:gammaosota_prop:s0  prefix
  sys.gammaos.share.  u:object_r:gammaos_share_state_prop:s0  prefix
  ro.gammaos.         u:object_r:persist_gammaos_prop:s0  prefix
@@ -317399,7 +319112,7 @@ diff --git a/system/sepolicy/private/system_server.te b/system/sepolicy/private/
 index 4624bdbe327..7debde6f1a2 100644
 --- a/system/sepolicy/private/system_server.te
 +++ b/system/sepolicy/private/system_server.te
-@@ -468,6 +468,19 @@ allow system_server sysfs_vibrator:file { write append };
+@@ -468,6 +468,21 @@ allow system_server sysfs_vibrator:file { write append };
  # TODO: added to match above sysfs rule. Remove me?
  allow system_server sysfs_usb:file w_file_perms;
  
@@ -317415,6 +319128,8 @@ index 4624bdbe327..7debde6f1a2 100644
 +allow system_server gammaos_prompt_data_file:dir relabelto;
 +set_prop(system_server, gammaos_prompt_req_prop)
 +get_prop(system_server, gammaos_prompt_reply_prop)
++# PhoneWindowManager reads the player slots generation (padmerge56 §7.8.1)
++get_prop(system_server, gammaos_gamepad_state_prop)
 +
  # Access devices.
  allow system_server device:dir r_dir_perms;
@@ -319530,15 +321245,18 @@ index 00000000000..56fce3c1685
 +}
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
-index 00000000000..31bf5853934
+index 00000000000..33f1797df6d
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,984 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
++#include <algorithm>
 +#include <array>
++#include <cstdio>
 +#include <cstdint>
++#include <functional>
 +#include <map>
 +#include <set>
 +#include <string>
@@ -319587,20 +321305,32 @@ index 00000000000..31bf5853934
 +    return validSlot(n) ? kTable[n - 1] : "";
 +}
 +
++// The raw descriptor EventHub hashes for slot n (§6.2, T-E2).
++inline std::string slotDescriptorRaw(int n) {
++    return ":045e:0b13:uniqueId:" + slotUniqueId(n);
++}
++
 +// Linux input codes used by the gate (linux/input-event-codes.h values).
 +namespace key {
 +inline constexpr int kBack = 158, kHome = 102, kMenu = 139, kMode = 0x13c, kF10 = 68,
 +                     kDashboard = 204, kHomepage = 172, kF9 = 67, kPower = 116,
-+                     kVolumeUp = 115, kVolumeDown = 114, kRecord = 167, kSelect = 0x13a;
++                     kVolumeUp = 115, kVolumeDown = 114, kMute = 113, kRecord = 167, kSelect = 0x13a;
 +}  // namespace key
 +
-+// §7.5 rule 1: system/function keys only ever come from slot 1.
-+inline bool playerOneOnlyKey(int code) {
++// §7.5 rule 1: system/function keys only ever come from slot 1. The whole
++// set, iterated by T-G7 from this one table: every kFunctionKeys entry
++// (TriggerGate.h; KEY_F9 only on the RG Rotate, f9Function), KEY_BACK,
++// KEY_HOME, KEY_MENU, KEY_POWER, the volume keys, KEY_RECORD, and (in
++// keyPassesGate) every keyboard-routed remap target.
++inline bool playerOneOnlyKey(int code, bool f9Function = false) {
 +    switch (code) {
 +        case key::kBack: case key::kHome: case key::kMenu: case key::kMode:
-+        case key::kF10: case key::kDashboard: case key::kHomepage: case key::kF9:
-+        case key::kPower: case key::kVolumeUp: case key::kVolumeDown: case key::kRecord:
++        case key::kF10: case key::kDashboard: case key::kHomepage:
++        case key::kPower: case key::kVolumeUp: case key::kVolumeDown:
++        case key::kMute: case key::kRecord:
 +            return true;
++        case key::kF9:
++            return f9Function;
 +        default: return false;
 +    }
 +}
@@ -319629,9 +321359,10 @@ index 00000000000..31bf5853934
 +    return n <= ctx.appLimit;
 +}
 +
-+inline bool keyPassesGate(int n, int code, const GateContext& ctx) {
++inline bool keyPassesGate(int n, int code, const GateContext& ctx,
++                          bool f9Function = false, bool keyboardRouted = false) {
 +    if (!slotPassesGate(n, ctx)) return false;
-+    if (n != 1 && playerOneOnlyKey(code)) return false;
++    if (n != 1 && (playerOneOnlyKey(code, f9Function) || keyboardRouted)) return false;
 +    return true;
 +}
 +
@@ -319741,13 +321472,773 @@ index 00000000000..31bf5853934
 +    return true;
 +}
 +
++// ---- §7.5 gate context: menu context, app limit, runner sessions (§8.1) ----
++// The players.txt table, by package or runner name.
++using PlayersTable = std::map<std::string, PlayerLimit>;
++
++inline PlayerLimit limitFor(const PlayersTable& table, const std::string& pkg) {
++    auto it = table.find(pkg);
++    return it == table.end() ? PlayerLimit{} : it->second;
++}
++
++struct GateInputs {
++    std::string fgPkg;        // sys.gammaos.gamepad.fg_pkg ("" = none)
++    std::string session;      // Nano's session package/runner ("" = none)
++    bool appFocus = false;    // an app/game has the pad (appHasFocus, TriggerGate.h)
++    bool overlayTakesPad = false;  // show_overlay (not touch-only) / drop_input / rescue
++    bool drasticSession = false;   // sys.gammaos.drastic_nano.session == 1
++};
++
++struct GateDecision {
++    bool menuContext = true;
++    int appLimit = kMaxPlayers;
++    int standby = 0;
++    bool runner = false;
++};
++
++// §7.5 rules 2-3 and §8.1: a Nano runner session is a game (its limit applies,
++// slots 2..limit send) unless an overlay takes the pad; a menu package is menu
++// context; otherwise an app in front applies its limit and no app is menu.
++inline GateDecision decideGate(const PlayersTable& table, const GateInputs& in) {
++    GateDecision d;
++    const std::string runnerPkg = in.session.rfind("runner:", 0) == 0 ? in.session
++            : in.drasticSession ? "runner:drastic" : "";
++    d.runner = !runnerPkg.empty();
++    const PlayerLimit sessionRow = limitFor(table, in.session);
++    const PlayerLimit fgRow = limitFor(table, in.fgPkg);
++    d.standby = !in.session.empty() ? sessionRow.standby : fgRow.standby;
++    if (in.overlayTakesPad) {
++        d.menuContext = true;
++        d.appLimit = 1;
++        return d;
++    }
++    if (d.runner) {
++        d.menuContext = false;
++        d.appLimit = limitFor(table, runnerPkg).limit;
++        return d;
++    }
++    if (fgRow.menu) {
++        d.menuContext = true;
++        d.appLimit = 1;
++        return d;
++    }
++    if (in.appFocus) {
++        d.menuContext = false;
++        d.appLimit = !in.session.empty() ? sessionRow.limit : fgRow.limit;
++        return d;
++    }
++    d.menuContext = true;
++    d.appLimit = 1;
++    return d;
++}
++
++// ---- §7.9 slot lifecycle: live / idle (session) / standby / gone ----
++enum class SlotLife { Gone, Live, Idle, Standby };
++
++inline const char* slotLifeName(SlotLife life) {
++    switch (life) {
++        case SlotLife::Live: return "live";
++        case SlotLife::Idle: return "idle";
++        case SlotLife::Standby: return "standby";
++        case SlotLife::Gone: return "gone";
++    }
++    return "gone";
++}
++
++// Which slot devices exist. Slot 1 always exists while gammapad runs (§7.9).
++// A slot with a member is live; emptied during a session it stays idle until
++// the session ends; standby slots (Joey64) exist for the session's app.
++// Starting a session for another package ends the old one first (its idle and
++// standby slots go); the same package continues it (T-G1/T-G2).
++class SlotLifecycle {
++  public:
++    SlotLifecycle() { mLife[1] = SlotLife::Live; }
++
++    SlotLife life(int n) const { return validSlot(n) ? mLife[n] : SlotLife::Gone; }
++    bool exists(int n) const { return life(n) != SlotLife::Gone; }
++    const std::string& session() const { return mSession; }
++    bool inSession() const { return !mSession.empty(); }
++
++    // Members of live slots only: standby slots are not players (T-G2).
++    int livePlayers() const {
++        int count = 0;
++        for (int n = 1; n <= kMaxPlayers; ++n)
++            if (mLife[n] == SlotLife::Live) ++count;
++        return count;
++    }
++
++    void join(int n) {
++        if (validSlot(n)) mLife[n] = SlotLife::Live;
++    }
++    // The slot's last member left (membersLeft == 0).
++    void part(int n, int membersLeft) {
++        if (!validSlot(n) || membersLeft > 0) return;
++        if (n == 1) { mLife[n] = SlotLife::Live; return; }  // never empty (§5.10)
++        if (n <= mStandby) { mLife[n] = SlotLife::Standby; return; }
++        mLife[n] = inSession() ? SlotLife::Idle : SlotLife::Gone;
++    }
++    // A session starts for pkg (standby slots 1..standby). Returns the slots
++    // whose existence changed, so the caller creates/destroys devices.
++    std::vector<int> startSession(const std::string& pkg, int standby) {
++        std::vector<int> changed;
++        if (pkg == mSession && standby == mStandby) return changed;
++        if (!mSession.empty() && pkg != mSession) changed = endSession();
++        mSession = pkg;
++        mStandby = standby;
++        for (int n = 1; n <= kMaxPlayers; ++n) {
++            if (n <= standby && mLife[n] == SlotLife::Gone) {
++                mLife[n] = SlotLife::Standby;
++                changed.push_back(n);
++            } else if (n > standby && mLife[n] == SlotLife::Standby) {
++                mLife[n] = SlotLife::Gone;
++                changed.push_back(n);
++            }
++        }
++        return changed;
++    }
++    std::vector<int> endSession() {
++        std::vector<int> changed;
++        mSession.clear();
++        mStandby = 0;
++        for (int n = 2; n <= kMaxPlayers; ++n) {
++            if (mLife[n] == SlotLife::Idle || mLife[n] == SlotLife::Standby) {
++                mLife[n] = SlotLife::Gone;
++                changed.push_back(n);
++            }
++        }
++        return changed;
++    }
++
++  private:
++    SlotLife mLife[kMaxPlayers + 1] = {};
++    std::string mSession;
++    int mStandby = 0;
++};
++
++// ---- §7.4/§7.5 slot output: merger OR + gate edges (T-G3/T-G4/T-G10) ----
++// What a slot has actually sent. While gated, member presses are remembered
++// in the merger but not sent; a button still held when the gate opens is
++// ignored until it is released and pressed again.
++class SlotOutput {
++  public:
++    // A member key edge. Returns true when the caller must write the edge
++    // (code, held) to the slot device.
++    bool onKey(int memberId, int code, bool held) {
++        const bool orChanged = mMerger.setHeld(memberId, code, held);
++        if (mGated) {
++            if (held) mSuppressed.insert(code);
++            return false;
++        }
++        if (!orChanged) return false;
++        if (held) {
++            if (mSuppressed.count(code)) return false;  // held across the gate opening
++            mSent.insert(code);
++            return true;
++        }
++        mSuppressed.erase(code);
++        if (!mSent.count(code)) return false;
++        mSent.erase(code);
++        return true;
++    }
++    // Gate closes: returns the codes to release on the device (axes are
++    // centred by the caller). Gate opens: nothing is sent; held buttons stay
++    // suppressed until released (onKey).
++    std::vector<int> setGated(bool gated) {
++        std::vector<int> releases;
++        if (gated == mGated) return releases;
++        mGated = gated;
++        if (gated) {
++            releases.assign(mSent.begin(), mSent.end());
++            for (int c : mMerger.heldCodes()) mSuppressed.insert(c);
++            mSent.clear();
++        }
++        return releases;
++    }
++    bool gated() const { return mGated; }
++    // A member left: codes whose OR falls and were sent need a release.
++    std::vector<int> releaseMember(int memberId) {
++        std::vector<int> out;
++        for (int c : mMerger.releaseMember(memberId)) {
++            mSuppressed.erase(c);
++            if (mSent.erase(c)) out.push_back(c);
++        }
++        return out;
++    }
++    std::vector<int> sentCodes() const { return {mSent.begin(), mSent.end()}; }
++    const SlotMerger& merger() const { return mMerger; }
++
++  private:
++    SlotMerger mMerger;
++    bool mGated = false;
++    std::set<int> mSent;
++    std::set<int> mSuppressed;
++};
++
++// ---- §6.1 fixed capability set (T-G14) ----
++// BTN_GAMEPAD..BTN_THUMBR, BTN_DPAD_*, the system keys slot 1 sends, and the
++// pad-side remap targets; the same on every slot whatever pads are connected.
++// Keyboard-routed targets are not here: they stay on the companion keyboard.
++inline std::set<int> fixedSlotButtons(const std::set<int>& remapTargets) {
++    std::set<int> out;
++    for (int c = 0x130; c <= 0x13e; ++c) out.insert(c);       // BTN_GAMEPAD..BTN_THUMBR
++    for (int c = 0x220; c <= 0x223; ++c) out.insert(c);       // BTN_DPAD_UP..RIGHT
++    for (int c : {key::kBack, key::kHome, key::kMenu, key::kF10, key::kDashboard,
++                  key::kHomepage, key::kF9, key::kPower, key::kVolumeUp,
++                  key::kVolumeDown, key::kMute, key::kRecord})
++        out.insert(c);
++    for (int c : remapTargets) out.insert(c);
++    return out;
++}
++
++// ---- §5.4 controller key and §5.9 companion matching ----
++inline std::string usbPathPrefix(const std::string& phys) {
++    const size_t pos = phys.rfind("/input");
++    return pos == std::string::npos ? phys : phys.substr(0, pos);
++}
++inline std::string controllerKey(const std::string& uniq, uint16_t vid, uint16_t pid,
++                                 const std::string& name, const std::string& phys) {
++    if (!uniq.empty()) return uniq;
++    char buf[16];
++    std::snprintf(buf, sizeof(buf), "%04x:%04x:", vid, pid);
++    return std::string(buf) + name + ":" + usbPathPrefix(phys);
++}
++// A companion node of a member: same vid:pid and same uniq (or, with no uniq,
++// same USB path prefix) as one of the member's pad nodes (§5.9).
++inline bool isCompanionNode(uint16_t vid, uint16_t pid, const std::string& uniq,
++                            const std::string& phys, uint16_t memberVid, uint16_t memberPid,
++                            const std::string& memberUniq, const std::string& memberPhys) {
++    if (vid != memberVid || pid != memberPid) return false;
++    if (!uniq.empty() || !memberUniq.empty()) return uniq == memberUniq;
++    return !phys.empty() && usbPathPrefix(phys) == usbPathPrefix(memberPhys);
++}
++// Companion nodes are grabbed while the member is not player 1 (§5.9).
++inline bool companionGrabbed(int slot) { return slot != 1; }
++
++// ---- §5.10 built-in pad detection from the device profile ----
++// One profile's built_in_pad (mods/device-keys.json): vid/pid 0 = any,
++// name = substring match ("" = any), physContains = substring of phys
++// ("" = any), bus = "usb"/"bluetooth"/"other"/"" (any). The phys/bus fields
++// are what tell an internal pad from an external pad with the same identity
++// (simplepad, the Pocket Micro's Xbox 360 pad).
++struct BuiltInPadProfile {
++    std::string profileId;
++    std::string name;
++    int vid = 0;
++    int pid = 0;
++    std::string physContains;
++    std::string bus;
++};
++
++inline bool matchesBuiltInProfile(const BuiltInPadProfile& p, const std::string& name,
++                                  uint16_t vid, uint16_t pid, const std::string& phys,
++                                  const std::string& bus) {
++    if (p.vid != 0 && p.vid != vid) return false;
++    if (p.pid != 0 && p.pid != pid) return false;
++    if (!p.name.empty() && name.find(p.name) == std::string::npos) return false;
++    if (!p.physContains.empty() && phys.find(p.physContains) == std::string::npos) return false;
++    if (!p.bus.empty() && p.bus != bus) return false;
++    // A profile that names nothing matches nothing (defensive, §5.10).
++    return !(p.name.empty() && p.vid == 0 && p.pid == 0);
++}
++
++// Key-only nodes that are part of the handheld (user-selected, §5.9).
++inline bool isBuiltInKeyNode(const std::string& name) {
++    for (const char* n : {"gpio-keys", "gpio_keys", "gpio-keys-polled", "mtk-kpd",
++                          "adc-keys", "pmic", "qpnp_pon", "volume"}) {
++        if (name.find(n) != std::string::npos) return true;
++    }
++    return false;
++}
++
++// A tiny JSON reader for device-keys.json (objects, arrays, strings, numbers,
++// booleans, null): gammapad has no JSON library, and the file is ours.
++namespace jsonmini {
++struct Value {
++    enum Kind { Null, Bool, Num, Str, Arr, Obj } kind = Null;
++    bool boolean = false;
++    double num = 0;
++    std::string str;
++    std::vector<Value> arr;
++    std::vector<std::pair<std::string, Value>> obj;
++    const Value* get(const std::string& key) const {
++        if (kind != Obj) return nullptr;
++        for (const auto& [k, v] : obj)
++            if (k == key) return &v;
++        return nullptr;
++    }
++};
++inline bool parse(const std::string& text, Value& out) {
++    size_t i = 0;
++    std::function<bool(Value&)> value = [&](Value& v) -> bool {
++        auto ws = [&] {
++            while (i < text.size() && (text[i] == ' ' || text[i] == '\t' ||
++                                       text[i] == '\n' || text[i] == '\r'))
++                ++i;
++        };
++        ws();
++        if (i >= text.size()) return false;
++        const char c = text[i];
++        if (c == '{') {
++            v.kind = Value::Obj;
++            ++i; ws();
++            if (i < text.size() && text[i] == '}') { ++i; return true; }
++            while (true) {
++                Value k;
++                if (!value(k) || k.kind != Value::Str) return false;
++                ws();
++                if (i >= text.size() || text[i] != ':') return false;
++                ++i;
++                Value item;
++                if (!value(item)) return false;
++                v.obj.emplace_back(k.str, std::move(item));
++                ws();
++                if (i < text.size() && text[i] == ',') { ++i; continue; }
++                if (i < text.size() && text[i] == '}') { ++i; return true; }
++                return false;
++            }
++        }
++        if (c == '[') {
++            v.kind = Value::Arr;
++            ++i; ws();
++            if (i < text.size() && text[i] == ']') { ++i; return true; }
++            while (true) {
++                Value item;
++                if (!value(item)) return false;
++                v.arr.push_back(std::move(item));
++                ws();
++                if (i < text.size() && text[i] == ',') { ++i; continue; }
++                if (i < text.size() && text[i] == ']') { ++i; return true; }
++                return false;
++            }
++        }
++        if (c == '"') {
++            v.kind = Value::Str;
++            ++i;
++            while (i < text.size() && text[i] != '"') {
++                if (text[i] == '\\' && i + 1 < text.size()) {
++                    ++i;
++                    const char e = text[i];
++                    v.str += e == 'n' ? '\n' : e == 't' ? '\t' : e;
++                } else {
++                    v.str += text[i];
++                }
++                ++i;
++            }
++            if (i >= text.size()) return false;
++            ++i;
++            return true;
++        }
++        if (text.compare(i, 4, "true") == 0) { v.kind = Value::Bool; v.boolean = true; i += 4; return true; }
++        if (text.compare(i, 5, "false") == 0) { v.kind = Value::Bool; i += 5; return true; }
++        if (text.compare(i, 4, "null") == 0) { v.kind = Value::Null; i += 4; return true; }
++        size_t used = 0;
++        try {
++            v.num = std::stod(text.substr(i), &used);
++        } catch (...) {
++            return false;
++        }
++        if (used == 0) return false;
++        v.kind = Value::Num;
++        i += used;
++        return true;
++    };
++    return value(out);
++}
++}  // namespace jsonmini
++
++// The property names device-keys.json matches on, so the caller can read them.
++inline std::vector<std::string> deviceKeysMatchProps(const std::string& json) {
++    std::vector<std::string> out;
++    jsonmini::Value root;
++    if (!jsonmini::parse(json, root)) return out;
++    const jsonmini::Value* devices = root.get("devices");
++    if (!devices || devices->kind != jsonmini::Value::Arr) return out;
++    for (const auto& dev : devices->arr) {
++        const jsonmini::Value* match = dev.get("match");
++        if (!match || match->kind != jsonmini::Value::Arr) continue;
++        for (const auto& entry : match->arr)
++            for (const auto& [prop, want] : entry.obj)
++                if (std::find(out.begin(), out.end(), prop) == out.end()) out.push_back(prop);
++    }
++    return out;
++}
++
++// The first profile whose match fits props (an entry fits when every property
++// in it equals one of its values), else an empty profile (§5.10 defensive).
++inline BuiltInPadProfile selectBuiltInProfile(const std::string& json,
++                                              const std::map<std::string, std::string>& props) {
++    BuiltInPadProfile out;
++    jsonmini::Value root;
++    if (!jsonmini::parse(json, root)) return out;
++    const jsonmini::Value* devices = root.get("devices");
++    if (!devices || devices->kind != jsonmini::Value::Arr) return out;
++    for (const auto& dev : devices->arr) {
++        const jsonmini::Value* match = dev.get("match");
++        bool fits = false;
++        if (match && match->kind == jsonmini::Value::Arr) {
++            for (const auto& entry : match->arr) {
++                bool entryFits = entry.kind == jsonmini::Value::Obj && !entry.obj.empty();
++                for (const auto& [prop, want] : entry.obj) {
++                    const auto it = props.find(prop);
++                    const std::string have = it == props.end() ? "" : it->second;
++                    bool ok = false;
++                    if (want.kind == jsonmini::Value::Str) ok = have == want.str;
++                    if (want.kind == jsonmini::Value::Arr)
++                        for (const auto& w : want.arr)
++                            if (w.kind == jsonmini::Value::Str && have == w.str) ok = true;
++                    if (!ok) entryFits = false;
++                }
++                if (entryFits) fits = true;
++            }
++        }
++        if (!fits) continue;
++        if (const jsonmini::Value* id = dev.get("id")) out.profileId = id->str;
++        const jsonmini::Value* pad = dev.get("built_in_pad");
++        if (pad && pad->kind == jsonmini::Value::Obj) {
++            if (const auto* v = pad->get("name")) out.name = v->str;
++            if (const auto* v = pad->get("vid")) out.vid = static_cast<int>(v->num);
++            if (const auto* v = pad->get("pid")) out.pid = static_cast<int>(v->num);
++            if (const auto* v = pad->get("phys_contains")) out.physContains = v->str;
++            if (const auto* v = pad->get("bus")) out.bus = v->str;
++        }
++        return out;
++    }
++    return out;
++}
++
++// ---- §7.8 commands: seq handling and parsing (T-G19/T-G21/T-G24) ----
++// A command property is acted on once per new seq; the value already there
++// when gammapad starts is an earlier run's and is never acted on.
++class SeqTracker {
++  public:
++    void initFrom(const std::string& value) {
++        int64_t seq = 0;
++        if (parseSeq(value, &seq)) mLast = seq;
++        mInit = true;
++    }
++    bool accept(const std::string& value, int64_t* seqOut) {
++        int64_t seq = 0;
++        if (!parseSeq(value, &seq)) return false;
++        if (!mInit) { initFrom(value); return false; }
++        if (seq == mLast) return false;
++        mLast = seq;
++        if (seqOut) *seqOut = seq;
++        return true;
++    }
++    static bool parseSeq(const std::string& value, int64_t* seq) {
++        if (value.empty()) return false;
++        size_t i = 0;
++        bool neg = false;
++        if (value[i] == '-') { neg = true; ++i; }
++        if (i >= value.size()) return false;
++        int64_t n = 0;
++        for (; i < value.size() && value[i] >= '0' && value[i] <= '9'; ++i)
++            n = n * 10 + (value[i] - '0');
++        if (i == 0 || (neg && i == 1)) return false;
++        *seq = neg ? -n : n;
++        return true;
++    }
++
++  private:
++    int64_t mLast = 0;
++    bool mInit = false;
++};
++
++inline std::vector<std::string> splitSpaces(const std::string& value) {
++    std::vector<std::string> out;
++    for (size_t i = 0; i < value.size();) {
++        while (i < value.size() && value[i] == ' ') ++i;
++        if (i >= value.size()) break;
++        size_t j = i;
++        while (j < value.size() && value[j] != ' ') ++j;
++        out.push_back(value.substr(i, j - i));
++        i = j;
++    }
++    return out;
++}
++inline bool parseIntToken(const std::string& tok, int* out) {
++    if (tok.empty()) return false;
++    size_t i = tok[0] == '-' ? 1 : 0;
++    if (i >= tok.size()) return false;
++    int n = 0;
++    for (; i < tok.size(); ++i) {
++        if (tok[i] < '0' || tok[i] > '9') return false;
++        n = n * 10 + (tok[i] - '0');
++    }
++    *out = tok[0] == '-' ? -n : n;
++    return true;
++}
++// assign: "<seq> <member id> <player 0..16>" (0 = Automatic, §5.5).
++inline bool parseAssign(const std::string& value, int* memberId, int* player) {
++    const auto tok = splitSpaces(value);
++    return tok.size() == 3 && parseIntToken(tok[1], memberId) &&
++           parseIntToken(tok[2], player) && *player >= 0 && *player <= kMaxPlayers;
++}
++// vibrate: "<seq> <member id>" (§7.7).
++inline bool parseVibrate(const std::string& value, int* memberId) {
++    const auto tok = splitSpaces(value);
++    return tok.size() == 2 && parseIntToken(tok[1], memberId);
++}
++// identify: "<seq> on|off" (§10.4).
++inline bool parseIdentify(const std::string& value, bool* on) {
++    const auto tok = splitSpaces(value);
++    if (tok.size() != 2) return false;
++    if (tok[1] == "on") { *on = true; return true; }
++    if (tok[1] == "off") { *on = false; return true; }
++    return false;
++}
++// session: "<seq>;<package or runner>", "<seq>;" at a runner's end (§7.8).
++inline bool parseSession(const std::string& value, int64_t* seq, std::string* pkg) {
++    const size_t semi = value.find(';');
++    if (semi == std::string::npos) return false;
++    if (!SeqTracker::parseSeq(value.substr(0, semi), seq)) return false;
++    *pkg = value.substr(semi + 1);
++    return true;
++}
++
++// ---- §10.4 identify: counted presses and the pressed report (T-G11) ----
++namespace ev {
++inline constexpr int kSyn = 0, kKey = 1, kAbs = 3;
++inline constexpr int kHat0x = 0x10, kHat0y = 0x11, kGas = 0x09, kBrake = 0x0a;
++}  // namespace ev
++
++// A counted press, classified on the normalised code before ABXY Swap and
++// remaps: face, shoulder, trigger keys, Start, Select (a View sent as
++// KEY_BACK counts as Select), stick click, Guide, D-pad buttons. Never the
++// function/volume/power keys, never stick movement.
++inline bool countedKeyPress(int code, int value) {
++    if (value != 1) return false;  // releases and autorepeat never count
++    if (code == key::kBack) return true;  // View as KEY_BACK (§7.5)
++    if (code >= 0x130 && code <= 0x13e) return true;   // BTN_GAMEPAD..BTN_THUMBR
++    if (code >= 0x220 && code <= 0x223) return true;   // BTN_DPAD_*
++    return false;
++}
++// D-pad hat direction 0..8 (0 = centre); a new non-centre direction counts.
++inline int hatDirection(int x, int y) {
++    const int sx = (x > 0) - (x < 0);
++    const int sy = (y > 0) - (y < 0);
++    return (sy + 1) * 3 + (sx + 1);  // 4 = centre
++}
++inline bool countedHat(int prevDir, int newDir) {
++    return newDir != 4 && newDir != prevDir;
++}
++// Analog trigger crossing, on the 0..32767 scale (TriggerThreshold.h:
++// press >= 16384, release < 12288), counted once per pull.
++inline bool triggerCrossed(bool* held, int value) {
++    const bool now = *held ? value >= 12288 : value >= 16384;
++    const bool crossed = now && !*held;
++    *held = now;
++    return crossed;
++}
++
++// pressed reports: at most one write per 250 ms per member; the value lists
++// the member first, then every other member reported in the last 250 ms,
++// newest first, within the 91-byte property limit (§7.8).
++class PressReporter {
++  public:
++    // Returns the property value to write, or "" when rate-limited.
++    std::string report(int memberId, int64_t nowMs) {
++        const auto it = mLast.find(memberId);
++        if (it != mLast.end() && nowMs - it->second < 250) return "";
++        mLast[memberId] = nowMs;
++        mRecent.erase(std::remove_if(mRecent.begin(), mRecent.end(),
++                                     [&](const auto& r) {
++                                         return r.first == memberId || nowMs - r.second > 250;
++                                     }),
++                      mRecent.end());
++        mRecent.insert(mRecent.begin(), {memberId, nowMs});
++        std::string value = std::to_string(++mSeq);
++        for (const auto& r : mRecent) {
++            const std::string next = value + " " + std::to_string(r.first);
++            if (next.size() > 91) break;
++            value = next;
++        }
++        return value;
++    }
++
++  private:
++    std::map<int, int64_t> mLast;
++    std::vector<std::pair<int, int64_t>> mRecent;  // newest first
++    int64_t mSeq = 0;
++};
++
++// ---- §7.7 Vibrate decision (T-G22..T-G25) ----
++inline constexpr int kVibrateEffectKey = -2;
++inline constexpr int kVibrateMagnitude = 0xB333;  // 70%
++inline constexpr int kVibrateLengthMs = 400;
++inline constexpr int64_t kVibrateRateMs = 1000;
++
++// The answer for a vibrate request, before playing: "ok" plays, the rest are
++// written to vibrated as they are. Identify off is handled by the caller
++// (ignored, no answer, T-G24).
++inline const char* vibrateDecision(bool memberKnown, bool hasMotor, int64_t lastVibrateMs,
++                                   int64_t nowMs) {
++    if (!memberKnown) return "gone";
++    if (!hasMotor) return "nomotor";
++    if (lastVibrateMs > 0 && nowMs - lastVibrateMs < kVibrateRateMs) return "busy";
++    return "ok";
++}
++
++// Per-slot FF effect keys on a physical node: slot N's virtual effect id and
++// slot M's are different effects (§7.7, T-G27); the Vibrate buzz keeps -2.
++inline int ffEffectKey(int slot, int effectId) { return slot * 32 + effectId; }
++// On a Part, every effect from the old slot is stopped and erased except a
++// Vibrate buzz still playing.
++inline bool ffKeyClearedOnPart(int key) { return key != kVibrateEffectKey; }
++
++// ---- §7.8 the slots file ----
++inline std::string percentEncodeUniq(const std::string& uniq) {
++    if (uniq.empty()) return "-";
++    std::string out;
++    for (unsigned char c : uniq) {
++        const bool keep = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
++                          (c >= 'a' && c <= 'z') || c == ':' || c == '.' || c == '_' || c == '-';
++        if (keep) {
++            out += static_cast<char>(c);
++        } else {
++            char buf[4];
++            std::snprintf(buf, sizeof(buf), "%%%02X", c);
++            out += buf;
++        }
++    }
++    return out;
++}
++inline std::string percentDecodeUniq(const std::string& token) {
++    if (token == "-") return "";
++    std::string out;
++    for (size_t i = 0; i < token.size(); ++i) {
++        if (token[i] == '%' && i + 2 < token.size()) {
++            auto hex = [](char c) {
++                if (c >= '0' && c <= '9') return c - '0';
++                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++                return -1;
++            };
++            const int hi = hex(token[i + 1]), lo = hex(token[i + 2]);
++            if (hi >= 0 && lo >= 0) {
++                out += static_cast<char>(hi * 16 + lo);
++                i += 2;
++                continue;
++            }
++        }
++        out += token[i];
++    }
++    return out;
++}
++
++struct SlotPadLine {
++    int memberId = -1;
++    int player = 0;  // 0 = waiting
++    bool builtIn = false;
++    bool manual = false;
++    bool waiting = false;
++    bool rumble = false;
++    uint16_t vid = 0, pid = 0, version = 0;
++    std::string uniq;
++    std::string name;
++};
++struct SlotSeenLine {
++    int player = 0;
++    bool manual = false;
++    std::string key;  // controller key, to end of line
++};
++struct SlotsFile {
++    std::string bootId;
++    int64_t sessionSeq = 0;
++    bool merge = true;
++    std::map<int, SlotLife> slots;
++    std::vector<SlotPadLine> pads;
++    std::vector<SlotSeenLine> seen;
++};
++
++inline std::string formatSlotsFile(const SlotsFile& f) {
++    std::string out = "boot " + f.bootId + "\n";
++    out += "session " + std::to_string(f.sessionSeq) + "\n";
++    out += std::string("merge ") + (f.merge ? "1\n" : "0\n");
++    for (const auto& [n, life] : f.slots)
++        if (life != SlotLife::Gone)
++            out += "slot " + std::to_string(n) + " " + slotLifeName(life) + "\n";
++    for (const auto& p : f.pads) {
++        char id[32];
++        std::snprintf(id, sizeof(id), "%04x:%04x:%04x", p.vid, p.pid, p.version);
++        out += "pad " + std::to_string(p.memberId) + " " + std::to_string(p.player) + " " +
++               (p.builtIn ? "builtin" : "ext") + " " +
++               (p.waiting ? "waiting" : p.manual ? "manual" : "auto") + " " +
++               (p.rumble ? "rumble" : "norumble") + " " + id + " " +
++               percentEncodeUniq(p.uniq) + " " + p.name + "\n";
++    }
++    for (const auto& s : f.seen)
++        out += "seen " + std::to_string(s.player) + " " + (s.manual ? "manual" : "auto") +
++               " " + s.key + "\n";
++    return out;
++}
++
++inline bool parseSlotsFile(const std::string& text, SlotsFile& out) {
++    out = SlotsFile{};
++    size_t pos = 0;
++    while (pos < text.size()) {
++        size_t end = text.find('\n', pos);
++        if (end == std::string::npos) end = text.size();
++        const std::string line = text.substr(pos, end - pos);
++        pos = end + 1;
++        if (line.empty()) continue;
++        const auto tok = splitSpaces(line);
++        if (tok.empty()) continue;
++        if (tok[0] == "boot" && tok.size() == 2) {
++            out.bootId = tok[1];
++        } else if (tok[0] == "session" && tok.size() == 2) {
++            SeqTracker::parseSeq(tok[1], &out.sessionSeq);
++        } else if (tok[0] == "merge" && tok.size() == 2) {
++            out.merge = tok[1] == "1";
++        } else if (tok[0] == "slot" && tok.size() == 3) {
++            int n = 0;
++            if (!parseIntToken(tok[1], &n) || !validSlot(n)) continue;
++            out.slots[n] = tok[2] == "live" ? SlotLife::Live
++                    : tok[2] == "idle" ? SlotLife::Idle : SlotLife::Standby;
++        } else if (tok[0] == "pad" && tok.size() >= 8) {
++            SlotPadLine p;
++            if (!parseIntToken(tok[1], &p.memberId) || !parseIntToken(tok[2], &p.player))
++                continue;
++            p.builtIn = tok[3] == "builtin";
++            p.manual = tok[4] == "manual";
++            p.waiting = tok[4] == "waiting";
++            p.rumble = tok[5] == "rumble";
++            unsigned vid = 0, pid = 0, ver = 0;
++            if (std::sscanf(tok[6].c_str(), "%x:%x:%x", &vid, &pid, &ver) != 3) continue;
++            p.vid = static_cast<uint16_t>(vid);
++            p.pid = static_cast<uint16_t>(pid);
++            p.version = static_cast<uint16_t>(ver);
++            p.uniq = percentDecodeUniq(tok[7]);
++            // The name is the rest of the line after the uniq token.
++            size_t at = 0;
++            for (int t = 0; t < 8; ++t) {
++                at = line.find(tok[t], at);
++                if (at == std::string::npos) break;
++                at += tok[t].size();
++            }
++            if (at != std::string::npos && at < line.size() && line[at] == ' ')
++                p.name = line.substr(at + 1);
++            out.pads.push_back(std::move(p));
++        } else if (tok[0] == "seen" && tok.size() >= 3) {
++            SlotSeenLine s;
++            if (!parseIntToken(tok[1], &s.player)) continue;
++            s.manual = tok[2] == "manual";
++            size_t at = line.find(tok[2]);
++            at = at == std::string::npos ? line.size() : at + tok[2].size();
++            if (at < line.size() && line[at] == ' ') s.key = line.substr(at + 1);
++            if (!s.key.empty()) out.seen.push_back(std::move(s));
++        }
++    }
++    return !out.bootId.empty();
++}
++
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
-index 00000000000..569470c2434
+index 00000000000..98709bc88cd
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,443 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -319836,3 +322327,366 @@ index 00000000000..569470c2434
 +    }
 +    EXPECT_TRUE(parsePlayersLine("bad 4 # a comment", pkg, pl));
 +}
++
++// ---- padmerge56 phase 3 (player_slots_plan.md §20.2, host-verifiable) ----
++
++TEST(PadSlots, LifecycleAndStandby) {  // T-G1, T-G2
++    SlotLifecycle lc;
++    EXPECT_EQ(lc.life(1), SlotLife::Live);
++    EXPECT_EQ(lc.life(2), SlotLife::Gone);
++    lc.join(2);
++    EXPECT_EQ(lc.life(2), SlotLife::Live);
++    lc.part(2, 0);  // outside a session: removed at once
++    EXPECT_EQ(lc.life(2), SlotLife::Gone);
++    lc.startSession("org.example.game", 0);
++    lc.join(2);
++    lc.part(2, 0);  // idle during the session
++    EXPECT_EQ(lc.life(2), SlotLife::Idle);
++    lc.startSession("org.example.game", 0);  // resume: kept
++    EXPECT_EQ(lc.life(2), SlotLife::Idle);
++    lc.startSession("org.example.other", 0);  // another package ends it first
++    EXPECT_EQ(lc.life(2), SlotLife::Gone);
++    lc.endSession();
++    // Joey64 standby: slots 1-4 exist, are not players, go at the next session.
++    lc.startSession("com.joeysretro.joey64", 4);
++    EXPECT_EQ(lc.life(2), SlotLife::Standby);
++    EXPECT_EQ(lc.life(4), SlotLife::Standby);
++    EXPECT_EQ(lc.livePlayers(), 1);
++    lc.join(2);
++    EXPECT_EQ(lc.livePlayers(), 2);
++    lc.part(2, 0);
++    EXPECT_EQ(lc.life(2), SlotLife::Standby);
++    lc.startSession("org.ppsspp.ppsspp", 0);
++    EXPECT_EQ(lc.life(2), SlotLife::Gone);
++    EXPECT_EQ(lc.life(4), SlotLife::Gone);
++    lc.part(1, 0);  // slot 1 never empties
++    EXPECT_EQ(lc.life(1), SlotLife::Live);
++}
++
++TEST(PadSlots, MergerSharedAndGateEdges) {  // T-G3, T-G4, T-G10
++    SlotOutput out;
++    EXPECT_TRUE(out.onKey(1, 0x130, true));    // built-in holds A
++    EXPECT_FALSE(out.onKey(7, 0x130, true));   // merged pad also: no new edge
++    EXPECT_FALSE(out.onKey(7, 0x130, false));  // released there: A stays held
++    EXPECT_TRUE(out.onKey(1, 0x130, false));
++    // Shared player 3, and a gate closing on a held button.
++    SlotOutput shared;
++    EXPECT_TRUE(shared.onKey(9, 0x131, true));
++    EXPECT_FALSE(shared.onKey(12, 0x131, true));
++    auto releases = shared.setGated(true);
++    ASSERT_EQ(releases.size(), 1u);
++    EXPECT_EQ(releases[0], 0x131);
++    EXPECT_FALSE(shared.onKey(9, 0x131, false));
++    shared.setGated(false);
++    EXPECT_FALSE(shared.onKey(12, 0x131, false));  // suppressed until released
++    EXPECT_TRUE(shared.onKey(12, 0x131, true));    // a fresh press sends
++    // A member leaving releases only what its OR held.
++    EXPECT_TRUE(shared.onKey(9, 0x133, true));
++    auto fell = shared.releaseMember(9);
++    ASSERT_EQ(fell.size(), 1u);
++    EXPECT_EQ(fell[0], 0x133);
++}
++
++TEST(PadSlots, AbxyAndViewBySlot) {  // T-G5, T-G7 (View rule)
++    // §7.3 worked example: swap on; Cube (Nintendo) and Xbox A in slot 1,
++    // DualSense B slot 2, Pro C (Nintendo) slot 3.
++    EXPECT_FALSE(abxySwapped(true, true, 1));
++    EXPECT_TRUE(abxySwapped(false, true, 1));
++    EXPECT_FALSE(abxySwapped(false, true, 2));
++    EXPECT_TRUE(abxySwapped(true, true, 3));
++    EXPECT_EQ(sourceKeyForSlot(key::kBack, 2), key::kSelect);
++    EXPECT_EQ(sourceKeyForSlot(key::kBack, 16), key::kSelect);
++    EXPECT_EQ(sourceKeyForSlot(key::kBack, 0), key::kSelect);
++    EXPECT_EQ(sourceKeyForSlot(key::kBack, 1), key::kBack);
++}
++
++TEST(PadSlots, PlayerOneOnlyKeysWholeSet) {  // T-G7
++    GateContext game{false, 16};
++    const int keys[] = {key::kF10, key::kMode, key::kDashboard, key::kHomepage,
++                        key::kBack, key::kHome, key::kMenu, key::kPower,
++                        key::kVolumeUp, key::kVolumeDown, key::kMute, key::kRecord};
++    for (int code : keys) {
++        EXPECT_FALSE(keyPassesGate(2, code, game)) << code;
++        EXPECT_FALSE(keyPassesGate(16, code, game)) << code;
++        EXPECT_TRUE(keyPassesGate(1, code, game)) << code;
++    }
++    EXPECT_FALSE(keyPassesGate(2, key::kF9, game, /*f9Function=*/true));
++    EXPECT_TRUE(keyPassesGate(2, key::kF9, game, /*f9Function=*/false));
++    EXPECT_FALSE(keyPassesGate(2, 0x130, game, false, /*keyboardRouted=*/true));
++    EXPECT_TRUE(keyPassesGate(1, 0x130, game, false, true));
++}
++
++TEST(PadSlots, GateContextDecisions) {  // T-G8, T-G9
++    PlayersTable table;
++    std::string pkg;
++    PlayerLimit row;
++    for (const char* line : {"com.retroarch 8", "com.retroarch.ra32 8",
++                             "org.dolphinemu.mmjr 4", "org.ppsspp.ppsspp 1",
++                             "org.ppsspp.ppssppgold 1", "com.joeysretro.joey64 4 standby=4",
++                             "com.armsx2 8", "runner:libretro 8", "runner:drastic 1",
++                             "org.es_de.frontend 1 menu", "org.es_de.frontend.galaxy 1 menu",
++                             "com.android.tv.settings 1 menu",
++                             "org.lineageos.setupwizard 1 menu",
++                             "com.android.permissioncontroller 1 menu",
++                             "com.google.android.permissioncontroller 1 menu",
++                             "com.android.documentsui 1 menu",
++                             "com.android.packageinstaller 1 menu"}) {
++        ASSERT_TRUE(parsePlayersLine(line, pkg, row)) << line;
++        table[pkg] = row;
++    }
++    GateInputs in;
++    in.appFocus = true;
++    in.fgPkg = "com.retroarch.ra32";
++    GateDecision d = decideGate(table, in);
++    EXPECT_FALSE(d.menuContext);
++    EXPECT_EQ(d.appLimit, 8);
++    in.fgPkg = "org.ppsspp.ppssppgold";
++    EXPECT_EQ(decideGate(table, in).appLimit, 1);
++    in.fgPkg = "com.armsx2";
++    EXPECT_EQ(decideGate(table, in).appLimit, 8);
++    in.fgPkg = "com.unknown.game";
++    EXPECT_EQ(decideGate(table, in).appLimit, 16);
++    in.fgPkg = "com.joeysretro.joey64";
++    EXPECT_EQ(decideGate(table, in).standby, 4);
++    for (const char* menu : {"org.es_de.frontend.galaxy", "com.android.tv.settings",
++                             "org.lineageos.setupwizard", "com.android.permissioncontroller",
++                             "com.google.android.permissioncontroller",
++                             "com.android.documentsui", "com.android.packageinstaller"}) {
++        in.fgPkg = menu;
++        EXPECT_TRUE(decideGate(table, in).menuContext) << menu;
++    }
++    // Home: menu. Overlay over a game: menu. Touch-only is the caller's
++    // overlayTakesPad=false, so the game keeps every player.
++    in = GateInputs{};
++    EXPECT_TRUE(decideGate(table, in).menuContext);
++    in.appFocus = true;
++    in.fgPkg = "com.retroarch";
++    in.overlayTakesPad = true;
++    EXPECT_TRUE(decideGate(table, in).menuContext);
++    in.overlayTakesPad = false;
++    EXPECT_FALSE(decideGate(table, in).menuContext);
++    // Runner sessions: Nano in front, no app, but the runner is a game.
++    in = GateInputs{};
++    in.session = "runner:libretro";
++    d = decideGate(table, in);
++    EXPECT_FALSE(d.menuContext);
++    EXPECT_EQ(d.appLimit, 8);
++    in.overlayTakesPad = true;  // Quick Menu over the runner
++    EXPECT_TRUE(decideGate(table, in).menuContext);
++    in.overlayTakesPad = false;
++    in.session = "runner:drastic";
++    EXPECT_EQ(decideGate(table, in).appLimit, 1);
++    in.session = "";
++    in.drasticSession = true;
++    d = decideGate(table, in);
++    EXPECT_TRUE(d.runner);
++    EXPECT_EQ(d.appLimit, 1);
++    in.drasticSession = false;  // the runner ended: Nano home is menu again
++    EXPECT_TRUE(decideGate(table, in).menuContext);
++}
++
++TEST(PadSlots, IdentifyCountedPresses) {  // T-G11 (counted set)
++    for (int code : {0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139,
++                     0x13a, 0x13b, 0x13c, 0x13d, 0x13e, 0x220, 0x221, 0x222, 0x223,
++                     key::kBack}) {
++        EXPECT_TRUE(countedKeyPress(code, 1)) << code;
++        EXPECT_FALSE(countedKeyPress(code, 0)) << code;
++        EXPECT_FALSE(countedKeyPress(code, 2)) << code;
++    }
++    for (int code : {key::kF10, key::kHome, key::kPower, key::kVolumeUp, key::kVolumeDown})
++        EXPECT_FALSE(countedKeyPress(code, 1)) << code;
++    EXPECT_TRUE(countedHat(hatDirection(0, 0), hatDirection(-1, 0)));
++    EXPECT_TRUE(countedHat(hatDirection(-1, 0), hatDirection(-1, -1)));
++    EXPECT_FALSE(countedHat(hatDirection(-1, 0), hatDirection(0, 0)));
++    EXPECT_FALSE(countedHat(hatDirection(-1, 0), hatDirection(-1, 0)));
++    bool held = false;
++    EXPECT_FALSE(triggerCrossed(&held, 10000));
++    EXPECT_TRUE(triggerCrossed(&held, 16384));
++    EXPECT_FALSE(triggerCrossed(&held, 20000));
++    EXPECT_FALSE(triggerCrossed(&held, 13000));  // hysteresis: still held
++    EXPECT_FALSE(triggerCrossed(&held, 10000));
++    EXPECT_TRUE(triggerCrossed(&held, 32767));
++}
++
++TEST(PadSlots, PressReporterRateAndRecent) {  // T-G11 (d)(e)
++    PressReporter r;
++    EXPECT_EQ(r.report(9, 1000), "1 9");
++    EXPECT_EQ(r.report(9, 1100), "");        // within 250 ms: no second write
++    EXPECT_EQ(r.report(7, 1010), "2 7 9");   // the recent list, newest first
++    EXPECT_EQ(r.report(9, 1250), "3 9 7");  // 7 is still within 250 ms
++    EXPECT_EQ(r.report(1, 2000), "4 1");     // built-in row lights too
++}
++
++TEST(PadSlots, CommandsAndSeq) {  // T-G19, T-G21, T-G24 (parsing)
++    int member = -1, player = -1;
++    EXPECT_TRUE(parseAssign("5 9 3", &member, &player));
++    EXPECT_EQ(member, 9);
++    EXPECT_EQ(player, 3);
++    EXPECT_TRUE(parseAssign("6 9 0", &member, &player));  // Automatic
++    EXPECT_FALSE(parseAssign("6 9 17", &member, &player));
++    EXPECT_FALSE(parseAssign("6 9", &member, &player));
++    EXPECT_TRUE(parseVibrate("7 13", &member));
++    EXPECT_EQ(member, 13);
++    bool on = false;
++    EXPECT_TRUE(parseIdentify("8 on", &on));
++    EXPECT_TRUE(on);
++    EXPECT_TRUE(parseIdentify("9 off", &on));
++    EXPECT_FALSE(on);
++    int64_t seq = 0;
++    std::string pkg;
++    EXPECT_TRUE(parseSession("41;com.joeysretro.joey64", &seq, &pkg));
++    EXPECT_EQ(seq, 41);
++    EXPECT_EQ(pkg, "com.joeysretro.joey64");
++    EXPECT_TRUE(parseSession("42;", &seq, &pkg));
++    EXPECT_EQ(pkg, "");
++    SeqTracker tracker;
++    tracker.initFrom("5 9 3");  // already there at start: never acted on
++    EXPECT_FALSE(tracker.accept("5 9 3", &seq));
++    EXPECT_TRUE(tracker.accept("6 9 3", &seq));
++    EXPECT_FALSE(tracker.accept("6 9 3", &seq));  // repeated seq ignored
++}
++
++TEST(PadSlots, VibrateDecisionAndFfKeys) {  // T-G22..T-G25, T-G27
++    EXPECT_STREQ(vibrateDecision(true, true, 0, 10000), "ok");
++    EXPECT_STREQ(vibrateDecision(true, true, 10000, 10400), "busy");
++    EXPECT_STREQ(vibrateDecision(true, true, 10000, 11000), "ok");
++    EXPECT_STREQ(vibrateDecision(false, true, 0, 10000), "gone");
++    EXPECT_STREQ(vibrateDecision(true, false, 0, 10000), "nomotor");
++    EXPECT_EQ(kVibrateMagnitude, 0xB333);
++    EXPECT_EQ(kVibrateLengthMs, 400);
++    EXPECT_NE(ffEffectKey(2, 0), ffEffectKey(3, 0));
++    EXPECT_TRUE(ffKeyClearedOnPart(ffEffectKey(2, 0)));
++    EXPECT_FALSE(ffKeyClearedOnPart(kVibrateEffectKey));
++}
++
++TEST(PadSlots, SlotsFileRoundTrip) {  // T-G13
++    SlotsFile f;
++    f.bootId = "6f1c0b2e-0000-4000-8000-000000000000";
++    f.sessionSeq = 41;
++    f.merge = true;
++    f.slots[1] = SlotLife::Live;
++    f.slots[4] = SlotLife::Idle;
++    SlotPadLine builtIn;
++    builtIn.memberId = 1;
++    builtIn.player = 1;
++    builtIn.builtIn = true;
++    builtIn.vid = 0x484b;
++    builtIn.pid = 0x1101;
++    builtIn.version = 0x0100;
++    builtIn.name = "retrogame_joypad";
++    f.pads.push_back(builtIn);
++    SlotPadLine pad;
++    pad.memberId = 7;
++    pad.player = 2;
++    pad.manual = true;
++    pad.rumble = true;
++    pad.vid = 0x045e;
++    pad.pid = 0x0b13;
++    pad.version = 0x0517;
++    pad.uniq = "aa:bb:cc:dd:ee:ff";
++    pad.name = "Pad: Pro 2";
++    f.pads.push_back(pad);
++    SlotPadLine usb = pad;
++    usb.memberId = 9;
++    usb.uniq = "serial 100%";
++    usb.name = "   ";
++    f.pads.push_back(usb);
++    f.seen.push_back(SlotSeenLine{5, true, "2dc8:3106:8BitDo Ultimate 2.4G:usb-xhci-1.2"});
++    const std::string text = formatSlotsFile(f);
++    EXPECT_NE(text.find("pad 1 1 builtin auto norumble 484b:1101:0100 - retrogame_joypad"),
++              std::string::npos);
++    SlotsFile g;
++    ASSERT_TRUE(parseSlotsFile(text, g));
++    EXPECT_EQ(g.bootId, f.bootId);
++    EXPECT_EQ(g.sessionSeq, 41);
++    EXPECT_TRUE(g.merge);
++    EXPECT_EQ(g.slots[4], SlotLife::Idle);
++    ASSERT_EQ(g.pads.size(), 3u);
++    EXPECT_EQ(g.pads[1].uniq, "aa:bb:cc:dd:ee:ff");
++    EXPECT_EQ(g.pads[1].name, "Pad: Pro 2");
++    EXPECT_TRUE(g.pads[1].manual);
++    EXPECT_EQ(g.pads[2].uniq, "serial 100%");
++    ASSERT_EQ(g.seen.size(), 1u);
++    EXPECT_EQ(g.seen[0].player, 5);
++    EXPECT_TRUE(g.seen[0].manual);
++    EXPECT_EQ(g.seen[0].key, "2dc8:3106:8BitDo Ultimate 2.4G:usb-xhci-1.2");
++}
++
++TEST(PadSlots, FixedCapabilitySet) {  // T-G14
++    const auto a = fixedSlotButtons({});
++    const auto b = fixedSlotButtons({0x130});
++    EXPECT_EQ(a, b);  // unchanged by a remap target already in the set
++    EXPECT_TRUE(a.count(0x130));
++    EXPECT_TRUE(a.count(0x13e));
++    EXPECT_TRUE(a.count(0x220));
++    EXPECT_TRUE(a.count(key::kBack));
++    const auto c = fixedSlotButtons({key::kF10});
++    EXPECT_EQ(a, c);
++}
++
++TEST(PadSlots, CompanionAndControllerKey) {  // T-G28 (matching), §5.4
++    EXPECT_EQ(controllerKey("aa:bb", 0x045e, 0x0b13, "Xbox", "usb-1/input0"), "aa:bb");
++    EXPECT_EQ(controllerKey("", 0x045e, 0x0b13, "Xbox", "usb-xhci-1.2/input0"),
++              "045e:0b13:Xbox:usb-xhci-1.2");
++    EXPECT_TRUE(isCompanionNode(0x045e, 0x0b13, "aa:bb", "", 0x045e, 0x0b13, "aa:bb", ""));
++    EXPECT_FALSE(isCompanionNode(0x045e, 0x0b13, "aa:cc", "", 0x045e, 0x0b13, "aa:bb", ""));
++    EXPECT_TRUE(isCompanionNode(0x054c, 0x0ce6, "", "usb-1.2/input1",
++                                0x054c, 0x0ce6, "", "usb-1.2/input0"));
++    EXPECT_FALSE(isCompanionNode(0x054c, 0x0ce6, "", "usb-1.3/input0",
++                                 0x054c, 0x0ce6, "", "usb-1.2/input0"));
++    EXPECT_TRUE(companionGrabbed(2));
++    EXPECT_TRUE(companionGrabbed(0));
++    EXPECT_FALSE(companionGrabbed(1));
++}
++
++TEST(PadSlots, BuiltInProfileMatching) {  // T-G18
++    BuiltInPadProfile simplepad;
++    simplepad.profileId = "allwinner-a133p";
++    simplepad.name = "Xbox Wireless Controller";
++    simplepad.vid = 0x045e;
++    simplepad.pid = 0x02fd;
++    simplepad.bus = "other";  // simplepad is not Bluetooth; a real Xbox pad is
++    EXPECT_TRUE(matchesBuiltInProfile(simplepad, "Xbox Wireless Controller", 0x045e, 0x02fd,
++                                      "simplepad/input0", "other"));
++    EXPECT_FALSE(matchesBuiltInProfile(simplepad, "Xbox Wireless Controller", 0x045e, 0x02fd,
++                                       "aa:bb:cc:dd:ee:ff", "bluetooth"));
++    BuiltInPadProfile micro;
++    micro.name = "Microsoft X-Box 360 pad";
++    micro.vid = 0x045e;
++    micro.pid = 0x028e;
++    micro.physContains = "usb-xhci-hcd.0.auto-1.1";
++    EXPECT_TRUE(matchesBuiltInProfile(micro, "Microsoft X-Box 360 pad", 0x045e, 0x028e,
++                                      "usb-xhci-hcd.0.auto-1.1/input0", "usb"));
++    EXPECT_FALSE(matchesBuiltInProfile(micro, "Microsoft X-Box 360 pad", 0x045e, 0x028e,
++                                       "usb-xhci-hcd.0.auto-1.2/input0", "usb"));
++    BuiltInPadProfile cube;
++    cube.name = "retrogame_joypad";
++    cube.vid = 0x484b;
++    cube.pid = 0x1101;
++    EXPECT_TRUE(matchesBuiltInProfile(cube, "retrogame_joypad", 0x484b, 0x1101, "", "other"));
++    EXPECT_TRUE(isBuiltInKeyNode("gpio-keys"));
++    EXPECT_FALSE(isBuiltInKeyNode("Xbox Wireless Controller"));
++    // Profile selection from device-keys.json text.
++    const std::string json = R"({"devices":[
++        {"id":"anbernic-rgcube","match":[{"ro.product.vendor.model":"RGCUBE"}],
++         "built_in_pad":{"name":"retrogame_joypad","vid":18507,"pid":4353}},
++        {"id":"allwinner-a133p","match":[{"ro.gammaos.device":["trimuibrick","magicxzero40"]}],
++         "built_in_pad":{"name":"Xbox Wireless Controller","vid":1118,"pid":765,"bus":"other"}}]})";
++    auto props = deviceKeysMatchProps(json);
++    EXPECT_EQ(props.size(), 2u);
++    BuiltInPadProfile picked = selectBuiltInProfile(json, {{"ro.gammaos.device", "trimuibrick"}});
++    EXPECT_EQ(picked.profileId, "allwinner-a133p");
++    EXPECT_EQ(picked.pid, 0x02fd);
++    picked = selectBuiltInProfile(json, {{"ro.product.vendor.model", "RGCUBE"}});
++    EXPECT_EQ(picked.profileId, "anbernic-rgcube");
++    picked = selectBuiltInProfile(json, {{"ro.product.vendor.model", "OTHER"}});
++    EXPECT_EQ(picked.profileId, "");
++}
+diff --git a/system/sepolicy/private/gammapad.te b/system/sepolicy/private/gammapad.te
+--- a/system/sepolicy/private/gammapad.te
++++ b/system/sepolicy/private/gammapad.te
+@@ -9,1 +9,4 @@
+ set_prop(gammapad, persist_gammaos_prop)
++# Player slots (padmerge56 §7.8.1): Nano's commands in, gammapad's answers out.
++get_prop(gammapad, gammaos_gamepad_cmd_prop)
++set_prop(gammapad, gammaos_gamepad_state_prop)

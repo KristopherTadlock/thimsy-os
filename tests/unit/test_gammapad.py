@@ -213,8 +213,9 @@ class Sections(dual.Sections):
 
     def test_auto_follows_the_pad_pressed_last(self):
         manager = self.added(f"{GP}/GamepadManager.cpp")
-        self.assertIn("if (devIt->second.pad && isPadPress(ev)) mForceFeedback->setLastPad(fd, devIt->second);",
-                      manager)
+        # padmerge56: Auto follows slot 1's members only.
+        self.assertIn("if (slot == 1 && devIt->second.pad && isPadPress(ev))", manager)
+        self.assertIn("mForceFeedback->setLastPad(fd, devIt->second);", manager)
         self.assertIn("mForceFeedback->cancelDevice(fd, it->second);", manager)
         self.assertIn("dev.motor = isVibratorMotor(nameStr);", manager)
         ff = self.left(f"{GP}/ForceFeedback.cpp")
@@ -286,9 +287,10 @@ class TriggerWiring(dual.Sections):
         left = self.left(self.MANAGER)
         # createVirtualGamepadFromDiscovery reads them first.
         self.assertRegex(left, r"using android::base::GetIntProperty;\n\n    // digital_triggers and the identity, "
-                               r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Read custom device identity")
+                               r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Player 1's fixed identity")
         # Every create path configures the gate and the Trigger Keys device afterwards.
-        self.assertEqual(3, added.count("    applyTriggerMode();"))
+        # (the fourth is the slot-methods hunk context at the file end)
+        self.assertEqual(4, added.count("    applyTriggerMode();"))
         # padaxes53: the one-time move of old stick calibrations sits between, also before loadConfig.
         self.assertRegex(left, r"readTriggerMode\(\);\n\s*migrateUserTriggerRules\(\);\n\s*//[^\n]*\n"
                                r"\s*migrateStickCalibrations\(\);\n\n\s*mTransformer->loadConfig\(\);")
@@ -311,13 +313,14 @@ class TriggerWiring(dual.Sections):
 
     def test_the_gate_runs_on_every_path_before_routing(self):
         left = self.left(self.MANAGER)
-        self.assertIn("if (mTransformer->transform(ev, deviceAbsInfo) && gateEvent(ev)) {", left)
-        self.assertIn("if (!mTransformer->triggerKeyToAxis(out) || !gateEvent(out)) continue;\n"
-                      "            routeExtra(out);\n            routeGateSynth();", left)
+        # padmerge56: the gate is per slot (slot 1 keeps gateEvent inside).
+        self.assertIn("if (mTransformer->transform(ev, deviceAbsInfo) && gateEventForSlot(slot, ev, &slotSynth)) {", left)
+        self.assertIn("if (!mTransformer->triggerKeyToAxis(out) || !gateEventForSlot(slot, out, &slotSynth)) continue;\n"
+                      "            routeExtra(out);\n            routeGateSynth(slotSynth);", left)
         self.assertIn("mTransformer->setSourceTriggers(devIt->second.triggerL, devIt->second.triggerR);", left)
         # The policy keys go out right after the frame's SYN on the pad, and once more at the end.
-        self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*flushTriggerKeys\(\);\n\s*continue;")
-        self.assertRegex(left, r"mTransformer->clearExtraEvents\(\);\n    \}\n    flushTriggerKeys\(\);\n\}")
+        self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*if \(slot == 1\) flushTriggerKeys\(\);\n\s*continue;")
+        self.assertRegex(left, r"mTransformer->clearExtraEvents\(\);\n    \}\n    if \(slot == 1\) flushTriggerKeys\(\);\n\}")
         gate = dual.function(self.added(self.MANAGER) + "\n}\n", "bool GamepadManager::gateEvent(")
         # The chord's gates are read only at a chord key's press.
         self.assertIn("if (ev.value == 1 && mTriggerGate.isChordKey(ev.code)) triggerChordAllowed(", gate)
@@ -522,7 +525,7 @@ class Docs(util.TestCase):
         for text in (readme, hotkeys):
             self.assertIn("ABXY Swap", text)
             self.assertIn("by position", text)
-        self.assertRegex(readme, r"on every controller, in every app and\s+emulator")
+        self.assertRegex(readme, r"on player 1, in every app and\s+emulator")
         self.assertIn("Vibration Device", readme)
 
     def test_the_virtual_pad_is_an_xbox_wireless_controller(self):
@@ -531,6 +534,7 @@ class Docs(util.TestCase):
         self.assertIn("Xbox Wireless Controller", readme)
         self.assertIn("045e:0b13", readme)
         (manager,) = texts_or_skip(self, ("GamepadManager.cpp",))
-        self.assertRegex(manager, r'"persist\.gammaos\.gamepad\.device_name",\s*"Xbox Wireless Controller"')
-        self.assertIn('GetIntProperty("persist.gammaos.gamepad.device_vid", 0x045e)', manager)
-        self.assertIn('GetIntProperty("persist.gammaos.gamepad.device_pid", 0x0b13)', manager)
+        # padmerge56: the identity is fixed (Thimsy Player 1, 045e:0b13).
+        self.assertIn("std::string deviceName = android::padslots::slotName(1);", manager)
+        self.assertIn("int vid = 0x045e;", manager)
+        self.assertIn("int pid = 0x0b13;", manager)
