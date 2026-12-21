@@ -4020,6 +4020,12 @@ if (sRingPrimedCount >= 2) {
                             }
                         }
 
+                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
+                        // savestate_auto_load to this launch only. Not handoff_fired, which
+                        // stays set for the whole boot.
+                        if (!nanoplat::get().boot->quickResumePreview())
+                            property_set("sys.thimsy.launch.resume", "1");
+
                         // Fire the DIRECT handoff exactly like the native
                         // path: handoff_fired stops a respawned nano from
                         // re-running QR, do_launch skips the several-second
@@ -4027,11 +4033,6 @@ if (sRingPrimedCount >= 2) {
                         // nano_retroarch prop keeps its init side effects
                         // (bootanim exit).
                         retroarchConfigFile();
-                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
-                        // savestate_auto_load to this launch only. Not handoff_fired, which
-                        // stays set for the whole boot.
-                        if (!nanoplat::get().boot->quickResumePreview())
-                            property_set("sys.thimsy.launch.resume", "1");
                         // Thimsy's arcade remap before RetroArch starts, as in the native handoff.
                         if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);
                         commitLaunch(LaunchTuple()

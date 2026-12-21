@@ -778,7 +778,8 @@ void NanoMenu::prepareShutdown(const char* action) {
         ALOGI("NanoMenu: RetroArch running, sending keyboard ESC (overlay_esc) to save+quit");
         property_set("sys.gammaos.nano.shutting_down", "1");
         bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
-        if (resumePower && mQuickResumeEnabled) {
+        if (resumePower && property_get_bool("persist.gammaos.nano.quick_resume", true) &&
+            nanoplat::get().has(nanoplat::Cap::QuickResume)) {
             // Re-affirm the running game's Quick Resume prime (armed at launch).
             property_set("persist.gammaos.nano.qr_prepared", "1");
         }
@@ -805,7 +806,8 @@ void NanoMenu::prepareShutdown(const char* action) {
     // current from launch, and drastic-nano is saving slot 9 right now).
     if (procCmdlineContains("drastic-nano")) {
         bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
-        if (resumePower && mQuickResumeEnabled) {
+        if (resumePower && property_get_bool("persist.gammaos.nano.quick_resume", true) &&
+            nanoplat::get().has(nanoplat::Cap::QuickResume)) {
             // Point Quick Resume at the game actually running: nano_qr_rom.txt can
             // be stale if this DS game was launched with QR off and the user then
             // toggled it on mid-game via the overlay. nano_drastic_nano_rom.txt is
