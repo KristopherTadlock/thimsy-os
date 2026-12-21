@@ -76,8 +76,10 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock`, `drivers --install` and `sdcard-write` (not `--dry-run`) write a log file of the run; `catalog`,
-`resolve`, `space`, `detect`, `drivers` without `--install` and `dev` don't.
+`unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`) and
+`storage` (not `--dry-run`) write a log file of the run; `catalog`,
+`resolve`, `space`, `detect`, `drivers` without `--install` and `dev`
+don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
@@ -113,7 +115,8 @@ The first event of a logged run is `log_file` with its path (without
 
 ### When the last line is a `result`
 
-- `build`, `flash`, `unlock`, `drivers`, `clean` and `sdcard-write` (the streaming commands)
+- `build`, `flash`, `unlock`, `drivers`, `clean`, `sdcard-write` and
+  `storage` (the streaming commands)
   always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
   right after an `error` (plus `status`/`detail` for `drivers`, below).
 - `catalog`, `resolve`, `space` and `detect` print one line of their own type
@@ -662,3 +665,35 @@ is expected), `write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
 the swap is not part of this command yet.
 `catalog` devices gain `"linux": true|false`.
+
+### `storage --root DIR [--packins DIR] [--roms DIR] [--bios DIR] [--dry-run] --json`
+Prepare storage on a mounted card root (universal_installer.md 7.3):
+creates the contract folders (`ES-DE/`, `ROMs/<system>/` for every system
+in Nano's list, `emulator_config/`, `bios/`), copies a pack-in tree
+(`ROMs/` + `ES-DE/`), sorts the user's ROMs (by system folder name, else a
+unique extension from Nano's list; shared extensions are reported in
+`unplaced`, never guessed) and copies BIOS files into `bios/`. A ROM
+placed by a system folder keeps the folders below it
+(`psx/Game A/disc1.chd` → `ROMs/psx/Game A/disc1.chd`, so a multi-disc
+game's discs and its `.m3u`, or a ScummVM game's folder, stay together);
+one placed by its extension goes in `ROMs/<system>/` by name. It never
+formats and never deletes. `.thimsy-installer.json` on the card records
+what the installer wrote (path + sha256 + origin): a pack-in refreshes
+only its own unmodified files, the user's ROMs/BIOS never overwrite a
+differing file, and anything else that differs is the user's, kept and
+reported in `kept_changed`. Links are never followed on either side.
+Only a distinctive extension places a ROM by extension (generic ones
+like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
+links and unusable names). Result carries `folders_made`, `copied`,
+`kept_identical`, `kept_changed`, `unplaced`. Formatting a blank drive
+(GPT + exFAT) is not in this slice: format with the OS, or let the
+device's first boot do it, then run `storage`.
+`--root` is a mounted card's folder or drive root (`/media/…/CARD`, `E:\`);
+this computer's system root (`/`, the system drive's root on Windows) is
+`bad_input`. Stages: `storage_layout`, then `storage_copy` once for each of
+pack-ins, ROMs and BIOS that was given; progress counts the files of each.
+Each copy is read back from the card before it replaces anything
+(`verify_failed` for that file when it does not match, reported with a
+`warn` and the file kept as it was): Linux drops the cache first
+(`posix_fadvise`), macOS reads with `F_NOCACHE`, Windows re-opens the
+copy with `FILE_FLAG_NO_BUFFERING`.

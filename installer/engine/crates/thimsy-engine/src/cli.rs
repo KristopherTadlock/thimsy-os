@@ -6,7 +6,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, sdcard, Reporter};
+use crate::{detect, drivers, flash, job, resolve, runlog, sdcard, storage, Reporter};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +75,14 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Prepare storage on a mounted card (universal_installer.md 7.3).
+    Storage {
+        root: PathBuf,
+        packins: Option<PathBuf>,
+        roms: Option<PathBuf>,
+        bios: Option<PathBuf>,
+        dry_run: bool,
+    },
     /// Write a Thimsy Linux boot card (universal_installer.md 7.3).
     SdcardWrite {
         device: String,
@@ -104,6 +112,7 @@ impl Command {
                 | Command::Drivers { .. }
                 | Command::Clean { .. }
                 | Command::SdcardWrite { .. }
+                | Command::Storage { .. }
         )
     }
 }
@@ -332,6 +341,26 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::Storage {
+            root,
+            packins,
+            roms,
+            bios,
+            dry_run,
+        } => {
+            let opts = storage::StorageOptions {
+                root,
+                packins,
+                roms,
+                bios,
+                dry_run,
+            };
+            let r = storage::prepare(&cat, &opts, rep)?;
+            out(json!({"type": "result", "ok": true, "dry_run": dry_run,
+                "folders_made": r.folders_made, "copied": r.copied,
+                "kept_identical": r.kept_identical, "kept_changed": r.kept_changed,
+                "unplaced": r.unplaced}));
         }
         Command::SdcardWrite {
             device,

@@ -5,9 +5,10 @@ name: Installer
 
 on:
   push:
-    paths: ["installer/**", ".github/workflows/installer.yml", "scripts/pactool.py", "scripts/lptool.py"]
+    # mods/nano-systems.txt generates installer/catalog/systems.yaml.
+    paths: ["installer/**", ".github/workflows/installer.yml", "scripts/pactool.py", "scripts/lptool.py", "mods/nano-systems.txt"]
   pull_request:
-    paths: ["installer/**", ".github/workflows/installer.yml"]
+    paths: ["installer/**", ".github/workflows/installer.yml", "mods/nano-systems.txt"]
   workflow_dispatch:
 
 # Read-only token: nothing here pushes, comments or releases.
@@ -91,6 +92,9 @@ jobs:
       - name: apply_pack tests
         if: runner.os == 'Linux'
         run: python3 -I ../tools/test_apply_pack.py
+      - name: systems.yaml is current
+        if: runner.os == 'Linux'
+        run: python3 -I ../tools/gen_systems.py --check
       - name: Test
         run: cargo test --workspace --locked
       - name: Test (with test hooks)
