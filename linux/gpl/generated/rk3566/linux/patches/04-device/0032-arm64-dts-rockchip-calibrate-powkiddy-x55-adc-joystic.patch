@@ -1,0 +1,41 @@
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0032-arm64-dts-rockchip-calibrate-powkiddy-x55-adc-joystic.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+diff --git a/arch/arm64/boot/dts/rockchip/rk3566-powkiddy-x55.dts b/arch/arm64/boot/dts/rockchip/rk3566-powkiddy-x55.dts
+index e274f7bf9dfb..2b49350b27b9 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3566-powkiddy-x55.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3566-powkiddy-x55.dts
+@@ -37,7 +37,7 @@
+ 			reg = <0>;
+ 			abs-flat = <30>;
+ 			abs-fuzz = <20>;
+-			abs-range = <15 1023>;
++			abs-range = <200 880>;
+ 			linux,code = <ABS_X>;
+ 		};
+ 
+@@ -45,7 +45,7 @@
+ 			reg = <1>;
+ 			abs-flat = <30>;
+ 			abs-fuzz = <20>;
+-			abs-range = <1023 15>;
++			abs-range = <850 200>;
+ 			linux,code = <ABS_Y>;
+ 		};
+ 
+@@ -53,7 +53,7 @@
+ 			reg = <2>;
+ 			abs-flat = <30>;
+ 			abs-fuzz = <20>;
+-			abs-range = <15 1023>;
++			abs-range = <200 880>;
+ 			linux,code = <ABS_RX>;
+ 		};
+ 
+@@ -61,7 +61,7 @@
+ 			reg = <3>;
+ 			abs-flat = <30>;
+ 			abs-fuzz = <20>;
+-			abs-range = <1023 15>;
++			abs-range = <850 200>;
+ 			linux,code = <ABS_RY>;
+ 		};
+ 	};

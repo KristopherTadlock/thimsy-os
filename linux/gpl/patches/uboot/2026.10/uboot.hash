@@ -1,0 +1,7 @@
+# U-Boot 2026.10, RK3566's U-Boot (hw-rk3566.fragment). Buildroot 2026.08.2's
+# uboot.hash has 2026.07 only, and BR2_DOWNLOAD_FORCE_CHECK_HASHES needs one.
+# Computed from the tarball fetched through Buildroot's backup site
+# (sources.buildroot.net; ftp.denx.de did not answer, 2026-12-21); FlipBase's
+# patches/uboot/uboot.hash (at 42cd8557) has the same sum.
+sha256  3f856da3cbbc93af51ff95fde18588a348b4a26723b01d9841e999d988481015  u-boot-2026.10.tar.bz2
+sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  Licenses/gpl-2.0.txt

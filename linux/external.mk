@@ -9,6 +9,10 @@ include $(filter-out %/package/libretro/libretro.mk,\
 	$(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/package/*/*.mk)))
 include $(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/gpl/package/*/*.mk))
 
+# The kernel's built-in firmware files, copied into the kernel tree before it
+# builds (a hook on Buildroot's linux package; Phase 2a).
+include $(BR2_EXTERNAL_THIMSY_PATH)/linux-extra-firmware.mk
+
 # linux/build.sh --fetch (BUILD-4): the downloads whose hashes wait for their
 # first download (tools/pin_hashes.py --placeholders), so the fetch run takes
 # them. Buildroot passes this list to its download wrapper only while

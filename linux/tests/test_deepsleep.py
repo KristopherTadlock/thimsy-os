@@ -156,10 +156,13 @@ class BuildSettingsTest(unittest.TestCase):
         self.assertIn("\nCONFIG_SUSPEND=y\n", text)
 
     def test_hw_fragment_applies_the_family_patches(self):
-        text = HW_FRAGMENT.read_text(encoding="utf-8")
+        # Since Phase 2a the generated fragment names them, after ROCKNIX's series (thimsy-import
+        # adds gpl/board/<family>/linux/patches); hw-rk3566.fragment no longer sets the option.
+        text = (HW_FRAGMENT.parents[2] / "generated/rk3566/defconfig.fragment").read_text(encoding="utf-8")
         m = re.search(r'^BR2_LINUX_KERNEL_PATCH="([^"]*)"', text, re.M)
         self.assertIsNotNone(m)
-        self.assertIn("$(BR2_EXTERNAL_THIMSY_PATH)/gpl/board/rk3566/linux/patches", m.group(1).split())
+        self.assertEqual("$(BR2_EXTERNAL_THIMSY_PATH)/gpl/board/rk3566/linux/patches", m.group(1).split()[-1])
+        self.assertNotRegex(HW_FRAGMENT.read_text(encoding="utf-8"), r"(?m)^BR2_LINUX_KERNEL_PATCH=")
 
     def test_hook_still_asks_for_deep(self):
         text = HOOK.read_text(encoding="utf-8")

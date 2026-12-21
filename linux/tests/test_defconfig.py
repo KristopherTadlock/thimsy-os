@@ -271,12 +271,13 @@ class CommittedTree(unittest.TestCase):
                 self.assertEqual(have.get(opt), "y")
         # MEDIA_CONTROLLER_REQUEST_API left Kconfig in 2021: a line naming it would do nothing.
         self.assertNotIn("CONFIG_MEDIA_CONTROLLER_REQUEST_API", frag.read_text(encoding="utf-8"))
-        # The fragments are the hardware pack's: hw-rk3566.fragment names linux.d for Buildroot,
-        # and the build-time defconfig names each fragment in it (CU-REG-BUILD).
+        # The fragments are the hardware pack's: the generated fragment (thimsy-import, Phase 2a)
+        # names linux.d for Buildroot, hw-rk3566.fragment no longer repeats it, and the
+        # build-time defconfig names each fragment in it (CU-REG-BUILD).
         hw = self.tree.parse("hw-rk3566")
-        frags = [s.value for s in hw if s.symbol == "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"]
-        self.assertEqual(len(frags), 1)
-        self.assertIn("board/rk3566/linux.d", frags[0])
+        self.assertEqual([s for s in hw if s.symbol == "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"], [])
+        frags = self.tree.merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+        self.assertIn("board/rk3566/linux.d", frags)
         self.assertNotIn("board/rk3566/linux.d", self.tree.pending)
         built = self.tree.build_merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
         self.assertIn("board/rk3566/linux.d/00-base.fragment", built)

@@ -443,7 +443,15 @@ _KNOWN_LINES = [re.compile(p) for p in (
     r'^mkdir -p "\$\(dirname "\$\{FW_TARGET_DIR\}/\$\{fwfile\}"\)"$',
     r'^cp -Lv "\$\{PKG_FW_SOURCE\}/\$\{fwfile\}" "\$\{FW_TARGET_DIR\}/\$\{fwfile\}"$',
     r'^done <<<"\$\(cd \$\{PKG_FW_SOURCE\} && eval "find "\$\{fwline\}""\)"$',
-    r'^done < "\$\{fwlist\}"$',
+    r'^done < ?"\$\{fwlist\}"$',
+    # The real loop (in ROCKNIX since 2025-07, cut from the rocknix-mini fixture; first read at
+    # tag 20261202): a directory find lists is skipped, a missing file stops the build. The
+    # expansion below takes only the files under a match, never a directory, and a pattern
+    # that matches nothing stops the import, so the lines add nothing to translate.
+    r'^\[ -d "\$\{PKG_FW_SOURCE\}/\$\{fwfile\}" \] && continue$',
+    r'^if \[ -f "\$\{PKG_FW_SOURCE\}/\$\{fwfile\}" \]; then$',
+    r'^echo "ERROR: Firmware file \$\{fwfile\} does not exist - aborting"$',
+    r"^exit 1$",
     r"^find_file_path scripts/cleanup\.sh && \$\{FOUND_PATH\} \$\{FW_TARGET_DIR\} \|\| true$",
 )]
 _REMOVE = re.compile(r'^\[ "\$\{TARGET_ARCH\}" (!=|=) "([^"]+)" \] && rm -fr \$\{FW_TARGET_DIR\}/(\S+)$')
@@ -593,22 +601,35 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
 # --- extra-firmware --------------------------------------------------------------------------
 
 def extra_firmware_dirs(lines: list, where: str) -> "OrderedDict[str, str]":
-    """FAMILY -> the folder its case branch copies (cp -a <dir>/* into the firmware dir)."""
+    """FAMILY -> the folder its case branch copies (cp -a <dir>/* into the firmware dir).
+    A branch is either spread over lines (label, cp, ;;) or on one line, as at tag 20261202:
+    "RK3566") cp -a RK3566/* ${INSTALL}/$(get_full_firmware_dir) ;;"""
     out: "OrderedDict[str, str]" = OrderedDict()
     labels: list = []
     for raw in lines:
         s = raw.strip()
         if not s or s.startswith("#"):
             continue
-        m = re.match(r"^([A-Za-z0-9_|*]+)\)$", s)
+        m = re.match(r'^((?:"?[A-Za-z0-9_*]+"?\|)*"?[A-Za-z0-9_*]+"?)\)\s*(.*)$', s)
         if m:
-            labels = m.group(1).split("|")
-            continue
+            labels = [lab.strip('"') for lab in m.group(1).split("|")]
+            s = m.group(2).strip()
+            if not s:
+                continue
+        one_line = s.endswith(";;") and s != ";;"
+        if one_line:
+            s = s[:-2].strip()
         m = re.match(r'^cp -a "?([A-Za-z0-9_.-]+)"?/\* \$\{INSTALL\}/\$\(get_full_firmware_dir\)/?$', s)
         if m:
+            if not labels:
+                raise ImportError_("%s: a copy outside a case branch: %s" % (where, raw.strip()))
             for lab in labels:
                 out[lab] = m.group(1)
+            if one_line:
+                labels = []
             continue
+        if one_line:
+            raise ImportError_("%s: install line not understood, port it by hand: %s" % (where, raw.strip()))
         if s == ";;":
             labels = []
             continue
