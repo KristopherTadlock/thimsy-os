@@ -212,6 +212,12 @@ class Services {
     // the nodes to mask and the directories to hide. Both empty for no jail (fake hardware, or no
     // shared "/" and no eMMC: jailDirsFor).
     virtual void launchJail(std::vector<std::string>* /*mask*/, std::vector<std::string>* /*dirs*/) {}
+    // A log in Nano's own folder (/run/thimsy/log/nano/<name>) that root opens for a child it
+    // starts (the direct path's game.log): made again as the folder owner's just before the spawn
+    // (io/RunPaths.h giveFileIn), since Nano's user may remove any name there. True when the
+    // folder is that owner's: the spawn then sets SpawnSpec::logMustExist, so root never makes the
+    // file itself. False (the default, a test's fake) leaves the plain open.
+    virtual bool giveNanoLog(const std::string& /*name*/) { return false; }
 
     // The screen after a sleep (SESSION-POWER's PlugWake, DECISIONS.md CU-SESSION-POWER-9). Not pure
     // virtual, so a test's fake need not have them:
@@ -283,6 +289,8 @@ class Context {
     LaunchFds launchFds(const GameInfo& game);
     // The jail a launch's children get (Services::launchJail); both cleared first.
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs);
+    // A log in Nano's own folder, given before a spawn opens it (Services::giveNanoLog).
+    bool giveNanoLog(const std::string& name);
 
     // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff).
     void wakeScreen(const std::string& why);

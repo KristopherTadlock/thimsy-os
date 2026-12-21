@@ -203,6 +203,7 @@ class Session : public Services {
     bool watchFd(int fd) override;
     void unwatchFd(int fd) override;
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
+    bool giveNanoLog(const std::string& name) override;
     void wakeScreen(const std::string& why) override;
     void keepScreenOff(const std::string& why) override;
     bool screenKeptOff() const override { return screenDark_ || keepDark_; }
@@ -227,6 +228,7 @@ class Session : public Services {
     void killOrphanFsck();
     void checkNanoJail();
     void ownRunDirs();
+    bool nanoLogOwner(uid_t* uid, gid_t* gid) const;
     void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
@@ -709,20 +711,51 @@ void Session::ownRunDirs() {
 // (io/RunPaths.h giveFileIn: no link, no second name). Nano can rename there, so its ring keeps
 // the older half (nano.log.1) instead of cutting the file to nothing. Root opens these logs only
 // without following a link and without waiting on a FIFO (io/Proc.cpp), so a name a game plants
-// in nano's folder is never followed and never hangs a start. Not in a
-// test root, whose user is not root.
+// in nano's folder is never followed and never hangs a start. In a test root the folder and the
+// files are the test's user's (nanoLogOwner), so the E2E runs the same steps.
 void Session::ownNanoLogs() {
-    if (!kNanoRunsAsNano || !opts_.root.empty()) return;
-    const std::string dir = std::string(kLogDir) + "/nano";
+    uid_t uid;
+    gid_t gid;
+    if (!nanoLogOwner(&uid, &gid)) return;
+    const std::string dir = P(std::string(kLogDir) + "/nano");
     std::string err;
-    if (!ownDir(dir, launch::kNanoUid, launch::kNanoGid, 0700, &err)) {
+    if (!ownDir(dir, uid, gid, 0700, &err)) {
         log(err);
         return;
     }
-    for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) {
-        err.clear();
-        if (!giveFileIn(dir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
+    for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) giveNanoLog(name);
+}
+
+// Who Nano's log folder (log/nano) and its files belong to: nano on a device, where Nano runs as
+// nano; in a test root, whose user is not root and runs Nano as itself, that user. False when Nano
+// runs as root, with no folder of its own.
+bool Session::nanoLogOwner(uid_t* uid, gid_t* gid) const {
+    if (!opts_.root.empty()) {
+        *uid = geteuid();
+        *gid = getegid();
+        return true;
     }
+    if (!kNanoRunsAsNano) return false;
+    *uid = launch::kNanoUid;
+    *gid = launch::kNanoGid;
+    return true;
+}
+
+// One of Nano's logs made again as the folder owner's, just before root opens it for a child it
+// starts (Nano's nano.log here, the direct path's game.log in the Launch module). Nano's user can
+// remove any name in its own folder at any time, and ownNanoLogs runs only at the session's start:
+// root's open with O_CREAT would then make the file root:root 0644, which Nano's log ring could
+// no longer open (every line retrying the open, the ring never rotating while the child's output
+// grows the file in RAM), and which the next session's giveFileIn would drop as another owner's.
+// True when the folder has an owner: the caller sets SpawnSpec::logMustExist, so a name removed
+// between this and the child's open gives /dev/null, never a file of root's.
+bool Session::giveNanoLog(const std::string& name) {
+    uid_t uid;
+    gid_t gid;
+    if (!nanoLogOwner(&uid, &gid)) return false;
+    std::string err;
+    if (!giveFileIn(P(std::string(kLogDir) + "/nano"), name, uid, gid, 0644, &err)) log(err);
+    return true;
 }
 
 // The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and every backlight's
@@ -1069,6 +1102,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // contributions.
                 s.env = nanoEnvironment();
                 s.logFile = P(std::string(kLogDir) + "/nano/nano.log");
+                s.logMustExist = giveNanoLog("nano.log");   // root never makes it in nano's folder
                 std::vector<std::string> plan = jailPlan();
                 // A namespace of its own even with no eMMC, so /sys/class/typec is hidden
                 // (NanoJail.h), unless "/" could not be made shared (jailDirsFor).
