@@ -1,5 +1,5 @@
 # Linux: ship the full systems list
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 2 of 20). No code in this PR yet.
+> Part of the Linux parity plan of 2026-12-20 (plan item 2 of 20). Implemented in #123 (DECISIONS.md, PARITY-02; PARITY.md PA-240); device checks in TEST-PLAN.md.
 
 ## Problem
 
@@ -56,7 +56,7 @@ Android's build is unchanged: it does not pass `--linux`.
 
 ### 3. A seeded system starts with the image default (shared, android-surface)
 
-- A pure rule in `nano/NanoSystemsHeal.h/.cpp`: `takeImageDefaults(std::vector<XmbSystem>*, const std::map<std::string, EmuDefault>&)` sets each system's launch fields (`launchType`, `coreSo`, `packageName`, `launchPkg`, `launchIntent`, cleared `launchArgs`) from its default by `romDir`, else `id`, the same lookup `emuDefaultFields` makes.
+- A pure rule in `nano/NanoSystemsHeal.h/.cpp`: `takeImageDefaults(std::vector<SeededLaunch>*, const std::map<std::string, ImageDefault>&)` (as built: `SeededLaunch` carries an `XmbSystem`'s launch fields, and `NanoMenu::EmuDefault` is `nanosys::ImageDefault`) sets each system's launch fields (`launchType`, `coreSo`, `packageName`, `launchPkg`, `launchIntent`, cleared `launchArgs`) from its default by `romDir`, else `id`: `nanosys::findImageDefault`, the one lookup `emuDefaultFields` also makes.
 - `initXmbSystems()`: when `seeded`, after `seedEmuDefaults()` and before `systemsWithoutEmuOff()`, call it when `nanoplat::get().emulators->imageDefaults()` is not empty (Linux). The firmware's list is empty, so Android keeps the seed's fields exactly as today. The order matters: `seedEmuDefaults()` writes `nano_emu_defaults.json`, which `emuDefaultFields` reads.
 - `systemsWithoutEmuOff()` then disables, on this device only (`systemNoEmulatorHere`, OA-55 Q15), each system with no image default. With plan item 3's change, a default whose emulator is not installed is no default, so a system with nothing to run on this device is off until the user picks an emulator.
 

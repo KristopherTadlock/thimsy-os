@@ -2823,6 +2823,8 @@ Ship the full systems list on Linux (design #123; merges after #124).
   mednafen_pce_fast, fbneo) so they are kept. Installed at
   `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` (assets.list
   BUILD_DATA), Nano's `kBundledSystems` through the `/system/etc` link.
+  Amends W7-THEME-8: the Linux build now makes `nano_systems.json` too, so
+  `check_system_art.py` could run on Linux later (not done here).
 - CU-PARITY02-2: existing installs keep their list; only fresh setup and
   Restore Default Settings seed the full list (owner's decision). Seeded
   systems take the image defaults' launch fields
@@ -2832,10 +2834,15 @@ Ship the full systems list on Linux (design #123; merges after #124).
   Android's gpsp player, and a system whose emulator is not installed
   (#124's install-aware defaults) has no default and is disabled here
   until the user picks one. The firmware list is empty, so Android keeps
-  the seed's fields exactly.
+  the seed's fields exactly. The lookup of a system's stored default (its
+  ROM folder, else its id) is `nanosys::findImageDefault`, shared by
+  `takeImageDefaults` and `NanoMenu::emuDefaultFields` (review fix), so a
+  seeded system and one adopted from a card find the same default.
+  PARITY.md PA-240 records the list; PA-209 gains the three new defaults.
 - CU-PARITY02-3: interactions: Saturn stays off on devices without the
   YabaSanshiro 2 standalone (#119) until it ships there; SeedlessDS (plan
   item 17) becomes the DS default through its definition, no list change.
-  Device checks owed: fresh card lists the kept systems (about 35 with
-  Ports), pack-in systems show, GBA starts in mgba, an uninstalled system
-  is off, Restore Default Settings returns the same list.
+  Device checks owed (TEST-PLAN.md, "parity-02"): fresh card lists the
+  35 kept systems plus Ports, pack-in systems show, GBA starts in mgba,
+  an uninstalled system is off, Restore Default Settings returns the same
+  list.
