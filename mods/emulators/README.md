@@ -39,8 +39,11 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 Thimsy has no grant to redistribute DraStic, so no `drastic.json` ships and
 the DS default is the melonDS DS core until SeedlessDS lands (plan item 17).
 A user who owns DraStic can still run their own copy: put the aarch64 binary
-under `/storage/.config/thimsy/emulators/drastic/` and a definition beside
-it at `/storage/.config/thimsy/emulators/drastic.json`:
+under `/storage/.config/thimsy/emulators/drastic/`, DraStic's `config/` and
+`system/` (BIOS) folders under `/storage/.config/drastic/` (DraStic reads
+them, and writes `backup/` and `savestates/`, in the folder it starts in, as
+on ROCKNIX), and a definition beside the binary at
+`/storage/.config/thimsy/emulators/drastic.json`:
 
     {
       "schema": 1,
@@ -54,9 +57,11 @@ it at `/storage/.config/thimsy/emulators/drastic.json`:
                  "main": "/storage/.config/drastic/config/drastic.cfg"},
       "folders": {"data": "/storage/.config/drastic",
                   "cheats": "/storage/.config/drastic/cheats"},
+      "bios": [{"slot": "drastic", "dir": "{home}/system"}],
       "launch": {"linux": [{
         "id": "drastic",
         "argv": ["/storage/.config/thimsy/emulators/drastic/drastic", "{file.path}"],
+        "cwd": "/storage/.config/drastic",
         "env": {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"},
         "hook": "preload",
         "display": "kms",
@@ -72,8 +77,12 @@ A user definition runs a program under its own folder
 (`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
 (the session preloads the hook itself, `hook: preload`). A user definition's
 `defaults` are never read, so pick DraStic for Nintendo DS in Game Systems
-once. Thimsy's `drastic.cfg` seeding does not apply to this route: the
-program keeps its own settings under its config home. The DraStic Data and
-Cheats Folder rows act on the folders above.
+once. With the `bios` target, Install Your Own BIOS Files puts the DS BIOS
+files in DraStic's `system/` folder. Thimsy's `drastic.cfg` seeding does not
+apply to this route: the program keeps its own settings under its config
+home. The DraStic Data and Cheats Folder rows do not apply to a
+user-supplied DraStic (only the removed drastic-run linked DraStic's folders
+to them), so Nano does not show them for it; DraStic keeps its saves under
+`/storage/.config/drastic`.
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

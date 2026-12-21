@@ -325,6 +325,37 @@ TEST_F(DefinitionsTest, RomSeedInstalledIsARunnableDefinition) {
         EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, pkg)) << pkg;
 }
 
+// parity-03 (CU-PARITY03-3): the DraStic Data and Cheats Folder rows show only for an image DraStic.
+// A user-supplied DraStic (mods/emulators/README.md) has nothing that links DraStic's folders to the
+// rows' choices, so the rows stay hidden for it.
+TEST_F(DefinitionsTest, DrasticFolderRowsOnlyForTheImagesDrastic) {
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // none
+
+    const std::string userProgram = std::string(nanolinux::kUserDefinitionsDir) + "/drastic/drastic";
+    const std::string userDef = std::string(R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
+  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
+  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
+  "launch": {"linux": [{"id": "drastic", "argv": [")") + userProgram + R"(", "{file.path}"],
+                        "cwd": "/storage/.config/drastic", "sdl": true}]}})";
+    define(nanolinux::kUserDefinitionsDir, "drastic", userDef.c_str());
+    install(userProgram);
+    emudefs::LoadResult defs = emudefs::load(lo);
+    ASSERT_NE(nanolinux::runnableDefinition(defs.defs, "com.dsemu.drastic", {"rk3566", 1024}, root), nullptr)
+        << "the user's DraStic runs";
+    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(defs.defs, {"rk3566", 1024}, root));
+
+    // An image definition (none ships since parity-03; a later image's) shows them once installed.
+    ASSERT_EQ(remove((root + nanolinux::kUserDefinitionsDir + "/drastic.json").c_str()), 0);
+    define(emudefs::kImageDir, "drastic", kDrasticDef);
+    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // not installed
+    install("/usr/share/drastic/drastic-run");
+    EXPECT_TRUE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));
+}
+
 TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDef);
     define(emudefs::kImageDir, "ppsspp", kPpssppDef);

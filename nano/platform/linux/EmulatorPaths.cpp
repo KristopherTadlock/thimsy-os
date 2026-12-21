@@ -96,6 +96,12 @@ bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emu
     return runnableDefinition(defs, package, facts, root) != nullptr;
 }
 
+bool drasticFolderRowsFor(const std::vector<emudefs::Definition>& defs, const emudefs::DeviceFacts& facts,
+                          const std::string& root) {
+    const emudefs::Definition* d = runnableDefinition(defs, kDrasticPackage, facts, root);
+    return d && d->origin == emudefs::Origin::Image;
+}
+
 }  // namespace nanolinux
 
 namespace nanoseam {
@@ -146,7 +152,7 @@ bool scummvmGone(const std::string& package) {
     return nanolinux::runnableDefinition(defs(), package, nanolinux::deviceFacts()) == nullptr;
 }
 
-bool drasticFolderRows() { return drastic() != nullptr; }
+bool drasticFolderRows() { return nanolinux::drasticFolderRowsFor(defs(), nanolinux::deviceFacts()); }
 
 std::string drasticDataDir() {
     const std::string v = prop("persist.gammaos.drastic.data_dir");

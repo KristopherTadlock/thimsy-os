@@ -194,6 +194,23 @@ class RulesTest(unittest.TestCase):
         self.assertIn("/storage/.config/thimsy/emulators/drastic/drastic", readme)
         self.assertIn('"com.dsemu.drastic"', readme)
 
+    def test_the_user_drastic_sample_is_a_valid_definition(self):
+        # The README's sample (indented block) matches the schema, runs DraStic from its own folder
+        # as drastic-run and ROCKNIX did (config/, system/, backup/ are read there), and keeps the
+        # BIOS installer's drastic slot in system/.
+        readme = (DEFS / "README.md").read_text(encoding="utf-8")
+        start = readme.index('\n    {\n      "schema": 1,\n      "id": "drastic"')
+        end = readme.index("\n    }\n", start) + len("\n    }\n")
+        sample = json.loads(readme[start:end])
+        self.assertEqual(devicejson.validate(sample, load(SCHEMA)), [])
+        entry = sample["launch"]["linux"][0]
+        self.assertEqual(entry["cwd"], "/storage/.config/drastic")
+        self.assertTrue(entry["argv"][0].startswith("/storage/.config/thimsy/emulators/drastic/"))
+        self.assertNotIn("LD_PRELOAD", entry.get("env", {}))
+        self.assertEqual(sample["bios"], [{"slot": "drastic", "dir": "{home}/system"}])
+        self.assertEqual(sample["config"]["home"], entry["cwd"])
+        self.assertNotIn("defaults", sample)   # a user definition's defaults are never read
+
     def test_ports_are_set_aside_in_safe_mode(self):
         self.assertEqual(self.defs["portmaster"]["kind"], "port")   # NanoEmuDefs' safe mode skips kind port
 

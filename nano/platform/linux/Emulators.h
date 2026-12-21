@@ -126,6 +126,13 @@ extern const char kBiosManifestDir[];
 bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
                          const std::string& package);
+// The DraStic Data and Cheats Folder rows show (the EmulatorPaths seam's drasticFolderRows): an image
+// definition of DraStic's package can run here. A user-supplied DraStic (mods/emulators/README.md,
+// parity-03) does not show them: only the image's launcher linked DraStic's folders to the rows'
+// choices, and the image ships none since parity-03 (CU-PARITY03-3), so a pick there would change
+// nothing.
+bool drasticFolderRowsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root = std::string());
 
 // One entry of an image definition's "defaults" list (CU-CORES-1; the schema's `defaults`, a key
 // NanoEmuDefs does not read): the image's default emulator for `system`, which is the core `core`

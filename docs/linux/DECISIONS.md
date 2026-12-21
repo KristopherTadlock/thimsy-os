@@ -2838,8 +2838,13 @@ installed emulators (design #124, owner's decisions of 2026-12-20).
   melonDS DS core in `retroarch.json` until SeedlessDS ships (plan item 17);
   that PR removes the melondsds default in the same change that adds
   `seedlessds.json`. The user-supplied DraStic route is documented in
-  `mods/emulators/README.md`; the DraStic folder rows have no backend until
-  plan item 6 hides them.
+  `mods/emulators/README.md` (its definition starts DraStic in
+  `/storage/.config/drastic`, where it reads `config/` and `system/`). The
+  DraStic Data and Cheats Folder rows show only for an image definition of
+  DraStic (`drasticFolderRowsFor`, `origin` Image): with none shipped they
+  are hidden, a user-supplied DraStic included, since only the removed
+  `drastic-run` linked DraStic's folders to the rows' choices. This
+  supersedes CU-EMU-DEFS-7's "while DraStic's definition is installed".
 - CU-PARITY03-4: pin sources owed at G10, recorded here so they are not
   rediscovered: `MUPEN64PLUS_GLIDEN64_VERSION` pins a GLideN64 release tag
   chosen with the Mupen64Plus 2.6.0 parts (no `TODO` after G10), and
