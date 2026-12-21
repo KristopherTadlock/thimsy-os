@@ -273,11 +273,12 @@ names it, `check_rcs.py` fails on a script that does, and
 
 ## The first-boot tree (B.5)
 
-Made by `S00base` when `/storage/.config/thimsy/.tree-v2` is missing; the
+Made by `S00base` when `/storage/.config/thimsy/.tree-v3` is missing; the
 stamp is written last, and every step can be repeated, so a power cut just
-repeats it. Existing files are never removed. A card with the tree before
-(`.tree-v1`, which had no game folders) gets the whole tree made over itself
-once, and the old stamp is removed.
+repeats it. Existing files are never removed. A card with a tree before
+(`.tree-v1`, which had no game folders, or `.tree-v2`, which had no
+SeedlessDS folder) gets the whole tree made over itself once, and the old
+stamps are removed.
 
 **Restore Default Settings.** Before the tree, `S00base` acts on
 `/storage/.factory-reset`, which `thimsy-session`'s FactoryReset module wrote
@@ -304,14 +305,15 @@ drive is another partition and is kept (OQ-RESET, OA-83;
 /storage/thimsy/        the card's thimsy/ folder (install.json)
 /storage/emulated/0/
 /storage/self/primary -> /storage/emulated/0
-/storage/.config/ppsspp/ scummvm/ drastic/ flycast/ mupen64plus/
+/storage/.config/ppsspp/ scummvm/ drastic/ flycast/ mupen64plus/ seedlessds/
                         the standalone emulators' config homes
 /storage/.local/share/  XDG's data home (Flycast's BIOS and VMUs, saves)
 /storage/.cache/        XDG's cache home (thimsy/shaders, the shares' spool)
 /storage/ports/         PortMaster's folder (/roms/ports links here)
 ```
 
-The last four entries are the game folders (`.tree-v2`). A game runs as `nano`
+The last four entries are the game folders (`.tree-v2`; SeedlessDS's since
+`.tree-v3`, parity-17). A game runs as `nano`
 with `HOME=/storage` (`mods/emulators/*.json`), and `/storage` and
 `/storage/.config` are root's, so nano can make nothing directly in them:
 what a definition, a wrapper script or XDG puts there is made here and given
@@ -320,7 +322,8 @@ another name straight into `$HOME` or `$HOME/.config` (some ports do) still
 cannot; a new emulator's folder is added here and to `nano_owner`
 (`test_rcs.py` checks every path the definitions name).
 
-A later release that needs more bumps the stamp to `.tree-v3`.
+A later release that needs more bumps the stamp to `.tree-v4` (and
+`OWNER_VERSION`, so the new folder is given to nano).
 
 `data/` is nano's once the tree was made, and the tree is made again over
 itself (an upgrade from `.tree-v1`, a boot after a cut), so a rerun does not
@@ -340,8 +343,9 @@ After the tree, `S00base` gives Nano's trees to `nano` (uid and gid 1000,
 `/storage/.config/retroarch`, the store's `persist.props`,
 `/storage/emulated/0` and `/storage/thimsy`, the config folders Nano
 writes (`net/`, `nano_bios/`, `hotkeys/`, `display/`, `syncthing/`, where they
-exist; W40-D14b), and the game folders of the tree above (the five config
-homes, `/storage/.local`, `/storage/.cache`, `/storage/ports`; version 3),
+exist; W40-D14b), and the game folders of the tree above (the six config
+homes, `/storage/.local`, `/storage/.cache`, `/storage/ports`; version 3,
+version 4 for SeedlessDS's),
 with `chown -Rh`; a path that is a link is skipped and
 logged. The boot that finishes the first-boot tree removes `.owner` before its
 own stamp, so a folder made late (after a boot that left the tree incomplete)

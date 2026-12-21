@@ -935,7 +935,7 @@ class TestS00Base(WorldCase):
     # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
     GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
-                  "/storage/.config/flycast", "/storage/.config/mupen64plus",
+                  "/storage/.config/flycast", "/storage/.config/mupen64plus", "/storage/.config/seedlessds",
                   "/storage/.local", "/storage/.cache", "/storage/ports"]
 
     def owned_trees(self) -> List[str]:
@@ -1007,7 +1007,7 @@ class TestS00Base(WorldCase):
         for d in self.GAME_TREES:
             shutil.rmtree(str(self.w.root / d.lstrip("/")))
         self.w.write("storage/.config/drastic/config/drastic.cfg", "roots\n")
-        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v3").unlink()
         (cfg / ".tree-v1").write_text("", encoding="utf-8")
         (cfg / ".owner").write_text("2\n", encoding="utf-8")
         self.w.clear_calls()
@@ -1018,10 +1018,36 @@ class TestS00Base(WorldCase):
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
             self.assertIn(d, owned)
         self.assertEqual(self.w.read("storage/.config/drastic/config/drastic.cfg"), "roots\n")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertFalse((cfg / ".tree-v1").exists())
-        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
         # Once: the next boot makes and gives nothing.
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"])
+
+    def test_a_card_of_the_tree_v2_gets_seedlessds_once(self) -> None:
+        """parity-17: a card from an image before SeedlessDS (.tree-v2, .owner 3) gets
+        /storage/.config/seedlessds made and given to nano once, beside the game folders it had;
+        Nano's DS layout step and hotkey rules write its shared_prefs as nano."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        shutil.rmtree(str(self.w.root / "storage/.config/seedlessds"))
+        self.w.write("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini", "kept\n")
+        (cfg / ".tree-v3").unlink()
+        (cfg / ".tree-v2").write_text("", encoding="utf-8")
+        (cfg / ".owner").write_text("3\n", encoding="utf-8")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/.config/seedlessds").is_dir())
+        self.assertIn("/storage/.config/seedlessds", self.owned_trees())
+        self.assertEqual(self.w.read("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"), "kept\n")
+        self.assertTrue((cfg / ".tree-v3").exists())
+        self.assertFalse((cfg / ".tree-v2").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
@@ -1035,16 +1061,16 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
         self.assertIn("the /storage tree is incomplete", self.w.read("dev/kmsg"))
-        self.assertFalse((cfg / ".tree-v2").exists())
-        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        self.assertFalse((cfg / ".tree-v3").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
         (self.w.root / "storage/ports").unlink()
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertTrue((self.w.root / "storage/ports").is_dir())
         self.assertIn("/storage/ports", self.owned_trees())
-        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
 
     def test_a_game_folder_that_is_a_link_is_not_given(self) -> None:
         self.w.mounted_root("179:19")
@@ -1083,7 +1109,7 @@ class TestS00Base(WorldCase):
             for a in c[1:]:
                 self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
         self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
-        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "3\n")
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "4\n")
         if os.name != "nt":
             self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.props").stat().st_mode & 0o777, 0o600)
             self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.lock").stat().st_mode & 0o777, 0o660)
@@ -1137,7 +1163,7 @@ class TestS00Base(WorldCase):
                 self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
                 chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
                 self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
-                self.assertEqual((top / ".owner").read_text(encoding="utf-8"), "3\n")
+                self.assertEqual((top / ".owner").read_text(encoding="utf-8"), "4\n")
 
     # Review fix (round 2) for #58 (P1). persist.props is nano's in a folder nano may write, and
     # root's scripts read it: a FIFO under the name held the open (bind_home's read of the SSH
@@ -1366,7 +1392,7 @@ class TestS00Base(WorldCase):
         self.assertEqual(os.readlink(str(self.w.root / "storage/self/primary")),
                          "/storage/emulated/0")
         self.assertEqual(os.readlink(str(cfg / "localtime")), "/usr/share/zoneinfo/Etc/UTC")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         if os.name != "nt":
             self.assertEqual((cfg / "ssh").stat().st_mode & 0o777, 0o700)
             self.assertEqual((cfg / "data/local/tmp").stat().st_mode & 0o7777, 0o1777)
@@ -1376,7 +1402,7 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
         # A power cut before the stamp: everything is made again over itself.
-        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v3").unlink()
         os.unlink(str(cfg / "data/media/0"))
         (cfg / "data/system/nano_state.txt").write_text("kept\n", encoding="utf-8")
         self.w.reboot()
@@ -1385,7 +1411,7 @@ class TestS00Base(WorldCase):
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
         self.assertFalse((cfg / "data/data/0").exists())  # no link made inside the link
         self.assertEqual((cfg / "data/system/nano_state.txt").read_text(encoding="utf-8"), "kept\n")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
 
     # Review fix (round 2) for the first-boot tree's new stamp (P4). A card an earlier image set
     # up has data and all in it as nano's, so nano can have left a link where one of its folders
@@ -1395,7 +1421,7 @@ class TestS00Base(WorldCase):
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
-        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v3").unlink()
         (cfg / ".tree-v1").write_text("", encoding="utf-8")
         for d in self.GAME_TREES:
             shutil.rmtree(str(self.w.root / d.lstrip("/")))
@@ -1420,7 +1446,7 @@ class TestS00Base(WorldCase):
         # The rest of the tree is made, and the stamp is written.
         for d in self.GAME_TREES:
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertFalse((cfg / ".tree-v1").exists())
 
     @needs_links
@@ -1445,7 +1471,7 @@ class TestS00Base(WorldCase):
         for name in ("local", "local/tmp", "user", "media"):
             self.assertIn("/storage/.config/thimsy/data/%s is or is behind a link" % name, log)
         self.assertTrue((cfg / "data/system").is_dir())
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
 
     @needs_links
     def test_the_tree_is_not_made_through_a_link_at_data(self) -> None:
@@ -1460,7 +1486,7 @@ class TestS00Base(WorldCase):
                       self.w.read("dev/kmsg"))
         for d in self.GAME_TREES:
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertNotIn("/storage/.config/thimsy/data", self.owned_trees())
 
     # the firmware pack (DEVICE-CATALOG.md 6.2) ---------------------------------------
