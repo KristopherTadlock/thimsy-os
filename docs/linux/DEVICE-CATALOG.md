@@ -79,8 +79,9 @@ library), OA-56.
   block files in `schema/device.d/`, CU-REG-BUILD-5; `catalog.py check`
   holds each imported device's file to it; `status`
   is `imported|built|boots|works|certified`). Only the RG ARC-D and RG ARC-S
-  have one. The ARC-D has Wi-Fi and Bluetooth (an RTL8821CS, a guess from
-  Anbernic's specification); the ARC-S has neither.
+  have one. The ARC-D has Wi-Fi and Bluetooth (an RTL8821CS: Wi-Fi on SDIO,
+  Bluetooth on uart1, both in mainline's rgxx3 dtsi at 7.3.5; BUILD-14); the
+  ARC-S has neither.
 - The card (IMPLEMENTATION E.6, `board/rk3566/genimage.cfg`): raw
   `idbloader` at 32 KiB, `uboot`, `boot`, `root` (EROFS, read-only), `data`
   (ext4, `/storage`), `info` (64 MiB FAT16 `THIMSY-INFO` with `README.TXT`
@@ -1001,6 +1002,11 @@ files included.
   (G8-2 changes): the root carries no loadable firmware, and the info FAT is
   the one place a device's firmware comes from. `/lib/firmware` stays as the
   kernel's fallback path, empty unless a package puts something there.
+  *Not yet (DECISIONS.md BUILD-14, 2026-12-21):* until the installer writes
+  the pack, `package/thimsy-firmware` installs the family's whole list
+  (`firmware.json`) into the hardware pack's `/lib/firmware`, which G8-2 still
+  copies into every root, so the first ARC cards have Wi-Fi and Bluetooth; a
+  pack on the info FAT is read first.
 - Complete images (`-complete.img.zst`, published only for certified
   devices, plan 8.2 and 4.5) are made from the same parts and layout as the
   installer's cards (D13), with the device's firmware in the info FAT. Once

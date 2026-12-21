@@ -1,0 +1,36 @@
+# Wi-Fi and Bluetooth on the RG ARC-D (DECISIONS.md BUILD-14): its RTL8821CS, Wi-Fi on
+# SDIO (sdmmc2 with its mmc-pwrseq-simple) and Bluetooth on uart1, both described by
+# mainline's rk3566-anbernic-rgxx3.dtsi, which the ARC's dtsi includes (the Bluetooth node
+# is "realtek,rtl8821cs-bt", a serdev device that hci_uart's H5 driver takes, with btrtl).
+# ROCKNIX's RK3566 config (tag 20261202) has every option below; stating them keeps a
+# change on ROCKNIX's side from dropping one (critical copy:
+# tools/thimsy-import/kernel-critical.d/wifi-bt.conf). The drivers stay modules, as ROCKNIX
+# builds them: nothing loads modules on hotplug, so S03modules loads rtw88_8821cs and
+# hci_uart from the ARC-D's device.json "modules", and modprobe brings their dependencies
+# (rtw88_8821c, rtw88_sdio, rtw88_core; bluetooth, btrtl). Their firmware is
+# thimsy-firmware's, in /lib/firmware; cfg80211 and mac80211 are built in, with the
+# regulatory database (P2A-6). No userspace attach step: the kernel's serdev binds the UART.
+# SPDX-License-Identifier: MIT
+
+# The SDIO host and the chip's power sequence.
+CONFIG_MMC=y
+CONFIG_MMC_DW=y
+CONFIG_MMC_DW_ROCKCHIP=y
+CONFIG_PWRSEQ_SIMPLE=y
+# Wi-Fi: the 802.11 stack built in, rtw88's 8821CS SDIO driver as a module.
+CONFIG_WLAN=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
+CONFIG_WLAN_VENDOR_REALTEK=y
+CONFIG_RTW88=m
+CONFIG_RTW88_8821CS=m
+# Bluetooth: the UART, the serial device bus on it, and hci_uart with Realtek's H5 setup.
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_DW=y
+CONFIG_SERIAL_DEV_BUS=y
+CONFIG_SERIAL_DEV_CTRL_TTYPORT=y
+CONFIG_GPIOLIB=y
+CONFIG_BT=m
+CONFIG_BT_HCIUART=m
+CONFIG_BT_HCIUART_3WIRE=y
+CONFIG_BT_HCIUART_RTL=y

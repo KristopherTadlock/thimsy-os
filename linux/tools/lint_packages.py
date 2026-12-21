@@ -13,7 +13,11 @@ For every package directory under package/ and gpl/package/ that has a Config.in
   only variables of its own prefix (<NAME>_...) apart from a few shared ones,
   sets _VERSION, _SITE, _LICENSE and _LICENSE_FILES (a package with _REDISTRIBUTE = NO
   may leave _LICENSE_FILES out until its archive is read: pending), and ends with one
-  $(eval $(<infrastructure>)) line of a known infrastructure;
+  $(eval $(<infrastructure>)) line of a known infrastructure; it includes no other
+  makefile (Buildroot names the package after the folder of the last makefile read,
+  pkg-utils.mk's pkgdir: read another file with $(eval $(file <FILE)); BUILD-14), and
+  its _LICENSE and _LICENSE_FILES have no apostrophe (legal-info writes them inside
+  single quotes, pkg-utils.mk's legal-manifest);
 - <pkg>.hash exists, except for a local site and for the tarballs linux/build.sh
   writes (sites under $(THIMSY_SRC_DIR), whose hash files build.sh writes too),
   and every line of it is a comment or "<algo> <hex> <file>" with a hex length
@@ -80,6 +84,8 @@ GITHUB_RE = re.compile(r"^\$\(call github,([^,]+),([^,]+),")
 FULL_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 # A hash file's line for a file whose hash waits for its first download (pin_hashes.py fills it).
 PLACEHOLDER_RE = re.compile(r"^#\s*sha256\s+<hash>\s+(\S+)\s*$", re.M)
+# A makefile include (GNU make's include, -include, sinclude).
+INCLUDE_RE = re.compile(r"^\s*(?:-|s)?include\s")
 
 
 class Report:
@@ -281,6 +287,16 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             last = [l.strip() for l in recipe.lines if l.strip()]
             if not last or not EVAL_RE.match(last[-1]):
                 rep.error("%s: the $(eval ...) line must be the last one" % rel_mk)
+        for n, raw in enumerate(recipe.lines, 1):
+            if INCLUDE_RE.match(raw):
+                rep.error("%s:%d: includes a makefile: Buildroot would name the package after that "
+                          "file's folder (pkg-utils.mk's pkgdir); read it with $(eval $(file <FILE)) "
+                          "(BUILD-14)" % (rel_mk, n))
+        for field in ("LICENSE", "LICENSE_FILES"):
+            for value in recipe.values.get("%s_%s" % (prefix, field), []):
+                if "'" in value:
+                    rep.error("%s: %s_%s has an apostrophe, which ends legal-info's single-quoted "
+                              "echo (pkg-utils.mk's legal-manifest)" % (rel_mk, prefix, field))
         for field in ("VERSION", "SITE", "LICENSE", "LICENSE_FILES"):
             if not recipe.vars.get("%s_%s" % (prefix, field)):
                 if field == "LICENSE_FILES" and recipe.vars.get(prefix + "_REDISTRIBUTE") == "NO":
