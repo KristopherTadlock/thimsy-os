@@ -356,7 +356,7 @@ class TriggerWiring(dual.Sections):
         self.assertIn("if (mComboParsed && !comboChanged && !legacyChanged && !sticksChanged) return;", combo)
         # The stick-click rule (ThimsyDeviceKeys.hotkeyCombo), from what PhoneWindowManager publishes.
         self.assertIn("parseHotkeyCombo(combo, legacy, propBool(sticks, true), &a, &b);", combo)
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         keys = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java")
         pwm = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
         if keys is not None:
@@ -381,7 +381,7 @@ class TriggerWiring(dual.Sections):
                      "sources.btnAxis = rules.btnAxis;", "gammapad::triggerSourceRules(sources)"):
             self.assertIn(want, migrate)
         self.assertLess(migrate.index("gammapad::triggerSourceRules(sources)"), migrate.index('SetProperty(kMarker, "1");'))
-        rules = arrangement.shipped_text(util.slurp(PATCH, text=True), f"{GP}/AnalogTriggers.h")
+        rules = arrangement.shipped_text(util.thimsy_patch(text=True), f"{GP}/AnalogTriggers.h")
         body = dual.function(rules, "inline bool migrateTriggerRules(")
         self.assertNotIn("r.remapBtn =", body)
 
@@ -389,7 +389,7 @@ class TriggerWiring(dual.Sections):
         """The gate's function keys (after remap_btn, as PhoneWindowManager sees them) cover every
         function entry of mods/device-keys.json; F9 counts only on the RG Rotate, matched as there."""
         import json
-        gate = arrangement.shipped_text(util.slurp(PATCH, text=True), f"{GP}/TriggerGate.h")
+        gate = arrangement.shipped_text(util.thimsy_patch(text=True), f"{GP}/TriggerGate.h")
         listed = re.search(r"constexpr int kFunctionKeys\[\] = \{([^}]*)\};", gate).group(1)
         # inline: one table for every file including the header (fnBit indexes it at run time).
         self.assertIn("inline constexpr int kFunctionKeys[] = {", gate)

@@ -2042,7 +2042,9 @@ class NetworkShares(SessionCase):
 
         self.set_persist_text(share_persist("0"))
         wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
-        self.assertFalse(os.path.exists(target))
+        # The umount tool logs its line before it exits; the module removes the folder after (ShareIo
+        # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.1.error"), "")
         self.assertIsNone(self.proc.poll())
 
@@ -2218,7 +2220,9 @@ class WebdavShare(NetworkShares):
 
         self.set_persist_text(dav_persist("0"))
         wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
-        self.assertFalse(os.path.exists(target))
+        # The umount tool logs its line before it exits; the module removes the folder after (ShareIo
+        # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.3.error"), "")
         self.assertIsNone(self.proc.poll())
 

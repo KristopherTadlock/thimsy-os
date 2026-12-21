@@ -965,6 +965,7 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
   EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
   EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
+}
 
 TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
   const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);

@@ -5434,10 +5434,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..df59ea0985a
+index 00000000000..642e7b0ccbb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1037 @@
+@@ -0,0 +1,1038 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6405,6 +6405,7 @@ index 00000000000..df59ea0985a
 +  ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
 +  EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
 +  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
++}
 +
 +TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
 +  const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);
@@ -6477,10 +6478,10 @@ index 00000000000..df59ea0985a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..42978d69298
+index 00000000000..f14effcdcbb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1539 @@
+@@ -0,0 +1,1542 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -7256,7 +7257,8 @@ index 00000000000..42978d69298
 +  int cancelAt, holdAfter, threads;
 +  std::atomic<int> writes{0}, held{0};
 +  std::atomic<bool> wanted{false}, seen{false};
-+  int heldPolls = 0;   // cancelled() polls while writes are held and the count is short of cancelAt
++  std::atomic<int> heldPolls{0};   // cancelled() polls while writes are held, short of cancelAt
++  std::atomic<bool> fallback{false};   // the deadlock guard below asked, not the count
 +  std::mutex mu;
 +  std::set<std::string> heldFiles;   // the .nanocopy paths held at the cancel, under mu
 +
@@ -7269,7 +7271,7 @@ index 00000000000..42978d69298
 +      // 100 ms while it waits on that file, so 20 such polls ask for the cancel instead of
 +      // waiting for good; holdAfter writes are already through by then, so the job is still
 +      // part way, never whole.
-+      if (!wanted && held > 0 && ++heldPolls >= 20) wanted = true;
++      if (!wanted && held > 0 && ++heldPolls >= 20) { fallback = true; wanted = true; }
 +      if (wanted) seen = true;   // the held writes may go on
 +      return wanted.load();
 +    };
@@ -7440,7 +7442,9 @@ index 00000000000..42978d69298
 +  gate.install(h);
 +  const Result r = run({movePair()}, h);
 +  EXPECT_FALSE(r.committed);
-+  EXPECT_GE(r.counters.done, 50);
++  // Writes are not files (the big ones write in chunks), so the gate's deadlock
++  // guard can ask before 50 are done; only the count's own ask proves 50.
++  if (!gate.fallback) { EXPECT_GE(r.counters.done, 50); }
 +  EXPECT_LT(r.counters.done, r.counters.total);
 +  EXPECT_TRUE(listFiles(src) == before);
 +  const auto left = listFiles(root + "/card");
@@ -7458,7 +7462,7 @@ index 00000000000..42978d69298
 +  CancelGate gate{100, 200, 8};
 +  gate.install(h);
 +  const Result r = run({Pair{src, card}}, h);
-+  EXPECT_GE(r.counters.done, 100);
++  if (!gate.fallback) { EXPECT_GE(r.counters.done, 100); }   // as the move case above
 +  EXPECT_LT(r.counters.done, r.counters.total);
 +  EXPECT_EQ(0, r.counters.fail);
 +  const auto copied = listFiles(card);
@@ -28765,10 +28769,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..ce8b9aa15d2
+index 00000000000..ddb978f6e24
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4113 @@
+@@ -0,0 +1,4114 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -32225,6 +32229,7 @@ index 00000000000..ce8b9aa15d2
 +        }
 +    }
 +    EXPECT_GT(checked, 20);
++}
 +
 +// ---- xboxpad52: gammapad's virtual pad has the triggers as axes only ----
 +// Apps get LTRIGGER/BRAKE and RTRIGGER/GAS, never key 104/105 (unless digital_triggers=1). A bind on the
