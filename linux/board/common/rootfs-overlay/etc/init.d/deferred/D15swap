@@ -41,8 +41,20 @@
 # in: thimsy_own_file cannot tell root's own file from a hard link nano
 # planted to a root file it may read and write (persist.lock, root:nano
 # 0660 in the same folder), and adopting that inode would hand root a
-# file nano still holds. The old name is left where it is, unused: a swap
-# file is made again in root/ instead.
+# file nano still holds. The old name is left unused (S00base's old_names
+# removes it before Nano at every boot): a swap file is made again in
+# root/ instead. When the old names are removed
+# (remove below) it is never recursively: this script runs again while
+# Nano is up (the session reruns it when the key changes), and a folder
+# nano planted in the config folder, with a path component swapped for a
+# link while a recursive removal walks it, could take root's rm outside
+# the folder. A plain file, a link or a FIFO is unlinked (rm -f removes
+# the name itself, never what a link names), an empty folder is rmdir'd,
+# and a folder with anything in it is left with a warning; S00base's
+# old_names, which runs before Nano at the next boot, removes it then. A swap between the
+# test and the removal can only turn the removal into a failure: rm -f
+# will not remove a folder, and rmdir will not remove a link or a folder
+# with anything in it.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D15swap
@@ -102,17 +114,40 @@ swap_off() {
 }
 
 # root_dir: root/, root's own folder (see the header), made and checked.
+# Made with umask 077: it inherits setgid and group nano from the config
+# folder, so under a group-writable umask nano could make a name in it
+# before the chmod (S00base's config_names makes it first, the same way).
 root_dir() {
-	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
+	(umask 077 && mkdir -p "$THIMSY_CONFIG_ROOT") 2>/dev/null
 	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
 		chmod g-s "$THIMSY_CONFIG_ROOT"
 }
 
+# remove_old NAME: an old config-folder name, removed without ever
+# recursing (see the header). A folder with anything in it stays, with a
+# warning; everything else is unlinked.
+remove_old() {
+	if [ -d "$1" ] && [ ! -L "$1" ]; then
+		rmdir "$1" 2>/dev/null ||
+			thimsy_warn $TAG "${1#"$R"} is a folder with files in it: left where it is"
+	else
+		rm -f "$1"
+	fi
+}
+
 remove() {
-	# -rf: a folder planted under either name goes too. rm removes a link
-	# itself, never what it names, and nothing of root's is kept under a
-	# name that is not root's own file.
-	rm -rf "$SWAPFILE" "$SIZEFILE" "$OLD_SWAPFILE" "$OLD_SIZEFILE"
+	# In root/ nano can make no name, so a folder or FIFO under either
+	# name there is root's own leavings and -rf is safe -- but only while
+	# root/ is root's own folder: remove also runs for 0 and for a failure
+	# before root_dir (or for root_dir's own failure), and an rm -rf
+	# through a root/ that is a link, or a folder of nano's, would follow
+	# it or walk a tree nano controls. The old config-folder names go
+	# through remove_old.
+	if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+		rm -rf "$SWAPFILE" "$SIZEFILE"
+	fi
+	remove_old "$OLD_SWAPFILE"
+	remove_old "$OLD_SIZEFILE"
 }
 
 # make_new FILE: FILE as a new empty file of root's, 0600, whatever was

@@ -55,8 +55,8 @@ PLAT_TESTS += power_test actions_test  # G7-power
 # PLAT_SRCS_<test>: files of platform/linux; PLAT_NANO_SRCS_<test>: files of nano/.
 PLAT_SRCS_shellgate_test := ShellGate.cpp
 PLAT_SRCS_controlkeys_test := ControlKeys.cpp
-PLAT_SRCS_linuxplatform_test := LinuxPlatform.cpp display/Display.cpp display/PanelOrientation.cpp Launcher.cpp ShellGate.cpp AudioPull.cpp Volumes.cpp
-PLAT_SRCS_display_test := display/Display.cpp display/PanelOrientation.cpp
+PLAT_SRCS_linuxplatform_test := LinuxPlatform.cpp display/Display.cpp display/PanelOrientation.cpp Dock.cpp Launcher.cpp ShellGate.cpp AudioPull.cpp Volumes.cpp
+PLAT_SRCS_display_test := display/Display.cpp display/PanelOrientation.cpp Dock.cpp
 PLAT_SRCS_audiopull_test := AudioPull.cpp
 # The take-ownership request (OA-29) goes through the control keys' request sequence.
 PLAT_SRCS_volumes_test := Volumes.cpp ControlKeys.cpp
@@ -108,6 +108,12 @@ PLAT_SRCS_hwdecode_test := media/HwDecode.cpp
 PLAT_SRCS_primeframe_test := media/PrimeFrame.cpp
 # CU-REG-NANO: each work package's tests, from a file of its own (mk.d/README.md), in name order.
 include $(sort $(wildcard $(PLAT_TEST_DIR)/mk.d/*.mk))
+# NanoLaunch.cpp and NanoRomSeed.cpp respell through nanoseam::storage::names() (CU-W40-C1-6), so
+# every platform test that links either one links the seam's Linux definition (StorageNames.cpp).
+# Derived here, after the fragments, so a new target that links them needs no line of its own.
+PLAT_STORAGE_NAMES_USERS := NanoLaunch.cpp NanoRomSeed.cpp
+$(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_SRCS_$(t))),\
+    $(if $(filter StorageNames.cpp,$(PLAT_SRCS_$(t))),,$(eval PLAT_SRCS_$(t) += StorageNames.cpp))))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'

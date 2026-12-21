@@ -72,5 +72,15 @@ std::string esdeDefaultLabel(const std::string& esdeName);
 // The keys of the system's command with that label; empty when it has none.
 std::vector<std::string> esdeKeysForLabel(const std::string& esdeName, const std::string& label);
 
+// W40-D10: the gamelist.xml files read for one system, in reading order: the platform's own
+// (platformGamelist: Linux's PortMaster ports, each port's gameinfo.xml merged in; "" for none, always
+// on Android) first, so ES-DE's, read after it, win for a game both list; then ES-DE's, each once.
+std::vector<std::string> gamelistsInReadOrder(const std::vector<std::string>& esdeGamelists,
+                                              const std::string& platformGamelist);
+
+// W40-D10: a game's <path> in a gamelist that keeps its paths relative to its own folder (the
+// platform's): the part of rom below gamelistPath's folder, "" when rom is not below it.
+std::string gamelistRelPath(const std::string& gamelistPath, const std::string& rom);
+
 }  // namespace esdesys
 }  // namespace android

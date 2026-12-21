@@ -72,7 +72,7 @@ class M64PlusFz(util.TestCase):
     def test_map_matches_the_button_maps_copy(self):
         """The Button Map's embedded "Android Gamepad" (NanoButtonMapReaders.cpp kM64BuiltIn) is the
         same map, so the Thimsy profile shows the same pad controls."""
-        text, = units.nano_sources(["NanoButtonMapReaders.cpp"], util.slurp(units.PATCH, text=True))
+        text, = units.nano_sources(["NanoButtonMapReaders.cpp"], util.thimsy_patch(text=True))
         if text is None:
             self.skipTest("neither the AOSP tree nor the patch has NanoButtonMapReaders.cpp")
         m = re.search(r'\{"Android Gamepad",\s*((?:"[^"]*"\s*)+)\}', text)
@@ -169,8 +169,9 @@ class Engine(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(units.PATCH, text=True)
-        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp")
+        patch = util.thimsy_patch(text=True)
+        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
+                "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         work = self.path("src")
         os.makedirs(work)
         for rel, text in zip(rels, units.nano_sources(rels, patch)):
@@ -182,7 +183,8 @@ class Engine(util.TestCase):
         stubs = os.path.join(FIXTURE, "stubs")
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", stubs, "-I", units.GTEST, "-I", work,
                                 os.path.join(FIXTURE, "m64_provision_test.cpp"), os.path.join(work, "NanoHotkeys.cpp"),
-                                os.path.join(work, "NanoJson.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoJson.cpp"), os.path.join(work, "NanoProvisionFile.cpp"),
+                                os.path.join(work, "NanoHotkeysRun.cpp"), "-o", exe], timeout=300))
         apps = self.path("apps")
         os.makedirs(apps)
         env = dict(os.environ, THIMSY_HOTKEYS=HOTKEYS, THIMSY_WORK=os.path.realpath(apps))

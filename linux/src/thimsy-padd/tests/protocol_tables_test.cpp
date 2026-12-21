@@ -87,6 +87,8 @@ TEST(ProtocolTables, TheFunctionHoldKeyAndValue) {
     long long since = -1;
     EXPECT_TRUE(tp::parseFnHold(tp::fnHoldValue(123456), &since));
     EXPECT_EQ(since, 123456);
+    EXPECT_TRUE(tp::parseFnHold(tp::fnHoldValue(0), &since));   // never the no-hold "0"
+    EXPECT_EQ(since, 1);
     for (const char* v : {"", "0", "-5", "12a", " 12", "9999999999999999999"}) {
         EXPECT_FALSE(tp::parseFnHold(v, &since)) << v;
     }

@@ -49,3 +49,33 @@ TEST_F(LinuxDock, HeldOnlyWhileTheSessionSaysSo) {
     ASSERT_EQ(property_set(pp::kDockIdleKey, "0"), 0);
     EXPECT_FALSE(nanoseam::dock::heldAwakeForDock());
 }
+
+// SYNC54 slice 6: the session supplies the DRM facts; Nano judges the ghost (NanoDockState.h).
+TEST_F(LinuxDock, FactsNameTheMonitorAndWhetherItIsConnected) {
+    // Nothing published: not known, nothing named.
+    nanoseam::dock::Facts f = nanoseam::dock::facts();
+    EXPECT_FALSE(f.known);
+    EXPECT_FALSE(f.monitorNamed);
+    // Docked on HDMI-A-1, and the facts say it is connected.
+    ASSERT_EQ(property_set("sys.thimsy.display.output", "HDMI-A-1"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.display.connected", "HDMI-A-1,DP-1"), 0);
+    f = nanoseam::dock::facts();
+    EXPECT_TRUE(f.known);
+    EXPECT_TRUE(f.monitorNamed);
+    EXPECT_TRUE(f.monitorConnected);
+    EXPECT_EQ(f.monitor, "HDMI-A-1");
+    // The dock removed while asleep: still named, the facts say none is connected.
+    ASSERT_EQ(property_set("sys.thimsy.display.connected", "-"), 0);
+    f = nanoseam::dock::facts();
+    EXPECT_TRUE(f.known);
+    EXPECT_TRUE(f.monitorNamed);
+    EXPECT_FALSE(f.monitorConnected);
+    // Dual Screen with the panel as the main screen: the monitor is the second screen.
+    ASSERT_EQ(property_set("sys.thimsy.display.output", "panel"), 0);
+    ASSERT_EQ(property_set("sys.gammaos.display.main_now", "panel"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.display.second", "DP-1"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.display.connected", "DP-1"), 0);
+    f = nanoseam::dock::facts();
+    EXPECT_EQ(f.monitor, "DP-1");
+    EXPECT_TRUE(f.monitorConnected);
+}

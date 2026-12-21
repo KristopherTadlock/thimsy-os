@@ -51,5 +51,7 @@ bool appPresent(const std::string& package) {
     return true;
 }
 
+const char* plainAppIntentFile() { return "/data/system/nano_launch_intent.txt"; }
+
 }  // namespace apps
 }  // namespace nanoseam

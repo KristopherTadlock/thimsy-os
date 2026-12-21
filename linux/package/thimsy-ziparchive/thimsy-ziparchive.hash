@@ -3,5 +3,5 @@
 # file until then, and linux/tools/lint_packages.py reports the package as
 # pending. The archive is the one Buildroot's git method makes from the tag;
 # take its file name from the download folder. One line per file:
-# sha256  <hash>  thimsy-ziparchive-android-14.0.0_r1-git4.tar.gz
+# sha256  <hash>  thimsy-ziparchive-f3ee062b6f56f0bfb1add915a17f245376bd7155-git4.tar.gz
 # sha256  <hash>  include/ziparchive/zip_archive.h

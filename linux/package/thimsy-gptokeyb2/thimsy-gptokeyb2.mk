@@ -8,9 +8,10 @@
 # the image ships the GPL-2.0 programs with their source instead of the copies
 # in PortMaster.zip, which thimsy-portmaster removes. The tag is the newest
 # before PortMaster 2026.06.23-0015; its GPTK2_VERSION is "2.00.03", the
-# version the zip's copy reports (read 2026-12-12). A git site: GitHub's archive
+# version the zip's copy reports (read 2026-12-12). Pinned to the
+# 2026.02.28-2309 tag's commit (read 2026-12-20), not the movable tag. A git site: GitHub's archive
 # URLs are not reachable from the build's network here.
-THIMSY_GPTOKEYB2_VERSION = 2026.02.28-2309
+THIMSY_GPTOKEYB2_VERSION = 7100d030fe10a7cd5f3053cd9922249498ab3a8d
 THIMSY_GPTOKEYB2_SITE = https://github.com/PortsMaster/gptokeyb2.git
 THIMSY_GPTOKEYB2_SITE_METHOD = git
 THIMSY_GPTOKEYB2_LICENSE = GPL-2.0, BSD-3-Clause (inih)

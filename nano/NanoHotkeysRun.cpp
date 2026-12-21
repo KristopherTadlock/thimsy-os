@@ -34,6 +34,8 @@ Host platformHost() {
     Host h = nanoHost();
     h.profileDirs = nanoseam::hotkeyProfileDirs();
     h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
+    h.launchRoot = nanoseam::hotkeyLaunchRoot();
+    h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };
     h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
     h.files = [] {
         const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();
@@ -65,6 +67,12 @@ void arcadeRemap(const std::string& corePath, const std::string& romPath) {
 }
 
 void raComboSync() { raComboSyncWith(platformHost()); }
+
+void provisionBeforeLaunch(const std::string& pkg, bool kept) { provisionBeforeLaunchWith(platformHost(), pkg, kept); }
+
+void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
+    dolphinWiiBeforeLaunchWith(platformHost(), romPath, systemId);
+}
 
 }  // namespace nanohotkeys
 }  // namespace android

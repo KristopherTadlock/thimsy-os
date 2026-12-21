@@ -121,7 +121,7 @@ TEST(DsLayoutGeometry, EverySizeEveryProfile) {
                     }
                     EXPECT_GE(g.k, kMinK - 1e-9);
                     EXPECT_LE(g.k, 1.0 + 1e-9);
-                    if (p == Profile::kStacked || p == Profile::kSide) EXPECT_NEAR(g.k, 1.0, 1e-9);
+                    if (p == Profile::kStacked || p == Profile::kSide) { EXPECT_NEAR(g.k, 1.0, 1e-9); }
                     // Centred: the space left over is the same on both sides (to a pixel).
                     double x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
                     for (const RectF* r : {&g.top, &g.bottom}) {
@@ -461,7 +461,7 @@ TEST(DsLayoutMelon, EveryLayoutRoundTripsUnderTheAppsRules) {
                         EXPECT_LE(r.getInt("x") + r.getInt("width"), w);
                         EXPECT_LE(r.getInt("y") + r.getInt("height"), h);
                     }
-                    if (w != 720) EXPECT_EQ(key.find("displays")->find("mainScreenDisplay")->getString("type"), "EXTERNAL");
+                    if (w != 720) { EXPECT_EQ(key.find("displays")->find("mainScreenDisplay")->getString("type"), "EXTERNAL"); }
                 }
             }
         }

@@ -1008,7 +1008,7 @@ const std::vector<Writer>& writers() {
         // reads its folders by path. Made when it has no settings file, with its version note first (its first
         // start would otherwise reset every setting).
         {"org.devmiyax.yabasanshioro2", false, false, false, mergeYaba2, nullptr, false, false, true,
-         "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", kYaba2VersionCode},
+         true, kYaba2VersionCode},
     };
     return kWriters;
 }
@@ -1208,7 +1208,8 @@ Report seedLibrary(const Env& env, const Seed& seed) {
 // romseed53-7: the writer's version note set (mergeVersionNote), made when it is not there. True when it holds a
 // version now.
 bool noteVersion(const Env& env, const Writer& w) {
-    const std::string path = env.root + w.versionNote;
+    const std::string path = env.versionNoteOf ? env.versionNoteOf(w.pkg) : std::string();
+    if (path.empty()) return false;   // no note on this platform: never write without it
     std::string text;
     bool made = false;
     if (!env.read(path, false, &text)) {

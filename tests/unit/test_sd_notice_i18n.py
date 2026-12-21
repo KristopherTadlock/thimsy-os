@@ -18,7 +18,6 @@ from tests import util
 from tests.unit import test_screen_arrangement as arrangement
 
 NANO = "frameworks/base/cmds/gammaos-nano"
-PATCH = arrangement.PATCH
 # What the check reads: Nano's top-level sources, the translations, and the check itself.
 WANTED = re.compile(r"^%s/(?:[^/]+\.(?:cpp|h|inc)|ps3xmb/i18n/[^/]+\.json|test/i18n_check\.py)$" % re.escape(NANO))
 CARD_CHECKS = ("test_card_texts_translated", "test_card_texts_are_whole_sentences", "test_source_keys_translated",
@@ -61,7 +60,7 @@ class PatchedTree(util.TestCase):
         git = shutil.which("git")
         if not git:
             self.skipTest("git isn't on PATH")
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         sections = [(p, t) for p, t in patch_sections(patch) if WANTED.match(p)]
         self.assertTrue(sections, "the patch has no Nano translation or source section")
         root = self.path("tree")
@@ -105,18 +104,40 @@ class PatchedTree(util.TestCase):
                           f"{util.AOSP} (not the tree it is made against):\n{proc.stderr[:400]}")
         nano_dir = os.path.join(root, NANO)
         mod = load_check(os.path.join(nano_dir, "test", "i18n_check.py"))
-        result = run_checks(mod, nano_dir, CARD_CHECKS)
+        # The card checks only: test_source_keys_translated also judges every other string,
+        # whose keys the AOSP base may carry (PatchedTree above).
+        card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated")
+        result = run_checks(mod, nano_dir, card)
         problems = [text for _, text in result.failures + result.errors]
         self.assertFalse(problems, "\n".join(problems))
         self.assertEqual(result.testsRun, len(CARD_CHECKS))
         self.assertFalse(result.skipped, result.skipped)
 
 
+class NanoTree(util.TestCase):
+    """The card checks on this repo's nano/ tree itself (SYNC54 slice 7): the 21 language
+    files Linux packages are the ones checked, without an AOSP tree."""
+
+    def test_the_cards_texts_in_the_nano_tree(self):
+        nano_dir = os.path.join(util.ROOT, "nano")
+        langs = [n for n in os.listdir(os.path.join(nano_dir, "ps3xmb", "i18n"))
+                 if n.endswith(".json")]
+        self.assertEqual(len(langs), 21, langs)
+        mod = load_check(os.path.join(nano_dir, "test", "i18n_check.py"))
+        # The card checks only: test_source_keys_translated also judges every other string,
+        # whose keys the AOSP base may carry (PatchedTree above).
+        card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated")
+        result = run_checks(mod, nano_dir, card)
+        problems = [text for _, text in result.failures + result.errors]
+        self.assertFalse(problems, "\n".join(problems))
+        self.assertEqual(result.testsRun, len(card))
+
+
 class Checker(util.TestCase):
     """The checker on small trees of its own: what it holds a card text to, and what it lets be."""
 
     def checker(self):
-        text = arrangement.new_file(util.slurp(PATCH, text=True), f"{NANO}/test/i18n_check.py")
+        text = arrangement.new_file(util.thimsy_patch(text=True), f"{NANO}/test/i18n_check.py")
         self.assertIsNotNone(text, "the patch does not create Nano's i18n_check.py")
         return load_check(self.write("i18n_check.py", text))
 

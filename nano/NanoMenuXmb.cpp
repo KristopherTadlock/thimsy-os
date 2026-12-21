@@ -57,6 +57,7 @@
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
+#include "platform/seams/Apps.h"            // plainAppIntentFile (SYNC54 slice 2)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 #include <fstream>
@@ -1056,14 +1057,20 @@ void NanoMenu::systemsWithoutEmuOff() {
 // once each: nano_systems.json's "platformAdded" remembers the folders added, so a system the user
 // deletes stays deleted. Each is this device's own (deviceOnly, OA-56), so a card's systems list never
 // gets it, and it launches through the platform's package with the game's path, as a standalone
-// emulator does. The firmware has none, so Android is unchanged.
+// emulator does. The firmware has none, so Android is unchanged. A platform system's own gamelist
+// (PortMaster's gameinfo.xml merged beside the ports) is noted at every load, added or not, for the
+// system of that folder, the user's own included: esdeEnsureGamelistLoaded reads it before ES-DE's,
+// whose entries win.
 void NanoMenu::platformSystemsAdd() {
     const std::vector<nanoplat::PlatformSystem> wanted = nanoplat::get().emulators->platformSystems();
+    mPlatformGamelists.clear();
     if (wanted.empty()) return;
     auto lowerOf = [](std::string v) {
         for (char& c : v) c = (char)tolower((unsigned char)c);
         return v;
     };
+    for (const nanoplat::PlatformSystem& p : wanted)
+        if (!p.romDir.empty() && !p.gamelist.empty()) mPlatformGamelists.emplace(lowerOf(p.romDir), p.gamelist);
     bool remember = false;
     for (const nanoplat::PlatformSystem& p : wanted) {
         if (p.romDir.empty() || p.package.empty() || mPlatformSystemsAdded.count(p.romDir)) continue;
@@ -4006,12 +4013,12 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
     // of its games is: the framework reads this file for a standalone launch and falls back to the
     // package's launcher activity without it. Other apps are left as they were.
     const std::string plain = nanolaunch::plainAppIntentTabbed(pkg);
+    const char* intentFile = nanoseam::apps::plainAppIntentFile();   // "" on Linux: no framework file
     bool plainWrote = false;
-    if (!plain.empty()) {
-        const char* f = "/data/system/nano_launch_intent.txt";
-        int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (!plain.empty() && intentFile[0]) {
+        int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         plainWrote = ifd >= 0 && write(ifd, plain.data(), plain.size()) == (ssize_t)plain.size();
-        if (ifd >= 0) { close(ifd); chmod(f, 0644); }
+        if (ifd >= 0) { close(ifd); chmod(intentFile, 0644); }
         if (!plainWrote) ALOGW("ps3menu: can't write the launch intent for %s: %s", pkg.c_str(), strerror(errno));
     }
     commitLaunch(LaunchTuple()
@@ -4019,7 +4026,7 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
             .launchedPkg(pkg.c_str())
             .romPath("")
             .core(""));
-    if (!plain.empty()) commitLaunch(LaunchTuple().intent(plainWrote ? "file" : ""));
+    if (!plain.empty() && intentFile[0]) commitLaunch(LaunchTuple().intent(plainWrote ? "file" : ""));
     property_set("sys.gammaos.nano.return_apps", returnToApps ? "1" : "0");
     armAppLaunchTrigger();
     commitLaunch(LaunchTuple().dropInput("1"));

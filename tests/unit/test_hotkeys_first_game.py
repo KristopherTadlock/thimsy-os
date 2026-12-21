@@ -58,7 +58,7 @@ def melon_controls_rule():
 
 
 def shipped(rel):
-    patch = util.slurp(units.PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     text = units.nano_sources([rel], patch)[0]
     return text if text is not None else units.SdAdoptWiring.added(patch, rel)
 
@@ -157,7 +157,7 @@ class Rules(util.TestCase):
         """A rule makes folders only with a file to put there, only inside /data/data/<its package>
         (never the app's own folder, never shared storage, which Android makes for the app), and at
         most as deep as the file's folder is below that."""
-        for name in sorted(os.listdir(HOTKEYS)):
+        for name in sorted(n for n in os.listdir(HOTKEYS) if n.endswith(".json")):   # not linux/ (SYNC54 overlays)
             p = profile(name[:-5])
             for r in p.get("provision", []):
                 if "mkdir" not in r:
@@ -190,7 +190,7 @@ class Wiring(util.TestCase):
         self.assertLess(sync.index("emuSettingsSync(card, pkg, true, false)"), sync.index("provisionBeforeLaunch"))
         self.assertNotIn("!emuSdMode()) return", sync)
         self.assertIn('#include "NanoHotkeys.h"', shipped("NanoSdMove.cpp"))
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         callers = sum(units.SdAdoptWiring.added(patch, f).count("emuSettingsSyncLaunch(")
                       for f in ("NanoMenu.cpp", "NanoMenuInput.cpp", "NanoMenuOverlay.cpp"))
         self.assertGreaterEqual(callers, 4)
@@ -215,22 +215,32 @@ class Wiring(util.TestCase):
             self.assertNotIn(heavy, fn)
         self.assertIn('inline constexpr const char* kAppDataRoot = "/data/data/";', shipped("NanoHotkeys.h"))
         self.assertIn("int waitMs = 500;", shipped("NanoHotkeys.h"))
-        wrap = function(src, "void provisionBeforeLaunch(const std::string& pkg, bool kept) {")
-        self.assertIn("in.running = runningPackages;", wrap)
+        wrap = function(src, "void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept) {")
+        self.assertIn("in.appRoot = host.launchRoot;", wrap)   # SYNC54 slice 3 (Linux: /storage/.config/)
+        self.assertIn("host.androidSteps ? runningPackages()", wrap)
+        self.assertIn("provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in)", wrap)
+        # The platform's part comes from the HotkeyPaths seam in NanoHotkeysRun.cpp, which the unit
+        # tests do not build (NanoHotkeys.cpp names no seam).
+        self.assertNotIn("nanoseam::", src)
+        run = shipped("NanoHotkeysRun.cpp")
+        self.assertIn("h.launchRoot = nanoseam::hotkeyLaunchRoot();", run)
+        self.assertIn("h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };", run)
+        self.assertIn("provisionBeforeLaunchWith(platformHost(), pkg, kept);", run)
+        self.assertIn("h.launchRoot = kAppDataRoot;", function(src, "Host nanoHost() {"))
         self.assertIn("in.state = provisionState;", wrap)
         self.assertIn("if (ms >= 50) ALOGW(", wrap)
         # provision() and the launch run the same per-profile rules, hotkeys switch included.
         rules = function(src, "void provisionProfileRules(")
         self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', rules)
         self.assertIn("provisionFile(real, rule, state);", rules)
-        prov = function(src, "void provision(const std::string& skipPkg) {")
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);", prov)
+        prov = function(src, "void provisionWith(const Host& host, const std::string& skipPkg) {")
+        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);", prov)
         # ...and the background run leaves an app being launched alone (the launch mark).
         self.assertLess(prov.index("launchMarkCovers(mark, p, bootMs())"), prov.index("provisionProfileRules(p,"))
 
     def test_launch_rules_are_private_files(self):
         """The launch-time run covers exactly the profiles with a rule under /data/data/."""
-        private = sorted(n[:-5] for n in os.listdir(HOTKEYS)
+        private = sorted(n[:-5] for n in os.listdir(HOTKEYS) if n.endswith(".json")
                          if any(r.get("file", "").startswith("/data/data/") for r in profile(n[:-5]).get("provision", [])))
         self.assertEqual(private, ["armsx2", "mupen64plus-fz", "seedlessds", "watermelonds"])
 
@@ -253,8 +263,9 @@ class Engine(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(units.PATCH, text=True)
-        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp")
+        patch = util.thimsy_patch(text=True)
+        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
+                "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")   # provision layer + loadProfiles (SYNC54)
         work = self.path("src")
         os.makedirs(work)
         for rel, text in zip(rels, units.nano_sources(rels, patch)):
@@ -266,7 +277,7 @@ class Engine(util.TestCase):
         stubs = os.path.join(FIXTURE, "stubs")
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-pthread", "-I", stubs, "-I", units.GTEST, "-I", work,
                                 os.path.join(FIXTURE, "first_game_test.cpp"), os.path.join(work, "NanoHotkeys.cpp"),
-                                os.path.join(work, "NanoJson.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoJson.cpp"), os.path.join(work, "NanoProvisionFile.cpp"), os.path.join(work, "NanoHotkeysRun.cpp"), "-o", exe], timeout=300))
         apps = self.path("apps")
         os.makedirs(apps)
         env = dict(os.environ, THIMSY_HOTKEYS=HOTKEYS, THIMSY_WORK=os.path.realpath(apps))

@@ -128,6 +128,13 @@ std::string romSeedSettingsFile(const std::string& package) {
     return std::string();
 }
 
+std::string romSeedVersionNoteFile(const std::string& package) {
+    // YabaSanshiro 2's app_metadata.xml (NanoRomSeed.h mergeVersionNote; SYNC54 slice 2).
+    return package == "org.devmiyax.yabasanshioro2"
+               ? "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml"
+               : std::string();
+}
+
 // NanoMenuXmb.cpp's discLdciPath and discStatePath, before the seam: the Cube's RetroArch defaults.
 std::string retroarchDefaultSaveDir() { return "/storage/emulated/0/RetroArch/saves"; }
 std::string retroarchDefaultStateDir() { return "/storage/emulated/0/RetroArch/states"; }

@@ -117,9 +117,9 @@ class Rules(util.TestCase):
         at = menu.index('if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))')
         self.assertIn('std::thread([] { nanohotkeys::provision(""); }).detach();', menu[at:at + 200])
         src = shipped("NanoHotkeys.cpp")
-        prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
-        self.assertLess(prov.find("raComboSyncLocked(skip, raConfig, profiles);"), prov.find("provisionState();"))
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);", prov)
+        prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        self.assertLess(prov.find("raComboSyncLocked(skip, ra, profiles);"), prov.find("provisionState();"))
+        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);", prov)
         rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
         self.assertIn("provisionFile(real, rule, state);", rules)
         launch = re.search(r"\nLaunchRun provisionForLaunch\(.*?\n\}\n", src, re.S).group(0)
@@ -194,7 +194,7 @@ class Engine(util.TestCase):
             self.skipTest("g++ isn't on PATH")
         patch = util.thimsy_patch(text=True)
         rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
-                "NanoProvisionFile.h", "NanoProvisionFile.cpp")
+                "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         work = self.path("src")
         os.makedirs(work)
         for rel, text in zip(rels, units.nano_sources(rels, patch)):
@@ -207,7 +207,7 @@ class Engine(util.TestCase):
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", stubs, "-I", units.GTEST, "-I", work,
                                 os.path.join(FIXTURE, "provision_test.cpp"), os.path.join(work, "NanoHotkeys.cpp"),
                                 os.path.join(work, "NanoJson.cpp"),
-                                os.path.join(work, "NanoProvisionFile.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoProvisionFile.cpp"), os.path.join(work, "NanoHotkeysRun.cpp"), "-o", exe], timeout=300))
         apps = self.path("apps")
         os.makedirs(apps)
         # Azahar 2127.1.1's own default config.ini, as the patch ships it among Nano's test fixtures.
@@ -263,7 +263,7 @@ DS_STRINGS = ("Screen Layout", "Swap Top and Bottom", "Applies the next time the
 
 def shipped(rel):
     """Nano's file REL as the patch creates it, or for a file it only changes, the lines it adds."""
-    patch = util.slurp(units.PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     text = units.nano_sources([rel], patch)[0]
     return text if text is not None else units.SdAdoptWiring.added(patch, rel)
 
@@ -299,7 +299,7 @@ class ScreenProfiles(util.TestCase):
 
     def test_built_with_nano(self):
         """Soong builds the model into Nano and its unit tests, and the device glue into Nano."""
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         section = re.search(r"^diff --git a/%s/Android\.bp .*?(?=^diff --git )" % re.escape(units.NANO), patch,
                             re.S | re.M)
         self.assertIsNotNone(section)
@@ -364,7 +364,7 @@ class ScreenProfiles(util.TestCase):
             self.assertIn(want, ps3)
 
     def test_every_language_has_the_strings(self):
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         langs = sorted(set(re.findall(r"^diff --git a/%s/ps3xmb/i18n/([a-z-]+)\.json " % re.escape(units.NANO), patch, re.M)))
         self.assertGreaterEqual(len(langs), 21)
         for lang in langs:

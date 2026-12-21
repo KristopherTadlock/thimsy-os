@@ -370,7 +370,9 @@ start)
 		thimsy_log $TAG "Bluetooth is on, but there is no controller"
 		exit 3
 	fi
-	mkdir -p "$STATE_DIR" 2>/dev/null
+	# umask 077: the folder inherits setgid and group nano from the config
+	# folder; nano must not make a name in it before the chmod below.
+	(umask 077 && mkdir -p "$STATE_DIR") 2>/dev/null
 	if [ ! -d "$STATE_DIR" ] || [ -L "$STATE_DIR" ] || [ ! -O "$STATE_DIR" ]; then
 		thimsy_warn $TAG "${STATE_DIR#"$R"} is not root's own folder: Bluetooth not started"
 		exit 1

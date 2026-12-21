@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+# board/rk3566/uboot/uboot.fragment: Thimsy's U-Boot options for the RK3566
+# boards, merged by Buildroot on top of mainline's anbernic-rgxx3-rk3566_defconfig
+# at U-Boot 2026.10 (BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES, hw-rk3566.fragment).
+# Written in Phase 2a (2026-12-21) against that defconfig as released; nothing
+# here has been built yet.
+#
+# From FlipBase's board/my355/uboot.config (apommel/FlipBase at 42cd8557, MIT),
+# the options that carry over to a board that keeps mainline's own defconfig:
+# no boot delay and no key check (plan 9.3), the hush shell, and our own bootcmd
+# instead of a bootflow scan. FlipBase's Flip-only options (SPI boot, its own
+# device tree, the my355 command) do not apply. Mainline's rgxx3 defconfig
+# already has no network and no EFI loader, and keeps no environment on the
+# card (nothing saved can replace the bootcmd below).
+CONFIG_HUSH_PARSER=y
+CONFIG_BOOTDELAY=-2
+
+# The boot script is board/rk3566/uboot/boot.cmd. U-Boot runs it as its default
+# bootcmd: the script's commands joined with "; ". Never edit the line by hand:
+# python3 linux/tools/uboot_bootcmd.py write rk3566 rewrites it, and
+# tests/test_post_image.py fails when it differs from boot.cmd.
+CONFIG_USE_BOOTCOMMAND=y
+CONFIG_BOOTCOMMAND="setenv thimsy_dev 1; setenv thimsy_hdr 0x0c000000; setenv thimsy_fit 0x0a000000; if mmc dev ${thimsy_dev}; then echo \"thimsy: mmc ${thimsy_dev}\"; else echo \"thimsy: no SD card at mmc ${thimsy_dev}\"; exit; fi; setenv thimsy_chg 0; if test \"${boot_mode_raw}\" = \"0\" && test -n \"${pmic_on_source}\"; then setexpr thimsy_x ${pmic_on_source} / 40; setexpr thimsy_x ${thimsy_x} % 2; if test \"${thimsy_x}\" = \"1\"; then setenv thimsy_chg 1; fi; fi; setenv thimsy_rb 0x0c001000; setenv thimsy_slot current; setenv thimsy_try 0; setenv thimsy_ok 0; if mmc read ${thimsy_rb} 3fff 1; then setenv thimsy_ok 1; fi; setexpr.l thimsy_r0 *${thimsy_rb}; setexpr thimsy_a ${thimsy_rb} + 4; setexpr.l thimsy_r1 *${thimsy_a}; setexpr thimsy_a ${thimsy_rb} + 8; setexpr.l thimsy_st *${thimsy_a}; setexpr thimsy_a ${thimsy_rb} + c; setexpr.l thimsy_tr *${thimsy_a}; setexpr thimsy_a ${thimsy_rb} + 18; setexpr.l thimsy_ck *${thimsy_a}; setexpr thimsy_x ${thimsy_st} ^ ${thimsy_tr}; setexpr thimsy_x ${thimsy_x} ^ a5a5a5a5; if test \"${thimsy_ok}${thimsy_r0}${thimsy_r1}${thimsy_st}\" = \"14d494854544450551\" && test \"${thimsy_ck}\" = \"${thimsy_x}\"; then setenv thimsy_try 1; fi; if test \"${thimsy_try}\" = \"1\"; then if part start mmc ${thimsy_dev} boot_next thimsy_x; then echo \"thimsy: update on trial\"; else setenv thimsy_try 0; fi; fi; if test \"${thimsy_try}${thimsy_tr}\" = \"10\"; then setenv thimsy_try 2; fi; if test \"${thimsy_try}${thimsy_chg}\" = \"11\"; then setenv thimsy_try 3; setenv thimsy_slot next; echo \"thimsy: charger power-on, trial not counted\"; fi; if test \"${thimsy_try}\" = \"1\"; then setexpr thimsy_tr ${thimsy_tr} - 1; setexpr thimsy_x ${thimsy_tr} ^ a5a5a5a4; mw.l ${thimsy_a} ${thimsy_x}; setexpr thimsy_a ${thimsy_rb} + c; mw.l ${thimsy_a} ${thimsy_tr}; fi; if test \"${thimsy_try}\" = \"1\"; then if mmc write ${thimsy_rb} 3fff 1; then setenv thimsy_slot next; fi; fi; if test \"${thimsy_try}\" = \"2\"; then echo \"thimsy: three boots of the update failed\"; setexpr thimsy_a ${thimsy_rb} + 8; mw.l ${thimsy_a} 2; setexpr thimsy_a ${thimsy_rb} + 18; mw.l ${thimsy_a} a5a5a5a7; mmc write ${thimsy_rb} 3fff 1; fi; if part start mmc ${thimsy_dev} boot thimsy_bs; then echo \"thimsy: boot at sector ${thimsy_bs}\"; else echo \"thimsy: no partition named boot\"; exit; fi; if test \"${thimsy_slot}\" = \"next\"; then part start mmc ${thimsy_dev} boot_next thimsy_bs; echo \"thimsy: boot_next at sector ${thimsy_bs}\"; fi; mmc read ${thimsy_hdr} ${thimsy_bs} 1; setexpr.l thimsy_m0 *${thimsy_hdr}; setexpr thimsy_a ${thimsy_hdr} + 4; setexpr.l thimsy_m1 *${thimsy_a}; if test \"${thimsy_m0}\" = \"4d494854\" && test \"${thimsy_m1}\" = \"54494653\"; then echo \"thimsy: FIT header found\"; else echo \"thimsy: boot holds no Thimsy FIT header\"; exit; fi; setexpr thimsy_a ${thimsy_hdr} + 8; setexpr.l thimsy_n *${thimsy_a}; setexpr thimsy_fs ${thimsy_bs} + 1; if mmc read ${thimsy_fit} ${thimsy_fs} ${thimsy_n}; then echo \"thimsy: FIT read\"; else echo \"thimsy: reading the FIT failed\"; exit; fi; fdt addr ${thimsy_fit}; if fdt get value thimsy_bf /thimsy fdtfile; then fdt get value thimsy_bm /thimsy model; fdt get value thimsy_be /thimsy enforced; if test \"${fdtfile}\" != \"${thimsy_bf}\"; then echo \"thimsy: This card is for ${thimsy_bm} (${fdtfile})\"; if test \"${thimsy_be}\" = \"1\"; then poweroff; exit; fi; fi; fi; fdt get value thimsy_conf /configurations default; fdt get value thimsy_args /configurations/${thimsy_conf} bootargs; if part uuid mmc ${thimsy_dev}:3 thimsy_root; then echo \"thimsy: root ${thimsy_root}\"; else echo \"thimsy: no entry 3\"; exit; fi; if test \"${thimsy_slot}\" = \"next\"; then if part uuid mmc ${thimsy_dev}:9 thimsy_root; then echo \"thimsy: root_next ${thimsy_root}\"; else echo \"thimsy: no entry 9\"; exit; fi; fi; setenv bootargs \"${thimsy_args} root=PARTUUID=${thimsy_root}\"; if test \"${thimsy_slot}\" = \"next\"; then setenv bootargs \"${bootargs} thimsy.slot=next panic=5\"; fi; if test \"${thimsy_chg}\" = \"1\"; then echo \"thimsy: charger power-on\"; setenv bootargs \"${bootargs} thimsy.boot_reason=charger\"; fi; bootm ${thimsy_fit}"
+
+# The commands boot.cmd runs (its header lists them). Mainline's rgxx3
+# defconfig turns setexpr off and has neither part nor poweroff; the others are
+# U-Boot's defaults, set here so a defconfig change cannot drop them unseen.
+# poweroff reaches the RK817 through rk8xx's sysreset (SYSRESET_CMD_POWEROFF,
+# selected by PMIC_RK8XX with SYSRESET and CMD_POWEROFF).
+CONFIG_CMD_SETEXPR=y
+CONFIG_CMD_PART=y
+CONFIG_PARTITION_UUIDS=y
+CONFIG_CMD_FDT=y
+CONFIG_CMD_MMC=y
+CONFIG_MMC_WRITE=y
+CONFIG_CMD_MEMORY=y
+CONFIG_CMD_POWEROFF=y
+CONFIG_FIT=y
+
+# Charging while off (boot.cmd; gpl/board/rk3566/uboot/patches/0900): mainline's
+# rgxx3 defconfig sets this, and the PMIC then switches the device off at once
+# on a charger's power-on, so no charge screen could show.
+# CONFIG_ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is not set

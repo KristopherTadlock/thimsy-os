@@ -17,9 +17,11 @@ Each source directory becomes one numbered directory under gpl/generated/<family
 patches/ (NN-<label>, the label after scripts/unpack's own PATCH_DESC), so Buildroot's
 BR2_LINUX_KERNEL_PATCH applies the same order while every file keeps its ROCKNIX name.
 
-Each written patch starts with one provenance line (decision Q22: no author recovery; the
-patch is used under ROCKNIX's licence, GPL-2.0). patch(1) and git apply skip text before
-the first diff, so the line changes nothing at apply time. Headers that exist are kept
+Each written patch starts with one provenance line: the patch is used under ROCKNIX's
+licence, GPL-2.0; its author is in its own From: line when it has one, and otherwise not
+recovered (decision Q22). A patch refreshed to apply with zero fuzz on the pinned kernel
+(refresh.py, BUILD-12) says so on that line. patch(1) and git apply skip text before the
+first diff, so the line changes nothing at apply time. Headers that exist are kept
 byte for byte. Like scripts/unpack, @DEVICE@ and @TARGET_CPU@ are substituted in patches
 that are not git binary or rename patches.
 """
@@ -33,6 +35,12 @@ from .rocknix import ImportError_
 
 PROVENANCE_PREFIX = "Thimsy-Import-Provenance: "
 LICENCE_NOTE = "GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)"
+LICENCE_FROM = "GPL-2.0, used under ROCKNIX's licence; author in its From: line"
+
+
+def refreshed_note(on: str) -> str:
+    """The provenance suffix of a patch rewritten to apply at zero fuzz on ON (linux-7.3.5)."""
+    return "refreshed to zero fuzz on %s" % on
 
 _GIT_APPLY = re.compile(rb"^(GIT binary patch|rename from|rename to)$", re.M)
 
@@ -66,6 +74,8 @@ class Patch:
         self.rel = rel          # ROCKNIX path
         self.data = data        # bytes, newlines normalised, substitutions done
         self.dest_dir = dest_dir
+        self.refreshed_on = None  # "linux-<version>" when refresh.py rewrote hunks
+        self.refreshed_paths = []
 
     @property
     def has_from(self) -> bool:
@@ -107,9 +117,13 @@ def flatten(tree, family: str, version: str, patch_dirs: list, arch: str, target
     return series
 
 
-def provenance_line(tree, rel: str) -> str:
-    return "%s%s; %s" % (PROVENANCE_PREFIX, tree.provenance(rel), LICENCE_NOTE)
+def provenance_line(tree, rel: str, has_from: bool = False, refreshed_on: str = None) -> str:
+    line = "%s%s; %s" % (PROVENANCE_PREFIX, tree.provenance(rel), LICENCE_FROM if has_from else LICENCE_NOTE)
+    if refreshed_on:
+        line += "; " + refreshed_note(refreshed_on)
+    return line
 
 
 def render(tree, patch: Patch) -> bytes:
-    return provenance_line(tree, patch.rel).encode("utf-8") + b"\n" + patch.data
+    return (provenance_line(tree, patch.rel, patch.has_from, patch.refreshed_on).encode("utf-8")
+            + b"\n" + patch.data)

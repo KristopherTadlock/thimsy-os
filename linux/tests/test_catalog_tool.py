@@ -334,22 +334,29 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertEqual(self.by["anbernic-rg-arc-d"]["wave"], 0)
 
     def test_arc_d_has_its_own_list_and_says_why_it_is_not_installable(self):
-        """OA-62: the ARC-D's card holds the pool files its RTL8821CS and the regdb load, named
-        from ROCKNIX's rt*/* line, not the whole family list."""
+        """OA-62: the ARC-D's card holds the pool files its RTL8821CS loads, from ROCKNIX's
+        rt*/* line expanded against linux-firmware's WHENCE (the import, Phase 2a), not the
+        whole family list. rtl8821cs_config.bin is a WHENCE link, so its target comes along
+        (the FAT writes the link as a copy). The regdb is built into the kernel (ROCKNIX's
+        cfg80211 is built in), so it is the device's built-in firmware, not a card file."""
         d = self.by["anbernic-rg-arc-d"]
         paths = [e["path"] for e in d["firmware"]]
         self.assertEqual(paths, ["rtw88/rtw8821c_fw.bin", "rtl_bt/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_config.bin",
-                                 "regulatory.db", "regulatory.db.p7s"])
+                                 "rtl_bt/rtl8761b_config.bin"])
+        self.assertEqual(d["firmware"][2]["link_to"], "rtl_bt/rtl8761b_config.bin")
+        self.assertEqual(d["builtin_firmware"], ["regulatory.db", "regulatory.db.p7s"])
         self.assertEqual(d["hardware"]["components"], ["rtw88-8821c", "rtl-bt-8821cs", "wireless-regdb"])
         self.assertEqual((d["hardware"]["wifi"], d["hardware"]["source"]), ("built-in", "confirmed"))
         rtw = d["firmware"][0]
-        self.assertEqual(rtw["source"], {"kind": "linux-firmware", "tag": None, "path": "rtw88/rtw8821c_fw.bin"})
-        self.assertIn("named from the pool's rt*/* by catalog/components.json", rtw["origin"])
+        lf_tag = json.loads((LINUX / "generated/rk3566/firmware.json").read_text(encoding="utf-8"))[
+            "linux_firmware"]["tag"]
+        self.assertEqual(rtw["source"], {"kind": "linux-firmware", "tag": lf_tag, "path": "rtw88/rtw8821c_fw.bin"})
+        self.assertTrue(rtw["licence"])
         self.assertNotIn("unexpanded", rtw)
         self.assertTrue(all(e["scope"] == "device" for e in d["firmware"]))
         self.assertEqual([(p["id"], p["default"]) for p in d["packs"]], [("usb-adapters", False)])
         self.assertFalse(d["installable"])
-        self.assertTrue(any("unexpanded" in b for b in d["blockers"]))
+        self.assertFalse(any("unexpanded" in b for b in d["blockers"]), d["blockers"])
         # RK3566's layout has the 64 MiB info the catalog needs (DEVICE-CATALOG.md 6.5)
         self.assertFalse(any("info partition" in b for b in d["blockers"]), d["blockers"])
         self.assertTrue(any("board check is not enforced" in b for b in d["blockers"]))
@@ -386,7 +393,7 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertEqual(rtw["comment"], "mediatek")
         self.assertEqual(rtw["driver"], "rtw88_8821c")
         self.assertEqual([e["driver"] for e in d["firmware"]],
-                         ["rtw88_8821c", "btrtl", "btrtl", "cfg80211", "cfg80211"])
+                         ["rtw88_8821c", "btrtl", "btrtl", "btrtl"])   # the link's target: btrtl too
 
     def test_board_id_files(self):
         text = (LINUX / "board/rk3566/devices/anbernic-rg-arc-d.board-id").read_text(encoding="utf-8")
@@ -1167,6 +1174,20 @@ class PickFirmwareTest(unittest.TestCase):
             catalog.pick_firmware(pool, [("x.bin", WHAT)], "dev", "fam")
         self.assertIn("two pool entries give x.bin", str(cm.exception))
 
+    def test_a_links_target_outside_the_pool_comes_from_the_links_source(self):
+        """ROCKNIX's lists may name a WHENCE link without its target (cp -L copies the bytes):
+        the target comes along from the link's own source, so the card can write the copy."""
+        link = pool_entry("mt7601u.bin", link_to="mediatek/mt7601u.bin")
+        link["source"]["path"] = "mediatek/mt7601u.bin"
+        link["driver"] = "mt7601u"
+        got, used = catalog.pick_firmware([link], [("mt7601u.bin", WHAT)], "dev", "fam")
+        self.assertEqual([(e["path"], e.get("link_to")) for e in got],
+                         [("mt7601u.bin", "mediatek/mt7601u.bin"), ("mediatek/mt7601u.bin", None)])
+        self.assertEqual(got[1]["source"]["path"], "mediatek/mt7601u.bin")
+        self.assertEqual(got[1]["driver"], "mt7601u")
+        self.assertIn("the target of mt7601u.bin", got[1]["origin"][-1])
+        self.assertEqual(used, {0})
+
     def test_a_links_target_comes_along(self):
         pool = [pool_entry("rtl_bt/rtl8761b_config.bin"),
                 pool_entry("rtl_bt/rtl8821cs_config.bin", link_to="rtl_bt/rtl8761b_config.bin")]
@@ -1300,8 +1321,11 @@ class OA62CatalogTest(unittest.TestCase):
                 continue
             with self.subTest(device=d["id"]):
                 if d["hardware"]["wifi"] != "none":
-                    self.assertIn("regulatory.db", paths)
-                    self.assertIn("regulatory.db.p7s", paths)
+                    # on the card, or built into the kernel (an imported family whose
+                    # cfg80211 is built in: RK3566's linux-firmware.fragment)
+                    have = paths + list(d.get("builtin_firmware") or [])
+                    self.assertIn("regulatory.db", have)
+                    self.assertIn("regulatory.db.p7s", have)
 
     def test_the_pack_is_on_only_where_wifi_comes_from_a_usb_adapter(self):
         seen = 0

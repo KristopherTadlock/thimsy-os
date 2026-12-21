@@ -1,5 +1,4 @@
 #include "NanoHotkeys.h"
-#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 #include "NanoAbxy.h"
 #include "NanoArcadeRemap.h"
 #include "NanoButtonMapArcade.h"
@@ -452,6 +451,7 @@ Host nanoHost() {
     h.sidecar = nanoowned::kOwnedFile;
     h.profileDirs = {kDirs[0], kDirs[1]};
     h.androidSteps = true;   // Nano's own files: the firmware's layout
+    h.launchRoot = kAppDataRoot;
     return h;
 }
 
@@ -559,18 +559,30 @@ LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::st
     return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
 }
 
-void provisionBeforeLaunch(const std::string& pkg, bool kept) {
+void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept) {
     if (pkg.empty()) return;
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     LaunchInputs in;
-    in.lockPath = nanora::kRaConfigLock;
+    in.lockPath = host.lock;
     in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     in.kept = kept;
-    in.running = runningPackages;
+    in.appRoot = host.launchRoot;   // SYNC54 slice 3: Linux's config homes, not /data/data/
+    // The /proc scan names Android packages; on Linux it can never match a profile's, so it
+    // is not run there. The platform's running list names a Linux game by the same id, so it
+    // is unioned in (on Android it says what the scan says). A kept app is also the caller's
+    // sign, and the background run skips the platform's running emulators through Host::running.
+    in.running = [&host] {
+        std::set<std::string> out = host.androidSteps ? runningPackages() : std::set<std::string>();
+        if (host.launchRunning) {
+            const std::set<std::string> running = host.launchRunning();
+            out.insert(running.begin(), running.end());
+        }
+        return out;
+    };
     in.state = provisionState;
     in.nowMs = bootMs();
-    const LaunchRun r = provisionForLaunch(loadProfiles(), pkg, in);
+    const LaunchRun r = provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in);
     if (r == LaunchRun::kNoRules) return;
     const long ms = msSince(t0);
     const char* what = r == LaunchRun::kKept      ? " (a kept app: left to the background run)"
@@ -581,8 +593,8 @@ void provisionBeforeLaunch(const std::string& pkg, bool kept) {
     else ALOGI("hotkeys: %s's rules before its launch: %ld ms%s", pkg.c_str(), ms, what);
 }
 
-void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
-    if (!nanoseam::hotkeyAndroidEmulatorFiles()) return;   // Linux Dolphin: slice 10
+void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, const std::string& systemId) {
+    if (!host.androidSteps) return;   // Linux Dolphin: slice 10
     // The game's id from its disc header (0x80 bytes; a GCZ's first block): its table profile is
     // what Wii Remote 1 could take in a leak during this game.
     std::string id3;
@@ -590,7 +602,7 @@ void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& syste
         const bmap::DolphinDisc d = bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId);
         if (d.isWii && d.id6.size() == 6) id3 = d.id6.substr(0, 3);
     }
-    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return;
     // The launch must not wait on a provisioning run (which does the same).
     if (flock(lock, LOCK_EX | LOCK_NB) != 0) {

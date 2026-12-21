@@ -100,7 +100,9 @@ std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<android::nano
 // The systems the platform brings (W40-D10, CU-W40-D10-2): for each definition of kind port that can
 // run here, one playlist of its games, the counterpart of Android Games: ES-DE's "ports" folder
 // (/roms/ports, its scripts there and not below), named as the definition names itself, launched by
-// "emu:<id>". Nano adds each once (NanoMenu::platformSystemsAdd).
+// "emu:<id>". Nano adds each once (NanoMenu::platformSystemsAdd). Its gamelist is the one
+// thimsy-portmaster's gamelist-merge.py keeps beside the ports (/roms/ports/gamelist.xml), each
+// port's gameinfo.xml merged in, which Nano reads after ES-DE's (esdeEnsureGamelistLoaded).
 std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                          const android::nanoemudefs::DeviceFacts& facts,
                                                          const std::string& root = std::string());
@@ -121,11 +123,20 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
 // The manifest's folder on Linux.
 extern const char kBiosManifestDir[];
 // romseed's "installed" on Linux (the EmulatorPaths seam's romSeedInstalled, C2): the definition
-// `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses. Only
-// RetroArch has both a Linux definition and a romseed writer today.
+// `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses.
+// RetroArch, Flycast and PPSSPP have both a Linux definition and a romseed writer (slice 2);
+// Mupen64Plus's definition stands for M64Plus FZ, whose library writer is Android-only.
 bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
                          const std::string& package);
+// The settings file romseed edits on Linux (the EmulatorPaths seam's romSeedSettingsFile,
+// SYNC54 slice 2): the definition's config.main for Flycast (emu.cfg) and PPSSPP
+// (ppsspp.ini), whose writers' formats the Linux builds share; "" for every other package,
+// so the Android-only writers stay inert. The file must sit under /storage and under the
+// definition's config home, with the writer's own name and no ".." part: a user definition
+// cannot point the seeding at another program's file.
+std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                   const std::string& package);
 // RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
 // retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config
 // (frontend_unix.c: the config's folder is its base, as ButtonMapPaths.cpp's raSavesDir reads it),

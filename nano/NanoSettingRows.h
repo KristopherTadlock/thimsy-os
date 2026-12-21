@@ -20,6 +20,7 @@
 // use it; no Android code, so the host tests run it.
 #pragma once
 
+#include <atomic>
 #include <string>
 
 namespace android {
@@ -63,6 +64,19 @@ enum class ToggleEffect {
     // After the write, the radios off or back (nanoseam::radios::setAirplaneMode), as the Quick
     // Menu's toggle does.
     AirplaneMode,
+};
+
+// Airplane Mode's ordering, shared by every row that toggles it (the Settings tree's and the
+// XMB menu's; SYNC54 slice 7): the radios turn off the render thread, one change at a time,
+// and only the latest toggle applies, so two quick toggles' threads cannot run out of order
+// and leave the radios the opposite of the row (nano-144 review 52).
+class LatestToggle {
+ public:
+    unsigned next() { return ++mGen; }                    // a toggle was made: its generation
+    bool current(unsigned gen) const { return gen == mGen.load(); }   // still the latest
+
+ private:
+    std::atomic<unsigned> mGen{0};
 };
 
 inline ToggleEffect toggleEffect(const std::string& key) {

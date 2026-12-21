@@ -91,10 +91,21 @@ std::string biosManifestDir();
 bool romSeedInstalled(const std::string& package);
 // The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
 // gives it); "" when this platform names none. The firmware's: the Android files the writer table
-// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's and SeedlessDS's), "" for
-// RetroArch (the menu finds its config through Launcher::retroarchFiles) and for any other package.
-// Linux and the host: "" (C2: of the writers, only RetroArch's has a Linux emulator).
+// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's, SeedlessDS's, Joey64's,
+// M64Plus FZ's library and YabaSanshiro 2's), "" for RetroArch, Flycast and PPSSPP (the menu
+// finds those through Launcher::retroarchFiles and the apps' own home/memstick settings).
+// Linux (SYNC54 slice 2): the definition's config.main for the writers whose file format the
+// Linux build shares -- Flycast's emu.cfg (Dreamcast.ContentPath) and PPSSPP's ppsspp.ini
+// (PinnedPaths/CurrentDirectory) -- and "" for every other writer, so the Android-only
+// writers (M64Plus FZ's library, SeedlessDS, Joey64, YabaSanshiro 2, ARMSX2, Dolphin,
+// Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
+// RetroArch stays "" (the menu's Launcher seam). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
+// A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
+// app_metadata.xml, set before its settings so its first start does not reset them);
+// "" when this platform has none. The firmware's: that Android file. Linux and the host:
+// "" (no YabaSanshiro 2 package; SYNC54 slice 2 moved the literal out of shared code).
+std::string romSeedVersionNoteFile(const std::string& package);
 // What the seeding waits for after a cold boot, where the home starts before storage is up: true
 // once the folders it reads and the settings files it writes can be trusted. One look, no wait: the
 // caller (NanoMenuRomSeed.cpp's worker thread, never the render thread) asks again each second.

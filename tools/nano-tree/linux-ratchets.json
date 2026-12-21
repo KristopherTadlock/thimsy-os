@@ -21,8 +21,10 @@
     "Lowered by W40-C1 (DECISIONS.md CU-W40-C1-1): the force-stops and all-files grants moved behind platform/seams/Apps.h, the input-method switches behind platform/seams/Keyboards.h, NanoRomSeed's settings files and RetroArch's default save and state folders behind EmulatorPaths, the write buffer's disk list behind DeviceInfo, and the storage names NanoLaunch and NanoRomSeed respell into NanoStorageNames.h, so spawners[system] 55 to 36, spawners[popen] 20 to 17, android_tool_literals 117 to 93, android_paths[/data] 334 to 320, [/mnt] 69 to 61, [/sdcard] 32 to 27, [/storage] 160 to 146, [/system] 76 to 74.",
     "Lowered by DUAL-PANEL-b2 (DECISIONS.md CU-DUAL-PANEL-6): the Control Center's media volume, Multi-Volume map and screenshot moved behind platform/seams/ControlCenter.h and its brightness record onto Power::mirrorBrightness, so spawners[popen] 15 to 13 and android_tool_literals 90 to 85.",
     "Lowered by the C1 follow-up (DECISIONS.md CU-W40-C1-4 to 6): the Control Center's three compound stop-then-start launch commands and its bottom-app exit poll moved behind platform/seams/Apps.h, the overlay RetroArch launch's settings get secure default_input_method behind platform/seams/Keyboards.h, and the storage names NanoLaunch and NanoRomSeed respell behind platform/seams/StorageNames.h (NanoStorageNames.h is gone), so spawners[system] 35 to 31, android_tool_literals 85 to 80, android_paths[/data] 317 to 316, [/mnt] 60 to 59, [/sdcard] 27 to 26 and [/storage] 146 to 143.",
-    "Raised once at the SYNC54 merge of nano-144 (035bd163 to e71728c4) into linux-next (CU-SYNC54): nano-144's own new shared code (Button Map labels, Dolphin Wii layouts, DS layouts, M64 library, MaliSX2 upgrade, trigger pins/keys, dock state, overlay gate and the romseed/hotkey writers) added spawners[popen] 13 to 14, android_tool_literals[total] 80 to 84, android_includes[total] 105 to 108, android_paths[/config] 7 to 12, [/data] 316 to 368, [/mnt] 59 to 67, [/sdcard] 26 to 34, [/storage] 143 to 171, [/system] 74 to 89. Nothing the merge resolution wrote raised them beyond nano-144's literals (the Android-only hotkey steps are gated by Host::androidSteps); they shrink again as slices 2-11 move that code behind nanoplat/seams (OA-4).",
-    "Corrected by self-review B (PR #110): the SYNC54 raise recorded /data 316 to 368, but the imported tree counts 369; the ceiling is 369 so the ratchet holds the imported count, no more."
+    "Raised once at the SYNC54 merge of nano-144 (035bd163 to e71728c4) into linux-next (CU-SYNC54): nano-144's own new shared code (Button Map labels, Dolphin Wii layouts, DS layouts, M64 library, MaliSX2 upgrade, trigger pins/keys, dock state, overlay gate and the romseed/hotkey writers) added spawners[popen] 13 to 14, android_tool_literals[total] 80 to 84, android_includes[total] 105 to 108, android_paths[/config] 7 to 12, [/data] 316 to 369, [/mnt] 59 to 67, [/sdcard] 26 to 34, [/storage] 143 to 171, [/system] 74 to 89. Nothing the merge resolution wrote raised them beyond nano-144's literals (the Android-only hotkey steps are gated by Host::androidSteps); they shrink again as slices 2-11 move that code behind nanoplat/seams (OA-4).",
+    "Corrected by self-review B (PR #110): the SYNC54 raise recorded /data 316 to 368, but the imported tree counts 369; the raise is 369 and slices 2-4 lower it to 367.",
+    "Lowered by SYNC54 slices 2-4 (CU-SYNC54-7): YabaSanshiro 2's version-note path and the plain-app intent file moved behind seams (EmulatorPaths, Apps), so android_paths[/data] 369 to 367.",
+    "Lowered by the linux-next CI fix after the SYNC54 push (PR #144): GammaShader's shader paths come from the ShaderCompile seam, so android_paths[/data] 367 to 361."
   ],
   "spawners": {
     "execv": 1,
@@ -38,7 +40,7 @@
   },
   "android_paths": {
     "/config": 12,
-    "/data": 369,
+    "/data": 361,
     "/mnt": 67,
     "/sdcard": 34,
     "/storage": 171,

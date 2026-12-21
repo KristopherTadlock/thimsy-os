@@ -23,6 +23,7 @@
 #include "NanoDeviceKeys.h"
 #include "NanoHotkeys.h"
 #include "NanoRaConfig.h"
+#include "platform/seams/HotkeyPaths.h"   // loadProfiles' folders (SYNC54)
 
 using namespace android;
 
@@ -48,6 +49,7 @@ Host firmwareHost() {
 
 }  // namespace
 
+std::vector<Profile> loadProfiles() { return loadProfilesFrom(nanoseam::hotkeyProfileDirs()); }
 void provision(const std::string& skipPkg) { provisionWith(firmwareHost(), skipPkg); }
 void raComboSync() { raComboSyncWith(firmwareHost()); }
 

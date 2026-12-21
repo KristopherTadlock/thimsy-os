@@ -87,6 +87,12 @@ njson::Value iniSetRule(const std::string& section,
 // run writes it. true only when the lock was taken and every rule ended applied (provisionFile's
 // true); a rule that fails does not stop the ones after it. `locked`, when given, says whether the
 // lock was taken: false means nothing was tried.
+// The folders provisioning never makes, whatever a rule's "mkdir" says: an app's own folder is
+// Android's to make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above
+// them). Declared here, where it is defined (NanoProvisionFile.cpp); it was nanohotkeys' before
+// the file layer split out (CU-SYNC54).
+bool isAppDataRoot(const std::string& dir);
+
 bool provisionFileLocked(const std::string& lockPath, const std::string& path,
                          const std::vector<njson::Value>& rules, bool* locked = nullptr);
 

@@ -239,7 +239,9 @@ start)
 		thimsy_warn $TAG "SSH is on, but tcpsvd is not on this image"
 		exit 1
 	fi
-	mkdir -p "$SSH_DIR" 2>/dev/null
+	# umask 077: the folder inherits setgid and group nano from the config
+	# folder; nano must not make a name in it before the chmod below.
+	(umask 077 && mkdir -p "$SSH_DIR") 2>/dev/null
 	if ! thimsy_own_dir "$SSH_DIR"; then
 		thimsy_warn $TAG "${SSH_DIR#"$R"} is not root's own folder: SSH is off"
 		exit 1

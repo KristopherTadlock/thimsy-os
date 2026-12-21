@@ -23,5 +23,7 @@ namespace dock {
 
 bool heldAwakeForDock() { return false; }
 
+Facts facts() { return Facts(); }   // not known: see seams/Dock.h
+
 }  // namespace dock
 }  // namespace nanoseam

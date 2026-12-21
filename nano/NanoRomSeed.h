@@ -205,7 +205,8 @@ struct Writer {
     bool create = false;
     // romseed53-7: a version note (a settings file, as root reaches it) set to versionCode before the file is
     // written, while it is 0 or missing (mergeVersionNote; YabaSanshiro 2's app_metadata.xml).
-    const char* versionNote = nullptr;
+    // Where it is, is the platform's (Env::versionNoteOf; SYNC54 slice 2).
+    bool versionNote = false;
     int versionCode = 0;
 };
 const std::vector<Writer>& writers();
@@ -236,7 +237,6 @@ struct Report {
 // On the device: sdReadPrefs / sdReadFile, sdWriteAppFile / raEditFile, sdUriGrant, packageRunning
 // (NanoMenuRomSeed.cpp).
 struct Env {
-    std::string root;   // prefixed to a writer's versionNote path (the host tests' fixture root; "" on device)
     std::function<bool(const std::string& pkg)> installed;
     std::function<bool(const std::string& pkg)> running;
     // The file as it is: false when it is not there (or cannot be read).
@@ -256,6 +256,10 @@ struct Env {
     // RetroArch's config and Flycast's emu.cfg are found by the caller): "" when there is none
     // (not on this platform, or not made yet).
     std::function<std::string(const std::string& pkg)> fileOf;
+    // A writer's version note file (Writer::versionNote; the EmulatorPaths seam's
+    // romSeedVersionNoteFile): "" when this platform has none, and then a writer that needs
+    // one is left for later rather than written without it. Optional: without it, likewise.
+    std::function<std::string(const std::string& pkg)> versionNoteOf;
     // romseed53: more files of such a writer, each seeded on its own (RetroArch: the config its launches pass
     // when that is not the default one fileOf gives). Optional. A file here keeps its own record, under
     // "<pkg>@<file>", so a folder offered to one config is still offered to the other.

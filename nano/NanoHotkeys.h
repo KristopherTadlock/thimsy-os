@@ -76,6 +76,12 @@ struct Host {
     // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
     // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
     bool androidSteps = false;
+    // The root the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
+    // hotkeyLaunchRoot(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
+    std::string launchRoot;
+    // The emulators the platform's launcher knows to be running, added to the launch-time run's
+    // running set (the seam's hotkeyRunningEmulators()). Unset: none.
+    std::function<std::set<std::string>()> launchRunning;
 };
 // A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 // on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -94,8 +100,11 @@ Host nanoHost();
 void provision(const std::string& skipPkg);
 void provisionWith(const Host& host, const std::string& skipPkg);
 
-// The app-private folder the launch-time run is kept to: /data/data/<package>/... (local storage,
-// the folders Nano can make). Shared storage (FUSE) and the card are left to the background run.
+// The app-private folder the launch-time run is kept to on Android: /data/data/<package>/...
+// (local storage, the folders Nano can make). Shared storage (FUSE) and the card are left to
+// the background run. The platform's root is the HotkeyPaths seam's hotkeyLaunchRoot()
+// (Linux: /storage/.config/, the definitions' config homes; SYNC54 slice 3), which
+// provisionBeforeLaunch passes; this constant is the Android default LaunchInputs carries.
 inline constexpr const char* kAppDataRoot = "/data/data/";
 
 // The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
@@ -140,16 +149,16 @@ inline constexpr long long kLaunchMarkMs = 10000;
 bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
 
 // Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
-// provision rules on its private files only, so a first game right after an install or a Clear
+// provision rules on its private files only (hotkeyLaunchRoot: /data/data/ on Android,
+// /storage/.config/ on Linux), so a first game right after an install or a Clear
 // Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
 // only on demand). A busy lock is waited for up to half a second; nothing when the app has a
 // process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 // otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
+// provisionBeforeLaunch() is provisionBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp): its
+// profile folders, launchRoot, androidSteps (the /proc scan) and launchRunning.
 void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
-
-// The folders Nano never makes, whatever a rule's "mkdir" says: an app's own folder is Android's to
-// make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above them).
-bool isAppDataRoot(const std::string& dir);
+void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept);
 
 // Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 // launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and
@@ -164,7 +173,10 @@ void arcadeRemapWith(const Host& host, const std::string& corePath, const std::s
 // provisioning runs them, under the config lock (not waited for); while Dolphin has a process only
 // the profiles and game files. romPath and systemId (the ROM folder) name the game, whose disc id
 // the Wii Remote 1 leak repair watches for at the next run; "" when the launch is no game's.
+// dolphinWiiBeforeLaunch() is dolphinWiiBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp):
+// nothing where the Android emulators' files are not (Host::androidSteps).
 void dolphinWiiBeforeLaunch(const std::string& romPath = std::string(), const std::string& systemId = std::string());
+void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, const std::string& systemId);
 
 // RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start
 // while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while

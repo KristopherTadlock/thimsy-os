@@ -208,6 +208,8 @@ void Context::launchJail(std::vector<std::string>* mask, std::vector<std::string
     services().launchJail(mask, dirs);
 }
 
+bool Context::giveNanoLog(const std::string& name) { return services().giveNanoLog(name); }
+
 void Context::wakeScreen(const std::string& why) { services().wakeScreen(name_ + ": " + why); }
 void Context::keepScreenOff(const std::string& why) { services().keepScreenOff(name_ + ": " + why); }
 bool Context::screenKeptOff() const { return services().screenKeptOff(); }

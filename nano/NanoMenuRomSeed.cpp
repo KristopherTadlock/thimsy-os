@@ -246,6 +246,12 @@ std::set<std::string> grantedOf(const std::string& pkg) {
 // The settings file of a writer whose file the device finds (Flycast's emu.cfg, PPSSPP's ppsspp.ini, RetroArch's
 // default config): "" when there is none.
 std::string seedFileOf(const std::string& pkg) {
+    // Linux's Flycast/PPSSPP files are their definitions' (the EmulatorPaths seam, SYNC54
+    // slice 2); the firmware answers "" for both and the apps' own settings are read below.
+    if (pkg == nanoromseed::kFlycastPkg || pkg == nanoromseed::kPpssppPkg) {
+        const std::string seam = nanoseam::romSeedSettingsFile(pkg);
+        if (!seam.empty()) return seam;
+    }
     if (pkg == nanoromseed::kFlycastPkg) {
         // Flycast's emu.cfg is in its home folder (home_directory, on the card when the emulator
         // files are kept there), reached through the raw mount as RetroArch's config is. A file
@@ -385,6 +391,18 @@ bool m64SomethingInFront() {
 }
 
 // The library written for M64Plus FZ over the folders the seeding gives it (granted already by the engine).
+// Is an emulator running, by Nano's id for it? Android's processes are named by package
+// (packageRunning). A Linux game's process is not, so the launcher's own running list answers
+// there (its ids are the same packages, CU-SYNC54-7); either saying yes defers the write, so a
+// settings file is never edited under the emulator that would overwrite it on close.
+bool emulatorRunning(const std::string& pkg) {
+    if (nanohakux::packageRunning(pkg)) return true;
+    const nanoplat::Platform& plat = nanoplat::get();
+    if (!plat.launcher) return false;
+    const std::set<std::string> running = plat.launcher->runningEmulators();
+    return running.count(pkg) != 0;
+}
+
 nanoromseed::Report m64Library(const nanoromseed::Seed& seed, const std::map<std::string, nanom64::Game>& games,
                                const std::function<bool(const std::string&)>& mounted) {
     // A game just closed: its package can name the front for a moment.
@@ -400,7 +418,7 @@ nanoromseed::Report m64Library(const nanoromseed::Seed& seed, const std::map<std
     le.pathOf = [](const nanoromseed::Folder& f) { return nanoromseed::folderPath(f); };
     le.mounted = mounted;
     le.stop = m64SomethingInFront;
-    le.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
+    le.running = emulatorRunning;
     le.readApp = [](const std::string& p, std::string* out) { return sdReadFile(p, out); };
     le.writeApp = [](const std::string& p, const std::string& original, const std::string& text) {
         // Still as read (a file that cannot be read now is not "absent"); temp + rename, the app's owner and label.
@@ -558,7 +576,10 @@ void NanoMenu::romSeedFollow() {
                 const std::set<std::string> made = madeFolders();
                 auto mounted = [](const std::string& v) {
                     nanoplat::Volumes* vols = nanoplat::get().volumes.get();
-                    return v == "primary" || (vols != nullptr && dirThere(vols->rawRoot(v)));
+                    // rawMounted, not the mount point's folder: an empty vendor mount point
+                    // (drives52's usbdisk; on Linux /storage/<id> is a permanent folder) is
+                    // no drive, and seeding into it would make folders on the wrong volume.
+                    return v == "primary" || (vols != nullptr && vols->rawMounted(v));
                 };
                 for (size_t si = 0; si < req.systems.size(); si++) {
                     const NanoMenu::XmbSystem& s = req.systems[si];
@@ -628,7 +649,7 @@ void NanoMenu::romSeedFollow() {
                     });
                 nanoromseed::Env env;
                 env.installed = [](const std::string& pkg) { return nanoseam::romSeedInstalled(pkg); };
-                env.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
+                env.running = emulatorRunning;
                 env.read = [](const std::string& p, bool shared, std::string* out) {
                     return shared ? sdReadFile(p, out) : sdReadPrefs(p, out);
                 };
@@ -687,9 +708,14 @@ void NanoMenu::romSeedFollow() {
                 };
                 env.fileOf = seedFileOf;
                 env.moreFilesOf = seedMoreFilesOf;
-                env.library = [&req, &mounted](const nanoromseed::Seed& seed) {
-                    return m64Library(seed, req.m64Games, mounted);
-                };
+                env.versionNoteOf = [](const std::string& pkg) { return nanoseam::romSeedVersionNoteFile(pkg); };
+                // M64Plus FZ's library only where the platform names its file (the firmware;
+                // on Linux Mupen64Plus stands for it but has no such library, so the writer
+                // is inert -- no grants asked for, SYNC54 slice 2).
+                if (!nanoseam::romSeedSettingsFile(nanoromseed::kM64Pkg).empty())
+                    env.library = [&req, &mounted](const nanoromseed::Seed& seed) {
+                        return m64Library(seed, req.m64Games, mounted);
+                    };
                 const std::vector<nanoromseed::Report> reports = nanoromseed::sync(env, seeds);
                 for (const auto& r : reports) {
                     if (r.outcome == nanoromseed::Outcome::kSeeded || r.outcome == nanoromseed::Outcome::kSkipped
