@@ -261,8 +261,9 @@ void LinuxInputPolicy::silenceGamePad(bool on) {
     }
 }
 
-bool LinuxInputPolicy::requestGameAction(const char* action) {
-    const std::string req = std::string(kTapActionRequest) + (action != nullptr ? action : "");
+bool LinuxInputPolicy::requestGameAction(const char* actionName) {
+    const char* action = actionName != nullptr ? actionName : "";
+    const std::string req = std::string(kTapActionRequest) + action;
     std::lock_guard<std::mutex> lock(mu_);
     if (silenced_ && tap_ >= 0) {
         // The menu's lease, then the action, in that order on one connection: padd runs the action
@@ -273,7 +274,8 @@ bool LinuxInputPolicy::requestGameAction(const char* action) {
         }
         if (!request(tap_, req.c_str())) {
             const int e = errno;
-            // The action could not be asked: the menu keeps the pad it still shows.
+            // The action could not be asked: the lease is taken again, so the pad stays where the
+            // menu's own state says (menuFeedPoll's silenceGamePad(false) gives it back after a hide).
             const bool again = request(tap_, kTapLeaseOn);
             ALOGW("game action %s: %s: %s; the lease %s", action, options_.tapPath.c_str(), strerror(e),
                   again ? "taken again" : "lost, the connection closed");

@@ -130,7 +130,7 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     // else on a new one that is closed at once (padd reads a closed connection's requests before its
     // end). False (nothing asked) when padd's tap can't be reached or the request could not be sent;
     // a lease held then stays held. Never blocks.
-    bool requestGameAction(const char* action);
+    bool requestGameAction(const char* actionName);
 
     // The standby connection (nanoseam::menuFeedStandby, CU-W40-D3-1): on, the tap is kept connected
     // with no lease while the pad is the game's (tried again at most once a second while padd is not
