@@ -153,6 +153,69 @@ class NanoSystems(util.TestCase):
         self.assertEqual(nds["intentTemplate"], "-n com.dsemu.drastic/.DraSticActivity -d {file.uri}")
         self.assertEqual((android["package"], android["extensions"], android["order"]), ("org.thimsy.androidgames", [".apk"], 2))
 
+    def linux_systems(self, text, defs):
+        return util.run_script("nano_systems", "--linux", defs, self.write("systems.txt", text),
+                               self.catalog, self.path("icons"), "-", "-", self.out)
+
+    def test_linux_mode(self):
+        # parity-02: keep only systems a shipped definition lists, name the
+        # dropped ones, preserve order; Android package/core checks are off
+        # (gambatte is not in cores.txt, com.dsemu.drastic not in apps.list —
+        # neither file is even read).
+        defs = self.path("defs")
+        self.write("defs/retroarch.json", json.dumps({"systems": ["gb"]}))
+        self.write("defs/other.json", json.dumps({"systems": ["nds"]}))
+        proc = self.linux_systems(
+            "gb  name=Game Boy  short=GB  player=ra.gambatte  icon=retroarch:gb\n"
+            "gc  name=GameCube  short=GC  package=com.other  intent=-n com.other/.A  exts=.dol  icon=builtin:gc\n"
+            "nds  name=DS  short=NDS  player=drastic  icon=builtin:nds\n", defs)
+        self.assertOk(proc)
+        self.assertIn("dropping gc", proc.stdout)
+        out = json.loads(util.slurp(self.out))
+        self.assertEqual([s["romDir"] for s in out["systems"]], ["gb", "nds"])
+        self.assertEqual([s["order"] for s in out["systems"]], [0, 1])
+        self.assertEqual(out["systems"][0]["coreSo"], "gambatte_libretro_android.so")
+
+    def test_linux_mode_errors_still_fail(self):
+        defs = self.path("defs")
+        self.write("defs/retroarch.json", json.dumps({"systems": ["gb"]}))
+        for line, message in [
+            ("gb  name=G  short=G  player=nope  icon=builtin:gb", "no player nope in Nano's catalog"),
+            ("gb  name=G  short=G  player=ra.sameboy  icon=retroarch:missing", "no icon missing.png"),
+        ]:
+            proc = self.linux_systems(line + "\n", defs)
+            self.assertFails(proc, message)
+
+    def test_linux_mode_on_head(self):
+        # The dropped set on HEAD is pinned: exactly the systems no shipped
+        # definition lists (parity-02). Icons are stubbed; the catalog and
+        # definitions are the repo's.
+        repo = os.path.join(os.path.dirname(__file__), "..", "..")
+        icons = self.path("head-icons")
+        os.makedirs(icons)
+        # The full catalog is the export's, not the repo's; stub every player
+        # the list names (the dropped set is what this test pins).
+        players = []
+        for _, _, f in ns.parse(os.path.join(repo, "mods", "nano-systems.txt")):
+            kind, _, icon = f["icon"].partition(":")
+            if kind == "retroarch":
+                self.write(f"head-icons/{icon}.png", b"png")
+            if "player" in f:
+                players.append({"uniqueId": f["player"],
+                                "amStartArguments": "-n com.example/.Main -d {file.uri}"})
+        self.platform("head.json", r"^.*\.(?:zip)$", players)
+        proc = util.run_script(
+            "nano_systems", "--linux", os.path.join(repo, "mods", "emulators"),
+            os.path.join(repo, "mods", "nano-systems.txt"),
+            self.catalog, icons, "-", "-", self.out)
+        self.assertOk(proc)
+        dropped = {line.split()[2] for line in proc.stdout.splitlines() if "dropping" in line}
+        self.assertEqual(dropped, {"gc", "wii", "n3ds", "xbox", "ps2", "androidgames"})
+        out = json.loads(util.slurp(self.out))
+        kept = [s["romDir"] for s in out["systems"]]
+        self.assertEqual(len(kept), 35)
+        self.assertEqual([s["order"] for s in out["systems"]], list(range(35)))
+
     def test_errors(self):
         for line, message in [
             ("gb  name=G  short=G  player=nope  icon=builtin:gb", "no player nope in Nano's catalog"),

@@ -974,3 +974,74 @@ TEST(NanoFileLock, TwoProcessesLoseNoChange) {
     EXPECT_EQ(WEXITSTATUS(status), 0);
     EXPECT_EQ(readCount(file), 2 * kEach);
 }
+
+TEST(TakeImageDefaults, CoreDefaultReplacesTheSeedPlayer) {
+    // parity-02: GBA seeds with Android's gpsp, Linux's default is mgba.
+    SeededLaunch gba;
+    gba.id = gba.romDir = "gba";
+    gba.libretro = true;
+    gba.coreSo = "gpsp_libretro_android.so";
+    gba.launchArgs = "--seed-args";
+    std::vector<SeededLaunch> systems = {gba};
+    takeImageDefaults(&systems, {{"gba", {"mgba_libretro_android.so", "", ""}}});
+    EXPECT_TRUE(systems[0].libretro);
+    EXPECT_EQ(systems[0].coreSo, "mgba_libretro_android.so");
+    EXPECT_EQ(systems[0].launchArgs, "");
+}
+
+TEST(TakeImageDefaults, PackageDefaultReplacesACoreSeed) {
+    SeededLaunch nds;
+    nds.id = nds.romDir = "nds";
+    nds.libretro = true;
+    nds.coreSo = "melonds_libretro_android.so";
+    std::vector<SeededLaunch> systems = {nds};
+    takeImageDefaults(&systems, {{"nds", {"", "com.example.ds", "-n com.example.ds/.Main {file.uri}"}}});
+    EXPECT_FALSE(systems[0].libretro);
+    EXPECT_EQ(systems[0].coreSo, "");
+    EXPECT_EQ(systems[0].packageName, "com.example.ds");
+    EXPECT_EQ(systems[0].launchPkg, "com.example.ds");
+    EXPECT_EQ(systems[0].launchIntent, "-n com.example.ds/.Main {file.uri}");
+}
+
+TEST(TakeImageDefaults, LookupIsRomDirThenId) {
+    SeededLaunch s;
+    s.id = "custom-id";
+    s.romDir = "gba";
+    s.coreSo = "gpsp_libretro_android.so";
+    std::vector<SeededLaunch> systems = {s};
+    takeImageDefaults(&systems, {{"custom-id", {"by_id.so", "", ""}}, {"gba", {"by_romdir.so", "", ""}}});
+    EXPECT_EQ(systems[0].coreSo, "by_romdir.so");
+    systems = {s};
+    takeImageDefaults(&systems, {{"custom-id", {"by_id.so", "", ""}}});
+    EXPECT_EQ(systems[0].coreSo, "by_id.so");
+}
+
+TEST(TakeImageDefaults, NoDefaultLeavesTheSystemUnchanged) {
+    SeededLaunch s;
+    s.id = s.romDir = "saturn";
+    s.libretro = false;
+    s.packageName = s.launchPkg = "org.example.saturn";
+    s.launchIntent = "-n org.example.saturn/.Main";
+    s.launchArgs = "--keep";
+    std::vector<SeededLaunch> systems = {s};
+    takeImageDefaults(&systems, {{"gba", {"mgba_libretro_android.so", "", ""}}});
+    EXPECT_FALSE(systems[0].libretro);
+    EXPECT_EQ(systems[0].launchPkg, "org.example.saturn");
+    EXPECT_EQ(systems[0].launchArgs, "--keep");
+}
+
+TEST(FindImageDefault, RomDirThenIdThenNone) {
+    // The one lookup takeImageDefaults and NanoMenu::emuDefaultFields share (parity-02).
+    const std::map<std::string, ImageDefault> defaults = {
+        {"gba", {"mgba_libretro_android.so", "", ""}}, {"my-psp", {"", "org.ppsspp.ppsspp", "-n x/.y"}}};
+    auto it = findImageDefault(defaults, "gba", "custom-id");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "gba");
+    it = findImageDefault(defaults, "psp", "my-psp");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "my-psp");
+    EXPECT_EQ(it->second.package, "org.ppsspp.ppsspp");
+    EXPECT_TRUE(findImageDefault(defaults, "saturn", "saturn") == defaults.end());
+    const std::map<std::string, ImageDefault> none;
+    EXPECT_TRUE(findImageDefault(none, "gba", "gba") == none.end());
+}

@@ -282,15 +282,15 @@ class DefaultsTest(unittest.TestCase):
 
     # OA-67's light defaults, plus the image's other systems' cores (CU-CORES-2).
     LIGHT = {
-        "nes": "core:fceumm", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
+        "nes": "core:fceumm", "fds": "core:mesen", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
         "gba": "core:mgba", "n64": "core:mupen64plus_next", "nds": "com.dsemu.drastic",
         "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx",
         "mastersystem": "core:genesis_plus_gx", "gamegear": "core:genesis_plus_gx",
         "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive", "psx": "core:pcsx_rearmed",
         "dreamcast": "core:flycast", "naomi": "core:flycast", "atomiswave": "core:flycast",
         "psp": "org.ppsspp.ppsspp", "arcade": "core:mame2003_plus", "mame": "core:mame2003_plus",
-        "fbneo": "core:fbneo", "scummvm": "org.scummvm.scummvm", "ports": "emu:portmaster",
-        "ngp": "core:mednafen_ngp", "ngpc": "core:mednafen_ngp", "pcengine": "core:mednafen_pce_fast",
+        "fbneo": "core:fbneo", "neogeo": "core:fbneo", "scummvm": "org.scummvm.scummvm", "ports": "emu:portmaster",
+        "ngp": "core:mednafen_ngp", "ngpc": "core:mednafen_ngp", "pcengine": "core:mednafen_pce_fast", "pcenginecd": "core:mednafen_pce_fast",
         "atari2600": "core:stella", "atari5200": "core:a5200", "atari7800": "core:prosystem",
         "atarilynx": "core:mednafen_lynx", "colecovision": "core:gearcoleco", "msx": "core:bluemsx",
         "virtualboy": "core:mednafen_vb", "wonderswan": "core:mednafen_wswan",

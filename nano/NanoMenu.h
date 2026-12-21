@@ -508,6 +508,7 @@ private:
     std::unordered_map<std::string, std::string> mPlatformGamelists;
     std::string platformGamelistFor(int sysIdx) const;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
+    void seededSystemsTakeImageDefaults();   // parity-02: seeded systems take the image defaults' launch fields
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
     // nano_systems.json (-1 when absent) and the stamp of this process's last
@@ -4308,7 +4309,7 @@ private:
     // OA-38: a launch whose emulator cannot run here starts with this platform's image default for
     // its system instead, for that launch only; the pick is kept. The defaults are the device's store
     // (nano_emu_defaults.json, keyed by the system's ROM folder or id), read once.
-    struct EmuDefault { std::string coreSo, package, intent; };
+    using EmuDefault = nanosys::ImageDefault;   // {coreSo, package, intent}; looked up by nanosys::findImageDefault
     std::map<std::string, EmuDefault> mEmuDefaults;
     bool mEmuDefaultsLoaded = false;
     void loadEmuDefaults();

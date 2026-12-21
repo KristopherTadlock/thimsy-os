@@ -10,6 +10,7 @@
 #   assets_allowlist.py install --list assets.list SRC DEST
 keep	**/*	OA-64 A45: everything committed ships, no licence gate
 keep	gammaos-nano/i18n/*.json	data: Nano's translations (Apache-2.0)
+keep	gammaos/nano_systems.json	data: the build's game systems (Apache-2.0)
 keep	nano_esde_assets/badges/*.svg	ASSETS.md:153 KEEP
 keep	nano_esde_assets/controllers/*.svg	ASSETS.md:153 KEEP
 keep	nano_esde_assets/help/*.svg	ASSETS.md:153 KEEP

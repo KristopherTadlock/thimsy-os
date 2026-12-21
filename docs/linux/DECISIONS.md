@@ -2966,3 +2966,43 @@ Owner's rule (2026-12-20): where Android has a defined behaviour, Linux matches 
 - **CU-PARITY01-1, the installing step is a seam.** `nano/platform/seams/SetupInstall.h`: the firmware file is Android's setup.sh contract moved unchanged (the `persist.gammaos.setupwizard_*` keys, its log, the settings/locksettings provisioning commands; the lock clear now runs before the wizard's IME reset, which selects on a thread of its own, so nothing observable changes). Linux follows Android's split (review fix): `ready()` is rcD having begun the deferred boot work (`deferred-start`), bounded by the wizard's shared 120 s cap; `start()` starts nothing (D60firstboot does the work as root); `done()` waits, with no cap of the wizard's, for the signal the drive list waits for, the boot's first drive scan (`firstScanDoneIn` in `nano/platform/linux/BootMarks.h`, moved there from Volumes with `readDeferredMarks` and `kDeferredGiveUpSec`: the session's `sys.thimsy.boot.deferred_done`, or rcD's `deferred-done`), giving up 300 s after `deferred-start`, or after `start()` when rcD never began. So a slow first boot (mkfs, the pack-in copy, NTP) no longer ends the page while D60firstboot still works and skips the microSD and BIOS steps for want of the games drive. The page tails `/run/thimsy/boot/setup.log`. `advanceSetupStep()` is unchanged: the microSD step and its moves show on Linux as on Android (the owner's settled answer), and the page shows D60firstboot's step lines as Android's shows setup.sh's.
 - **CU-PARITY01-2, the keys on Linux.** `setup_done` is Nano's, erased by factory reset, never seeded (`persist-defaults.props` held free of it by a test); `dp_wizard` stays shared; `setupwizard_run=1` is refused and logged once (`controlkeys.d/setup.inc`); `device_provisioned` is nobody's. Ratchets: `spawners[system]` 35 to 29 (six sites leave shared code, not the design's two), `android_tool_literals` 85 to 79. The differences that remain are PARITY.md's PA-233.
 - *Tested:* `setup_install_test` (3 at first, 10 after the review fixes; uncompiled here, CI), `shellgate_test` (27), `controlkeys_test` (16), `volumes_test` (36), `test_control_keys.py` (11), `test_registries.py` (14), the D60 setup-log cases and the `setup_done` guard; the headless scenario `first_boot_setup.jsonl` is written (first-guess keys, TODO(G10), like the others). *Not run:* the Android build, nano-headless, and the device checks 1 to 7 of the design (fresh card, the Emulator files move, Restore Default Settings, power pull in Wi-Fi).
+
+## PARITY-02 (2026-12-20)
+
+Ship the full systems list on Linux (design #123; merges after #124).
+
+- CU-PARITY02-1: the Linux image's bundled `nano_systems.json` is generated
+  at build time from the same `mods/nano-systems.txt` as Android
+  (`scripts/nano_systems.py --linux`, run by `linux/build.sh`'s asset step
+  from HEAD's files against the export's catalog and icons), so the two
+  lists cannot drift. A system is kept only when a shipped emulator
+  definition lists its folder; each dropped system is printed for the build
+  log. The dropped set on HEAD is pinned by test: gc, wii, n3ds, xbox, ps2,
+  androidgames — exactly the systems no Linux emulator can run. RetroArch's
+  definition lists fds, pcenginecd and neogeo (defaults mesen,
+  mednafen_pce_fast, fbneo) so they are kept. Installed at
+  `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` (assets.list
+  BUILD_DATA), Nano's `kBundledSystems` through the `/system/etc` link.
+  Amends W7-THEME-8: the Linux build now makes `nano_systems.json` too, so
+  `check_system_art.py` could run on Linux later (not done here).
+- CU-PARITY02-2: existing installs keep their list; only fresh setup and
+  Restore Default Settings seed the full list (owner's decision). Seeded
+  systems take the image defaults' launch fields
+  (`nanosys::takeImageDefaults`, applied in `initXmbSystems` after
+  `seedEmuDefaults` and before `systemsWithoutEmuOff`, only when the
+  platform has defaults of its own), so Linux's GBA starts mgba, not
+  Android's gpsp player, and a system whose emulator is not installed
+  (#124's install-aware defaults) has no default and is disabled here
+  until the user picks one. The firmware list is empty, so Android keeps
+  the seed's fields exactly. The lookup of a system's stored default (its
+  ROM folder, else its id) is `nanosys::findImageDefault`, shared by
+  `takeImageDefaults` and `NanoMenu::emuDefaultFields` (review fix), so a
+  seeded system and one adopted from a card find the same default.
+  PARITY.md PA-234 records the list; PA-209 gains the three new defaults.
+- CU-PARITY02-3: interactions: Saturn stays off on devices without the
+  YabaSanshiro 2 standalone (#119) until it ships there; SeedlessDS (plan
+  item 17) becomes the DS default through its definition, no list change.
+  Device checks owed (TEST-PLAN.md, "parity-02"): fresh card lists the
+  35 kept systems plus Ports, pack-in systems show, GBA starts in mgba,
+  an uninstalled system is off, Restore Default Settings returns the same
+  list.

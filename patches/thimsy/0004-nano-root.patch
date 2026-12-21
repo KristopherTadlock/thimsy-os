@@ -18869,10 +18869,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..04a40d53598
+index 00000000000..b17cfc57292
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,630 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19461,6 +19461,34 @@ index 00000000000..04a40d53598
 +    return next;
 +}
 +
++std::map<std::string, ImageDefault>::const_iterator findImageDefault(
++    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id) {
++    auto it = defaults.find(romDir);
++    if (it == defaults.end()) it = defaults.find(id);
++    return it;
++}
++
++void takeImageDefaults(std::vector<SeededLaunch>* systems,
++                       const std::map<std::string, ImageDefault>& defaults) {
++    for (SeededLaunch& s : *systems) {
++        const auto it = findImageDefault(defaults, s.romDir, s.id);
++        if (it == defaults.end()) continue;
++        if (!it->second.coreSo.empty()) {
++            s.libretro = true;
++            s.coreSo = it->second.coreSo;
++            s.packageName.clear();
++            s.launchPkg.clear();
++            s.launchIntent.clear();
++        } else {
++            s.libretro = false;
++            s.coreSo.clear();
++            s.packageName = s.launchPkg = it->second.package;
++            s.launchIntent = it->second.intent;
++        }
++        s.launchArgs.clear();   // the seed player's arguments belong to its emulator
++    }
++}
++
 +FileLock::FileLock(const std::string& path) {
 +    mFd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (mFd < 0) return;
@@ -19477,10 +19505,10 @@ index 00000000000..04a40d53598
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..a55b9512039
+index 00000000000..8b8426652d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,324 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19505,6 +19533,7 @@ index 00000000000..a55b9512039
 +
 +#include <cstddef>
 +#include <functional>
++#include <map>
 +#include <string>
 +#include <utility>
 +#include <vector>
@@ -19612,6 +19641,43 @@ index 00000000000..a55b9512039
 +// platform, one that chose the folder or a folder around it). Platforms in order of first appearance.
 +std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
 +                                      const std::vector<std::string>& platformIds);
++
++// The image's default emulator for a system (OA-38's store entry): a RetroArch
++// core, or an app package with its intent template. NanoMenu's store
++// (nano_emu_defaults.json, mEmuDefaults) holds these.
++struct ImageDefault {
++    std::string coreSo;
++    std::string package;
++    std::string intent;
++};
++
++// The default stored for a system: by its ROM folder, else by its id (the
++// store's keys, OA-38); defaults.end() when there is none. The one lookup
++// takeImageDefaults and NanoMenu::emuDefaultFields both make, so a seeded
++// system and a system adopted from a card find the same default.
++std::map<std::string, ImageDefault>::const_iterator findImageDefault(
++    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
++
++// A seeded system's launch fields, as takeImageDefaults rewrites them.
++struct SeededLaunch {
++    std::string id;
++    std::string romDir;
++    bool libretro = true;   // launchType is libretro-core (else custom-package)
++    std::string coreSo;
++    std::string packageName;
++    std::string launchPkg;
++    std::string launchIntent;
++    std::string launchArgs;
++};
++
++// parity-02: seeded systems start with the image's default emulator, not the
++// seed file's player (Android's list seeds GBA with gpsp where Linux's light
++// default is mgba). Each system with a default (findImageDefault) takes its launch fields and clears launchArgs; a
++// system with no default is unchanged (systemsWithoutEmuOff then disables it
++// here). The caller runs this only when the platform has defaults of its own,
++// so Android keeps the seed's fields exactly.
++void takeImageDefaults(std::vector<SeededLaunch>* systems,
++                       const std::map<std::string, ImageDefault>& defaults);
 +
 +// One of a platform's players in Nano's emulator catalog (ps3xmb/daijishou), as it launches.
 +struct Player {
