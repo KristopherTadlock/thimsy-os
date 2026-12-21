@@ -237,6 +237,7 @@ void Nav::touchMove(float x, float y, int64_t ms) {
 }
 
 NavAction Nav::touchUp(int64_t ms) {
+    mTapped = false;
     if (!mDown || mMulti) {
         mDown = false;
         return NavAction::kNone;
@@ -244,6 +245,9 @@ NavAction Nav::touchUp(int64_t ms) {
     mDown = false;
     if (!mMoved) {
         if (mStoppedFling) return NavAction::kNone;
+        mTapped = mModel.panel.contains(mX0, mY0);
+        mTapX = mX0;
+        mTapY = mY0;
         return mModel.panel.contains(mX0, mY0) ? NavAction::kNone : NavAction::kClose;
     }
     if (mAxis == 1) {
@@ -293,6 +297,10 @@ NavConfig navConfigFor(const PadModel& pad) {
     const std::vector<Phys> toggle = pad.physFor(Input::evKey(308));  // BTN_WEST
     if (!back.empty()) c.back = back[0];
     if (!toggle.empty()) c.toggle = toggle[0];
+    const std::vector<Phys> ok = pad.physFor(Input::evKey(304));     // BTN_SOUTH: OK in Nano
+    const std::vector<Phys> edit = pad.physFor(Input::evKey(307));   // BTN_NORTH
+    if (!ok.empty()) c.ok = ok[0];
+    if (!edit.empty()) c.edit = edit[0];
     return c;
 }
 

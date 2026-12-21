@@ -33,7 +33,7 @@
 
 #include <string>
 
-#include "NanoLaunch.h"   // shellQuote
+#include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 #include "NanoSdMove.h"   // runArgv
 
 namespace nanoseam {
@@ -65,9 +65,9 @@ void launchOnDisplay(const std::string& stopPackage, const std::string& package,
     std::string c;
     if (!stopPackage.empty() && stopPackage != package)
         c += "am force-stop " + nanolaunch::shellQuote(stopPackage) + " 2>/dev/null; ";
-    c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
-         "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(package) +
-         " 2>/dev/null | tail -1); ";
+    // nano-144 (flycastapp52-1): an app with a plainAppComponent entry (Flycast) starts by that
+    // component; the rest resolve as before (plainAppActCommand).
+    c += nanolaunch::plainAppActCommand(package);
     char amc[160];
     snprintf(amc, sizeof(amc),
              "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", display);

@@ -21,6 +21,9 @@ ORG_JSON = os.path.join(util.AOSP, "libcore/json/src/main/java/org/json")
 PADS = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/pads.json")
 CASES = os.path.join(util.TESTS, "fixtures/device_keys/cases.json")
 CHECK = os.path.join(util.TESTS, "fixtures/device_keys/DeviceKeysCheck.java")
+TRIGGER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/trigger_keys.json")
+FN_HOLD_CASES = os.path.join(util.TESTS, "fixtures/device_keys/fn_hold.json")
+PWM_REL = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
 FIELDS = ("id", "function_linux", "function_android", "gamepad_only", "back_linux", "shared_back")
 
 # The annotations libcore's org.json carries, so it compiles on its own.
@@ -316,6 +319,64 @@ class JavaResolver(util.TestCase):
             self.assertEqual(set(keys), set(case["has"]), case["combo"])
             self.assertFalse(set(keys) & set(case["lacks"]), case["combo"])
 
+    def test_trigger_pad_button(self):
+        """gammapad's Trigger Keys device (045e:0f02) sends a trigger pulled past half its travel as
+        MACRO_1/MACRO_2; PhoneWindowManager takes them as BUTTON_L2/R2 for the chords, and only from that
+        device and never injected (xbox_triggers_plan.md, ThimsyDeviceKeys.triggerPadButton)."""
+        with open(TRIGGER_CASES, encoding="utf-8") as f:
+            cases = json.load(f)["trigger_pad_button"]
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 TRIGGER_CASES])).stdout)
+        self.assertEqual(got["trigger_pad_button"], [c["want"] for c in cases], [c["name"] for c in cases])
+        self.assertEqual(got["trigger_held_keycodes"], [313, 314])
+
+    def test_press_chords_once_per_hold(self):
+        """anbernic-start (build 52): Anbernic + Start, + the Button Map Button and + the Switch Screen Button
+        over a game act at most once per hold of the function button Nano owns, never under drop_input or
+        for a press at or before the drop fence; the hold is the app's again only after its key-up or a fresh
+        press over the game (ThimsyDeviceKeys.functionHoldOwnedByNano and pressChordSummons, one case each)."""
+        with open(FN_HOLD_CASES, encoding="utf-8") as f:
+            cases = json.load(f)["fn_hold"]
+        self.assertGreaterEqual(len(cases), 15)
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 FN_HOLD_CASES])).stdout)["fn_hold"]
+        self.assertEqual(len(got), len(cases))
+        for case, steps in zip(cases, got):
+            self.assertEqual(steps, case["want"], case["name"])
+
+    def test_armed_press_only_over_the_app(self):
+        """An L1/R1/L2/R2 (or any) press while the chord is armed runs its hotkey only over the game: behind a
+        raised menu, with the Anbernic button still held from the chord, it goes to Nano and runs nothing;
+        while Nano is letting the keys go it is swallowed; once the menu has closed with the button still
+        held the hold's hotkeys work again and the game never gets a plain R1 (ThimsyDeviceKeys.armedPress)."""
+        with open(FN_HOLD_CASES, encoding="utf-8") as f:
+            cases = json.load(f)["armed_press"]
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 FN_HOLD_CASES])).stdout)["armed_press"]
+        self.assertEqual(got, [c["want"] for c in cases], [c["name"] for c in cases])
+
+    def test_function_hold_home(self):
+        """The press chords know a HOME function key's hold from its press to its key-up, armed or not
+        (ThimsyDeviceKeys.functionHoldHome)."""
+        with open(FN_HOLD_CASES, encoding="utf-8") as f:
+            cases = json.load(f)["fn_hold_home"]
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 FN_HOLD_CASES])).stdout)["fn_hold_home"]
+        self.assertEqual(got, [c["want"] for c in cases], [c["name"] for c in cases])
+
+    def test_combo_other_buttons_keep_the_trigger_buttons(self):
+        """comboOtherButtons still lists BUTTON_L2/R2 (digital_triggers=1, pads with gammapad off): the
+        trigger keys' held state is read beside it, not in it, so Nano's NanoHotkeyCombo.h parity holds."""
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 self.nano_cases])).stdout)["combo_other_buttons"]
+        for keys in got:
+            self.assertIn(104, keys)
+            self.assertIn(105, keys)
+            self.assertNotIn(313, keys)
+            self.assertNotIn(314, keys)
+
     def test_the_table(self):
         self.check_cases(CASES)
 
@@ -358,3 +419,68 @@ class JavaResolver(util.TestCase):
             p = self.write("cases.json", json.dumps({"table": "t.json", "cases": [{"props": {"ro.product.vendor.model": "RG405M"}}]}))
             (r,) = self.resolve(p)
             self.assertEqual((r["id"], r["function_linux"], r["shared_back"]), ("builtin", [68, 316], False), bad)
+
+
+class ChordHoldWiring(util.TestCase):
+    """PhoneWindowManager uses the pure decisions above where the keys arrive (source pins on the patch's
+    PhoneWindowManager.java section)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pm = arrangement.section_post(util.slurp(arrangement.PATCH, text=True), PWM_REL)
+
+    def setUp(self):
+        super().setUp()
+        if not self.pm:
+            self.skipTest("the patch has no PhoneWindowManager section")
+
+    def test_the_hold_owner_follows_every_function_key_before_the_drop_input_guard(self):
+        pm = self.pm
+        upd = pm.index("mNanoFnHoldOwnedByNano = ThimsyDeviceKeys.functionHoldOwnedByNano(mNanoFnHoldOwnedByNano,")
+        guard = pm.index("if (nanoHoldsKeys\n")
+        self.assertLess(upd, guard)
+        self.assertIn("fresh && (nanoHoldsKeys || !nanoFunctionOverApp(policyFlags, homeFunctionKey)));", pm)
+        # the key-up swallowed under drop_input still reaches the update (it comes first)
+        self.assertLess(pm.index("final boolean anbernicKey = "), upd)
+
+    def test_each_press_chord_asks_first(self):
+        pm = self.pm
+        self.assertIn("} else if (nanoPressChordMaySummon(event, true)) {\n                nanoSummonApplications();", pm)
+        self.assertIn("if (nanoPressChordMaySummon(event, true)) {\n                nanoSummonButtonMap(", pm)
+        swap = pm.index('SystemProperties.set("sys.gammaos.nano.screen_swap",')
+        self.assertLess(pm.rindex("if (nanoPressChordMaySummon(event, false)) {", 0, swap), swap)
+        self.assertEqual(pm.count("nanoSummonApplications();"), 1)
+        self.assertEqual(pm.count("nanoSummonButtonMap(nanoTrigger"), 1)
+
+    def test_the_helper_reads_drop_input_and_the_fence_and_keeps_the_armed_chord(self):
+        pm = self.pm
+        at = pm.index("private boolean nanoPressChordMaySummon(KeyEvent event, boolean raisesMenu)")
+        body = pm[at:pm.index("\n    }\n", at)]
+        self.assertIn("ThimsyDeviceKeys.pressChordSummons(mNanoFnHoldOwnedByNano,", body)
+        self.assertIn("nanoDropInput(), event.getEventTimeNanos(), nanoDropFenceNs());", body)   # CLOCK_MONOTONIC ns
+        self.assertIn('"1".equals(SystemProperties.get("sys.gammaos.nano.drop_input", "0"))', pm)
+        self.assertIn('SystemProperties.getLong("sys.gammaos.nano.drop_fence_ns", 0)', pm)
+        # review 2: a summon keeps the chord armed, so the hold's later presses stay hotkeys (or Nano's),
+        # never plain presses to the game, and its HOME-ness stays for the press chords.
+        self.assertNotIn("mNanoChordArmed = false;", body)
+        self.assertIn("if (raisesMenu && act) mNanoFnHoldOwnedByNano = true;", body)
+
+    def test_press_chords_read_the_holds_home_not_the_armed_chord(self):
+        pm = self.pm
+        self.assertEqual(pm.count("nanoFunctionOverApp(policyFlags, mNanoFnHoldHome)"), 3)
+        self.assertNotIn("mNanoChordArmed && mNanoChordHome", pm)
+        upd = pm.index("mNanoFnHoldHome = ThimsyDeviceKeys.functionHoldHome(mNanoFnHoldHome, down, fresh,")
+        self.assertLess(upd, pm.index("if (nanoHoldsKeys\n"))
+
+    def test_an_armed_hotkey_runs_only_over_the_app(self):
+        pm = self.pm
+        self.assertIn("final boolean overApp = nanoOverApp(policyFlags);\n"
+                      "                switch (ThimsyDeviceKeys.armedPress(hotkeys, nanoAnbernicPhysicallyHeld(), overApp,\n"
+                      "                        overApp && (nanoDropInput()\n"
+                      "                                || event.getEventTimeNanos() <= nanoDropFenceNs()))) {", pm)
+        self.assertIn("case ThimsyDeviceKeys.ARMED_PRESS_NANO:", pm)
+        self.assertIn("case ThimsyDeviceKeys.ARMED_PRESS_SWALLOW:\n"
+                      "                        mNanoChordUsed = true;\n"
+                      "                        mNanoChordKeys.put(keyCode, true);\n"
+                      "                        return 0;", pm)
+        self.assertIn("case ThimsyDeviceKeys.ARMED_PRESS_HOTKEY: {", pm)

@@ -28,6 +28,7 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
+#include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
 #include "NanoScraper.h"   // nanoscraper::cacheKey for the per-game custom boxart cache path
@@ -103,6 +104,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include "NanoButtonMap.h"
 #include "NanoArcadeRemap.h"      // Game Options > Arcade Layout
+#include "NanoDsLayout.h"         // Game Options > Screen Layout (DS/3DS screen profiles)
 #include "NanoButtonMapArcade.h"
 #include "NanoPadMerge.h"
 #include "NanoPadActions.h"    // Custom Button Actions: the rules' keys and reader, shared with thimsy-padd (C-4e)
@@ -1435,6 +1437,7 @@ enum {
     QA_EXT_PAD,          // an External Controllers row: open its Player Number level (it.b = the pad's id)
     QA_EXT_PAD_SET,      // a Player Number row: ask for that number (it.b = the number)
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
+    QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2039,6 +2042,11 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     const bool kioskRow = ps3FeatureRowAvailable("Kiosk Mode");   // W40-D10: only with Applications
     if (kiosk) quickLeafItem(out, "Kiosk Mode (ON)", "Kiosk Mode", 5, "kiosk", kioskDesc.c_str());
     out.push_back(quickActionItem("Power", QA_POWER_SUBMENU, 54));
+    // The game's Button Map (wiibmap53), where its labels are changed: over a game, an emulator or a
+    // browser the map covers (not over other apps: nothing to map). After Power, so the cursor still
+    // lands where it did (D11's row after Close: Kiosk Mode or Power) until the owner says otherwise
+    // (OWNER_DECISIONS_45.md wiibmap53-8).
+    if (bmapQuickRowShown()) out.push_back(quickActionItem("Button Map", QA_BUTTON_MAP, 5));
     // Resume Audio Player: only while music plays in the background (musicTick rebuilds the
     // categories as it starts and stops).
     if (mMusicResumeShown) out.push_back(quickActionItem("Resume Audio Player", QA_RESUME_AUDIO, 3));
@@ -2080,6 +2088,50 @@ int NanoMenu::quickMenuLandingRow() const {
     const auto& items = mPs3Cats[mPs3QuickCatIdx].items;
     const bool closeFirst = !items.empty() && items[0].kind == PS3_QUICK && items[0].a == QA_CLOSE_APP;
     return nanoclose::landingRow(closeFirst, (int)items.size());
+}
+
+// Rebuilds the Quick Menu's rows (quickMenuRefresh) and keeps each cursor on the row it was on, found
+// by what the row is (kind, action and label); a row that went (the Close row) sends it to row 0, the
+// landing row when there is no Close row (D11). Rebuilt whether the Quick Menu is open or not: the
+// category's rows are what the next toggleQuickMenu shows, and in the ES-DE themes the Quick Menu is
+// never open here (esdeReturnHome emptied the stack). closerow52 (build 51 finding and its review).
+void NanoMenu::quickMenuRebuildKeepCursor() {
+    const int q = mPs3QuickCatIdx;
+    if (q < 0 || q >= (int)mPs3Cats.size()) return;
+    struct Pick { bool valid = false; int kind = 0; int a = 0; std::string label; };
+    auto pickOf = [](const std::vector<Ps3Item>& items, int sel) {
+        Pick p;
+        if (sel >= 0 && sel < (int)items.size()) {
+            p.valid = true; p.kind = items[sel].kind; p.a = items[sel].a; p.label = items[sel].label;
+        }
+        return p;
+    };
+    auto rowOf = [](const std::vector<Ps3Item>& items, const Pick& p) {
+        if (p.valid)
+            for (size_t i = 0; i < items.size(); i++)
+                if (items[i].kind == p.kind && items[i].a == p.a && items[i].label == p.label) return (int)i;
+        return 0;
+    };
+    const bool current = mPs3CatIdx == q;
+    const int catSel = q < (int)mPs3CatItemSel.size() ? mPs3CatItemSel[q] : 0;
+    const Pick catPick = pickOf(mPs3Cats[q].items, current ? mPs3ItemIdx : catSel);
+    std::vector<Pick> levelPicks;
+    for (const auto& lvl : mPs3Stack)
+        levelPicks.push_back(lvl.title == "Quick Menu" ? pickOf(lvl.items, lvl.sel) : Pick());
+    quickMenuRefresh();
+    const int sel = rowOf(mPs3Cats[q].items, catPick);
+    if (q < (int)mPs3CatItemSel.size()) mPs3CatItemSel[q] = sel;
+    if (current) {
+        mPs3ItemIdx = sel;
+        mPs3AnimItem = (float)sel; mPs3ItemAnimStart = -1.0f;
+    }
+    for (size_t i = 0; i < mPs3Stack.size() && i < levelPicks.size(); i++)
+        if (mPs3Stack[i].title == "Quick Menu") mPs3Stack[i].sel = rowOf(mPs3Stack[i].items, levelPicks[i]);
+    // The DSi / Minima carousel follows the cursor at once instead of sliding by the row that went.
+    if (current && (mNdsTheme || mMinimaTheme)) {
+        mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    }
+    mDisplayDirty = true;
 }
 
 // The Quick Menu is over an app, not the home: an app with focus for this raise (NanoFocus.h, which
@@ -2427,6 +2479,12 @@ void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {
 // state, then pushes the Power submenu - works for every theme (XMB / DSi / Minima; DSi and Minima
 // key off mNdsAtRoot + mPs3Stack, the XMB off mPs3CatIdx + mPs3Stack).
 void NanoMenu::openQuickPowerMenu() {
+    // One overlay at a time (single53): the Power menu replaces the button map, never opens under it (a
+    // map raised alone over a game left Nano's menu unprepared: it is set up now).
+    if (bmapActive()) {
+        bmapClose(false, "a power hold");
+        if (mOverlayXmbDeferred) overlayPrepareXmb(0);
+    }
     esdeOverlayCloseAll();   // the ES-DE media viewer / game information would hide it
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     if (!mPs3MenuBuilt) initPs3Menu();
@@ -2734,6 +2792,41 @@ bool NanoMenu::gameOptResolve() {
     return true;
 }
 
+// The DS/3DS screen profiles (NanoDsLayout.h, dslayout53): the console of a system whose games open
+// in WatermelonDS, SeedlessDS or Azahar (its emulator now, or a DS/3DS system's own folder). False
+// for any other system.
+static bool dsLayoutConsole(const std::string& launchPkg, const std::string& romDir, nanodsl::Console* out) {
+    bool known = false;
+    *out = nanodsl::consoleOf(launchPkg, &known);
+    if (known) return true;
+    if (!launchPkg.empty()) return false;   // another standalone emulator (DraStic ...)
+    if (romDir == "nds") { *out = nanodsl::Console::kDs; return true; }
+    if (romDir == "3ds") { *out = nanodsl::Console::k3ds; return true; }
+    return false;
+}
+
+// "Emulator's Own (changed in WatermelonDS)": the app the game opens in stood down (the user changed
+// its layout there) until a profile is picked here again.
+static std::string dsLayoutKeptNote(const nanodsl::Choices& c, const std::string& launchPkg) {
+    if (!c.kept.count(launchPkg)) return std::string();
+    const char* app = launchPkg == nanodsl::kMelonPkg ? "WatermelonDS"
+                      : launchPkg == nanodsl::kSeedlessPkg ? "SeedlessDS" : "Azahar";
+    char b[192];
+    snprintf(b, sizeof(b), trDyn("Emulator's Own (changed in %s)"), app);
+    return b;
+}
+
+// "Set in WatermelonDS (Side by Side)": the game has its own layout in WatermelonDS (its game settings,
+// or what R3 saved during the game), which wins over the choice here (dslayout53-8, Q16).
+static std::string dsLayoutMelonNote(const nanodsl::Choices& c, const std::string& launchPkg, const std::string& key,
+                                     nanodsl::Item item) {
+    std::string v;
+    if (launchPkg != nanodsl::kMelonPkg || !nanodsl::melonGameValue(c, key, item, &v)) return std::string();
+    char b[192];
+    snprintf(b, sizeof(b), trDyn("Set in WatermelonDS (%s)"), trDyn(v.c_str()));
+    return b;
+}
+
 void NanoMenu::buildGameOptions(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Game Options";
     if (!gameOptResolve()) return;
@@ -2763,6 +2856,37 @@ void NanoMenu::buildGameOptions(Ps3Level& out) {
                 "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in "
                 "RetroArch always wins.");
     }
+    // A DS or 3DS game in WatermelonDS, SeedlessDS or Azahar: its screen profile (dslayout53).
+    {
+        XmbSystem s = sys;
+        applyGameEmulator(rom, s);
+        nanodsl::Console con;
+        if (dsLayoutConsole(s.launchPkg, s.romDir, &con) && (s.launchPkg.empty() || s.isStandalone())) {
+            bool app = false;
+            nanodsl::consoleOf(s.launchPkg, &app);
+            if (app) {
+                const nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+                const std::string key = nanodsl::romKey(rom);
+                const std::string kept = dsLayoutKeptNote(c, s.launchPkg);
+                const std::string inMelon = dsLayoutMelonNote(c, s.launchPkg, key, nanodsl::Item::kLayout);
+                const std::string swapInMelon = dsLayoutMelonNote(c, s.launchPkg, key, nanodsl::Item::kSwap);
+                add("Screen Layout", "dslayout", 22,
+                    !kept.empty()       ? kept
+                    : !inMelon.empty()  ? inMelon
+                                        : std::string(trDyn(nanodsl::gameValue(c, con, key, nanodsl::Item::kLayout).c_str())),
+                    "How the two screens fill the screen: Auto picks big + little to suit the screen. "
+                    "Emulator's Own keeps the emulator's layout. Applies the next time the game starts.");
+                add("Swap Top and Bottom", "dsswap", 22,
+                    kept.empty() && !swapInMelon.empty()
+                        ? swapInMelon
+                        : std::string(trDyn(nanodsl::gameValue(c, con, key, nanodsl::Item::kSwap).c_str())),
+                    "Puts the touch screen first (big, upper or left). In Dual Screen the touch screen goes "
+                    "on the monitor and the top screen on this device, where touch then does nothing.");
+            }
+        }
+    }
+    // What each button does in this game, shown in the Button Map (wiibmap53): its edit mode for this game.
+    add("Button Labels", "buttonlabels", 5, "", "Name what each button does in this game. Shown in the Button Map.");
     add("Rename / Edit Title", "romrename", 25, "", "The name shown for this game, also used to search for its box art.");
     if (rom.rfind("content://", 0) != 0 && !(rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0))
         add("Delete Game", "romdelete", 25, "", "Delete this game's file, and its media if you choose.");
@@ -3182,6 +3306,9 @@ void NanoMenu::buildGpButtons(Ps3Level& out) {
     if (gpLeaf(out, "Neo Geo Layout", nullptr, 5))
         out.items.back().desc = "Neo Geo games' A B C D. NEOGEO mini: A left, B bottom, C top, D right. Classic: A bottom, "
                                 "B right, C left, D top.";
+    // wiictl53: Thimsy's per-game Wii Remote layouts in Dolphin (written at provisioning, NanoDolphinWii.h).
+    if (gpLeaf(out, "Wii Layouts", nullptr, 5))
+        out.items.back().desc = "Thimsy's controls for each Wii game in Dolphin. Off: Dolphin's own settings for every game.";
 }
 void NanoMenu::buildGpCalTest(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Calibrate & Test"; out.screenKind = 0;
@@ -3833,8 +3960,15 @@ void NanoMenu::gamepadCalibOpen() {
     mGpCalStep = 0;
     for (int i = 0; i < 4; i++) { mGpCalCen[i] = 0; mGpCalMin[i] = 0; mGpCalMax[i] = 0; }
     mGpCalTrigMax[0] = mGpCalTrigMax[1] = 0;
-    mGpCalDead = 8; mGpCalSens = 100;
-    mGpCalRsx = 3; mGpCalRsy = 4;   // ABS_RX / ABS_RY, retargeted in tick if absent
+    mGpCalDead = nanopadaxes::kCalibDeadzoneDefault; mGpCalSens = 100;   // NanoPadAxes.h
+    {
+        // The codes gammapad's virtual pad sends the right stick on (Z/RZ but on the 0x02fd layout):
+        // gammapad applies cal_axisN by those codes (NanoPadAxes.h, padaxes53).
+        char pid[PROPERTY_VALUE_MAX] = {};
+        property_get("persist.gammaos.gamepad.device_pid", pid, "");
+        const nanopadaxes::StickAxes rs = nanopadaxes::rightStickAxes(nanopadaxes::devicePid(pid));
+        mGpCalRsx = rs.x; mGpCalRsy = rs.y;
+    }
     mGpSelectDownMs = 0;
     mGpScreenOpenMs = mGpCalStepMs = (long)android::uptimeMillis();
     mPs3DlgBlurValid = false;                 // force a fresh frosted-wave capture on open
@@ -3845,10 +3979,6 @@ void NanoMenu::gamepadCalibOpen() {
 void NanoMenu::gpCalibTick() {
     if (!mGpCalibActive) return;
     auto raw = [&](int c){ auto it = mGpAxis.find(c); return it != mGpAxis.end() ? it->second : 0; };
-    // Retarget the right stick to Z/RZ if RX/RY never appear on this pad.
-    if (mGpAxis.find(ABS_RX) == mGpAxis.end() && mGpAxis.find(ABS_Z) != mGpAxis.end()) {
-        mGpCalRsx = ABS_Z; mGpCalRsy = ABS_RZ;
-    }
     int codes[4] = { ABS_X, ABS_Y, mGpCalRsx, mGpCalRsy };
     if (mGpCalStep == 0) {
         for (int i = 0; i < 4; i++) mGpCalCen[i] = raw(codes[i]);   // resting centre
@@ -3895,11 +4025,12 @@ void NanoMenu::gpCalibSave() {
         snprintf(val, sizeof(val), "%d,%d,%d,%d,%.3f,0", cen, mn, mx, deadRaw, sens);
         property_set(key, val);
     };
-    // Left stick -> ABS_X/ABS_Y; right stick always to the daemon's fixed ABS_RX/ABS_RY.
+    // Left stick -> ABS_X/ABS_Y; the right stick to the codes the virtual pad sends it on (ABS_Z/ABS_RZ,
+    // ABS_RX/ABS_RY on the 0x02fd layout), which gammapad's calibration is looked up by.
     save(ABS_X, mGpCalCen[0], mGpCalMin[0], mGpCalMax[0]);
     save(ABS_Y, mGpCalCen[1], mGpCalMin[1], mGpCalMax[1]);
-    save(ABS_RX, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);
-    save(ABS_RY, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);
+    save(mGpCalRsx, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);
+    save(mGpCalRsy, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);
     // Bump the config version so the gammapad daemon reloads the calibration.
     char cv[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.gamepad.config_version", cv, "0");
@@ -5736,7 +5867,8 @@ void NanoMenu::buildCatItemVisibilityList(const std::string& catId, Ps3Level& ou
 enum {
     GSF_ENABLED = 0, GSF_NAME, GSF_SHORT, GSF_LTYPE, GSF_EMULATOR, GSF_CORE, GSF_PACKAGE,
     GSF_ARGS, GSF_INTENT, GSF_EXTS, GSF_SCAN, GSF_ICON, GSF_TINT,
-    GSF_SCRAPER, GSF_SCRAPE_USER, GSF_SCRAPE_PASS, GSF_SCRAPE_NOW, GSF_CLEAR_ART, GSF_RESET, GSF_DELETE
+    GSF_SCRAPER, GSF_SCRAPE_USER, GSF_SCRAPE_PASS, GSF_SCRAPE_NOW, GSF_CLEAR_ART, GSF_RESET, GSF_DELETE,
+    GSF_DS_LAYOUT, GSF_DS_SWAP   // the DS/3DS screen profile for every game of the system (dslayout53)
 };
 
 // Per-system scraper-override row value: "Default" (inherit global) or the chosen
@@ -5777,6 +5909,19 @@ void NanoMenu::buildGameSystemEditor(int sysIdx, Ps3Level& out) {
         sys.launchType == XLT_CUSTOM_PACKAGE
             ? (sys.packageName.empty() ? "Select..." : sys.packageName)
             : (sys.coreSo.empty() ? "Select..." : sys.coreSo));
+    // WatermelonDS, SeedlessDS or Azahar: the screen profile of the system's games (NanoDsLayout.h).
+    {
+        nanodsl::Console con;
+        bool app = false;
+        nanodsl::consoleOf(sys.launchPkg, &app);
+        if (app && dsLayoutConsole(sys.launchPkg, sys.romDir, &con)) {
+            const nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+            const std::string kept = dsLayoutKeptNote(c, sys.launchPkg);
+            add("Screen Layout", GSF_DS_LAYOUT,
+                kept.empty() ? std::string(trDyn(nanodsl::systemValue(c, con, nanodsl::Item::kLayout).c_str())) : kept);
+            add("Swap Top and Bottom", GSF_DS_SWAP, trDyn(nanodsl::systemValue(c, con, nanodsl::Item::kSwap).c_str()));
+        }
+    }
     if (sys.launchType != XLT_CUSTOM_PACKAGE)
         add("Core (.so)", GSF_CORE, sys.coreSo.empty() ? "(none)" : sys.coreSo);
     if (sys.launchType == XLT_CUSTOM_PACKAGE)
@@ -5856,6 +6001,25 @@ void NanoMenu::gsEditField(int field) {
         case GSF_CLEAR_ART:    gsOpenClearArtConfirm(); return;
         case GSF_RESET:   gsOpenResetConfirm(); return;
         case GSF_DELETE:  gsOpenRemoveConfirm(idx); return;
+        case GSF_DS_LAYOUT:
+        case GSF_DS_SWAP: {
+            // The system's screen profile, stored now and written into the app at its next launch.
+            nanodsl::Console con;
+            if (dsLayoutConsole(mXmbSystems[idx].launchPkg, mXmbSystems[idx].romDir, &con)) {
+                nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+                const nanodsl::Item item = field == GSF_DS_LAYOUT ? nanodsl::Item::kLayout : nanodsl::Item::kSwap;
+                nanodsl::cycleSystem(&c, con, item);
+                if (!nanodsl::saveChoices(nanodsl::kChoicesFile, c)) ALOGW("NanoMenu: %s not written", nanodsl::kChoicesFile);
+            }
+            if (!mPs3Stack.empty()) {
+                const int keep = mPs3Stack.back().sel;
+                buildGameSystemEditor(idx, mPs3Stack.back());
+                mPs3Stack.back().sel = keep;
+            }
+            ps3Sfx(PS3_SFX_OK);
+            mDisplayDirty = true;
+            return;
+        }
         default: break;
     }
     // Text fields (prefilled OSK).
@@ -7149,6 +7313,30 @@ void NanoMenu::ps3XmbSelect() {
                             buildGameOptions(mPs3Stack.back());
                             mPs3Stack.back().sel = keep;
                         }
+                    } else if (act == "dslayout" || act == "dsswap") {
+                        // The game's screen profile (NanoDsLayout.h): stored now, written into the app at
+                        // the next launch (an app that is running would save its own over it).
+                        XmbSystem s = mXmbSystems[mGameOptSys];
+                        applyGameEmulator(mGameOptPath, s);
+                        nanodsl::Console con;
+                        if (dsLayoutConsole(s.launchPkg, s.romDir, &con)) {
+                            nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+                            const nanodsl::Item item = act == "dslayout" ? nanodsl::Item::kLayout : nanodsl::Item::kSwap;
+                            const std::string key = nanodsl::romKey(mGameOptPath);
+                            nanodsl::cycleGame(&c, con, key, item);
+                            if (!nanodsl::saveChoices(nanodsl::kChoicesFile, c))
+                                ALOGW("NanoMenu: %s not written", nanodsl::kChoicesFile);
+                            showXmbMessage(trDyn(item == nanodsl::Item::kLayout ? "Screen Layout" : "Swap Top and Bottom"),
+                                           std::string(trDyn(nanodsl::gameValue(c, con, key, item).c_str())) + " - "
+                                               + trDyn("Applies the next time the game starts"), 200);
+                        }
+                        if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.back())) {
+                            int keep = mPs3Stack.back().sel;
+                            buildGameOptions(mPs3Stack.back());
+                            mPs3Stack.back().sel = keep;
+                        }
+                    } else if (act == "buttonlabels") {
+                        bmapOpenGameLabels(mGameOptSys, mGameOptPath);   // the map in edit mode (wiibmap53)
                     } else if (act == "esdefav") {
                         esdeToggleFavoriteRom(mGameOptPath, mGameOptSys);
                     } else if (act == "rominfo" && (mEsdeTheme || mEsdeSettingsMinima)) {
@@ -7641,6 +7829,7 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_BRIGHTNESS:   mPs3BrightSlider = true; mShowBrightnessBar = true; mBrightnessBarTimer = 90; return;
                 case QA_PERFORMANCE:  openPerformanceChooser(); return;
                 case QA_CLOSE_APP:    overlayCloseChosen(); return;  // the firmware asks first (D12)
+                case QA_BUTTON_MAP:   bmapOpenFromQuickMenu(); mDisplayDirty = true; return;   // wiibmap53
                 case QA_PANEL_APP_BACK:
                     panelAppBack();
                     return;
@@ -10263,6 +10452,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"ABXY Swap", SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0", "0:Off,1:On"},
     // The Neo Geo games' layout (D2, NanoArcadeRemap.h kNeoLayoutProp): NEOGEO mini by default.
     {"Neo Geo Layout", SettingSource::kProp, "persist.gammaos.nano.neogeo_layout", "mini", "mini:NEOGEO mini,classic:Classic"},
+    // Thimsy's per-game Wii Remote layouts in Dolphin (NanoDolphinWii.h, wiictl53): on by default.
+    {"Wii Layouts", SettingSource::kProp, "persist.gammaos.dolphin.wii_layouts", "1", "0:Off,1:On"},
     {"Invert Left Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0", "0:Off,1:On"},
     {"Invert Right Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_right", "0", "0:Off,1:On"},
     {"Analog to D-Pad", SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0", "0:Off,1:On"},
@@ -13458,9 +13649,14 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
-                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3.
+                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
+                    // and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8): provisioning
+                    // runs raComboSync first, then the rules.
                     if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
-                        std::thread([] { nanohotkeys::raComboSync(); }).detach();
+                        std::thread([] { nanohotkeys::provision(""); }).detach();
+                    // Wii Layouts: Thimsy's game files written or removed now (provisioning runs the step).
+                    if (!strcmp(b->key, "persist.gammaos.dolphin.wii_layouts"))
+                        std::thread([] { nanohotkeys::provision(""); }).detach();
                     esdeStoreSettingChanged(b->key);   // one ES-DE has too goes to its es_settings.xml
                     mPs3BindCache[b->label] = v;
                     for (const auto& o : kPs3Bindings)   // other rows on the same setting (DPAD/Analog Swap)
@@ -15520,18 +15716,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
             if (mPs3OptCtxPayload.empty()) return;
             if (panelLaunch(mPs3OptCtxPayload)) return;
             if (mOverlayMode) { overlayLaunchPackage(mPs3OptCtxPayload); return; }
-            if (!isLaunchReady()) { showLaunchBusyToast(); return; }
-            commitLaunch(LaunchTuple()
-                    .app(mPs3OptCtxPayload.c_str())
-                    .launchedPkg(mPs3OptCtxPayload.c_str())
-                    .romPath("")
-                    .core(""));
-            property_set("persist.gammaos.nano.qr_prepared", "0");
-            property_set("persist.gammaos.nano.qr_core", "");
-            property_set("sys.gammaos.nano.return_apps", "1");
-            armAppLaunchTrigger();
-            commitLaunch(LaunchTuple().dropInput("1"));
-            mWaitForRelease = true;
+            launchInstalledApp(mPs3OptCtxPayload, true);   // an app in plainAppComponent (Flycast) by its component
         }
         return;
     }

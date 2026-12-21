@@ -239,7 +239,7 @@ class Framework(Sections):
         chord = pwm[start:pwm.index("told to Nano", start)]
         self.assertNotIn("sys.gammaos.nano.focus.display", chord)
         self.assertNotIn("screenChordOverApp", chord)
-        self.assertIn("&& nanoFunctionOverApp(policyFlags, mNanoChordArmed && mNanoChordHome)\n", chord)
+        self.assertIn("&& nanoFunctionOverApp(policyFlags, mNanoFnHoldHome)\n", chord)
 
 
 class MainScreen(Sections):
@@ -354,8 +354,10 @@ class MainScreen(Sections):
         # Keep This Main Screen? ends a second before system_server's trial, counted from when
         # system_server answered, not from when Nano took the answer.
         mm = self.added(NANO + "NanoMenuMonitorMode.cpp")
-        self.assertIn("mMainDoneMs = (long)android::uptimeMillis();", mm)
-        self.assertIn("const long end = doneMs + 1000L * std::min(std::max(secs - 1, 1), kTrialSecs);", mm)
+        self.assertIn("const long doneMs = (long)android::uptimeMillis();", mm)
+        self.assertIn("mMainDoneMs = doneMs;", mm)
+        # one formula for the prompt's end (swapPromptEndMs), shared with the refreeze time
+        self.assertIn("const long end = nanoscreen::swapPromptEndMs(secs, doneMs, kTrialSecs);", mm)
         self.assertIn("if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {", mm)
         self.assertIn("mMainTrialEndMs = endMs;", mm)
 
@@ -391,7 +393,7 @@ class MainScreen(Sections):
                       '                                           property_get_int32("sys.gammaos.display.second", -1));',
                       mon)
         self.assertIn('nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);', mon)
-        self.assertIn("mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game));", mon)
+        self.assertIn("if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", mon)
         # The game named: an emulator's, or an Android game (an app Android Games lists); a game
         # Nano can't name is refused in Nano, never sent unnamed.
         self.assertIn('if (property_get_bool("sys.gammaos.drastic_nano.session", false) || (romGame && !named)) {',

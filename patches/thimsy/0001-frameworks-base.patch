@@ -2387,6 +2387,256 @@ index c9c9e62749f..b1a43004793 100644
  TYPED_TEST(MtpFfsHandleTest, testMtpControl) {
      EXPECT_TRUE(this->handle->writeDescriptors(false));
      struct desc_v2 desc;
+diff --git a/frameworks/av/services/audioflinger/AudioFlinger.cpp b/frameworks/av/services/audioflinger/AudioFlinger.cpp
+index 725e5a6de86..85eb8fe8cca 100644
+--- a/frameworks/av/services/audioflinger/AudioFlinger.cpp
++++ b/frameworks/av/services/audioflinger/AudioFlinger.cpp
+@@ -23,6 +23,7 @@
+ 
+ #include "Configuration.h"
+ #include "AudioFlinger.h"
++#include "ThimsyFrozenUids.h"
+ 
+ //#define BUFLOG_NDEBUG 0
+ #include <afutils/BufLog.h>
+@@ -78,6 +79,14 @@
+ #define ALOGVV(a...) do { } while(0)
+ #endif
+ 
++namespace thimsy {
++// Thimsy: the apps Nano's overlay has frozen (ThimsyFrozenUids.h).
++FrozenUids& frozenUids() {
++    static FrozenUids sFrozen;
++    return sFrozen;
++}
++}  // namespace thimsy
++
+ namespace android {
+ 
+ using ::android::base::StringPrintf;
+@@ -1795,6 +1804,15 @@ status_t AudioFlinger::setParameters(audio_io_handle_t ioHandle, const String8&
+         return PERMISSION_DENIED;
+     }
+ 
++    // Thimsy: system_server's ThimsyAppControl telling which app Nano's overlay froze or thawed
++    // (ThimsyFrozenUids.h). Handled here without a lock; never passed on to the HAL.
++    if (ioHandle == AUDIO_IO_HANDLE_NONE
++            && isAudioServerOrSystemServerUid(IPCThreadState::self()->getCallingUid())
++            && thimsy::frozenUids().handleParameter(keyValuePairs.c_str())) {
++        ALOGI("Thimsy: %s", keyValuePairs.c_str());
++        return NO_ERROR;
++    }
++
+     String8 filteredKeyValuePairs = keyValuePairs;
+     filterReservedParameters(filteredKeyValuePairs, IPCThreadState::self()->getCallingUid());
+ 
+diff --git a/frameworks/av/services/audioflinger/ThimsyFrozenUids.h b/frameworks/av/services/audioflinger/ThimsyFrozenUids.h
+new file mode 100644
+index 00000000000..6afed4b5d05
+--- /dev/null
++++ b/frameworks/av/services/audioflinger/ThimsyFrozenUids.h
+@@ -0,0 +1,120 @@
++/*
++ * Thimsy: the apps Nano's overlay has frozen (system_server's ThimsyAppControl, cgroup freezer).
++ *
++ * A frozen app cannot refill its tracks. Without this, AudioFlinger counts the empty underruns down
++ * (kMaxTrackRetries, about 1 s) and disables the track; the app has to notice that after the thaw
++ * and start the track again. AAudio and Oboe apps (ARMSX2, Dolphin) cannot be paused through
++ * IPlayer (AAudio's PlayerBase pause is a stub), so their tracks keep running into the freeze.
++ * While a uid is frozen, its tracks' empty underruns do not count: the track stays in the mixer and
++ * plays silence, and the sound carries on the moment the app is thawed (armsnd53, build 52 ARMSX2).
++ *
++ * system_server sends AudioSystem.setParameters("thimsy_frozen_uid=<uid>") before the freeze and
++ * "thimsy_thawed_uid=<uid>" after the thaw; "thimsy_thawed_uid=all" when ThimsyAppControl starts (a
++ * restarted system_server froze nothing yet, so nothing held from before stays held). Header-only with no Android types, so the host test
++ * (tests/fixtures/audioflinger/ThimsyFrozenUids_test.cpp) runs the shipped file.
++ */
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace thimsy {
++
++class FrozenUids {
++public:
++    static constexpr int kSlots = 4;   // Nano freezes one app at a time; room for a few to overlap.
++    static constexpr int32_t kNone = -1;
++
++    FrozenUids() {
++        for (auto& s : mSlots) s.store(kNone, std::memory_order_relaxed);
++    }
++
++    // The uid is frozen: its tracks' empty underruns stop counting. false: no slot left (the uid is
++    // then treated as running, as before this existed).
++    bool freeze(int32_t uid) {
++        if (uid < 0) return false;
++        if (holds(uid)) return true;
++        for (auto& s : mSlots) {
++            int32_t expected = kNone;
++            if (s.compare_exchange_strong(expected, uid, std::memory_order_release)) return true;
++        }
++        return false;
++    }
++
++    // The uid is thawed (or gone): its tracks count their underruns again.
++    void thaw(int32_t uid) {
++        if (uid < 0) return;
++        for (auto& s : mSlots) {
++            int32_t expected = uid;
++            s.compare_exchange_strong(expected, kNone, std::memory_order_release);
++        }
++    }
++
++    // Every uid is thawed: system_server (re)started and has frozen nothing yet.
++    void thawAll() {
++        for (auto& s : mSlots) s.store(kNone, std::memory_order_release);
++    }
++
++    // Asked only when a track has an empty underrun, never per frame otherwise.
++    bool holds(int32_t uid) const {
++        if (uid < 0) return false;
++        for (const auto& s : mSlots) {
++            if (s.load(std::memory_order_acquire) == uid) return true;
++        }
++        return false;
++    }
++
++    // "thimsy_frozen_uid=<n>", "thimsy_thawed_uid=<n>" or "thimsy_thawed_uid=all", alone (what system_server sends). true: it
++    // was one of them and is handled (the HAL never sees it); false: anything else, untouched.
++    bool handleParameter(const char* kv) {
++        if (kv == nullptr) return false;
++        static constexpr char kFrozen[] = "thimsy_frozen_uid=";
++        static constexpr char kThawed[] = "thimsy_thawed_uid=";
++        const bool frozen = std::strncmp(kv, kFrozen, sizeof(kFrozen) - 1) == 0;
++        const bool thawed = !frozen && std::strncmp(kv, kThawed, sizeof(kThawed) - 1) == 0;
++        if (!frozen && !thawed) return false;
++        const char* num = kv + (frozen ? sizeof(kFrozen) : sizeof(kThawed)) - 1;
++        if (thawed && (std::strcmp(num, "all") == 0 || std::strcmp(num, "all;") == 0)) {
++            thawAll();
++            return true;
++        }
++        int32_t uid = 0;
++        if (!parseUid(num, &uid)) return true;   // ours but malformed: dropped, never sent to the HAL
++        if (frozen) {
++            freeze(uid);
++        } else {
++            thaw(uid);
++        }
++        return true;
++    }
++
++    // Decimal 0..INT32_MAX, nothing after it (an optional ';' ends a key-value list).
++    static bool parseUid(const char* s, int32_t* out) {
++        if (s == nullptr || *s < '0' || *s > '9') return false;
++        int64_t v = 0;
++        for (; *s >= '0' && *s <= '9'; ++s) {
++            v = v * 10 + (*s - '0');
++            if (v > INT32_MAX) return false;
++        }
++        if (*s == ';') ++s;
++        if (*s != '\0') return false;
++        *out = static_cast<int32_t>(v);
++        return true;
++    }
++
++private:
++    std::atomic<int32_t> mSlots[kSlots];
++};
++
++// The one AudioFlinger uses (defined in AudioFlinger.cpp).
++FrozenUids& frozenUids();
++
++// An empty underrun of a track of uid: does it count toward disabling the track? Not while the app
++// is frozen by Nano.
++inline bool underrunCounts(const FrozenUids& frozen, int32_t uid) {
++    return !frozen.holds(uid);
++}
++
++}  // namespace thimsy
+diff --git a/frameworks/av/services/audioflinger/Threads.cpp b/frameworks/av/services/audioflinger/Threads.cpp
+index 94baf082922..bdbf39b6cc9 100644
+--- a/frameworks/av/services/audioflinger/Threads.cpp
++++ b/frameworks/av/services/audioflinger/Threads.cpp
+@@ -21,6 +21,7 @@
+ #define ATRACE_TAG ATRACE_TAG_AUDIO
+ 
+ #include "Threads.h"
++#include "ThimsyFrozenUids.h"
+ 
+ #include "Client.h"
+ #include "IAfEffect.h"
+@@ -6554,7 +6555,11 @@ PlaybackThread::mixer_state MixerThread::prepareTracks_l(
+                         break;
+                     }
+                     // there has recently been an "empty" underrun: decrement the retry counter
+-                    if (--(track->retryCount()) > 0) {
++                    // Thimsy: not while Nano's overlay has the app frozen (ThimsyFrozenUids.h):
++                    // the track stays in the mixer, plays silence, and is never disabled.
++                    if (!thimsy::underrunCounts(thimsy::frozenUids(),
++                                static_cast<int32_t>(track->uid()))
++                            || --(track->retryCount()) > 0) {
+                         break;
+                     }
+                     // indicate to client process that the track was disabled because of underrun;
+@@ -7035,7 +7040,13 @@ PlaybackThread::mixer_state MixerThread::prepareTracks_l(
+             } else {
+                 // No buffers for this track. Give it a few chances to
+                 // fill a buffer, then remove it from active list.
+-                if (--(track->retryCount()) <= 0) {
++                // Thimsy: no chance is used up while Nano's overlay has the app frozen
++                // (ThimsyFrozenUids.h): the track stays, and is never disabled. Nor does it make
++                // the mixer wait for it (MIXER_TRACKS_ENABLED) for the whole overlay: a frozen app
++                // fills nothing, and the other tracks on this output mix as if it were not there.
++                const bool thimsyCounts = thimsy::underrunCounts(thimsy::frozenUids(),
++                        static_cast<int32_t>(track->uid()));
++                if (thimsyCounts && --(track->retryCount()) <= 0) {
+                     ALOGI("BUFFER TIMEOUT: remove(%d) from active list on thread %p",
+                             trackId, this);
+                     tracksToRemove->add(track);
+@@ -7045,8 +7056,8 @@ PlaybackThread::mixer_state MixerThread::prepareTracks_l(
+                 // If one track is not ready, mark the mixer also not ready if:
+                 //  - the mixer was ready during previous round OR
+                 //  - no other track is ready
+-                } else if (mMixerStatusIgnoringFastTracks == MIXER_TRACKS_READY ||
+-                                mixerStatus != MIXER_TRACKS_READY) {
++                } else if (thimsyCounts && (mMixerStatusIgnoringFastTracks == MIXER_TRACKS_READY ||
++                                mixerStatus != MIXER_TRACKS_READY)) {
+                     mixerStatus = MIXER_TRACKS_ENABLED;
+                 }
+             }
+diff --git a/frameworks/av/services/audioflinger/Tracks.cpp b/frameworks/av/services/audioflinger/Tracks.cpp
+index 4d0782136d6..dc4ac60f567 100644
+--- a/frameworks/av/services/audioflinger/Tracks.cpp
++++ b/frameworks/av/services/audioflinger/Tracks.cpp
+@@ -1885,7 +1885,14 @@ void Track::signalClientFlag(int32_t flag)
+     // FIXME should use proxy, and needs work
+     audio_track_cblk_t* cblk = mCblk;
+     android_atomic_or(flag, &cblk->mFlags);
+-    android_atomic_release_store(0x40000000, &cblk->mFutex);
++    // Thimsy: the wake bit is set, as ServerProxy::releaseBuffer does, instead of storing a fixed
++    // value. A client thread frozen by Nano's overlay (cgroup freezer) is out of its FUTEX_WAIT when
++    // the wake below comes, so the wake is lost; at the thaw the kernel restarts the same wait with
++    // the same expected value. A fixed store equals that value from the second disable on (the
++    // client's expected value is the fixed value after the first), and the thread then sleeps for
++    // good: the track stays disabled and the app is silent (ARMSX2, build 52). With the bit set,
++    // the word never equals what a waiting client expects, and the restarted wait returns at once.
++    android_atomic_or(CBLK_FUTEX_WAKE, &cblk->mFutex);
+     // client is not in server, so FUTEX_WAKE is needed instead of FUTEX_WAKE_PRIVATE
+     (void) syscall(__NR_futex, &cblk->mFutex, FUTEX_WAKE, INT_MAX);
+ }
+@@ -2909,7 +2916,8 @@ void RecordTrack::invalidate()
+     // FIXME should use proxy, and needs work
+     audio_track_cblk_t* cblk = mCblk;
+     android_atomic_or(CBLK_INVALID, &cblk->mFlags);
+-    android_atomic_release_store(0x40000000, &cblk->mFutex);
++    // Thimsy: the wake bit, not a fixed value (Track::signalClientFlag).
++    android_atomic_or(CBLK_FUTEX_WAKE, &cblk->mFutex);
+     // client is not in server, so FUTEX_WAKE is needed instead of FUTEX_WAKE_PRIVATE
+     (void) syscall(__NR_futex, &cblk->mFutex, FUTEX_WAKE, INT_MAX);
+ }
 diff --git a/frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java b/frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java
 index 3e585a2d051..6f5ea6f09e7 100644
 --- a/frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java
@@ -2444,10 +2694,10 @@ index d0d8b6ca660..2a2960f77b8 100644
          "libaudioclient",   // direct music-stream volume on the VOL keys (OverlayMenu::adjustVolume)
 diff --git a/frameworks/base/cmds/drastic-nano/DnButtonMap.cpp b/frameworks/base/cmds/drastic-nano/DnButtonMap.cpp
 new file mode 100644
-index 00000000000..d9a8015a532
+index 00000000000..a0b3a75b01c
 --- /dev/null
 +++ b/frameworks/base/cmds/drastic-nano/DnButtonMap.cpp
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,235 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2478,6 +2728,7 @@ index 00000000000..d9a8015a532
 +#include <vector>
 +
 +#include "InputMap.h"
++#include "NanoButtonLabels.h"
 +#include "NanoButtonMap.h"
 +#include "NanoButtonMapArt.h"
 +#include "NanoButtonMapNav.h"
@@ -2560,6 +2811,16 @@ index 00000000000..d9a8015a532
 +    ctx.romPath = romPath;
 +    bmap::ReaderEnv env;
 +    env.prop = prop;
++    // The game's labels (wiibmap53), read only: Nano writes them (Quick Menu > Button Map over this game,
++    // or Game Options > Button Labels). drastic-nano runs as root: the card's own mount when the library
++    // is on the card.
++    const std::string labelsPath = bmap::labels::labelsPath(prop(bmap::labels::kEsdeProp), true);
++    env.labelsFor = [labelsPath](const std::string& key) {
++        bmap::labels::LabelMap m;
++        bmap::labels::readLabels(labelsPath, key, &m);
++        return m;
++    };
++    env.labelsWritable = false;
 +    bmap::MapResult r = bmap::build(env, ctx, s.pad, s.cat);
 +    // drastic-nano has its own save, load and fast forward (InputMap.cpp hotkey()), and no rewind.
 +    std::vector<bmap::HotkeyRow> rows = bmap::chordRows(
@@ -2868,7 +3129,7 @@ index 191c2851488..23917f3c5f5 100644
 +
  } // namespace drastic_nano
 diff --git a/frameworks/base/cmds/drastic-nano/InputMap.cpp b/frameworks/base/cmds/drastic-nano/InputMap.cpp
-index 69bda59260d..fa19cc411fa 100644
+index 69bda59260d..e813134f949 100644
 --- a/frameworks/base/cmds/drastic-nano/InputMap.cpp
 +++ b/frameworks/base/cmds/drastic-nano/InputMap.cpp
 @@ -15,6 +15,7 @@
@@ -2879,21 +3140,23 @@ index 69bda59260d..fa19cc411fa 100644
  #include <atomic>
  
  #include <cutils/properties.h>
-@@ -23,6 +24,9 @@
+@@ -23,6 +24,10 @@
  
  #include "DrasticRunner.h"
  #include "DrasticSettings.h"
 +#include "NanoAbxy.h"
 +#include "NanoButtonMap.h"
 +#include "NanoDeviceKeys.h"
++#include "NanoTriggerKeys.h"
  
  namespace android {
  namespace drastic_input {
-@@ -124,8 +128,12 @@ void scanInputDevices(InputState* st) {
+@@ -124,8 +129,13 @@ void scanInputDevices(InputState* st) {
          std::string p = std::string("/dev/input/") + e->d_name;
          int fd = open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
          if (fd < 0) continue;
 +        nanoabxy::forget(fd);
++        nanotrig::forget(fd);
          char name[64] = {};
          ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
 +        // The vendor joypad driver's "virtual_gamepad" is a touchscreen of its own (it turns buttons into
@@ -2902,7 +3165,7 @@ index 69bda59260d..fa19cc411fa 100644
  
          // Touch panel detection. The known DRM unit names its panel
          // "gt9xx-0", but an arbitrary device (the SurfaceFlinger handhelds)
-@@ -171,8 +179,10 @@ void scanInputDevices(InputState* st) {
+@@ -171,8 +181,10 @@ void scanInputDevices(InputState* st) {
              // foreground app and leaves power entirely to PhoneWindowManager, so
              // it clears admitPowerKey and a power-only node is not opened here.
              const bool powerAdmit = st->admitPowerKey && has(KEY_POWER);
@@ -2914,7 +3177,7 @@ index 69bda59260d..fa19cc411fa 100644
                  st->fds.push_back(fd);
                  // Read axis calibration for any sticks / triggers on
                  // this device. Missing axes leave the struct at
-@@ -446,6 +456,48 @@ void updateTouchCursor(InputState* st) {
+@@ -446,6 +458,48 @@ void updateTouchCursor(InputState* st) {
      if (st->cursorY > 191.0f) st->cursorY = 191.0f;
  }
  
@@ -2963,7 +3226,7 @@ index 69bda59260d..fa19cc411fa 100644
  // Map digital press/release of an Android keycode into nav/action
  // flags for this frame. Returns true if handled so the caller can
  // skip the default DS-button path.
-@@ -468,6 +520,165 @@ bool dispatchNav(int androidKc, bool pressed, InputActions* out) {
+@@ -468,6 +522,165 @@ bool dispatchNav(int androidKc, bool pressed, InputActions* out) {
      }
  }
  
@@ -3129,7 +3392,7 @@ index 69bda59260d..fa19cc411fa 100644
  } // anonymous namespace
  
  void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
-@@ -510,6 +721,13 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -510,14 +723,25 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
          st->hat0xPrev = 0;
          st->hat0yPrev = 0;
          st->btnL2 = st->btnR2 = st->btnL3 = st->btnR3 = false;
@@ -3143,15 +3406,20 @@ index 69bda59260d..fa19cc411fa 100644
          ALOGI("DrasticNano::input: /dev/input changed, rescanned (%zu -> %zu nodes)",
                before, st->fds.size() + st->touchFds.size());
      }
-@@ -518,6 +736,7 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+ 
+     // ---- Drain gamepad event devices ----
++    // A pad with a trigger axis and no trigger key (gammapad's virtual pad: ABS_BRAKE/ABS_GAS only) gets
++    // its BTN_TL2/BTN_TR2 press at half a pull and release below 37.5% here (NanoTriggerKeys.h), so swap
++    // screens and fast forward (slots 16/17 = 104/105), the hotkeys and the cheats page take the trigger.
      for (int fd : st->fds) {
          struct input_event ev;
-         while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
+-        while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
++        while (nanotrig::readEvent(fd, &ev)) {
 +            nanoabxy::unswap(fd, ev);   // by print, for the overlay; the game's code is gameCode below
              if ((ev.type == EV_KEY && ev.value == 1 && ev.code != KEY_POWER) ||
                  (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y) &&
                   ev.value != 0)) {
-@@ -552,18 +771,47 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -552,18 +776,47 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
              }
              if (ev.type == EV_KEY) {
                  const bool pressed = (ev.value != 0);
@@ -3206,7 +3474,7 @@ index 69bda59260d..fa19cc411fa 100644
                      }
                      continue;
                  }
-@@ -591,6 +839,85 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -591,6 +844,85 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                      continue;
                  }
  
@@ -3292,7 +3560,7 @@ index 69bda59260d..fa19cc411fa 100644
                  if (ev.code == KEY_BACK) {
                      // Short / long press state tracked via backPressStartMs.
                      if (pressed && !st->backWasDown) {
-@@ -630,7 +957,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -630,7 +962,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                  if (overlayOpen) {
                      // Route keys to overlay nav. Dispatch edge events
                      // only on press.
@@ -3310,7 +3578,7 @@ index 69bda59260d..fa19cc411fa 100644
                      continue;
                  }
  
-@@ -644,40 +980,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -644,40 +985,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                      // Legacy hardcoded mapping for pads that have no
                      // user remap set yet. Matches the pre-overlay
                      // behavior.
@@ -3356,7 +3624,7 @@ index 69bda59260d..fa19cc411fa 100644
                      } else {
                          switch (action) {
                          // Fast-forward is a TOGGLE: flip ffToggled on the
-@@ -724,6 +1036,18 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -724,6 +1041,18 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                          // backPressStartMs/backWasDown state so the
                          // shared hold check below fires exitRequested.
                          case 20:
@@ -3375,7 +3643,7 @@ index 69bda59260d..fa19cc411fa 100644
                              if (pressed && !st->backWasDown) {
                                  st->backPressStartMs =
                                          android::elapsedRealtime();
-@@ -731,7 +1055,9 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -731,7 +1060,9 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                              if (!pressed && st->backWasDown) {
                                  int64_t held = android::elapsedRealtime() -
                                                 st->backPressStartMs;
@@ -3386,7 +3654,7 @@ index 69bda59260d..fa19cc411fa 100644
                                      out->menuToggle = true;
                                  }
                                  st->backPressStartMs = 0;
-@@ -745,6 +1071,12 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -745,6 +1076,12 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
              } else if (ev.type == EV_ABS) {
                  switch (ev.code) {
                  case ABS_HAT0X: {
@@ -3399,7 +3667,7 @@ index 69bda59260d..fa19cc411fa 100644
                      // Clear both horizontal dpad bits, then set based
                      // on sign.
                      st->dsBtnMask &= ~(DrasticRunner::kDsBtnLeft |
-@@ -765,6 +1097,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -765,6 +1102,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                      break;
                  }
                  case ABS_HAT0Y: {
@@ -3411,7 +3679,16 @@ index 69bda59260d..fa19cc411fa 100644
                      st->dsBtnMask &= ~(DrasticRunner::kDsBtnUp |
                                          DrasticRunner::kDsBtnDown);
                      if (ev.value < 0) st->dsBtnMask |= DrasticRunner::kDsBtnUp;
-@@ -789,6 +1126,17 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -783,12 +1125,26 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+                 case ABS_RY: st->axRY.raw = ev.value; st->axRY.seen = true; break;
+                 case ABS_Z:  st->axLZ.raw = ev.value; st->axLZ.seen = true; break;
+                 case ABS_RZ: st->axRZ.raw = ev.value; st->axRZ.seen = true; break;
++                // The analog triggers: their L2/R2 presses come from readEvent above; the DS has no
++                // analog trigger to give the pull to.
++                case ABS_BRAKE: case ABS_GAS: break;
+                 default: break;
+                 }
+             }
          }
      }
  
@@ -3429,7 +3706,7 @@ index 69bda59260d..fa19cc411fa 100644
      // Long-press exit detection. Fires when BACK has been held longer
      // than longBackMs; short-press was already handled on release.
      if (st->backPressStartMs > 0) {
-@@ -810,11 +1158,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -810,11 +1166,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
              st->powerHoldFired = true;
          }
      }
@@ -3444,10 +3721,20 @@ index 69bda59260d..fa19cc411fa 100644
          if (held >= powerOffHoldMs) {
              ALOGI("DrasticNano::input: KEY_POWER held %lldms -> power off",
 diff --git a/frameworks/base/cmds/drastic-nano/InputMap.h b/frameworks/base/cmds/drastic-nano/InputMap.h
-index b51c7347a1f..b9d910d8c3a 100644
+index b51c7347a1f..95f89e01677 100644
 --- a/frameworks/base/cmds/drastic-nano/InputMap.h
 +++ b/frameworks/base/cmds/drastic-nano/InputMap.h
-@@ -23,9 +23,11 @@
+@@ -5,7 +5,8 @@
+  * pollInput/scanInputDevices logic inlined in main.cpp. Adds:
+  *
+  *   - analog stick axes (ABS_X/Y + ABS_RX/RY)
+- *   - analog triggers (ABS_Z / ABS_RZ) and digital (BTN_TL2/TR2)
++ *   - analog triggers (ABS_Z / ABS_RZ) and digital (BTN_TL2/TR2); a pad with only trigger
++ *     axes (ABS_BRAKE / ABS_GAS) gets its BTN_TL2/TR2 from them (NanoTriggerKeys.h)
+  *   - thumb buttons (BTN_THUMBL / BTN_THUMBR, aka L3/R3)
+  *   - a keycode -> action-index map derived from the user's drastic
+  *     SharedPreferences (_KeyMapConfigs_0_*)
+@@ -23,9 +24,11 @@
  #include <cstdint>
  #include <string>
  #include <unordered_map>
@@ -3459,7 +3746,7 @@ index b51c7347a1f..b9d910d8c3a 100644
  
  namespace android {
  namespace drastic_input {
-@@ -109,6 +111,21 @@ struct InputState {
+@@ -109,6 +112,21 @@ struct InputState {
      // detects the press so one physical press = one toggle. (btnFastFwd is
      // kept only for any code that still reads the raw held state.)
      bool ffToggled = false;
@@ -3481,7 +3768,7 @@ index b51c7347a1f..b9d910d8c3a 100644
      bool ffWasDown = false;
      bool btnFastFwd = false;
  
-@@ -189,6 +206,11 @@ struct InputActions {
+@@ -189,6 +207,11 @@ struct InputActions {
      bool pageSkipNext = false; // R2 - overlay list page-skip down (cheats page)
      bool navX = false;       // X (BTN_NORTH) - OSK backspace
      bool navStart = false;   // Start - OSK submit
@@ -3493,7 +3780,7 @@ index b51c7347a1f..b9d910d8c3a 100644
  
      // Held LEVEL of the dpad/stick directions (true the whole time the
      // direction is down, not just on the press edge). The overlay
-@@ -201,7 +223,7 @@ struct InputActions {
+@@ -201,7 +224,7 @@ struct InputActions {
      bool navRightHeld = false;
  
      // In-app volume / brightness adjust (from the volume keys: VOL alone =
@@ -3983,7 +4270,7 @@ index 7e5d241ca02..dd9680aa4ff 100644
  
  # drastic-nano exit trigger. drastic-nano sets session_done=1 on
 diff --git a/frameworks/base/cmds/drastic-nano/main.cpp b/frameworks/base/cmds/drastic-nano/main.cpp
-index 2ff1dad7970..89bb33a9256 100644
+index 2ff1dad7970..06af0f512d4 100644
 --- a/frameworks/base/cmds/drastic-nano/main.cpp
 +++ b/frameworks/base/cmds/drastic-nano/main.cpp
 @@ -41,6 +41,7 @@
@@ -4002,12 +4289,13 @@ index 2ff1dad7970..89bb33a9256 100644
  #include "NanoMenuDrm.h"
  #include "NanoI18n.h"
  #include "OverlayGfx.h"
-@@ -107,12 +109,30 @@
+@@ -107,12 +109,31 @@
  #include "DisplayBackend.h"
  #include "SfDisplayBackend.h"
  #include "DsScreenLayout.h"
 +#include "DnButtonMap.h"
 +#include "NanoAbxy.h"
++#include "NanoTriggerKeys.h"
  
  // libEGL (ANDROID_API): names the on-disk file for the driver program cache.
  namespace android { void egl_set_cache_filename(const char* filename); }
@@ -4033,7 +4321,7 @@ index 2ff1dad7970..89bb33a9256 100644
  namespace {
  
  // Load the shared nano UI translations for the current system locale so the
-@@ -135,7 +155,10 @@ void initDrasticLocale() {
+@@ -135,7 +156,10 @@ void initDrasticLocale() {
      // Shipped resource languages (see frameworks/base/cmds/gammaos-nano/ps3xmb/i18n).
      static const char* kShipped[] = {
          "es", "fr", "de", "it", "pt", "nl", "ru", "ja", "ko", "ar", "tr", "pl",
@@ -4044,7 +4332,7 @@ index 2ff1dad7970..89bb33a9256 100644
      const char* code = "en";
      if (strcmp(lang, "zh") == 0) {
          code = (strcmp(region, "TW") == 0 || strcmp(region, "HK") == 0) ? "zh-tw" : "zh-cn";
-@@ -389,7 +412,7 @@ std::string extractZipViaUnzip(const std::string& zipPath, const std::string& ca
+@@ -389,7 +413,7 @@ std::string extractZipViaUnzip(const std::string& zipPath, const std::string& ca
          if (pid <= 0) return;
          int st = 0;
          while (waitpid(pid, &st, WNOHANG) == 0) {
@@ -4053,15 +4341,26 @@ index 2ff1dad7970..89bb33a9256 100644
              usleep(40 * 1000);
          }
      };
-@@ -1183,6 +1206,7 @@ void doSleep(android::drastic_input::InputState* input,
+@@ -1183,7 +1207,9 @@ void doSleep(android::drastic_input::InputState* input,
          poll(pfds, nf, -1);
          struct input_event ev;
          for (int fd : input->fds) {
 +            nanoabxy::forget(fd);
              while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
++                nanotrig::observe(fd, ev);   // its trigger's state follows what is drained (NanoTriggerKeys.h)
                  // Wake on a power-button press OR the lid opening
                  // (SW_LID -> 0). Track the lid level so the close that
-@@ -1276,10 +1300,10 @@ void doSleep(android::drastic_input::InputState* input,
+                 // put us to sleep is not mistaken for a wake.
+@@ -1211,7 +1237,7 @@ void doSleep(android::drastic_input::InputState* input,
+     {
+         struct input_event d;
+         for (int fd : input->fds) {
+-            while (read(fd, &d, sizeof(d)) == sizeof(d)) {}
++            while (read(fd, &d, sizeof(d)) == sizeof(d)) nanotrig::observe(fd, d);
+         }
+         for (int fd : input->touchFds) {
+             while (read(fd, &d, sizeof(d)) == sizeof(d)) {}
+@@ -1276,10 +1302,10 @@ void doSleep(android::drastic_input::InputState* input,
  // in-game it raises the menu and there is no in-game power-shutdown
  // (exit is the BACK hold, shutdown lives in the XMB).
  constexpr int64_t kPowerHoldMs = 1500;
@@ -4076,7 +4375,7 @@ index 2ff1dad7970..89bb33a9256 100644
  
  struct RunLoopResult {
      bool relaunchRequested;
-@@ -1760,6 +1784,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -1760,6 +1786,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
      // and update if drastic's rotation ever changes (it doesn't in
      // practice for this binary).
      android::drastic_gfx::OverlayGfx gfx;
@@ -4084,7 +4383,7 @@ index 2ff1dad7970..89bb33a9256 100644
      // Overlay viewport size: use primary AHB tex w/h so the logical
      // overlay pixels align with the rotated scanout panel. Fall back
      // to display size if no ring slot is ready yet.
-@@ -2014,10 +2039,30 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -2014,10 +2041,30 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
          android::drastic_input::InputActions actions{};
          android::drastic_input::pollInputMap(
                  &input,
@@ -4116,7 +4415,7 @@ index 2ff1dad7970..89bb33a9256 100644
          // Short power press = system sleep. Handled before the overlay
          // update so a sleep press while the menu is open does not also
          // feed the menu; the menu's pause state is preserved across the
-@@ -2060,7 +2105,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -2060,7 +2107,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
              const bool ovNow = overlay.isOpen();
              if (!ovNow && fastPrevOverlayOpen) fastReapplyPrefs.store(true);
              fastPrevOverlayOpen = ovNow;
@@ -4125,7 +4424,7 @@ index 2ff1dad7970..89bb33a9256 100644
          }
  
          // RetroAchievements lifecycle. Start once the first DS frame is ready,
-@@ -2116,7 +2161,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -2116,7 +2163,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
              }
          }
  
@@ -4134,7 +4433,7 @@ index 2ff1dad7970..89bb33a9256 100644
          // brightness). The SF system sliders never show on the DRM path.
          if (actions.volAdjust != 0)    overlay.onVolumeAdjust(actions.volAdjust);
          if (actions.brightAdjust != 0) overlay.onBrightnessAdjust(actions.brightAdjust);
-@@ -2150,8 +2195,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -2150,8 +2197,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
              result.relaunchRequested = true;
              exitRequested = true;
          }
@@ -4144,7 +4443,7 @@ index 2ff1dad7970..89bb33a9256 100644
          // (and arms Quick Resume) then powers the device down instead of
          // returning to the XMB.
          if (actions.powerOffRequested || overlay.powerOffRequested()) {
-@@ -2403,7 +2447,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -2403,7 +2449,7 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
          // iteration and is several milliseconds stale by now, so a press the
          // fast thread already delivered (a d-pad edge while A and B are held)
          // got overwritten every frame and reached the game only sporadically.
@@ -4153,7 +4452,7 @@ index 2ff1dad7970..89bb33a9256 100644
                                     !input.cursorMode && fastDirectLayout &&
                                     property_get_bool("sys.gammaos.drastic_nano.fast_input", true);
          // Run-ahead test input (sys.gammaos.drastic_nano.ra_test_input = period
-@@ -2839,6 +2883,8 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
+@@ -2839,6 +2885,8 @@ RunLoopResult runLoop(Display* dpy, DrasticRunner* dr,
          bindPrimaryPass();
          gfx.beginFrame();
          overlay.draw(gfx);
@@ -4162,7 +4461,7 @@ index 2ff1dad7970..89bb33a9256 100644
          sPbMark[1] = android::elapsedRealtimeNano();   // overlay drawn
          if (input.cursorMode && !overlay.isOpen() && !hasDualDisplay) {
              drastic_nano::LayoutConfig cc =
-@@ -3396,6 +3442,92 @@ static drastic_nano::LayoutConfig readSfLayoutConfig(int surfaceW, int surfaceH)
+@@ -3396,6 +3444,92 @@ static drastic_nano::LayoutConfig readSfLayoutConfig(int surfaceW, int surfaceH)
      return cfg;
  }
  
@@ -4255,7 +4554,7 @@ index 2ff1dad7970..89bb33a9256 100644
  // SurfaceFlinger render loop. This is the twin of runLoop above for the SF
  // backend: it reuses every shared piece (the DraStic core, input, overlay, OSK,
  // RetroAchievements, sleep) and differs only in how a finished frame reaches the
-@@ -3567,6 +3699,7 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3567,6 +3701,7 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
            W, H, backend->displayCount(), input.fds.size());
  
      android::drastic_gfx::OverlayGfx gfx;
@@ -4263,7 +4562,7 @@ index 2ff1dad7970..89bb33a9256 100644
      if (!gfx.init(W, H, ident)) {
          ALOGW("drastic-nano: SF OverlayGfx init failed; overlay disabled");
      }
-@@ -3633,6 +3766,7 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3633,6 +3768,7 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
      // its own vblank ioctl and never runs this loop.
      const bool sfVsyncLocked =
              android::drastic_settings::getInt("persist.gammaos.drastic_nano.sf_vsync", 0) != 0;
@@ -4271,7 +4570,7 @@ index 2ff1dad7970..89bb33a9256 100644
      while (!exitRequested) {
          const int64_t _frameStartNs = android::elapsedRealtimeNano();
  
-@@ -3705,9 +3839,15 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3705,9 +3841,15 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
                  property_get_bool("sys.gammaos.nano.drop_input", false);
          android::drastic_input::InputActions actions{};
          android::drastic_input::pollInputMap(
@@ -4288,7 +4587,7 @@ index 2ff1dad7970..89bb33a9256 100644
          {
              static bool sInputSuppressed = false;
              const bool suppress = fwOverlayInput && !overlay.isOpen();
-@@ -3718,6 +3858,18 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3718,6 +3860,18 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
              }
              if (suppress) actions = android::drastic_input::InputActions{};
          }
@@ -4307,7 +4606,7 @@ index 2ff1dad7970..89bb33a9256 100644
  
          // SF does NOT capture the power button: the power node is not opened
          // (admitPowerKey=false above), so pollInputMap never produces power actions
-@@ -3796,6 +3948,7 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3796,6 +3950,7 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
          if (overlay.restartFreshRequested()) {
              result.restartFresh = true; result.relaunchRequested = true; exitRequested = true;
          }
@@ -4315,7 +4614,7 @@ index 2ff1dad7970..89bb33a9256 100644
          if (raInited && ra.takeHardcoreRestart()) {
              result.restartFresh = true; result.relaunchRequested = true; exitRequested = true;
          }
-@@ -3866,8 +4019,8 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3866,8 +4021,8 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
          dr->setLidClosed(lidClosed);
  
          // Touch maps to the bottom (touch) DS screen. In dual mode the touch
@@ -4326,7 +4625,7 @@ index 2ff1dad7970..89bb33a9256 100644
          // surface, so a touch is rescaled through the bottom screen's layout
          // rectangle: the input layer reports a panel-normalized position
          // (touchX/256, touchY/192), which maps to a window pixel, and only a
-@@ -3875,7 +4028,60 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3875,7 +4030,60 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
          int dsTouchX = actions.touchX;
          int dsTouchY = actions.touchY;
          bool dsTouchHeld = actions.touchHeld;
@@ -4388,7 +4687,7 @@ index 2ff1dad7970..89bb33a9256 100644
              !actions.touchDirect) {
              // Map at the LOGICAL dims (which swap under a quarter-turn display
              // rotation), and rotate the window touch fraction into logical space
-@@ -3886,26 +4092,6 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3886,26 +4094,6 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
              drastic_nano::Rect br = drastic_nano::bottomRect(
                      drastic_nano::compute(fc, (uint32_t)sfLogW, (uint32_t)sfLogH));
              if (br.w > 0.0f && br.h > 0.0f) {
@@ -4415,7 +4714,7 @@ index 2ff1dad7970..89bb33a9256 100644
                  float la = a, lb = b;                       // -> logical fraction
                  switch (sfRot) {
                  case 90:  la = b;        lb = 1.0f - a; break;
-@@ -3944,16 +4130,18 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -3944,16 +4132,18 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
          drastic_nano::FrameTargets ft = backend->acquireFrameTargets();
  
          if (backend->composeMode() == drastic_nano::ComposeMode::kDualTarget) {
@@ -4437,7 +4736,7 @@ index 2ff1dad7970..89bb33a9256 100644
          } else {
              // Both DS screens in one window, placed by the layout preset. The
              // runtime swap toggle flips which screen leads on top of the property.
-@@ -4049,6 +4237,8 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
+@@ -4049,6 +4239,8 @@ RunLoopResult runLoopSf(drastic_nano::IDisplayBackend* backend,
          gfx.setViewport(W, H);
          gfx.beginFrame();
          overlay.draw(gfx);
@@ -4446,7 +4745,7 @@ index 2ff1dad7970..89bb33a9256 100644
          if (input.cursorMode && !overlay.isOpen()) {
              // Drawn in logical space (matches the bottom-screen rect with no
              // display rotation, the common SF case; under a quarter-turn the SF
-@@ -4448,13 +4638,22 @@ int main(int argc, char** argv) {
+@@ -4448,13 +4640,22 @@ int main(int argc, char** argv) {
      {
          char backendProp[PROPERTY_VALUE_MAX] = {};
          android::drastic_settings::get("persist.gammaos.drastic_nano.backend", backendProp, "auto");
@@ -4472,7 +4771,7 @@ index 2ff1dad7970..89bb33a9256 100644
              // Opt into the AFBC combined-buffer path (rk356x + Low Latency): only
              // drastic-nano renders both DS screens into the one 2x-tall buffer.
              android::sDrmAfbcClient = true;
-@@ -4574,7 +4773,7 @@ int main(int argc, char** argv) {
+@@ -4574,7 +4775,7 @@ int main(int argc, char** argv) {
  
                  ALOGI("drastic-nano: extracting zip ROM %s -> %s",
                        romPath.c_str(), cacheDir.c_str());
@@ -4481,7 +4780,7 @@ index 2ff1dad7970..89bb33a9256 100644
                  std::string outNds;
                  int rc = android::drastic_zip::extractNds(
                          romPath.c_str(), cacheDir.c_str(), &outNds,
-@@ -4582,11 +4781,11 @@ int main(int argc, char** argv) {
+@@ -4582,11 +4783,11 @@ int main(int argc, char** argv) {
                              float p = total
                                      ? (float)((double)done / (double)total)
                                      : android::drastic_load::kBusy;
@@ -4495,7 +4794,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      nds = outNds;
                  } else {
                      ALOGW("drastic-nano: in-process extract rc=%d, falling back to unzip", rc);
-@@ -4943,7 +5142,7 @@ int main(int argc, char** argv) {
+@@ -4943,7 +5144,7 @@ int main(int argc, char** argv) {
      // a blank panel either. It runs on the render thread (dr.init is blocking),
      // so this is a single static frame that persists until the loop's first
      // present -- kBusy draws the bare track, never a frozen marquee.
@@ -4504,7 +4803,7 @@ index 2ff1dad7970..89bb33a9256 100644
      // Lock drastic's frame pacing and audio rate to the panel refresh on the
      // DRM path (installed only if the library bytes match; see DrasticRunner).
      if (!sfMode) {
-@@ -5066,7 +5265,7 @@ int main(int argc, char** argv) {
+@@ -5066,7 +5267,7 @@ int main(int argc, char** argv) {
      // power action) must leave slot 9 current, else the next boot resumes a stale /
      // missing state when the Auto Load toggle is off.
      bool qrPowerAction = (rlr.powerOffAfter || rlr.rebootAfter || rlr.quitShutdown);
@@ -4513,7 +4812,7 @@ index 2ff1dad7970..89bb33a9256 100644
      // exitToHome (back-hold) is a graceful close, so save slot 9 unconditionally
      // (the point is to preserve progress on the way out), independent of the Quick
      // Resume / Auto Load toggles.
-@@ -5207,7 +5406,7 @@ int main(int argc, char** argv) {
+@@ -5207,7 +5408,7 @@ int main(int argc, char** argv) {
      // race sys.powerctl (init acts on nano_action synchronously). This also skips
      // the SF overlay hand-back below, which would fight an in-progress shutdown.
      if (rlr.powerOffAfter || rlr.rebootAfter) {
@@ -4522,7 +4821,7 @@ index 2ff1dad7970..89bb33a9256 100644
              // Point the resume at THIS game. nano's boot handoff reads
              // /data/system/nano_qr_rom.txt (getQrRomPath), which can be stale from a
              // prior libretro/other launch, so write the current ROM there durably
-@@ -5215,11 +5414,13 @@ int main(int argc, char** argv) {
+@@ -5215,11 +5416,13 @@ int main(int argc, char** argv) {
              {
                  const char* dst = "/data/system/nano_qr_rom.txt";
                  std::string tmp = std::string(dst) + ".tmp";

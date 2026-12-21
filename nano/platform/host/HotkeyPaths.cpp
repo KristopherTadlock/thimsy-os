@@ -26,4 +26,6 @@ std::vector<std::string> hotkeyProfileDirs() {
     return {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
 }
 
+bool hotkeyAndroidEmulatorFiles() { return true; }
+
 }  // namespace nanoseam

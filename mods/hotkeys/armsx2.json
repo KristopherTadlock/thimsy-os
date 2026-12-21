@@ -17,6 +17,8 @@
       "format": "xml_prefs",
       "type": "int",
       "mode": "add",
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
       "values": {
         "pad.savestate.keycode": "132",
         "pad.loadstate.keycode": "134",

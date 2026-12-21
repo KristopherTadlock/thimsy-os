@@ -6,16 +6,16 @@
 #   the headers outside nano/, the shims and the system that it reaches, and @<folder> for an asset
 #   folder its test names (the base's files: NANO_DATA), space-separated, or -
 # check-unit-0 builds the programs that need no header; check-unit probes the others' headers.
-NanoAbxy_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoAbxy_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoAppFiles_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoArcadeRemap_test	NanoJson.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp	-
 NanoBidi_test	NanoBidi.cpp	-
 NanoBiosCatalog_test	NanoBiosCatalog.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoBiosUtil_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMapArcade_test	NanoButtonMapArcade.cpp	-
-NanoButtonMapNano_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
-NanoButtonMapReaders_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
-NanoButtonMap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
+NanoButtonMapNano_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
+NanoButtonMapReaders_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
+NanoButtonMap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoCanvasTurn_test	-	-
 NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsHeal.cpp platform/firmware/StorageNames.cpp	@ps3xmb
 NanoCloseLabel_test	-	-
@@ -58,10 +58,10 @@ NanoOwnedFiles_test	NanoJson.cpp NanoOwnedFiles.cpp	-
 NanoPadActions_test	-	-
 NanoPadLights_test	NanoJson.cpp	-
 NanoPadMerge_test	NanoJson.cpp	-
-NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoPrompt_test	NanoJson.cpp NanoTextWrap.cpp NanoPrompt.cpp	-
-NanoProvisionFile_test	NanoJson.cpp NanoProvisionFile.cpp	-
-NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoProvisionFile_test	NanoJson.cpp NanoOwnedFiles.cpp NanoProvisionFile.cpp	-
+NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-
 NanoRescueProcs_test	-	-
@@ -100,4 +100,16 @@ menu_a_sys_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 NanoSetupTzLookup_test	-	-
+NanoAppLaunch_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
+NanoButtonLabelEdit_test	NanoButtonLabelEdit.cpp	-
+NanoButtonLabels_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoDockState_test	NanoDisplayTarget.cpp	-
+NanoDolphinWii_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	-
+NanoDsLayout_test	NanoJson.cpp NanoOwnedFiles.cpp NanoDsLayout.cpp	-
+NanoM64Library_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp NanoM64Library.cpp	zlib.h
+NanoMaliSx2Upgrade_test	NanoJson.cpp NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoMaliSx2Upgrade.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoOverlayGate_test	-	-
+NanoPadAxes_test	-	-
+NanoTriggerKeys_test	-	-
+NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

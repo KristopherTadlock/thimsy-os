@@ -232,7 +232,7 @@ core for a platform):
 
 | Pack | When | Consumers |
 |---|---|---|
-| MaliSX2 0.6.1 | `mali-valhall` | ARMSX2 and Dolphin preselect it; hakuX lists it (today's behaviour, owner 2026-12-06) |
+| MaliSX2 0.7.1 | `mali-valhall` | ARMSX2 and Dolphin preselect it; hakuX lists it (today's behaviour, owner 2026-12-06) |
 | Mesa PanVK | `mali-bifrost`, `mali-valhall` | Android's updatable driver slot, `/sdcard/GPU Drivers`, hakuX preselects it (today's behaviour). Today's thimsy8 library is a Cube build (`PLATFORM=ums9620`): each other platform needs its own build before it is a default there |
 | Turnip | `adreno-6xx`, `adreno-7xx` | Dolphin, ARMSX2, Eden, Winlator, hakuX |
 

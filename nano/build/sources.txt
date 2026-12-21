@@ -113,12 +113,19 @@ NanoSdMove.cpp
 NanoSdAdopt.cpp
 NanoAppFiles.cpp
 NanoHakuxSetup.cpp
+NanoMaliSx2Upgrade.cpp
+NanoMenuMaliSx2.cpp
 NanoScummvmList.cpp
 NanoMenuHakux.cpp
 NanoRomSeed.cpp
+NanoM64Library.cpp
 NanoMenuRomSeed.cpp
 NanoRaConfig.cpp
 NanoOwnedFiles.cpp
+NanoTriggerPins.cpp
+NanoDolphinWii.cpp
+NanoDsLayout.cpp
+NanoDsLayoutApply.cpp
 NanoArcadeRemap.cpp
 NanoFileJob.cpp
 NanoBiosUi.cpp
@@ -150,6 +157,8 @@ NanoButtonMapReaders.cpp
 NanoButtonMapArcade.cpp
 NanoButtonMapNav.cpp
 NanoButtonMapArt.cpp
+NanoButtonLabels.cpp
+NanoButtonLabelEdit.cpp
 NanoMenuButtonMap.cpp
 NanoI18n.cpp
 NanoBidi.cpp
@@ -303,7 +312,9 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: [core]/[drm] name what it defines: android::nanoStartBtStability
 NanoBtStable.cpp
-# LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 21 more
+# NanoAppSuspendClient.cpp: [core]/[drm] name what it defines: android::nanoappctl::call, android::nanoappctl::cgroupPathOf, android::nanoappctl::closeFallbackAllowed, android::nanoappctl::freezeNative and 5 more
+NanoAppSuspendClient.cpp
+# LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more
 LibretroRunner.cpp
 # DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more
 DrasticRunner.cpp
@@ -418,8 +429,8 @@ NanoProvisionFile.cpp
 NanoHotkeys.cpp
 NanoSystemsHeal.cpp
 NanoHakuxSetup.cpp
-NanoScummvmList.cpp
 NanoRomSeed.cpp
+NanoScummvmList.cpp
 NanoDisplayTarget.cpp
 NanoTypec.cpp
 NanoUsbGuard.cpp

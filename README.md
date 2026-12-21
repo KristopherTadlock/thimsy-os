@@ -25,7 +25,7 @@ Emulators updated to their latest releases (installed on first boot):
 | RetroArch | 1.22.1 | 1.22.2 |
 | RetroArch cores | 152 cores, mixed 2023-2025 builds | one core per system (see `mods/retroarch-cores.txt`), latest buildbot nightlies at build time |
 | Flycast | 2.5 | 2.7 |
-| PPSSPP | 1.19.2 | 1.20.4 |
+| PPSSPP | 1.19.2 | 2.0 |
 
 The RetroArch cores are cut down to a curated set (see
 `mods/retroarch-cores.txt`), which shrinks `retroarch.tar.xz` from 336 MB to
@@ -236,6 +236,14 @@ profiles) uses the same profile for it and for a real Xbox Wireless
 Controller. Android itself has no key layout for that ID on the Cube and
 reads the pad with its generic one (`Generic.kl`).
 
+The virtual controller has exactly the axes a real Xbox Wireless Controller
+has: the left stick, the right stick (Z/RZ), the two analog triggers and the
+d-pad, nothing else. So apps that map a controller by its axis order (SDL
+apps such as Oblivion Recompiled, hakuX and Vita3K) find the sticks and
+triggers where a real pad has them. The Cube's own sticks are centred where
+they rest (where they settle, also after a push), with a small dead zone
+(5%), so a stick nobody touches reads exactly zero and sends nothing.
+
 Rumble goes to the controller in use: the one whose button was pressed last
 (Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
 The Cube's own pad rumbles the Cube's motor. An external controller that can
@@ -254,9 +262,9 @@ linked below.
 
 | App | Systems | Version | License | Source |
 |---|---|---|---|---|
-| Dolphin | GameCube, Wii | 2609-197 (development build) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61 |
+| Dolphin | GameCube, Wii | 2609-382 (development build) at `a33da0457` with two fixes (built from source) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/a33da0457293a4eafff6f7f2aabd86c739f4b58c |
 | ARMSX2 | PlayStation 2 | 2.9.2 | GPL-3.0 | https://github.com/ARMSX2/ARMSX2/tree/2.9.2 |
-| Azahar | Nintendo 3DS | 2126.2 | GPL-3.0 | https://github.com/azahar-emu/azahar/tree/2126.2 |
+| Azahar | Nintendo 3DS | 2127.1.1 | GPL-3.0+ | https://github.com/azahar-emu/azahar/tree/2127.1.1 |
 | Joey64 | Nintendo 64 (the default; M64Plus FZ stays as a choice) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
@@ -264,6 +272,22 @@ linked below.
 | YabaSanshiro 2 | Saturn (an alternative to the default Beetle Saturn core) | 1.20.55, the free build (built from source) | GPL-2.0+ | https://www.yabasanshiro.com/download |
 | Vita3K | PS Vita | 0.2.1 (build 4277, mirrored) | GPL-2.0 | https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22 |
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
+
+Azahar 2127.1.1 updates the 2126.2 of earlier builds in place (same package,
+same upstream signature): games, saves and settings stay. Since 2127.0 Azahar
+keeps its button maps and settings in `config/config.ini` inside its user
+folder instead of its Android preferences; it moves the old button maps there
+by itself the first time it starts. Thimsy's F-key hotkeys (save, load, fast
+forward, close) and the move of ZL/ZR to the trigger axes now write that file
+(only empty hotkey settings are filled, and never while Azahar runs), and the
+Button Map reads it. Per-game settings (long-press a game in Azahar's list)
+are stored beside it in `config/custom` and win over the global ones for that
+game, button maps included. 2127.0 also throws away the old shader cache:
+the first minutes of each game may stutter again until it is rebuilt. It plays
+the new ROM bundles (`.bcci`, `.bcxi`: a game with its updates and DLC in one
+file; `.bcia` installs). Nano lists `.bcci` and `.bcxi` games after a fresh
+setup; an install updated from an earlier build keeps its old 3DS file list
+for now (TODO.md).
 
 YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`, the free build) is
 installed on the Heavy and Medium profiles as an alternative for the Saturn:
@@ -273,10 +297,52 @@ website offers Google Play, the App Store and the GPL source), so Thimsy
 builds it from that source with `tools/yabasanshiro2` (see "YabaSanshiro 2
 from source") and mirrors the APK, its source and its licence in this
 repo's `app-mirror-2` release. That APK is signed with a throwaway key, not
-Thimsy's. The free app lists only a few games of its own; Nano starts a game
-by file, which it is not known to limit (not checked on a device).
+Thimsy's. Nano gives it the Saturn folders (YabaSanshiro 2's game folders, see
+the emulators' ROM folders below), so every game is in its list the first time
+it opens. The free app plays only the first three games of its list from its own
+screen (the rest show locked; a subscription or the Pro build unlocks them).
+Thimsy's build 7 lifts that limit (patch `0011-every-game-in-the-list.sh`, the
+owner's decision of 2026-12-17, OWNER_DECISIONS_45.md romseed53-7), so it lists
+and plays every game in its list, and its "add a game file" and SMB import have
+no limit either. Its other Pro-only features (cloud backup, cheats, adding a
+folder or rescanning from its own menu, starting a game from a shortcut by
+content URI) are unchanged. Nano starts a game by file path (the app's own
+`FileNameEx`), and the app is on the All files access lists. Setup's BIOS
+installer copies the Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
+without it the app runs a built-in BIOS that cannot start most games.
 
-The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
+YabaSanshiro 2 has **custom shaders** (since Thimsy build 6, patch
+`0010-custom-shader.sh`). In its Settings (and per game in the game's own
+settings), Filter has a **Custom shader** choice, and the setting under it,
+**Custom shader file**, picks the shader. The choice is saved as the file's
+path, globally and per game like the Filter itself (a game keeps its own; a
+game without one gets the global one). The list shows the RetroArch shaders
+(`.glsl`, `.slang`) and presets (`.glslp`, `.slangp`) in
+`/storage/emulated/0/GammaShader`, the folder Nano's Global Shaders uses
+(subfolders too; `#include` and relative paths inside presets work), and the
+current choice even when it is elsewhere or gone ("not found"). Copy a
+RetroArch shader folder there with its presets. Single-pass shaders and
+multi-pass presets both work: up to 16 passes, with filter_linear, the
+source/viewport/absolute scales, wrap modes, aliases, PassFeedback, the
+`#pragma parameter` defaults and the preset's own parameter values. The app
+draws them with its OpenGL ES video core (Thimsy's build has no Vulkan core),
+`.slang` ones included (turned into OpenGL ES the way the app's built-in CRT
+filters are), at the Saturn's own resolution, in the same 4:3 place on the
+screen as the app's CRT filters (as large as fits, centred). A shader it can't
+run (LUT textures, the previous frames, more than 256 parameters, a file that
+is missing or doesn't compile) is refused and the game shows the plain
+picture; `adb logcat -s yabause | grep "Thimsy: custom shader"` says why. With
+any other filter the shader code doesn't run at all. Not every `.slang`
+shader converts: slang is written for Vulkan, which lets whole numbers and
+decimals mix freely (`i < params.TAPS`, `1 - x`); OpenGL ES only allows that
+where the GPU has the `GL_EXT_shader_implicit_conversions` extension, and the
+"built" log line says whether it is on (`int/float mixing on`). Without it
+such shaders are refused ("does not compile"). The list shows at most 2000
+files, presets first; it is read in the background, so files copied in while
+the settings are open show the next time the list is opened. A file changed
+under the same name is read again when a game starts or its settings close.
+
+The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.7.1) 0.7.1 Vulkan
 driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
 choice, 2026-12-06): first-boot setup pre-installs and selects it, with
 ARMSX2's Vulkan renderer and Dolphin's Vulkan video backend, so both start
@@ -293,15 +359,43 @@ while its `Config` folder is moved to a microSD card. hakuX starts with
 PanVK instead (see below); pick MaliSX2 or import the ZIP in hakuX's
 Settings > Graphics > GPU driver.
 
+Thimsy ships MaliSX2 0.7.1 since 2026-12-16 (owner's choice: the latest
+release; 0.6.1 before). What it brings
+([0.7.0](https://github.com/bmdhacks/malisx2/releases/tag/v0.7.0),
+[0.7.1](https://github.com/bmdhacks/malisx2/releases/tag/v0.7.1)): 4x MSAA,
+many more Vulkan features (geometry and tessellation shaders, more formats
+and dynamic state), ARMSX2 about 3% faster on average at 2x resolution on
+the Mali-G57 family (up to 8-10% in some games, none slower in its authors'
+16 games; unchanged at native resolution), and a fresh speed profile for
+Android. ARMSX2 throws away and rebuilds its pipeline cache once after the
+update, so the first moments of the first game may be slower. An install
+updated from an earlier build moves to 0.7.1 by itself: when the home starts
+after the update, Nano replaces the 0.6.1 files Thimsy put in Dolphin,
+ARMSX2 and hakuX (and ARMSX2's 0.4.0 from older builds) with 0.7.1, in
+place, so a game that used MaliSX2 still does, and puts `malisx2-0.7.1.zip`
+in place of Thimsy's `malisx2-0.6.1.zip` in hakuX's driver list and in
+`/sdcard/GPU Drivers/`. Only Thimsy's own files are changed: a driver you
+installed yourself, or the system driver you picked, stays. Nothing is done
+while the app is open, or while a game is starting or running: it is done the
+next time you are back at the home. Nano does not run in Android mode, so an
+install kept in Android mode moves to 0.7.1 at its first start in Nano mode.
+
 Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
-("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
-build Thimsy ships has it, so Dolphin can load MaliSX2 on the RG Cube, and
+("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-382
+build Thimsy ships has it (and `847ac88a9f`, custom drivers on any GPU), so
+Dolphin can load MaliSX2 on the RG Cube, and
 Thimsy's PanVK build from `/sdcard/GPU Drivers/` too (see below). Dolphin
 keeps one custom driver: importing PanVK there replaces MaliSX2 (import
-`malisx2-0.6.1.zip` from the same folder to get it back). The stable
+`malisx2-0.7.1.zip` from the same folder to get it back). The stable
 2609a and 2609b releases don't have it: they load custom drivers on Adreno
 GPUs only.
+
+Azahar 2127.0 and later can load a custom Vulkan driver on non-Adreno GPUs
+too (upstream #2767; its GPU driver manager shows a warning first). Thimsy
+does not pre-install one for Azahar: it starts on the system's Mali driver.
+MaliSX2 or PanVK from `/sdcard/GPU Drivers/` can be imported there by hand;
+whether either helps Azahar on the RG Cube is not checked yet.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
@@ -359,8 +453,9 @@ build (`thimsy2`, not built or mirrored yet): a game is no longer closed when
 the display changes under it. A monitor has its own density (284 dpi at
 1440p), and a new density made hakuX's game screen again, which ended the
 game (a game moved to a monitor, or a monitor's new mode).
-The same build takes Thimsy's save and load state keys: F2 saves state slot 1
-and F4 loads it (the keys Thimsy's hotkeys inject), as hakuX's menu does.
+hakuX is not patched for the hotkeys: save and load state are in its menu
+(Back), and the Universal Hotkeys do not offer them for hakuX until a hakuX
+release has a key or command for them (OWNER_DECISIONS_45.md, hakuxsave52).
 
 It is the release variant, built by `tools/hakux` (see "hakuX from source"),
 signed with this project's key and mirrored in this repo's `app-mirror-1`
@@ -411,18 +506,125 @@ fast forward, and Install Your Own BIOS Files gives it the DS BIOS and a
 drastic-nano, its built-in DS player that runs DraStic's library, are not
 included.
 
-Both DS emulators get display settings that suit Thimsy (with Universal
-Hotkeys on, as for the hotkey binds). WatermelonDS gets the Dual screen
-preset "Internal: Top, External: Bottom", unless you chose a preset: in Dual
-Screen the top screen is on the monitor and the touch screen on the Cube.
-SeedlessDS gets Screen layout Landscape x:1 (a big top screen, which never
-asks for a portrait window; a monitor would letterbox one), Second layout
-Vertical (stacked, for the Cube's screen), Keep DS ratio on, Same screen size
-off and no internal screen delay. SeedlessDS saves all its settings at once,
-so these only reach a SeedlessDS whose settings were never saved. They come
-after its first game start, so that first game uses SeedlessDS's own layout
-(Landscape 1:1). `ds_layouts_plan.md` says how to make layouts for the Cube's
-screen and for each monitor resolution.
+#### DS and 3DS screen layouts
+
+Nano sets the screen layout of WatermelonDS, SeedlessDS and Azahar (3DS) each
+time it starts a game in them, so the two screens fill whatever screen you play
+on: the Cube's square screen, a monitor at 720p, 1080p, 1440p or 4K, or any
+screen size of the other GammaOS devices. Pick the layout in two places:
+
+- **Game Systems > (Nintendo DS or 3DS) > Screen Layout** and **Swap Top and
+  Bottom**: for every game of that system. These rows show while the system's
+  emulator is WatermelonDS, SeedlessDS or Azahar.
+- **Game Options > Screen Layout** and **Swap Top and Bottom**: for one game.
+  "System Default" uses the system's choice.
+
+The layouts:
+
+| Layout | What you get |
+|---|---|
+| Auto (the default) | Big + little, arranged to suit the screen: stacked on square and 4:3 screens, side by side on wide screens (DS: 16:9, 3:2; 3DS, whose top screen is wider: 16:10 and wider, while 3:2 stacks). The top screen is the big one. |
+| Single Screen | One screen, as big as it fits. Swap shows the touch screen instead. |
+| Stacked | The two screens one above the other, at the same scale. |
+| Stacked Big + Little | A big screen with a little one under it, centred. |
+| Side by Side | The two screens next to each other, at the same scale. |
+| Side by Side Big + Little | A big screen with a little one to its right, centred. |
+| Emulator's Own | Nano writes nothing: the emulator keeps its own layout. |
+
+**Swap Top and Bottom** puts the touch screen first (the big, upper or left
+one). The little screen is never smaller than a third of the big one. There is
+no gap between the screens and no integer scaling: the screens keep their shape
+and use the whole screen. On the Cube, Auto gives a 720x540 top screen with a
+240x180 touch screen under it; at 1080p, a 1440x1080 top screen with a 480x360
+touch screen beside it.
+
+**During a game: L3 swaps the screens, R3 goes to the next layout** (owner
+decision 2026-12-16), in WatermelonDS and Azahar. R3 goes through Single
+Screen, Stacked, the big + little layout, and Side by Side (WatermelonDS: both
+big + little layouts, Stacked Big + Little then Side by Side Big + Little).
+Nano binds the two buttons in each emulator's own controls; a button you
+already use there, or a bind you set yourself, is left as it is. What they
+leave behind:
+
+- **WatermelonDS** forgets L3's swap when the game closes. R3's layout it
+  keeps for that game (its own per-game layout), and that wins over Nano's
+  choice for the game from then on: Nano's Screen Layout and Swap Top and
+  Bottom, and Auto's change between stacked and side by side when you dock,
+  no longer apply to that game. Nano's Game Options then shows "Set in
+  WatermelonDS (...)" for it, from the game's next start. To hand the game
+  back to Nano, set its layout to "Use global layout" in WatermelonDS's game
+  settings.
+- **Azahar** keeps both. At the next start Nano takes them as your choice:
+  the game's Screen Layout or Swap Top and Bottom if the game has its own in
+  Nano, else the Nintendo 3DS system's, and Nano's menu shows it. If you
+  changed that game's or the 3DS system's choice in Nano in between, Nano's
+  choice wins. A layout picked in Azahar that R3 does not go to (Hybrid,
+  Custom) still makes Nano stand back, as below. After L3, R3's big + little
+  stop keeps the unswapped proportion until the next start (the little screen
+  may be a little smaller than Nano's).
+- **SeedlessDS**: L3 and R3 do nothing. Its own swap and layout buttons put
+  the screens in the wrong place with Nano's layouts; use Swap Top and Bottom
+  and Screen Layout in Nano.
+- **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
+  (one screen on each display whatever the layout).
+- **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
+  Hotkeys), Nano takes these binds off again, so a combo press doesn't also
+  swap and change the layout, and puts them back when you choose another
+  combo. This takes effect from the next game start: changed during a game
+  (from the Quick Menu), the emulator keeps the binds until it closes. In
+  Azahar, if you set its own hotkey Enable button, hold it with L3 or R3.
+- **A button you give to something else later** in the emulator's own
+  controls (for example Azahar's Home on L3) takes Nano's L3 or R3 bind off
+  at the next start, so the button does only what you chose.
+
+A change in Nano's menu applies **the next time the game starts**. Docking or undocking
+during a game: WatermelonDS switches to the right size by itself (on Auto, also
+between stacked and side by side), Azahar refits the same layout, and
+SeedlessDS keeps the old screen's layout until you restart the game.
+
+**Your own layout always wins.** If you change the layout inside the emulator
+(WatermelonDS's layout editor or picking another layout, SeedlessDS's Edit
+controls or its layout setting, Azahar's layout menu outside R3's layouts), Nano stops
+writing that emulator's layout, and Screen Layout shows "Emulator's Own
+(changed in ...)". Pick a layout in Nano again to hand it back. A layout you
+already had before this update (a WatermelonDS custom layout, SeedlessDS
+screen nudges or its own screen layout setting, an Azahar Custom layout) is
+kept the same way. A memory card used in another GammaOS device brings that
+device's layout with it; Nano recognises its own layouts for other screen sizes
+and redoes them for this screen. A game's own
+settings inside the emulator (WatermelonDS's per-game layout, SeedlessDS's
+per-game settings, Azahar's per-game file) also win.
+
+**Dual Screen** (a monitor plugged in and the Cube's screen on): one console
+screen on each display, whatever the layout: the top screen on the monitor (the
+main screen, where the game and the controller are), the touch screen on the
+Cube. Swap Top and Bottom puts the touch screen on the monitor and the top
+screen on the Cube, where touch then does nothing. The overlay and menus on the
+Cube never pause the game, and the controller stays on the game. With the
+Cube's screen as the main screen, the top screen is on the Cube and the touch
+screen on the monitor. A device with two built-in screens gets one console
+screen on each. SeedlessDS shows both screens on the main screen in Dual
+Screen until a device test confirms it picks the right display
+(`persist.gammaos.ds.seedless_dual`, off).
+
+**Sharp pixels.** SeedlessDS uses its built-in sharp bilinear filter (even
+pixels without blur, no extra cost). WatermelonDS can use Thimsy's own
+sharp-bilinear shader (`persist.gammaos.ds.melon_sharp=1`) and Azahar Thimsy's
+post-processing shader, which needs OpenGL (`persist.gammaos.ds.azahar_sharp=1`;
+Azahar normally runs on Vulkan). Both are off until their speed is measured on
+the Cube.
+
+Limits: SeedlessDS's in-game "Swap screens" and layout buttons misplace the
+screens with these layouts (use Swap Top and Bottom in Nano instead). WatermelonDS layouts
+are made for every screen size Thimsy can run at (the device's screen and the
+four monitor sizes); at another size WatermelonDS uses its own default layout.
+Nano writes WatermelonDS's layouts only for its version 0.8.0.rc3 and
+SeedlessDS's only for its version 1.0.1; other versions keep their own.
+On 640x480 screens a same-size 3DS side by side is a little smaller than the
+3DS's own pixels, so Auto never picks it.
+
+`ds_layouts_plan.md` ("Build 53: screen profiles") has the details and how to
+make your own layouts.
 
 ### ES-DE
 
@@ -448,19 +650,73 @@ Magisk only if theme downloads fail with "Failed to lock file".
 Each emulator's own ROM folders follow the ROMs folder of ES-DE. When ES-DE's
 ROM directory changes (picked in ES-DE's settings), a ROMs folder is imported in
 Game Systems, or the ES-DE card's systems are imported, Nano adds each system's
-folder to the ROM folders of the emulator that plays the system: ARMSX2's game
+folder to the ROM folders of every installed emulator that can play the system
+(not only the one chosen to play it): ARMSX2's game
 folders, Dolphin's game paths (GameCube and Wii folders), RetroArch's file
-browser start folder (the ROMs folder), Azahar's game folder, WatermelonDS's and
-SeedlessDS's ROM folders (only when its file already lists folders). The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
+browser start folder (the ROMs folder, in its default config and in the one its
+launches use on the card), PPSSPP's pinned folders and the folder its Games tab
+opens at (while that is one of PPSSPP's own default places), Azahar's game folder, Flycast's game folder
+(`Dreamcast.ContentPath` in its `emu.cfg`, only while empty), WatermelonDS's and
+SeedlessDS's ROM folders, and YabaSanshiro 2's game folders. The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
 its per-game settings can be changed in the emulator's own menus without adding
 folders by hand. Nano only adds: a folder you named in an emulator stays, a
 RetroArch or Azahar folder you set is not changed, nothing is added twice, a folder you
 remove in an emulator is not added back (Nano keeps a record of what it offered),
 an emulator that is running is left until it closes, and a settings file is copied
-once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
+once to `Nano Backup/emulator-seed/<app>/<its folder, / as _>/` before its first edit. A settings
 file that does not exist yet (the emulator never ran) is never created: the
-folders go in after its first start. PPSSPP, Flycast, Joey64, YabaSanshiro 2 and
-M64Plus FZ are not seeded yet (see OWNER_DECISIONS_45.md, romseed).
+folders go in after its first start, which Nano waits for (it looks again every
+half minute for ten minutes after the home starts, then at each home start or
+closed game). On a fresh install the system folders do not exist yet, so for an
+once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
+file that does not exist yet (the emulator never ran) is not created for most
+emulators: the folders go in after its first start, which Nano waits for (it
+looks again every half minute for ten minutes after the home starts, then at
+each home start or closed game). Two are different, because they read a missing
+file as "nothing set yet": Nano makes SeedlessDS's library file
+(`rom_library.xml`, its `folders` list) and YabaSanshiro 2's settings file when
+the app has none (never opened, or its data cleared), so their game lists are
+there the first time you open them. A file that is there but cannot be read is
+never replaced. SeedlessDS gets the DS folders as if picked in its folder picker
+(it lists the game files directly in each folder, not in subfolders, and reads
+them again each time its library opens); folders you added in the app stay as
+they are. YabaSanshiro 2's game folders (its `pref_game_directory` setting) get
+the Saturn folders as plain paths (it has All files access; its own default
+games folder stays scanned too); before writing them for the first time Nano
+also sets its version note (`app_metadata.xml`), because the app resets every
+setting at a first start that finds settings and no note. YabaSanshiro 2 scans
+its folders itself each time its list opens (it reads each new game's header
+once, no download; Thimsy's build 7 has no three-game limit: see YabaSanshiro 2
+above). When
+Nano makes its settings file, the app's own default games folder
+(`Android/media/<package>/games/`, and the card's) is not written into the list
+of folders its settings screen shows, as the app would at a normal first start;
+it is still scanned (the app always adds it), so no game is missing. On a fresh install the system folders do not exist yet, so for an
+installed emulator of its own (ARMSX2, Dolphin, Azahar, WatermelonDS, Joey64, Flycast) Nano
+makes the system's folder (`ROMs/ps2`, `ROMs/n64`, in ES-DE's ROMs folder when it
+has one) and lists it, so the emulator is set up before the first game is copied
+in; a folder you delete is not made again. Joey64's folder list is seeded too.
+M64Plus FZ has no folder setting: Nano writes its game library for it instead
+(`files/romInfoCache.cfg`, the file its own scan fills), so it opens with every
+N64 game listed, named and with its box art, with no scan and no download. The
+names are the ones Nano shows (ES-DE's, yours, or the file name without its
+tags); the box art is what is already on the device (ES-DE's covers, Nano's
+scraped box, ES-DE's mix images), copied into the app. Each ROM is read once on
+Nano's background thread at the home (to get the number the app knows the game
+by) and remembered, so later runs read only new or changed files; the reading
+stops while a game or app is in front and goes on at the home. Games the app
+already listed, the time you last played each game, a cover you picked in the
+app and a game you removed from its library are left as they are; Nano removes
+only games it added whose file is gone. The N64 folders are given to the app as
+if picked in its folder picker, and the file is written only while the app is
+closed. A game started from Nano and from the app's own list keeps its saves in
+the same folder (the one Nano's starts have always used). A library file Nano
+cannot read is never written over.
+See OWNER_DECISIONS_45.md, romseed, romlib52 and romseed53 (romseed53-7 for
+SeedlessDS and YabaSanshiro 2). An emulator reinstalled, or its data cleared, with its settings brought back
+from the card is given its listed folders again (WatermelonDS, ARMSX2 and
+Dolphin list only folders they hold a grant for; Nano reads what they hold
+from Android's own record).
 
 Without `ESDE_APK`, the 1.2 build has no game frontend: the home is
 Trebuchet, and games start from RetroArch and the emulator apps.
@@ -529,14 +785,22 @@ It also changes Nano:
   Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
   is on. While a game or app has focus (one Nano started, or one opened any
-  other way), **Close Game** or **Close App** is the first row; the cursor
+  other way, and really running and in front: not an app left running in the
+  background behind Nano's home, nor one whose process has died), **Close
+  Game** or **Close App** is the first row; the cursor
   lands on the row under it, and it asks first (*Close Game?*, with **No**
   selected), so a stray press never closes anything. Over a running app
   Display also has Screen Orientation. The Quick Menu, the Applications view
   and the button map freeze the game or app under them (Android's cached-app
   freezer, through system_server's `thimsy_app_control`), so it stops using
   the CPU and GPU while the menu is up and carries on where it was when the
-  menu closes. Wi-Fi offers On, Off and Scan, and the row under it
+  menu closes. Its sound is paused before the freeze and started again after
+  the thaw, and checked twice (0.3 s and 1 s later) that it really plays;
+  opening the menu again right after closing it pauses the sound that was
+  just started, so the game's sound comes back every time. A game whose sound
+  cannot be paused this way (AAudio: ARMSX2, Dolphin) keeps its sound stream
+  in Android's mixer, playing silence, while it is frozen, so its sound also
+  comes back at once. Wi-Fi offers On, Off and Scan, and the row under it
   shows the network you are connected to, with its signal bars. Android's own
   Settings app is in **Settings → System Settings → Android Settings**, and
   GammaRGB and GammaEQ are named RGB and EQ.
@@ -574,7 +838,11 @@ It also changes Nano:
   save, L1 to load, R2 for fast forward, L2 for rewind, the left face button
   for the next disc of a multi-disc game ([Multi-disc games](#multi-disc-games)),
   or hold it on its own for 3 seconds to quit, in every emulator that can (**Gamepad Settings → Hotkeys** changes the buttons
-  and lists what each emulator supports). [HOTKEYS.md](HOTKEYS.md) describes
+  and lists what each emulator supports). They work from the first game, also
+  right after an install or a Clear Data: Nano binds the keys in the emulator's
+  own files before it starts it, and makes the key file, as the emulator would
+  with its defaults, where the emulator only makes it later (WatermelonDS,
+  SeedlessDS, ARMSX2, M64Plus FZ). [HOTKEYS.md](HOTKEYS.md) describes
   it; `mods/55-hotkeys.sh` installs the emulator profiles from `mods/hotkeys`.
 - **Power button:** held for 7 seconds, it shuts the console down, on every
   home. A small service (`nano-powerwatch`) backs that up apart from Android
@@ -729,6 +997,9 @@ It also changes Nano:
   (bokmål), the last seven new. The translations are keyed by the English
   text (`ps3xmb/i18n/<code>.json`); a file in `/data/system/nano_i18n/`
   overrides the shipped one.
+  The microSD card's notices (the Move to microSD prompts and results, the
+  card-out and not-brought-back lines) are in all 21; a test fails when a text
+  about the card has no translation.
 - **Boxart Scraper** is faster. Covers and fan art for every game come first
   and show as each one lands; screenshots, manuals and videos follow, lighter
   media first. Requests reuse their connections. A ScreenScraper account that
@@ -784,14 +1055,17 @@ It also changes Nano:
   `sys.gammaos.shader.crop.record=on` records what the detection sees, for
   replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the
-  emulator's own launcher, settings and pause screens, stay as they are. The
+  emulator's own launcher, settings and pause screens, stay as they are
+  (except in RetroArch and Joey64, below). The
   filter follows the emulator's game view (an Android SurfaceView); an
   emulator that draws its game straight into its window is left alone unless
   `persist.gammaos.shader.4x3.window.<package>` is set to `1`. To leave an
   app alone, add it to `persist.gammaos.shader.4x3.exclude`
-  (comma-separated). RetroArch is filtered too: it draws its game into its
-  window, so it counts as set for that property, and its own menu is scaled
-  with the game. Use RetroArch's 4:3 or Core Provided aspect ratio with the
+  (comma-separated). RetroArch and Joey64 are filtered too: they draw their game into
+  their window, so they count as set for that property: while one of them is
+  the launched app its opaque, largest window is filtered, usually the game,
+  but also Joey64's library or a full-screen settings or pause screen of its
+  own, and RetroArch's own menu is scaled with the game. Use RetroArch's 4:3 or Core Provided aspect ratio with the
   global shader, not one of the presets below, or the game is cropped twice.
   RetroArch also has the same shader
   as a Vulkan slang preset, `rg_cube_4_3_cropped.slangp`, in its shader list
@@ -859,6 +1133,12 @@ It also changes Nano:
   Applications view, and again (or Start alone) to close it. Over a game the
   overlay rises on it, and closing it, or B, returns to the game. Start and
   Select can no longer be hotkey buttons.
+- **Opening Flycast itself:** Applications, Android Games, the overlay's apps
+  list and the second screen's list are set up to open the Flycast app by the
+  same component its Dreamcast games start (its `MainActivity`), not by asking
+  Android for a launcher activity. Every other app is opened as before. This
+  aligns the route; the cause of the failure is not yet confirmed and none of it
+  has been tried on the Cube (TODO.md "Flycast app").
 - **Minima Applications grid:** in the Minima theme, and in the ES-DE theme
   when its Settings Theme is Minima (the ES-DE menu's Applications, Kiosk
   Mode's Start and Anbernic + Start), Applications is a launcher grid: five
@@ -896,6 +1176,10 @@ It also changes Nano:
   the cursor was before the search. If a rescan removed the game, the system's list
   shows from the top. Launches from a system list, Recently Played, Favorites and
   Collections return to that list as before.
+- **Search from a game list:** the search looks the same whether it was opened from the
+  platform list or from a game list (in ES-DE, from the game's options, Search Games), with
+  the keyboard open too; the game launched from it is the one the menu returns to, also in the
+  ES-DE home with the Minima Settings Theme.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
@@ -1391,6 +1675,72 @@ Building it needs a JDK 17 (`javac`, `keytool`), the Android build tools
 `aapt2`, `d8`, `zipalign` and `apksigner`, and `ANDROID_JAR` set to an API 34
 `android.jar`; a GammaOS source tree has all of them after a build.
 
+### Wii controls in Dolphin (wiictl53)
+
+Dolphin on Android binds no Wii Remote button out of the box, so Wii games
+ignored the controller and the button map showed a bare drawing. Thimsy now
+sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
+
+- **Every Wii game** gets the Wii Remote and Nunchuk on the built-in controller
+  when Wii Remote 1 binds nothing (the Cube's state today): Wii A on the bottom
+  face button, B (the remote's trigger) on R2 and the right face button, 1 and 2
+  on the left and top face buttons, the Nunchuk's C on L1 and Z on L2 (as on the
+  Nunchuk), the Nunchuk stick on the left stick, the D-pad on the D-pad, − on
+  Select and + on Start. The pointer is on the right stick (R3 puts it back in
+  the middle; it stays on screen while the stick rests), R1 shakes the remote
+  and L3 shakes the Nunchuk. **Home is Select held, then R3** (the game sees −
+  first). A Wii Remote 1 you mapped yourself is never touched.
+- **33 games have a layout of their own** (`mods/dolphin-wii/games.json`): the
+  Classic Controller (by position as on a SNES pad: A right, B bottom, X top,
+  Y left; ZL/ZR on L2/R2) for the games that support it, such as Mario Kart Wii,
+  Xenoblade and Monster Hunter Tri; the remote held sideways (1 bottom, 2 right)
+  for Donkey Kong Country Returns, Kirby, Super Paper Mario and Pokémon Battle
+  Revolution; and special layouts for New Super Mario Bros. Wii, both Mario
+  Galaxy games, both Zeldas, the Metroid games, the Star Wars and Spider-Man
+  games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
+  game also has the GameCube pad unplugged for that game only, so no press
+  counts twice. Skyward Sword's layout is experimental (the sword can misfire).
+- **ABXY Swap** moves the face buttons for Wii games as for every other emulator.
+  Thimsy's hotkeys (the Anbernic button's chords) are not used by any layout, so
+  the Quick Menu is always reachable.
+- **How:** Thimsy writes its profiles into Dolphin's
+  `Config/Profiles/Wiimote/Thimsy <name>.ini` and a small file per game,
+  `GameSettings/<3-letter game id>.ini`, which Dolphin loads when the game
+  starts (it shows "Loading game specific input profile"). Also on the microSD
+  card after **Move Emulator Files to microSD**. While Dolphin is open only the
+  profiles and the per-game files are written (Dolphin reads them when a game
+  starts); Wii Remote 1 waits until Dolphin is closed. Never over a file you
+  made: a profile or game file you change or save in Dolphin is yours from then
+  on, and one you delete is not written again. A profile that cannot be
+  written now (a card error) is tried again and never costs its games their
+  files. Your own per-game settings (`GameSettings/<6-letter id>.ini`) always win.
+- **Setting:** Settings → Gamepad Settings → Buttons → **Wii Layouts** (on by
+  default). Off removes Thimsy's per-game files (Dolphin's own settings then
+  apply to every game); on writes them again. Wii Remote 1's layout and the
+  profiles stay either way.
+- **Known limits:** while a game's layout is loaded Dolphin reads Wii Remotes
+  2 to 4 and the Balance Board as empty for that session (fine for one
+  player). Opening Dolphin's controller settings during such a game saves that
+  game's layout as Wii Remote 1 **and clears Wii Remotes 2 to 4 and the Balance
+  Board for good** (map them again if you use them). Thimsy puts the Nunchuk
+  layout back on Wii Remote 1 the next time it runs, but only after a game Nano
+  launched and only that game's layout; any other change of Wii Remote 1, a
+  Thimsy layout you chose there included, is yours from then on. Saving a
+  per-game setting in Dolphin copies Thimsy's line for that game into the
+  game's 6-letter file; Thimsy takes that copy out again when Wii Layouts is
+  off or the profile it names is deleted. Motion the Cube cannot make (it has
+  no motion sensor) is done with buttons and the right stick.
+- **Button map:** over a Wii game it shows the drawing that matches the layout
+  (Wii Remote and Nunchuk, the remote alone upright or sideways, or the Classic
+  Controller), the motions as rows (Pointer, Shake, Swing, Tilt, Nunchuk shake,
+  and so on), and the game's layout name. A GameCube pad you plugged in for a
+  Wii game in Dolphin gets a view of its own (the view button goes through the
+  drawing, the GameCube pad, then the table). Over a Dolphin you started from
+  its own game list (the game is not known) it shows Wii Remote 1, with the
+  GameCube pad as the second view, or the GameCube pad alone when Wii Remote 1
+  binds nothing. The game is read from the disc's header (ISO, RVZ, WIA, WBFS,
+  CISO, GCZ, or an .m3u's first disc).
+
 ### Button map
 
 Anbernic + the bottom face button (printed B) shows how the controller in your
@@ -1403,9 +1753,11 @@ then the hotkeys (the universal chords and the emulator's own).
   game's own emulator (Game Options → Emulator) or a Recently Played entry's
   (nothing at the DSi or Minima category list, or with a dialog or a settings
   screen up); Start + Select, or the hotkey combo, + the Button Map Button
-  opens it there too. With
-  the Quick Menu up over a game it shows that game's map, and closing it goes
-  back to the Quick Menu. Over a game it is the emulator in front: the
+  opens it there too. Over a game only one of Nano's overlays is up at a
+  time: with the Quick Menu, Applications, the keyboard or a pop-up up over a
+  game the chord does nothing (close that first), and with the map up the
+  Quick Menu and Applications chords do nothing either. Over a game it is the
+  emulator in front: the
   RetroArch core Nano launched, or the one RetroArch's own history names when
   content was loaded inside RetroArch. Over a game or app the chord needs the
   Anbernic button to be Nano's (Toolbox → Anbernic Button Opens Quick Menu
@@ -1423,9 +1775,11 @@ then the hotkeys (the universal chords and the emulator's own).
   RG Cube A right, B bottom, X top, Y left), whatever **ABXY Swap** says.
   The map reads each emulator's own binding files
   (RetroArch's binds, autoconfig and remaps; PPSSPP, Dolphin, Azahar, Flycast,
-  ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, ScummVM, SeedlessDS, hakuX, and
+  ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, Joey64, ScummVM, SeedlessDS, hakuX, and
   DraStic if you install it), and says when it shows the emulator's defaults or when the
-  emulator has nothing mapped yet (Dolphin and Azahar out of the box).
+  emulator has nothing mapped yet (Dolphin and Azahar out of the box). Not
+  mapped still shows the controller's buttons, dimmed with "—", and where to
+  map them ("Map it in Dolphin > Settings > Wii Input").
   Dolphin's files are read on the microSD card too, after **Move Emulator
   Files to microSD**. An emulator app it has no reader for shows the console's
   drawing with "No reader for" and the app; over a game, only when Nano
@@ -1436,6 +1790,27 @@ then the hotkeys (the universal chords and the emulator's own).
   Start or the chord again closes it. A mouse wheel scrolls. On the touchscreen a drag scrolls
   (flinging when let go), a swipe left or right changes section, and a tap
   outside the panel closes it.
+- **Per-game labels (wiibmap53):** the map has an "In game" column (and the
+  drawing's labels say it after the keys, "A · Jump") with what each control
+  does in the game you are playing. Thimsy fills it in for arcade games (each
+  game's own button names; the console column then shows the panel's button,
+  "1" to "6", "Coin") and for the Wii games in Thimsy's table (Shake "Spin",
+  Pointer "Star Pointer" in Super Mario Galaxy; a motion whose parts do
+  different things gets a row each, "Swing forward | R3 | Thrust"). Wii actions
+  are shown only while the game uses Thimsy's kind of layout for it (another
+  extension or the remote held another way: a line says so). Any game can get
+  your own labels, which win over Thimsy's: press the top face button (North,
+  X on the RG Cube) in the map, or choose **Button Map** in the Quick Menu over
+  a game (one overlay at a time: the Quick Menu closes and the map shows over
+  the game alone) and press it there, or **Game Options → Button Labels** on a game in
+  the menus. In that edit mode A types a label (at most 24 characters), the top
+  button puts Thimsy's back, Select resets every label of the game (it asks
+  first, on No), and B leaves. Labels are kept per game (every disc of a game,
+  every region of a Wii or GameCube game, and every arcade core share them;
+  renaming a ROM file starts it afresh) in `/data/system/nano_button_labels.json`,
+  or with the library moved to the card in its `ES-DE/nano/button_labels.json`
+  (while the card is out they can't be changed). drastic-nano shows them; they
+  are set from Nano.
 - **Layout:** a centred panel on 16:9 and wider screens (an HDMI TV), the full
   width on the others (the 1:1 panel, 4:3).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the
@@ -1662,9 +2037,10 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   gammaos-monitor-mode try 1920 1080 50` tries one.
 - `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
   the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
-  `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
+  `TABLE1440_SHA256` in `scripts/sprd_drm.py`; `2afb8274...` with build 53's
+  fix G, `47ad1bd2...` before it). Unset, the
   default, follows `EDID1440`, which is on by default in build 44
-  (`a26a8f82...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
+  (`3576c5d6...` with fix G, `a26a8f82...` before it): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
   used instead, when the Cube can drive it. It has not run on an RG Cube yet
   (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
   build keeps the release's name, with or without `EDID_1440=0`.
@@ -1737,14 +2113,17 @@ The tools it uses:
   4:2:0, each only when the monitor lists it, with 1080p60 the only
   preferred mode) and sets the display clock again on a mode change
   (External monitors, below); recovery's copy never does. Both copies get
-  the rest: the interrupt guard, the hot-plug fix, fix E and fix F. Each copy
+  the rest: the interrupt guard, the hot-plug fix, fix E, fix F and fix G
+  (build 53: an unplug while DisplayPort is off is reported, and DisplayPort
+  audio refuses while the controller is unpowered). Each copy
   must be, byte for byte, the module `RELEASE_SHA256` in
-  `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F and EDID1440,
-  `a26a8f82...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
-  `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
-  stops. `EDID_1440=0` gives `vendor_dlkm` build 43's module instead
-  (`47ad1bd2...`, `TABLE1440_SHA256`: 2560x1440 always at the table's 59.93
-  Hz timing).
+  `scripts/sprd_drm.py` pins (MOD-Y1-E with fixes F and G and EDID1440,
+  `3576c5d6...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `2af6bc5d...`, for recovery and for `vendor_dlkm` without it; before fix G
+  they were `a26a8f82...` and `ffa6102f...`), or the build
+  stops. `EDID_1440=0` gives `vendor_dlkm` build 43's 2560x1440 timing instead
+  (`2afb8274...`, `TABLE1440_SHA256`, `47ad1bd2...` before fix G: 2560x1440
+  always at the table's 59.93 Hz timing).
 - `scripts/sprd_cm.py` is the patch to the vendor charger manager
   (`sprd-charger-manager.ko`, Charging, below). `scripts/patch_vendor_dlkm.py`
   applies it (CM12: PDHUB and PD10W) to the `vendor_dlkm` copy, which boot
@@ -2067,75 +2446,130 @@ form that belongs to no account; with no Google Play services no ad loads. It wr
 - `YabaSanshiro2-LICENSE.txt` (the distribution's GPL texts) and `SHA256SUMS`.
 
 To mirror a build: upload those files to a release of this repo (`app-mirror-2`
-has thimsy1 and thimsy2, and a `SHA256SUMS` listing both), then put the APK's file name, `url` and `sha256` in its line in
+has thimsy1 to thimsy7; its `SHA256SUMS` lists only thimsy1 and thimsy2 so far, add each new build's lines to it), then put the APK's file name, `url` and `sha256` in its line in
 `mods/added-apps.txt` (`source=` is the mirrored source tarball) and bump
 `THIMSY_BUILD` in `tools/yabasanshiro2/build.sh` before the next patch set.
 
 ### Dolphin from source
 
-`tools/dolphin` builds Dolphin's Android app in Docker, for arm64-v8a only.
-It is a test build: Thimsy still ships upstream's prebuilt Dolphin
-(`mods/added-apps.txt`).
+Thimsy ships Dolphin built from source by `tools/dolphin` (owner's decision,
+2026-12-16, OWNER_DECISIONS_45.md dolphinsrc53), in Docker, for arm64-v8a only.
 
 ```sh
-docker compose run --rm dolphin
+docker compose run --rm dolphin                                                   # test build (Dolphin Debug)
+docker compose run --rm -e VARIANT=release -e KEY_PROPERTIES=keys/<file> dolphin   # the build Thimsy ships
 ```
 
 It checks out [Dolphin](https://github.com/dolphin-emu/dolphin) at the
-commit `tools/dolphin/build.sh` names (`c241bf33a`, master on 2026-12-01,
-135 commits after the shipped 2609-197), with its submodules but the
-Windows-only ones, and applies the patches in `tools/dolphin/patches`.
-Custom Vulkan drivers on Mali GPUs (`a8fc326a6`) are in both builds. The
-only patch is a build fix: Dolphin's CMake dropped a compile option when
-the source path starts with `/w`, as `/workspaces` does. The app's code is
-upstream's. The patch is applied without a commit, so the app's
-versionName stays `2609-332`, but the emulator's own version (About, logs)
-reads `2609-332-dirty`. The script copies Dolphin's `Data/Sys` into the
-app's assets before Gradle runs (Dolphin's CMake does it only while it
-configures, after Gradle has merged the assets on a clean checkout, so the
-first build, `thimsy1`, had no Sys folder and its GameCube games no fonts),
-and its check fails an APK without `assets/Sys`. Each run deletes the last
-run's files in `out/dolphin/` and writes:
+commit `tools/dolphin/build.sh` names (`a33da0457`, 2609-382, master on
+2026-12-14, the newest development build on 2026-12-16), with its
+submodules but the Windows-only ones and the libraries Dolphin's CMake
+would otherwise download while it configures (cubeb, and mGBA since
+`8a4bd4bc21`), and applies the patches in `tools/dolphin/patches`:
 
-- `dolphin-<version>-<commit>-thimsy<N>-debug.apk`: Dolphin's own debug build
-  type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug"),
-  beside the installed Dolphin, with its own data, so the two can be
-  compared. Its native code (the emulator) is optimised as the release's
-  is; Android runs a debug app's Java code less optimised, so its menus can
-  be a little slower. Gradle signs
-  it with its debug key, which stays in the work volume, never in git;
+- 0001, a build fix: Dolphin's CMake dropped a compile option when the
+  source path starts with `/w`, as `/workspaces` does;
+- 0002, crash fix: Dolphin crashed (a null pointer in its native code) when
+  the screen turned off while a game was still starting: Android asks the
+  app to save its state then, and Dolphin saved a game state before the
+  game had started. It now saves one only for a running or paused game;
+- 0003, fast forward with VSync on: fast forward turned Dolphin's VSync
+  off and on, which rebuilds the Vulkan swap chain and crashed on every
+  Vulkan driver. VSync now stays as set, and while the speed limit is off
+  Dolphin shows a frame only once the game's frame time at full speed plus
+  5% has passed (at least 17.5 ms, at most 50 ms), drawing the others
+  without showing them, so fast forward runs as fast as before.
+  Nothing changes with VSync off (Thimsy's setting for now) or at normal
+  speed. Thimsy can turn Dolphin's VSync on later (GFX.ini `[Hardware]
+  VSync = True`) once this is checked on the Cube.
+
+Dolphin's new Emulation Menu hotkey is not added (Thimsy does not support
+it). The patches are applied without a commit, so the app's versionName
+stays `2609-382`; the emulator's own version (About, logs) reads
+`2609-382-dirty`. `build.sh` pins that version (`DOLPHIN_VERSION`) and stops
+if git gives another. The script copies Dolphin's `Data/Sys` into the app's
+assets before Gradle runs (Dolphin's CMake does it only while it configures,
+after Gradle has merged the assets on a clean checkout, so the first test
+build had no Sys folder and its GameCube games no fonts), and its check
+fails an APK without `assets/Sys`. Each run deletes the last run's files in
+`out/dolphin/` and writes (`<commit>` is 9 characters, as `a33da0457`):
+
+- `dolphin-<version>-<commit>-thimsy<N>-debug.apk` (the default): Dolphin's
+  own debug build type. It installs as `org.dolphinemu.dolphinemu.debug`
+  ("Dolphin Debug"), beside the installed Dolphin, with its own data, so the
+  two can be compared. Its native code (the emulator) is optimised as the
+  release's is; Android runs a debug app's Java code less optimised, so its
+  menus can be a little slower. Gradle signs it with its debug key, which
+  stays in the work volume, never in git;
+- with `VARIANT=release`, `org.dolphinemu.dolphinemu`: signed with the key
+  `KEY_PROPERTIES` names as `dolphin-<version>-<commit>-thimsy<N>.apk`
+  (the copy Thimsy ships), else unsigned plus a `-testkey.apk` signed with a
+  throwaway key, only for trying on a Cube;
 - `...-source.tar.xz`: the source it was built from;
-- `...-build-manifest.json`: every source revision, the APK's package,
-  versions and signer, the tool versions and the output sha256s.
+- `...-build-manifest.json`: every source revision, the libraries fetched,
+  the APK's package, versions and signer, the tool versions and the output
+  sha256s.
+
+Thimsy's Dolphin is signed with its own release key, made on 2026-12-16
+(owner: "use our own key"; certificate SHA-256
+`1f7911be9580bde27d1214b593ebfad308b94d73dc7037b07fccc3b5e131d037`, alias
+`thimsy-dolphin`). It is kept outside git with its `key.properties` and
+backed up by the owner. Every later Dolphin build must be signed with this
+same key, or it will not update installed copies. To build: copy the key and
+its properties into a plain clone's `keys/` (gitignored; a git worktree does
+not work, as the source tarball step reads the checkout with git inside the
+container), run the release build with `KEY_PROPERTIES` (the build refuses a
+key inside `tools/dolphin`), then delete the copy. 2609-382 thimsy3 is in
+`app-mirror-2`.
+
+Earlier Thimsy builds shipped upstream's 2609-197, signed with Dolphin's
+own key, and Android does not update an app from an APK signed with another
+key. So setup replaces that Dolphin (`mods/45-replace-dolphin.sh`, set out in
+`mods/dolphin-replace.hook`): while Dolphin is not running, it copies
+Dolphin's app folder and its `Android/data` folder (settings, `Hotkeys.ini`,
+`GFX.ini`, game settings, saves, states, the MaliSX2 driver, and the links
+Move Emulator Files made to the card, kept as links) to `/data/thimsy_replace`,
+uninstalls Dolphin, installs Thimsy's and puts everything back with the new
+install's owner and SELinux labels. It needs room on internal storage for
+the copy (plus 256 MB), else Dolphin is left as it is. A run cut off
+anywhere is finished by the next setup run; the copy is deleted only once
+everything is back. Android's own records for the app are not kept: a
+folder picked by hand in Dolphin must be picked again (Nano gives back the
+folders it set up), and so must permissions given by hand. Setup runs on a
+fresh install and when switching between Nano and Android mode, not after
+an Update install (TODO.md, "Dolphin from source"). A Dolphin with
+Thimsy's key is updated in place.
 
 Sources, Gradle's cache and the native build stay in `work/dolphin` (the
 `thimsy-os-nano-work` volume). `THIMSY_JOBS` (12) and `THIMSY_LINK_JOBS` (2)
 cap the native build's jobs.
 
-To build a Dolphin to ship instead:
+To ship a new build:
 
 1. Put the fixes in `tools/dolphin/patches` and list them in `series`, as for
    hakuX (each one upstream commit, or `thimsy:` for Thimsy's own). Bump
-   `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set.
-2. Build the release variant (`org.dolphinemu.dolphinemu`):
-   `docker compose run --rm -e VARIANT=release dolphin`. It writes an
-   unsigned APK and a copy signed with a throwaway key. With
-   `-e KEY_PROPERTIES=keys/<file>` it signs with that key instead (keep it
-   outside `tools/dolphin`). The installed Dolphin is signed with Dolphin's
-   own key, so an APK with Thimsy's key does not update it in place: it has
-   to be uninstalled first, which deletes its data.
-3. Mirror the APK with its `-source.tar.xz` and `-build-manifest.json`, and
-   update Dolphin's line in `mods/added-apps.txt` and
-   `tests/unit/test_dolphin.py`. Check the new build first: it must have
-   upstream `a8fc326a6` (custom drivers on Mali), the driver folder
-   `files/GPUDrivers/Extracted`, and the `Config/GFX.ini` `[Settings]
-   DriverLibName` and `Config/Dolphin.ini` `[Core] GFXBackend` settings that
-   `mods/45-dolphin-malisx2.sh` writes. Then add `"<full commit>":
-   "<version>"` to `DOLPHIN_MALI_DRIVERS` in `tests/unit/test_data_lint.py`,
-   and change the version in Dolphin's Emulators table row
-   (`| <version> (development build) |`) and in the sentence "The <version>
-   build Thimsy ships has it" in this README. The lint fails for a Dolphin
-   commit not listed there, and checks both README strings.
+   `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set; for a
+   new commit set `DOLPHIN_COMMIT` and `DOLPHIN_VERSION`.
+2. Try the test build or the `-testkey` release on a Cube, then build the
+   release with `KEY_PROPERTIES` and Thimsy's Dolphin key (above).
+3. Mirror the signed APK with its `-source.tar.xz` and `-build-manifest.json`
+   in an `app-mirror-<n>` release, and fill Dolphin's line in
+   `mods/added-apps.txt` (the file name build.sh gives, the release in `url=`
+   and `source=`, and `sha256=`; a line still `TO-FILL-AFTER-BUILD` fails
+   `tests/unit/test_dolphin.py` and stops the image build). For a new commit,
+   check it first: it must have upstream `a8fc326a6` (custom drivers on
+   Mali), the driver folder `files/GPUDrivers/Extracted`, and the
+   `Config/GFX.ini` `[Settings] DriverLibName` and `Config/Dolphin.ini`
+   `[Core] GFXBackend` settings that `mods/45-dolphin-malisx2.sh` writes.
+   Then add `"<full commit>": "<version>"` to `DOLPHIN_MALI_DRIVERS` in
+   `tests/unit/test_data_lint.py`, and change the version in Dolphin's
+   Emulators table row (`| <version> (development build)...`) and in the
+   sentence "The <version> build Thimsy ships has it" in this README. The
+   lint fails for a Dolphin commit not listed there, and checks both README
+   strings.
+
+With a Dolphin clone at the pinned commit, `THIMSY_DOLPHIN_SRC=<clone>
+tests/run.sh` also checks that the patch series applies to it.
 
 The source tarball does not build again by itself yet: Dolphin takes its
 version from git, and the tarball has no `.git`. It carries
@@ -2463,8 +2897,14 @@ E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
 fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` (with `EDID_1440=0`)
 builds MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
 1440p from the EDID (build 44 test)).
-Recovery gets its own copy without the extra modes (`ffa6102f...`: the
-interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
+Build 53 adds fix G to every copy (`3576c5d6...` and recovery's `2af6bc5d...`;
+OWNER_DECISIONS_45.md dock53-3): a dock pulled while the screens sleep left the
+driver's state "connected" (no interrupt could tell it), so the platform kept
+the monitor and its sound, and a game that started sound later crashed the
+kernel. Now that unplug is reported as an awake one is, and DisplayPort audio
+refuses while the controller is unpowered. Not run on an RG Cube yet.
+Recovery gets its own copy without the extra modes (`ffa6102f...` before fix
+G: the interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
 recovery copy (`4c2b7eb7...`, before the guard and fix E) and hasn't run on
 an RG Cube yet.
 
@@ -2541,7 +2981,9 @@ listed again, so a 1440p monitor shows "Auto (2560 x 1440)" and no other
 2560 x 1440 row. In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
 monitor at its own resolution: the size of the first detailed timing in its
 EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
-only when the EDID's maker and product code are the monitor's), at the rate
+only when the EDID's maker and product code are the monitor's; the RG Cube's
+composer never reports those, so there, since build 53, the EDID is used when
+the size Auto would pick from it is one the monitor offers, else ignored), at the rate
 nearest 60 Hz that the Cube offers at that size, 50 Hz or more. Auto's row
 names what Auto picks. When Auto does not run the monitor's own size (a 4K
 TV, below), the entry at that size says "(native)". A kept mode that is
@@ -2591,10 +3033,12 @@ another one.
   window) hung the Cube at 1440p until it rebooted. 1920 x 1080 and lower
   keep the display controller's own composition.
 - **Kept modes** are remembered per monitor model (the maker, product, year
-  and name it reports; two monitors of the same model share one), and come
+  and name it reports, or, on the RG Cube, whose composer reports none, the
+  same four read from its EDID since build 53; two monitors of the same model
+  share one), and come
   back at the next connect unless the link no longer carries them (another
   hub, say), when that connection uses Auto. A monitor that reports none of
-  that keeps its mode until it is unplugged. If the system crashes or hangs
+  that and has no usable EDID keeps its mode until it is unplugged. If the system crashes or hangs
   before a kept mode set at connect has been on for 20 s, the next start uses
   Auto and forgets that mode, so a mode that crashes the Cube doesn't come
   back at every docked boot. Unplugging the monitor in that time keeps the
@@ -2696,6 +3140,10 @@ In Dual Screen mode both screens stay on. With the monitor as main screen
 screen. Main Screen (below) changes that. The controller never has focus on
 the second screen, whichever it is: buttons, sticks and keyboards go to the
 main screen only, and the second screen is for touch.
+Unplugging the dock while the device sleeps is the same as unplugging it awake: Nano works the screens
+out from the displays that are there when it wakes, ignores a monitor that is gone but still listed,
+and is a single screen again, with its menus and the controller on the Cube's screen, until the dock
+is back.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
@@ -2776,6 +3224,15 @@ main screen only, and the second screen is for touch.
   app on the Cube's screen moves to the monitor. It runs as a trial: Keep This
   Main Screen? shows on the Cube's screen, and after 15 s the monitor is the
   main screen again unless you choose Keep. Monitor swaps back at once.
+  A game that is running is held still (suspended, as under a menu) from the
+  moment the swap is asked for until the screens have settled (about 3 s after
+  the swap), then it runs again through the Keep This Main Screen? countdown.
+  It is held still again just before the screens swap back under it (about a
+  second and a half before the countdown ends, or as soon as you choose Revert or press
+  B) and for about 6 s after, but not after Keep, so it never sees its screen
+  change while it is drawing (PPSSPP crashed doing that). If the swap is
+  refused the game runs again at once. The second screen's backdrop follows the screen it
+  is on: after a swap it fills the monitor, not a square corner of it.
   - With the Cube's screen main, Nano works there as on a handheld, with
     touch. The monitor is the second screen: it shows only the app moved
     there (black with none), has no touch and no mouse pointer, and Nano

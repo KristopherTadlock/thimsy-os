@@ -9905,7 +9905,7 @@ index 00000000000..517afa3ed3e
 +done
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..911cc522843
+index 00000000000..2d15eef0a0a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 @@ -0,0 +1,91 @@
@@ -9944,7 +9944,7 @@ index 00000000000..911cc522843
 +
 +#include <string>
 +
-+#include "NanoLaunch.h"   // shellQuote
++#include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 +#include "NanoSdMove.h"   // runArgv
 +
 +namespace nanoseam {
@@ -9976,9 +9976,9 @@ index 00000000000..911cc522843
 +    std::string c;
 +    if (!stopPackage.empty() && stopPackage != package)
 +        c += "am force-stop " + nanolaunch::shellQuote(stopPackage) + " 2>/dev/null; ";
-+    c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
-+         "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(package) +
-+         " 2>/dev/null | tail -1); ";
++    // nano-144 (flycastapp52-1): an app with a plainAppComponent entry (Flycast) starts by that
++    // component; the rest resolve as before (plainAppActCommand).
++    c += nanolaunch::plainAppActCommand(package);
 +    char amc[160];
 +    snprintf(amc, sizeof(amc),
 +             "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", display);
@@ -11310,10 +11310,10 @@ index 00000000000..db88d991fe9
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 new file mode 100644
-index 00000000000..6fe1abd0a3c
+index 00000000000..834cf114ade
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,135 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11433,6 +11433,11 @@ index 00000000000..6fe1abd0a3c
 +        {"me.magnum.melondualds",
 +         "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml"},
 +        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml"},
++        {"com.joeysretro.joey64",
++         "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb"},
++        {"org.mupen64plusae.v3.fzurita", "/data/data/org.mupen64plusae.v3.fzurita/files/romInfoCache.cfg"},
++        {"org.devmiyax.yabasanshioro2",
++         "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml"},
 +    };
 +    for (const auto& f : kFiles)
 +        if (package == f.package) return f.file;
@@ -11899,10 +11904,10 @@ index 00000000000..542ca11f152
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
-index 00000000000..261d20ce123
+index 00000000000..32bf138aff0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,639 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12171,14 +12176,10 @@ index 00000000000..261d20ce123
 +// failed on the way) is kUnknown, since the call may still land. A resume that found nothing frozen,
 +// or lost to a later request, ended this process's suspension all the same.
 +Sent appctlSent(uint32_t code, int status) {
-+    if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return Sent::kUnknown;
-+    if (code == nanoappctl::kSuspend)
-+        return status == nanoappctl::kOk || status == nanoappctl::kPartial ? Sent::kOk : Sent::kFailed;
-+    if (code == nanoappctl::kResume)
-+        return status == nanoappctl::kOk || status == nanoappctl::kNotRunning || status == nanoappctl::kSuperseded
-+                       ? Sent::kOk
-+                       : Sent::kFailed;
-+    return status == nanoappctl::kOk || status == nanoappctl::kNotRunning ? Sent::kOk : Sent::kFailed;
++    const overlaypause::AppCtlOp op = code == nanoappctl::kSuspend ? overlaypause::AppCtlOp::kSuspend
++                                      : code == nanoappctl::kResume ? overlaypause::AppCtlOp::kResume
++                                                                     : overlaypause::AppCtlOp::kTerminate;
++    return overlaypause::sentOutcome(op, status);
 +}
 +
 +const char* appctlWhat(uint32_t code) {
@@ -12227,6 +12228,7 @@ index 00000000000..261d20ce123
 +        postAndWait(std::move(r), kAbandonWaitMs, "resumeKept");
 +    }
 +    bool letRun(int timeoutMs) override { return postAndWait(request(Kind::kLetRun), timeoutMs, "letRun"); }
++    bool waitSent(int timeoutMs) override { return postAndWait(request(Kind::kWait), timeoutMs, "waitSent"); }
 +    // nano-144: Close Game / Close App asks No / Yes first (D12), opening on No.
 +    bool closeAsksFirst() const override { return true; }
 +    void closeGame(const std::string& package, int pid) override {
@@ -12354,7 +12356,18 @@ index 00000000000..261d20ce123
 +                if (!ok) unlink(kFrozenMarker);
 +                return ok ? Sent::kOk : Sent::kFailed;
 +            }
-+            return appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);
++            // A suspend that froze nothing (NOT_FROZEN, the app's binder busy) is sent again after
++            // overlaypause::suspendRetryDelayMs, carrying when it was first made so anything made
++            // after it still wins in system_server (nano-144's scheduled retries, CU-SYNC54; here
++            // on the worker, so a resume queued behind it waits out the tries - slice 5 may
++            // schedule it instead, as nano-144's queue did, so a resume cancels it).
++            for (int attempt = 0;; attempt++) {
++                const Sent sent = appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);
++                if (sent != Sent::kRetry) return sent;
++                const int64_t delay = overlaypause::suspendRetryDelayMs(attempt);
++                if (delay < 0) return Sent::kFailed;   // given up: the game runs under the menu
++                usleep((useconds_t)delay * 1000);
++            }
 +        case Driver::kLifecycle:
 +            record(d, false, t.pkg);   // before the start: a crash right after it is still undone
 +            if (startPauseActivity(false)) return Sent::kOk;
@@ -12571,10 +12584,10 @@ index 00000000000..ec304c48cae
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
 new file mode 100644
-index 00000000000..7f66c3a10ae
+index 00000000000..2a447edf0d8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12601,6 +12614,8 @@ index 00000000000..7f66c3a10ae
 +std::vector<std::string> hotkeyProfileDirs() {
 +    return {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
 +}
++
++bool hotkeyAndroidEmulatorFiles() { return true; }
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
@@ -13507,10 +13522,10 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..100981693e7
+index 00000000000..0e0fbcc934b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,927 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14028,10 +14043,14 @@ index 00000000000..100981693e7
 +        // the "remember last on/off" behaviour of stock Android. We only
 +        // try this once at thread start so a user who explicitly disabled
 +        // Wi-Fi from the settings screen isn't fought every 2 seconds.
-+        std::string status = runCmdShellout("cmd wifi status 2>/dev/null");
-+        bool wifiOff = status.empty()
++        // Never in Airplane Mode (nano-144 review 52): it stays as the player left it across a reboot.
++        const std::string airplane = runCmdShellout("settings get global airplane_mode_on 2>/dev/null");
++        const bool airplaneOn = airplane.compare(0, 1, "1") == 0;
++        std::string status = airplaneOn ? std::string() : runCmdShellout("cmd wifi status 2>/dev/null");
++        bool wifiOff = !airplaneOn && (status.empty()
 +                    || strContainsCI(status, "Wifi is disabled")
-+                    || strContainsCI(status, "is disabled");
++                    || strContainsCI(status, "is disabled"));
++        if (airplaneOn) ALOGI("Nano: Airplane Mode is on, Wi-Fi left off");
 +        if (wifiOff) {
 +            std::string saved = runCmdShellout(
 +                    "cmd wifi list-networks 2>/dev/null");
@@ -17527,10 +17546,10 @@ index 00000000000..461ab9d0c61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
 new file mode 100644
-index 00000000000..65dae3a901a
+index 00000000000..f19ef419bb5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,42 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17566,6 +17585,11 @@ index 00000000000..65dae3a901a
 +//   - Host: the firmware's.
 +// Any thread; reads one property on Linux and never blocks.
 +std::vector<std::string> hotkeyProfileDirs();
++
++// The Android emulators' own settings files are on this platform (the trigger-pin move and
++// Dolphin's Wii layouts write into them; NanoHotkeys.cpp Host::androidSteps, CU-SYNC54):
++// firmware and host true, Linux false (its emulators are packages; slices 3/10 wire theirs).
++bool hotkeyAndroidEmulatorFiles();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h

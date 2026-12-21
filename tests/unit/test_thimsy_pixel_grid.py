@@ -211,3 +211,15 @@ class Wiring(util.TestCase):
                 self.assertIn(f'"{prop}"', headers)
                 self.assertIn(prop, readme.replace("\n  ", ""))
                 self.assertIn(prop, filters)
+
+    def test_window_games_are_one_table_shared_with_the_host_test(self):
+        """SurfaceFlinger decides which emulators draw into their window through ThimsySurfaceFilter.h's
+        gammaGameInWindow (RetroArch and Joey64, joeyfix52-1), not a list of its own."""
+        sf = audio.added(self.sections[SF])
+        header = arrangement.new_file(self.patch, FILTER_H)
+        self.assertIn("renderengine::gammaGameInWindow(pkg)", sf)
+        self.assertNotIn("gammaIsRetroArch", sf)
+        self.assertIn('pkg == "com.joeysretro.joey64"', header)
+        self.assertIn("persist.gammaos.shader.4x3.window.", header)
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertIn("Joey64", readme[readme.index("4x3.window.<package>"):][:900])

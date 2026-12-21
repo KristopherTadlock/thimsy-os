@@ -611,8 +611,516 @@ index 87a98ec693a..965b2bc4ee0 100644
      <string name="launch_guard_toggle_label">Enable Launch Guard</string>
      <string name="launch_guard_toggle_summary">When enabled, the system will force-stop selected target apps when they are launched from selected caller apps. This can work around emulator crashes when an app is relaunched while it is still running.</string>
  
+diff --git a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadRemapDialogFragment.java b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadRemapDialogFragment.java
+index 4750c7fcdb1..7320598d04b 100644
+--- a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadRemapDialogFragment.java
++++ b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadRemapDialogFragment.java
+@@ -5,15 +5,20 @@
+ 
+ package org.lineageos.lineageparts.input;
+ 
++import android.app.Activity;
+ import android.app.AlertDialog;
++import android.app.Application;
+ import android.app.Dialog;
+ import android.content.Context;
++import android.content.DialogInterface;
+ import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.SystemProperties;
+ import android.util.Log;
++import android.view.InputDevice;
+ import android.view.KeyEvent;
++import android.view.MotionEvent;
+ import android.widget.Toast;
+ 
+ import androidx.annotation.NonNull;
+@@ -21,6 +26,7 @@ import androidx.fragment.app.DialogFragment;
+ 
+ import org.lineageos.lineageparts.R;
+ 
++import java.io.File;
+ import java.util.ArrayList;
+ import java.util.LinkedHashMap;
+ import java.util.List;
+@@ -31,6 +37,8 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+     private static final String TAG = "GamepadRemap";
+     private static final String PROP_REMAP_BTN = "persist.gammaos.gamepad.remap_btn";
+     private static final String PROP_REMAP_AXIS = "persist.gammaos.gamepad.remap_axis";
++    // Thimsy (xboxpad52): a trigger target is a btn_axis rule, as the virtual pad's triggers are axes only.
++    private static final String PROP_BTN_AXIS = "persist.gammaos.gamepad.btn_axis";
+     private static final String PROP_CONFIG_VERSION = "persist.gammaos.gamepad.config_version";
+     private static final String ARG_AXIS_MODE = "axis_mode";
+ 
+@@ -48,6 +56,8 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         STANDARD_TARGETS.put("Y", 0x134);        // BTN_Y
+         STANDARD_TARGETS.put("LB", 0x136);       // BTN_TL
+         STANDARD_TARGETS.put("RB", 0x137);       // BTN_TR
++        // Offered only with persist.gammaos.gamepad.digital_triggers=1 (the pad has no BTN_TL2/TR2
++        // otherwise): see triggerTargets(). Kept here for the names of old rules.
+         STANDARD_TARGETS.put("LT", 0x138);       // BTN_TL2
+         STANDARD_TARGETS.put("RT", 0x139);       // BTN_TR2
+         STANDARD_TARGETS.put("Select", 0x13a);   // BTN_SELECT
+@@ -398,6 +408,21 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+     // Existing remaps: evdev source -> evdev target
+     private final Map<Integer, Integer> mRemaps = new LinkedHashMap<>();
+ 
++    // Thimsy (xboxpad52): the btn_axis rules ("btn:axis[:value[:keep]]", button mode only). A source given
++    // 'LT (axis)'/'RT (axis)' is a rule here (btn:10 / btn:9). They are set aside ("none") while a source is
++    // captured, like the remaps, so a button already driving a trigger is captured as itself.
++    private String mBtnAxis = "";
++    private boolean mBtnAxisDisabled = false;
++    // The dialog onCreateDialog returns for a capture: its dismissal without a capture ends capture mode.
++    private Dialog mInitialCapture;
++    // The capture dialog shown now (either kind), closed by onStop.
++    private Dialog mCaptureDialog;
++
++    // A target code below 0 is a trigger axis target: -ABS_BRAKE / -ABS_GAS.
++    private static boolean isAxisTarget(int code) {
++        return code < 0;
++    }
++
+     public static GamepadRemapDialogFragment newInstance(boolean axisMode) {
+         GamepadRemapDialogFragment f = new GamepadRemapDialogFragment();
+         Bundle args = new Bundle();
+@@ -425,7 +450,8 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         loadExistingRemaps();
+ 
+         // If remaps exist, show management dialog; otherwise, go to source selection
+-        if (!mRemaps.isEmpty()) {
++        if (!mRemaps.isEmpty()
++                || (!mAxisMode && !GamepadTriggerTargets.triggerAxisRules(mBtnAxis).isEmpty())) {
+             return createManageDialog();
+         }
+         if (mAxisMode) {
+@@ -447,9 +473,20 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         for (Map.Entry<Integer, Integer> entry : mRemaps.entrySet()) {
+             String fromName = getDisplayName(entry.getKey());
+             String toName = getDisplayName(entry.getValue());
+-            items.add(fromName + " \u2192 " + toName);
++            // A button remapped onto one with a trigger axis rule pulls that trigger (gammapad looks
++            // btn_axis up by the remapped code): say so.
++            items.add(fromName + " \u2192 " + toName + (mAxisMode ? ""
++                    : GamepadTriggerTargets.remapAxisSuffix(mBtnAxis, entry.getValue())));
+             sourceKeys.add(entry.getKey());
+         }
++        // Sources driving a trigger axis (btn_axis), listed after the key remaps.
++        final List<int[]> axisRules = mAxisMode ? new ArrayList<>()
++                : GamepadTriggerTargets.triggerAxisRules(mBtnAxis);
++        for (int[] rule : axisRules) {
++            items.add(getDisplayName(rule[0]) + " \u2192 "
++                    + GamepadTriggerTargets.axisTargetLabel(rule[1]));
++        }
++        final int listed = sourceKeys.size() + axisRules.size();
+         items.add(getString(R.string.gamepad_remap_add_new));
+         items.add(getString(R.string.gamepad_remap_clear_all));
+ 
+@@ -461,7 +498,10 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                     if (which < sourceKeys.size()) {
+                         int source = sourceKeys.get(which);
+                         showClearRemapDialog(context, fm, source);
+-                    } else if (which == sourceKeys.size()) {
++                    } else if (which < listed) {
++                        int[] rule = axisRules.get(which - sourceKeys.size());
++                        showClearAxisTargetDialog(context, fm, rule[0], rule[1]);
++                    } else if (which == listed) {
+                         // "Add new remap..."
+                         if (mAxisMode) {
+                             showAxisSourceDialog(context, fm);
+@@ -469,8 +509,11 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                             showCaptureDialog(context, fm);
+                         }
+                     } else {
+-                        // "Clear all remaps"
++                        // "Clear all remaps", the trigger axis targets with them
+                         mRemaps.clear();
++                        for (int[] rule : axisRules) {
++                            mBtnAxis = GamepadTriggerTargets.withoutKey(mBtnAxis, rule[0]);
++                        }
+                         saveRemaps(context, fm);
+                         Toast.makeText(context, R.string.gamepad_remap_cleared,
+                                 Toast.LENGTH_SHORT).show();
+@@ -498,6 +541,24 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                 .show();
+     }
+ 
++    private void showClearAxisTargetDialog(Context context,
++            androidx.fragment.app.FragmentManager fm, int sourceEvdev, int axis) {
++        String fromName = getDisplayName(sourceEvdev);
++        String toName = GamepadTriggerTargets.axisTargetLabel(axis);
++
++        new AlertDialog.Builder(context)
++                .setTitle(context.getString(R.string.gamepad_remap_clear_single_title,
++                        fromName, toName))
++                .setPositiveButton(R.string.gamepad_remap_clear_single, (d, w) -> {
++                    mBtnAxis = GamepadTriggerTargets.withoutKey(mBtnAxis, sourceEvdev);
++                    saveRemaps(context, fm);
++                    Toast.makeText(context, R.string.gamepad_remap_cleared_single,
++                            Toast.LENGTH_SHORT).show();
++                })
++                .setNegativeButton(R.string.cancel, null)
++                .show();
++    }
++
+     // ---- Button mode: key-press capture with temporary remap disable ----
+ 
+     /**
+@@ -514,10 +575,93 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         builder.setNegativeButton(R.string.cancel, null);
+ 
+         AlertDialog dialog = builder.create();
++        // The remaps are empty here, but btn_axis rules may not be. Set aside, they are put back when
++        // Settings is left: after a capture the target list outlives this fragment (finishCapture
++        // dismisses its dialog), so its onStop no longer covers it (review53).
++        if (disableBtnAxisForCapture()) {
++            bumpConfigVersion();
++            watchActivity();
++        }
++        mInitialCapture = dialog;
+         setupKeyCapture(dialog, context, fm);
+         return dialog;
+     }
+ 
++    /**
++     * Leaving Settings mid-capture (the 3 s Back hold to Nano, Home, the screen off) must not leave the
++     * remaps or the btn_axis rules set aside ("none") or capture mode on: put them back here, as a
++     * cancel does, and close the capture dialog. A stopped Settings can be killed before any dismiss.
++     * Not while this fragment is being removed: that is its own manage dialog closing after 'Add new
++     * remap...' showed the capture dialog, which must stay up (the capture goes on without the fragment;
++     * watchActivity covers leaving Settings from there).
++     */
++    @Override
++    public void onStop() {
++        // Before super.onStop(), which hides this fragment's own dialog (isShowing() turns false).
++        if (GamepadTriggerTargets.restoreOnStop(isRemoving(), mListening,
++                mCaptureDialog != null && mCaptureDialog.isShowing(), mRemapsDisabled, mBtnAxisDisabled)) {
++            putBackOnLeave();
++        }
++        super.onStop();
++    }
++
++    /** Settings is left mid-capture or with the rules set aside: end capture mode, put the rules back. */
++    private void putBackOnLeave() {
++        final boolean wasListening = mListening && mCaptureDialog != null && mCaptureDialog.isShowing();
++        if (wasListening) {
++            mListening = false;
++            stopCaptureMode();
++        }
++        if (mRemapsDisabled) {
++            restoreRemaps();   // writes btn_axis back too and bumps the config version
++        } else if (mBtnAxisDisabled && writeBtnAxis()) {
++            bumpConfigVersion();
++        }
++        if (wasListening) mCaptureDialog.dismiss();
++        unwatchActivity();
++    }
++
++    // The manage path's capture and target list outlive this fragment (its own dialog closed), so its
++    // onStop no longer runs when Settings is left: watch the activity's stop instead, from the capture
++    // until the rules are saved or put back.
++    private Activity mWatchedActivity;
++    private final Application.ActivityLifecycleCallbacks mLeaveWatch =
++            new Application.ActivityLifecycleCallbacks() {
++        @Override public void onActivityStopped(@NonNull Activity a) { putBackOnLeave(); }
++        @Override public void onActivityCreated(@NonNull Activity a, Bundle b) {}
++        @Override public void onActivityStarted(@NonNull Activity a) {}
++        @Override public void onActivityResumed(@NonNull Activity a) {}
++        @Override public void onActivityPaused(@NonNull Activity a) {}
++        @Override public void onActivitySaveInstanceState(@NonNull Activity a, @NonNull Bundle b) {}
++        @Override public void onActivityDestroyed(@NonNull Activity a) { unwatchActivity(); }
++    };
++
++    private void watchActivity() {
++        if (mWatchedActivity != null) return;
++        final Activity a = getActivity();
++        if (a == null) return;
++        mWatchedActivity = a;
++        a.registerActivityLifecycleCallbacks(mLeaveWatch);
++    }
++
++    private void unwatchActivity() {
++        if (mWatchedActivity == null) return;
++        mWatchedActivity.unregisterActivityLifecycleCallbacks(mLeaveWatch);
++        mWatchedActivity = null;
++    }
++
++    @Override
++    public void onDismiss(@NonNull DialogInterface dialog) {
++        super.onDismiss(dialog);
++        // The first capture dialog closed without a capture (Cancel, Back, outside): end capture mode and
++        // put the btn_axis rules back. After a capture, finishCapture has done that.
++        if (dialog == mInitialCapture && mListening) {
++            mListening = false;
++            stopCaptureMode();
++            if (mBtnAxisDisabled && writeBtnAxis()) bumpConfigVersion();
++        }
++    }
++
+     /**
+      * Show capture dialog from manage dialog ("Add new remap...").
+      * Temporarily disables existing remaps so physical button codes arrive
+@@ -527,6 +671,8 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+             androidx.fragment.app.FragmentManager fm) {
+         mListening = true;
+         mCapturedEvdevCode = -1;
++        // Called from the manage dialog, which closes and removes this fragment right after.
++        watchActivity();
+ 
+         // Temporarily disable existing remaps so physical codes arrive unmodified
+         disableRemapsForCapture();
+@@ -540,9 +686,10 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         // Restore existing remaps and stop capture mode if dismissed without capture.
+         dialog.setOnDismissListener(d -> {
+             stopCaptureMode();
+-            if (mRemapsDisabled) {
++            if (mRemapsDisabled || mBtnAxisDisabled) {
+                 restoreRemaps();
+             }
++            unwatchActivity();
+         });
+ 
+         setupKeyCapture(dialog, context, fm);
+@@ -559,9 +706,34 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         if (!current.isEmpty()) {
+             // Use "none" sentinel instead of empty string, which setprop rejects
+             SystemProperties.set(prop, "none");
+-            bumpConfigVersion();
+             mRemapsDisabled = true;
+         }
++        if (disableBtnAxisForCapture() || mRemapsDisabled) bumpConfigVersion();
++    }
++
++    /**
++     * Set the btn_axis rules aside during a capture (button mode); the daemon skips "none". The caller
++     * bumps the config version when this returns true.
++     */
++    private boolean disableBtnAxisForCapture() {
++        if (mAxisMode || mBtnAxis.isEmpty()) return false;
++        SystemProperties.set(PROP_BTN_AXIS, "none");
++        mBtnAxisDisabled = true;
++        return true;
++    }
++
++    /**
++     * Write mBtnAxis back (after a capture is cancelled, and with every save), before the caller bumps the
++     * config version. True when the property changed.
++     */
++    private boolean writeBtnAxis() {
++        if (mAxisMode) return false;
++        mBtnAxisDisabled = false;
++        String want = GamepadTriggerTargets.btnAxisValue(mBtnAxis,
++                SystemProperties.get(PROP_BTN_AXIS, ""));
++        if (want == null) return false;
++        SystemProperties.set(PROP_BTN_AXIS, want);
++        return true;
+     }
+ 
+     /**
+@@ -577,9 +749,11 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         String value = sb.length() > 0 ? sb.toString() : "none";
+         Log.d(TAG, "restoreRemaps: writing '" + value + "' (mRemaps.size="
+                 + mRemaps.size() + ")");
++        writeBtnAxis();
+         SystemProperties.set(getRemapProp(), value);
+         bumpConfigVersion();
+         mRemapsDisabled = false;
++        unwatchActivity();
+     }
+ 
+     private Handler mCaptureHandler;
+@@ -626,6 +800,7 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         };
+         mCaptureHandler.postDelayed(mCapturePoll, 100);
+ 
++        mCaptureDialog = dialog;
+         dialog.setOnKeyListener((d, keyCode, event) -> {
+             if (!mListening) return false;
+ 
+@@ -647,6 +822,24 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+             finishCapture(dialog, context, fm, evdevCode, keyCode, scanCode);
+             return true;
+         });
++
++        // Thimsy (xboxpad52): the virtual pad's triggers are axes only (no KEYCODE_BUTTON_L2/R2), so a pull
++        // to 50% is captured as the physical trigger source 312/313, which gammapad still reads. Set on
++        // show: the decor sees the joystick motion its focused child leaves.
++        dialog.setOnShowListener(d -> dialog.getWindow().getDecorView()
++                .setOnGenericMotionListener((v, event) -> {
++            if (!mListening) return false;
++            if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == 0) return false;
++            int evdevCode = GamepadTriggerTargets.captureSource(
++                    event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
++                    event.getAxisValue(MotionEvent.AXIS_BRAKE),
++                    event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
++                    event.getAxisValue(MotionEvent.AXIS_GAS));
++            if (evdevCode < 0) return true;
++            stopCaptureMode();
++            finishCapture(dialog, context, fm, evdevCode, 0, 0);
++            return true;
++        }));
+     }
+ 
+     /** Stop capture mode polling and clear system properties. */
+@@ -670,8 +863,9 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                 + " (0x" + Integer.toHexString(evdevCode) + ")"
+                 + " mRemaps.size=" + mRemaps.size());
+ 
+-        // Prevent dismiss handler from restoring — we'll handle it
+-        mRemapsDisabled = false;
++        // Prevent dismiss handler from restoring — we'll handle it. Thimsy (xboxpad52): mRemapsDisabled stays
++        // set until the target is saved or cancelled (both clear it), so onStop can put the remaps back
++        // if Settings is left while the target list shows.
+         stopCaptureMode();
+         dialog.setOnDismissListener(null);
+         dialog.dismiss();
+@@ -725,10 +919,14 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+             androidx.fragment.app.FragmentManager fm) {
+         String sourceName = getDisplayName(mCapturedEvdevCode);
+ 
+-        Map<String, Integer> targets = mAxisMode
+-                ? STANDARD_AXIS_TARGETS : STANDARD_TARGETS;
+-        List<String> names = new ArrayList<>(targets.keySet());
+-        List<Integer> codes = new ArrayList<>(targets.values());
++        List<String> names = new ArrayList<>();
++        List<Integer> codes = new ArrayList<>();
++        if (mAxisMode) {
++            names.addAll(STANDARD_AXIS_TARGETS.keySet());
++            codes.addAll(STANDARD_AXIS_TARGETS.values());
++        } else {
++            triggerTargets(mCapturedEvdevCode, names, codes);
++        }
+         if (!mAxisMode) {
+             names.add(context.getString(R.string.gamepad_remap_custom));
+         }
+@@ -747,11 +945,12 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                                 + " for source=0x"
+                                 + Integer.toHexString(mCapturedEvdevCode)
+                                 + " mRemaps.size before=" + mRemaps.size());
+-                        mRemaps.put(mCapturedEvdevCode, targetCode);
++                        setTarget(mCapturedEvdevCode, targetCode);
+                         Log.d(TAG, "mRemaps.size after=" + mRemaps.size());
+                         saveRemaps(context, fm);
+                         Toast.makeText(context, R.string.gamepad_remap_saved,
+                                 Toast.LENGTH_SHORT).show();
++                        warnRemappedOnto(context, mCapturedEvdevCode, targetCode);
+                     } else if (!mAxisMode) {
+                         showCustomTargetSelection(context, fm);
+                     }
+@@ -770,7 +969,10 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                 ? AXIS_EVDEV_NAMES : EVDEV_NAMES;
+         List<String> names = new ArrayList<>();
+         List<Integer> codes = new ArrayList<>();
++        final boolean digital = padTriggerKeys();
+         for (Map.Entry<Integer, String> entry : evdevNames.entrySet()) {
++            // The trigger keys only where the pad still sends them (axis targets are in the short list).
++            if (!mAxisMode && !digital && GamepadTriggerTargets.isTriggerKey(entry.getKey())) continue;
+             codes.add(entry.getKey());
+             names.add(entry.getValue());
+         }
+@@ -781,7 +983,7 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+                 .setTitle(context.getString(
+                         R.string.gamepad_remap_choose_target, sourceName))
+                 .setItems(items, (d, which) -> {
+-                    mRemaps.put(mCapturedEvdevCode, codes.get(which));
++                    setTarget(mCapturedEvdevCode, codes.get(which));
+                     saveRemaps(context, fm);
+                     Toast.makeText(context, R.string.gamepad_remap_saved,
+                             Toast.LENGTH_SHORT).show();
+@@ -792,6 +994,69 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         dialog.show();
+     }
+ 
++    /** Whether the virtual pad sends BTN_TL2/BTN_TR2, read from the live pad (GamepadTriggerTargets). */
++    private static boolean padTriggerKeys() {
++        return GamepadTriggerTargets.padTriggerKeys(new File("/sys/class/input"),
++                GamepadTriggerTargets.digitalTriggers(SystemProperties.get(GamepadTriggerTargets.PROP_DIGITAL_TRIGGERS, "")),
++                SystemProperties.get("persist.gammaos.gamepad.device_vid", ""),
++                SystemProperties.get("persist.gammaos.gamepad.device_pid", ""));
++    }
++
++    /**
++     * The button targets for SOURCE: the standard ones in order, the LT/RT keys only where the pad has
++     * them, and 'LT (axis)' / 'RT (axis)' (btn_axis to ABS_BRAKE / ABS_GAS) after RB only on the
++     * analog-only pad and not for a trigger source (gammapad drops its switch before btn_axis).
++     */
++    private static void triggerTargets(int source, List<String> names, List<Integer> codes) {
++        final boolean keys = padTriggerKeys();
++        List<Integer> keep = GamepadTriggerTargets.keyTargets(
++                new ArrayList<>(STANDARD_TARGETS.values()), keys);
++        final boolean axisTargets = GamepadTriggerTargets.axisTargetsFor(source, keys);
++        for (Map.Entry<String, Integer> e : STANDARD_TARGETS.entrySet()) {
++            if (!keep.contains(e.getValue())) continue;
++            names.add(e.getKey());
++            codes.add(e.getValue());
++            if (axisTargets && e.getValue() == 0x137) {   // after RB
++                names.add(GamepadTriggerTargets.LEFT_AXIS_LABEL);
++                codes.add(-GamepadTriggerTargets.ABS_BRAKE);
++                names.add(GamepadTriggerTargets.RIGHT_AXIS_LABEL);
++                codes.add(-GamepadTriggerTargets.ABS_GAS);
++            }
++        }
++    }
++
++    /**
++     * Give SOURCE its target: a key target is a remap_btn entry (and drops SOURCE's btn_axis rule); a
++     * trigger axis target is a btn_axis rule (and drops SOURCE's key remap, which gammapad would apply
++     * first).
++     */
++    private void setTarget(int source, int target) {
++        if (!mAxisMode && isAxisTarget(target)) {
++            mRemaps.remove(source);
++            mBtnAxis = GamepadTriggerTargets.btnAxisForTarget(mBtnAxis, source, -target);
++            return;
++        }
++        mRemaps.put(source, target);
++        if (!mAxisMode) mBtnAxis = GamepadTriggerTargets.btnAxisForKeyTarget(mBtnAxis, source);
++    }
++
++    /**
++     * After SOURCE was given a trigger axis target: the buttons remapped onto SOURCE pull that trigger
++     * too (gammapad looks btn_axis up by the remapped code), so say which.
++     */
++    private void warnRemappedOnto(Context context, int source, int target) {
++        if (mAxisMode || !isAxisTarget(target)) return;
++        List<Integer> onto = GamepadTriggerTargets.remappedOnto(mRemaps, source);
++        if (onto.isEmpty()) return;
++        StringBuilder names = new StringBuilder();
++        for (int from : onto) {
++            if (names.length() > 0) names.append(", ");
++            names.append(getDisplayName(from));
++        }
++        Toast.makeText(context, names + " (remapped to " + getDisplayName(source) + ") also pull "
++                + GamepadTriggerTargets.axisTargetLabel(-target), Toast.LENGTH_LONG).show();
++    }
++
+     // ---- Axis mode: list-based source selection ----
+ 
+     /**
+@@ -853,6 +1118,9 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         String prop = SystemProperties.get(getRemapProp(), "");
+         Log.d(TAG, "loadExistingRemaps: prop=" + getRemapProp()
+                 + " value='" + prop + "'");
++        if (!mAxisMode) {
++            mBtnAxis = GamepadTriggerTargets.normalized(SystemProperties.get(PROP_BTN_AXIS, ""));
++        }
+         if (prop.isEmpty() || "none".equals(prop)) return;
+ 
+         for (String pair : prop.split(",")) {
+@@ -879,9 +1147,11 @@ public class GamepadRemapDialogFragment extends DialogFragment {
+         String value = sb.length() > 0 ? sb.toString() : "none";
+         Log.d(TAG, "saveRemaps: writing '" + value + "' to " + getRemapProp()
+                 + " (mRemaps.size=" + mRemaps.size() + ")");
++        writeBtnAxis();
+         SystemProperties.set(getRemapProp(), value);
+         bumpConfigVersion();
+         mRemapsDisabled = false;
++        unwatchActivity();
+ 
+         // Signal parent fragment that remaps changed
+         if (fm != null) {
 diff --git a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadSettings.java b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadSettings.java
-index d8f3e1cdf7a..4c6d0ed5101 100644
+index d8f3e1cdf7a..1a8aa64b38b 100644
 --- a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadSettings.java
 +++ b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadSettings.java
 @@ -738,7 +738,7 @@ public class GamepadSettings extends SettingsPreferenceFragment
@@ -624,16 +1132,140 @@ index d8f3e1cdf7a..4c6d0ed5101 100644
          layout.addView(nameInput);
  
          EditText vidInput = new EditText(context);
-@@ -1492,7 +1492,7 @@ public class GamepadSettings extends SettingsPreferenceFragment
+@@ -970,7 +970,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+     // axis (e.g. L2 -> Brake, R2 -> Gas). Format "btn:axis[:value]" per rule.
+ 
+     private void updateButtonToAxisSummary(Preference pref) {
+-        String s = SystemProperties.get(PROP_BTN_AXIS, "");
++        // "none" is the remap dialog's "no rules" mark (xboxpad52).
++        String s = GamepadTriggerTargets.normalized(SystemProperties.get(PROP_BTN_AXIS, ""));
+         if (s.isEmpty()) {
+             pref.setSummary(R.string.gamepad_button_to_axis_none);
+             return;
+@@ -984,7 +985,9 @@ public class GamepadSettings extends SettingsPreferenceFragment
+                 int axis = Integer.parseInt(p[1]);
+                 String btnName = BTN_NAMES.getOrDefault(btn, "0x" + Integer.toHexString(btn));
+                 String axisName = AXIS_NAMES.getOrDefault(axis, "0x" + Integer.toHexString(axis));
+-                boolean keep = p.length >= 4 && !"0".equals(p[3].trim());
++                // The kept key reaches nothing for L2/R2 on the analog-only pad (xboxpad52).
++                boolean keep = p.length >= 4 && !"0".equals(p[3].trim())
++                        && GamepadTriggerTargets.keepButtonUseful(btn, padTriggerKeys());
+                 if (sb.length() > 0) sb.append(", ");
+                 sb.append(btnName).append(" → ").append(axisName);
+                 if (keep) sb.append(" (+btn)");
+@@ -1000,7 +1003,7 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        String current = SystemProperties.get(PROP_BTN_AXIS, "");
++        String current = GamepadTriggerTargets.normalized(SystemProperties.get(PROP_BTN_AXIS, ""));
+         List<String> items = new ArrayList<>();
+         if (!current.isEmpty()) {
+             for (String entry : current.split(",")) {
+@@ -1056,17 +1059,20 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        final int[] btnCodes = {0x138, 0x139, 0x136, 0x137, 0x130, 0x131, 0x133, 0x134};
+-        String[] btnLabels = new String[btnCodes.length];
+-        for (int i = 0; i < btnCodes.length; i++) {
+-            btnLabels[i] = BTN_NAMES.getOrDefault(btnCodes[i],
+-                    "0x" + Integer.toHexString(btnCodes[i]));
++        // xboxpad52: no L2/R2 source on the analog-only pad: gammapad drops the built-in pad's trigger
++        // switch before btn_axis (step 2t), so such a rule would never fire.
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(java.util.Arrays.asList(
++                0x138, 0x139, 0x136, 0x137, 0x130, 0x131, 0x133, 0x134), padTriggerKeys());
++        String[] btnLabels = new String[btnCodes.size()];
++        for (int i = 0; i < btnCodes.size(); i++) {
++            btnLabels[i] = BTN_NAMES.getOrDefault(btnCodes.get(i),
++                    "0x" + Integer.toHexString(btnCodes.get(i)));
+         }
+ 
+         new AlertDialog.Builder(context)
+                 .setTitle(R.string.gamepad_button_to_axis_pick_button)
+                 .setItems(btnLabels, (d, bi) -> {
+-                    final int btn = btnCodes[bi];
++                    final int btn = btnCodes.get(bi);
+                     final int[] axisCodes = {0x0a, 0x09, 0x02, 0x05};
+                     String[] axisLabels = new String[axisCodes.length];
+                     for (int i = 0; i < axisCodes.length; i++) {
+@@ -1077,8 +1083,14 @@ public class GamepadSettings extends SettingsPreferenceFragment
+                             .setTitle(R.string.gamepad_button_to_axis_pick_axis)
+                             .setItems(axisLabels, (d2, ai) -> {
+                                 final int axis = axisCodes[ai];
++                                // xboxpad52: L2/R2 are not keys on the analog-only
++                                // virtual pad, so keeping them reaches nothing: axis only.
++                                if (!GamepadTriggerTargets.keepButtonUseful(btn, padTriggerKeys())) {
++                                    applyButtonAxisRule(context, btn, axis, false);
++                                    return;
++                                }
+                                 // Third step: also forward the original digital
+-                                // button? (so apps that read L2/R2 as a button
++                                // button? (so apps that read it as a button
+                                 // keep working alongside the emulated trigger.)
+                                 String[] keepLabels = {
+                                     getString(R.string.gamepad_button_to_axis_keep_both),
+@@ -1103,19 +1115,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+     // full-trigger (32767); the daemon defaults to that when the field is absent.
+     private void applyButtonAxisRule(Context context, int btn, int axis, boolean keepButton) {
+         String current = SystemProperties.get(PROP_BTN_AXIS, "");
+-        StringBuilder sb = new StringBuilder();
+-        if (!current.isEmpty()) {
+-            for (String entry : current.split(",")) {
+-                String[] p = entry.split(":");
+-                if (p.length >= 1 && p[0].equals(String.valueOf(btn))) continue;
+-                if (sb.length() > 0) sb.append(",");
+-                sb.append(entry);
+-            }
+-        }
+-        if (sb.length() > 0) sb.append(",");
+-        sb.append(btn).append(":").append(axis).append(":").append(32767);
+-        if (keepButton) sb.append(":").append(1);
+-        SystemProperties.set(PROP_BTN_AXIS, sb.toString());
++        SystemProperties.set(PROP_BTN_AXIS, GamepadTriggerTargets.withRule(current, btn,
++                GamepadTriggerTargets.buttonAxisRule(btn, axis, keepButton)));
+         bumpConfigVersion();
+         refreshRemapSummaries();
+         Toast.makeText(context, R.string.gamepad_button_to_axis_saved,
+@@ -1296,11 +1297,17 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        String[] btnItems = {"A (304)", "B (305)", "X (307)", "Y (308)",
+-                             "LB (310)", "RB (311)", "L2 (312)", "R2 (313)",
+-                             "Select (314)", "Start (315)", "Guide (316)",
+-                             "L3 (317)", "R3 (318)"};
+-        int[] btnCodes = {304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318};
++        // xboxpad52: L2/R2 (312/313) only while the virtual pad still has them as keys; the
++        // trigger is already analog, so an axis -> L2 rule would press nothing.
++        List<Integer> codes = GamepadTriggerTargets.keyTargets(java.util.Arrays.asList(
++                304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318), padTriggerKeys());
++        String[] btnItems = new String[codes.size()];
++        int[] btnCodes = new int[codes.size()];
++        for (int i = 0; i < codes.size(); i++) {
++            btnCodes[i] = codes.get(i);
++            btnItems[i] = BTN_NAMES.getOrDefault(btnCodes[i], "0x" + Integer.toHexString(btnCodes[i]))
++                    + " (" + btnCodes[i] + ")";
++        }
+ 
+         new AlertDialog.Builder(context)
+                 .setTitle(R.string.gamepad_axis_to_button_button)
+@@ -1492,7 +1499,13 @@ public class GamepadSettings extends SettingsPreferenceFragment
              // Skip our own virtual device (match by sysfs phys or name)
              String deviceName = device.getName();
              if (gammaPadName != null && gammaPadName.equals(deviceName)) continue;
 -            if (deviceName.contains("GammaOS Virtual Gamepad")) continue;
 +            if ((deviceName.contains("Thimsy Virtual Gamepad") || deviceName.contains("GammaOS Virtual Gamepad"))) continue;
++            // xboxpad52: gammapad's own helper devices (phys "gammapad-...": the Trigger Keys that carry
++            // the L2/R2 hotkey edges, the Browser Keys, its keyboard and mouse) are not controllers to pick.
++            String ownNode = kernelNameMap.get(deviceName);
++            String ownPhys = ownNode != null ? readKernelDevicePhys(ownNode) : null;
++            if (ownPhys != null && ownPhys.startsWith("gammapad-")) continue;
++            if ("Thimsy Trigger Keys".equals(deviceName)) continue;
  
              found = true;
  
-@@ -1920,7 +1920,7 @@ public class GamepadSettings extends SettingsPreferenceFragment
+@@ -1920,7 +1933,7 @@ public class GamepadSettings extends SettingsPreferenceFragment
                  if (dev == null) continue;
                  String name = dev.getName();
                  if ((gammaPadName != null && gammaPadName.equals(name))
@@ -642,6 +1274,596 @@ index d8f3e1cdf7a..4c6d0ed5101 100644
                      Vibrator v = dev.getVibratorManager().getDefaultVibrator();
                      if (v != null && v.hasVibrator()) return v;
                  }
+@@ -2052,8 +2065,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         if (context == null) return;
+ 
+         // Button selection list
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        java.util.Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+@@ -2123,8 +2136,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        java.util.Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+@@ -2239,12 +2252,15 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        java.util.Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+         }
++        // The combo's output: no L2/R2 key on the analog-only pad (xboxpad52).
++        final List<Integer> emitCodes = GamepadTriggerTargets.keyTargets(btnCodes, padTriggerKeys());
++        final String[] emitLabels = btnLabels(emitCodes);
+ 
+         // Step 1: Pick first button
+         new AlertDialog.Builder(context)
+@@ -2259,8 +2275,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+                                 // Step 3: Pick target button
+                                 new AlertDialog.Builder(context)
+                                         .setTitle(R.string.gamepad_combo_map_target)
+-                                        .setItems(labels, (d3, which3) -> {
+-                                            int emit = btnCodes.get(which3);
++                                        .setItems(emitLabels, (d3, which3) -> {
++                                            int emit = emitCodes.get(which3);
+                                             String current = SystemProperties.get(
+                                                     PROP_COMBO_MAP, "");
+                                             String rule = btn1 + "+" + btn2 + "=" + emit;
+@@ -2783,6 +2799,9 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         }
+ 
+         String prefix = "persist.gammaos.gamepad.pa" + profileIdx;
++        // The target: no L2/R2 key on the analog-only pad (xboxpad52).
++        final List<Integer> toCodes = GamepadTriggerTargets.keyTargets(btnCodes, padTriggerKeys());
++        final String[] toLabels = btnLabels(toCodes);
+ 
+         // Pick source button
+         new AlertDialog.Builder(context)
+@@ -2792,8 +2811,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+                     // Pick target button
+                     new AlertDialog.Builder(context)
+                             .setTitle(R.string.gamepad_remap_choose_target)
+-                            .setItems(labels, (d2, which2) -> {
+-                                int toCode = btnCodes.get(which2);
++                            .setItems(toLabels, (d2, which2) -> {
++                                int toCode = toCodes.get(which2);
+                                 String current = SystemProperties.get(
+                                         prefix + "_btn", "");
+                                 String rule = fromCode + ":" + toCode;
+@@ -2817,14 +2836,17 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        java.util.Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+         }
+ 
+         String prefix = "persist.gammaos.gamepad.pa" + profileIdx;
++        // The combo's output: no L2/R2 key on the analog-only pad (xboxpad52).
++        final List<Integer> emitCodes = GamepadTriggerTargets.keyTargets(btnCodes, padTriggerKeys());
++        final String[] emitLabels = btnLabels(emitCodes);
+ 
+         // Step 1: First button
+         new AlertDialog.Builder(context)
+@@ -2839,8 +2861,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
+                                 // Step 3: Target button
+                                 new AlertDialog.Builder(context)
+                                         .setTitle(R.string.gamepad_combo_map_target)
+-                                        .setItems(labels, (d3, w3) -> {
+-                                            int emit = btnCodes.get(w3);
++                                        .setItems(emitLabels, (d3, w3) -> {
++                                            int emit = emitCodes.get(w3);
+                                             String current = SystemProperties.get(
+                                                     prefix + "_combo", "");
+                                             String rule = btn1 + "+" + btn2
+@@ -2866,6 +2888,28 @@ public class GamepadSettings extends SettingsPreferenceFragment
+                 .show();
+     }
+ 
++    // xboxpad52: whether the virtual pad sends BTN_TL2/BTN_TR2, read from the live pad as gammapad built
++    // it (digital_triggers non-zero, or an identity whose layout does not take the trigger axes as triggers).
++    private static boolean padTriggerKeys() {
++        return GamepadTriggerTargets.padTriggerKeys(new File("/sys/class/input"),
++                GamepadTriggerTargets.digitalTriggers(SystemProperties.get(GamepadTriggerTargets.PROP_DIGITAL_TRIGGERS, "")),
++                SystemProperties.get(PROP_DEVICE_VID, ""), SystemProperties.get(PROP_DEVICE_PID, ""));
++    }
++
++    private static List<Integer> sortedBtnCodes() {
++        List<Integer> codes = new ArrayList<>(BTN_NAMES.keySet());
++        java.util.Collections.sort(codes);
++        return codes;
++    }
++
++    private static String[] btnLabels(List<Integer> codes) {
++        String[] labels = new String[codes.size()];
++        for (int i = 0; i < codes.size(); i++) {
++            labels[i] = BTN_NAMES.getOrDefault(codes.get(i), "0x" + Integer.toHexString(codes.get(i)));
++        }
++        return labels;
++    }
++
+     private void bumpConfigVersion() {
+         // Full reload: release/re-grab devices, recreate virtual gamepad
+         SystemProperties.set("persist.gammaos.gamepad.full_reload", "1");
+@@ -3015,7 +3059,9 @@ public class GamepadSettings extends SettingsPreferenceFragment
+     private void showActionSourcePick() {
+         Context context = getContext();
+         if (context == null) return;
+-        final List<Integer> codes = new ArrayList<>(ACT_BTN_NAMES.keySet());
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> codes = GamepadTriggerTargets.ruleSources(
++                new ArrayList<>(ACT_BTN_NAMES.keySet()), padTriggerKeys());
+         String[] labels = new String[codes.size()];
+         for (int i = 0; i < codes.size(); i++) labels[i] = ACT_BTN_NAMES.get(codes.get(i));
+         new AlertDialog.Builder(context)
+@@ -3087,7 +3133,10 @@ public class GamepadSettings extends SettingsPreferenceFragment
+         if (context == null) return;
+         final List<Integer> codes = new ArrayList<>();
+         List<String> labels = new ArrayList<>();
++        final boolean digital = padTriggerKeys();
+         for (Map.Entry<Integer, String> e : ACT_BTN_NAMES.entrySet()) {
++            // No L2/R2 key to press on the analog-only pad (xboxpad52).
++            if (!digital && GamepadTriggerTargets.isTriggerKey(e.getKey())) continue;
+             codes.add(e.getKey()); labels.add("Button " + e.getValue());
+         }
+         for (Map.Entry<Integer, String> e : ACT_KEY_NAMES.entrySet()) {
+diff --git a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTestFragment.java b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTestFragment.java
+index 7bac4fe881c..6d355c9cf91 100644
+--- a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTestFragment.java
++++ b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTestFragment.java
+@@ -68,6 +68,9 @@ public class GamepadTestFragment extends Fragment {
+ 
+     // Track which DPAD keys are active via HAT axes, to avoid conflicts with KeyEvent handler
+     private final Set<Integer> mHatActiveKeys = new HashSet<>();
++    // Thimsy (xboxpad52): the virtual pad's triggers are axes only, so the LT/RT cells light from the pull
++    // (down at 50%, up below 37.5%, the shared trigger threshold); a pad with trigger keys still lights them.
++    private boolean mLtAxisDown, mRtAxisDown;
+ 
+     private AnalogStickView mLeftStickView;
+     private AnalogStickView mRightStickView;
+@@ -196,10 +199,24 @@ public class GamepadTestFragment extends Fragment {
+             mRightStickCoords.setText(String.format(Locale.US, "X: %.2f  Y: %.2f", rx, ry));
+ 
+             // Triggers - KL maps ABS_GAS→RTRIGGER, ABS_BRAKE→LTRIGGER (unipolar)
+-            float lt = event.getAxisValue(MotionEvent.AXIS_LTRIGGER);
+-            float rt = event.getAxisValue(MotionEvent.AXIS_RTRIGGER);
++            // BRAKE/GAS too, for a layout that reports only those.
++            float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
++                    event.getAxisValue(MotionEvent.AXIS_BRAKE));
++            float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
++                    event.getAxisValue(MotionEvent.AXIS_GAS));
+             mLeftTriggerView.setValue(lt);
+             mRightTriggerView.setValue(rt);
++            // The LT/RT cells from the pull (the cell helper below lights any key cell).
++            boolean ltDown = GamepadTriggerTargets.pressed(mLtAxisDown, lt);
++            boolean rtDown = GamepadTriggerTargets.pressed(mRtAxisDown, rt);
++            if (ltDown != mLtAxisDown) {
++                mLtAxisDown = ltDown;
++                updateDpadFromHat(KeyEvent.KEYCODE_BUTTON_L2, ltDown);
++            }
++            if (rtDown != mRtAxisDown) {
++                mRtAxisDown = rtDown;
++                updateDpadFromHat(KeyEvent.KEYCODE_BUTTON_R2, rtDown);
++            }
+ 
+             // HAT axes → DPAD indicators
+             float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+diff --git a/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java
+new file mode 100644
+index 00000000000..63199440b4a
+--- /dev/null
++++ b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java
+@@ -0,0 +1,389 @@
++/*
++ * Thimsy: the gamepad pages' trigger rules (xboxpad52, plan step 10).
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * gammapad's virtual pad is an Xbox Wireless Controller with analog triggers only: ABS_BRAKE (left,
++ * Android AXIS_LTRIGGER/BRAKE) and ABS_GAS (right, AXIS_RTRIGGER/GAS), and no BTN_TL2/BTN_TR2 keys
++ * unless the hidden switch persist.gammaos.gamepad.digital_triggers is 1. So the pages:
++ *  - capture a trigger pull (>= 50%) as the physical source 312/313, which gammapad still reads from
++ *    the built-in pad;
++ *  - offer the left/right trigger as a target through a btn_axis rule (btn:10:32767 / btn:9:32767),
++ *    never the 312/313 key, which the pad no longer has;
++ *  - offer "keep the button too" on a btn_axis rule only where the kept key still reaches the pad.
++ * Whether the pad is analog-only is read from the live virtual pad (its sysfs key capabilities), the way
++ * gammapad decided it (digital_triggers and the identity's key layout), not from the switch alone.
++ * On that pad gammapad drops the built-in pad's own BTN_TL2/BTN_TR2 before btn_axis, button actions,
++ * combos and mouse mode (InputTransformer step 2t), so 312/313 are offered there only as the source of
++ * a key remap, never of an axis target, a btn_axis rule, a combo, an action or a mouse button.
++ * Plain Java (no Android classes) so it runs on the host (tests/unit/test_gamepad_trigger_targets.py).
++ * TvSettings carries the same file under its own package; the test keeps the two identical.
++ */
++
++package org.lineageos.lineageparts.input;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.FileReader;
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import java.util.Map;
++
++public final class GamepadTriggerTargets {
++    private GamepadTriggerTargets() {}
++
++    /** The hidden switch: 1 = the old pad with BTN_TL2/BTN_TR2 keys too (read by gammapad at pad create). */
++    public static final String PROP_DIGITAL_TRIGGERS = "persist.gammaos.gamepad.digital_triggers";
++
++    /**
++     * The switch as gammapad reads it: GetIntProperty(PROP, 0) != 0, so a whole int in base 10, 16 (0x)
++     * or 8 (leading 0), with optional leading spaces and sign, else 0. "2" and "0x1" are on, "true" and
++     * "1x" are off (Nano's virtualPadTriggerKeys reads it the same way). Not SystemProperties.getBoolean,
++     * which takes "true" and not "2".
++     */
++    public static boolean digitalTriggers(String raw) {
++        if (raw == null) return false;
++        final int n = raw.length();
++        int i = 0;
++        while (i < n && (raw.charAt(i) == ' ' || (raw.charAt(i) >= '\t' && raw.charAt(i) <= '\r'))) i++;
++        boolean neg = false;
++        if (i < n && (raw.charAt(i) == '+' || raw.charAt(i) == '-')) neg = raw.charAt(i++) == '-';
++        int radix = 10;
++        if (i + 2 < n && raw.charAt(i) == '0' && (raw.charAt(i + 1) == 'x' || raw.charAt(i + 1) == 'X')
++                && asciiDigit(raw.charAt(i + 2), 16) >= 0) {
++            radix = 16;
++            i += 2;
++        } else if (i < n && raw.charAt(i) == '0') {
++            radix = 8;
++        }
++        final int start = i;
++        long v = 0;
++        for (; i < n; i++) {
++            final int d = asciiDigit(raw.charAt(i), radix);
++            if (d < 0) return false;            // trailing junk: ParseInt fails, the default 0
++            v = v * radix + d;
++            if (v > 0x80000000L) return false;  // out of int range: the default 0
++        }
++        if (i == start) return false;
++        if (!neg && v > Integer.MAX_VALUE) return false;
++        return v != 0;
++    }
++
++    private static int asciiDigit(char c, int radix) {
++        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10
++                : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : -1;
++        return d >= 0 && d < radix ? d : -1;
++    }
++
++    /**
++     * Whether the remap dialog puts the remaps / btn_axis rules back from its onStop. Not while the
++     * fragment is being removed (REMOVING): that is its own manage dialog closing after 'Add new remap...'
++     * opened the capture dialog, which goes on without the fragment (an activity callback covers leaving
++     * Settings then). Otherwise when a capture is on (LISTENING with the capture dialog SHOWING) or
++     * something is still set aside.
++     */
++    public static boolean restoreOnStop(boolean removing, boolean listening, boolean showing,
++            boolean remapsDisabled, boolean btnAxisDisabled) {
++        if (removing) return false;
++        return (listening && showing) || remapsDisabled || btnAxisDisabled;
++    }
++
++    public static final int BTN_TL2 = 0x138;   // 312
++    public static final int BTN_TR2 = 0x139;   // 313
++    public static final int ABS_GAS = 0x09;    // right trigger
++    public static final int ABS_BRAKE = 0x0a;  // left trigger
++    public static final int FULL_PULL = 32767;
++
++    /** The shared trigger threshold: a press at >= 50% of full scale, a release below 37.5%. */
++    public static final float PRESS = 0.5f;
++    public static final float RELEASE = 0.375f;
++
++    public static final String LEFT_AXIS_LABEL = "LT (axis)";
++    public static final String RIGHT_AXIS_LABEL = "RT (axis)";
++
++    /** True for the two trigger key codes. */
++    public static boolean isTriggerKey(int code) {
++        return code == BTN_TL2 || code == BTN_TR2;
++    }
++
++    /** The trigger axis a trigger key stands for (312 -> ABS_BRAKE, 313 -> ABS_GAS), else -1. */
++    public static int axisForTriggerKey(int code) {
++        if (code == BTN_TL2) return ABS_BRAKE;
++        if (code == BTN_TR2) return ABS_GAS;
++        return -1;
++    }
++
++    /** The label of a trigger axis target, or null for any other axis. */
++    public static String axisTargetLabel(int axis) {
++        if (axis == ABS_BRAKE) return LEFT_AXIS_LABEL;
++        if (axis == ABS_GAS) return RIGHT_AXIS_LABEL;
++        return null;
++    }
++
++    /**
++     * The source a remap capture takes from a trigger pull: 312 when the left trigger (the larger of
++     * AXIS_LTRIGGER and AXIS_BRAKE) is at >= 50%, else 313 for the right one (AXIS_RTRIGGER/AXIS_GAS),
++     * else -1 (nothing pulled far enough).
++     */
++    public static int captureSource(float ltrigger, float brake, float rtrigger, float gas) {
++        if (Math.max(ltrigger, brake) >= PRESS) return BTN_TL2;
++        if (Math.max(rtrigger, gas) >= PRESS) return BTN_TR2;
++        return -1;
++    }
++
++    /** A trigger as a button, with hysteresis: down from 50%, up again below 37.5%. */
++    public static boolean pressed(boolean wasDown, float value) {
++        return wasDown ? value >= RELEASE : value >= PRESS;
++    }
++
++    /** The virtual pad's phys (VirtualGamepad.cpp kPhysId); the Trigger Keys device is "gammapad-triggers". */
++    public static final String PAD_PHYS = "gammapad-virtual";
++
++    /**
++     * Whether the virtual pad sends the trigger keys BTN_TL2/BTN_TR2 (true: the old pad, or an identity
++     * whose layout does not take the trigger axes as its triggers). From the live pad's key
++     * capabilities under SYS_CLASS_INPUT (/sys/class/input) when it exists, which is what gammapad
++     * built; without a pad, from the switch and the identity: only the default Xbox Wireless
++     * Controller (045e:0b13) drops the keys.
++     */
++    public static boolean padTriggerKeys(File sysClassInput, boolean digitalTriggers, String vid, String pid) {
++        String caps = readPadKeyCaps(sysClassInput);
++        if (caps != null) return hasKeyBit(caps, BTN_TL2) || hasKeyBit(caps, BTN_TR2);
++        return digitalTriggers || parseId(vid, 0x045e) != 0x045e || parseId(pid, 0x0b13) != 0x0b13;
++    }
++
++    /** The virtual pad's capabilities/key line (phys "gammapad-virtual"), or null when there is none. */
++    public static String readPadKeyCaps(File sysClassInput) {
++        File[] nodes = sysClassInput == null ? null
++                : sysClassInput.listFiles((dir, name) -> name.startsWith("event"));
++        if (nodes == null) return null;
++        Arrays.sort(nodes);
++        for (File node : nodes) {
++            if (!PAD_PHYS.equals(firstLine(new File(node, "device/phys")))) continue;
++            return firstLine(new File(node, "device/capabilities/key"));
++        }
++        return null;
++    }
++
++    private static String firstLine(File f) {
++        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
++            String line = r.readLine();
++            return line == null ? null : line.trim();
++        } catch (IOException e) {
++            return null;
++        }
++    }
++
++    /**
++     * Whether a sysfs capability bitmap (hex words of 64 bits, the most significant first, leading zero
++     * words left out; the RG Cube's kernel is arm64) has bit CODE.
++     */
++    public static boolean hasKeyBit(String caps, int code) {
++        if (caps == null || code < 0) return false;
++        String t = caps.trim();
++        if (t.isEmpty()) return false;
++        String[] words = t.split("\\s+");
++        int idx = code / 64;
++        if (idx >= words.length) return false;
++        try {
++            long w = Long.parseUnsignedLong(words[words.length - 1 - idx], 16);
++            return ((w >>> (code % 64)) & 1L) != 0;
++        } catch (NumberFormatException e) {
++            return false;
++        }
++    }
++
++    /** A vendor/product property ("0x045e", "045e" or empty) as a number, else DEF. */
++    public static int parseId(String value, int def) {
++        if (value == null) return def;
++        String v = value.trim();
++        if (v.startsWith("0x") || v.startsWith("0X")) v = v.substring(2);
++        if (v.isEmpty()) return def;
++        try {
++            return Integer.parseInt(v, 16);
++        } catch (NumberFormatException e) {
++            return def;
++        }
++    }
++
++    /** Whether the 312/313 keys may be offered as a target (a key the virtual pad sends). */
++    public static boolean triggerKeyTargets(boolean padTriggerKeys) {
++        return padTriggerKeys;
++    }
++
++    /** CODES without 312/313 unless the pad still has the trigger keys. The order is kept. */
++    public static List<Integer> keyTargets(List<Integer> codes, boolean padTriggerKeys) {
++        List<Integer> out = new ArrayList<>();
++        for (Integer c : codes) {
++            if (c == null) continue;
++            if (!padTriggerKeys && isTriggerKey(c)) continue;
++            out.add(c);
++        }
++        return out;
++    }
++
++    /**
++     * The sources a btn_axis rule, a combo, a button action or a mouse-mode button may use: CODES
++     * without 312/313 on the analog-only pad, where gammapad drops the built-in pad's trigger switch
++     * before all of them (step 2t). The order is kept.
++     */
++    public static List<Integer> ruleSources(List<Integer> codes, boolean padTriggerKeys) {
++        return keyTargets(codes, padTriggerKeys);
++    }
++
++    /** One source code for ruleSources. */
++    public static boolean ruleSourceOk(int code, boolean padTriggerKeys) {
++        return padTriggerKeys || !isTriggerKey(code);
++    }
++
++    /**
++     * Whether 'LT (axis)' / 'RT (axis)' (btn_axis to ABS_BRAKE / ABS_GAS) are offered for SOURCE: only on
++     * the analog-only pad (elsewhere the pad's triggers are its keys, or the layout maps those axes as
++     * something else), and never for a trigger source, whose switch gammapad drops before btn_axis.
++     */
++    public static boolean axisTargetsFor(int source, boolean padTriggerKeys) {
++        return !padTriggerKeys && !isTriggerKey(source);
++    }
++
++    /**
++     * Whether a btn_axis rule's "keep the button too" reaches anything: the kept key is the rule's
++     * button code itself, which the virtual pad has unless it is 312/313 on the analog-only pad.
++     */
++    public static boolean keepButtonUseful(int btn, boolean padTriggerKeys) {
++        return padTriggerKeys || !isTriggerKey(btn);
++    }
++
++    /**
++     * The trigger axis (ABS_BRAKE / ABS_GAS) of CODE's btn_axis rule, else -1. gammapad looks btn_axis up
++     * by the code after remap_btn, so a button remapped onto CODE pulls this trigger too.
++     */
++    public static int triggerAxisOf(String btnAxis, int code) {
++        for (int[] rule : triggerAxisRules(btnAxis)) {
++            if (rule[0] == code) return rule[1];
++        }
++        return -1;
++    }
++
++    /** The sources of REMAPS (from -> to) other than CODE itself that are remapped onto CODE. */
++    public static List<Integer> remappedOnto(Map<Integer, Integer> remaps, int code) {
++        List<Integer> out = new ArrayList<>();
++        for (Map.Entry<Integer, Integer> e : remaps.entrySet()) {
++            if (e.getKey() == null || e.getValue() == null) continue;
++            if (e.getKey() != code && e.getValue() == code) out.add(e.getKey());
++        }
++        return out;
++    }
++
++    /** remappedOnto for a remap_btn value ("from:to,..."; "none" and bad entries are skipped). */
++    public static List<Integer> remappedOnto(String remapBtn, int code) {
++        Map<Integer, Integer> m = new java.util.LinkedHashMap<>();
++        for (String entry : normalized(remapBtn).split(",")) {
++            String[] p = entry.trim().split(":");
++            if (p.length != 2) continue;
++            try {
++                m.put(Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()));
++            } catch (NumberFormatException e) {
++                // not a rule
++            }
++        }
++        return remappedOnto(m, code);
++    }
++
++    /**
++     * What a remap list adds after "from -> to" when TO has a trigger axis rule: " = LT (axis)" /
++     * " = RT (axis)" (the remapped button pulls the trigger, not the key), else "".
++     */
++    public static String remapAxisSuffix(String btnAxis, int to) {
++        String label = axisTargetLabel(triggerAxisOf(btnAxis, to));
++        return label == null ? "" : " = " + label;
++    }
++
++    /** A btn_axis rule: "btn:axis:32767", plus ":1" to keep the button too. */
++    public static String buttonAxisRule(int btn, int axis, boolean keepButton) {
++        return btn + ":" + axis + ":" + FULL_PULL + (keepButton ? ":1" : "");
++    }
++
++    /**
++     * The comma list CURRENT without its entries for KEY (the first ':'-field), for remap_btn
++     * ("from:to") and btn_axis ("btn:axis[:value[:keep]]"). "none" and empty entries are dropped.
++     */
++    public static String withoutKey(String current, int key) {
++        StringBuilder sb = new StringBuilder();
++        if (current == null) return "";
++        for (String entry : current.split(",")) {
++            String e = entry.trim();
++            if (e.isEmpty() || "none".equals(e)) continue;
++            int colon = e.indexOf(':');
++            String first = colon < 0 ? e : e.substring(0, colon);
++            if (first.trim().equals(String.valueOf(key))) continue;
++            if (sb.length() > 0) sb.append(",");
++            sb.append(e);
++        }
++        return sb.toString();
++    }
++
++    /** CURRENT with KEY's entry replaced by (or appended as) RULE. */
++    public static String withRule(String current, int key, String rule) {
++        String rest = withoutKey(current, key);
++        return rest.isEmpty() ? rule : rest + "," + rule;
++    }
++
++    /**
++     * The btn_axis list after the button SRC is given the trigger axis target AXIS: SRC's old
++     * btn_axis rule is replaced, axis only (the keep field is not written).
++     */
++    public static String btnAxisForTarget(String btnAxis, int src, int axis) {
++        return withRule(btnAxis, src, buttonAxisRule(src, axis, false));
++    }
++
++    /**
++     * The remap_btn list after SRC is given a trigger axis target: SRC's key remap goes, since
++     * gammapad applies remap_btn before btn_axis and the rule is looked up by the remapped code.
++     * Empty stays empty (the dialog writes "none" itself where it needs to).
++     */
++    public static String remapForAxisTarget(String remapBtn, int src) {
++        return withoutKey(remapBtn, src);
++    }
++
++    /** A remap_btn / btn_axis value as a list: "none" (the pages' "no rules" mark) and null are empty. */
++    public static String normalized(String value) {
++        if (value == null) return "";
++        String v = value.trim();
++        return "none".equals(v) ? "" : v;
++    }
++
++    /** The btn_axis rules of BTN_AXIS that drive a trigger axis (ABS_BRAKE / ABS_GAS): {btn, axis} each. */
++    public static List<int[]> triggerAxisRules(String btnAxis) {
++        List<int[]> out = new ArrayList<>();
++        for (String entry : normalized(btnAxis).split(",")) {
++            String[] p = entry.trim().split(":");
++            if (p.length < 2) continue;
++            try {
++                int btn = Integer.parseInt(p[0].trim());
++                int axis = Integer.parseInt(p[1].trim());
++                if (btn > 0 && (axis == ABS_BRAKE || axis == ABS_GAS)) out.add(new int[] {btn, axis});
++            } catch (NumberFormatException e) {
++                // not a rule
++            }
++        }
++        return out;
++    }
++
++    /**
++     * What to write to btn_axis for the list WANT when the property now holds RAW, or null to leave it:
++     * "none" for an empty list over a set property (an empty value is not always accepted), nothing
++     * when it already reads so.
++     */
++    public static String btnAxisValue(String want, String raw) {
++        String w = normalized(want);
++        String r = raw == null ? "" : raw;
++        String value = w.isEmpty() ? (r.isEmpty() ? "" : "none") : w;
++        return value.equals(r) ? null : value;
++    }
++
++    /** The btn_axis list after SRC is given a key target: SRC's btn_axis rule goes (it would win). */
++    public static String btnAxisForKeyTarget(String btnAxis, int src) {
++        return withoutKey(btnAxis, src);
++    }
++}
 diff --git a/packages/apps/SecondaryDisplayControl/res/values-ar/strings.xml b/packages/apps/SecondaryDisplayControl/res/values-ar/strings.xml
 index 52a6bf4b3cc..71332b169d1 100644
 --- a/packages/apps/SecondaryDisplayControl/res/values-ar/strings.xml
@@ -2394,10 +3616,10 @@ index 02751bf7950..1c55f8eb998 100755
              // Ensure this button is visible even if hidden by default
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
 new file mode 100644
-index 00000000000..8fa3b949a89
+index 00000000000..c3852245930
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,96 @@
 +package com.gammaos.shadercontrol;
 +
 +import java.util.List;
@@ -2454,13 +3676,52 @@ index 00000000000..8fa3b949a89
 +        String id = c.id.toLowerCase(java.util.Locale.ROOT);
 +        return id.contains("latinime") || id.contains("inputmethod.latin");
 +    }
++
++    /** A field whose input connection is not bound yet is looked at again this often, this many times. */
++    static final long START_RETRY_MS = 100;
++    static final int START_RETRIES = 10;
++
++    /** Whether to look again: the connection is not there and the tries are not used up. */
++    static boolean retryStart(boolean haveConnection, int tries) {
++        return !haveConnection && tries >= 0 && tries < START_RETRIES;
++    }
++
++    /**
++     * imefix52: the height NanoImeService gives its (see-through, untouchable) input view, in pixels of a
++     * w x h screen: the area Nano's keyboard covers at the bottom of the screen, so the app sees a keyboard
++     * of a real size. With the old 1 px view M64Plus FZ's game search dropped the keyboard one frame after
++     * it came up (SearchView.clearFocus in the layout that applied the IME's insets), and with the stock
++     * keyboard (384 px) it kept it.
++     *
++     * Mirrors Nano's touch keyboard panel (oskComputeTouchBox in NanoOsk.cpp) with its prompt line (an app's
++     * field has a hint): the keyboard a tap on a field opens, and on the Cube's square panel the taller of
++     * Nano's two (the controller keyboard is about 350 px there). 436 px of the Cube's 720.
++     */
++    static int coverHeight(int w, int h) {
++        if (w <= 0 || h <= 0) return 1;
++        final float sf = Math.max(0.5f, Math.min(w / 1080.0f, h / 720.0f));
++        final boolean portrait = (float) w / (float) h < 0.85f;
++        final float panelPad = 10.0f * sf, rowGap = 8.0f * sf, margin = 6.0f * sf;
++        final float promptH = FONT_CHAR_H * 1.5f * sf + 6.0f * sf;
++        final float previewH = FONT_CHAR_H * 2.0f * sf + 10.0f * sf + promptH;
++        final float tbH = Math.max(h * 0.065f, 28.0f * sf);
++        final float kbW = w - 2.0f * margin;
++        final float kbH = Math.min(h * (portrait ? 0.38f : 0.44f), kbW * 0.5f);
++        float innerH = previewH + rowGap + tbH + rowGap + kbH;
++        final float budget = 0.9f * h - 2.0f * panelPad;
++        if (innerH > budget) innerH = budget;   // Nano shrinks the keys to fit (oskComputeTouchBox)
++        return Math.max(1, Math.min(h, Math.round(innerH + 2.0f * panelPad)));
++    }
++
++    /** Nano's font cell height (FONT_CHAR_H in NanoMenuShaders.h), which its keyboard is laid out in. */
++    static final int FONT_CHAR_H = 16;
 +}
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
 new file mode 100644
-index 00000000000..c2bdaef81ed
+index 00000000000..c128d65c36a
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,533 @@
 +package com.gammaos.shadercontrol;
 +
 +import android.content.pm.ApplicationInfo;
@@ -2471,9 +3732,11 @@ index 00000000000..c2bdaef81ed
 +import android.os.SystemProperties;
 +import android.text.InputType;
 +import android.util.Log;
++import android.util.DisplayMetrics;
 +import android.view.Display;
 +import android.view.View;
 +import android.view.ViewGroup;
++import android.view.WindowManager;
 +import android.view.inputmethod.EditorInfo;
 +import android.view.inputmethod.ExtractedText;
 +import android.view.inputmethod.ExtractedTextRequest;
@@ -2502,6 +3765,13 @@ index 00000000000..c2bdaef81ed
 + * controller. A game's own field on the main screen is Nano's keyboard as before. Switching keyboards
 + * is global, so the switch is noted in sys.gammaos.nano.ime_away and Nano gives its keyboard back
 + * once the second screen's app no longer has the input (NanoMenu::imeAwayTick).
++ *
++ * imefix52: while a field is with Nano the input view is as tall as the area Nano's keyboard covers
++ * (NanoImeChoice.coverHeight) instead of 1 px, so the app gets keyboard insets of a real size and makes
++ * room above it, as with any keyboard. It draws nothing (the window is see-through: Theme.Material.Light
++ * .Panel) and takes no touch (onComputeInsets): Nano's layer is above every window and Nano reads the touch
++ * screen itself, and a tap before Nano is up reaches the app. M64Plus FZ's game search dropped the 1 px
++ * keyboard one frame after it came up; with the stock keyboard it kept it (OWNER_DECISIONS_45 imefix52-1).
 + */
 +public class NanoImeService extends InputMethodService {
 +
@@ -2525,15 +3795,39 @@ index 00000000000..c2bdaef81ed
 +    private String mSwitchTarget;     // the keyboard it switches to
 +    private String mFieldPkg;         // the package of the field being started
 +
++    private EditorInfo mInfo;     // declared before mStartAgain, which reads it (no forward reference)
++    private int mStartTries;      // looks at a field whose input connection was not bound yet
++    private final Runnable mStartAgain = () -> {
++        if (mInfo != null && isInputViewShown()) startWithNano(mInfo);
++    };
++
++    private View mInputView;    // the see-through input view: 1 px, or Nano's keyboard area (setCover)
++    private int mCoverPx = 1;   // its height
++
 +    private String mReq;        // the request Nano has open, or null
 +    private long mReqAt;        // when it was sent (uptime)
-+    private EditorInfo mInfo;
++
++    // Next / Previous that moves to no other field (the last field, or focus to a button) starts no input
++    // view: the keyboard area would stay up over nothing. Unless a field starts within MOVE_CHECK_MS, the
++    // area goes back to 1 px (review 52). The keyboard is not hidden: a slow app whose focus moves later
++    // still starts its next field here, and Nano's keyboard comes up for it.
++    private static final long MOVE_CHECK_MS = 500;
++    private int mStartSeq;   // counts onStartInputView
++    private int mMoveSeq;    // mStartSeq when Next / Previous was sent
++    private final Runnable mMoveCheck = () -> {
++        if (mReq == null && mStartSeq == mMoveSeq) {
++            Log.i(TAG, "Next / Previous started no field yet: keyboard area back to 1 px");
++            setCover(false);
++        }
++    };
 +
 +    @Override
 +    public void onDestroy() {
 +        mMain.removeCallbacks(mSwitchCheck);   // the switch took: this service ends with it
 +        mSwitchPending = false;
 +        mMain.removeCallbacks(mPoll);
++        mMain.removeCallbacks(mStartAgain);
++        mMain.removeCallbacks(mMoveCheck);
 +        super.onDestroy();
 +    }
 +
@@ -2565,35 +3859,107 @@ index 00000000000..c2bdaef81ed
 +
 +    @Override
 +    public View onCreateInputView() {
-+        View v = new View(this);
-+        v.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
-+        return v;
++        mInputView = new View(this);
++        mInputView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mCoverPx));
++        return mInputView;
++    }
++
++    /**
++     * The app's keyboard insets are the input view's area (the default computation: from the top of the
++     * input frame down), but the window takes no touch anywhere: it is see-through, Nano's keyboard is on
++     * Nano's own layer above it and Nano reads the touch screen itself (the app's input is dropped while
++     * Nano's keyboard is up), and a tap before Nano is up, or on the app above, goes to the app.
++     */
++    @Override
++    public void onComputeInsets(Insets outInsets) {
++        super.onComputeInsets(outInsets);
++        outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION;
++        outInsets.touchableRegion.setEmpty();
++    }
++
++    /** The input view as tall as Nano's keyboard (a field with Nano), or 1 px (a field handed elsewhere). */
++    private void setCover(boolean nano) {
++        int px = 1;
++        if (nano) {
++            int w = 0, h = 0;
++            try {
++                android.graphics.Rect b = getSystemService(WindowManager.class).getCurrentWindowMetrics().getBounds();
++                w = b.width();
++                h = b.height();
++            } catch (RuntimeException e) {
++                Log.w(TAG, "window metrics: " + e);
++            }
++            if (w <= 0 || h <= 0) {
++                DisplayMetrics dm = getResources().getDisplayMetrics();
++                w = dm.widthPixels;
++                h = dm.heightPixels;
++            }
++            px = NanoImeChoice.coverHeight(w, h);
++            Log.i(TAG, "keyboard area " + px + " px of " + w + "x" + h);   // once per field, not per frame
++        }
++        mCoverPx = px;
++        if (mInputView == null) return;
++        ViewGroup.LayoutParams lp = mInputView.getLayoutParams();
++        if (lp != null && lp.height != px) {
++            lp.height = px;
++            mInputView.setLayoutParams(lp);
++        }
 +    }
 +
 +    @Override
 +    public void onStartInputView(EditorInfo info, boolean restarting) {
 +        super.onStartInputView(info, restarting);
++        mStartSeq++;
++        mMain.removeCallbacks(mMoveCheck);
 +        mFieldPkg = info.packageName;
 +        Log.i(TAG, "start input view: " + info.packageName + " restarting=" + restarting + " open=" + mReq);
 +        if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
++            setCover(false);
 +            switchAway();
 +            return;
 +        }
 +        if (fieldOnSecondScreen(info)) {
 +            Log.i(TAG, "field on the second screen (Dual Screen): the system keyboard, not Nano's");
 +            SystemProperties.set(PROP + "ime_away", "1");
++            setCover(false);
 +            switchAway();
 +            return;
 +        }
++        setCover(true);
 +        mInfo = info;
++        mStartTries = 0;
++        mMain.removeCallbacks(mStartAgain);
++        startWithNano(info);
++    }
++
++    /**
++     * Hands the field to Nano. A search field that asks for the keyboard the moment it takes focus (an
++     * expanding SearchView, M64Plus FZ's game search) can reach here before its input connection is
++     * bound; that used to end with a log line and no keyboard until the field was touched again. Now it
++     * is looked at again every 100 ms for a second (NanoImeChoice.retryStart).
++     */
++    private void startWithNano(EditorInfo info) {
 +        if (mReq != null) return;   // already with Nano
 +        InputConnection ic = getCurrentInputConnection();
-+        if (ic == null) { Log.w(TAG, "no input connection"); return; }
++        if (ic == null) {
++            if (NanoImeChoice.retryStart(false, mStartTries)) {
++                mStartTries++;
++                mMain.postDelayed(mStartAgain, NanoImeChoice.START_RETRY_MS);
++            } else {
++                Log.w(TAG, "no input connection");
++                giveUp();
++            }
++            return;
++        }
 +        // An editor that only takes key events (a terminal) has no text to start from.
 +        String text = info.inputType == InputType.TYPE_NULL ? "" : fieldText(ic);
 +        File dir = getFilesDir();
 +        new File(dir, "nano_osk_out.txt").delete();
-+        if (!write(new File(dir, "nano_osk_in.txt"), text)) { Log.w(TAG, "can't write nano_osk_in.txt"); return; }
++        if (!write(new File(dir, "nano_osk_in.txt"), text)) {
++            Log.w(TAG, "can't write nano_osk_in.txt");
++            giveUp();
++            return;
++        }
 +        mReqAt = SystemClock.uptimeMillis();
 +        mReq = "ime-" + mReqAt;   // Nano age-checks ids of this form
 +        mMain.postDelayed(mPoll, POLL_MS);
@@ -2604,9 +3970,19 @@ index 00000000000..c2bdaef81ed
 +        Log.i(TAG, "asked Nano: " + mReq + " (" + text.length() + " chars)");
 +    }
 +
++    /**
++     * No Nano keyboard comes up for this field: shrink the keyboard area back to 1 px and hide, so the
++     * app is not left above an empty band (the area is set before Nano is asked, see onStartInputView).
++     */
++    private void giveUp() {
++        setCover(false);
++        requestHideSelf(0);
++    }
++
 +    @Override
 +    public void onFinishInputView(boolean finishingInput) {
 +        super.onFinishInputView(finishingInput);
++        mMain.removeCallbacks(mStartAgain);
 +        if (mReq != null) {   // the field went away while Nano had it, or before Nano took it
 +            Log.i(TAG, "field gone, withdrawing " + mReq);
 +            if (mReq.equals(SystemProperties.get(PROP + "osk_req", ""))) SystemProperties.set(PROP + "osk_req", "");
@@ -2629,7 +4005,13 @@ index 00000000000..c2bdaef81ed
 +                replaceField(text);
 +                moved = editorAction();
 +            }
-+            if (!moved) requestHideSelf(0);
++            if (!moved) {
++                requestHideSelf(0);
++            } else {
++                mMoveSeq = mStartSeq;
++                mMain.removeCallbacks(mMoveCheck);
++                mMain.postDelayed(mMoveCheck, MOVE_CHECK_MS);
++            }
 +        } else if (done.equals("cancel:" + mReq)) {
 +            Log.i(TAG, "Nano answered cancel: " + mReq);
 +            mReq = null;
@@ -2641,7 +4023,7 @@ index 00000000000..c2bdaef81ed
 +                Log.w(TAG, (untaken ? "Nano never took " : "Nano never answered ") + mReq);
 +                if (untaken) SystemProperties.set(PROP + "osk_req", "");
 +                mReq = null;
-+                requestHideSelf(0);
++                giveUp();
 +                return;
 +            }
 +            mMain.postDelayed(mPoll, POLL_MS);
@@ -3119,10 +4501,20 @@ index 3564267062b..b8fc3454e52 100644
      <string name="gammaos_toolbox_force_client_comp_summary">Force all layers to use GPU (client) composition instead of hardware overlays. Useful when HWComposer causes visual artifacts.</string>
      <string name="gammaos_toolbox_rotation_cooldown_title">Rotation cooldown (ms)</string>
 diff --git a/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadSettingsFragment.java b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadSettingsFragment.java
-index be27109630f..64b1dc10b40 100644
+index be27109630f..feab3748d84 100644
 --- a/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadSettingsFragment.java
 +++ b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadSettingsFragment.java
-@@ -603,7 +603,7 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+@@ -121,6 +121,9 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+     private static final String PROP_REMAP_BTN = "persist.gammaos.gamepad.remap_btn";
+     private static final String PROP_REMAP_AXIS = "persist.gammaos.gamepad.remap_axis";
+     private static final String PROP_AXIS_BTN = "persist.gammaos.gamepad.axis_btn";
++    // Thimsy (xboxpad52): a trigger target is a btn_axis rule (btn:10 / btn:9), as the virtual pad's
++    // triggers are axes only (no BTN_TL2/BTN_TR2 unless persist.gammaos.gamepad.digital_triggers=1).
++    private static final String PROP_BTN_AXIS = "persist.gammaos.gamepad.btn_axis";
+     private static final String PROP_ANALOG_TO_DPAD = "persist.gammaos.gamepad.analog_to_dpad";
+     private static final String PROP_DPAD_TO_ANALOG = "persist.gammaos.gamepad.dpad_to_analog";
+     private static final String PROP_DPAD_THRESHOLD = "persist.gammaos.gamepad.dpad_threshold";
+@@ -603,7 +606,7 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
  
          EditText nameInput = new EditText(context);
          nameInput.setHint(getString(R.string.gamepad_device_custom_name_title));
@@ -3131,16 +4523,227 @@ index be27109630f..64b1dc10b40 100644
          layout.addView(nameInput);
  
          EditText vidInput = new EditText(context);
-@@ -729,7 +729,7 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+@@ -729,7 +732,13 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
  
              String deviceName = device.getName();
              if (gammaPadName != null && gammaPadName.equals(deviceName)) continue;
 -            if (deviceName.contains("GammaOS Virtual Gamepad")) continue;
 +            if ((deviceName.contains("Thimsy Virtual Gamepad") || deviceName.contains("GammaOS Virtual Gamepad"))) continue;
++            // xboxpad52: gammapad's own helper devices (phys "gammapad-...": the Trigger Keys that carry
++            // the L2/R2 hotkey edges, the Browser Keys, its keyboard and mouse) are not controllers to pick.
++            String ownNode = kernelNameMap.get(deviceName);
++            String ownPhys = ownNode != null ? readKernelDevicePhys(ownNode) : null;
++            if (ownPhys != null && ownPhys.startsWith("gammapad-")) continue;
++            if ("Thimsy Trigger Keys".equals(deviceName)) continue;
  
              found = true;
  
-@@ -2399,7 +2399,7 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+@@ -1251,7 +1260,9 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+                     int to = Integer.parseInt(parts[1]);
+                     String fn = codeNames.getOrDefault(from, "0x" + Integer.toHexString(from));
+                     String tn = codeNames.getOrDefault(to, "0x" + Integer.toHexString(to));
+-                    items.add(fn + " -> " + tn);
++                    // A button remapped onto one with a trigger axis rule pulls that trigger (xboxpad52).
++                    items.add(fn + " -> " + tn + (isAxis ? "" : GamepadTriggerTargets.remapAxisSuffix(
++                            SystemProperties.get(PROP_BTN_AXIS, ""), to)));
+                 } catch (NumberFormatException e) {
+                     items.add(pair);
+                 }
+@@ -1259,8 +1270,16 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         }
+ 
+         int currentCount = items.size();
++        // Sources driving a trigger axis (btn_axis 'LT (axis)' / 'RT (axis)'), after the remaps.
++        final List<int[]> axisRules = isAxis ? new ArrayList<>()
++                : GamepadTriggerTargets.triggerAxisRules(SystemProperties.get(PROP_BTN_AXIS, ""));
++        for (int[] rule : axisRules) {
++            items.add(codeNames.getOrDefault(rule[0], "0x" + Integer.toHexString(rule[0]))
++                    + " -> " + GamepadTriggerTargets.axisTargetLabel(rule[1]));
++        }
++        final int listed = currentCount + axisRules.size();
+         items.add(getString(R.string.gamepad_remap_add_new));
+-        if (currentCount > 0) {
++        if (listed > 0) {
+             items.add(getString(R.string.gamepad_remap_clear_all));
+         }
+ 
+@@ -1268,7 +1287,13 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+                 .setTitle(isAxis ? R.string.gamepad_remap_axes_title
+                         : R.string.gamepad_remap_buttons_title)
+                 .setItems(items.toArray(new String[0]), (d, which) -> {
+-                    if (which < currentCount) {
++                    if (which >= currentCount && which < listed) {
++                        int src = axisRules.get(which - currentCount)[0];
++                        setBtnAxis(GamepadTriggerTargets.withoutKey(
++                                SystemProperties.get(PROP_BTN_AXIS, ""), src));
++                        bumpConfigVersion();
++                        refreshRemapSummaries();
++                    } else if (which < currentCount) {
+                         // Remove this remap
+                         StringBuilder sb = new StringBuilder();
+                         for (int i = 0; i < pairs.length; i++) {
+@@ -1279,9 +1304,14 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+                         SystemProperties.set(prop, sb.toString());
+                         bumpConfigVersion();
+                         refreshRemapSummaries();
+-                    } else if (which == currentCount) {
++                    } else if (which == listed) {
+                         showAddRemapDialog(isAxis);
+                     } else {
++                        String btnAxis = SystemProperties.get(PROP_BTN_AXIS, "");
++                        for (int[] rule : axisRules) {
++                            btnAxis = GamepadTriggerTargets.withoutKey(btnAxis, rule[0]);
++                        }
++                        if (!axisRules.isEmpty()) setBtnAxis(btnAxis);
+                         SystemProperties.set(prop, "");
+                         bumpConfigVersion();
+                         refreshRemapSummaries();
+@@ -1437,8 +1467,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+     private void showActionSourcePick() {
+         Context context = getContext();
+         if (context == null) return;
+-        final List<Integer> codes = new ArrayList<>(BTN_NAMES.keySet());
+-        Collections.sort(codes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> codes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[codes.size()];
+         for (int i = 0; i < codes.size(); i++) labels[i] = BTN_NAMES.get(codes.get(i));
+         new AlertDialog.Builder(context)
+@@ -1512,6 +1542,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         List<String> labels = new ArrayList<>();
+         List<Integer> btns = new ArrayList<>(BTN_NAMES.keySet());
+         Collections.sort(btns);
++        // No L2/R2 key to press on the analog-only pad (xboxpad52).
++        btns = GamepadTriggerTargets.keyTargets(btns, padTriggerKeys());
+         for (int c : btns) { codes.add(c); labels.add("Button " + BTN_NAMES.get(c)); }
+         for (Map.Entry<Integer, String> e : ACTION_KEYS.entrySet()) { codes.add(e.getKey()); labels.add(e.getValue()); }
+         new AlertDialog.Builder(context)
+@@ -1638,10 +1670,24 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+ 
+         List<Integer> codes = new ArrayList<>(codeNames.keySet());
+         Collections.sort(codes);
+-        String[] labels = new String[codes.size()];
+-        for (int i = 0; i < codes.size(); i++) {
+-            labels[i] = codeNames.get(codes.get(i))
+-                    + " (0x" + Integer.toHexString(codes.get(i)) + ")";
++        if (!isAxis) {
++            // xboxpad52: no L2/R2 key target on the analog-only pad; the triggers are offered as axis
++            // targets (a code below 0: -ABS_BRAKE / -ABS_GAS, written as a btn_axis rule).
++            // The axis targets only on the analog-only pad and not for a trigger source, whose switch
++            // gammapad drops before btn_axis (step 2t).
++            final boolean keys = padTriggerKeys();
++            codes = new ArrayList<>(GamepadTriggerTargets.keyTargets(codes, keys));
++            if (GamepadTriggerTargets.axisTargetsFor(fromCode, keys)) {
++                codes.add(-GamepadTriggerTargets.ABS_BRAKE);
++                codes.add(-GamepadTriggerTargets.ABS_GAS);
++            }
++        }
++        final List<Integer> targets = codes;
++        String[] labels = new String[targets.size()];
++        for (int i = 0; i < targets.size(); i++) {
++            int c = targets.get(i);
++            labels[i] = c < 0 ? GamepadTriggerTargets.axisTargetLabel(-c)
++                    : codeNames.get(c) + " (0x" + Integer.toHexString(c) + ")";
+         }
+ 
+         String fromName = codeNames.getOrDefault(fromCode,
+@@ -1650,10 +1696,38 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         new AlertDialog.Builder(context)
+                 .setTitle(getString(R.string.gamepad_remap_choose_target, fromName))
+                 .setItems(labels, (d, which) -> {
+-                    int toCode = codes.get(which);
++                    int toCode = targets.get(which);
+                     String current = SystemProperties.get(prop, "");
+-                    String rule = fromCode + ":" + toCode;
+-                    String newVal = current.isEmpty() ? rule : current + "," + rule;
++                    String newVal;
++                    if (!isAxis) {
++                        // One target per source: a key remap drops the source's btn_axis rule; a
++                        // trigger axis target drops its key remap (gammapad applies that first).
++                        String btnAxis = SystemProperties.get(PROP_BTN_AXIS, "");
++                        if (toCode < 0) {
++                            setBtnAxis(GamepadTriggerTargets.btnAxisForTarget(btnAxis, fromCode, -toCode));
++                            newVal = GamepadTriggerTargets.remapForAxisTarget(current, fromCode);
++                            // Buttons remapped onto fromCode pull the trigger too (btn_axis is looked up
++                            // by the remapped code): say which.
++                            List<Integer> onto = GamepadTriggerTargets.remappedOnto(newVal, fromCode);
++                            if (!onto.isEmpty()) {
++                                StringBuilder names = new StringBuilder();
++                                for (int from : onto) {
++                                    if (names.length() > 0) names.append(", ");
++                                    names.append(codeNames.getOrDefault(from, "0x" + Integer.toHexString(from)));
++                                }
++                                Toast.makeText(context, names + " (remapped to " + fromName + ") also pull "
++                                        + GamepadTriggerTargets.axisTargetLabel(-toCode),
++                                        Toast.LENGTH_LONG).show();
++                            }
++                        } else {
++                            setBtnAxis(GamepadTriggerTargets.btnAxisForKeyTarget(btnAxis, fromCode));
++                            newVal = GamepadTriggerTargets.withRule(current, fromCode,
++                                    fromCode + ":" + toCode);
++                        }
++                    } else {
++                        String rule = fromCode + ":" + toCode;
++                        newVal = current.isEmpty() ? rule : current + "," + rule;
++                    }
+                     SystemProperties.set(prop, newVal);
+                     bumpConfigVersion();
+                     refreshRemapSummaries();
+@@ -1895,11 +1969,17 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        String[] btnItems = {"A (304)", "B (305)", "X (307)", "Y (308)",
+-                             "LB (310)", "RB (311)", "L2 (312)", "R2 (313)",
+-                             "Select (314)", "Start (315)", "Guide (316)",
+-                             "L3 (317)", "R3 (318)"};
+-        int[] btnCodes = {304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318};
++        // xboxpad52: L2/R2 (312/313) only while the virtual pad still has them as keys; the
++        // trigger is already analog, so an axis -> L2 rule would press nothing.
++        List<Integer> codes = GamepadTriggerTargets.keyTargets(java.util.Arrays.asList(
++                304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318), padTriggerKeys());
++        String[] btnItems = new String[codes.size()];
++        int[] btnCodes = new int[codes.size()];
++        for (int i = 0; i < codes.size(); i++) {
++            btnCodes[i] = codes.get(i);
++            btnItems[i] = BTN_NAMES.getOrDefault(btnCodes[i], "0x" + Integer.toHexString(btnCodes[i]))
++                    + " (" + btnCodes[i] + ")";
++        }
+ 
+         new AlertDialog.Builder(context)
+                 .setTitle(R.string.gamepad_axis_to_button_button)
+@@ -2248,13 +2328,17 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+         }
+ 
++        // The combo's output: no L2/R2 key on the analog-only pad (xboxpad52).
++        final List<Integer> emitCodes = GamepadTriggerTargets.keyTargets(btnCodes, padTriggerKeys());
++        final String[] emitLabels = btnLabels(emitCodes);
++
+         new AlertDialog.Builder(context)
+                 .setTitle(R.string.gamepad_combo_map_btn1)
+                 .setItems(labels, (d, which1) -> {
+@@ -2265,8 +2349,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+                                 int btn2 = btnCodes.get(which2);
+                                 new AlertDialog.Builder(context)
+                                         .setTitle(R.string.gamepad_combo_map_target)
+-                                        .setItems(labels, (d3, which3) -> {
+-                                            int emit = btnCodes.get(which3);
++                                        .setItems(emitLabels, (d3, which3) -> {
++                                            int emit = emitCodes.get(which3);
+                                             String current = SystemProperties.get(
+                                                     PROP_COMBO_MAP, "");
+                                             String rule = btn1 + "+" + btn2 + "=" + emit;
+@@ -2399,7 +2483,7 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
                  if (dev == null) continue;
                  String name = dev.getName();
                  if ((gammaPadName != null && gammaPadName.equals(name))
@@ -3149,6 +4752,541 @@ index be27109630f..64b1dc10b40 100644
                      Vibrator v = dev.getVibratorManager().getDefaultVibrator();
                      if (v != null && v.hasVibrator()) return v;
                  }
+@@ -2545,8 +2629,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+@@ -2611,8 +2695,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+@@ -3104,6 +3188,9 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         }
+ 
+         String prefix = "persist.gammaos.gamepad.pa" + profileIdx;
++        // The target: no L2/R2 key on the analog-only pad (xboxpad52).
++        final List<Integer> toCodes = GamepadTriggerTargets.keyTargets(btnCodes, padTriggerKeys());
++        final String[] toLabels = btnLabels(toCodes);
+ 
+         new AlertDialog.Builder(context)
+                 .setTitle(R.string.gamepad_remap_dialog_title)
+@@ -3113,8 +3200,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+                             .setTitle(getString(R.string.gamepad_remap_choose_target,
+                                     BTN_NAMES.getOrDefault(fromCode,
+                                             "0x" + Integer.toHexString(fromCode))))
+-                            .setItems(labels, (d2, which2) -> {
+-                                int toCode = btnCodes.get(which2);
++                            .setItems(toLabels, (d2, which2) -> {
++                                int toCode = toCodes.get(which2);
+                                 String current = SystemProperties.get(
+                                         prefix + "_btn", "");
+                                 String rule = fromCode + ":" + toCode;
+@@ -3137,14 +3224,17 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         Context context = getContext();
+         if (context == null) return;
+ 
+-        List<Integer> btnCodes = new ArrayList<>(BTN_NAMES.keySet());
+-        Collections.sort(btnCodes);
++        // xboxpad52: no L2/R2 source on the analog-only pad (gammapad drops that switch first, step 2t).
++        final List<Integer> btnCodes = GamepadTriggerTargets.ruleSources(sortedBtnCodes(), padTriggerKeys());
+         String[] labels = new String[btnCodes.size()];
+         for (int i = 0; i < btnCodes.size(); i++) {
+             labels[i] = BTN_NAMES.get(btnCodes.get(i));
+         }
+ 
+         String prefix = "persist.gammaos.gamepad.pa" + profileIdx;
++        // The combo's output: no L2/R2 key on the analog-only pad (xboxpad52).
++        final List<Integer> emitCodes = GamepadTriggerTargets.keyTargets(btnCodes, padTriggerKeys());
++        final String[] emitLabels = btnLabels(emitCodes);
+ 
+         new AlertDialog.Builder(context)
+                 .setTitle(R.string.gamepad_combo_map_btn1)
+@@ -3156,8 +3246,8 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+                                 int btn2 = btnCodes.get(w2);
+                                 new AlertDialog.Builder(context)
+                                         .setTitle(R.string.gamepad_combo_map_target)
+-                                        .setItems(labels, (d3, w3) -> {
+-                                            int emit = btnCodes.get(w3);
++                                        .setItems(emitLabels, (d3, w3) -> {
++                                            int emit = emitCodes.get(w3);
+                                             String current = SystemProperties.get(
+                                                     prefix + "_combo", "");
+                                             String rule = btn1 + "+" + btn2 + "=" + emit;
+@@ -3279,6 +3369,10 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+ 
+         dialog.show();
+ 
++        // xboxpad52: the virtual pad's triggers are axes only, so the L2/R2 rows follow the pull (down at
++        // 50%, up below 37.5%, the shared trigger threshold); a pad with trigger keys still sets them.
++        final boolean[] trigDown = new boolean[2];
++
+         // Button events
+         dialog.setOnKeyListener((dlg, keyCode, event) -> {
+             // Map Android keycode to Linux button code
+@@ -3326,6 +3420,18 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+             if (rt == 0f) rt = event.getAxisValue(MotionEvent.AXIS_GAS);
+             rtLabel.setText(getString(R.string.gamepad_test_right_trigger)
+                     + ": " + String.format("%.3f", rt));
++            float[] pulls = {lt, rt};
++            int[] trigCodes = {GamepadTriggerTargets.BTN_TL2, GamepadTriggerTargets.BTN_TR2};
++            for (int t = 0; t < 2; t++) {
++                boolean down = GamepadTriggerTargets.pressed(trigDown[t], pulls[t]);
++                if (down == trigDown[t]) continue;
++                trigDown[t] = down;
++                TextView tv = btnLabels.get(trigCodes[t]);
++                if (tv == null) continue;
++                tv.setText(BTN_NAMES.get(trigCodes[t]) + ": " + getString(down
++                        ? R.string.gamepad_test_pressed : R.string.gamepad_test_released));
++                tv.setTextColor(down ? 0xFF4CAF50 : 0xFF888888);
++            }
+ 
+             float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+             float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+@@ -3368,6 +3474,35 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+         return Integer.parseInt(s);
+     }
+ 
++    // xboxpad52: whether the virtual pad sends BTN_TL2/BTN_TR2, read from the live pad as gammapad built
++    // it (digital_triggers non-zero, or an identity whose layout does not take the trigger axes as triggers).
++    private static boolean padTriggerKeys() {
++        return GamepadTriggerTargets.padTriggerKeys(new File("/sys/class/input"),
++                GamepadTriggerTargets.digitalTriggers(SystemProperties.get(GamepadTriggerTargets.PROP_DIGITAL_TRIGGERS, "")),
++                SystemProperties.get(PROP_DEVICE_VID, ""), SystemProperties.get(PROP_DEVICE_PID, ""));
++    }
++
++    private static List<Integer> sortedBtnCodes() {
++        List<Integer> codes = new ArrayList<>(BTN_NAMES.keySet());
++        Collections.sort(codes);
++        return codes;
++    }
++
++    private static String[] btnLabels(List<Integer> codes) {
++        String[] labels = new String[codes.size()];
++        for (int i = 0; i < codes.size(); i++) {
++            labels[i] = BTN_NAMES.getOrDefault(codes.get(i), "0x" + Integer.toHexString(codes.get(i)));
++        }
++        return labels;
++    }
++
++    /** Write the btn_axis list (the caller bumps the config version); "none" for none over a set one. */
++    private static void setBtnAxis(String rules) {
++        String value = GamepadTriggerTargets.btnAxisValue(rules,
++                SystemProperties.get(PROP_BTN_AXIS, ""));
++        if (value != null) SystemProperties.set(PROP_BTN_AXIS, value);
++    }
++
+     private void bumpConfigVersion() {
+         SystemProperties.set("persist.gammaos.gamepad.full_reload", "1");
+         int version = SystemProperties.getInt(PROP_CONFIG_VERSION, 0);
+diff --git a/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java
+new file mode 100644
+index 00000000000..7ece8fba3be
+--- /dev/null
++++ b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java
+@@ -0,0 +1,389 @@
++/*
++ * Thimsy: the gamepad pages' trigger rules (xboxpad52, plan step 10).
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * gammapad's virtual pad is an Xbox Wireless Controller with analog triggers only: ABS_BRAKE (left,
++ * Android AXIS_LTRIGGER/BRAKE) and ABS_GAS (right, AXIS_RTRIGGER/GAS), and no BTN_TL2/BTN_TR2 keys
++ * unless the hidden switch persist.gammaos.gamepad.digital_triggers is 1. So the pages:
++ *  - capture a trigger pull (>= 50%) as the physical source 312/313, which gammapad still reads from
++ *    the built-in pad;
++ *  - offer the left/right trigger as a target through a btn_axis rule (btn:10:32767 / btn:9:32767),
++ *    never the 312/313 key, which the pad no longer has;
++ *  - offer "keep the button too" on a btn_axis rule only where the kept key still reaches the pad.
++ * Whether the pad is analog-only is read from the live virtual pad (its sysfs key capabilities), the way
++ * gammapad decided it (digital_triggers and the identity's key layout), not from the switch alone.
++ * On that pad gammapad drops the built-in pad's own BTN_TL2/BTN_TR2 before btn_axis, button actions,
++ * combos and mouse mode (InputTransformer step 2t), so 312/313 are offered there only as the source of
++ * a key remap, never of an axis target, a btn_axis rule, a combo, an action or a mouse button.
++ * Plain Java (no Android classes) so it runs on the host (tests/unit/test_gamepad_trigger_targets.py).
++ * TvSettings carries the same file under its own package; the test keeps the two identical.
++ */
++
++package com.android.tv.settings.gammaos;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.FileReader;
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import java.util.Map;
++
++public final class GamepadTriggerTargets {
++    private GamepadTriggerTargets() {}
++
++    /** The hidden switch: 1 = the old pad with BTN_TL2/BTN_TR2 keys too (read by gammapad at pad create). */
++    public static final String PROP_DIGITAL_TRIGGERS = "persist.gammaos.gamepad.digital_triggers";
++
++    /**
++     * The switch as gammapad reads it: GetIntProperty(PROP, 0) != 0, so a whole int in base 10, 16 (0x)
++     * or 8 (leading 0), with optional leading spaces and sign, else 0. "2" and "0x1" are on, "true" and
++     * "1x" are off (Nano's virtualPadTriggerKeys reads it the same way). Not SystemProperties.getBoolean,
++     * which takes "true" and not "2".
++     */
++    public static boolean digitalTriggers(String raw) {
++        if (raw == null) return false;
++        final int n = raw.length();
++        int i = 0;
++        while (i < n && (raw.charAt(i) == ' ' || (raw.charAt(i) >= '\t' && raw.charAt(i) <= '\r'))) i++;
++        boolean neg = false;
++        if (i < n && (raw.charAt(i) == '+' || raw.charAt(i) == '-')) neg = raw.charAt(i++) == '-';
++        int radix = 10;
++        if (i + 2 < n && raw.charAt(i) == '0' && (raw.charAt(i + 1) == 'x' || raw.charAt(i + 1) == 'X')
++                && asciiDigit(raw.charAt(i + 2), 16) >= 0) {
++            radix = 16;
++            i += 2;
++        } else if (i < n && raw.charAt(i) == '0') {
++            radix = 8;
++        }
++        final int start = i;
++        long v = 0;
++        for (; i < n; i++) {
++            final int d = asciiDigit(raw.charAt(i), radix);
++            if (d < 0) return false;            // trailing junk: ParseInt fails, the default 0
++            v = v * radix + d;
++            if (v > 0x80000000L) return false;  // out of int range: the default 0
++        }
++        if (i == start) return false;
++        if (!neg && v > Integer.MAX_VALUE) return false;
++        return v != 0;
++    }
++
++    private static int asciiDigit(char c, int radix) {
++        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10
++                : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : -1;
++        return d >= 0 && d < radix ? d : -1;
++    }
++
++    /**
++     * Whether the remap dialog puts the remaps / btn_axis rules back from its onStop. Not while the
++     * fragment is being removed (REMOVING): that is its own manage dialog closing after 'Add new remap...'
++     * opened the capture dialog, which goes on without the fragment (an activity callback covers leaving
++     * Settings then). Otherwise when a capture is on (LISTENING with the capture dialog SHOWING) or
++     * something is still set aside.
++     */
++    public static boolean restoreOnStop(boolean removing, boolean listening, boolean showing,
++            boolean remapsDisabled, boolean btnAxisDisabled) {
++        if (removing) return false;
++        return (listening && showing) || remapsDisabled || btnAxisDisabled;
++    }
++
++    public static final int BTN_TL2 = 0x138;   // 312
++    public static final int BTN_TR2 = 0x139;   // 313
++    public static final int ABS_GAS = 0x09;    // right trigger
++    public static final int ABS_BRAKE = 0x0a;  // left trigger
++    public static final int FULL_PULL = 32767;
++
++    /** The shared trigger threshold: a press at >= 50% of full scale, a release below 37.5%. */
++    public static final float PRESS = 0.5f;
++    public static final float RELEASE = 0.375f;
++
++    public static final String LEFT_AXIS_LABEL = "LT (axis)";
++    public static final String RIGHT_AXIS_LABEL = "RT (axis)";
++
++    /** True for the two trigger key codes. */
++    public static boolean isTriggerKey(int code) {
++        return code == BTN_TL2 || code == BTN_TR2;
++    }
++
++    /** The trigger axis a trigger key stands for (312 -> ABS_BRAKE, 313 -> ABS_GAS), else -1. */
++    public static int axisForTriggerKey(int code) {
++        if (code == BTN_TL2) return ABS_BRAKE;
++        if (code == BTN_TR2) return ABS_GAS;
++        return -1;
++    }
++
++    /** The label of a trigger axis target, or null for any other axis. */
++    public static String axisTargetLabel(int axis) {
++        if (axis == ABS_BRAKE) return LEFT_AXIS_LABEL;
++        if (axis == ABS_GAS) return RIGHT_AXIS_LABEL;
++        return null;
++    }
++
++    /**
++     * The source a remap capture takes from a trigger pull: 312 when the left trigger (the larger of
++     * AXIS_LTRIGGER and AXIS_BRAKE) is at >= 50%, else 313 for the right one (AXIS_RTRIGGER/AXIS_GAS),
++     * else -1 (nothing pulled far enough).
++     */
++    public static int captureSource(float ltrigger, float brake, float rtrigger, float gas) {
++        if (Math.max(ltrigger, brake) >= PRESS) return BTN_TL2;
++        if (Math.max(rtrigger, gas) >= PRESS) return BTN_TR2;
++        return -1;
++    }
++
++    /** A trigger as a button, with hysteresis: down from 50%, up again below 37.5%. */
++    public static boolean pressed(boolean wasDown, float value) {
++        return wasDown ? value >= RELEASE : value >= PRESS;
++    }
++
++    /** The virtual pad's phys (VirtualGamepad.cpp kPhysId); the Trigger Keys device is "gammapad-triggers". */
++    public static final String PAD_PHYS = "gammapad-virtual";
++
++    /**
++     * Whether the virtual pad sends the trigger keys BTN_TL2/BTN_TR2 (true: the old pad, or an identity
++     * whose layout does not take the trigger axes as its triggers). From the live pad's key
++     * capabilities under SYS_CLASS_INPUT (/sys/class/input) when it exists, which is what gammapad
++     * built; without a pad, from the switch and the identity: only the default Xbox Wireless
++     * Controller (045e:0b13) drops the keys.
++     */
++    public static boolean padTriggerKeys(File sysClassInput, boolean digitalTriggers, String vid, String pid) {
++        String caps = readPadKeyCaps(sysClassInput);
++        if (caps != null) return hasKeyBit(caps, BTN_TL2) || hasKeyBit(caps, BTN_TR2);
++        return digitalTriggers || parseId(vid, 0x045e) != 0x045e || parseId(pid, 0x0b13) != 0x0b13;
++    }
++
++    /** The virtual pad's capabilities/key line (phys "gammapad-virtual"), or null when there is none. */
++    public static String readPadKeyCaps(File sysClassInput) {
++        File[] nodes = sysClassInput == null ? null
++                : sysClassInput.listFiles((dir, name) -> name.startsWith("event"));
++        if (nodes == null) return null;
++        Arrays.sort(nodes);
++        for (File node : nodes) {
++            if (!PAD_PHYS.equals(firstLine(new File(node, "device/phys")))) continue;
++            return firstLine(new File(node, "device/capabilities/key"));
++        }
++        return null;
++    }
++
++    private static String firstLine(File f) {
++        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
++            String line = r.readLine();
++            return line == null ? null : line.trim();
++        } catch (IOException e) {
++            return null;
++        }
++    }
++
++    /**
++     * Whether a sysfs capability bitmap (hex words of 64 bits, the most significant first, leading zero
++     * words left out; the RG Cube's kernel is arm64) has bit CODE.
++     */
++    public static boolean hasKeyBit(String caps, int code) {
++        if (caps == null || code < 0) return false;
++        String t = caps.trim();
++        if (t.isEmpty()) return false;
++        String[] words = t.split("\\s+");
++        int idx = code / 64;
++        if (idx >= words.length) return false;
++        try {
++            long w = Long.parseUnsignedLong(words[words.length - 1 - idx], 16);
++            return ((w >>> (code % 64)) & 1L) != 0;
++        } catch (NumberFormatException e) {
++            return false;
++        }
++    }
++
++    /** A vendor/product property ("0x045e", "045e" or empty) as a number, else DEF. */
++    public static int parseId(String value, int def) {
++        if (value == null) return def;
++        String v = value.trim();
++        if (v.startsWith("0x") || v.startsWith("0X")) v = v.substring(2);
++        if (v.isEmpty()) return def;
++        try {
++            return Integer.parseInt(v, 16);
++        } catch (NumberFormatException e) {
++            return def;
++        }
++    }
++
++    /** Whether the 312/313 keys may be offered as a target (a key the virtual pad sends). */
++    public static boolean triggerKeyTargets(boolean padTriggerKeys) {
++        return padTriggerKeys;
++    }
++
++    /** CODES without 312/313 unless the pad still has the trigger keys. The order is kept. */
++    public static List<Integer> keyTargets(List<Integer> codes, boolean padTriggerKeys) {
++        List<Integer> out = new ArrayList<>();
++        for (Integer c : codes) {
++            if (c == null) continue;
++            if (!padTriggerKeys && isTriggerKey(c)) continue;
++            out.add(c);
++        }
++        return out;
++    }
++
++    /**
++     * The sources a btn_axis rule, a combo, a button action or a mouse-mode button may use: CODES
++     * without 312/313 on the analog-only pad, where gammapad drops the built-in pad's trigger switch
++     * before all of them (step 2t). The order is kept.
++     */
++    public static List<Integer> ruleSources(List<Integer> codes, boolean padTriggerKeys) {
++        return keyTargets(codes, padTriggerKeys);
++    }
++
++    /** One source code for ruleSources. */
++    public static boolean ruleSourceOk(int code, boolean padTriggerKeys) {
++        return padTriggerKeys || !isTriggerKey(code);
++    }
++
++    /**
++     * Whether 'LT (axis)' / 'RT (axis)' (btn_axis to ABS_BRAKE / ABS_GAS) are offered for SOURCE: only on
++     * the analog-only pad (elsewhere the pad's triggers are its keys, or the layout maps those axes as
++     * something else), and never for a trigger source, whose switch gammapad drops before btn_axis.
++     */
++    public static boolean axisTargetsFor(int source, boolean padTriggerKeys) {
++        return !padTriggerKeys && !isTriggerKey(source);
++    }
++
++    /**
++     * Whether a btn_axis rule's "keep the button too" reaches anything: the kept key is the rule's
++     * button code itself, which the virtual pad has unless it is 312/313 on the analog-only pad.
++     */
++    public static boolean keepButtonUseful(int btn, boolean padTriggerKeys) {
++        return padTriggerKeys || !isTriggerKey(btn);
++    }
++
++    /**
++     * The trigger axis (ABS_BRAKE / ABS_GAS) of CODE's btn_axis rule, else -1. gammapad looks btn_axis up
++     * by the code after remap_btn, so a button remapped onto CODE pulls this trigger too.
++     */
++    public static int triggerAxisOf(String btnAxis, int code) {
++        for (int[] rule : triggerAxisRules(btnAxis)) {
++            if (rule[0] == code) return rule[1];
++        }
++        return -1;
++    }
++
++    /** The sources of REMAPS (from -> to) other than CODE itself that are remapped onto CODE. */
++    public static List<Integer> remappedOnto(Map<Integer, Integer> remaps, int code) {
++        List<Integer> out = new ArrayList<>();
++        for (Map.Entry<Integer, Integer> e : remaps.entrySet()) {
++            if (e.getKey() == null || e.getValue() == null) continue;
++            if (e.getKey() != code && e.getValue() == code) out.add(e.getKey());
++        }
++        return out;
++    }
++
++    /** remappedOnto for a remap_btn value ("from:to,..."; "none" and bad entries are skipped). */
++    public static List<Integer> remappedOnto(String remapBtn, int code) {
++        Map<Integer, Integer> m = new java.util.LinkedHashMap<>();
++        for (String entry : normalized(remapBtn).split(",")) {
++            String[] p = entry.trim().split(":");
++            if (p.length != 2) continue;
++            try {
++                m.put(Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()));
++            } catch (NumberFormatException e) {
++                // not a rule
++            }
++        }
++        return remappedOnto(m, code);
++    }
++
++    /**
++     * What a remap list adds after "from -> to" when TO has a trigger axis rule: " = LT (axis)" /
++     * " = RT (axis)" (the remapped button pulls the trigger, not the key), else "".
++     */
++    public static String remapAxisSuffix(String btnAxis, int to) {
++        String label = axisTargetLabel(triggerAxisOf(btnAxis, to));
++        return label == null ? "" : " = " + label;
++    }
++
++    /** A btn_axis rule: "btn:axis:32767", plus ":1" to keep the button too. */
++    public static String buttonAxisRule(int btn, int axis, boolean keepButton) {
++        return btn + ":" + axis + ":" + FULL_PULL + (keepButton ? ":1" : "");
++    }
++
++    /**
++     * The comma list CURRENT without its entries for KEY (the first ':'-field), for remap_btn
++     * ("from:to") and btn_axis ("btn:axis[:value[:keep]]"). "none" and empty entries are dropped.
++     */
++    public static String withoutKey(String current, int key) {
++        StringBuilder sb = new StringBuilder();
++        if (current == null) return "";
++        for (String entry : current.split(",")) {
++            String e = entry.trim();
++            if (e.isEmpty() || "none".equals(e)) continue;
++            int colon = e.indexOf(':');
++            String first = colon < 0 ? e : e.substring(0, colon);
++            if (first.trim().equals(String.valueOf(key))) continue;
++            if (sb.length() > 0) sb.append(",");
++            sb.append(e);
++        }
++        return sb.toString();
++    }
++
++    /** CURRENT with KEY's entry replaced by (or appended as) RULE. */
++    public static String withRule(String current, int key, String rule) {
++        String rest = withoutKey(current, key);
++        return rest.isEmpty() ? rule : rest + "," + rule;
++    }
++
++    /**
++     * The btn_axis list after the button SRC is given the trigger axis target AXIS: SRC's old
++     * btn_axis rule is replaced, axis only (the keep field is not written).
++     */
++    public static String btnAxisForTarget(String btnAxis, int src, int axis) {
++        return withRule(btnAxis, src, buttonAxisRule(src, axis, false));
++    }
++
++    /**
++     * The remap_btn list after SRC is given a trigger axis target: SRC's key remap goes, since
++     * gammapad applies remap_btn before btn_axis and the rule is looked up by the remapped code.
++     * Empty stays empty (the dialog writes "none" itself where it needs to).
++     */
++    public static String remapForAxisTarget(String remapBtn, int src) {
++        return withoutKey(remapBtn, src);
++    }
++
++    /** A remap_btn / btn_axis value as a list: "none" (the pages' "no rules" mark) and null are empty. */
++    public static String normalized(String value) {
++        if (value == null) return "";
++        String v = value.trim();
++        return "none".equals(v) ? "" : v;
++    }
++
++    /** The btn_axis rules of BTN_AXIS that drive a trigger axis (ABS_BRAKE / ABS_GAS): {btn, axis} each. */
++    public static List<int[]> triggerAxisRules(String btnAxis) {
++        List<int[]> out = new ArrayList<>();
++        for (String entry : normalized(btnAxis).split(",")) {
++            String[] p = entry.trim().split(":");
++            if (p.length < 2) continue;
++            try {
++                int btn = Integer.parseInt(p[0].trim());
++                int axis = Integer.parseInt(p[1].trim());
++                if (btn > 0 && (axis == ABS_BRAKE || axis == ABS_GAS)) out.add(new int[] {btn, axis});
++            } catch (NumberFormatException e) {
++                // not a rule
++            }
++        }
++        return out;
++    }
++
++    /**
++     * What to write to btn_axis for the list WANT when the property now holds RAW, or null to leave it:
++     * "none" for an empty list over a set property (an empty value is not always accepted), nothing
++     * when it already reads so.
++     */
++    public static String btnAxisValue(String want, String raw) {
++        String w = normalized(want);
++        String r = raw == null ? "" : raw;
++        String value = w.isEmpty() ? (r.isEmpty() ? "" : "none") : w;
++        return value.equals(r) ? null : value;
++    }
++
++    /** The btn_axis list after SRC is given a key target: SRC's btn_axis rule goes (it would win). */
++    public static String btnAxisForKeyTarget(String btnAxis, int src) {
++        return withoutKey(btnAxis, src);
++    }
++}
 diff --git a/packages/apps/Updater/app/src/main/java/org/lineageos/updater/UpdatesActivity.java b/packages/apps/Updater/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
 index 726122c1a1b..66b45aecc2b 100644
 --- a/packages/apps/Updater/app/src/main/java/org/lineageos/updater/UpdatesActivity.java
@@ -5785,10 +7923,10 @@ index 0fe633ca92a..b56271b669a 100644
          try {
 diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
 new file mode 100644
-index 00000000000..f0733d92301
+index 00000000000..78c624fb75d
 --- /dev/null
 +++ b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,632 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5870,6 +8008,7 @@ index 00000000000..f0733d92301
 +            "com.rfandango.haku_x",
 +            "org.vita3k.emulator",
 +            "org.scummvm.scummvm",
++            "org.devmiyax.yabasanshioro2",
 +    };
 +
 +    /**

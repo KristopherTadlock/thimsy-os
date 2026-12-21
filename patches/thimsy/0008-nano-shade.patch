@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..a526d5e2cbe
+index 00000000000..e17c95041b3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,876 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -256,7 +256,7 @@ index 00000000000..a526d5e2cbe
 +        std::string s;
 +        for (const nanodisplay::Display& d : displays) {
 +            s += std::to_string(d.id) + ":" + (d.hasLayerStack ? std::to_string(d.layerStack) : std::string("-")) +
-+                 (d.internal ? "p" : "m") + ";";
++                 (d.ghost ? "g" : d.internal ? "p" : "m") + ";";
 +        }
 +        return s;
 +    }
@@ -391,6 +391,11 @@ index 00000000000..a526d5e2cbe
 +        // fg_pkg not published yet: the app Nano launched. Published and empty: no app in front.
 +        in.fgPublished = __system_property_find("sys.gammaos.gamepad.fg_pkg") != nullptr;
 +        in.appLaunched = propBool("sys.gammaos.nano.app_launched");
++        in.focus.appLaunched = in.appLaunched;
++        in.focus.leftPkg = GetProperty("sys.gammaos.nano.left_pkg", "");
++        in.focus.fgGone = nanofocus::fgGone(__system_property_find("sys.gammaos.gamepad.fg_live") != nullptr,
++                                            GetProperty("sys.gammaos.gamepad.fg_live", ""),
++                                            [](int pid) { return pid > 1 && kill(pid, 0) == 0; });
 +        in.focus.fgPkg = nanofocus::frontPkg(in.focus.fgPkg, in.fgPublished, in.appLaunched,
 +                                             GetProperty("sys.gammaos.nano.launch_app", ""));
 +        if (in.focus.drasticSession) {
@@ -502,6 +507,7 @@ index 00000000000..a526d5e2cbe
 +    switch (code) {
 +        case nanoappctl::kSuspend:
 +            if (status == nanoappctl::kOk || status == nanoappctl::kPartial) return CallResult::Ok;
++            // kNotFrozen (the app's binder busy every try) froze nothing: a failure, the app runs.
 +            // No answer: the suspend may still land (the core sends Resume all the same).
 +            if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return CallResult::TimedOut;
 +            return CallResult::Failed;

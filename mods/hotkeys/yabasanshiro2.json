@@ -1,0 +1,14 @@
+{
+  "id": "yabasanshiro2",
+  "name": "YabaSanshiro 2",
+  "packages": ["org.devmiyax.yabasanshioro2"],
+  "note": "Thimsy's YabaSanshiro 2 acts on F2 (save a new state), F4 (load this game's newest state), F6 (fast forward on and off) and F8 (exit, saving a state first when its Auto state save is on), while a game runs. Older YabaSanshiro 2 builds ignore them. No rewind or disc swap.",
+  "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key_toggle", "key": "F6"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000},
+    "disc_next": {"driver": "none"}
+  }
+}

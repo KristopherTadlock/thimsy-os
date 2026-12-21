@@ -437,3 +437,140 @@ TEST(DisplayTarget, TheBuiltInTouchscreenIsTheGamesWhileTheUiIsOnTheMonitorAsThe
             EXPECT_EQ(touchRoute(true, ui, zones), touchRoute(true, ui, zones, false));
         }
 }
+
+TEST(DisplayTarget, TheSecondScreensSurfaceFollowsItsDisplaysSizeOnceItHasSettled) {
+    // The monitor took the display id the built-in screen had: its surface was made at 720x720 while WindowManager
+    // still gave the old size, and the display now shows 2560x1440 (dualcrash52).
+    EXPECT_FALSE(secondSurfaceStale(720, 720, 2560, 1440, 720, 720));    // first look at the new size: it may change again
+    EXPECT_TRUE(secondSurfaceStale(720, 720, 2560, 1440, 2560, 1440));   // the same size twice: made again
+    // A size that moved between looks is not settled.
+    EXPECT_FALSE(secondSurfaceStale(720, 720, 2560, 1440, 1920, 1080));
+    // The size the surface has: nothing to do, whatever was seen before.
+    EXPECT_FALSE(secondSurfaceStale(2560, 1440, 2560, 1440, 2560, 1440));
+    EXPECT_FALSE(secondSurfaceStale(2560, 1440, 2560, 1440, 720, 720));
+    // Sizes not known yet (a display blanked half way through a switch, no surface): never.
+    EXPECT_FALSE(secondSurfaceStale(720, 720, 0, 0, 0, 0));
+    EXPECT_FALSE(secondSurfaceStale(0, 0, 2560, 1440, 2560, 1440));
+    EXPECT_FALSE(secondSurfaceStale(720, 720, -1, 1440, -1, 1440));
+    // A rotation of the display is a new size too (the surface follows the logical size).
+    EXPECT_TRUE(secondSurfaceStale(2560, 1440, 1440, 2560, 1440, 2560));
+    // The square second screen and a monitor: either direction.
+    EXPECT_TRUE(secondSurfaceStale(2560, 1440, 720, 720, 720, 720));
+}
+
+// dockwake52 (owner build 51 finding): a dock removed while the device slept in Dual Screen mode left Nano in
+// Dual Screen with no menu. SurfaceFlinger hears of the unplug only after the wake, so the monitor is still
+// listed, its connector reading disconnected: it used to count as a second built-in panel (and as display 0).
+
+namespace {
+
+Display ghostMonitor(uint64_t id, int port, int stack) {
+    Display d = monitor(id, port, stack);
+    d.ghost = true;
+    return d;
+}
+
+}  // namespace
+
+TEST(DisplayTarget, AMonitorThatIsGoneButStillListedIsNeitherAPanelNorAMonitor) {
+    // One panel: the display the composer calls external, its connector with nothing on it.
+    EXPECT_TRUE(isGhostMonitor(true, false, true, false));
+    EXPECT_TRUE(isGhostMonitor(true, false, false, false));
+    EXPECT_FALSE(isGhostMonitor(true, true, true, false));    // a monitor in use
+    EXPECT_FALSE(isGhostMonitor(true, true, false, false));
+    EXPECT_FALSE(isGhostMonitor(false, false, false, false)); // the panel
+    // Two panels: the second panel is external with no EDID, connector or not: never a ghost.
+    EXPECT_FALSE(isGhostMonitor(true, false, false, true));
+    EXPECT_FALSE(isGhostMonitor(true, true, false, true));
+    EXPECT_TRUE(isGhostMonitor(true, false, true, true));     // an EDID names a monitor, its connector is empty
+    EXPECT_FALSE(isGhostMonitor(true, true, true, true));
+}
+
+TEST(DisplayTarget, TheMonitorUnpluggedAsleepInDualScreenLeavesThePanelAsTheScreen) {
+    // The monitor was display 0 and the panel beside it on layer stack 2; both still listed after the wake.
+    const std::vector<Display> ds = {panel(1, 0, 2), ghostMonitor(2, 1, 0)};
+    const Choice c = choose(ds, 0, true);
+    EXPECT_EQ(0, c.target);          // the panel, not the monitor that is gone
+    EXPECT_FALSE(c.monitor);
+    EXPECT_TRUE(c.shown);
+    EXPECT_EQ(-1, c.second);         // no second screen: single screen
+    EXPECT_EQ(-1, c.secondMonitor);
+    EXPECT_TRUE(c.ghost);
+    EXPECT_EQ(-1, secondScreen(c, false).index);
+    EXPECT_EQ(-1, secondScreen(c, true).index);
+    // The same in docked mode when the panel shows something (the mode does not matter to a gone monitor).
+    const Choice docked = choose(ds, 0, false);
+    EXPECT_EQ(0, docked.target);
+    EXPECT_FALSE(docked.monitor);
+}
+
+TEST(DisplayTarget, TheMonitorUnpluggedAsleepWithThePanelAsTheMainScreen) {
+    // The built-in screen was the main screen (display 0), the monitor beside it on layer stack 3.
+    const std::vector<Display> ds = {panel(1, 0, 0), ghostMonitor(2, 1, 3)};
+    const Choice c = choose(ds, 0, true);
+    EXPECT_EQ(0, c.target);
+    EXPECT_FALSE(c.monitor);
+    EXPECT_EQ(-1, c.secondMonitor);   // the monitor was the second screen: not any more
+    EXPECT_EQ(-1, secondScreen(c, true).index);
+    // With the monitor listed and its connector connected the same displays are Dual Screen as before.
+    const std::vector<Display> live = {panel(1, 0, 0), monitor(2, 1, 3)};
+    const Choice d = choose(live, 0, true);
+    EXPECT_EQ(1, d.secondMonitor);
+    EXPECT_EQ(1, secondScreen(d, true).index);
+}
+
+TEST(DisplayTarget, ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff) {
+    // Everything blanked: nothing shows, as asleep; the target is the panel all the same.
+    std::vector<Display> ds = {panel(1, 0, kBlankLayerStack), ghostMonitor(2, 1, kBlankLayerStack)};
+    Choice c = choose(ds, 0, true);
+    EXPECT_FALSE(c.shown);
+    EXPECT_EQ(0, c.target);
+    // The monitor listed first.
+    ds = {ghostMonitor(2, 1, 0), panel(1, 0, 2)};
+    c = choose(ds, 0, true);
+    EXPECT_EQ(1, c.target);
+    EXPECT_FALSE(c.monitor);
+    EXPECT_TRUE(c.shown);
+    // Only a monitor that is gone: nothing to draw on, nothing shown.
+    c = choose({ghostMonitor(2, 1, 0)}, 0, true);
+    EXPECT_FALSE(c.shown);
+    EXPECT_EQ(0, c.target);
+}
+
+TEST(DisplayTarget, ThePanelThatIsBlankedWhileTheMonitorIsGoneIsNotChosenAsDisplay0) {
+    // Docked: the panel was switched off; nothing to show Nano on until DisplayManager hears of the unplug.
+    const std::vector<Display> ds = {panel(1, 0, kBlankLayerStack), ghostMonitor(2, 1, 0)};
+    const Choice c = choose(ds, 0, false);
+    EXPECT_FALSE(c.shown);
+    EXPECT_EQ(0, c.target);
+    EXPECT_FALSE(c.monitor);
+}
+
+TEST(DisplayTarget, TwoPanelsAMonitorThatIsGoneLeavesThePrimaryPanel) {
+    const std::vector<Display> ds = {panel(1, 0, 2), panel(2, 1, 0), ghostMonitor(3, 2, 5)};
+    const Choice c = choose(ds, 1, true);
+    EXPECT_EQ(1, c.target);
+    EXPECT_FALSE(c.monitor);
+    EXPECT_EQ(0, c.second);          // the other panel as before
+    EXPECT_EQ(-1, c.secondMonitor);
+}
+
+TEST(DisplayTarget, TheCpuMenuNeverGoesToAMonitorThatIsGone) {
+    const std::vector<Display> ds = {panel(1, 0, 2), ghostMonitor(2, 1, 0)};
+    const Choice c = choose(ds, 0, true);
+    const LayerPlace p = rescuePlace(ds, c, true, 0, true);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(2u, p.layerStack);
+}
+
+// Review 52: the monitor system_server removed (its dock went while the Cube slept) is named in a property.
+TEST(DisplayTarget, TheMonitorSystemServerRemovedIsNamedByItsId) {
+    EXPECT_STREQ("sys.gammaos.dock.ghost", kDockGhostProp);
+    EXPECT_TRUE(ghostNamed("4630947064936706947", 4630947064936706947ULL));
+    EXPECT_FALSE(ghostNamed("4630947064936706947", 4630947064936706946ULL));
+    EXPECT_FALSE(ghostNamed("", 0));
+    EXPECT_FALSE(ghostNamed(nullptr, 0));
+    EXPECT_FALSE(ghostNamed("12x", 12));
+    EXPECT_FALSE(ghostNamed("-12", static_cast<uint64_t>(-12)));
+    EXPECT_FALSE(ghostNamed("99999999999999999999999", 0));
+}

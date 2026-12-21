@@ -19,7 +19,8 @@
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoI18n.h"
-#include "NanoLaunch.h"        // isValidPackageName
+#include "NanoTriggerKeys.h"
+#include "NanoLaunch.h"        // shellQuote, isValidPackageName
 #include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 #include "NanoMenuUtils.h"     // setLaunchRomPath
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
@@ -1299,6 +1300,7 @@ bool NanoMenu::ccPollAllAppsKey() {
     bool pressed = false;
     struct input_event ev;
     while (read(kfd, &ev, sizeof(ev)) == sizeof(ev)) {
+        nanotrig::observe(kfd, ev);   // the pad's events end here: its trigger's state follows them
         if (ev.type == EV_KEY && ev.code == kAllApps && ev.value == 1) pressed = true;
     }
     return pressed;

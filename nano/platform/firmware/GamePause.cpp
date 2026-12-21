@@ -266,14 +266,10 @@ std::string readFile(const char* path) {
 // failed on the way) is kUnknown, since the call may still land. A resume that found nothing frozen,
 // or lost to a later request, ended this process's suspension all the same.
 Sent appctlSent(uint32_t code, int status) {
-    if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return Sent::kUnknown;
-    if (code == nanoappctl::kSuspend)
-        return status == nanoappctl::kOk || status == nanoappctl::kPartial ? Sent::kOk : Sent::kFailed;
-    if (code == nanoappctl::kResume)
-        return status == nanoappctl::kOk || status == nanoappctl::kNotRunning || status == nanoappctl::kSuperseded
-                       ? Sent::kOk
-                       : Sent::kFailed;
-    return status == nanoappctl::kOk || status == nanoappctl::kNotRunning ? Sent::kOk : Sent::kFailed;
+    const overlaypause::AppCtlOp op = code == nanoappctl::kSuspend ? overlaypause::AppCtlOp::kSuspend
+                                      : code == nanoappctl::kResume ? overlaypause::AppCtlOp::kResume
+                                                                     : overlaypause::AppCtlOp::kTerminate;
+    return overlaypause::sentOutcome(op, status);
 }
 
 const char* appctlWhat(uint32_t code) {
@@ -322,6 +318,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         postAndWait(std::move(r), kAbandonWaitMs, "resumeKept");
     }
     bool letRun(int timeoutMs) override { return postAndWait(request(Kind::kLetRun), timeoutMs, "letRun"); }
+    bool waitSent(int timeoutMs) override { return postAndWait(request(Kind::kWait), timeoutMs, "waitSent"); }
     // nano-144: Close Game / Close App asks No / Yes first (D12), opening on No.
     bool closeAsksFirst() const override { return true; }
     void closeGame(const std::string& package, int pid) override {
@@ -449,7 +446,18 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
                 if (!ok) unlink(kFrozenMarker);
                 return ok ? Sent::kOk : Sent::kFailed;
             }
-            return appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);
+            // A suspend that froze nothing (NOT_FROZEN, the app's binder busy) is sent again after
+            // overlaypause::suspendRetryDelayMs, carrying when it was first made so anything made
+            // after it still wins in system_server (nano-144's scheduled retries, CU-SYNC54; here
+            // on the worker, so a resume queued behind it waits out the tries - slice 5 may
+            // schedule it instead, as nano-144's queue did, so a resume cancels it).
+            for (int attempt = 0;; attempt++) {
+                const Sent sent = appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);
+                if (sent != Sent::kRetry) return sent;
+                const int64_t delay = overlaypause::suspendRetryDelayMs(attempt);
+                if (delay < 0) return Sent::kFailed;   // given up: the game runs under the menu
+                usleep((useconds_t)delay * 1000);
+            }
         case Driver::kLifecycle:
             record(d, false, t.pkg);   // before the start: a crash right after it is still undone
             if (startPauseActivity(false)) return Sent::kOk;

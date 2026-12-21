@@ -92,7 +92,14 @@ CROP_GRID_BLOBS = {
 CUSTOM_SURFACE_BLOBS = {
     SF + "SurfaceFlinger.cpp": "30e6da69bdf790dcac4b7e6ab813e0345e641f3d",
 }
-BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS, **CUSTOM_SURFACE_BLOBS}
+# Joey64 draws into its activity's window, so its game layer carries no SurfaceView name: the game-in-window
+# test is shared (ThimsySurfaceFilter.h gammaGameInWindow) and covers RetroArch and Joey64 (joeyfix52). Not
+# built or run on a Cube yet.
+JOEY_WINDOW_BLOBS = {
+    SF + "SurfaceFlinger.cpp": "7cd13e90d4e061addcc1130a440a9013c832cc56",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS, **CUSTOM_SURFACE_BLOBS,
+         **JOEY_WINDOW_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
              CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h",

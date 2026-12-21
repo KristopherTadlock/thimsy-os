@@ -436,6 +436,51 @@ private:
     int state_ = -1;
 };
 
+// Whether the USB-C partner has the DisplayPort alternate mode, for system_server (dockghost52, owner
+// build 51 finding). The vendor composer sends no hotplug-out for a dock unplugged while the Cube
+// sleeps, so the platform keeps the monitor; this flag, which reads 0 at once on the unplug while the DRM
+// connector's status still reads "connected" (its driver is suspended), is how LocalDisplayAdapter
+// learns the monitor is gone (GammaosDockGhost.java has the rules and the debounce). Published only
+// when it changes, as "2@ms", "1@ms" or "0@ms" (2: the alternate mode with a DisplayPort connector
+// reading connected, a monitor on it; 1: the alternate mode alone, a dock with no monitor; system_server
+// adds a gone monitor back only on 2, review 52): ms is when it took the value, on the boot clock (which runs
+// while the SoC sleeps; the steady clock does not). A Nano's first look always publishes it, so a stale
+// value from a Nano that ended is replaced. Not published as "unknown" ever: no value, no action.
+constexpr const char* kDpAltProp = "sys.gammaos.dock.dpalt";
+
+inline std::string dpAltValue(bool altMode, int64_t sinceBootMs, bool monitor = false) {
+    return std::string(!altMode ? "0@" : monitor ? "2@" : "1@") + std::to_string(sinceBootMs);
+}
+
+class DpAltFlag {
+public:
+    // The value to publish at this look (BOOT_MS: now, on the boot clock), or "" when it is already
+    // what was published.
+    // CONNECTED: a DisplayPort connector reads connected. It counts as a monitor (2) only with the
+    // alternate mode, and after a loss of the alternate mode only once the connector has read disconnected
+    // since: its status is cached, and after a dock unplugged while the Cube slept it reads connected for
+    // minutes (dockghost52-1), so a dock plugged back in alone would look like one with a monitor and bring
+    // the gone monitor back (review 52).
+    std::string look(bool altMode, int64_t bootMs, bool connected = false) {
+        if (!altMode && state_ > 0) {   // the alternate mode lost
+            lost_ = true;
+            offSeen_ = false;
+        }
+        if (!connected) offSeen_ = true;
+        const bool monitor = altMode && connected && (!lost_ || offSeen_);
+        if (monitor) lost_ = false;
+        const int s = !altMode ? 0 : monitor ? 2 : 1;
+        if (state_ == s) return std::string();
+        state_ = s;
+        return dpAltValue(altMode, bootMs, monitor);
+    }
+
+private:
+    int state_ = -1;
+    bool lost_ = false;      // the alternate mode went away and no monitor was counted since
+    bool offSeen_ = false;   // the connector read disconnected since then
+};
+
 // An input event that wakes a docked Cube: a key or button press (not a touch or a pen), or a d-pad
 // hat pushed. Sticks never do (they drift). Undocked, only the power button and the lid wake it.
 bool dockWakeInput(int type, int code, int value, bool isDocked);
