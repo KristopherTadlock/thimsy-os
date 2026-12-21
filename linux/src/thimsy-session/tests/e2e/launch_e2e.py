@@ -174,6 +174,84 @@ class ALaunchThroughTheStage(LaunchCase):
         self.assertIn("thimsy-session: Launch: launch 1 ended", self.r.read("/dev/kmsg"))
 
 
+# parity-07: a Nano whose launch auto-saves (Quick Resume on, a RetroArch launch: Nano's Launcher
+# writes sys.thimsy.launch.autosave=1 as it starts the launch).
+NANO_REQUESTS_AUTOSAVE = NANO_REQUESTS.replace(
+    "\tset_prop sys.gammaos.nano.app_launched 1\n",
+    "\tset_prop sys.thimsy.launch.autosave 1\n\tset_prop sys.gammaos.nano.app_launched 1\n")
+
+# The stage for a power-off: at the session's `close` the game quits (as RetroArch does on QUIT: its
+# group ends), and the stage reports `closed graceful` only half a second after the game has gone
+# (StageCore::finish stops the overlay and thimsy-rescue before the stage exits), then exits.
+FAKE_STAGE_CLOSE = r"""#!/usr/bin/env python3
+import array, os, signal, socket, sys, time
+R = os.environ["THIMSY_ROOT"]
+def note(s):
+    with open(R + "/commands.log", "a") as f:
+        f.write(s + "\n")
+s = socket.socket(fileno=3)
+s.send(b"hello 1")
+s.send(b"spawn")
+game = 0
+while True:
+    msg, anc, flags, addr = s.recvmsg(256, socket.CMSG_SPACE(4 * 4))
+    for level, kind, data in anc:
+        if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+            for fd in array.array("i", data[: len(data) - len(data) % 4]):
+                os.close(fd)
+    if not msg:
+        note("stage-got eof")
+        break
+    text = msg.decode()
+    note("stage-got " + text)
+    if text.startswith("spawned "):
+        game = int(text.split()[1])
+    elif text == "close" and game > 0:
+        os.killpg(game, signal.SIGTERM)
+    elif text.startswith("exited "):
+        break
+time.sleep(0.5)
+s.send(b"closed graceful")
+note("stage-sent closed graceful")
+sys.exit(0)
+"""
+
+# The power-off tool: what persist.props holds of Quick Resume when it runs (after the session's
+# flush and sync).
+POWEROFF_PERSIST = TOOL + r"""grep -h 'qr' "$THIMSY_ROOT/storage/.config/thimsy/persist.props" | sed 's/^/poweroff-persist /' >> "$THIMSY_ROOT/commands.log"
+"""
+
+
+class APowerOffWaitsForTheStagesReport(LaunchCase):
+    """parity-07: a power-off during a launch the stage runs. The game ends on the stage's close well
+    before the stage reports `closed graceful` and exits; the shutdown waits for the launch's end, so
+    the Quick Resume record is in persist.props when the power-off tool runs, and the prime stays."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "fakeemu", with_stage=True)
+        r.tool("thimsy-nano", NANO_REQUESTS_AUTOSAVE)
+        r.tool("thimsy-stage", FAKE_STAGE_CLOSE)
+        r.tool("poweroff", POWEROFF_PERSIST)
+        r.write("/storage/.config/thimsy/persist.props",
+                "persist.gammaos.nano.qr_prepared=1\npersist.thimsy.net.proxy=proxy.lan:3128\n", 0o600)
+
+    def test_the_record_is_written_before_the_power_off(self):
+        wait_for(lambda: self.ran("stage-got spawned"), what="the stage's game")
+        wait_for(self.game_line, what="the game")
+        self.set_prop("sys.powerctl", "shutdown,userrequested")
+        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        cmds = self.commands()
+        self.assertIn("stage-got close", cmds)
+        self.assertIn("stage-sent closed graceful", cmds)
+        off = next(i for i, c in enumerate(cmds) if c.split(" ")[0] == "poweroff")
+        self.assertLess(cmds.index("stage-sent closed graceful"), off)
+        self.assertIn("poweroff-persist persist.thimsy.qr.closed=graceful", cmds)
+        self.assertIn("poweroff-persist persist.gammaos.nano.qr_prepared=1", cmds)
+        self.assertIn("Launch: the stage closed the game: graceful", self.log())
+        self.assertEqual(len(self.ran("thimsy-nano")), 1)   # nothing starts again in a shutdown
+
+
 class ALaunchWithNoStage(LaunchCase):
     """The direct path, for images without thimsy-stage: the session forks the game itself into the
     launch's game cgroup, with no overlay socket, and ends the launch when the game ends."""

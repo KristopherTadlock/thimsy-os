@@ -575,6 +575,8 @@ class LaunchModule : public Module {
     // messages are handled as they come.
     Answer waitSleepAnswer(Context& ctx, ChanKind ok, ChanKind failed);
     void closeChannel(Context& ctx);
+    // Reads and handles every packet still queued on the channel, without waiting.
+    void drainChannel(Context& ctx);
     void stageExited(Context& ctx, pid_t pid, int st);
     void gameExited(Context& ctx, pid_t pid, int st);
     // Kills everything in the launch (cgroup.kill, else the groups by SIGKILL).
@@ -583,6 +585,7 @@ class LaunchModule : public Module {
     void checkEnded(Context& ctx);
     void finishLaunch(Context& ctx);
     void clearKeys(Context& ctx);
+    void recordQuickResume(Context& ctx);
     void cleanLeftovers(Context& ctx);
 
     CgroupTree tree_{"", true};
@@ -1037,6 +1040,18 @@ void LaunchModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string
     }
 }
 
+void LaunchModule::drainChannel(Context& ctx) {
+    while (a_.channel >= 0) {
+        std::string text;
+        std::vector<int> fds;
+        if (recvPacket(a_.channel, &text, &fds) <= 0) return;   // empty, closed or an error
+        handlePacket(ctx, text, fds);
+        for (int f : fds) {
+            if (f >= 0) close(f);
+        }
+    }
+}
+
 void LaunchModule::closeChannel(Context& ctx) {
     if (a_.channel < 0) return;
     ctx.unwatchFd(a_.channel);
@@ -1048,6 +1063,9 @@ void LaunchModule::stageExited(Context& ctx, pid_t pid, int st) {
     a_.stagePid = 0;
     if (ctx.store().get(kKeyStagePid) == std::to_string(pid)) ctx.store().set(kKeyStagePid, "");
     ctx.log("thimsy-stage " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
+    // What the stage sent before it exited and is still queued (its `closed <how>`, parity-07): the
+    // channel's readiness and the stage's SIGCHLD come from one epoll_wait in no set order.
+    drainChannel(ctx);
     closeChannel(ctx);
     if (phase_ == Phase::Ending) {
         checkEnded(ctx);
@@ -1149,22 +1167,29 @@ void LaunchModule::finishLaunch(Context& ctx) {
         if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
     }
     clearKeys(ctx);
-    // Quick Resume (parity-07): Android's RootWindowContainer rule. A normal exit disarms the
-    // prime; a shutdown close that did not save (not `closed graceful`) disarms it too, so no
-    // older state is resumed; a graceful shutdown close leaves it armed and records that this
-    // arm's state was saved. Before launchEnded(), so the home that starts next never sees a
-    // stale prime.
-    if (ctx.store().get(kKeyShutdownStarted) != "1") {
-        ctx.store().set(kKeyQrPrepared, "0");
-    } else if (a_.closedHow != "graceful") {
-        ctx.store().set(kKeyQrPrepared, "0");
-    } else {
-        ctx.store().set(kKeyQrClosed, "graceful");
-    }
+    recordQuickResume(ctx);
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
     phase_ = Phase::Idle;
     a_ = Active();
     ctx.launchEnded();   // Nano comes back
+}
+
+// Quick Resume (parity-07): Android's RootWindowContainer rule. A normal exit disarms the prime; a
+// shutdown close that did not save disarms it too, so no older state is resumed. A shutdown close
+// saved only when the game ended in the ladder's graceful step (the stage's `closed graceful`) and
+// Nano's Launcher gave this launch RetroArch's auto save (kKeyLaunchAutosave "1"): then the prime
+// stays armed and the record says its state was saved. Before launchEnded(), so the home that
+// starts next never sees a stale prime.
+void LaunchModule::recordQuickResume(Context& ctx) {
+    ConfigStore& s = ctx.store();
+    const bool saved = a_.closedHow == "graceful" && s.get(kKeyLaunchAutosave) == "1";
+    if (s.get(kKeyShutdownStarted) == "1" && saved) {
+        s.set(kKeyQrClosed, "graceful");
+        ctx.log("Quick Resume: the close saved the game; the prime stays armed");
+    } else {
+        s.set(kKeyQrPrepared, "0");
+    }
+    if (!s.get(kKeyLaunchAutosave).empty()) s.set(kKeyLaunchAutosave, "");
 }
 
 void LaunchModule::clearKeys(Context& ctx) {

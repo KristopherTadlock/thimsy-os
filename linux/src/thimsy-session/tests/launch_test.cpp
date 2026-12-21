@@ -238,7 +238,12 @@ class FakeServices : public Services {
         return "";
     }
     void cancelLaunch() override { ++cancels; }
-    void launchEnded() override { ++ended; }
+    void launchEnded() override {
+        ++ended;
+        // What the home that starts next would read (parity-07: the prime is settled before).
+        qrPreparedAtEnd = store_->get("persist.gammaos.nano.qr_prepared");
+        qrClosedAtEnd = store_->get("persist.thimsy.qr.closed");
+    }
     bool watchFd(int fd) override {
         watched.insert(fd);
         return true;
@@ -284,6 +289,7 @@ class FakeServices : public Services {
     std::map<pid_t, ExitFn> exits;
     std::set<int> watched;
     std::vector<std::string> logs, requests, answers;
+    std::string qrPreparedAtEnd = "<none>", qrClosedAtEnd = "<none>";
 
  private:
     int reapChild(pid_t pid, int sig = SIGKILL) {
@@ -1130,4 +1136,127 @@ TEST_F(LaunchTest, LeftoversAtStartAndTheSessionStopping) {
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
     services.reportKilled(game);
     host.reset();
+}
+
+// ---- Quick Resume's disarm and record (parity-07) ------------------------------------------------
+
+namespace {
+
+struct QrCase {
+    bool shutdown = false;          // sys.thimsy.shutdown_started=1 before the launch ends
+    std::string autosave = "1";     // sys.thimsy.launch.autosave, as Nano's Launcher wrote it
+    std::string closed;             // the stage's `closed <how>` ("" for none)
+    bool readBeforeExit = true;     // the session reads it before the stage's exit is handled
+};
+
+}  // namespace
+
+class QuickResumeTest : public LaunchTest {
+ protected:
+    // A launch through the stage, armed as Nano arms it; then the game and the stage end as `c` says.
+    void run(const QrCase& c) {
+        installStage();
+        startHost();
+        services.store().set("persist.gammaos.nano.qr_prepared", "1");
+        services.store().set("persist.thimsy.qr.closed", "");
+        services.store().set("sys.thimsy.launch.autosave", c.autosave);
+        ASSERT_EQ(send("1:launch"), "");
+        host->launchReady();
+        const int chan = sessionEnd();
+        ASSERT_GE(chan, 0);
+        ASSERT_TRUE(stageSend("hello 1"));
+        ASSERT_TRUE(stageSend("spawn"));
+        host->fdReady(chan);
+        ASSERT_EQ(services.spawnedPids.size(), 2u);
+        const pid_t stage = services.spawnedPids[0];
+        const pid_t game = services.spawnedPids[1];
+        EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game));
+        if (c.shutdown) {
+            services.store().set("sys.thimsy.shutdown_started", "1");
+            EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+            EXPECT_EQ(stageRecv(), "close");
+        }
+        services.endChild(game, SIGTERM);
+        EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
+        if (!c.closed.empty()) {
+            ASSERT_TRUE(stageSend("closed " + c.closed));
+            if (c.readBeforeExit) host->fdReady(chan);
+        }
+        services.endChild(stage, SIGTERM);   // the stage exits; the launch ends
+        EXPECT_EQ(services.ended, 1);
+    }
+    std::string qrPrepared() { return key("persist.gammaos.nano.qr_prepared"); }
+    std::string qrClosed() { return key("persist.thimsy.qr.closed"); }
+};
+
+TEST_F(QuickResumeTest, ANormalEndDisarms) {
+    QrCase c;
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+    EXPECT_EQ(services.qrPreparedAtEnd, "0");   // before the home starts again
+    EXPECT_EQ(key("sys.thimsy.launch.autosave"), "");
+}
+
+TEST_F(QuickResumeTest, AGracefulShutdownCloseKeepsThePrimeAndRecordsIt) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "graceful");
+    EXPECT_EQ(services.qrPreparedAtEnd, "1");
+    EXPECT_EQ(services.qrClosedAtEnd, "graceful");
+    EXPECT_TRUE(services.logged("the stage closed the game: graceful"));
+}
+
+TEST_F(QuickResumeTest, AShutdownCloseEndedBySigtermDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "term";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+    EXPECT_EQ(services.qrPreparedAtEnd, "0");
+}
+
+TEST_F(QuickResumeTest, AShutdownCloseEndedByTheKillDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "killed";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+TEST_F(QuickResumeTest, AShutdownWithNoReportDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// A graceful close of a launch Nano gave no auto save (Quick Resume off when it started, or not
+// RetroArch): its state was not saved, so a prime re-armed later (prepareShutdown) is disarmed.
+TEST_F(QuickResumeTest, AGracefulCloseWithoutAutoSaveDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful";
+    c.autosave = "0";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// The stage's last packet and its exit come from one epoll_wait in no set order: the packet still
+// queued when the exit is handled is read first.
+TEST_F(QuickResumeTest, TheReportIsReadWhenTheStagesExitIsHandledFirst) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful";
+    c.readBeforeExit = false;
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "graceful");
 }

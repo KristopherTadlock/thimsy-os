@@ -92,6 +92,9 @@ constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
 // Quick Resume (parity-07): Nano's prime, and the record that its state was saved at the close.
 constexpr const char* kKeyQrPrepared = "persist.gammaos.nano.qr_prepared";
 constexpr const char* kKeyQrClosed = "persist.thimsy.qr.closed";
+// "1" when Nano's Launcher gave this launch RetroArch's auto save (Quick Resume on, a RetroArch
+// launch; nano/platform/linux/Launcher.cpp), "0" otherwise; only then can a graceful close save.
+constexpr const char* kKeyLaunchAutosave = "sys.thimsy.launch.autosave";
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
 
 // ---- Users, limits and times -------------------------------------------------------------------
