@@ -23,6 +23,7 @@
 
 #include <cutils/properties.h>
 #include <gtest/gtest.h>
+#include <nanocompat/nanocompat.h>
 
 #include "headless_test_util.h"
 #include "platform/host/FakePower.h"
@@ -154,8 +155,27 @@ TEST(FakeActions, RecordsEachCall) {
     ASSERT_TRUE(openEvents(""));
 }
 
+namespace {
+
+// The session's keys live in the property store: each case gets its own, as nano-headless's jail
+// gives Nano one (with none, every key reads as its default and a write is refused).
+class FakePowerKeys : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        nanocompat::InitOptions o;
+        o.persistFile = dir / "persist.props";
+        o.runDir = dir / "run";
+        o.watch = false;
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(o, &err)) << err;
+    }
+    headless_test::TmpDir dir;
+};
+
+}  // namespace
+
 // Parity plan item 5: the fake follows the session's keys as Linux's does.
-TEST(FakePower, PowerHoldAndShutdownFollowTheSessionKeys) {
+TEST_F(FakePowerKeys, PowerHoldAndShutdownFollowTheSessionKeys) {
     setFakePowerHoldCount(3);
     setFakeShutdownStarted(false);
     std::unique_ptr<nanoplat::Power> p = createFakePower();
@@ -174,7 +194,7 @@ TEST(FakePower, PowerHoldAndShutdownFollowTheSessionKeys) {
 
 // A count the session has not written yet (no key when Nano starts): its first write is a hold, and
 // writing the same count again (a serial move with no new value) is not.
-TEST(FakePower, APowerHoldCountCreatedLaterIsAHold) {
+TEST_F(FakePowerKeys, APowerHoldCountCreatedLaterIsAHold) {
     property_set("sys.thimsy.key.power_long", "");
     std::unique_ptr<nanoplat::Power> p = createFakePower();
     const int before = powerRecord().powerHolds;
