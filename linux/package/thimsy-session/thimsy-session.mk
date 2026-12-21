@@ -27,7 +27,7 @@ THIMSY_SESSION_SITE_METHOD = local
 # (below), all dual-licensed
 # Apache-2.0 OR MIT (decision I5), so legal-info saves nano/LICENSE beside the
 # session's own.
-THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract; nano/NanoWriteBufferCap.h: the write buffer's rules; nano/NanoProxyKey.h: the Wi-Fi proxy's rules)
+THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract; nano/NanoWriteBufferCap.h: the write buffer's rules; nano/NanoProxyKey.h: the Wi-Fi proxy's rules; nano/NanoLowMem.h: the low-memory rule)
 THIMSY_SESSION_LICENSE_FILES = LICENSE nano-shared/LICENSE
 THIMSY_SESSION_DEPENDENCIES = libthimsy
 THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-shared
@@ -37,9 +37,11 @@ THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano
 # W40-D6b), header only, from the nano tarball linux/build.sh writes, as
 # thimsy-padd takes Nano's rule headers, so nothing untracked reaches the image;
 # the write buffer's rules (NanoWriteBufferCap.h; W40-D8f, CU-W40-D8-6) and the
-# Wi-Fi proxy's (NanoProxyKey.h; W40-D15a, CU-W40-D15-1).
+# Wi-Fi proxy's (NanoProxyKey.h; W40-D15a, CU-W40-D15-1), and the low-memory
+# rule Keep Running follows (NanoLowMem.h; parity item 19).
 THIMSY_SESSION_NANO_HEADERS = shade/ShadeCompile.h shade/GlobalShaderModel.h \
-	shade/GlobalShaderParams.inc shade/ShadeBundle.h NanoWriteBufferCap.h NanoProxyKey.h
+	shade/GlobalShaderParams.inc shade/ShadeBundle.h NanoWriteBufferCap.h NanoProxyKey.h \
+	NanoLowMem.h
 define THIMSY_SESSION_NANO_HEADERS_UNPACK
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "thimsy-session: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
@@ -52,6 +54,8 @@ define THIMSY_SESSION_NANO_HEADERS_UNPACK
 endef
 THIMSY_SESSION_POST_RSYNC_HOOKS += THIMSY_SESSION_NANO_HEADERS_UNPACK
 
+# Keep Running in Background (parity item 19): Cap::KeepRunning's marker, only
+# with the option, which stays off until device checks 1 and 2 pass on the ARC-D.
 ifeq ($(BR2_PACKAGE_THIMSY_SESSION_KEEPRUN),y)
 define THIMSY_SESSION_KEEPRUN_MARKER
 	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
@@ -59,4 +63,5 @@ define THIMSY_SESSION_KEEPRUN_MARKER
 endef
 THIMSY_SESSION_POST_INSTALL_TARGET_HOOKS += THIMSY_SESSION_KEEPRUN_MARKER
 endif
+
 $(eval $(cmake-package))

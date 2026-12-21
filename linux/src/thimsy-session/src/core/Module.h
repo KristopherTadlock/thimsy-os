@@ -205,7 +205,8 @@ class Services {
     virtual void cancelLaunch() {}
     // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
     virtual void launchEnded() {}
-    // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
+    // Adds fd to the session's epoll loop (readable, priority data such as a PSI trigger's event,
+    // hang-up, error); ModuleHost::fdReady follows.
     virtual bool watchFd(int /*fd*/) { return false; }
     virtual void unwatchFd(int /*fd*/) {}
     // The eMMC jail (core/NanoJail.h, decision I40) for a launch's stage and game, as Nano gets it:
