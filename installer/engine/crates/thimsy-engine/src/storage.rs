@@ -602,71 +602,24 @@ fn rom_place(cat: &Catalog, rel: &str) -> Option<(String, String)> {
     }
 }
 
-/// The record's text, read in one open: `O_NOFOLLOW | O_NONBLOCK`
-/// (a reparse point opened as itself on Windows), then the handle
-/// itself must be a regular file within the size cap. Checking with
-/// `symlink_metadata` and then reading by path would follow a link
-/// planted after the check and block on a FIFO; the card is
-/// user-writable, so neither is trusted. `Ok(None)`: no record yet.
+/// The record's text, read in one open (util::read_small_regular:
+/// `O_NOFOLLOW | O_NONBLOCK`, regular file within the cap, never a
+/// planted link or FIFO). `Ok(None)`: no record yet.
 fn read_record_text(path: &Path) -> std::io::Result<Option<String>> {
-    use std::io::Read;
     /// Far past any real record (an entry is ~150 bytes of JSON).
     const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
-    let mut open = std::fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, so the
-        // regular-file check below refuses it instead of following it.
-        open.custom_flags(0x0020_0000);
-    }
-    let mut f = match open.open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => {
-            // O_NOFOLLOW on a link: ELOOP, reported like any other
-            // non-regular record.
-            #[cfg(unix)]
-            let e = if e.raw_os_error() == Some(libc::ELOOP) {
-                std::io::Error::new(std::io::ErrorKind::InvalidData, "not a regular file")
-            } else {
-                e
-            };
-            return Err(e);
-        }
-    };
-    let meta = f.metadata()?;
-    if !meta.is_file() {
-        return Err(std::io::Error::new(
+    match crate::util::read_small_regular(path, MAX_RECORD_BYTES)? {
+        crate::util::SmallRead::Missing => Ok(None),
+        crate::util::SmallRead::Text(text) => Ok(Some(text)),
+        crate::util::SmallRead::NotRegular => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "not a regular file",
-        ));
-    }
-    if meta.len() > MAX_RECORD_BYTES {
-        return Err(std::io::Error::new(
+        )),
+        crate::util::SmallRead::TooLarge => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "too large to be an installer record",
-        ));
+        )),
     }
-    let mut text = String::new();
-    // The cap is checked again by the read itself: the file may grow
-    // between the metadata and the read.
-    f.by_ref()
-        .take(MAX_RECORD_BYTES + 1)
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > MAX_RECORD_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "too large to be an installer record",
-        ));
-    }
-    Ok(Some(text))
 }
 
 fn load_record(root: &Path) -> Result<Record> {

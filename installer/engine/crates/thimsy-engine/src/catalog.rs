@@ -262,6 +262,10 @@ pub struct LinuxInstall {
     /// records that this device needs it.
     #[serde(default)]
     pub bl31_swap: bool,
+    /// Linux profiles offered on this device (small/medium/large/ultra),
+    /// for the install.json preseed. Required: no default offer.
+    #[serde(default)]
+    pub profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -556,6 +560,21 @@ impl Catalog {
                 if l.min_card_bytes < 1024 * 1024 * 1024 {
                     bail!("device {}: linux min_card_bytes is implausibly small", d.id);
                 }
+                if l.profiles.is_empty() {
+                    bail!(
+                        "device {}: linux.profiles is empty; name the profiles offered \
+                         (Large/Ultra are not offered on RK3566 and H700)",
+                        d.id
+                    );
+                }
+                let mut seen_profiles = std::collections::HashSet::new();
+                for p in &l.profiles {
+                    if !crate::preseed::LINUX_PROFILES.contains(&p.as_str())
+                        || !seen_profiles.insert(p)
+                    {
+                        bail!("device {}: unknown or duplicate linux profile {p:?}", d.id);
+                    }
+                }
                 if let Some(img) = &l.image {
                     if l.image_sha256.is_none() {
                         bail!(
@@ -694,7 +713,7 @@ mod tests {
         };
         let image = "  image: { file: thimsy.img, approx_size: 1, \
                      urls: [\"https://example.invalid/thimsy.img\"] }\n  \
-                     min_card_bytes: 4294967296\n";
+                     min_card_bytes: 4294967296\n  profiles: [small]\n";
         let err = load(image).unwrap_err();
         assert!(err.to_string().contains("image_sha256"), "{err}");
         // The same image pinned by its hash loads.
@@ -704,6 +723,6 @@ mod tests {
         );
         assert!(load(&pinned).is_ok());
         // No image published: no hash needed.
-        assert!(load("  min_card_bytes: 4294967296\n").is_ok());
+        assert!(load("  min_card_bytes: 4294967296\n  profiles: [small]\n").is_ok());
     }
 }

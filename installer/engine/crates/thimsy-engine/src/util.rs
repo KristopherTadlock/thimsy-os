@@ -218,6 +218,65 @@ pub fn add(a: u64, b: u64) -> Result<u64> {
     }
 }
 
+/// What reading a small file on the card found.
+pub(crate) enum SmallRead {
+    Missing,
+    Text(String),
+    /// A link, FIFO, device or folder: never followed, never blocked on.
+    NotRegular,
+    TooLarge,
+}
+
+/// Reads a small file on the card in one open: `O_NOFOLLOW |
+/// O_NONBLOCK` (a reparse point opened as itself on Windows), then
+/// the handle itself must be a regular file within `cap`. Checking
+/// with `symlink_metadata` and then reading by path would follow a
+/// link planted after the check (or already there, for the marker)
+/// and block on a FIFO; the data partition is user-writable, so
+/// neither is trusted.
+pub(crate) fn read_small_regular(path: &Path, cap: u64) -> std::io::Result<SmallRead> {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, so the
+        // regular-file check below refuses it instead of following it.
+        open.custom_flags(0x0020_0000);
+    }
+    let mut f = match open.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SmallRead::Missing),
+        // O_NOFOLLOW on a link is ELOOP: a non-regular file, not an
+        // unreadable one.
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(SmallRead::NotRegular),
+        Err(e) => return Err(e),
+    };
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Ok(SmallRead::NotRegular);
+    }
+    if meta.len() > cap {
+        return Ok(SmallRead::TooLarge);
+    }
+    let mut text = String::new();
+    // The cap is checked again by the read itself: the file may grow
+    // between the metadata and the read.
+    std::io::Read::by_ref(&mut f)
+        .take(cap + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > cap {
+        return Ok(SmallRead::TooLarge);
+    }
+    Ok(SmallRead::Text(text))
+}
+
 /// Atomically writes a small file (write to `<name>.tmp`, then rename).
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();

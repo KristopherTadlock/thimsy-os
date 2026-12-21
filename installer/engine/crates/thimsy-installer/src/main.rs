@@ -131,6 +131,21 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// Write thimsy/install.json (the preselected Linux profile) on a
+    /// mounted data partition.
+    Preseed {
+        #[arg(long)]
+        device: String,
+        /// Linux profile: small, medium, large or ultra.
+        #[arg(long)]
+        profile: String,
+        /// The mounted data partition root.
+        #[arg(long)]
+        root: PathBuf,
+        /// Replace an existing different install.json.
+        #[arg(long)]
+        force: bool,
+    },
     /// Prepare storage on a mounted card: layout, pack-ins, your ROMs and
     /// BIOS. Never formats, never deletes, never overwrites your files.
     Storage {
@@ -366,6 +381,17 @@ fn main() {
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Preseed {
+            device,
+            profile,
+            root,
+            force,
+        } => cli::Command::Preseed {
+            device,
+            profile,
+            root,
+            force,
+        },
         Cmd::Storage {
             root,
             packins,
