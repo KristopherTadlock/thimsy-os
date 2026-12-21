@@ -25,6 +25,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <memory>
@@ -313,6 +314,17 @@ TEST_F(InputPolicyTest, ReadTapTurnsPacketsIntoEvents) {
     EXPECT_EQ(evs[3].value, 0);
     EXPECT_EQ(evs[4].type, EV_SYN);
     EXPECT_GT(evs[0].input_event_sec, 0);  // stamped when read
+    // CLOCK_MONOTONIC, the rescue core's clock (as Android's evdev fds are,
+    // EVIOCSCLOCKID in nano_rescue.cpp), not realtime, so forMenu compares
+    // like with like. The stamp is the read time and the tap is leased only
+    // from the open, so forMenu's before-the-open check does not fire on
+    // Linux; the opening press's release is refused because the decoder
+    // never saw its press.
+    struct timespec mono, real;
+    clock_gettime(CLOCK_MONOTONIC, &mono);
+    clock_gettime(CLOCK_REALTIME, &real);
+    EXPECT_LE(evs[0].input_event_sec, mono.tv_sec);
+    EXPECT_LT(evs[0].input_event_sec, real.tv_sec - 1000000);
 
     // Appends; a record cut short at the packet's end is dropped.
     const Record whole[2] = {{EV_KEY, BTN_EAST, 1}, {EV_SYN, SYN_REPORT, 0}};

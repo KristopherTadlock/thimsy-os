@@ -145,7 +145,12 @@ class DisplayRouteModule : public Module {
 
     void evaluate(Context& ctx, bool force) {
         const DisplayRoute route = chooseDisplayRoute(read(ctx));
-        // The facts at once: STAGE-2's unplug ladder reads .hdmi during a game.
+        // The facts at once: STAGE-2's unplug ladder reads .hdmi during a game, and Nano's
+        // ghost-on-wake rule reads .connected (SYNC54 slice 6) before the route itself moves.
+        std::string connected;
+        for (const std::string& name : route.connectedListed)
+            connected += (connected.empty() ? "" : ",") + name;
+        setKey(ctx, kKeyDisplayConnected, connected.empty() ? "-" : connected, force);
         setKey(ctx, kKeyDisplayHdmi, route.hdmi ? "1" : "0", force);
         setKey(ctx, kKeyDisplayExternal, route.external ? "1" : "0", force);
         const bool changed = route.docked != published_.docked || route.output != published_.output;

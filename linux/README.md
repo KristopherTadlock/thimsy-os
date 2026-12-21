@@ -71,13 +71,17 @@ checked against a Buildroot tree with `--check --buildroot DIR`.
 
 ```
 linux/build.sh --dry-run thimsy_v8_2      # the steps, run nothing
+linux/build.sh --fetch thimsy_v8_0        # first download only, then pin_hashes.py fills the hashes
 linux/build.sh thimsy_v8_2                # tier: make all sdk
 linux/build.sh thimsy_rk3566_hw           # hardware pack, after its SDK tier
 linux/build.sh --publish thimsy_v8_2_release
 ```
 
 Builds run in the `thimsy-linux` WSL2 distro, from a clone on ext4 (never under
-`/mnt/c`), with Docker Desktop. `build.sh` first runs `tools/build_guard.sh`,
+`/mnt/c`), with Docker Desktop. The distro's disk is on the 24 TB build drive,
+`G:\WSL\thimsy-linux`: the drive is G: as of 2026-12-20 (it was D:, which is now
+a different drive; a USB drive can come back under another letter, so check it
+before each session; DECISIONS.md BUILD-1). `build.sh` first runs `tools/build_guard.sh`,
 which refuses while the Android build may be running (the build lock
 `/mnt/wsl/thimsy-build.lock`, `MemAvailable` under 9 GB, a `thimsy-*build*`
 container, the `thimsy-aosp` distro running, or a load above 8) and holds the
@@ -85,6 +89,32 @@ lock for the rest of the run. Then it writes `git archive` tarballs of
 `libthimsy/` and `nano/` at `HEAD` (and the exported Nano assets), which the
 recipes build from so that `make legal-info` saves them, and runs Buildroot
 2026.08.2 in a `debian:trixie-slim` container. Output: `work/linux/images/<target>/`.
+
+`make defconfig`'s warnings are shown, and `tools/defconfig.py --verify-config`
+stops the build when Buildroot dropped a value the defconfig sets (a symbol it
+does not have, or one whose dependencies are not met; BUILD-7). Every download
+is checked against its hash (`BR2_DOWNLOAD_FORCE_CHECK_HASHES`). A hash that waits
+for its first download (`# sha256  <hash>  <file>`, `lint_packages.py` lists them
+as pending) is filled by `--fetch`: `make source`, and the extract step of each
+package with a licence file waiting, in its own output tree
+`output-<target>-fetch` with the forced check off for that tree only, then
+`tools/pin_hashes.py --check`; commit the hash files it filled (BUILD-4). Run it
+per tier, `thimsy_v8_0` first, and again after a new package arrives.
+
+A custom kernel or U-Boot version needs its own hash file,
+`gpl/patches/<linux|uboot>/<version>/<pkg>.hash`: Buildroot's linux package
+finds no hash for a version its tree does not link (6.12.117 among them), and
+`--fetch` cannot see that (BUILD-5). Buildroot applies patches at zero fuzz
+(`patch -F0`), so check a hardware target's series against the pinned tarball
+before its first build (BUILD-12):
+
+```
+linux/tools/kernel_patches.py check thimsy_rk3566_hw --tarball linux-7.3.5.tar.xz
+linux/tools/kernel_patches.py check thimsy_rk3566_hw --package uboot --tarball u-boot-2026.10.tar.bz2
+```
+
+thimsy-import refreshes ROCKNIX's patches that need fuzz when it is given the
+tarball (`--kernel-tarball`), and refuses to re-import a refreshed family without it.
 
 ## Tests
 

@@ -334,8 +334,10 @@ std::string reservedDevice(const std::string& playerValue);
 // character in a pad's name is dropped. Also the keys the image's RetroArch relies on (W40-D2b,
 // DECISIONS.md CU-W40-D2-4): stdin_cmd_enable (the stage's QUIT and the hotkey router's
 // retroarch_cmd), video_driver gl (glcore waits on RA-3), video_rotation from launchRotation (degrees
-// / 90, as the hook reads THIMSY_PANEL_ROTATION), and on a turned picture RetroArch's widgets, OSD
-// messages and input overlay off, since they draw unturned (overlay.md 3.3).
+// / 90, as the hook reads THIMSY_PANEL_ROTATION), and RetroArch's widgets, OSD messages and input
+// overlay off on a turned picture, since they draw unturned (overlay.md 3.3), and on again on a
+// turned panel's rotation-0 launch (docked, Dual Screen's monitor), so a turned run's saved false
+// does not stay off there; a landscape panel's launches write none of the three (CU-W40-D2-8).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file

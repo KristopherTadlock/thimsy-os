@@ -340,6 +340,30 @@ inline std::string padOpenValue(long long nowMs, std::string_view id) {
     return std::to_string(nowMs) + " " + std::string(id);
 }
 
+// ---- the function button's clean hold (kFnHoldKey, padd_settings.d/chords.inc) ----
+
+// How old a published hold may be and still count: the 10 s recovery hold (nano's
+// kRecoveryHoldMs) ends every clean hold, so an older value is a dead padd's, not a held button.
+inline constexpr long long kFnHoldFreshMs = 10000;
+
+// kFnHoldKey's value while the hold runs: the CLOCK_MONOTONIC ms it began; "0" when none does.
+// A hold beginning at monotonic 0 publishes "1", not the no-hold "0" parseFnHold refuses.
+inline std::string fnHoldValue(long long sinceMs) { return std::to_string(sinceMs < 1 ? 1 : sinceMs); }
+
+// Reads kFnHoldKey's value: true with the hold's start for a positive decimal ms, false for "0",
+// unset or anything else.
+inline bool parseFnHold(std::string_view value, long long* sinceMs) {
+    if (value.empty() || value.size() > 18) return false;
+    long long n = 0;
+    for (char c : value) {
+        if (c < '0' || c > '9') return false;
+        n = n * 10 + (c - '0');
+    }
+    if (n <= 0) return false;
+    *sinceMs = n;
+    return true;
+}
+
 // Reads kPadOpenKey's value. False for anything but "<ms> <id>" with a definition id.
 inline bool parsePadOpen(std::string_view value, long long* ms, std::string* id) {
     const size_t sp = value.find(' ');

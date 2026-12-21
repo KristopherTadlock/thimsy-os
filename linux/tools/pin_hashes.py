@@ -4,6 +4,7 @@
 
 Usage:
   pin_hashes.py --dl DIR [--build DIR] [--package NAME ...] [--check] [-n]
+  pin_hashes.py --placeholders [--config FILE]
 
 A hash file's "# sha256  <hash>  <file>" line is a file whose hash waits for
 its first download (lint_packages.py reports it as pending). This tool finds
@@ -24,6 +25,15 @@ and the tool says so (its wording is then the editor's to fix).
 --check also hashes every file that already has a sha256 line and is found,
 and fails on a mismatch. -n prints what would change and writes nothing.
 
+--placeholders prints every placeholder as "<package> <kind> <file>", kind
+"download" for a file name with an archive's suffix and no "/" (a file
+Buildroot downloads), "file" for the rest (a licence file, found after the
+package's extract step). With --config (a Buildroot .config) only packages
+whose BR2_PACKAGE_<NAME> or BR2_PACKAGE_HOST_<NAME> is y. linux/build.sh
+--fetch reads it (BUILD-4): the downloads go into BR_NO_CHECK_HASH_FOR, so the
+fetch run takes them while their hashes wait, and the packages with a "file"
+are extracted, so this tool finds their licence files.
+
 Exit status: 0 done, 1 a mismatch (--check), 2 usage.
 Standard library only; Python 3.8 and later.
 """
@@ -43,6 +53,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lint_packages as lp  # noqa: E402
 
 PINNED_RE = re.compile(r"^sha256\s+([0-9a-f]{64})\s+(\S+)\s*$")
+ARCHIVE_RE = re.compile(r"\.(?:tar(?:\.(?:gz|xz|bz2|lz|zst))?|tgz|tbz2|txz|zip|gz|xz|bz2)$")
+CONFIG_Y_RE = re.compile(r"^(BR2_PACKAGE_[A-Za-z0-9_]+)=y$")
 
 
 def sha256(path: Path) -> str:
@@ -131,15 +143,57 @@ def pin_file(path: Path, name: str, version: Optional[str], dl: Path, build: Opt
     return pinned, left, bad, "\n".join(lines)
 
 
+def enabled_packages(config: Path) -> set:
+    """The BR2_PACKAGE_... symbols a Buildroot .config sets to y."""
+    out = set()
+    for line in config.read_text(encoding="utf-8").splitlines():
+        mo = CONFIG_Y_RE.match(line.strip())
+        if mo:
+            out.add(mo.group(1))
+    return out
+
+
+def placeholders(linux: Path, config: Optional[Path] = None) -> List[Tuple[str, str, str]]:
+    """(package, kind, file) for every placeholder line, sorted; kind "download" or "file".
+    With CONFIG, only the packages it enables (as target or host packages)."""
+    enabled = enabled_packages(config) if config is not None else None
+    out = set()
+    for d in lp.package_dirs(linux):
+        name = d.name
+        if enabled is not None:
+            p = lp.prefix_of(name)
+            if "BR2_PACKAGE_" + p not in enabled and "BR2_PACKAGE_HOST_" + p not in enabled:
+                continue
+        for path in lp.hash_files(d, name):
+            for fname in lp.PLACEHOLDER_RE.findall(path.read_text(encoding="utf-8")):
+                kind = "download" if "/" not in fname and ARCHIVE_RE.search(fname) else "file"
+                out.add((name, kind, fname))
+    return sorted(out)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--dl", type=Path, required=True, help="Buildroot's download folder (DL_DIR)")
+    ap.add_argument("--dl", type=Path, help="Buildroot's download folder (DL_DIR)")
+    ap.add_argument("--placeholders", action="store_true",
+                    help="print the placeholders (package, download or file, name) and stop")
+    ap.add_argument("--config", type=Path, help="with --placeholders: only packages this .config enables")
     ap.add_argument("--build", type=Path, help="Buildroot's output/build, for licence files")
     ap.add_argument("--package", action="append", default=[], help="only this package (repeatable)")
     ap.add_argument("--check", action="store_true", help="also verify the hashes already pinned")
     ap.add_argument("-n", "--dry-run", action="store_true")
     ap.add_argument("--linux", type=Path, default=LINUX, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    if args.placeholders:
+        if args.config is not None and not args.config.is_file():
+            print("pin_hashes: %s is not a file" % args.config, file=sys.stderr)
+            return 2
+        for row in placeholders(args.linux, args.config):
+            print(" ".join(row))
+        return 0
+    if args.config is not None:
+        ap.error("--config goes with --placeholders")
+    if args.dl is None:
+        ap.error("--dl is required (or --placeholders)")
     if not args.dl.is_dir():
         print("pin_hashes: %s is not a folder" % args.dl, file=sys.stderr)
         return 2

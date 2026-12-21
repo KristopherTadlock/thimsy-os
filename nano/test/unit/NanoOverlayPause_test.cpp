@@ -597,6 +597,144 @@ TEST(OverlayPauseQueue, ACloseGoesAheadOfWhatWaits) {
     EXPECT_FALSE(w.held());
 }
 
+
+// SYNC54 slice 5: a suspend that froze nothing is scheduled again, not slept out on the worker, and
+// anything that lets the game go cancels it.
+TEST(OverlayPauseQueue, ABusySuspendIsScheduledAgainAndAResumeCancelsIt) {
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;   // the app's binder busy: nothing frozen
+    PauseWorker w(d);
+    PauseQueue q;
+    const uint64_t pause = q.post(pauseReq(pkg("g")));
+    PauseQueue::Next n = q.take(w.remembers(), 1000);
+    const Outcome o = w.handle(n.request);
+    EXPECT_TRUE(o.retry);
+    EXPECT_EQ(200, o.retryDelayMs);
+    EXPECT_EQ(1, o.retryRequest.attempt);
+    EXPECT_FALSE(w.held());
+    EXPECT_TRUE(w.heldTarget(pkg("g")));          // the ask stands: needsSuspend does not re-ask
+    EXPECT_FALSE(w.heldTarget(pkg("other")));
+    EXPECT_TRUE(q.scheduleRetry(n, o.retryRequest, 1200));
+    EXPECT_FALSE(q.done(pause));                  // waitSent still waits for the retry
+    EXPECT_EQ(1200, q.nextDueMs(1000));
+    EXPECT_EQ(pkg("g"), q.retryTarget());
+    // The menu closes before the retry is due: it is cancelled, never freezes after the resume.
+    const uint64_t resume = q.post(req(Kind::kResume));
+    EXPECT_TRUE(q.done(pause));
+    EXPECT_FALSE(q.done(resume));
+    EXPECT_EQ(0, q.nextDueMs(1000));
+    d.calls.clear();
+    drain(q, w);
+    EXPECT_TRUE(d.calls.empty());                 // nothing to undo: it never froze
+    EXPECT_FALSE(w.heldTarget(pkg("g")));
+}
+
+TEST(OverlayPauseQueue, AResumeOfAnotherGameDoesNotCancelTheRetry) {
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    PauseQueue q;
+    const uint64_t pause = q.post(pauseReq(pkg("g")));
+    PauseQueue::Next n = q.take(w.remembers(), 0);
+    const Outcome o = w.handle(n.request);
+    ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200));
+    Request other = req(Kind::kResume);
+    other.target = pkg("other");
+    q.post(other);
+    EXPECT_FALSE(q.done(pause));                  // g's retry still stands
+    EXPECT_EQ(0, q.nextDueMs(0));                 // and the other resume runs first
+    n = q.take(w.remembers(), 0);
+    EXPECT_EQ(Kind::kResume, n.request.kind);
+    w.handle(n.request);
+    q.finish(n);
+    EXPECT_TRUE(w.heldTarget(pkg("g")));
+    // At its due time the retry runs; the binder answers now.
+    d.engages[Driver::kAppCtl] = Sent::kOk;
+    EXPECT_EQ(200, q.nextDueMs(0));
+    n = q.take(w.remembers(), 200);
+    const Outcome o2 = w.handle(n.request);
+    EXPECT_EQ(Outcome::kPaused, o2.what);
+    q.finish(n);
+    EXPECT_TRUE(q.done(pause));
+    EXPECT_TRUE(w.held());
+}
+
+TEST(OverlayPauseQueue, AWaitBehindARetryWaitsAndANewPauseKeepsTheTryCount) {
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    PauseQueue q;
+    q.post(pauseReq(pkg("g")));
+    PauseQueue::Next n = q.take(w.remembers(), 0);
+    const Outcome o = w.handle(n.request);
+    ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200));
+    const uint64_t wait = q.post(req(Kind::kWait));
+    EXPECT_EQ(200, q.nextDueMs(0));               // waitSent does not pass the retry
+    EXPECT_FALSE(q.done(wait));
+    // The reasons change while it waits: the new pause supersedes, keeping attempt 1, so the
+    // tries stay bounded; the wait behind it still waits for the new pause.
+    q.post(pauseReq(pkg("g"), kReasonMenu | kReasonClock));
+    EXPECT_EQ(0, q.nextDueMs(0));
+    n = q.take(w.remembers(), 0);                 // the wait first: all before it is settled
+    EXPECT_EQ(Kind::kWait, n.request.kind);
+    q.finish(n);
+    EXPECT_TRUE(q.done(wait));
+    n = q.take(w.remembers(), 0);
+    EXPECT_EQ(1, n.request.attempt);
+    const Outcome o2 = w.handle(n.request);
+    EXPECT_TRUE(o2.retry);
+    EXPECT_EQ(400, o2.retryDelayMs);              // the second delay, not the first again
+    ASSERT_TRUE(q.scheduleRetry(n, o2.retryRequest, 400));
+}
+
+TEST(OverlayPauseWorker, ABusySuspendGivesUpAfterTheTriesAndTheNextRaiseAsksAgain) {
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    Request r = pauseReq(pkg("g"));
+    for (int attempt = 0; attempt < 3; attempt++) {
+        r.attempt = attempt;
+        const Outcome o = w.handle(r);
+        EXPECT_TRUE(o.retry) << attempt;
+        EXPECT_EQ(suspendRetryDelayMs(attempt), o.retryDelayMs);
+        r = o.retryRequest;
+    }
+    const Outcome last = w.handle(r);             // attempt 3: no try left
+    EXPECT_EQ(Outcome::kLeftRunning, last.what);
+    EXPECT_FALSE(last.retry);
+    EXPECT_FALSE(w.heldTarget(pkg("g")));
+    d.engages[Driver::kAppCtl] = Sent::kOk;
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("g"))).what);
+}
+
+TEST(OverlayPauseWorker, ATargetResumeLetsOnlyThatGameGo) {
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    Request other = req(Kind::kResume);
+    other.target = pkg("other");
+    EXPECT_EQ(Outcome::kNothing, w.handle(other).what);
+    EXPECT_TRUE(w.heldTarget(pkg("g")));          // a stale swap resume cannot thaw g
+    Request mine = req(Kind::kResume);
+    mine.target = pkg("g");
+    EXPECT_EQ(Outcome::kResumed, w.handle(mine).what);
+    EXPECT_FALSE(w.held());
+}
+
+TEST(OverlayPauseWorker, LetRunForgetsAScheduledSuspend) {
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    EXPECT_TRUE(w.handle(pauseReq(pkg("g"))).retry);
+    EXPECT_EQ(Outcome::kLetRun, w.handle(req(Kind::kLetRun)).what);
+    EXPECT_FALSE(w.heldTarget(pkg("g")));
+    // The hold's later change does not freeze it again until a new raise (letRun's rule).
+    d.engages[Driver::kAppCtl] = Sent::kOk;
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"))).what);
+    EXPECT_FALSE(w.heldTarget(pkg("g")));
+}
+
 TEST(OverlayPauseWorker, TheFallbackTakesOverWhenTheDriverCannotHold) {
     // A profile with RetroArch's port named first: the port is off as shipped, so it does not answer,
     // and the fallback holds it.
@@ -882,7 +1020,7 @@ TEST(OverlayPauseWorker, TheClockStandsAsideWhileTheMenuFreezesTheGame) {
     PauseWorker w(d);
     w.handle(pauseReq(pkg("g"), kReasonMenu));
     d.calls.clear();
-    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock)).what);
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"))).what);
     EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu)).what);   // the clock goes
     EXPECT_TRUE(d.calls.empty());
     EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
@@ -1167,4 +1305,30 @@ TEST(SecondPad, EverythingElseIsAsBefore) {
     // A keyboard or a pop-up alone keeps what it had: not the second-pad menu.
     EXPECT_EQ(raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, false).freeze,
               raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, false, true, true).freeze);
+}
+
+// ---- Suspend retry (pause53, CU-SYNC54): NOT_FROZEN is a retry for a suspend only ----
+
+TEST(SuspendRetry, NotFrozenIsARetryForASuspendOnly) {
+    EXPECT_EQ(Sent::kRetry, sentOutcome(AppCtlOp::kSuspend, status::kNotFrozen));
+    EXPECT_NE(Sent::kRetry, sentOutcome(AppCtlOp::kResume, status::kNotFrozen));
+    EXPECT_NE(Sent::kRetry, sentOutcome(AppCtlOp::kTerminate, status::kNotFrozen));
+    EXPECT_EQ(Sent::kOk, sentOutcome(AppCtlOp::kSuspend, status::kOk));
+    EXPECT_EQ(Sent::kUnknown, sentOutcome(AppCtlOp::kSuspend, status::kTimedOut));
+    EXPECT_EQ(200, suspendRetryDelayMs(0));
+    EXPECT_EQ(400, suspendRetryDelayMs(1));
+    EXPECT_EQ(800, suspendRetryDelayMs(2));
+    EXPECT_EQ(-1, suspendRetryDelayMs(3));
+}
+
+TEST(SuspendRetry, TheOverlayAsksAgainOnlyWhenTheFirstSuspendDidNotTake) {
+    EXPECT_TRUE(needsSuspend(false, false));
+    EXPECT_TRUE(needsSuspend(true, false));    // asked, but nothing is suspended: ask again
+    EXPECT_FALSE(needsSuspend(true, true));    // suspended (or a retry is coming): no duplicate
+}
+
+TEST(SuspendRetry, CloseKeyNamesForTheLogs) {
+    EXPECT_STREQ("Back", closeKeyName(158));
+    EXPECT_STREQ("L2", closeKeyName(0x138));
+    EXPECT_STREQ("other", closeKeyName(9999));
 }

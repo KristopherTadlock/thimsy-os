@@ -14,18 +14,17 @@
 # Every line is one whole command (an "if" is closed on its line) and lines
 # starting with "#" are comments, so the file also works as one bootcmd:
 # drop the comments and join the lines with "; " (tests/test_post_image.py
-# checks this). How U-Boot gets it is board/rk3566/uboot/uboot.fragment's
-# (Phase 2a, FlipBase's options): CONFIG_BOOTCOMMAND, or a default
-# environment file as FlipBase's board/my355/uboot.env does.
-# TODO(Phase 2a): embed it there.
+# checks this). U-Boot gets it that way: board/rk3566/uboot/uboot.fragment's
+# CONFIG_BOOTCOMMAND is this file joined, written by
+# tools/uboot_bootcmd.py write rk3566 after every change here (Phase 2a;
+# tests/test_post_image.py fails while the two differ).
 #
 # Needs CMD_MMC, CMD_PART, PARTITION_UUIDS, CMD_SETEXPR, CMD_FDT, FIT,
 # CMD_POWEROFF.
 # Charging while off (below) also needs gpl/board/rk3566/uboot/patches/0900-*
 # and ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON unset: mainline's rgxx3 defconfig
 # sets it, and the PMIC then switches the device off at once on a charger's
-# power-on (TODO(Phase 2a): "# CONFIG_ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is
-# not set" in uboot.fragment).
+# power-on (uboot.fragment unsets it).
 # Guesses, to check on the ARC-D and ARC-S:
 #   - (guess) the SD slot is mmc 1 and the eMMC mmc 0 on the rgxx3 board;
 #     the script never reads mmc 0 (the SD-only principle, plan 1), and on

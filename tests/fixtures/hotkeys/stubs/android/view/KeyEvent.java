@@ -9,6 +9,7 @@ public class KeyEvent {
     public static final int ACTION_UP = 1;
     public static final int FLAG_FROM_SYSTEM = 0x8;
     public static final int KEYCODE_UNKNOWN = 0;
+    public static final int KEYCODE_9 = 16;
     public static final int KEYCODE_R = 46;
     public static final int KEYCODE_F = 34;
     public static final int KEYCODE_Q = 45;
@@ -18,6 +19,7 @@ public class KeyEvent {
     public static final int KEYCODE_CTRL_LEFT = 113;
     public static final int KEYCODE_F2 = 132;
     public static final int KEYCODE_F4 = 134;
+    public static final int KEYCODE_F6 = 136;
     public static final int META_SHIFT_ON = 0x1;
     public static final int META_ALT_ON = 0x2;
     public static final int META_ALT_LEFT_ON = 0x10;
@@ -33,17 +35,21 @@ public class KeyEvent {
         CODES.put("KEYCODE_SPACE", KEYCODE_SPACE);
         CODES.put("KEYCODE_F2", KEYCODE_F2);
         CODES.put("KEYCODE_F4", KEYCODE_F4);
+        CODES.put("KEYCODE_F6", KEYCODE_F6);
+        CODES.put("KEYCODE_9", KEYCODE_9);
     }
 
     private final int mAction;
     private final int mCode;
     private final int mMeta;
+    private final int mRepeat;
 
     public KeyEvent(long downTime, long eventTime, int action, int code, int repeat, int metaState,
             int deviceId, int scancode, int flags, int source) {
         mAction = action;
         mCode = code;
         mMeta = metaState;
+        mRepeat = repeat;
     }
 
     public static int keyCodeFromString(String name) {
@@ -53,4 +59,5 @@ public class KeyEvent {
     public final int getAction() { return mAction; }
     public final int getKeyCode() { return mCode; }
     public final int getMetaState() { return mMeta; }
+    public final int getRepeatCount() { return mRepeat; }
 }

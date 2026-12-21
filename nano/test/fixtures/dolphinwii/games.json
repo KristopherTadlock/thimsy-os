@@ -1,0 +1,1432 @@
+{
+ "version": 1,
+ "about": "Thimsy's Wii Remote layout for each Wii game (wiictl53). Nano writes GameSettings/<id3>.ini naming the profile; \"default\" games get no file and use Wii Remote 1, which Nano fills with Thimsy Nunchuk. sidevice0 0 unplugs the GameCube pad for that game. tools/dolphin-wii/wii_layouts.py --write keeps profiles and history up to date. \"actions\" (wiibmap53): what each Wii control of the game's profile does in the game, shown in Nano's Button Map; basis \"reason\" (from the reason text), \"known\" (the game's documented controls) or \"estimate\" (to be checked on the Cube; Nano leaves these out until then).",
+ "games": [
+  {
+   "id3": "RUU",
+   "profile": "default",
+   "sidevice0": null,
+   "title": "Animal Crossing: City Folk",
+   "reason": "Nunchuk play; the pointer on the right stick handles the menus and pattern editor; R1 shakes.",
+   "actions": [
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Walk",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Talk, use",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Run, cancel",
+     "basis": "known"
+    },
+    {
+     "control": "IR",
+     "action": "Menus, draw",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Pockets",
+     "basis": "estimate"
+    },
+    {
+     "control": "Buttons/-",
+     "action": "Map",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "SF8",
+   "profile": "Thimsy Sideways",
+   "sidevice0": null,
+   "title": "Donkey Kong Country Returns",
+   "reason": "2 = jump (right face), 1 = grab (bottom), R1/R2 = roll, pound and blow.",
+   "actions": [
+    {
+     "control": "D-Pad",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/2",
+     "action": "Jump",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Grab",
+     "basis": "reason"
+    },
+    {
+     "control": "Shake",
+     "action": "Roll, pound, blow",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Pause",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RFE",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Fire Emblem: Radiant Dawn",
+   "reason": "Native Classic Controller support, no motion.",
+   "actions": [
+    {
+     "control": "Classic/Buttons/A",
+     "action": "Confirm",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Buttons/B",
+     "action": "Cancel",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Left Stick",
+     "action": "Cursor",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/D-Pad",
+     "action": "Cursor",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RHM",
+   "profile": "default",
+   "sidevice0": null,
+   "title": "Harvest Moon: Magical Melody",
+   "reason": "Nintendo lists only the Wii Remote; Classic support is disputed; fishing flicks are on R1.",
+   "actions": [
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Walk",
+     "basis": "known"
+    },
+    {
+     "control": "Shake",
+     "action": "Fishing flick",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Use, talk",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "RHO",
+   "profile": "default",
+   "sidevice0": null,
+   "title": "The House of the Dead: Overkill",
+   "reason": "Pointer on the right stick, fire = R2, reload = R1 or A.",
+   "actions": [
+    {
+     "control": "IR",
+     "action": "Aim",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Fire",
+     "basis": "reason"
+    },
+    {
+     "control": "Shake",
+     "action": "Reload",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Reload",
+     "basis": "reason"
+    }
+   ]
+  },
+  {
+   "id3": "SUK",
+   "profile": "Thimsy Sideways",
+   "sidevice0": null,
+   "title": "Kirby's Return to Dream Land",
+   "reason": "Sideways only; shake = R1/R2.",
+   "actions": [
+    {
+     "control": "D-Pad",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/2",
+     "action": "Jump, float",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Inhale, attack",
+     "basis": "known"
+    },
+    {
+     "control": "Shake",
+     "action": "Super ability",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Pause",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SLS",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "The Last Story",
+   "reason": "Native Classic Controller support, no motion.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Right Stick",
+     "action": "Camera",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SOU",
+   "profile": "Thimsy Skyward Sword",
+   "sidevice0": null,
+   "title": "The Legend of Zelda: Skyward Sword",
+   "reason": "Layered swing, aim and tilt on the right stick (experimental).",
+   "actions": [
+    {
+     "control": "Swing",
+     "action": "Sword",
+     "basis": "reason"
+    },
+    {
+     "control": "Swing/Forward",
+     "action": "Thrust",
+     "basis": "known"
+    },
+    {
+     "control": "IR",
+     "action": "Aim",
+     "basis": "reason"
+    },
+    {
+     "control": "Tilt",
+     "action": "Balance",
+     "basis": "estimate"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Action",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Use item",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/Z",
+     "action": "Lock on",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Dowse, look",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Shake",
+     "action": "Shield bash",
+     "basis": "known"
+    },
+    {
+     "control": "D-Pad/Down",
+     "action": "Call Fi",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Gear",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/-",
+     "action": "Pouch",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Map",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RZD",
+   "profile": "Thimsy Twilight Princess",
+   "sidevice0": null,
+   "title": "The Legend of Zelda: Twilight Princess",
+   "reason": "Sword on the right face button, spin on R1.",
+   "actions": [
+    {
+     "control": "Shake",
+     "action": "Sword",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Shake",
+     "action": "Spin attack",
+     "basis": "reason"
+    },
+    {
+     "control": "IR",
+     "action": "Aim",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Action",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Use item",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/Z",
+     "action": "Lock on",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Look around",
+     "basis": "estimate"
+    },
+    {
+     "control": "D-Pad/Up",
+     "action": "Midna",
+     "basis": "known"
+    },
+    {
+     "control": "D-Pad",
+     "action": "Items",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RMC",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Mario Kart Wii",
+   "reason": "Native Classic Controller support; no wheel needed.",
+   "actions": [
+    {
+     "control": "Classic/Buttons/A",
+     "action": "Accelerate",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Buttons/B",
+     "action": "Brake",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Triggers/R",
+     "action": "Drift",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Triggers/L",
+     "action": "Use item",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Left Stick",
+     "action": "Steer",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/D-Pad",
+     "action": "Trick",
+     "basis": "estimate"
+    },
+    {
+     "control": "Classic/Buttons/+",
+     "action": "Pause",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "R4Q",
+   "profile": "default",
+   "sidevice0": null,
+   "title": "Mario Strikers Charged",
+   "reason": "Big Hit = R1; goalie gloves = right-stick pointer.",
+   "actions": [
+    {
+     "control": "Shake",
+     "action": "Big Hit",
+     "basis": "reason"
+    },
+    {
+     "control": "IR",
+     "action": "Goalie gloves",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Pass",
+     "basis": "estimate"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Shoot",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "RMB",
+   "profile": "Thimsy Sluggers",
+   "sidevice0": null,
+   "title": "Mario Super Sluggers",
+   "reason": "Swing and charge on the triggers.",
+   "actions": [
+    {
+     "control": "Swing/Forward",
+     "action": "Swing",
+     "basis": "reason"
+    },
+    {
+     "control": "Swing/Backward",
+     "action": "Charge",
+     "basis": "reason"
+    },
+    {
+     "control": "Shake",
+     "action": "Swing",
+     "basis": "reason"
+    },
+    {
+     "control": "Tilt",
+     "action": "Curve",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "R3O",
+   "profile": "Thimsy Metroid Other M",
+   "sidevice0": null,
+   "title": "Metroid: Other M",
+   "reason": "Hold L2 for first person.",
+   "actions": [
+    {
+     "control": "D-Pad",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Shoot",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/2",
+     "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "Hotkeys/Sideways Hold",
+     "action": "First person",
+     "basis": "reason"
+    },
+    {
+     "control": "IR",
+     "action": "Aim",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Lock on",
+     "basis": "estimate"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Missile",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "RM3",
+   "profile": "Thimsy Metroid Prime 3",
+   "sidevice0": null,
+   "title": "Metroid Prime 3: Corruption",
+   "reason": "Absolute stick aim plus gesture buttons.",
+   "actions": [
+    {
+     "control": "IR",
+     "action": "Aim",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Fire",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/Z",
+     "action": "Lock on",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Morph Ball",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/-",
+     "action": "Visor",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Hyper Mode",
+     "basis": "known"
+    },
+    {
+     "control": "Tilt",
+     "action": "Twist",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Swing",
+     "action": "Grapple",
+     "basis": "known"
+    },
+    {
+     "control": "Swing/Forward",
+     "action": "Push",
+     "basis": "estimate"
+    },
+    {
+     "control": "Swing/Backward",
+     "action": "Pull",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "RMH",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Monster Hunter Tri",
+   "reason": "Native Classic Controller Pro support; choose the in-game type where the right stick is the camera.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Right Stick",
+     "action": "Camera",
+     "basis": "reason"
+    },
+    {
+     "control": "Classic/Triggers/L",
+     "action": "Reset camera",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "RKM",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Mortal Kombat: Armageddon",
+   "reason": "The Classic Controller works in all modes; no gestures.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/D-Pad",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RX9",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Need for Speed: Undercover",
+   "reason": "Native Classic Controller support. The throttle may be digital: test.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Steer",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SMN",
+   "profile": "Thimsy NSMB Wii",
+   "sidevice0": null,
+   "title": "New Super Mario Bros. Wii",
+   "reason": "Sideways, shake on R1/R2, tilt on the right stick.",
+   "actions": [
+    {
+     "control": "D-Pad",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/2",
+     "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Run, fire",
+     "basis": "known"
+    },
+    {
+     "control": "Shake",
+     "action": "Spin jump",
+     "basis": "reason"
+    },
+    {
+     "control": "Tilt",
+     "action": "Tilt platforms",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Bubble",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Pause",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RPB",
+   "profile": "Thimsy Sideways",
+   "sidevice0": null,
+   "title": "Pokemon Battle Revolution",
+   "reason": "Full D-pad menu mode.",
+   "actions": [
+    {
+     "control": "D-Pad",
+     "action": "Choose",
+     "basis": "reason"
+    },
+    {
+     "control": "Buttons/2",
+     "action": "Confirm",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Back",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SOJ",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Rayman Origins",
+   "reason": "Native Classic Controller support.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/D-Pad",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "R5W",
+   "profile": "Thimsy Nunchuk Plus",
+   "sidevice0": null,
+   "title": "Silent Hill: Shattered Memories",
+   "reason": "Flashlight = pointer; R1 shakes both to throw off Raw Shocks.",
+   "actions": [
+    {
+     "control": "IR",
+     "action": "Flashlight",
+     "basis": "reason"
+    },
+    {
+     "control": "Shake",
+     "action": "Throw off",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Shake",
+     "action": "Throw off",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Walk",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Interact",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "R2V",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Sin & Punishment: Star Successor",
+   "reason": "Native right-stick aim, better than an emulated pointer.",
+   "actions": [
+    {
+     "control": "Classic/Right Stick",
+     "action": "Aim",
+     "basis": "reason"
+    },
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SNC",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Sonic Colors",
+   "reason": "Native Classic Controller support.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SPD",
+   "profile": "Thimsy Gestures",
+   "sidevice0": null,
+   "title": "Spider-Man: Shattered Dimensions",
+   "reason": "Boss brawl swings on the right stick.",
+   "actions": [
+    {
+     "control": "Swing",
+     "action": "Brawl swing",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RST",
+   "profile": "Thimsy Gestures",
+   "sidevice0": null,
+   "title": "Star Wars: The Force Unleashed",
+   "reason": "Saber gestures on the right stick.",
+   "actions": [
+    {
+     "control": "Swing",
+     "action": "Saber",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Swing/Forward",
+     "action": "Force Push",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Force Grip",
+     "basis": "estimate"
+    },
+    {
+     "control": "IR",
+     "action": "Grip aim",
+     "basis": "estimate"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SFU",
+   "profile": "Thimsy Gestures",
+   "sidevice0": null,
+   "title": "Star Wars: The Force Unleashed II",
+   "reason": "Saber gestures on the right stick, Grip aim with L1.",
+   "actions": [
+    {
+     "control": "Swing",
+     "action": "Saber",
+     "basis": "reason"
+    },
+    {
+     "control": "IR",
+     "action": "Grip aim",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Force Grip",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Swing/Forward",
+     "action": "Force Push",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "RMG",
+   "profile": "Thimsy Mario Galaxy",
+   "sidevice0": null,
+   "title": "Super Mario Galaxy",
+   "reason": "Spin on R1, L3 = upright tilt mode.",
+   "actions": [
+    {
+     "control": "Shake",
+     "action": "Spin",
+     "basis": "reason"
+    },
+    {
+     "control": "IR",
+     "action": "Star Pointer",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Shoot Star Bits",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/Z",
+     "action": "Crouch",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Camera",
+     "basis": "known"
+    },
+    {
+     "control": "Options/Upright Wiimote",
+     "action": "Tilt mode",
+     "basis": "reason"
+    },
+    {
+     "control": "Tilt",
+     "action": "Balance",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Pause",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SB4",
+   "profile": "Thimsy Mario Galaxy",
+   "sidevice0": null,
+   "title": "Super Mario Galaxy 2",
+   "reason": "Spin on R1; Fluzzard uses tilt mode (L3).",
+   "actions": [
+    {
+     "control": "Shake",
+     "action": "Spin",
+     "basis": "reason"
+    },
+    {
+     "control": "IR",
+     "action": "Star Pointer",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/B",
+     "action": "Shoot Star Bits",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/Z",
+     "action": "Crouch",
+     "basis": "known"
+    },
+    {
+     "control": "Nunchuk/Buttons/C",
+     "action": "Camera",
+     "basis": "known"
+    },
+    {
+     "control": "Options/Upright Wiimote",
+     "action": "Tilt mode",
+     "basis": "reason"
+    },
+    {
+     "control": "Tilt",
+     "action": "Steer, balance",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/+",
+     "action": "Pause",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "R8P",
+   "profile": "Thimsy Sideways",
+   "sidevice0": null,
+   "title": "Super Paper Mario",
+   "reason": "Tippi = pointer plus Wii A (L1); stylish moves = R1.",
+   "actions": [
+    {
+     "control": "D-Pad",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/2",
+     "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/1",
+     "action": "Use Pixl",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Flip",
+     "basis": "known"
+    },
+    {
+     "control": "IR",
+     "action": "Tippi",
+     "basis": "reason"
+    },
+    {
+     "control": "Shake",
+     "action": "Stylish move",
+     "basis": "reason"
+    }
+   ]
+  },
+  {
+   "id3": "STK",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Tatsunoko vs. Capcom: Ultimate All-Stars",
+   "reason": "Native Classic Controller support.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Buttons/Y",
+     "action": "Light",
+     "basis": "estimate"
+    },
+    {
+     "control": "Classic/Buttons/X",
+     "action": "Medium",
+     "basis": "estimate"
+    },
+    {
+     "control": "Classic/Buttons/A",
+     "action": "Heavy",
+     "basis": "estimate"
+    },
+    {
+     "control": "Classic/Buttons/B",
+     "action": "Partner",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "RH8",
+   "profile": "Thimsy Nunchuk Plus",
+   "sidevice0": null,
+   "title": "Tomb Raider: Underworld",
+   "reason": "R1 = save-grab, right face button = pull switches.",
+   "actions": [
+    {
+     "control": "Shake",
+     "action": "Save grab",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Shake",
+     "action": "Save grab",
+     "basis": "reason"
+    },
+    {
+     "control": "Swing/Down",
+     "action": "Pull switch",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Swing/Down",
+     "action": "Pull switch",
+     "basis": "reason"
+    },
+    {
+     "control": "Nunchuk/Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Buttons/A",
+     "action": "Jump",
+     "basis": "estimate"
+    }
+   ]
+  },
+  {
+   "id3": "S3X",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "WWE '13",
+   "reason": "Native Classic Controller support (in the manual).",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    }
+   ]
+  },
+  {
+   "id3": "SX4",
+   "profile": "Thimsy Classic",
+   "sidevice0": 0,
+   "title": "Xenoblade Chronicles",
+   "reason": "Native Classic Controller support.",
+   "actions": [
+    {
+     "control": "Classic/Left Stick",
+     "action": "Move",
+     "basis": "known"
+    },
+    {
+     "control": "Classic/Right Stick",
+     "action": "Camera",
+     "basis": "known"
+    }
+   ]
+  }
+ ],
+ "profiles": [
+  {
+   "name": "Thimsy Nunchuk",
+   "file": "profiles/nunchuk.ini",
+   "about": "Wii Remote and Nunchuk (the default for Wii games)"
+  },
+  {
+   "name": "Thimsy Sideways",
+   "file": "profiles/sideways.ini",
+   "about": "Wii Remote held sideways"
+  },
+  {
+   "name": "Thimsy Classic",
+   "file": "profiles/classic.ini",
+   "about": "Classic Controller"
+  },
+  {
+   "name": "Thimsy NSMB Wii",
+   "file": "profiles/nsmb_wii.ini",
+   "about": "New Super Mario Bros. Wii: sideways, tilt on the right stick"
+  },
+  {
+   "name": "Thimsy Mario Galaxy",
+   "file": "profiles/mario_galaxy.ini",
+   "about": "Super Mario Galaxy 1 and 2: L3 turns upright tilt on and off"
+  },
+  {
+   "name": "Thimsy Twilight Princess",
+   "file": "profiles/twilight_princess.ini",
+   "about": "Twilight Princess: sword on the right face button, spin on R1"
+  },
+  {
+   "name": "Thimsy Skyward Sword",
+   "file": "profiles/skyward_sword.ini",
+   "about": "Skyward Sword (experimental): right stick swings, R1 aims, right face button tilts"
+  },
+  {
+   "name": "Thimsy Metroid Prime 3",
+   "file": "profiles/metroid_prime_3.ini",
+   "about": "Metroid Prime 3: the right stick aims and springs back, gestures on the D-pad"
+  },
+  {
+   "name": "Thimsy Metroid Other M",
+   "file": "profiles/metroid_other_m.ini",
+   "about": "Metroid: Other M: hold L2 for first person"
+  },
+  {
+   "name": "Thimsy Gestures",
+   "file": "profiles/gestures.ini",
+   "about": "Gesture games (The Force Unleashed 1 and 2, Spider-Man): swings on the right stick"
+  },
+  {
+   "name": "Thimsy Nunchuk Plus",
+   "file": "profiles/nunchuk_plus.ini",
+   "about": "Tomb Raider: Underworld, Silent Hill: R1 shakes both, the right face button pulls"
+  },
+  {
+   "name": "Thimsy Sluggers",
+   "file": "profiles/sluggers.ini",
+   "about": "Mario Super Sluggers: swing on R2, charge on R1, curve on the right stick"
+  }
+ ],
+ "history": [
+  {
+   "name": "GameSettings/R2V.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/R3O.ini",
+   "version": 1,
+   "sha256": "ef736c82ae5b1e0c9f143ab949d42dcd03415400fb289d12cd2be30b0c6675eb"
+  },
+  {
+   "name": "GameSettings/R5W.ini",
+   "version": 1,
+   "sha256": "6f94d77a40ce671707582f65784c85e0fe68a2bfff03cb7e52a4521e5d426798"
+  },
+  {
+   "name": "GameSettings/R8P.ini",
+   "version": 1,
+   "sha256": "4d092692986bc4e15c1c685c5ec8f4a2178b0c2730e4e4d90c35ae0b6a7cf3f9"
+  },
+  {
+   "name": "GameSettings/RFE.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/RH8.ini",
+   "version": 1,
+   "sha256": "6f94d77a40ce671707582f65784c85e0fe68a2bfff03cb7e52a4521e5d426798"
+  },
+  {
+   "name": "GameSettings/RKM.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/RM3.ini",
+   "version": 1,
+   "sha256": "67ae291e51cc5c7cbfa26fd34a1fabe99238d04f72e21248b497bb3ee535dbe0"
+  },
+  {
+   "name": "GameSettings/RMB.ini",
+   "version": 1,
+   "sha256": "be8e801efcdd21a8df3e8d18f4fd69403caa5add64d4cec9ad8fd4ca6b9774c9"
+  },
+  {
+   "name": "GameSettings/RMC.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/RMG.ini",
+   "version": 1,
+   "sha256": "7a8ce879c9225a4a0119eb688c5c95208c7d07e1d1a2d838f4b0968d494adb10"
+  },
+  {
+   "name": "GameSettings/RMH.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/RPB.ini",
+   "version": 1,
+   "sha256": "4d092692986bc4e15c1c685c5ec8f4a2178b0c2730e4e4d90c35ae0b6a7cf3f9"
+  },
+  {
+   "name": "GameSettings/RST.ini",
+   "version": 1,
+   "sha256": "b44edddf4b23f393566c6bbacd2de7e72eb8c1f69d37c316a8079e3620f845e6"
+  },
+  {
+   "name": "GameSettings/RX9.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/RZD.ini",
+   "version": 1,
+   "sha256": "d1fb9254bffe1a7e65ad9288985326eedfc50f3673456887da689d2a708c959c"
+  },
+  {
+   "name": "GameSettings/S3X.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/SB4.ini",
+   "version": 1,
+   "sha256": "7a8ce879c9225a4a0119eb688c5c95208c7d07e1d1a2d838f4b0968d494adb10"
+  },
+  {
+   "name": "GameSettings/SF8.ini",
+   "version": 1,
+   "sha256": "4d092692986bc4e15c1c685c5ec8f4a2178b0c2730e4e4d90c35ae0b6a7cf3f9"
+  },
+  {
+   "name": "GameSettings/SFU.ini",
+   "version": 1,
+   "sha256": "b44edddf4b23f393566c6bbacd2de7e72eb8c1f69d37c316a8079e3620f845e6"
+  },
+  {
+   "name": "GameSettings/SLS.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/SMN.ini",
+   "version": 1,
+   "sha256": "bbdc193befbf31687ffd49a4dfc8b6d25bfba36d86c8b77a01cc12ad0a73e559"
+  },
+  {
+   "name": "GameSettings/SNC.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/SOJ.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/SOU.ini",
+   "version": 1,
+   "sha256": "0ef021a870fb0de81369790b3b0b5124710ec6d6e45e4542988ecbd9dc16f87d"
+  },
+  {
+   "name": "GameSettings/SPD.ini",
+   "version": 1,
+   "sha256": "b44edddf4b23f393566c6bbacd2de7e72eb8c1f69d37c316a8079e3620f845e6"
+  },
+  {
+   "name": "GameSettings/STK.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "GameSettings/SUK.ini",
+   "version": 1,
+   "sha256": "4d092692986bc4e15c1c685c5ec8f4a2178b0c2730e4e4d90c35ae0b6a7cf3f9"
+  },
+  {
+   "name": "GameSettings/SX4.ini",
+   "version": 1,
+   "sha256": "5305b528460afc7dadee26ea84ffc30578088e6e282e2244f43e233342a5540b"
+  },
+  {
+   "name": "Thimsy Classic.ini",
+   "version": 1,
+   "sha256": "a46d457392bbe3d88e0a13c3d591882315180950115d700c219206953007c90e"
+  },
+  {
+   "name": "Thimsy Gestures.ini",
+   "version": 1,
+   "sha256": "4a32c899f129be15db69daa4322ce76815d6a4c2972cae9d79f0f57fffa8e53c"
+  },
+  {
+   "name": "Thimsy Mario Galaxy.ini",
+   "version": 1,
+   "sha256": "57396605edb6cc45196fb5003affc6d2e6b0645474892611ea4922202f75d919"
+  },
+  {
+   "name": "Thimsy Mario Galaxy.ini",
+   "version": 2,
+   "sha256": "9508f0590364a7cfe39f5df69dafff56e757e3ec003aa5019ef0aa25d8dfc5c9"
+  },
+  {
+   "name": "Thimsy Metroid Other M.ini",
+   "version": 1,
+   "sha256": "7a4721bcd29ca41ebbeb4735ccb6bc3c18c1d64719f1bd567b1900cff945af26"
+  },
+  {
+   "name": "Thimsy Metroid Other M.ini",
+   "version": 2,
+   "sha256": "4b7f4677fc7591ad94e935a42fc0a1ccf8f8ad0bc9ce0b12df2d7206ff41729e"
+  },
+  {
+   "name": "Thimsy Metroid Prime 3.ini",
+   "version": 1,
+   "sha256": "02ff4f174b1f95c5e0fb2bf945a416edfe5ef0b3a0c91d6df7efdc248313ca0b"
+  },
+  {
+   "name": "Thimsy NSMB Wii.ini",
+   "version": 1,
+   "sha256": "2c504929201259db5fb92ed8ae2193da987757c4ac4862b4a8c7f54baf0f8e7a"
+  },
+  {
+   "name": "Thimsy Nunchuk Plus.ini",
+   "version": 1,
+   "sha256": "cb583ae5252379fdbacb3353bc5d205b7e69b8eccd500dd9623494d88ca8e96f"
+  },
+  {
+   "name": "Thimsy Nunchuk Plus.ini",
+   "version": 2,
+   "sha256": "ca19c015e0a68a658ea29ef254af7aa63494d7904bfa9f5581c6e490f14bc3d7"
+  },
+  {
+   "name": "Thimsy Nunchuk.ini",
+   "version": 1,
+   "sha256": "135e9e64d82bdbafec8a67772066927c3d366f3adc2549c985baeaf8d9741b6b"
+  },
+  {
+   "name": "Thimsy Nunchuk.ini",
+   "version": 2,
+   "sha256": "72912bda81223adad70acdcaa8e91508a19bbd8f1285b0d3912acc23a6ec01c6"
+  },
+  {
+   "name": "Thimsy Sideways.ini",
+   "version": 1,
+   "sha256": "5e0cb713044594d474e3cc11a43bab3ac9393fb34ab2122e45a9eece50def331"
+  },
+  {
+   "name": "Thimsy Sideways.ini",
+   "version": 2,
+   "sha256": "4cb6037e7dc112d7048848aef3b8468f8300576236460d7db8b460d7a895200c"
+  },
+  {
+   "name": "Thimsy Skyward Sword.ini",
+   "version": 1,
+   "sha256": "9d4ca68b94b93af26d171bed991af5815bf074eacf58871c87ce33876e08e6e5"
+  },
+  {
+   "name": "Thimsy Sluggers.ini",
+   "version": 1,
+   "sha256": "0733f5bb417609f1f63c9c27ccafd9fee24374537e8e51e515912fe0cddda2aa"
+  },
+  {
+   "name": "Thimsy Twilight Princess.ini",
+   "version": 1,
+   "sha256": "a3266f201cb22ef0723216fc00c0c80e3d76cb82d53f7923bc9f45c4a2b5692a"
+  },
+  {
+   "name": "Thimsy Twilight Princess.ini",
+   "version": 2,
+   "sha256": "3bd2d8288bcdc808dc22cb9daf2e905c08b95a2f3d3ef43abddb1aa83fa4416d"
+  }
+ ]
+}

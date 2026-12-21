@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="button_a">Xbox Wireless Controller: Button B</string>
+    <int name="InputMapping_HostAxis_97" value="700" />
+    <string name="button_zl">Axis 17+</string>
+    <string name="InputMapping_ReverseMapping_button_zl">InputMapping_HostAxis_17</string>
+    <string name="button_zr">Axis 18+</string>
+    <string name="InputMapping_ReverseMapping_button_zr">InputMapping_HostAxis_18</string>
+    <set name="InputMapping_HostAxis_132">
+        <string>10005</string>
+    </set>
+    <int name="InputMapping_HostAxis_17_GuestButton" value="707" />
+    <int name="InputMapping_HostAxis_17_GuestOrientation" value="0" />
+    <boolean name="InputMapping_HostAxis_17_Inverted" value="false" />
+    <int name="InputMapping_HostAxis_18_GuestButton" value="708" />
+    <int name="InputMapping_HostAxis_18_GuestOrientation" value="0" />
+    <boolean name="InputMapping_HostAxis_18_Inverted" value="false" />
+</map>

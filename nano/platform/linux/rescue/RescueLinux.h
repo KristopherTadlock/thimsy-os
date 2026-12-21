@@ -22,7 +22,11 @@
 //            native game (sys.thimsy.game.pid alive: nanofocus's NativeGame, closed and paused by
 //            pid through the stage); /run/thimsy/launch.json's ROM and definition for the Close
 //            dialog's name; the screen from sys.thimsy.power.state; the CPU Quick Menu setting
-//            (persist.gammaos.nano.rescue.always); the overlay alive from the heartbeat's pid.
+//            (persist.gammaos.nano.rescue.always); the overlay alive from the heartbeat's pid; and
+//            the function button's clean hold padd publishes (sys.thimsy.padd.fn_hold, PLAN D5's
+//            take-over, CU-W40-D13-4), with the heartbeat's say on whether the overlay could
+//            answer a summon at all (Linux's stand-in for Android's system_server ping: a dead
+//            overlay, GpuUnavailable, or a GPU section past NanoGpuStall's cap).
 //   Actions  suspend and resume: the stage's `pause rescue` and `resume rescue` (a reason of its
 //            own: the overlay's exit drops only the overlay's, and the stage drops this one when
 //            thimsy-rescue exits); terminate: `close now` (OA-80);
@@ -45,9 +49,12 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "NanoRescueCore.h"
+#include "NanoRescueInput.h"
 #include "NanoRescueShm.h"
 #include "thimsy/padd_protocol.h"
 
@@ -58,6 +65,7 @@ namespace nrc = android::nanorescuecore;
 
 constexpr const char* kLaunchJson = "/run/thimsy/launch.json";
 // The session's and padd's keys, named once in libthimsy's thimsy/padd_protocol.h.
+using thimsy::padd::kFnHoldKey;
 using thimsy::padd::kGamePidKey;
 using thimsy::padd::kPowerStateKey;
 using thimsy::padd::kShowOverlayKey;
@@ -81,6 +89,21 @@ bool screenOnFrom(const std::string& powerState);
 // A pid property's value to a pid: a positive decimal number, else 0.
 int pidFrom(const std::string& value);
 
+// How long the function button's clean hold (kFnHoldKey's value, the CLOCK_MONOTONIC ms it began)
+// has run at nowMs; -1 when no hold is published, its start is in the future (a value an earlier
+// boot left), or it is older than thimsy::padd::kFnHoldFreshMs (a dead padd's: the recovery hold
+// ends every clean hold at 10 s).
+int64_t functionHeldMsFrom(const std::string& value, int64_t nowMs);
+
+// Whether the overlay could not answer a summon now, NanoGpuStall's systemStuck on Linux (PLAN
+// D5: Android pings system_server; here the heartbeat says it): a heartbeat whose writer died,
+// GpuUnavailable, or one GPU section older than NanoGpuStall's cap (the display-change cap while
+// a display change overlaps it, as the detector's stall verdict allows). No heartbeat yet is not
+// stuck: only the setting acts then, as Android's DeviceEnv. A healthy overlay answers the hold
+// itself (the Quick Menu on release, the hold to quit at 3 s), so the hold alone never opens the
+// CPU menu.
+bool systemStuckFrom(const android::nanorescue::Snapshot& hb, bool hbOk, bool overlayAlive, int64_t nowMs);
+
 struct Options {
     // A property's value ("" when unset): default property_get.
     std::function<std::string(const std::string&)> prop;
@@ -96,6 +119,8 @@ struct Options {
     std::function<bool(const std::string&)> sessionRequest;
     // padd's intercept lease on thimsy-rescue's tap connection (the main's input): on, off.
     std::function<void(bool)> dropInput;
+    // CLOCK_MONOTONIC ms (the hold key's clock): default MonoClock's.
+    std::function<int64_t()> nowMs;
     // The heartbeat's file: default nanorescue::kHeartbeatPath (/dev/nano, a link to /run/thimsy/nano).
     std::string heartbeatPath;
     std::string launchJson = kLaunchJson;
@@ -117,6 +142,9 @@ public:
 private:
     const Options& mOpt;
     android::nanorescue::OverlayHeartbeat* mHb = nullptr;
+    // Whether a summon came while the published hold ran (NanoRescueInput.h's HoldWatch, as
+    // Android's main feeds it from evdev).
+    android::nanorescueinput::HoldWatch mHoldWatch;
 };
 
 class LinuxActions : public nrc::Actions {
@@ -143,6 +171,35 @@ private:
 class MonoClock : public nrc::Clock {
 public:
     int64_t nowMs() override;
+};
+
+// padd's tap to the menu's keys, as the main loop reads it: one device (fd 0) through the shared
+// decoder and menuKey (NanoRescueInput.h), read only while the intercept lease is held. Android's
+// nano_rescue reads evdev all the time, so its decoder follows every press and release; this one
+// sees nothing between leases, and a button or stick direction held when a lease ended (Function
+// held while A or B closed the menu) would stay down in it: the next menu's fresh Function press
+// would keep that old start, and its release, dated before the open, would be refused as the
+// opening hold's. So each lease starts from a forgotten device, as Android's decoder would be after
+// the release it saw.
+class TapKeys {
+public:
+    TapKeys(std::function<bool(int)> isFunction, std::function<bool(int)> isBack)
+        : mDecoder(std::move(isFunction), std::move(isBack)) {}
+
+    // Whether the lease is held now (LinuxInputPolicy::silenced()), before the tap is read.
+    void leased(bool on) {
+        if (on && !mLeased) mDecoder.forget(0);
+        mLeased = on;
+    }
+    // One tap event read at nowMs, stamped evMs: the key for the menu, if any.
+    std::optional<android::nanoconfirm::Key> key(int type, int code, int value, int64_t nowMs, int64_t evMs,
+                                                 bool shown, int64_t openedMs) {
+        return android::nanorescueinput::menuKey(mDecoder, 0, type, code, value, nowMs, evMs, shown, openedMs);
+    }
+
+private:
+    android::nanorescueinput::Decoder mDecoder;
+    bool mLeased = false;
 };
 
 }  // namespace rescue

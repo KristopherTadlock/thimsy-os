@@ -1,0 +1,109 @@
+{
+  "title": "Wii",
+  "subtitle": "Dolphin · RG Cube",
+  "badge": "From your Dolphin settings",
+  "notes": [
+    "Extension: Nunchuk"
+  ],
+  "drawing": "wii",
+  "rows": [
+    {
+      "anchor": "btn-z",
+      "console": "Z",
+      "keys": "L2"
+    },
+    {
+      "anchor": "btn-c",
+      "console": "C",
+      "keys": "L1"
+    },
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "Left stick"
+    },
+    {
+      "anchor": "btn-b",
+      "console": "B",
+      "keys": "A / R2"
+    },
+    {
+      "anchor": "dpad",
+      "console": "D-Pad",
+      "keys": "D-pad"
+    },
+    {
+      "anchor": "btn-a",
+      "console": "A",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-minus",
+      "console": "-",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-home",
+      "console": "Home",
+      "keys": "Select + R3"
+    },
+    {
+      "anchor": "btn-plus",
+      "console": "+",
+      "keys": "Start"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "1",
+      "keys": "Y"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "2",
+      "keys": "X"
+    },
+    {
+      "anchor": "",
+      "console": "Pointer",
+      "keys": "Right stick"
+    },
+    {
+      "anchor": "",
+      "console": "Recenter pointer",
+      "keys": "R3"
+    },
+    {
+      "anchor": "",
+      "console": "Shake",
+      "keys": "R1"
+    },
+    {
+      "anchor": "",
+      "console": "Nunchuk shake",
+      "keys": "L3"
+    }
+  ],
+  "hotkeys": [
+    {
+      "keys": "Anbernic + R1",
+      "action": "Save state"
+    },
+    {
+      "keys": "Anbernic + L1",
+      "action": "Load state"
+    },
+    {
+      "keys": "Anbernic + R2",
+      "action": "Fast forward"
+    },
+    {
+      "keys": "Hold Anbernic for 3 s",
+      "action": "Quit game"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

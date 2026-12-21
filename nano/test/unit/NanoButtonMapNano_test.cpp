@@ -441,12 +441,19 @@ TEST(ButtonMapOverApp, RetroArchCoreFromTheLaunchOrTheHistory) {
 TEST(ButtonMapOverApp, StandalonesBrowsersAndTheRest) {
     OverAppState s;
     s.fgPkg = "org.dolphinemu.dolphinemu";
+    s.launchApp = "org.dolphinemu.dolphinemu";
     s.launchSystem = "wii";
     s.launchGame = "/sdcard/ROMs/wii/g.rvz";
     Context c = overApp(s);
     EXPECT_EQ("dolphin", c.emulator);
     EXPECT_EQ("wii", c.systemId);
     EXPECT_EQ("/sdcard/ROMs/wii/g.rvz", c.romPath);
+    // bmapyaba53: Nano launched another app last (Dolphin was started outside Nano): not its record.
+    s.launchApp = "org.ppsspp.ppsspp";
+    c = overApp(s);
+    EXPECT_EQ("gc", c.systemId);
+    EXPECT_EQ("", c.romPath);
+    s.launchApp = "org.dolphinemu.dolphinemu";
     s.launchSystem.clear();
     EXPECT_EQ("gc", overApp(s).systemId);   // the emulator's first system
     s = OverAppState();

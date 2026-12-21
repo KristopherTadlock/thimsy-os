@@ -393,6 +393,8 @@ bool Core::appToReturnTo(const Inputs& in) const {
     r.raisePkg = mMenu.context().focus.pkg;
     r.fgPkg = in.focus.fgPkg;
     r.fgPublished = in.fgPublished;
+    r.fgGone = in.focus.fgGone;
+    r.leftPkg = in.focus.leftPkg;
     if (!mGone.pkg.empty() && r.fgPkg == mGone.pkg) {
         r.fgPkg.clear();
         r.fgPublished = true;

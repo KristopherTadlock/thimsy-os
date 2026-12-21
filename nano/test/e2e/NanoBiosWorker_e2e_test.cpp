@@ -585,6 +585,36 @@ protected:
   std::string dolphinFiles, gc, cdrive;
 };
 
+// YabaSanshiro 2 (owner, build 51: "doesn't preinstall bios"): the Saturn BIOS goes to its own app folder,
+// files/bios, and its setting (pref_bios_type "file", pref_bios_selected) follows, since it runs a built-in
+// BIOS that cannot start most games until it is told otherwise.
+class SaturnE2e : public BiosE2e {
+protected:
+  void SetUp() override {
+    BiosE2e::SetUp();
+    put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+        "org.devmiyax.yabasanshioro2 10110 0 /data/user/0/org.devmiyax.yabasanshioro2 default 3003\n");
+    app = root + "/data/data/org.devmiyax.yabasanshioro2";
+    mkdirs(app);
+    bios = app + "/files/bios";
+    prefsPath = app + "/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
+    metaPath = app + "/shared_prefs/app_metadata.xml";
+  }
+  // A stand-in for a real Saturn BIOS image: the catalogue knows it by name and a synthetic SHA-1.
+  std::string fake(const char* name, unsigned seed) {
+    const std::string data = pattern(524288, seed);
+    for (auto& f : catalog)
+      if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
+        sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
+        f.sha1 = sha.back().c_str();
+      }
+    put(folder + "/" + name, data);
+    return data;
+  }
+  std::string prefs() { return get(prefsPath); }
+  std::string app, bios, prefsPath, metaPath;
+};
+
 }  // namespace
 
 // The owner's IPL.bin (test 43) is no Redump-verified dump: recognised by its header, installed to
@@ -935,4 +965,74 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
   EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
   EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
+}
+
+TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
+  const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ(usa, get(bios + "/mpr-17933.bin")) << report;
+  EXPECT_EQ(jpn, get(bios + "/sega_101.bin")) << report;
+  EXPECT_EQ(usa, get(raSystem + "/mpr-17933.bin")) << report;   // Beetle Saturn's as before
+  EXPECT_FALSE(hasLine(p, "YabaSanshiro 2 not installed")) << report;
+  const std::string x = prefs();
+  EXPECT_NE(std::string::npos, x.find("<string name=\"pref_bios_type\">file</string>")) << x;
+  EXPECT_NE(std::string::npos, x.find("<string name=\"pref_bios_selected\">mpr-17933.bin</string>")) << x;   // Europe
+  EXPECT_NE(std::string::npos, x.find("<string name=\"pref_bios_filename\">mpr-17933.bin</string>")) << x;
+  EXPECT_EQ(1u, rec.forceStopped().count("org.devmiyax.yabasanshioro2"));
+  // The app's first start must not take the settings for an old release's and reset them.
+  EXPECT_NE(std::string::npos, get(metaPath).find("<int name=\"last_version_code\" value=\"372\" />")) << get(metaPath);
+}
+
+TEST_F(SaturnE2e, AVersionNoteTheAppMadeIsKept) {
+  fake("mpr-17933.bin", 48);
+  put(metaPath, "<map>\n    <int name=\"last_version_code\" value=\"380\" />\n</map>\n");
+  install();
+  EXPECT_NE(std::string::npos, get(metaPath).find("value=\"380\"")) << get(metaPath);
+  EXPECT_EQ(std::string::npos, get(metaPath).find("372")) << get(metaPath);
+}
+
+TEST_F(SaturnE2e, ADeviceInJapanTakesTheJapaneseFile) {
+  env.region = REGION_JPN;
+  fake("mpr-17933.bin", 43);
+  fake("sega_101.bin", 44);
+  install();
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">sega_101.bin</string>")) << prefs();
+}
+
+TEST_F(SaturnE2e, AChoiceMadeInTheAppIsKeptAndAGoneFileIsReplaced) {
+  fake("mpr-17933.bin", 45);
+  put(prefsPath, "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+                 "    <string name=\"pref_bios_type\">builtin</string>\n</map>\n");
+  install();
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_type\">builtin</string>")) << prefs();
+  EXPECT_EQ(std::string::npos, prefs().find("pref_bios_selected")) << prefs();
+  EXPECT_TRUE(exists(bios + "/mpr-17933.bin"));   // the file is there for when it is wanted
+  EXPECT_EQ(0u, rec.forceStopped().count("org.devmiyax.yabasanshioro2"));
+  // A file chosen that is still there: left alone. One that is gone: the region's file instead.
+  put(bios + "/mine.bin", "mine");
+  put(prefsPath, "<map>\n    <string name=\"pref_bios_type\">file</string>\n"
+                 "    <string name=\"pref_bios_selected\">mine.bin</string>\n</map>\n");
+  install();
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">mine.bin</string>")) << prefs();
+  unlink((bios + "/mine.bin").c_str());
+  install();
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">mpr-17933.bin</string>")) << prefs();
+}
+
+TEST_F(SaturnE2e, TheSpareNameIsTakenWhenItIsAllThereIs) {
+  const std::string spare = fake("saturn_bios.bin", 46);
+  install();
+  EXPECT_EQ(spare, get(bios + "/saturn_bios.bin"));
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">saturn_bios.bin</string>")) << prefs();
+}
+
+TEST_F(SaturnE2e, WithoutTheAppNothingIsMadeForIt) {
+  put(root + "/data/system/packages.list",
+      "com.retroarch.aarch64 10101 0 /data/user/0/com.retroarch.aarch64 default:targetSdkVersion=34 3003\n");
+  fake("mpr-17933.bin", 47);
+  const InstallProgress p = install();
+  EXPECT_FALSE(exists(bios)) << allLines(p);
+  EXPECT_FALSE(exists(prefsPath));
+  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
 }

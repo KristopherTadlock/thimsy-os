@@ -455,13 +455,13 @@ int ovz_kmsg_parse(const char* rec, uint64_t* usec, const char** msg) {
     const char* p = rec;
     const char* semi;
     char* end;
-    int field;
+    int part;
     unsigned long long v = 0;
     if (!rec) return 0;
     semi = strchr(rec, ';');
     if (!semi) return 0;
     /* pri, seq, usec: three numbers before the flags */
-    for (field = 0; field < 3; field++) {
+    for (part = 0; part < 3; part++) {
         errno = 0;
         v = strtoull(p, &end, 10);
         if (end == p || errno || *end != ',') return 0;

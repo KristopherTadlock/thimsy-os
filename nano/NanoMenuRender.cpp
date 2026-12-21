@@ -5593,9 +5593,13 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
 static bool nanoInternalDisplay(const PhysicalDisplayId& id) {
     ui::StaticDisplayInfo info;
     if (SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) != NO_ERROR) return true;
-    return !nanodisplay::isMonitor(info.connectionType != ui::DisplayConnectionType::Internal,
-                                   nanodisplay::monitorConnected(), info.deviceProductInfo.has_value(),
-                                   nanodisplay::twoPanels());
+    const bool external = info.connectionType != ui::DisplayConnectionType::Internal;
+    const bool connected = nanodisplay::monitorConnected();
+    const bool hasInfo = info.deviceProductInfo.has_value();
+    const bool two = nanodisplay::twoPanels();
+    // A monitor unplugged and still listed is no panel either (isGhostMonitor).
+    return !nanodisplay::isMonitor(external, connected, hasInfo, two) &&
+           !nanodisplay::isGhostMonitor(external, connected, hasInfo, two);
 }
 
 bool NanoMenu::hasSecondaryDisplay() {
@@ -7041,9 +7045,11 @@ void NanoMenu::render() {
         // A Nano pop-up alone over a live app (NanoMenuPrompt.cpp): drawn last, below.
         setUiBlend();
     } else if (bmapOverAppOnly()) {
-        // The button map alone over a live app (qs_summon=3): no Quick Menu behind it.
+        // The button map alone over a live app (qs_summon=3): no Quick Menu behind it. Its edit mode's
+        // keyboard over it (wiibmap53), as the other branches draw the keyboard after the map.
         setUiBlend();
         renderButtonMap();
+        if (!oskOnSecondary) renderOsk();
     } else if (mPs3Xmb && mOskOverApp) {
         // OSK-only over a live app (an app requested text entry; see overlayOskPoll).
         // The app shows through the translucent overlay layer undimmed, so the page
@@ -7226,9 +7232,16 @@ void NanoMenu::render() {
                 // The disc picker has its own ES-DE skin (renderEsdeDiscList), drawn over the home.
                 const bool esdeDiscList = dlgIsDiscList() && !esdeNativeMenu && !mPs3OptActive && !mPs3OptClosing
                                           && !mOskActive && !mPs3WizActive && !mGSearchActive;
-                const bool esdeOtherModal = !esdeDiscList && ((ndsInModal() &&
-                                            (!mOskActive || (mPs3WizActive && !oskOnSecondary)))
-                                            || esdeNativeMenu);
+                // The search view (and its keyboard) is drawn the same whichever list opened it: with the
+                // keyboard open and no menu level, the plain modal rule drew the ES-DE home instead of it.
+                nanosearchhome::EsdeRoute route;
+                route.searchActive = mGSearchActive;
+                route.modalOpen = ndsInModal();
+                route.keyboardOpen = mOskActive;
+                route.wizardOnThisPanel = mPs3WizActive && !oskOnSecondary;
+                route.nativeMenuLevel = esdeNativeMenu;
+                route.discList = esdeDiscList;
+                const bool esdeOtherModal = nanosearchhome::esdeDrawsXmbChrome(route);
                 if (esdeOtherModal) {
                     renderPs3Xmb();
                 } else {
@@ -7793,7 +7806,9 @@ if (sRingPrimedCount >= 2) {
         // faded-out (reveal~0) entrance frame. Now that that frame is on screen,
         // reveal the layer - so the XMB animates IN instead of flashing the full
         // (stale-buffer) chrome for one frame.
-        if (mOverlayMode && mOverlayPendingShow) {
+        // Not while a touch-only menu waits for the second screen over a swap (review52b): it stays pending,
+        // and shows once touch-only ends there or goes nowhere once the UI is on the second screen again.
+        if (mOverlayMode && mOverlayPendingShow && !touchOnlySecondPending()) {
             // Dual screen over a game: the UI is on the panel and the monitor shows the game alone.
             if (!mUiOnPanel || mOverlayWallpaper) {
                 nanoseam::overlaylayer::show();   // the overlay layer seam (CU-OVERLAY-SEAM)

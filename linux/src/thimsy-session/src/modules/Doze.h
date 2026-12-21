@@ -13,11 +13,13 @@
 //     nano_dock wakelock keeps the SoC up: the screen goes off and the game stops, nothing suspends.
 //     Undocking or unplugging while dozing lets the doze go, and the sleep completes (the suspend);
 //   - while the device dozes for it, sys.thimsy.dock.idle is "1" (else "0"): padd arms its dock wake
-//     on it while a game is in front, and Nano's home sleep loop wakes on a button through its
-//     Dock seam (nano/platform/seams/Dock.h);
+//     on it while a game is in front and at the home, except while Nano's own sleep loop holds the
+//     screen off (sys.gammaos.nano.screenoff), which wakes on a button through its Dock seam
+//     (nano/platform/seams/Dock.h);
 //   - its request "wake" ends the doze with the screen on (Services::wakeScreen), as the power key
-//     does. padd asks it for a button under a game; Nano's sys.gammaos.nano.dowake asks it at the
-//     home (controlkeys.d/dock-wake.inc). Outside a doze it does nothing and answers ok.
+//     does. padd asks it for a button under a game and at the home; Nano's
+//     sys.gammaos.nano.dowake asks it from its own sleep loop (controlkeys.d/dock-wake.inc).
+//     Outside a doze it does nothing and answers ok.
 //
 // nano-144 also wakes a sleeping Cube when a monitor or dock is plugged in. Linux cannot: undocked,
 // the device suspends, and a TV's hot-plug is not a wakeup source here (a Phase 0 check per family).

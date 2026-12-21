@@ -22,6 +22,7 @@
 #include <cutils/properties.h>
 
 #include "NanoEmuDefs.h"
+#include "NanoPlatform.h"   // Launcher::runningEmulators (SYNC54 slice 3)
 #include "platform/seams/HotkeyPaths.h"
 
 namespace nanolinux {
@@ -36,6 +37,17 @@ std::vector<std::string> dirsFor(bool safeMode) {
 }  // namespace nanolinux
 
 namespace nanoseam {
+
+bool hotkeyAndroidEmulatorFiles() { return false; }
+
+// The definitions' config homes (SYNC54 slice 3): every Linux overlay rule is under it.
+const char* hotkeyLaunchRoot() { return "/storage/.config/"; }
+
+// A Linux game's process is not named by package; the launcher names it by the same id.
+std::set<std::string> hotkeyRunningEmulators() {
+    const nanoplat::Platform& plat = nanoplat::get();
+    return plat.launcher ? plat.launcher->runningEmulators() : std::set<std::string>();
+}
 
 std::vector<std::string> hotkeyProfileDirs() {
     char v[PROPERTY_VALUE_MAX] = {};

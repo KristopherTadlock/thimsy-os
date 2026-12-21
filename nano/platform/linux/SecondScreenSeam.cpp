@@ -82,6 +82,8 @@
 #include "platform/linux/display/DrmBuffersGbm.h"
 #include "platform/linux/display/Display.h"
 #include "platform/linux/display/SecondScreen.h"
+#include "NanoDockState.h"
+#include "platform/seams/Dock.h"
 #include "platform/seams/SecondScreen.h"
 
 namespace ss = nanolinux::secondscreen;
@@ -395,6 +397,19 @@ bool poll(State* out) {
         // The bottom panel only while it is wanted: with neither, Dual Screen's answer stands, which
         // still says whether the main screen is the monitor (overlayChoice).
         want = ss::overlayChoice(want, ss::panelWant(sPanelName, leaseFd() >= 0));
+    }
+    // A monitor the session still names whose connector the DRM facts say is gone (the dock
+    // removed while asleep, before the session's settle re-reads it): a ghost, and Dual Screen
+    // is over (NanoDockState.h's shared rule; the session supplies the facts, Dock seam).
+    {
+        const nanoseam::dock::Facts f = nanoseam::dock::facts();
+        const android::nanodock::WakeFacts wake{f.known, f.monitorNamed, f.monitorConnected};
+        if (want.on && !want.builtInPanel && android::nanodock::ghostMonitor(wake)) {
+            ALOGI("second screen: %s is named but not connected (a ghost): a single screen",
+                  f.monitor.c_str());
+            want.on = false;
+            want.mainIsMonitor = false;
+        }
     }
     sTarget = !want.on ? std::string() : want.builtInPanel ? sPanelName : sName;
     State now;

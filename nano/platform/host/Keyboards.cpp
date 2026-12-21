@@ -38,5 +38,7 @@ std::string enabledList() { return std::string(); }
 
 void reset() { nanohost::recordSys("keyboard reset"); }
 
+std::string defaultId() { return std::string(); }
+
 }  // namespace keyboards
 }  // namespace nanoseam

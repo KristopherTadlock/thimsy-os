@@ -67,6 +67,13 @@ static pg_grid make_sharp_grid(double s, double origin, int n, double ramp, int 
 
 static pg_grid grid_default(void) { return make_grid(0.0, 0.0, 0, PG_BILINEAR); }
 static double grid_end(const pg_grid* g) { return g->origin + g->n * g->s; }
+
+double pg_lock_reach(const pg_grid* g) { return g->type == PG_PLATEAU ? 1.0 : pg_maxd(1.0, 0.5 * g->s); }
+
+int pg_content_outside_lock(const pg_grid* g, double start, double end) {
+    const double reach = pg_lock_reach(g);
+    return start < g->origin - reach || end > grid_end(g) + reach;
+}
 static double grid_centre(const pg_grid* g, int k) { return g->origin + (k + 0.5) * g->s; }
 
 static int tuning_windows(const pg_tuning* t) { return pg_clampi(t->windows, 2, PG_MAX_WINDOWS); }
@@ -2644,7 +2651,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         /* A lock the exact fits found was placed on the frame's main block: a small island of content
          * outside it (an overlay icon) doesn't move the picture. */
         const pg_span content = lines_grid(&g, t) ? main_block(p, measured, t) : measured;
-        const int outside = content.start < g.origin - 1.0 || content.end > grid_end(&g) + 1.0;
+        const int outside = pg_content_outside_lock(&g, content.start, content.end);
         const int shrunk = content.start >= g.origin + g.s && content.end <= grid_end(&g) - g.s;
         /* Inside the lock, or inside the span it was locked on, at one end only: a move once it has
          * lasted snap_back_ns. */
@@ -2760,12 +2767,21 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         if (a->span_changes >= t->span_change_frames) {
             /* Straight to a confirmed grid, else to the lock's own grid when it fits the new span: no
              * bilinear frames either way. */
-            if (a->candidate_frames >= need)
+            if (a->candidate_frames >= need) {
                 lock_to(a, a->candidate);
-            else if (a->moved_fits)
+            } else if (a->moved_fits) {
                 lock_to(a, a->moved_grid);
-            else
+            } else if (lock_good && a->candidate_frames >= 1 && pg_same_grid(&a->candidate, &a->lock.grid, t)) {
+                /* The lock still holds and the frame's own estimate is the lock's grid: the content
+                 * reaches a little past its ends (an edge ramp, a part-lit row), not a new picture.
+                 * Kept, so that a doubtful grid isn't unlocked here only to lock again a frame later
+                 * (nano-144 build 51's grid lock loops). */
+                a->lock.grid = a->candidate;
+                a->span_changes = 0;
+                a->lock_span = measured;
+            } else {
                 unlock_axis(a);
+            }
             a->uni = measured;
         } else if (bad >= 2) {
             if (a->candidate_frames >= need && !pg_same_grid(&a->candidate, &a->lock.grid, t)) {

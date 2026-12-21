@@ -24,7 +24,6 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -298,8 +297,14 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
             closeTapLocked();
             break;
         }
-        struct timeval now;
-        gettimeofday(&now, nullptr);
+        // Stamped CLOCK_MONOTONIC, the rescue core's clock (as Android's
+        // evdev fds are, EVIOCSCLOCKID in nano_rescue.cpp), so forMenu
+        // compares like with like. The stamp is the read time, and the tap
+        // is leased only from the menu's open, so forMenu's before-the-open
+        // check does not fire on Linux; the opening press's release is
+        // refused because the decoder never saw its press (TapKeys).
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
         int player = 0;  // the packet's pad record says whose it is; 0: a keyboard's (no pad state)
         for (size_t off = 0; off + kRecordSize <= static_cast<size_t>(n); off += kRecordSize) {
             uint16_t type, code;
@@ -318,7 +323,7 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
             struct input_event ev;
             memset(&ev, 0, sizeof ev);
             ev.input_event_sec = now.tv_sec;
-            ev.input_event_usec = now.tv_usec;
+            ev.input_event_usec = now.tv_nsec / 1000;
             ev.type = type;
             ev.code = code;
             ev.value = value;

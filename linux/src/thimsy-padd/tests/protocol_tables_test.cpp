@@ -77,3 +77,20 @@ TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_EQ(std::strlen(tp::kTapKeyRequest), 4u);  // "key " then the code
     EXPECT_FALSE(tp::isWatched(tp::kTapLeaseOn));
 }
+
+// The clean hold's key and value (CU-W40-D13-4): padd writes it, thimsy-rescue reads it; it is no
+// setting and padd does not watch it.
+TEST(ProtocolTables, TheFunctionHoldKeyAndValue) {
+    EXPECT_STREQ(tp::kFnHoldKey, "sys.thimsy.padd.fn_hold");
+    EXPECT_FALSE(tp::isPaddSetting(tp::kFnHoldKey));
+    EXPECT_FALSE(tp::isWatched(tp::kFnHoldKey));
+    long long since = -1;
+    EXPECT_TRUE(tp::parseFnHold(tp::fnHoldValue(123456), &since));
+    EXPECT_EQ(since, 123456);
+    EXPECT_TRUE(tp::parseFnHold(tp::fnHoldValue(0), &since));   // never the no-hold "0"
+    EXPECT_EQ(since, 1);
+    for (const char* v : {"", "0", "-5", "12a", " 12", "9999999999999999999"}) {
+        EXPECT_FALSE(tp::parseFnHold(v, &since)) << v;
+    }
+    EXPECT_EQ(tp::kFnHoldFreshMs, 10000);  // the recovery hold ends every clean hold
+}

@@ -606,6 +606,7 @@ TEST(AzaharMove, GameExtensions) {
     return std::find(v.begin(), v.end(), ext) != v.end();
   };
   for (const char* x : {"3ds", "cci", "cia", "cxi"}) EXPECT_TRUE(has("azahar", x)) << x;
+  for (const char* x : {"bcci", "bcxi", "bcia"}) EXPECT_TRUE(has("azahar", x)) << x;   // 2127.0's ROM bundles
   EXPECT_FALSE(has("azahar", "3dsx"));   // homebrew in sdmc/3ds moves with it
   for (const char* x : {"iso", "cso", "chd"}) EXPECT_TRUE(has("ppsspp", x) && has("armsx2", x)) << x;
   for (const char* x : {"nds", "zip"}) EXPECT_TRUE(has("drastic", x)) << x;

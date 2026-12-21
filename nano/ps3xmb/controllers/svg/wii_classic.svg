@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600">
+<g>
+<rect id="btn-zl" x="70" y="34" width="170" height="70" rx="30" ry="30" fill="#EDEDED"/>
+<rect id="btn-zr" x="760" y="34" width="170" height="70" rx="30" ry="30" fill="#EDEDED"/>
+<rect id="btn-l" x="250" y="50" width="150" height="56" rx="26" ry="26" fill="#EDEDED"/>
+<rect id="btn-r" x="600" y="50" width="150" height="56" rx="26" ry="26" fill="#EDEDED"/>
+<rect x="20" y="80" width="960" height="460" rx="150" ry="150" fill="#EDEDED" stroke="#EDEDED" stroke-width="28" stroke-linejoin="round"/>
+<rect id="body" x="20" y="80" width="960" height="460" rx="150" ry="150" fill="#2E2E2E"/>
+<polygon id="dpad" points="174.5,175 225.5,175 225.5,224.5 275,224.5 275,275.5 225.5,275.5 225.5,325 174.5,325 174.5,275.5 125,275.5 125,224.5 174.5,224.5" fill="#EDEDED"/>
+<polygon id="dpad-up" points="200,184 191,199 209,199" fill="#2E2E2E"/>
+<polygon id="dpad-down" points="200,316 209,301 191,301" fill="#2E2E2E"/>
+<polygon id="dpad-left" points="134,250 149,259 149,241" fill="#2E2E2E"/>
+<polygon id="dpad-right" points="266,250 251,241 251,259" fill="#2E2E2E"/>
+<circle id="btn-x" cx="800" cy="175" r="42" fill="#EDEDED"/>
+<circle id="btn-a" cx="890" cy="260" r="42" fill="#EDEDED"/>
+<circle id="btn-b" cx="800" cy="345" r="42" fill="#EDEDED"/>
+<circle id="btn-y" cx="710" cy="260" r="42" fill="#EDEDED"/>
+<rect id="btn-minus" x="397" y="208" width="46" height="24" rx="12" ry="12" fill="#EDEDED"/>
+<circle id="btn-home" cx="500" cy="220" r="24" fill="#EDEDED"/>
+<rect id="btn-plus" x="557" y="208" width="46" height="24" rx="12" ry="12" fill="#EDEDED"/>
+<circle cx="330" cy="420" r="88" fill="none" stroke="#EDEDED" stroke-width="8"/>
+<circle id="stick-l" cx="330" cy="420" r="58" fill="#EDEDED"/>
+<circle cx="330" cy="420" r="30" fill="none" stroke="#2E2E2E" stroke-width="7"/>
+<circle cx="670" cy="420" r="88" fill="none" stroke="#EDEDED" stroke-width="8"/>
+<circle id="stick-r" cx="670" cy="420" r="58" fill="#EDEDED"/>
+<circle cx="670" cy="420" r="30" fill="none" stroke="#2E2E2E" stroke-width="7"/>
+</g></svg>

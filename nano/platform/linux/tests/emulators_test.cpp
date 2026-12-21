@@ -335,6 +335,69 @@ TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     EXPECT_EQ(l.scummvmExtraDefault, "");
 }
 
+TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
+    // SYNC54 slice 2: the shipped set's writers. Flycast's emu.cfg and PPSSPP's ppsspp.ini
+    // are their definitions' config.main; every Android-only writer answers "" (inert),
+    // Mupen64Plus's package included, and RetroArch's config is the menu's seam.
+    auto def = [](const char* id, std::vector<std::string> pkgs, const char* home, const char* main) {
+        emudefs::Definition d;
+        d.id = id;
+        d.packages = std::move(pkgs);
+        d.configHome = home;
+        d.configMain = main;
+        return d;
+    };
+    const std::vector<emudefs::Definition> defs = {
+        def("flycast", {"com.flycast.emulator"}, "/storage/.config/flycast", "/storage/.config/flycast/emu.cfg"),
+        def("ppsspp", {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}, "/storage/.config/ppsspp",
+            "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"),
+        def("mupen64plus", {"org.mupen64plusae.v3.fzurita"}, "/storage/.config/mupen64plus",
+            "/storage/.config/mupen64plus/mupen64plus.cfg"),
+        def("retroarch", {"com.retroarch.aarch64"}, "/storage/.config/retroarch",
+            "/storage/.config/retroarch/retroarch.cfg"),
+    };
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "com.flycast.emulator"), "/storage/.config/flycast/emu.cfg");
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "org.ppsspp.ppsspp"),
+              "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini");
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "org.ppsspp.ppssppgold"),
+              "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini");
+    for (const char* pkg : {"org.mupen64plusae.v3.fzurita",   // M64Plus FZ's library: Android-only
+                            "com.seedlessds.app", "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2",
+                            "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
+                            "me.magnum.melondualds", "com.retroarch.aarch64", "org.scummvm.scummvm",
+                            "com.dsemu.drastic", ""})
+        EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, pkg), "") << pkg;
+    // No definition, no file; and a definition cannot point the seeding elsewhere: outside
+    // /storage, outside its config home, another file's name, or through "..".
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor({}, "com.flycast.emulator"), "");
+    for (const char* main : {"/etc/flycast/emu.cfg", "/storage/.config/other/emu.cfg",
+                             "/storage/.config/flycast/retroarch.cfg",
+                             "/storage/.config/flycast/../ppsspp/emu.cfg",
+                             "/storage/.config/flycast//emu.cfg", "emu.cfg"}) {
+        const std::vector<emudefs::Definition> bad = {
+            def("flycast", {"com.flycast.emulator"}, "/storage/.config/flycast", main)};
+        EXPECT_EQ(nanolinux::romSeedSettingsFileFor(bad, "com.flycast.emulator"), "") << main;
+    }
+}
+
+TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
+    // CU-W40-C1-7: RetroArch's unix defaults sit beside its config, so the "default" save and
+    // state folders are saves/ and states/ under the frontend definition's config home.
+    emudefs::Definition ra;
+    ra.kind = emudefs::Kind::RetroArch;
+    ra.launch.push_back(emudefs::LinuxLaunch());
+    ra.launch[0].frontendLibretro = true;
+    ra.configHome = "/storage/.config/retroarch";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/storage/.config/retroarch/saves");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "/storage/.config/retroarch/states");
+    ra.configHome = "/storage/.config/retroarch/";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/storage/.config/retroarch/saves");
+    // No frontend, or none naming a config home: no default folder (beside the content).
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({}, false), "");
+    ra.configHome.clear();
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "");
+}
+
 TEST(BiosLayout, TheDefaultsAreAndroids) {
     // A worker given no layout, and the firmware's (which changes none), keeps Android's places.
     const android::nanobios::Layout l;
@@ -633,8 +696,9 @@ TEST(CoreOptions, TheListsShape) {
 // writes, so on Linux the seeding waited 120 seconds and gave up, every time. Linux is ready once
 // Nano's first frame is out (sys.boot_completed) and the session's drive list is read with no drive
 // on its way; none of Android's keys is needed. Round 2 (S1): the list counts only once the boot's
-// first drive scan has happened (rcD's deferred-done), since the session's first list is empty
-// whatever is plugged in. Last in this file: it installs the process's platform.
+// first drive scan has happened, since the session's first list is empty whatever is plugged in;
+// the signal is the session's sys.thimsy.boot.deferred_done (rcD reaped, its waiting uevents
+// read), not rcD's deferred-done breadcrumb alone. Last in this file: it installs the platform.
 TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     compat_test::ScratchDir dir;
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
@@ -680,6 +744,8 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     mark("deferred-start");
     EXPECT_FALSE(nanoseam::romSeedReady());   // rcD is announcing the drives (D10cards)
     mark("deferred-done");
+    EXPECT_FALSE(nanoseam::romSeedReady());   // rcD done; the session has not read its events yet
+    property_set("sys.thimsy.boot.deferred_done", "1");
     EXPECT_TRUE(nanoseam::romSeedReady());    // scanned, no drive: internal storage, ready
     publish(drive("checking"));
     EXPECT_FALSE(nanoseam::romSeedReady());   // the games drive is being checked

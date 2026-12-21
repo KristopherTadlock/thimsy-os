@@ -1,0 +1,467 @@
+// Per-game Button Map labels (wiibmap53, NanoButtonLabels.h): each game's key, a label's cleaning, the
+// labels file (read, edit, the damaged and newer files left alone, atomic 0600 writes), the order of
+// the user's and Thimsy's labels, and where the file is.
+
+#include <gtest/gtest.h>
+
+#include <dirent.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#include "NanoButtonLabels.h"
+#include "NanoButtonMapReaders.h"
+#include "nano_test_fs.h"
+
+using namespace android;
+using namespace android::bmap;
+namespace L = android::bmap::labels;
+
+namespace {
+
+std::string realDir(const nanotest::TempDir& t) {
+    char buf[PATH_MAX];
+    return realpath(t.path().c_str(), buf) ? std::string(buf) : t.path();
+}
+
+void writeFile(const std::string& path, const std::string& text) {
+    for (size_t i = 1; i < path.size(); i++)
+        if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+std::string slurp(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+Context game(const std::string& emu, const std::string& sys, const std::string& core, const std::string& rom) {
+    Context c;
+    c.kind = Context::kGame;
+    c.emulator = emu;
+    c.systemId = sys;
+    c.core = core;
+    c.romPath = rom;
+    return c;
+}
+
+// A Wii or GameCube disc's header (id, Wii or GameCube magic).
+std::string disc(const std::string& id6, bool wii) {
+    std::string h(0x80, '\0');
+    h.replace(0, 6, id6);
+    const unsigned char wm[4] = {0x5D, 0x1C, 0x9E, 0xA3}, gm[4] = {0xC2, 0x33, 0x9F, 0x3D};
+    for (int i = 0; i < 4; i++) {
+        if (wii) h[0x18 + i] = (char)wm[i];
+        else h[0x1C + i] = (char)gm[i];
+    }
+    return h + std::string(0x100, '\0');
+}
+
+void le32(std::string* b, size_t o, uint32_t v) {
+    for (int i = 0; i < 4; i++) (*b)[o + i] = (char)((v >> (8 * i)) & 0xFF);
+}
+void le16(std::string* b, size_t o, uint32_t v) {
+    (*b)[o] = (char)(v & 0xFF);
+    (*b)[o + 1] = (char)((v >> 8) & 0xFF);
+}
+
+// A PBP (a PSP download game) whose PARAM.SFO names DISC_ID.
+std::string pbp(const std::string& discId) {
+    std::string sfo(20 + 16, '\0');
+    const std::string keys = std::string("DISC_ID") + '\0';
+    const std::string data = discId + '\0';
+    sfo.replace(0, 4, std::string("\0PSF", 4));
+    le32(&sfo, 8, (uint32_t)sfo.size());                   // key table
+    le32(&sfo, 12, (uint32_t)(sfo.size() + keys.size()));  // data table
+    le32(&sfo, 16, 1);
+    le16(&sfo, 20, 0);
+    le16(&sfo, 22, 0x0204);
+    le32(&sfo, 24, (uint32_t)data.size());
+    le32(&sfo, 28, (uint32_t)data.size());
+    le32(&sfo, 32, 0);
+    sfo += keys + data;
+    std::string head(40, '\0');
+    head.replace(0, 4, std::string("\0PBP", 4));
+    le32(&head, 8, 40);
+    le32(&head, 12, (uint32_t)(40 + sfo.size()));
+    return head + sfo;
+}
+
+}  // namespace
+
+// The key of each kind of game (case 1).
+TEST(ButtonLabels, GameKeys) {
+    nanotest::TempDir t("bmaplabels");
+    ReaderEnv e;
+    e.root = realDir(t);
+    writeFile(e.root + "/data/media/0/ROMs/wii/Galaxy.iso", disc("RMGE01", true));
+    writeFile(e.root + "/data/media/0/ROMs/gc/Melee.iso", disc("GALE01", false));
+    writeFile(e.root + "/data/media/0/ROMs/wiiware/Bit Trip.wad", std::string(64, '\0'));
+    writeFile(e.root + "/data/media/0/ROMs/psp/Game.pbp", pbp("ULUS10041"));
+    EXPECT_EQ("dolphin:RMG", L::gameKey(e, game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/Galaxy.iso"), nullptr));
+    EXPECT_EQ("dolphin:GAL", L::gameKey(e, game("dolphin", "gc", "", "/storage/emulated/0/ROMs/gc/Melee.iso"), nullptr));
+    // A .wad with no disc header: its system and file name.
+    EXPECT_EQ("wiiware:bit trip", L::gameKey(e, game("dolphin", "wiiware", "", "/storage/emulated/0/ROMs/wiiware/Bit Trip.wad"), nullptr));
+    EXPECT_EQ("psp:ULUS10041", L::gameKey(e, game("ppsspp", "psp", "", "/storage/emulated/0/ROMs/psp/Game.pbp"), nullptr));
+    EXPECT_EQ("psp:ULUS10041", L::gameKey(e, game("retroarch", "psp", "ppsspp", "/storage/emulated/0/ROMs/psp/Game.pbp"), nullptr));
+    // The three arcade cores share a set's key: the labels belong to its game buttons.
+    for (const char* core : {"fbneo", "mamearcade", "mame2003_plus"})
+        EXPECT_EQ("arcade:sf2", L::gameKey(e, game("retroarch", "arcade", core, "/storage/ABCD-1234/ROMs/arcade/sf2.zip"), nullptr));
+    // A file whose name is not a set name (spaces): the system and file key.
+    EXPECT_EQ("arcade:area 51", L::gameKey(e, game("retroarch", "arcade", "mamearcade", "/sdcard/ROMs/arcade/Area 51.chd"), nullptr));
+    // A ROM: system and file name, the same from internal storage and the card, in any case.
+    EXPECT_EQ("snes:super mario world",
+              L::gameKey(e, game("retroarch", "snes", "snes9x", "/sdcard/ROMs/snes/Super Mario World.sfc"), nullptr));
+    EXPECT_EQ("snes:super mario world",
+              L::gameKey(e, game("retroarch", "snes", "snes9x", "/storage/ABCD-1234/Games/SNES/super  MARIO world.smc"), nullptr));
+    // Every disc of a game shares its labels; an .m3u is its own stem.
+    EXPECT_EQ("psx:final fantasy vii",
+              L::gameKey(e, game("retroarch", "psx", "swanstation", "/sdcard/ROMs/psx/Final Fantasy VII (Disc 2).chd"), nullptr));
+    EXPECT_EQ("psx:final fantasy vii",
+              L::gameKey(e, game("retroarch", "psx", "swanstation", "/sdcard/ROMs/psx/Final Fantasy VII (CD 1).cue"), nullptr));
+    EXPECT_EQ("psx:final fantasy vii",
+              L::gameKey(e, game("retroarch", "psx", "swanstation", "/sdcard/ROMs/psx/Final Fantasy VII.m3u"), nullptr));
+    EXPECT_EQ("psx:final fantasy vii (usa)",
+              L::gameKey(e, game("retroarch", "psx", "swanstation", "/sdcard/ROMs/psx/Final Fantasy VII (USA) (Disc 3).chd"), nullptr));
+    // Not a disc number: kept.
+    EXPECT_EQ("psx:game (disc xy)", L::gameKey(e, game("retroarch", "psx", "x", "/sdcard/ROMs/psx/Game (Disc XY).chd"), nullptr));
+    EXPECT_EQ("psx:game (disc 0)", L::gameKey(e, game("retroarch", "psx", "x", "/sdcard/ROMs/psx/Game (Disc 0).chd"), nullptr));
+    EXPECT_EQ("psx:game (cd a)", L::gameKey(e, game("retroarch", "psx", "x", "/sdcard/ROMs/psx/Game (CD A).chd"), nullptr));
+    EXPECT_EQ("psx:game (disc 1 of)", L::gameKey(e, game("retroarch", "psx", "x", "/sdcard/ROMs/psx/Game (Disc 1 of).chd"), nullptr));
+    // The other disc forms (wiibmap53 review): "N of M" (TOSEC and many dumps), a disc or side letter;
+    // each disc and the game's .m3u share the key.
+    for (const char* f : {"Final Fantasy VII (Disc 1 of 3).chd", "Final Fantasy VII (Disk 2 of 3).cue",
+                          "Final Fantasy VII (Disc A).chd", "Final Fantasy VII (Side B).chd", "Final Fantasy VII.m3u"})
+        EXPECT_EQ("psx:final fantasy vii",
+                  L::gameKey(e, game("retroarch", "psx", "swanstation", std::string("/sdcard/ROMs/psx/") + f), nullptr)) << f;
+    EXPECT_EQ("psx:game (usa)", L::gameKey(e, game("retroarch", "psx", "x", "/sdcard/ROMs/psx/Game (USA) (Disc 2 of 2).chd"), nullptr));
+    // The ROM's own system (Context.keySystem) wins over the drawing's: a Game Gear game on Genesis Plus GX
+    // over the running game (the core's first system) keys as from Game Options (wiibmap53 review).
+    Context gg = game("retroarch", "genesis", "genesis_plus_gx", "/sdcard/ROMs/gamegear/Sonic.gg");
+    gg.keySystem = "gamegear";
+    EXPECT_EQ("gamegear:sonic", L::gameKey(e, gg, nullptr));
+    // Not known: nothing to edit.
+    Context unknown = game("dolphin", "wii", "", "");
+    unknown.gameUnknown = true;
+    EXPECT_EQ("", L::gameKey(e, unknown, nullptr));
+    Context browser;
+    browser.kind = Context::kBrowser;
+    browser.browserPkg = browser.package = "com.brave.browser";
+    EXPECT_EQ("", L::gameKey(e, browser, nullptr));
+    EXPECT_EQ("", L::gameKey(e, Context(), nullptr));
+    // An app with no ROM: its package.
+    Context app = game("", "pc", "", "");
+    app.package = "com.example.game";
+    EXPECT_EQ("app:com.example.game", L::gameKey(e, app, nullptr));
+}
+
+// A label as stored (case 2).
+TEST(ButtonLabels, CleanLabel) {
+    EXPECT_EQ("Spin attack", L::cleanLabel("  Spin   attack "));
+    EXPECT_EQ("Spin attack", L::cleanLabel("Spin\nattack"));
+    EXPECT_EQ("Spin attack", L::cleanLabel("Spin\t\tattack\r\n"));
+    EXPECT_EQ("Spinattack", L::cleanLabel(std::string("Spin\x01\x7f" "attack")));
+    EXPECT_EQ("", L::cleanLabel("   "));
+    EXPECT_EQ("", L::cleanLabel(""));
+    EXPECT_EQ("abcdefghijklmnopqrstuvwx", L::cleanLabel("abcdefghijklmnopqrstuvwxyz"));
+    // 24 characters, never cutting a character's bytes: Japanese (3 bytes each) and emoji (4).
+    std::string ja;
+    for (int i = 0; i < 30; i++) ja += "\xE3\x81\x82";   // あ
+    EXPECT_EQ(24u * 3, L::cleanLabel(ja).size());
+    std::string emoji;
+    for (int i = 0; i < 30; i++) emoji += "\xF0\x9F\x8E\xAE";   // 🎮
+    EXPECT_EQ(24u * 4, L::cleanLabel(emoji).size());
+    // A broken sequence's bytes are dropped; a line separator is a space.
+    EXPECT_EQ("ab", L::cleanLabel(std::string("a\xE3\x81" "b")));
+    EXPECT_EQ("a b", L::cleanLabel("a\xE2\x80\xA8" "b"));
+}
+
+// Groups and the order of the labels (case 4).
+TEST(ButtonLabels, GroupsAndPriority) {
+    EXPECT_EQ("Nunchuk/Stick", L::groupOf("Nunchuk/Stick/Up"));
+    EXPECT_EQ("Swing", L::groupOf("Swing/Forward"));
+    EXPECT_EQ("Swing", L::groupOf("Swing/Backward"));
+    EXPECT_EQ("D-Pad", L::groupOf("D-Pad/Left"));
+    EXPECT_EQ("Classic/Left Stick", L::groupOf("Classic/Left Stick/Right"));
+    EXPECT_EQ("GCPad/Main Stick", L::groupOf("GCPad/Main Stick/Up"));
+    EXPECT_EQ("stick-l", L::groupOf("stick-l:up"));
+    EXPECT_EQ("dpad", L::groupOf("dpad-down"));
+    EXPECT_EQ("Shake", L::groupOf("Shake"));
+    EXPECT_EQ("Buttons/A", L::groupOf("Buttons/A"));
+    EXPECT_EQ("name:Up", L::groupOf("name:Up"));
+    EXPECT_EQ("pad:l2", L::groupOf("pad:l2"));
+    L::LabelMap m = {{"D-Pad", "Items"}, {"D-Pad/Up", "Midna"}, {"Classic/Triggers/L-Analog", "Item"}};
+    ASSERT_NE(nullptr, L::lookup(m, "D-Pad/Up"));
+    EXPECT_EQ("Midna", *L::lookup(m, "D-Pad/Up"));
+    EXPECT_EQ("Items", *L::lookup(m, "D-Pad/Down"));
+    EXPECT_EQ(nullptr, L::lookup(m, "Buttons/A"));
+    // An alias: the Classic Controller's L and its analog half are one row.
+    EXPECT_EQ("Item", *L::lookup(m, "Classic/Triggers/L", {"Classic/Triggers/L-Analog"}));
+    // The GameCube pad's ids never meet a Wii Remote's.
+    EXPECT_EQ(nullptr, L::lookup(m, "GCPad/D-Pad/Up"));
+}
+
+// The file (case 3).
+TEST(ButtonLabels, Store) {
+    nanotest::TempDir t("bmaplabels");
+    const std::string path = realDir(t) + "/nano_button_labels.json";
+    L::LabelMap m;
+    EXPECT_EQ(L::Status::kMissing, L::readLabels(path, "dolphin:RMG", &m));
+    EXPECT_TRUE(m.empty());
+    L::Edit e;
+    e.game = "dolphin:RMG";
+    e.control = "Shake";
+    e.text = "  Spin   attack ";
+    e.title = "Super Mario Galaxy";
+    e.rom = "/storage/ABCD-1234/roms/wii/Super Mario Galaxy.rvz";
+    e.now = 1765900000;
+    ASSERT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    struct stat st;
+    ASSERT_EQ(0, stat(path.c_str(), &st));
+    EXPECT_EQ(0600u, st.st_mode & 0777);
+    EXPECT_NE(0, access((path + ".tmp").c_str(), F_OK));   // no temporary file left
+    EXPECT_EQ(L::Status::kOk, L::readLabels(path, "dolphin:RMG", &m));
+    EXPECT_EQ(1u, m.size());
+    EXPECT_EQ("Spin attack", m["Shake"]);
+    e.control = "Buttons/A";
+    e.text = "Jump";
+    ASSERT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    L::readLabels(path, "dolphin:RMG", &m);
+    EXPECT_EQ(2u, m.size());
+    EXPECT_EQ(L::Status::kOk, L::readLabels(path, "dolphin:SB4", &m));
+    EXPECT_TRUE(m.empty());
+    const std::string text = slurp(path);
+    EXPECT_NE(std::string::npos, text.find("\"title\": \"Super Mario Galaxy\""));
+    EXPECT_NE(std::string::npos, text.find("\"rom\": \"/storage/ABCD-1234/roms/wii/Super Mario Galaxy.rvz\""));
+    EXPECT_NE(std::string::npos, text.find("\"updated\": 1765900000"));
+    // An empty label removes it; the last one removes the game's item.
+    e.text = "";
+    ASSERT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    L::readLabels(path, "dolphin:RMG", &m);
+    EXPECT_EQ(1u, m.size());
+    EXPECT_EQ(0u, m.count("Buttons/A"));
+    e.control = "Shake";
+    ASSERT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    EXPECT_EQ(std::string::npos, slurp(path).find("dolphin:RMG"));
+    // Reset all of a game.
+    e.text = "Spin";
+    L::writeEdit(path, e);
+    e.control = "IR";
+    e.text = "Aim";
+    L::writeEdit(path, e);
+    L::Edit other = e;
+    other.game = "snes:super mario world";
+    other.control = "btn-b";
+    other.text = "Jump";
+    L::writeEdit(path, other);
+    L::Edit reset;
+    reset.game = "dolphin:RMG";
+    reset.resetGame = true;
+    ASSERT_EQ(L::Status::kOk, L::writeEdit(path, reset));
+    L::readLabels(path, "dolphin:RMG", &m);
+    EXPECT_TRUE(m.empty());
+    L::readLabels(path, "snes:super mario world", &m);
+    EXPECT_EQ("Jump", m["btn-b"]);
+    // No game key: nothing.
+    L::Edit none;
+    none.control = "Shake";
+    none.text = "x";
+    EXPECT_EQ(L::Status::kNoGame, L::writeEdit(path, none));
+}
+
+TEST(ButtonLabels, UnknownFieldsKeptAndNewerAndDamagedFilesLeftAlone) {
+    nanotest::TempDir t("bmaplabels");
+    const std::string path = realDir(t) + "/labels.json";
+    writeFile(path, "{\"version\":1,\"note\":\"mine\",\"items\":[{\"game\":\"arcade:sf2\",\"color\":\"red\","
+                    "\"labels\":{\"button1\":\"Jab\"}}]}");
+    L::Edit e;
+    e.game = "arcade:sf2";
+    e.control = "button2";
+    e.text = "Strong";
+    ASSERT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    const std::string text = slurp(path);
+    EXPECT_NE(std::string::npos, text.find("\"note\": \"mine\""));
+    EXPECT_NE(std::string::npos, text.find("\"color\": \"red\""));
+    L::LabelMap m;
+    L::readLabels(path, "arcade:sf2", &m);
+    EXPECT_EQ("Jab", m["button1"]);
+    EXPECT_EQ("Strong", m["button2"]);
+    // A newer Thimsy's file: read, never written.
+    const std::string v2 = "{\"version\":2,\"items\":[{\"game\":\"arcade:sf2\",\"labels\":{\"button1\":\"Jab\"}}]}";
+    writeFile(path, v2);
+    EXPECT_EQ(L::Status::kNewer, L::readLabels(path, "arcade:sf2", &m));
+    EXPECT_EQ("Jab", m["button1"]);
+    EXPECT_EQ(L::Status::kNewer, L::writeEdit(path, e));
+    EXPECT_EQ(v2, slurp(path));
+    // A damaged file: no labels, and never written over (byte for byte as it was).
+    const std::string bad = "{\"version\":1,\"items\":[{\"game\":\"arcade:sf2\",";
+    writeFile(path, bad);
+    EXPECT_EQ(L::Status::kDamaged, L::readLabels(path, "arcade:sf2", &m));
+    EXPECT_TRUE(m.empty());
+    EXPECT_EQ(L::Status::kDamaged, L::writeEdit(path, e));
+    EXPECT_EQ(bad, slurp(path));
+    writeFile(path, "{\"items\": 5}");
+    EXPECT_EQ(L::Status::kDamaged, L::writeEdit(path, e));
+    // Past the 4 MB bound: left alone.
+    writeFile(path, "{\"items\":[],\"pad\":\"" + std::string(L::kMaxFileBytes, 'x') + "\"}");
+    EXPECT_EQ(L::Status::kDamaged, L::readLabels(path, "arcade:sf2", &m));
+    EXPECT_EQ(L::Status::kDamaged, L::writeEdit(path, e));
+    // The texts a failed save shows.
+    EXPECT_EQ(std::string("Your labels file could not be read; nothing was changed"), L::statusText(L::Status::kDamaged));
+    EXPECT_EQ(std::string("Labels file is from a newer Thimsy; not changed"), L::statusText(L::Status::kNewer));
+}
+
+TEST(ButtonLabels, ApplyEditOnText) {
+    std::string out;
+    L::Edit e;
+    e.game = "app:com.example";
+    e.control = "btn-a";
+    e.text = "Fire";
+    ASSERT_EQ(L::Status::kOk, L::applyEdit("", false, e, &out));
+    L::LabelMap m;
+    EXPECT_EQ(L::Status::kOk, L::parseLabels(out, "app:com.example", &m));
+    EXPECT_EQ("Fire", m["btn-a"]);
+    // A second copy of the game's item (a hand edit) is merged into the first.
+    const std::string twice = "{\"items\":[{\"game\":\"g\",\"labels\":{\"a\":\"1\"}},{\"game\":\"g\",\"labels\":{\"b\":\"2\"}}]}";
+    e.game = "g";
+    e.control = "c";
+    e.text = "3";
+    ASSERT_EQ(L::Status::kOk, L::applyEdit(twice, true, e, &out));
+    L::parseLabels(out, "g", &m);
+    EXPECT_EQ(3u, m.size());
+    EXPECT_EQ(out.find("\"game\": \"g\""), out.rfind("\"game\": \"g\""));
+}
+
+// An empty or blank file is no file (wiibmap53 review): a write the card lost holds nothing, and it must
+// not lock every label for good. The first save starts it again.
+TEST(ButtonLabels, EmptyFileIsNoFile) {
+    nanotest::TempDir t("bmaplabels");
+    const std::string path = realDir(t) + "/labels.json";
+    for (const char* text : {"", "  \n\t\r\n"}) {
+        writeFile(path, text);
+        L::LabelMap m;
+        EXPECT_EQ(L::Status::kMissing, L::readLabels(path, "arcade:sf2", &m));
+        EXPECT_TRUE(m.empty());
+        L::Edit e;
+        e.game = "arcade:sf2";
+        e.control = "button1";
+        e.text = "Jab";
+        ASSERT_EQ(L::Status::kOk, L::writeEdit(path, e));
+        EXPECT_EQ(L::Status::kOk, L::readLabels(path, "arcade:sf2", &m));
+        EXPECT_EQ("Jab", m["button1"]);
+    }
+    // Not JSON, though: still damaged and left as it is.
+    writeFile(path, "x");
+    L::Edit e;
+    e.game = "arcade:sf2";
+    e.control = "button1";
+    e.text = "Jab";
+    EXPECT_EQ(L::Status::kDamaged, L::writeEdit(path, e));
+    EXPECT_EQ("x", slurp(path));
+}
+
+// An edit that changes nothing writes nothing: a reset (one row or all) with no file makes no file.
+TEST(ButtonLabels, NoFileMadeForNothing) {
+    nanotest::TempDir t("bmaplabels");
+    const std::string path = realDir(t) + "/labels.json";
+    L::Edit e;
+    e.game = "arcade:sf2";
+    e.control = "button1";
+    EXPECT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    EXPECT_NE(0, access(path.c_str(), F_OK));
+    e.resetGame = true;
+    EXPECT_EQ(L::Status::kOk, L::writeEdit(path, e));
+    EXPECT_NE(0, access(path.c_str(), F_OK));
+    EXPECT_NE(0, access((path + ".tmp").c_str(), F_OK));
+}
+
+// One row's edit clears what would still show over it (wiibmap53 review), through Edit.alsoRemove.
+TEST(ButtonLabels, RowEditsClearWhatWouldShow) {
+    nanotest::TempDir t("bmaplabels");
+    const std::string path = realDir(t) + "/labels.json";
+    auto put = [&](const std::string& control, const std::string& text, const std::vector<std::string>& also) {
+        L::Edit e;
+        e.game = "dolphin:RZD";
+        e.control = control;
+        e.text = text;
+        e.alsoRemove = also;
+        return L::writeEdit(path, e);
+    };
+    auto user = [&]() {
+        L::LabelMap m;
+        L::readLabels(path, "dolphin:RZD", &m);
+        return m;
+    };
+    // Twilight Princess: the user puts "Items" on D-pad Up, so the four directions fold into one "D-Pad"
+    // row. Editing that row writes "D-Pad" and removes Up's own label, so all four show the new text.
+    ASSERT_EQ(L::Status::kOk, put("D-Pad/Up", "Items", {}));
+    std::vector<std::string> also = L::clearFor(user(), "D-Pad", {}, false);
+    EXPECT_EQ(std::vector<std::string>({"D-Pad/Up"}), also);
+    ASSERT_EQ(L::Status::kOk, put("D-Pad", "Item slots", also));
+    L::LabelMap m = user();
+    EXPECT_EQ(1u, m.size());
+    EXPECT_EQ("Item slots", *L::lookup(m, "D-Pad/Up"));
+    EXPECT_EQ("Item slots", *L::lookup(m, "D-Pad/Left"));
+    // Resetting a direction whose label comes from the group removes the group's: Thimsy's shows again.
+    EXPECT_TRUE(L::userLabelFromGroup(m, "D-Pad/Left", {}));
+    EXPECT_FALSE(L::userLabelFromGroup(m, "D-Pad", {}));
+    also = L::clearFor(m, "D-Pad/Left", {}, true);
+    EXPECT_EQ(std::vector<std::string>({"D-Pad"}), also);
+    ASSERT_EQ(L::Status::kOk, put("D-Pad/Left", "", also));
+    EXPECT_TRUE(user().empty());
+    // A "Swing" label shown on the split "Swing forward" row: its reset removes "Swing".
+    ASSERT_EQ(L::Status::kOk, put("Swing", "Slash", {}));
+    ASSERT_EQ(L::Status::kOk, put("Shake", "Spin", {}));
+    also = L::clearFor(user(), "Swing/Forward", {}, true);
+    EXPECT_EQ(std::vector<std::string>({"Swing"}), also);
+    // Editing it (not a reset) keeps the group's label: the row gets its own.
+    EXPECT_TRUE(L::clearFor(user(), "Swing/Forward", {}, false).empty());
+    ASSERT_EQ(L::Status::kOk, put("Swing/Forward", "", also));
+    m = user();
+    EXPECT_EQ(1u, m.size());
+    EXPECT_EQ("Spin", m["Shake"]);
+    // Resetting a folded row removes its directions' own labels too.
+    ASSERT_EQ(L::Status::kOk, put("Nunchuk/Stick/Up", "Walk", {}));
+    ASSERT_EQ(L::Status::kOk, put("Nunchuk/Stick/Down", "Back", {}));
+    also = L::clearFor(user(), "Nunchuk/Stick", {}, true);
+    EXPECT_EQ(2u, also.size());
+    ASSERT_EQ(L::Status::kOk, put("Nunchuk/Stick", "", also));
+    EXPECT_EQ(1u, user().size());
+    // An alias's label goes with its row: the Classic Controller's L and its analog half.
+    ASSERT_EQ(L::Status::kOk, put("Classic/Triggers/L-Analog", "Item", {}));
+    also = L::clearFor(user(), "Classic/Triggers/L", {"Classic/Triggers/L-Analog"}, true);
+    EXPECT_EQ(std::vector<std::string>({"Classic/Triggers/L-Analog"}), also);
+    ASSERT_EQ(L::Status::kOk, put("Classic/Triggers/L", "", also));
+    EXPECT_EQ(1u, user().size());
+    // An anchor group: "dpad" folds "dpad-up" ...
+    L::LabelMap a = {{"dpad-up", "Jump"}, {"btn-a", "Fire"}};
+    EXPECT_EQ(std::vector<std::string>({"dpad-up"}), L::clearFor(a, "dpad", {}, false));
+    EXPECT_TRUE(L::clearFor(a, "btn-a", {}, true).empty());
+}
+
+// A newer Thimsy's file is not moved to the card (wiibmap53 review): merged into the card's version 1
+// file it would lose the guard that keeps this Thimsy from writing it.
+TEST(ButtonLabels, FileMovable) {
+    EXPECT_TRUE(L::fileMovable("{\"version\":1,\"items\":[]}"));
+    EXPECT_TRUE(L::fileMovable("{\"items\":[]}"));
+    EXPECT_FALSE(L::fileMovable("{\"version\":2,\"items\":[]}"));
+    EXPECT_FALSE(L::fileMovable("{\"items\":5}"));
+    EXPECT_FALSE(L::fileMovable("{\"items\":["));
+}
+
+// Where the file is (case 5).
+TEST(ButtonLabels, Path) {
+    EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath(""));
+    EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath("relative"));
+    EXPECT_EQ("/storage/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE/"));
+    // drastic-nano reads as root: the card's own mount, internal storage's media folder.
+    EXPECT_EQ("/mnt/media_rw/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE", true));
+    EXPECT_EQ("/data/media/0/ES-DE/nano/button_labels.json", L::labelsPath("/storage/emulated/0/ES-DE", true));
+}

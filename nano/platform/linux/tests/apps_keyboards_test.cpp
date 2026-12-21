@@ -30,11 +30,16 @@ TEST(LinuxApps, ForceStopsAndGrantsChangeNothing) {
     nanoseam::apps::forceStop("com.retroarch.aarch64");
     EXPECT_EQ(nanoseam::apps::forceStopWithin("com.retroarch.aarch64", 15000), 0);
     nanoseam::apps::allowAllFilesAccess("com.retroarch.aarch64");
+    // No Android app to start on a panel: the Control Center's launches change nothing here.
+    nanoseam::apps::launchReplacing("com.old.app", "com.new.app");
+    nanoseam::apps::launchOnDisplay("com.old.app", "com.new.app", 2);
+    EXPECT_FALSE(nanoseam::apps::appPresent("com.new.app"));
 }
 
 TEST(LinuxKeyboards, NoAndroidInputMethods) {
     EXPECT_TRUE(nanoseam::keyboards::select("com.example/.Ime"));
     EXPECT_EQ(nanoseam::keyboards::currentLine(), "");
     EXPECT_EQ(nanoseam::keyboards::enabledList(), "");
+    EXPECT_EQ(nanoseam::keyboards::defaultId(), "");
     nanoseam::keyboards::reset();
 }
