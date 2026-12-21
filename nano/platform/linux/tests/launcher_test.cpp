@@ -1795,14 +1795,16 @@ TEST_F(LauncherTest, SwitchFromHandshakeSendsNext) {
     ASSERT_TRUE(writeExecutable(dir_ / "ppsspp", "#!/bin/sh\nexit 0\n"));
     options.definitions = &defs;
     l = make();
-    l->commit(LaunchTuple().romPath("/r/a.iso").app("org.ppsspp.ppsspp"));
+    // A commit writes only the keys it names (the property store is the process's): the RetroArch
+    // core above is cleared as overlayLaunchGame's standalone tuple and overlayLaunchPackage do.
+    l->commit(LaunchTuple().romPath("/r/a.iso").core("").app("org.ppsspp.ppsspp"));
     requests.clear();
     ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
     EXPECT_EQ(requests, (std::vector<std::string>{"next"}));
     ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
     EXPECT_EQ(v.getString("definition"), "ppsspp");
     // Plan refusal: stage close, no next.
-    l->commit(LaunchTuple().app("org.nosuch.app"));
+    l->commit(LaunchTuple().romPath("").core("").app("org.nosuch.app"));
     requests.clear();
     EXPECT_FALSE(l->switchFromHandshake(&err));
     EXPECT_TRUE(requests.empty());
