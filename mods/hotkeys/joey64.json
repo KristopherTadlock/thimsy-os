@@ -51,19 +51,87 @@
       "players": [
         {
           "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35",
-          "name": "Thimsy Player 1"
+          "name": "Thimsy Player 1",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
         },
         {
           "descriptor": "63a73400230e9f5a500c46059b938258c80a3140",
-          "name": "Thimsy Player 2"
+          "name": "Thimsy Player 2",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
         },
         {
           "descriptor": "ebaf89b91a42c95a85e2ae083dfe15080a16ed49",
-          "name": "Thimsy Player 3"
+          "name": "Thimsy Player 3",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
         },
         {
           "descriptor": "70f9eb3877ee4ad33378289473a93ebe27780933",
-          "name": "Thimsy Player 4"
+          "name": "Thimsy Player 4",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
         }
       ]
     },

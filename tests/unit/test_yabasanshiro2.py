@@ -235,6 +235,97 @@ class YabaSanshiro2Hotkeys(util.TestCase):
         finally:
             shutil.rmtree(top, ignore_errors=True)
 
+    def test_0012_patch_applies_to_the_expected_shape_and_refuses_twice(self):
+        """0012 on a stand-in Yabause.kt with every anchor it edits (CRLF, as
+        the source), like 0005's test: the filter, the held-key release,
+        the player-1 fallback attach, and the no-stored-device-present
+        allow-through are all in the result; a second run and a file
+        without the anchors are refused."""
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("python3") or not shutil.which("bash"):
+            self.skipTest("needs bash and python3")
+        top = tempfile.mkdtemp(prefix="thimsy-yaba0012-")
+        try:
+            d = os.path.join(top, "yabause/src/android/app/src/main/java/org/uoyabause/android")
+            os.makedirs(d)
+            kt = os.path.join(d, "Yabause.kt")
+            src = ("class Yabause {\r\n"
+                   "    override fun onInputDeviceAdded(i: Int) {\r\n"
+                   "        updateInputDevice()\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    override fun onInputDeviceRemoved(i: Int) {\r\n"
+                   "        updateInputDevice()\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    override fun onInputDeviceChanged(i: Int) {}\r\n"
+                   "\r\n"
+                   "    override fun onGenericMotionEvent(event: MotionEvent): Boolean {\r\n"
+                   "        return super.onGenericMotionEvent(event)\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    override fun dispatchKeyEvent(event: KeyEvent): Boolean {\r\n"
+                   "        val action = event.action\r\n"
+                   "        val keyCode = event.keyCode\r\n"
+                   "\r\n"
+                   "        return super.dispatchKeyEvent(event)\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    private var menuShowing = false\r\n"
+                   "\r\n"
+                   "    fun updateInputDevice() {\r\n"
+                   "        if (padManager.getDeviceCount() > 0 && selInputdevice != \"-1\") {\r\n"
+                   "            pad.show(false)\r\n"
+                   "            Log.d(TAG, \"ScreenPad Disable\")\r\n"
+                   "            padManager.setPlayer1InputDevice(selInputdevice)\r\n"
+                   "            for (inputType in 0 until padManager.getDeviceCount()) {\r\n"
+                   "                if (padManager.getId(inputType) == selInputdevice) {\r\n"
+                   "                    navPadDevice.title = padManager.getName(inputType)\r\n"
+                   "                }\r\n"
+                   "            }\r\n"
+                   "        }\r\n"
+                   "    }\r\n"
+                   "}\r\n")
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write(src)
+            script = os.path.join(PATCHES, "0012-players-follow-their-device.sh")
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = util.slurp(kt, text=True)
+            with open(kt, "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "only CRLF line ends")
+            # The filter is at the top of both dispatch paths, held
+            # releases pass, and removal releases before re-attaching.
+            self.assertLess(out.index("val thimsyHeld"), out.index("return super.dispatchKeyEvent(event)"))
+            self.assertIn("if (!thimsyAllowInput(event.deviceId)) return true", out)
+            self.assertLess(out.index("thimsyReleaseHeld(i)"), out.index("override fun onInputDeviceChanged"))
+            self.assertIn("override fun onInputDeviceChanged(i: Int) {\n"
+                          "        thimsyDescriptorsAt = 0", out)
+            # No stored device connected: input is allowed through
+            # (Controller Enable Off), and player 1 attaches to the
+            # fallback pad without the preference being written.
+            self.assertIn("!thimsyAnyStoredPresent", out)
+            self.assertIn('pads.firstOrNull { it.name == "Thimsy Player 1" }', out)
+            self.assertIn("val thimsyEffectiveP1 = thimsyFallbackP1(selInputdevice) ?: selInputdevice", out)
+            self.assertIn("padManager.setPlayer1InputDevice(thimsyEffectiveP1)", out)
+            self.assertNotIn("putString(\"pref_player1_inputdevice\"", out)
+            # Helpers land before the menu state, as 0005's do.
+            self.assertLess(out.index("private fun thimsyAllowInput"),
+                            out.index("private var menuShowing = false"))
+            # A second run refuses (already patched), and a file without
+            # the anchors is refused.
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write("class Yabause {\r\n}\r\n")
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
     def test_save_and_load_run_off_the_ui_thread_and_load_respects_hardcore(self):
         body = read("patches", self.PATCH)
         save = body[body.index("private fun thimsySaveState()"):body.index("private fun thimsyLoadState()")]

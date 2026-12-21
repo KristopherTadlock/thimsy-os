@@ -46,16 +46,13 @@ Each emulator has its own hotkeys, or none. A per-emulator **profile** turns the
 
 ## Players: Thimsy's hotkeys are player 1's; emulator binds are unchanged
 
-**Written on padmerge56 (PR #145, 2026-12-20), not shipped yet:**
-the phases 1-9 and 11 code and docs of `player_slots_plan.md` are in
-the branch as patch text and host-side files (planner and
+**Implemented on padmerge56 (PR #145, 2026-12-20), not shipped yet:**
+phases 1-9 and 11 of `player_slots_plan.md` are in the branch (planner and
 PadSlots core, EventHub slot numbering, gammapad's slot devices, gate,
 merger, force feedback, identify/Vibrate and slots file, player-1
 menu/hotkey filters, the External Controllers screen, Nano's
 readers/runners/settings, provisioning including the RetroArch multitap
-table, docs and release notes), but the AOSP side is not yet applied
-to a tree, built, or tested on device; host tests cover extracted/new
-code only. Dolphin is config-only by the
+table, docs and release notes), host-tested. Dolphin is config-only by the
 owner's decision (no Dolphin patch; build 3 stands, and Wii Remotes 2-4
 stay connected while their player is absent - `player_slots_plan.md`
 section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8, but
@@ -74,14 +71,6 @@ which controller is which player: player 1 can give a controller another
 number there, press **Vibrate** (Y) on its row to buzz just that controller,
 and a button pressed on any controller lights its own row (the fallback for
 a controller with no motor). Only player 1 drives that screen.
-
-**Known limit, Controller Enable stored Off:** there are then no Thimsy
-Player devices, but Nano still writes the player bindings below, so an
-emulator bound to a stored slot descriptor may see no matching pad: with
-YabaSanshiro 2 build 8, patch 0012 drops the raw built-in pad entirely, and
-M64Plus FZ's `playerMap` / Joey64's bound pads have no matching device.
-Turn Controller Enable on to get players; gating the player rules on
-`persist.gammaos.gamepad.enable` is not done yet.
 
 - **Thimsy's own hotkeys and menus belong to player 1.** The chords above,
   the Quick Menu, Nano's and Android's menus: player 1 only. A player 2
@@ -266,7 +255,7 @@ Nano applies every profile's `provision` rules on a background thread when it st
 | `append` | Like `add`, and also adds the value to a setting bound to something else, joined with `"separator"`. Use it where the emulator takes several bindings for one action |
 | `ifUnset` | Only sets a missing setting. The DS emulators' display defaults use it, so an owner's choice stays |
 | `set` | Always sets it |
-| `onceIfDefault` | Player bindings (`player_slots_plan.md` §15): sets it once, only where the key is missing, empty or still a listed default (`"defaults": {key: [default, ...]}`), and records it either way in the same `<file>#once` sidecar, so a value the user set is never replaced and a recorded key is never written again |
+| `onceIfDefault` | Player bindings (`player_slots_plan.md` §15): sets it once, only where the key is missing, empty or still a listed default (`"defaults": {key: [default, ...]}`), and records it either way in the same `<file>#once` sidecar, so a value the user set is never replaced and a recorded key is never written again. With Controller Enable stored Off there are no Thimsy Player slot devices, so player-binding rules (these, the section/player/slot formats, and YabaSanshiro 2's player-1 `once`) neither write nor record; turning it on provisions them then |
 | `once` | Sets it whatever it holds, once (owner54-6: the emulators' sharp-bilinear shader settings). Recorded in Nano's ownership sidecar under `<file>#once` before the file is written (a setting that can't be recorded is not written), and never set again, so a pick the user makes later, or a key the app removes when the option goes off, stays. A missing file never clears the record (at boot app data and storage are not mounted yet), so after a Clear Data or a reinstall the app keeps its own default. With no sidecar nothing is set, and a write that fails puts the record back |
 
 **Formats:**
@@ -279,8 +268,8 @@ Nano applies every profile's `provision` rules on a background thread when it st
 | `xml_prefs` | Android SharedPreferences | `"type"`: `int`, `long`, `boolean`, `string`, or `set` (a one-string set, only ever added). An `int` of 0 counts as unbound |
 | `json_keys` | A JSON object (Joey64's `files/video/all.json`) | Top-level keys, `once` or `onceIfDefault`; a file that is not a JSON object is left alone, its other keys kept |
 | `melonds_mapper` | melonDS for Android `controller_config.json` | `"binds"`: input name → keycode. Set only where the input has no assignment and the keycode is free (in either of its assignments, alone or in a chord) |
-| `ini_section` | A whole `[section]` (Dolphin's `[GCPadN]` / `[WiimoteN]`) | `onceIfDefault` for a section: written only where the section is missing or holds nothing but `Device`/`Source` keys; anything else (including a section equal to the emulator's own default, e.g. Dolphin's `LoadDefaults` output with `Rumble/Motor` - that case is deferred, no default-section fixture yet) is the user's: recorded and left exactly as it is (migrating only its `Device` line is deferred to the slots56 phase) |
-| `json_players` | Joey64's `files/controls/all.json` | `"players"`: descriptor + name per player; fills a player still `builtin` (player 1), `none` or missing, keeps a player the user set and every other field. No template: Nano never invents the file (the first-run hook writes the complete new-install file) |
+| `ini_section` | A whole `[section]` (Dolphin's `[GCPadN]` / `[WiimoteN]`) | `onceIfDefault` for a section: written only where the section is missing, already equals the wanted section, or is Dolphin's own default section (nothing but `Device`/`Source`/`Rumble/Motor`, Source still None or the wanted value, rumble still Dolphin's Device Sensors motor or the wanted value); anything else is the user's: recorded and left exactly as it is (migrating only its `Device` line is the slots56 migration's job) |
+| `json_players` | Joey64's `files/controls/all.json` | `"players"`: descriptor, name, full button map and stick per player; fills a player still `builtin` (player 1), `none` or missing (appended players are complete entries, and a bound player gets the map/stick for whatever it does not already name), keeps a player the user set, buttons it names (cleared ones included) and every other field. No template: Nano never invents the file (the first-run hook writes the complete new-install file) |
 | `json_slots` | hakuX's `files/controllers.json` | `"slots"`: fills only slots still in `auto` mode; `device` or `off` slots stay |
 
 The user's own bindings are never replaced in `add` mode: a hotkey whose setting the user bound to something else stays theirs.

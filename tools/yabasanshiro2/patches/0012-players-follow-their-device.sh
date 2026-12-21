@@ -23,6 +23,26 @@
 #   (synthetic ACTION_UP through padManager.onKeyUp, while the old pad is
 #   still selected) so no Saturn button sticks, then updateInputDevice().
 #
+# The stored descriptors must not lock the player out when no slot device
+# exists to match them (PR #145 review, thread 5): with Controller Enable
+# stored Off there are no Thimsy Player devices at all, and a slot whose
+# phys was overwritten carries a different descriptor. Filtering alone
+# would leave the raw pad unable to drive even the menu, and PadManager
+# would still not route it to player 1 (selectedDeviceId -1 for an absent
+# descriptor). So:
+#
+# - updateInputDevice() attaches player 1 to a fallback pad for the
+#   session when the stored player-1 descriptor is not connected: the
+#   device named "Thimsy Player 1" if there is one (the phys case), else
+#   the first connected gamepad/joystick that is not player 2's stored
+#   device. The preference is not written, so the stored slot device takes
+#   player 1 back as soon as it appears (onInputDeviceAdded/Changed re-run
+#   updateInputDevice()). An on-screen pad pick ("-1") and an unset
+#   preference ("65535", upstream's first-run pick) get no fallback.
+# - thimsyAllowInput() also lets every gamepad through when no connected
+#   device carries a stored descriptor (upstream behaviour), and always
+#   lets the fallback pad through.
+#
 # Keyboard-source input is never filtered by descriptor: a device with no
 # gamepad/joystick source (Thimsy's virtual keyboard sending F2-F8, patch
 # 0005; a real keyboard) keeps its existing path. If neither descriptor is
@@ -72,7 +92,8 @@ hook = lines(
 )
 data = data.replace(anchor, anchor + hook)
 
-# 3. Release held keys before the removal re-attaches the pads.
+# 3. Release held keys before the removal re-attaches the pads; a changed
+#    device (its descriptor rewritten) re-attaches too.
 anchor = lines(
     "    override fun onInputDeviceRemoved(i: Int) {",
     "        updateInputDevice()",
@@ -98,15 +119,64 @@ data = data.replace(anchor, lines(
     "        updateInputDevice()",
     "    }",
 ))
+anchor = lines("    override fun onInputDeviceChanged(i: Int) {}")
+assert data.count(anchor) == 1, "Yabause.kt: not the expected onInputDeviceChanged"
+data = data.replace(anchor, lines(
+    "    override fun onInputDeviceChanged(i: Int) {",
+    "        thimsyDescriptorsAt = 0  // Thimsy (0012): a rewritten descriptor",
+    "        updateInputDevice()",
+    "    }",
+))
 
-# 4. The helpers, before the menu's state (patch 0005's anchor).
+# 4. Player 1's fallback pad in updateInputDevice(): attach it (and name it
+#    in the menu) when the stored descriptor is not connected, without
+#    writing the preference.
+anchor = lines(
+    "        if (padManager.getDeviceCount() > 0 && selInputdevice != \"-1\") {",
+    "            pad.show(false)",
+    "            Log.d(TAG, \"ScreenPad Disable\")",
+    "            padManager.setPlayer1InputDevice(selInputdevice)",
+    "            for (inputType in 0 until padManager.getDeviceCount()) {",
+    "                if (padManager.getId(inputType) == selInputdevice) {",
+)
+assert data.count(anchor) == 1, "Yabause.kt: not the expected updateInputDevice"
+data = data.replace(anchor, lines(
+    "        // Thimsy (0012): the stored player-1 device is not connected",
+    "        // (Controller Enable Off, a rewritten slot descriptor): attach a",
+    "        // fallback pad for the session, preference untouched.",
+    "        val thimsyEffectiveP1 = thimsyFallbackP1(selInputdevice) ?: selInputdevice",
+    "        if (padManager.getDeviceCount() > 0 && selInputdevice != \"-1\") {",
+    "            pad.show(false)",
+    "            Log.d(TAG, \"ScreenPad Disable\")",
+    "            padManager.setPlayer1InputDevice(thimsyEffectiveP1)",
+    "            for (inputType in 0 until padManager.getDeviceCount()) {",
+    "                if (padManager.getId(inputType) == thimsyEffectiveP1) {",
+))
+
+# 5. The helpers, before the menu's state (patch 0005's anchor).
 anchor = lines("    private var menuShowing = false")
 assert data.count(anchor) == 1, "Yabause.kt: no menuShowing field"
 helpers = lines(
     "    // Thimsy (0012): players follow their device (padmerge56 section 15.9).",
     "    private var thimsyDescriptors: Set<String> = emptySet()",
     "    private var thimsyDescriptorsAt = 0L",
+    "    private var thimsyAnyStoredPresent = false",
+    "    private var thimsyFallbackDescriptor: String? = null",
     "    private val thimsyHeldKeys = mutableMapOf<Int, MutableMap<Int, Int>>()",
+    "",
+    "    // Mask equality, not any-bit: SOURCE_GAMEPAD (0x401) shares its class",
+    "    // bit with SOURCE_KEYBOARD (0x101), so a keyboard would otherwise",
+    "    // count as a gamepad and be filtered.",
+    "    private fun thimsyIsGamepad(device: android.view.InputDevice): Boolean =",
+    "        device.sources and android.view.InputDevice.SOURCE_GAMEPAD ==",
+    "                android.view.InputDevice.SOURCE_GAMEPAD ||",
+    "            device.sources and android.view.InputDevice.SOURCE_JOYSTICK ==",
+    "                android.view.InputDevice.SOURCE_JOYSTICK",
+    "",
+    "    private fun thimsyConnectedGamepads(): List<android.view.InputDevice> =",
+    "        android.view.InputDevice.getDeviceIds().toList()",
+    "            .mapNotNull { android.view.InputDevice.getDevice(it) }",
+    "            .filter { thimsyIsGamepad(it) }",
     "",
     "    private fun thimsyPlayerDescriptors(): Set<String> {",
     "        val now = android.os.SystemClock.uptimeMillis()",
@@ -117,24 +187,44 @@ helpers = lines(
     "            prefs.getString(\"pref_player1_inputdevice\", \"65535\"),",
     "            prefs.getString(\"pref_player2_inputdevice\", \"65535\"),",
     "        ).filterNotNull().filter { it != \"65535\" && it != \"-1\" && it.isNotEmpty() }.toSet()",
+    "        thimsyAnyStoredPresent = thimsyDescriptors.isNotEmpty() &&",
+    "            android.view.InputDevice.getDeviceIds().any { id ->",
+    "                android.view.InputDevice.getDevice(id)?.descriptor in thimsyDescriptors",
+    "            }",
     "        return thimsyDescriptors",
     "    }",
     "",
-    "    // True when this device may send input: not a gamepad/joystick (keyboard,",
-    "    // touch, Thimsy's virtual keyboard), no descriptors stored (upstream), or",
-    "    // one of the two stored player descriptors.",
+    "    // Player 1's fallback pad descriptor when the stored one is not",
+    "    // connected, else null (the stored device, an on-screen pick, or no",
+    "    // pad to fall back to). Recorded for thimsyAllowInput; the stored",
+    "    // preference is never written here.",
+    "    private fun thimsyFallbackP1(selInputdevice: String?): String? {",
+    "        thimsyFallbackDescriptor = null",
+    "        if (selInputdevice.isNullOrEmpty() || selInputdevice == \"65535\" ||",
+    "            selInputdevice == \"-1\") return null",
+    "        val pads = thimsyConnectedGamepads()",
+    "        if (pads.any { it.descriptor == selInputdevice }) return null",
+    "        val prefs = PreferenceManager.getDefaultSharedPreferences(this)",
+    "        val player2 = prefs.getString(\"pref_player2_inputdevice\", \"65535\")",
+    "        val fallback = pads.firstOrNull { it.name == \"Thimsy Player 1\" }",
+    "            ?: pads.firstOrNull { it.descriptor != player2 }",
+    "        thimsyFallbackDescriptor = fallback?.descriptor",
+    "        return thimsyFallbackDescriptor",
+    "    }",
+    "",
+    "    // True when this device may send input: not a gamepad/joystick",
+    "    // (keyboard, touch, Thimsy's virtual keyboard), no descriptors stored",
+    "    // (upstream), one of the two stored player descriptors, player 1's",
+    "    // fallback pad, or no stored device is connected at all (upstream:",
+    "    // Controller Enable Off must not lock the raw pad out).",
     "    private fun thimsyAllowInput(deviceId: Int): Boolean {",
     "        val stored = thimsyPlayerDescriptors()",
     "        if (stored.isEmpty()) return true",
     "        val device = android.view.InputDevice.getDevice(deviceId) ?: return true",
-    "        // Mask equality, not any-bit: SOURCE_GAMEPAD (0x401) shares its",
-    "        // class bit with SOURCE_KEYBOARD (0x101), so a keyboard would",
-    "        // otherwise count as a gamepad and be filtered.",
-    "        val gamepad = device.sources and android.view.InputDevice.SOURCE_GAMEPAD ==",
-    "                android.view.InputDevice.SOURCE_GAMEPAD ||",
-    "            device.sources and android.view.InputDevice.SOURCE_JOYSTICK ==",
-    "                android.view.InputDevice.SOURCE_JOYSTICK",
-    "        return !gamepad || device.descriptor in stored",
+    "        if (!thimsyIsGamepad(device)) return true",
+    "        return device.descriptor in stored ||",
+    "            device.descriptor == thimsyFallbackDescriptor ||",
+    "            !thimsyAnyStoredPresent",
     "    }",
     "",
     "    private fun thimsyReleaseHeld(deviceId: Int) {",

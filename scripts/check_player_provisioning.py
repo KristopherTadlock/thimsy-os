@@ -27,6 +27,10 @@ not a shape checker. It fails on:
   disagree with tools/retroarch-multitap/adapters.json variants or its
   own coverage, or that 60-player-slots.sh does not install (players.txt
   likewise: the exact install_system_file lines, not a mention);
+- a player rule is exactly the set NanoHotkeys.cpp's playerRule gates on
+  Controller Enable (onceIfDefault, ini_section/json_players/json_slots,
+  YabaSanshiro 2's player-1 "once"), so with it stored Off no player rule
+  writes or records;
 - a duplicate JSON key in any file it reads (json.load would keep the
   last silently), or a provision rule that names a slot ("Thimsy
   Player" or a slot descriptor) without being a player rule in the
@@ -105,6 +109,7 @@ DOLPHIN_SECTIONS = {'GCPad1': {'Buttons/A': '`Button A`',
             'Main Stick/Left': '`Axis 0-`',
             'Main Stick/Right': '`Axis 0+`',
             'Main Stick/Up': '`Axis 1-`',
+            'Rumble/Motor': '`Android/0/Device Sensors:Motor 0`',
             'Triggers/L': '`Axis 17+`',
             'Triggers/L-Analog': '`Axis 17+`&`Axis 23+`',
             'Triggers/R': '`Axis 18+`',
@@ -461,9 +466,13 @@ def expected_player_rules():
 
 
 def is_player_rule(pid, rule):
+    # The same set NanoHotkeys.cpp's playerRule gates on Controller
+    # Enable; keep the two in step. YabaSanshiro 2's player 1 is "once"
+    # (overrides the app's arbitrary first-run pick once, then a user
+    # re-pick stands -- never "set", which rewrote it every pass).
     return (rule.get("mode") == "onceIfDefault"
             or rule.get("format") in ("ini_section", "json_players", "json_slots")
-            or (pid == "yabasanshiro2" and rule.get("mode") == "set"
+            or (pid == "yabasanshiro2" and rule.get("mode") == "once"
                 and "pref_player1_inputdevice" in rule.get("values", {})))
 
 
@@ -536,10 +545,18 @@ def check_hotkeys(root):
                 if rule.get("template") or "mkdir" in rule:
                     bad += fail("%s: json_players must not create all.json "
                                 "(the hook writes the complete file)" % name)
-                want = [{"descriptor": D[n], "name": "Thimsy Player %d" % n}
+                # The full position map the first-run hook writes, so a
+                # player Nano appends is complete in the file itself.
+                buttons = {"A": "k96", "B": "k99", "Z": "k104",
+                           "Start": "k108", "L": "k102", "R": "k103",
+                           "DUp": "k19", "DDown": "k20", "DLeft": "k21",
+                           "DRight": "k22", "CUp": "a14-", "CDown": "a14+",
+                           "CLeft": "a11-", "CRight": "a11+"}
+                want = [{"descriptor": D[n], "name": "Thimsy Player %d" % n,
+                         "buttons": buttons, "stick": "LeftStick"}
                         for n in range(1, 5)]
                 if rule.get("players") != want:
-                    bad += fail("%s: json_players players != D1-D4 in order" % name)
+                    bad += fail("%s: json_players players != D1-D4 full maps in order" % name)
                 if rule.get("file") != ("/data/data/com.joeysretro.joey64/"
                                         "files/controls/all.json"):
                     bad += fail("%s: json_players file %r" % (name, rule.get("file")))

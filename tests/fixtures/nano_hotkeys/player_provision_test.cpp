@@ -144,6 +144,47 @@ TEST(PlayerProvision, FlycastAndDolphinSections) {
     EXPECT_NE(t.find("[GCPad2]"), std::string::npos);
     EXPECT_NE(t.find("Device = Android/2/Thimsy Player 2"), std::string::npos);
     EXPECT_NE(t.find("Rumble/Motor = `Motor 0`"), std::string::npos);
+    // Dolphin's own default section (Device + the LoadDefaults rumble a
+    // used install saves) is replaced, GCPad1 keeping that rumble.
+    const std::string gc1file = app + "/GCPad1.ini";
+    spit(gc1file, "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n"
+                  "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n");
+    nanohotkeys::provisionFile(gc1file, gc1[0], state(app));
+    t = slurp(gc1file);
+    EXPECT_NE(t.find("Device = Android/1/Thimsy Player 1"), std::string::npos);
+    EXPECT_NE(t.find("Buttons/A = `Button A`"), std::string::npos);
+    EXPECT_NE(t.find("Rumble/Motor = `Android/0/Device Sensors:Motor 0`"), std::string::npos);
+    // The same default section for GCPad2 gets the slot's own motor.
+    const std::string gc2file = app + "/GCPad2.ini";
+    spit(gc2file, "[GCPad2]\nDevice = Android/1/Xbox Wireless Controller\n"
+                  "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n");
+    nanohotkeys::provisionFile(gc2file, gc2[0], state(app));
+    t = slurp(gc2file);
+    EXPECT_NE(t.find("Device = Android/2/Thimsy Player 2"), std::string::npos);
+    EXPECT_NE(t.find("Rumble/Motor = `Motor 0`"), std::string::npos);
+    // A rumble the user chose is theirs: recorded, section left alone.
+    const std::string gc4file = app + "/GCPad4.ini";
+    const std::string gc4text = "[GCPad4]\nDevice = Android/0/Mine\nRumble/Motor = `Motor 1`\n";
+    spit(gc4file, gc4text);
+    auto gc4 = rules("dolphin", "ini_section", "GCPad4");
+    nanohotkeys::provisionFile(gc4file, gc4[0], state(app));
+    EXPECT_EQ(slurp(gc4file), gc4text);
+    // A Wii Remote still None (Source 0) with the default rumble is
+    // written; a Real Wii Remote choice (Source 2) stands.
+    const std::string wm2file = app + "/Wiimote2.ini";
+    spit(wm2file, "[Wiimote2]\nSource = 0\nDevice = Android/1/Xbox Wireless Controller\n"
+                  "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n");
+    auto wm2 = rules("dolphin", "ini_section", "Wiimote2");
+    nanohotkeys::provisionFile(wm2file, wm2[0], state(app));
+    t = slurp(wm2file);
+    EXPECT_NE(t.find("Source = 1"), std::string::npos);
+    EXPECT_NE(t.find("Device = Android/2/Thimsy Player 2"), std::string::npos);
+    const std::string wm3file = app + "/Wiimote3.ini";
+    const std::string wm3text = "[Wiimote3]\nSource = 2\nDevice = Android/0/Real\n";
+    spit(wm3file, wm3text);
+    auto wm3 = rules("dolphin", "ini_section", "Wiimote3");
+    nanohotkeys::provisionFile(wm3file, wm3[0], state(app));
+    EXPECT_EQ(slurp(wm3file), wm3text);
     // Device-only section is replaced.
     const std::string gc3 = app + "/GCPad3.ini";
     spit(gc3, "[GCPad3]\nDevice = Android/0/Old\n[Other]\nx = 1\n");
@@ -186,14 +227,24 @@ TEST(PlayerProvision, XmlPlayers) {
     EXPECT_NE(t.find("controllerProfile4"), std::string::npos);
     EXPECT_NE(t.find("inputShareController"), std::string::npos);
 
+    // YabaSanshiro 2 player 1 is "once", not "set": it overrides the
+    // app's arbitrary first-run pick, and a later user re-pick stands.
     const std::string yaba = app + "/yaba.xml";
-    spit(yaba, std::string(kHead) + "<map>\n</map>\n");
+    spit(yaba, std::string(kHead) +
+                   "<map>\n    <string name=\"pref_player1_inputdevice\">arbitrary</string>\n</map>\n");
     for (const auto& r : rules("yabasanshiro2", "xml_prefs"))
-        if (r.getString("mode") == "set" || r.getString("mode") == "onceIfDefault")
+        if (r.getString("mode") == "once" || r.getString("mode") == "onceIfDefault")
             nanohotkeys::provisionFile(yaba, r, state(app));
     t = slurp(yaba);
     EXPECT_NE(t.find(kD1), std::string::npos);
     EXPECT_NE(t.find(kD2), std::string::npos);
+    EXPECT_EQ(t.find("arbitrary"), std::string::npos);
+    spit(yaba, std::string(kHead) +
+                   "<map>\n    <string name=\"pref_player1_inputdevice\">mine</string>\n</map>\n");
+    for (const auto& r : rules("yabasanshiro2", "xml_prefs"))
+        if (r.getString("mode") == "once" || r.getString("mode") == "onceIfDefault")
+            nanohotkeys::provisionFile(yaba, r, state(app));
+    EXPECT_NE(slurp(yaba).find("mine"), std::string::npos);
 }
 
 TEST(PlayerProvision, JsonPlayersAndSlots) {
@@ -215,9 +266,37 @@ TEST(PlayerProvision, JsonPlayersAndSlots) {
     ASSERT_TRUE(players && players->arr.size() == 4);
     EXPECT_EQ(players->arr[0].find("device")->getString("descriptor"), kD1);
     EXPECT_EQ(players->arr[0].find("buttons")->getString("A"), "k96");  // preserved
+    // The rest of the map and the stick are filled in around it.
+    EXPECT_EQ(players->arr[0].find("buttons")->getString("B"), "k99");
+    EXPECT_EQ(players->arr[0].find("buttons")->getString("CRight"), "a11+");
+    EXPECT_EQ(players->arr[0].getString("stick"), "LeftStick");
     EXPECT_EQ(players->arr[1].find("device")->getString("descriptor"), kD2);
+    // An empty buttons object gets the whole map.
+    EXPECT_EQ(players->arr[1].find("buttons")->getString("A"), "k96");
+    EXPECT_EQ(players->arr[1].getString("stick"), "LeftStick");
+    // The user's own pad is not given a map it never named.
+    EXPECT_TRUE(players->arr[2].find("buttons") == nullptr);
     EXPECT_EQ(players->arr[2].find("device")->getString("descriptor"), "userpad");
     EXPECT_TRUE(root.find("extra") && root.find("extra")->b);
+    // Fewer than four players: the appended ones are complete entries,
+    // device, full button map and stick, not device-only.
+    const std::string app3 = appFolder();
+    const std::string shortAll = app3 + "/all.json";
+    spit(shortAll, "{\"version\":1,\"players\":[{\"device\":{\"kind\":\"builtin\"},"
+                   "\"buttons\":{\"A\":\"\",\"B\":\"k100\"},\"stick\":\"RightStick\"}]}");
+    nanohotkeys::provisionFile(shortAll, jp[0], state(app3));
+    ASSERT_TRUE(njson::parse(slurp(shortAll), &root));
+    players = root.find("players");
+    ASSERT_TRUE(players && players->arr.size() == 4);
+    EXPECT_EQ(players->arr[0].find("buttons")->getString("A"), "");  // cleared stays cleared
+    EXPECT_EQ(players->arr[0].find("buttons")->getString("B"), "k100");
+    EXPECT_EQ(players->arr[0].getString("stick"), "RightStick");
+    for (size_t i = 1; i < 4; i++) {
+        EXPECT_TRUE(players->arr[i].find("device") != nullptr);
+        EXPECT_EQ(players->arr[i].find("buttons")->getString("A"), "k96");
+        EXPECT_EQ(players->arr[i].find("buttons")->getString("Z"), "k104");
+        EXPECT_EQ(players->arr[i].getString("stick"), "LeftStick");
+    }
     // Missing all.json is not invented.
     const std::string missing = app + "/controls/all.json";
     nanohotkeys::provisionFile(missing, jp[0], state(app));
@@ -284,4 +363,45 @@ TEST(PlayerProvision, UnknownRulesFailClosed) {
         if (r.getString("mode") == "onceIfDefault")
             nanohotkeys::provisionFile(file, r, nanohotkeys::ProvisionState());
     EXPECT_EQ(slurp(file), "input_max_users = \"5\"\n");
+}
+
+TEST(PlayerProvision, ControllerEnableOffGatesPlayerRules) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    nanohotkeys::ProvisionState off = state(app);
+    off.controllerEnable = false;
+    // A player rule writes and records nothing while off...
+    const std::string gc = app + "/GCPadNew.ini";
+    spit(gc, "[GCPad1]\nDevice = Android/0/Some Pad\n"
+             "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n");
+    auto gc1 = rules("dolphin", "ini_section", "GCPad1");
+    ASSERT_TRUE(!gc1.empty());
+    nanohotkeys::provisionFile(gc, gc1[0], off);
+    EXPECT_EQ(slurp(gc).find("Thimsy Player 1"), std::string::npos);
+    const std::string yaba = app + "/yaba.xml";
+    spit(yaba, std::string(kHead) + "<map>\n</map>\n");
+    for (const auto& r : rules("yabasanshiro2", "xml_prefs"))
+        nanohotkeys::provisionFile(yaba, r, off);
+    EXPECT_EQ(slurp(yaba).find(kD1), std::string::npos);
+    const std::string all = app + "/all.json";
+    spit(all, "{\"version\":1,\"players\":[]}");
+    auto jp = rules("joey64", "json_players");
+    nanohotkeys::provisionFile(all, jp[0], off);
+    EXPECT_EQ(slurp(all), "{\"version\":1,\"players\":[]}");
+    // ...and a non-player rule still runs.
+    const std::string gfx = app + "/GFX.ini";
+    spit(gfx, "[Enhancements]\n");
+    for (const auto& r : rules("dolphin", "ini", "Enhancements"))
+        nanohotkeys::provisionFile(gfx, r, off);
+    EXPECT_NE(slurp(gfx).find("OutputResampling"), std::string::npos);
+    // Turning Controller Enable on provisions the same rules with the
+    // same sidecar: nothing was recorded while off.
+    nanohotkeys::provisionFile(gc, gc1[0], state(app));
+    EXPECT_NE(slurp(gc).find("Thimsy Player 1"), std::string::npos);
+    for (const auto& r : rules("yabasanshiro2", "xml_prefs"))
+        if (r.getString("mode") == "once" || r.getString("mode") == "onceIfDefault")
+            nanohotkeys::provisionFile(yaba, r, state(app));
+    EXPECT_NE(slurp(yaba).find(kD1), std::string::npos);
+    nanohotkeys::provisionFile(all, jp[0], state(app));
+    EXPECT_NE(slurp(all).find(kD1), std::string::npos);
 }

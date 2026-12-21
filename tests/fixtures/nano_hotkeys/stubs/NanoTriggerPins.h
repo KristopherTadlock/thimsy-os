@@ -20,6 +20,7 @@ struct Places {
     std::string azaharPrefs;
     std::string azaharConfigDir;
     std::string padName;
+    std::string oldPadName;
     std::string sidecar;
     std::set<std::string> running;
     bool padAnalogOnly = true;

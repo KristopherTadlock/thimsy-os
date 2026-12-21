@@ -51,7 +51,7 @@
       "file": "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml",
       "format": "xml_prefs",
       "type": "string",
-      "mode": "set",
+      "mode": "once",
       "always": true,
       "mkdir": true,
       "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",

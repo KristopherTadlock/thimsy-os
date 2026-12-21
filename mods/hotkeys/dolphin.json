@@ -100,7 +100,8 @@
         "D-Pad/Up": "`Axis 16-`",
         "D-Pad/Down": "`Axis 16+`",
         "D-Pad/Left": "`Axis 15-`",
-        "D-Pad/Right": "`Axis 15+`"
+        "D-Pad/Right": "`Axis 15+`",
+        "Rumble/Motor": "`Android/0/Device Sensors:Motor 0`"
       }
     },
     {
@@ -388,7 +389,8 @@
         "D-Pad/Up": "`Axis 16-`",
         "D-Pad/Down": "`Axis 16+`",
         "D-Pad/Left": "`Axis 15-`",
-        "D-Pad/Right": "`Axis 15+`"
+        "D-Pad/Right": "`Axis 15+`",
+        "Rumble/Motor": "`Android/0/Device Sensors:Motor 0`"
       }
     },
     {

@@ -337,6 +337,20 @@ int main(int, char** argv) {
         self.assertNotIn("SOURCE_GAMEPAD !=", yaba_patch)
         self.assertIn("thimsyHeld", yaba_patch)
         self.assertIn("FLAG_FROM_SYSTEM, source", yaba_patch)
+        # No stored device connected (Controller Enable Off, a rewritten
+        # slot descriptor): input passes and player 1 attaches to a
+        # fallback pad, preference untouched (thread 5).
+        self.assertIn("!thimsyAnyStoredPresent", yaba_patch)
+        self.assertIn("thimsyFallbackP1(selInputdevice)", yaba_patch)
+        # The provisioning gate and the default-section/full-map rules
+        # are in the shipped NanoHotkeys (threads 7, 19, 25).
+        for needle in ("static bool playerRule(const njson::Value& rule)",
+                       "if (!state.controllerEnable && playerRule(rule)) return;",
+                       'property_get("persist.gammaos.gamepad.enable", enable, "");',
+                       "bool defaultSection = true;",
+                       '"`Android/0/Device Sensors:Motor 0`"',
+                       'players->arr[i].find("buttons")'):
+            self.assertIn(needle, self.live, needle)
         self.assertRegex((ROOT / "tools/yabasanshiro2/build.sh").read_text(),
                          r"(?m)^THIMSY_BUILD=8$")
         added = (ROOT / "mods/added-apps.txt").read_text()
@@ -604,6 +618,37 @@ int main(int, char** argv) {
                 'install_system_file "$MODS/gammapad/players.txt"',
                 '# install_system_file "$MODS/gammapad/players.txt"'))
         mutations["commented-out players.txt install"] = comment_install
+
+        def yaba_set(root):
+            # Player 1 back to "set" rewrites the user's re-pick on
+            # every pass (thread 6): not a checked player rule.
+            path = root / "mods/hotkeys/yabasanshiro2.json"
+            data = json.loads(path.read_text())
+            for rule in data["provision"]:
+                if "pref_player1_inputdevice" in rule.get("values", {}):
+                    rule["mode"] = "set"
+            path.write_text(json.dumps(data))
+        mutations["yaba player1 set mode"] = yaba_set
+
+        def joey_device_only(root):
+            # Appended Joey64 players must carry the full map (thread 25).
+            path = root / "mods/hotkeys/joey64.json"
+            data = json.loads(path.read_text())
+            for rule in data["provision"]:
+                for player in rule.get("players", []):
+                    player.pop("buttons", None)
+                    player.pop("stick", None)
+            path.write_text(json.dumps(data))
+        mutations["joey64 device-only players"] = joey_device_only
+
+        def gc1_no_rumble(root):
+            path = root / "mods/hotkeys/dolphin.json"
+            data = json.loads(path.read_text())
+            for rule in data["provision"]:
+                if rule.get("section") == "GCPad1":
+                    rule["values"].pop("Rumble/Motor", None)
+            path.write_text(json.dumps(data))
+        mutations["GCPad1 without rumble"] = gc1_no_rumble
 
         for label, mutate in mutations.items():
             root = self.work / ("mut-" + label.replace(" ", "-"))
