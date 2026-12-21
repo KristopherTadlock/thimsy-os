@@ -20,7 +20,8 @@ Buildroot's wireless-regdb package's, not this one's.
 
 problems() says why a document cannot be installed (the importer then selects no package);
 plan() is the install, as data, for linux/tools/fw_install.py; package_mk() is the
-generated/<family>/firmware.mk the package's recipe includes. Standard library only.
+generated/<family>/firmware.mk the package's recipe reads ($(eval $(file <...)), never include:
+Buildroot names a package after the last makefile's folder). Standard library only.
 """
 
 from __future__ import annotations
