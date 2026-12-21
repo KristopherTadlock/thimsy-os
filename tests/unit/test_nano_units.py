@@ -1124,12 +1124,11 @@ class HostTests(util.TestCase):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_calibration_right_stick_codes(self):
-        """padaxes53: the calibration wizard saves the right stick under the codes gammapad's virtual pad sends
-        it on (ABS_Z/ABS_RZ, ABS_RX/ABS_RY only on the 0x02fd layout); it used to save ABS_RX/ABS_RY always, so
-        the right stick's calibration never took effect."""
+        """padaxes53 + padmerge56 Q3: the calibration wizard saves the right stick under the codes a slot
+        sends it on (ABS_Z/ABS_RZ, the fixed identity; the 0x02fd layout is gone); it used to save
+        ABS_RX/ABS_RY always, so the right stick's calibration never took effect."""
         proc = self.build_and_run("padaxes")
-        for name in ("PadAxes.TheDefaultIdentitysRightStickIsZAndRz", "PadAxes.TheXbox360LayoutsRightStickIsRxAndRy",
-                     "PadAxes.ABrokenValueIsTheDefault", "PadAxes.TheWizardsDeadZoneStartsAtZero"):
+        for name in ("PadAxes.TheSlotIdentitysRightStickIsZAndRz", "PadAxes.TheWizardsDeadZoneStartsAtZero"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         texts = sources_or_skip(self, ["NanoMenuPS3Menu.cpp"], util.slurp(PATCH, text=True))
         menu = texts[0]
@@ -1137,7 +1136,7 @@ class HostTests(util.TestCase):
         self.assertIn("save(mGpCalRsx, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);", save)
         self.assertIn("save(mGpCalRsy, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);", save)
         self.assertNotIn("save(ABS_RX", save)
-        self.assertIn("nanopadaxes::rightStickAxes(nanopadaxes::devicePid(pid))", menu)
+        self.assertIn("nanopadaxes::rightStickAxes()", menu)
         # Review finding: the wizard's dead zone no longer stacks 8% on gammapad's own round dead zone.
         self.assertIn("mGpCalDead = nanopadaxes::kCalibDeadzoneDefault;", menu)
         self.assertNotIn("mGpCalDead = 8;", menu)

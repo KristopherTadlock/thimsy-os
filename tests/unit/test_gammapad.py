@@ -522,7 +522,7 @@ class Docs(util.TestCase):
         for text in (readme, hotkeys):
             self.assertIn("ABXY Swap", text)
             self.assertIn("by position", text)
-        self.assertRegex(readme, r"on every controller, in every app and\s+emulator")
+        self.assertRegex(readme, r"on player 1")   # padmerge56: ABXY Swap is player 1 only
         self.assertIn("Vibration Device", readme)
 
     def test_the_virtual_pad_is_an_xbox_wireless_controller(self):
