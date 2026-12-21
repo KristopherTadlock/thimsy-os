@@ -88,6 +88,20 @@ drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
 int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value);
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
 
+/* ---- Keep Running's re-target (retarget.c, core/retarget.h; DECISIONS KEEPRUN-3) ---------------- */
+
+/* 1 once a re-target happened: the game's old ids are mapped. */
+int tp_retarget_active(void);
+/* The game's framebuffer and mode-blob ids on its new lease (the ids themselves before a re-target). */
+uint32_t tp_retarget_fb(uint32_t id);
+uint64_t tp_retarget_blob(uint64_t id);
+/* A mode blob the game made, as the kernel got it: made again at a re-target. */
+void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* The game's KMS call on fd failed with err. For a kept game (THIMSY_DRM_LEASE_FD and
+ * THIMSY_STAGE_SOCK set) whose lease is gone, fetches the new one from the stage and moves the game
+ * onto it; 1 when the call should be made again. Takes tp_g.lock (recursive). Never per frame. */
+int tp_retarget(int fd, int err);
+
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
 void* tp_interposer_for(const char* name);
 

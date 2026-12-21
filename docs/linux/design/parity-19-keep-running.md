@@ -1,5 +1,5 @@
 # Linux: Keep Running in Background
-> Part of the Linux parity plan of 2026-12-20 (plan item 19 of 21). Implemented on this branch (written, uncompiled here; CI compiles): DECISIONS.md KEEPRUN-1 to KEEPRUN-7, PARITY PA-290. Left: the plane hook's re-target and the other items KEEPRUN-7 lists; device checks 1 to 10 (TEST-PLAN.md) not run.
+> Part of the Linux parity plan of 2026-12-20 (plan item 19 of 21). Implemented on this branch (written, uncompiled here; CI compiles): DECISIONS.md KEEPRUN-1 to KEEPRUN-7, PARITY PA-290. Left: the items KEEPRUN-7 lists; device checks 1 to 10 (TEST-PLAN.md) not run.
 
 > **Owner decisions, 2026-12-20.** Build Keep Running in Background (item 6). Round 2: on low-memory devices (MemTotal at or below Android's 1300000 kB cutoff) it does not exist, only one app runs at a time and going home closes the app; above the cutoff every parked app is frozen (Q5); the same package with another game closes the parked game with its normal save-and-quit, then launches (Q4); standalone emulators are listed in Applications, as on Android (Q6); if bringing a parked game back to the screen fails in the first device test, Keep Running is hidden right away, with no second hand-over method (Q7).
 

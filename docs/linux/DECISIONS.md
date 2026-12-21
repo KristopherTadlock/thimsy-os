@@ -2845,10 +2845,16 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   master, makes a new lease and sends it with `unpark` (SCM_RIGHTS); the stage keeps it and serves it to
   the game's plane hook on stage.sock (`lease`), whose re-target moves the game onto it. A launch that
   is not kept runs as before; its `parked` is answered with `close`, so going home ends it, and the log
-  says why (section 9). *Known gap, recorded for the device test:* the hook's re-target (libthimsy-plane)
-  is not on this branch yet; until it is, a resumed game cannot draw, and device checks 1 and 2 fail by
-  construction (the marker stays off). Dual Screen's kept launch is a later follow-up. *Tests:* launch_test
-  `AKeptLaunchParksBehindTheHomeAndResumes` (on `testing/fake_kms.h`).
+  says why (section 9). The hook's re-target (`libthimsy-plane` `shell/retarget.c`): at the game's first
+  flip, mode set or commit that fails as a revoked lease's call does, it fetches the lease, exports the
+  framebuffers it recorded while the old file holds them, `dup3`s the lease over the old descriptor's
+  number, imports them, makes the framebuffers and mode blobs again (the game's old ids mapped from then
+  on), lights the screen once with the game's last mode, and repeats the call. Buffers the game never
+  put in a framebuffer before the park keep stale handles: that, and whether a game waits forever on a
+  flip event the revoked lease never sends, is what device checks 1 and 2 decide (Q7). Dual Screen's kept
+  launch is a later follow-up. *Tests:* launch_test `AKeptLaunchParksBehindTheHomeAndResumes` (on
+  `testing/fake_kms.h`); core_test `test_retarget` (the id maps, the errors, the answer). Not yet: a
+  `make check-shell` case against the fake libdrm (a revoke in the fake, then the retried flip).
 - **KEEPRUN-4, parked launches in the session, resume and replace.** The Launch module keeps any number
   of parked launches beside the active one, handled by their channel and pids: a parked stage or game
   that exits is reaped, its cgroups removed and `parked.json` updated, without starting Nano. At a park
@@ -2879,7 +2885,7 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   takes that entry only for a start with no content, and never for content. *Tests:* emulators_test
   `ApplicationsListsStandalonesThatStartWithoutAGame`, launcher_test `AnApplicationsStartTakesTheAppEntry`,
   test_emulator_defs.py `test_app_entries_start_without_content`.
-- **KEEPRUN-7, what is left (2026-12-21).** The plane hook's re-target (KEEPRUN-3); padd letting go of
+- **KEEPRUN-7, what is left (2026-12-21).** The re-target's `check-shell` case (KEEPRUN-3); padd letting go of
   held keys at a resume as after a sleep's thaw (padd sees the game's keys come back); Back held 3 s over a
   kept app raises the overlay as the launcher over the held game (Android's home over the live app)
   instead of parking it; the hand-offs `keep=1` and `replace` of plan item 4; a host E2E case for the
