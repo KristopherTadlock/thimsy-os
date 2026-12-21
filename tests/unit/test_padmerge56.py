@@ -340,14 +340,17 @@ int main(int, char** argv) {
         self.assertRegex((ROOT / "tools/yabasanshiro2/build.sh").read_text(),
                          r"(?m)^THIMSY_BUILD=8$")
         added = (ROOT / "mods/added-apps.txt").read_text()
-        # Exact pins: Dolphin thimsy3 (config-only), Yaba thimsy8 pinned
-        # (owner 2026-12-20) with sha256 TO-FILL-AFTER-BUILD until it is
-        # built with build 7's key and mirrored in app-mirror-2.
+        # Exact pins: Dolphin thimsy3 (config-only); Yaba build 8 is in
+        # series (THIMSY_BUILD=8, owner 2026-12-20 "Pin Yabba build eight")
+        # but not yet built/signed/mirrored, so added-apps pins the
+        # complete thimsy7 (real sha256, no TO-FILL placeholder) until
+        # build 8 is mirrored.
         self.assertRegex(added, r"dolphin-[^\s]*-thimsy3\.apk")
-        self.assertIn("YabaSanshiro2-1.20.55-thimsy8.apk", added)
-        self.assertNotIn("YabaSanshiro2-1.20.55-thimsy7.apk", added)
+        self.assertIn("YabaSanshiro2-1.20.55-thimsy7.apk", added)
+        self.assertNotIn("YabaSanshiro2-1.20.55-thimsy8.apk", added)
         yaba = [l for l in added.splitlines() if "YabaSanshiro2" in l and l.startswith("apk")][0]
-        self.assertIn("sha256=TO-FILL-AFTER-BUILD", yaba)
+        self.assertNotIn("TO-FILL-AFTER-BUILD", yaba)
+        self.assertRegex(yaba, r"sha256=[0-9a-f]{64}\b")
 
     def test_shipped_multitap_table(self):
         table = json.loads((ROOT / "mods/retroarch-multitap/games.json").read_text())

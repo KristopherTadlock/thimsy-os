@@ -2,7 +2,7 @@
 
 Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
 that ships player slots; trim to the release's format. **Not shipped yet**
-(padmerge56, PR #145): implemented and host-tested; not device-verified. Do not publish until a device pass verifies it.
+(padmerge56, PR #145): written; not yet applied to an AOSP tree, built, or tested on device. Do not publish until a device pass verifies it.
 
 ## Controllers now have players
 
@@ -37,9 +37,12 @@ on Back or Guide opens only for player 1, since those are system keys.
 - **Controller Enable is on by default** where it was never set, so
   players work out of the box. If you turned it off, it stays off; turn
   it on in Settings → Gamepad Settings to get players. With it off there
-  are no players and no Merge: controllers reach apps as they are, apps
-  number them in the order they see them, and every controller can use
-  the menus and Thimsy's hotkeys, as before.
+  are no players and no Merge, and every controller can use the menus and
+  Thimsy's hotkeys, as before - but a known limit: the player bindings are
+  still written, so an emulator bound to a slot descriptor that then does
+  not exist may see no pad at all (YabaSanshiro 2 build 8 drops the raw
+  built-in pad; M64Plus FZ and Joey64 find no matching bound device).
+  Turn Controller Enable on if a game sees no controller.
 - **The virtual controller's identity is fixed** as "Thimsy Player N".
   The Virtual Device Name and VID/PID settings and the Xbox 360 preset
   are gone. Controller mappings you made under the old name (for example
@@ -75,8 +78,10 @@ on Back or Guide opens only for player 1, since those are system keys.
 - **Dolphin Wii:** Wii Remotes 2-4 are set up for players 2-4 and stay
   connected even when nobody is holding that player (they send nothing
   while absent). Most games ignore an idle remote; if one counts it or
-  shows an extra player, set that remote's Source to None in Dolphin
-  for that game. GameCube controllers do come and go with their player.
+  shows an extra player, set that remote's Source to None in Dolphin's
+  Settings → Wii Input. That edits the global WiimoteNew.ini, so the
+  remote stays None in every later game until you set it back there.
+  GameCube controllers do come and go with their player.
 - **YabaSanshiro 2:** player 2 can join mid-game. Extra controllers do
   nothing in it, menus included. (Needs the Thimsy build 8 mirror;
   until then the shipped build 7 lets an extra controller reach its

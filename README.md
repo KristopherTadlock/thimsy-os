@@ -228,19 +228,24 @@ on, A and B, and X and Y, trade places on player 1, in every app and
 emulator (hakuX too); players 2 and up are always by position. There is no
 per-emulator exception.
 
-**Implemented on padmerge56 (PR #145, 2026-12-20), not shipped yet:**
-phases 1-9 and 11 of `player_slots_plan.md` are in the branch (planner and
+**Written on padmerge56 (PR #145, 2026-12-20), not shipped yet:**
+the phases 1-9 and 11 code and docs of `player_slots_plan.md` are in
+the branch as patch text and host-side files (planner and
 PadSlots core, EventHub slot numbering, gammapad's slot devices, gate,
 merger, force feedback, identify/Vibrate and slots file, player-1
 menu/hotkey filters, the External Controllers screen, Nano's
 readers/runners/settings, provisioning including the RetroArch multitap
-table, docs and release notes), host-tested. Dolphin is config-only by the
+table, docs and release notes), but the AOSP side is not yet applied
+to a tree, built, or tested on device; host tests cover extracted/new
+code only. Dolphin is config-only by the
 owner's decision (no Dolphin patch; build 3 stands, and Wii Remotes 2-4
 stay connected while their player is absent - `player_slots_plan.md`
-section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8 and
-`mods/added-apps.txt` pins thimsy8 (owner 2026-12-20), its sha256
-`TO-FILL-AFTER-BUILD` until build 8 is built with build 7's key, mirrored
-in `app-mirror-2` and the line filled; the image build stops until then. No AOSP build or device pass has
+section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8 (owner
+2026-12-20: "Pin Yabba build eight"), but that build is not yet built,
+signed or mirrored, so `mods/added-apps.txt` still pins the complete
+thimsy7 until build 8 is built with build 7's key and mirrored in
+`app-mirror-2`, when thimsy8 is pinned with its real sha256. No AOSP
+build or device pass has
 verified this yet (phase 12, needs hardware).
 
 gammapad gives every controller a player number. The built-in controls are

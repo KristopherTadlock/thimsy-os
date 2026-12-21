@@ -352,7 +352,8 @@ print("retroarch.cfg: players 1-8 reserved for Thimsy Players 1-8")
 PYEOF
 
 # The slots' autoconfig profile (mods/retroarch/Thimsy Player.cfg): players
-# 1-8 by name, each alt with its own VID/PID so it out-scores the stock Xbox
+# 1-8 by name, each alt with the same VID/PID (1118/2835; the name
+# differs) so it out-scores the stock Xbox
 # profile, Select fixed to 109, and no menu or hotkey bind, as the stock
 # profile has none. Existing installs get it once from Nano (onceFile).
 mkdir -p "$work/tree/$RA_DATA/autoconfig/android"

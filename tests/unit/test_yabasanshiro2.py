@@ -73,12 +73,13 @@ class YabaSanshiro2Pins(util.TestCase):
         file, fields = added_entry()
         n = int(var("THIMSY_BUILD"))
         version = var("YABA_VERSION")
-        # Build 8 (0012) is in series but not yet built/signed/mirrored, so
-        # added-apps may pin the previous build until the owner mirrors it.
-        m = re.fullmatch(rf"YabaSanshiro2-{re.escape(version)}-thimsy(\d+)\.apk", file)
-        self.assertIsNotNone(m, file)
-        self.assertIn(int(m.group(1)), (n, n - 1))
-        n = int(m.group(1))
+        # Build 8 (0012, THIMSY_BUILD=8) is in series but not yet
+        # built/signed/mirrored, so added-apps pins exactly the complete
+        # thimsy7 until the owner mirrors build 8; then this expectation
+        # moves to thimsy8 with its real sha256 (no relaxed n/n-1 check).
+        self.assertEqual(n, 8)
+        self.assertEqual(file, f"YabaSanshiro2-{version}-thimsy7.apk")
+        n = 7
         self.assertRegex(fields["url"], r"^https://github\.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-\d+/")
         self.assertTrue(fields["url"].endswith("/" + file), fields["url"])
         self.assertRegex(fields["sha256"], r"^[0-9a-f]{64}$")
