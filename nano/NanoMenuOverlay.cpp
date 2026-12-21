@@ -1558,6 +1558,19 @@ void NanoMenu::overlayGoToLauncher() {
 // the missing answer.
 void NanoMenu::overlayGoHomeStep() {
     if (mOverlayShown) {
+        // KEEPRUN (parity item 19): Back held 3 s over a kept app (padd sent no quit for it) parks it
+        // where the platform parks (Linux with Cap::KeepRunning), as the Quick Menu's way home does,
+        // and the session's home comes back (Android: the home over the live app). One it cannot park
+        // is closed there. The firmware never parks: the launcher below, as before.
+        const std::string kept = mOverlayPausedPkg;
+        if (!kept.empty() && nanoplat::get().pause->parks() && backgroundHas(kept)) {
+            ALOGI("overlay: go home (%s): %s is kept running, parked behind the home", mGoHomeSeq.c_str(),
+                  kept.c_str());
+            property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
+            mGoHomePending = false;
+            overlayQuitToHome();
+            return;
+        }
         overlayGoToLauncher();
         property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
         mGoHomePending = false;
@@ -1777,12 +1790,18 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     // is frozen behind the home by its stage and this overlay ends with the park; the home comes back
     // from the session. Its pause is let go as any kept app's is (a plain resume), so it comes back
     // ungated at its resume. RetroArch and the DS player are never kept (isGame), as Android's
-    // nanoKeepAppAlive. The firmware's park() is false: Android's restart over the live app below.
-    if (keepAlive && !isGame && nanoplat::get().pause->park()) {
-        overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
-        ALOGI("overlay: quit -> %s parked behind the home", pkg.c_str());
-        overlayHide();
-        return;
+    // nanoKeepAppAlive. An app that moved screens (keepApp) is not parked. An app the platform could
+    // not park is closed below as at any quit: no home there comes up over a live app. The firmware
+    // never parks (parks() false): Android's restart over the live app below.
+    if (keepAlive && !keepApp && nanoplat::get().pause->parks()) {
+        if (!isGame && nanoplat::get().pause->park()) {
+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
+            ALOGI("overlay: quit -> %s parked behind the home", pkg.c_str());
+            overlayHide();
+            return;
+        }
+        ALOGW("overlay: quit -> %s could not be parked: it is closed", pkg.c_str());
+        keepAlive = false;
     }
 
     if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {

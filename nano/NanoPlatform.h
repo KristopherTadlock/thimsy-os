@@ -958,6 +958,11 @@ class GamePause {
     // hides and lets the home come back. Blocks at most ~600 ms, so it is never called per frame.
     // Firmware: false, Android keeps the app alive through the framework (the caller's restart).
     virtual bool park() { return false; }
+    // Whether this platform keeps an app behind the home only by parking it (Linux with
+    // Cap::KeepRunning). Then an app park() could not freeze is closed as at any quit, never left
+    // running behind a home that cannot come up over it; and Back held 3 s over a kept app parks it
+    // as the Quick Menu's way home does. Firmware: false (the framework keeps it, park() unused).
+    virtual bool parks() const { return false; }
 
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).

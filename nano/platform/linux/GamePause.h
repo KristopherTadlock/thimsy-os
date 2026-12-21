@@ -117,6 +117,8 @@ class LinuxGamePause : public nanoplat::GamePause {
     // KEEPRUN (parity item 19): the stage's `park`, only with Cap::KeepRunning; true when it
     // answered `ok` (the game's cgroup is frozen) within kParkAnswerMs.
     bool park() override;
+    // Parking is how this image keeps an app (Cap::KeepRunning); asked at each way home.
+    bool parks() const override { return keepRunning_ && keepRunning_(); }
     void recover() override {}
 
     // The overlay layer's connection to the hook (O5); an empty Gate takes it away.
