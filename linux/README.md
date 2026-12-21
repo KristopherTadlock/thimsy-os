@@ -101,6 +101,21 @@ package with a licence file waiting, in its own output tree
 `tools/pin_hashes.py --check`; commit the hash files it filled (BUILD-4). Run it
 per tier, `thimsy_v8_0` first, and again after a new package arrives.
 
+A custom kernel or U-Boot version needs its own hash file,
+`gpl/patches/<linux|uboot>/<version>/<pkg>.hash`: Buildroot's linux package
+finds no hash for a version its tree does not link (6.12.117 among them), and
+`--fetch` cannot see that (BUILD-5). Buildroot applies patches at zero fuzz
+(`patch -F0`), so check a hardware target's series against the pinned tarball
+before its first build (BUILD-12):
+
+```
+linux/tools/kernel_patches.py check thimsy_rk3566_hw --tarball linux-7.3.5.tar.xz
+linux/tools/kernel_patches.py check thimsy_rk3566_hw --package uboot --tarball u-boot-2026.10.tar.bz2
+```
+
+thimsy-import refreshes ROCKNIX's patches that need fuzz when it is given the
+tarball (`--kernel-tarball`), and refuses to re-import a refreshed family without it.
+
 ## Tests
 
 ```

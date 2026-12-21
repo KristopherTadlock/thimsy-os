@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From 8f35161aa6c046cda20d3e707dd473f3e103f877 Mon Sep 17 00:00:00 2001
 From: Ao Zhong <hacc1225@gmail.com>
 Date: Sat, 10 Feb 2024 01:24:43 +0100

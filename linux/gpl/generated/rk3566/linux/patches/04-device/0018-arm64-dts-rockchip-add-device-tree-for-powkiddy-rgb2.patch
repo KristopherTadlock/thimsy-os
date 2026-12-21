@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0018-arm64-dts-rockchip-add-device-tree-for-powkiddy-rgb2.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0018-arm64-dts-rockchip-add-device-tree-for-powkiddy-rgb2.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From b5a7c375e179995648e60634714d68e020f6976f Mon Sep 17 00:00:00 2001
 From: spycat88 <spycat88@users.noreply.github.com>
 Date: Mon, 7 Oct 2024 03:04:40 +0100

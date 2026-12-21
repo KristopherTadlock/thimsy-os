@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0028-regulator-fan53555-accept-the-STI8070A-on-the-Silergy-path.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0028-regulator-fan53555-accept-the-STI8070A-on-the-Silergy-path.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From: Daniel Martin <dmanlfc@gmail.com>
 Subject: [PATCH] regulator: fan53555: accept the STI8070A on the Silergy path
 

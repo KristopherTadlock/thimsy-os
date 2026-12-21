@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0004-arm64-dts-rockchip-fix-wifi-sdio-errors.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0004-arm64-dts-rockchip-fix-wifi-sdio-errors.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From 3b769f75009265d9b46301e24e55ad3e24f84f75 Mon Sep 17 00:00:00 2001
 From: Sparticuz <kyle@kmcnally.net>
 Date: Fri, 8 Mar 2024 21:17:17 -0500

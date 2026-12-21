@@ -176,12 +176,45 @@ class CommittedTree(unittest.TestCase):
             self.assertNotIn(sym, userland)
 
     def test_qemu_kernel_is_buildroots_hashed_6_12(self):
-        # BUILD-5: BR2_DOWNLOAD_FORCE_CHECK_HASHES needs a hash for the kernel tarball, and it
-        # empties linux.mk's exemption for custom versions, so the QEMU kernel is the 6.12
-        # point release Buildroot 2026.08.2's linux.hash names (6.12.58 had none).
+        # BUILD-5: the QEMU kernel is Buildroot 2026.08.2's 6.12 point release, the tarball the
+        # tiers fetch for their headers (6.12.58 had no hash anywhere). Its hash is ours, in
+        # gpl/patches/linux/6.12.117/ (test_custom_kernel_and_uboot_versions_have_our_hash).
         for name in ("thimsy_qemu_aarch64_hw",):
             m = self.merges[name]
             self.assertEqual(m.value("BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE"), '"6.12.117"')
+
+    def test_custom_kernel_and_uboot_versions_have_our_hash(self):
+        # BUILD-5, P2A-3: the linux and uboot packages read, from their own folder, from
+        # BR2_GLOBAL_PATCH_DIR/<pkg> and from /dl/thimsy-src/hash/<pkg>, <dir>/<version>/<pkg>.hash
+        # when it exists, else <dir>/<pkg>.hash (pkg-generic.mk). Buildroot 2026.08.2's linux/
+        # has no linux.hash, only version links (5.10.254-cip72 and 7.1.13; 6.12.117 is linked
+        # for linux-headers alone), and boot/uboot/uboot.hash has 2026.07 only. Under
+        # BR2_DOWNLOAD_FORCE_CHECK_HASHES a custom version with no line for its tarball stops
+        # the download ("No hash found"), and --fetch cannot see it (with the forced checks off,
+        # a package with no hash file only warns, and there is no placeholder to fill), so each
+        # custom version has its own file under gpl/patches with a line for its tarball.
+        checks = (("BR2_LINUX_KERNEL_CUSTOM_VERSION", "BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE", "linux",
+                   "linux-%s.tar.xz"),
+                  ("BR2_TARGET_UBOOT_CUSTOM_VERSION", "BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE", "uboot",
+                   "u-boot-%s.tar.bz2"))
+        seen = set()
+        for name, m in self.merges.items():
+            for on, sym, pkg, tar in checks:
+                if not m.is_y(on):
+                    continue
+                version = (m.value(sym) or "").strip('"')
+                with self.subTest(target=name, package=pkg):
+                    self.assertTrue(version, "%s: %s is empty" % (name, sym))
+                    self.assertIn("$(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches",
+                                  m.value("BR2_GLOBAL_PATCH_DIR") or "", name)
+                    f = LINUX / "gpl" / "patches" / pkg / version / ("%s.hash" % pkg)
+                    self.assertTrue(f.is_file(), "%s: %s is missing" % (name, f.relative_to(LINUX).as_posix()))
+                    self.assertRegex(f.read_text(encoding="utf-8"),
+                                     r"(?m)^sha256 +[0-9a-f]{64} +%s$" % re.escape(tar % version))
+                seen.add((name, pkg))
+        self.assertIn(("thimsy_qemu_aarch64_hw", "linux"), seen)
+        self.assertIn(("thimsy_rk3566_hw", "linux"), seen)
+        self.assertIn(("thimsy_rk3566_hw", "uboot"), seen)
 
     def test_swrast_pack_is_softpipe(self):
         # BUILD-6: Buildroot 2026.08.2's mesa3d has ..._SOFTPIPE and ..._LLVMPIPE, no

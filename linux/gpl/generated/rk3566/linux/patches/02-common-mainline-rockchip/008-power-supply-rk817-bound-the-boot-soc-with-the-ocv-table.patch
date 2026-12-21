@@ -1,4 +1,4 @@
-Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/mainline-rockchip/008-power-supply-rk817-bound-the-boot-soc-with-the-ocv-table.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/mainline-rockchip/008-power-supply-rk817-bound-the-boot-soc-with-the-ocv-table.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author in its From: line
 From: Jacob Cook <jacobmcook1984@gmail.com>
 Subject: [PATCH] power: supply: rk817-charger: bound the boot soc with the ocv table
 
