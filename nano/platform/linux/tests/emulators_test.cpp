@@ -351,6 +351,8 @@ TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor({}, false), "");
     ra.configHome.clear();
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "");
+    ra.configHome = "/";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/saves");
 }
 
 TEST(BiosLayout, TheDefaultsAreAndroids) {
