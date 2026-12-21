@@ -3024,6 +3024,6 @@ Slice 01 (mechanics) merged nano-144 e71728c4; shared code is in, Linux wiring r
 - [x] 6. Dock ghost-on-wake shared rule with Linux DRM facts (CU-SYNC54-12). Device check still owed: dock removed while asleep/dozing, wake single-screen, replug.
 - [x] 7. Search unification, SD-notice strings, airplane row alignment (CU-SYNC54-13). Device check still owed: search presentation/return, airplane radios.
 - [x] 8. Pixel-grid lock rule into PixelGrid.c + parity test (CU-SYNC54-14; two parity failures pre-exist at base). Device check still owed: coarse-lock reach on a unit.
-- [x] 9. Xbox triggers/axes + owner identity decision (045e:0b13 vs 5448:0001) — host audit CU-SYNC54-15, identity unchanged pending owner.
+- [x] 9. Xbox triggers/axes + pad identity — host audit CU-SYNC54-15; identity stays Thimsy Gamepad 5448:0001 as the owner decided (OA-76 Q12; PARITY.md section 3, the built-in pad's identity row). Device check still owed: trigger travel/axes in a game that reads them.
 - [x] 10. Wii/DS/3DS/Dolphin/Azahar/Yaba standalone wave (Q-21/Q-23b/Q-25) — inert-on-Linux verified CU-SYNC54-16, packages owner-gated.
 - [x] 11. Audio-resume gate-lift audit; AudioFlinger mechanism stays Android exception (CU-SYNC54-17, device audibility owed).
