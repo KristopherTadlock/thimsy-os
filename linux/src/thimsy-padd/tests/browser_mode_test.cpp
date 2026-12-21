@@ -152,7 +152,9 @@ TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
     for (bool startFirst : {true, false}) {
         evs = feed(m, batch({key(startFirst ? BTN_START : BTN_SELECT, 1)}));
         evs = feed(m, batch({key(startFirst ? BTN_SELECT : BTN_START, 1)}));
-        if (!startFirst) EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0));
+        if (!startFirst) {
+            EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0));   // the tab bar let go
+        }
         evs = feed(m, batch({key(BTN_SOUTH, 1), key(BTN_TR, 1)}));
         EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
         EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_TAB, 1));
