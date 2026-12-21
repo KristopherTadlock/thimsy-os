@@ -1043,7 +1043,8 @@ void NanoMenu::systemsWithoutEmuOff() {
 // gets it, and it launches through the platform's package with the game's path, as a standalone
 // emulator does. The firmware has none, so Android is unchanged. A platform system's own gamelist
 // (PortMaster's gameinfo.xml merged beside the ports) is noted at every load, added or not, for the
-// system of that folder, the user's own included: esdeEnsureGamelistLoaded reads it after ES-DE's.
+// system of that folder, the user's own included: esdeEnsureGamelistLoaded reads it before ES-DE's,
+// whose entries win.
 void NanoMenu::platformSystemsAdd() {
     const std::vector<nanoplat::PlatformSystem> wanted = nanoplat::get().emulators->platformSystems();
     mPlatformGamelists.clear();
