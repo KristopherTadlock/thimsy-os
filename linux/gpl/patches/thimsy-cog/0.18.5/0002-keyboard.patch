@@ -5,26 +5,32 @@ Subject: [PATCH] 0002 keyboard: Nano OSK input method context
 
 SPDX-License-Identifier: MIT
 ---
- launcher/cog-launcher.c | 90 ++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 88 insertions(+), 2 deletions(-)
+ launcher/cog-launcher.c | 131 +++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 129 insertions(+), 2 deletions(-)
 
 diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
 index 5b3e758..85f3b5a 100644
 --- a/launcher/cog-launcher.c
 +++ b/launcher/cog-launcher.c
-@@ -348,6 +348,86 @@ platform_setup(CogLauncher *self)
+@@ -349,6 +349,127 @@ platform_setup(CogLauncher *self)
      return s_once.retval;
  }
  
 +
 +/* Nano's keyboard in text fields (CU-BROWSER, patch 0002): a
 + * WebKitInputMethodContext over libthimsy-plane's OSK (dlsym, as the
-+ * address prompt). Focus in opens it, masked for password fields; a commit
-+ * replaces the field's surrounding text; focus out withdraws it. */
++ * address prompt). Focus in asks for it on the next tick, once WebKit has
++ * told the context the field's text (notify_surrounding), so the keyboard
++ * opens on that text as Android's bridge prefills it; a password field is
++ * masked and never handed out. A commit replaces the field's text
++ * (delete-surrounding, then committed); focus out withdraws the keyboard. */
 +typedef struct {
 +    WebKitInputMethodContext parent;
 +    guint source;
 +    gboolean focused;
++    gboolean asked;
++    char *surrounding; /* the field's text, as WebKit last told it */
++    guint cursor;      /* the cursor in it, in bytes */
 +} CogBrowserImContext;
 +typedef WebKitInputMethodContextClass CogBrowserImContextClass;
 +static GType cog_browser_im_context_get_type(void);
@@ -34,8 +40,18 @@ index 5b3e758..85f3b5a 100644
 +browser_im_poll(gpointer data)
 +{
 +    CogBrowserImContext *self = data;
++    PlaneOskOpen open = plane_osk_open_fn();
 +    PlaneOskPoll poll = plane_osk_poll_fn();
-+    if (!poll || !self->focused) {
++    if (!open || !poll || !self->focused) {
++        self->source = 0;
++        return G_SOURCE_REMOVE;
++    }
++    if (!self->asked) {
++        WebKitInputPurpose purpose = webkit_input_method_context_get_input_purpose(WEBKIT_INPUT_METHOD_CONTEXT(self));
++        int type = (purpose == WEBKIT_INPUT_PURPOSE_PASSWORD || purpose == WEBKIT_INPUT_PURPOSE_PIN) ? 1 : 0;
++        self->asked = open(type, (type || !self->surrounding) ? "" : self->surrounding);
++        if (self->asked)
++            return G_SOURCE_CONTINUE;
 +        self->source = 0;
 +        return G_SOURCE_REMOVE;
 +    }
@@ -44,16 +60,14 @@ index 5b3e758..85f3b5a 100644
 +    if (state == 0)
 +        return G_SOURCE_CONTINUE;
 +    self->source = 0;
++    self->asked = FALSE;
 +    if (state == 1) {
-+        char *surrounding = NULL;
-+        guint cursor = 0, selection = 0;
-+        if (webkit_input_method_context_get_surrounding(WEBKIT_INPUT_METHOD_CONTEXT(self), &surrounding, &cursor,
-+                                                        &selection) &&
-+            surrounding && *surrounding)
-+            webkit_input_method_context_delete_surrounding(WEBKIT_INPUT_METHOD_CONTEXT(self), -(gint) cursor,
-+                                                           strlen(surrounding));
-+        g_free(surrounding);
-+        g_signal_emit_by_name(self, "commit-text", text);
++        if (self->surrounding && *self->surrounding) {
++            guint cursor = MIN(self->cursor, (guint) strlen(self->surrounding));
++            g_signal_emit_by_name(self, "delete-surrounding", -(gint) g_utf8_strlen(self->surrounding, cursor),
++                                  (guint) g_utf8_strlen(self->surrounding, -1));
++        }
++        g_signal_emit_by_name(self, "committed", text);
 +    }
 +    return G_SOURCE_REMOVE;
 +}
@@ -63,13 +77,17 @@ index 5b3e758..85f3b5a 100644
 +{
 +    CogBrowserImContext *self = (CogBrowserImContext *) context;
 +    self->focused = TRUE;
-+    PlaneOskOpen open = plane_osk_open_fn();
-+    if (!open)
-+        return;
-+    WebKitInputPurpose purpose = webkit_input_method_context_get_input_purpose(context);
-+    int type = (purpose == WEBKIT_INPUT_PURPOSE_PASSWORD || purpose == WEBKIT_INPUT_PURPOSE_PIN) ? 1 : 0;
-+    if (open(type) && !self->source)
++    if (!self->source)
 +        self->source = g_timeout_add(50, browser_im_poll, self);
++}
++
++static void
++browser_im_withdraw(CogBrowserImContext *self)
++{
++    PlaneOskClose close = plane_osk_close_fn();
++    if (self->asked && close)
++        close();
++    self->asked = FALSE;
 +}
 +
 +static void
@@ -77,17 +95,40 @@ index 5b3e758..85f3b5a 100644
 +{
 +    CogBrowserImContext *self = (CogBrowserImContext *) context;
 +    self->focused = FALSE;
-+    PlaneOskClose close = plane_osk_close_fn();
-+    if (close)
-+        close();
++    browser_im_withdraw(self);
++}
++
++static void
++browser_im_notify_surrounding(WebKitInputMethodContext *context, const char *text, guint length,
++                              guint cursor_index, G_GNUC_UNUSED guint selection_index)
++{
++    CogBrowserImContext *self = (CogBrowserImContext *) context;
++    g_free(self->surrounding);
++    self->surrounding = text ? g_strndup(text, length) : NULL;
++    self->cursor = cursor_index;
++}
++
++static void
++browser_im_dispose(GObject *object)
++{
++    CogBrowserImContext *self = (CogBrowserImContext *) object;
++    if (self->source) {
++        g_source_remove(self->source);
++        self->source = 0;
++    }
++    browser_im_withdraw(self);
++    g_clear_pointer(&self->surrounding, g_free);
++    G_OBJECT_CLASS(cog_browser_im_context_parent_class)->dispose(object);
 +}
 +
 +static void
 +cog_browser_im_context_class_init(CogBrowserImContextClass *klass)
 +{
 +    WebKitInputMethodContextClass *im = WEBKIT_INPUT_METHOD_CONTEXT_CLASS(klass);
++    G_OBJECT_CLASS(klass)->dispose = browser_im_dispose;
 +    im->notify_focus_in = browser_im_focus_in;
 +    im->notify_focus_out = browser_im_focus_out;
++    im->notify_surrounding = browser_im_notify_surrounding;
 +}
 +
 +static void
@@ -99,7 +140,7 @@ index 5b3e758..85f3b5a 100644
  static void *
  on_web_view_create(WebKitWebView *web_view, WebKitNavigationAction *action)
  {
-@@ -408,8 +488,14 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
+@@ -409,8 +530,14 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
  
      if (platform) {
          cog_platform_init_web_view(platform, web_view);

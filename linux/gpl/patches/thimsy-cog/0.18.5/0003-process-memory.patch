@@ -13,7 +13,7 @@ diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
 index 85f3b5a..849f8e9 100644
 --- a/launcher/cog-launcher.c
 +++ b/launcher/cog-launcher.c
-@@ -552,6 +552,10 @@ cog_launcher_startup(GApplication *application)
+@@ -594,6 +594,10 @@ cog_launcher_startup(GApplication *application)
       */
      g_application_hold(application);
  
@@ -24,7 +24,7 @@ index 85f3b5a..849f8e9 100644
      CogLauncher *self = COG_LAUNCHER(application);
      self->shell = g_object_new(
          COG_TYPE_SHELL, "name", g_get_prgname(), "automated", self->automated, "web-settings", self->web_settings,
-@@ -1398,6 +1402,16 @@ static GOptionEntry s_cli_options[] = {
+@@ -1440,6 +1444,16 @@ static GOptionEntry s_cli_options[] = {
      {G_OPTION_REMAINING, '\0', 0, G_OPTION_ARG_FILENAME_ARRAY, &s_options.arguments, "", "[URL]"},
      {NULL}};
  
@@ -41,7 +41,7 @@ index 85f3b5a..849f8e9 100644
  static void
  cog_launcher_constructed(GObject *object)
  {
-@@ -1417,6 +1431,13 @@ cog_launcher_constructed(GObject *object)
+@@ -1459,6 +1473,13 @@ cog_launcher_constructed(GObject *object)
                                                "base-data-directory", data_dir, "base-cache-directory", cache_dir, NULL);
  #endif
  
@@ -55,7 +55,7 @@ index 85f3b5a..849f8e9 100644
      cog_launcher_add_action(launcher, "quit", on_action_quit, NULL);
      cog_launcher_add_action(launcher, "previous", on_action_prev, NULL);
      cog_launcher_add_action(launcher, "next", on_action_next, NULL);
-@@ -1698,10 +1719,16 @@ static void
+@@ -1740,10 +1761,16 @@ static void
  cog_launcher_init(CogLauncher *self)
  {
      self->web_settings = g_object_ref_sink(webkit_settings_new());

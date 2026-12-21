@@ -6,9 +6,9 @@
 # page to open as one argument, or none from Applications (Cog then restores
 # its tabs, or opens the search engine's home). HOME is /storage (the
 # definition's env); the data and cache folders are Cog's under it, and the
-# cookie jar persists there. THIMSY_PANEL_ROTATION (degrees, the launcher's)
-# becomes the GLES renderer's rotation parameter (quarter turns), so Cog
-# turns its own picture and touch. A private session bus when dbus-run-session
+# cookie jar persists there. THIMSY_PANEL_ROTATION (degrees: the session's,
+# from launch.json's rotation, so 0 on a monitor) becomes the GLES renderer's
+# rotation parameter (quarter turns), so Cog turns its own picture and touch. A private session bus when dbus-run-session
 # is in the image (the sandbox's xdg-dbus-proxy wants one); without it Cog
 # runs directly, as on a tier whose dbus is in the Bluetooth pack.
 set -eu

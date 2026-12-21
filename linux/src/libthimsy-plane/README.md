@@ -131,7 +131,9 @@ cleared. A line the file leaves out is the identity (`matrix`) or 1 (`gains`, `d
 
 ## Nano's keyboard
 
-`thimsy_plane_osk_open(type)`, `thimsy_plane_osk_poll(text, cap)` and `thimsy_plane_osk_close()`
+`thimsy_plane_osk_open(type)` (or `thimsy_plane_osk_open_text(type, text)`, which opens the
+keyboard on the field's text, as Android's apps prefill it: Cog's fields and address prompt),
+`thimsy_plane_osk_poll(text, cap)` and `thimsy_plane_osk_close()`
 (`thimsy/plane.h`) ask Nano's overlay for its keyboard over nano-144's keyboard bridge, unchanged
 (`nano/NanoMenuOverlay.cpp`, "osk bridge"; `DECISIONS.md` CU-KEYBOARD): the field's file in the
 bridge folder (`THIMSY_OSK_DIR`, default `/run/thimsy/osk`, 0700), then `sys.gammaos.nano.osk_dir`,

@@ -144,14 +144,19 @@ static void withdraw_locked(void) {
     }
 }
 
-TP_EXPORT int thimsy_plane_osk_open(int type) {
+/* The longest prefill handed to Nano, in bytes (cut on a character; Nano reads 8 KB at a time). */
+#define TP_OSK_PREFILL_MAX 8192
+
+static int osk_open(int type, const char* text) {
     const char* dir = osk_dir();
+    size_t len = text != NULL ? strlen(text) : 0;
     int ok = 0;
+    if (len > 0) len = tp_osk_fit(text, len, TP_OSK_PREFILL_MAX + 1);
     pthread_mutex_lock(&s_mu);
     if (s_osk.phase != TP_OSK_IDLE) {
         ok = 1; /* already asked or up: SDL2 shows the keyboard at every SDL_StartTextInput */
     } else if ((mkdir(dir, 0700) == 0 || errno == EEXIST) &&
-               write_file(dir, TP_OSK_IN_FILE, "", 0, 0600) == 0 && /* SDL has no field text to prefill */
+               write_file(dir, TP_OSK_IN_FILE, len > 0 ? text : "", len, 0600) == 0 && /* the prefill */
                key_set(TP_OSK_KEY_DIR, dir) == 0 &&
                key_set(TP_OSK_KEY_TYPE, tp_osk_type_name(type == THIMSY_PLANE_OSK_PASSWORD)) == 0 &&
                key_set(TP_OSK_KEY_HINT, "") == 0) {
@@ -166,6 +171,11 @@ TP_EXPORT int thimsy_plane_osk_open(int type) {
     pthread_mutex_unlock(&s_mu);
     return ok;
 }
+
+/* SDL has no field text to prefill. */
+TP_EXPORT int thimsy_plane_osk_open(int type) { return osk_open(type, NULL); }
+
+TP_EXPORT int thimsy_plane_osk_open_text(int type, const char* text) { return osk_open(type, text); }
 
 TP_EXPORT int thimsy_plane_osk_poll(char* text, unsigned long cap) {
     char req[VALUE_MAX], done[VALUE_MAX], id[TP_OSK_ID_MAX];

@@ -10,9 +10,9 @@ SPDX-License-Identifier: MIT
  core/cog-browser.h              |  45 ++++++++++
  core/cog.h                      |   1 +
  core/meson.build                |   2 +
- launcher/cog-launcher.c         |  96 ++++++++++++++++++++
+ launcher/cog-launcher.c         |  97 ++++++++++++++++++++
  platform/drm/cog-platform-drm.c |  62 +++++++++++--
- 6 files changed, 352 insertions(+), 7 deletions(-)
+ 6 files changed, 353 insertions(+), 7 deletions(-)
  create mode 100644 core/cog-browser.c
  create mode 100644 core/cog-browser.h
 
@@ -196,7 +196,7 @@ index 0000000..f165f4c
 +G_BEGIN_DECLS
 +
 +/* Android's LOW_MEM_KB (mods/15-update-apps.sh); nano/NanoLowMem.h's
-+ * kLowMemKb. test_lowmem_constants.py holds the three together. */
++ * kLowMemKb. linux/tests/test_cog_patches.py holds the three together. */
 +#define COG_BROWSER_LOW_MEM_KB 1300000L
 +#define COG_BROWSER_MAX_TABS 8
 +#define COG_BROWSER_MAX_LOADED_TABS 3
@@ -270,7 +270,7 @@ index e431b55..5b3e758 100644
  #include <glib-unix.h>
  #include <math.h>
  #include <stdlib.h>
-@@ -158,6 +159,97 @@ on_action_open(G_GNUC_UNUSED GAction *action, GVariant *param, CogLauncher *laun
+@@ -158,6 +159,98 @@ on_action_open(G_GNUC_UNUSED GAction *action, GVariant *param, CogLauncher *laun
      webkit_web_view_load_uri(cog_shell_get_web_view(launcher->shell), g_variant_get_string(param, NULL));
  }
  
@@ -278,8 +278,8 @@ index e431b55..5b3e758 100644
 +/* Thimsy's browser keys (CU-BROWSER, patch 0001): the DRM platform turns
 + * KEY_BACK/KEY_FORWARD and the Ctrl chords into these actions. Nano's
 + * keyboard is libthimsy-plane's OSK, found with dlsym (the hook is
-+ * preloaded); its API has no initial text, so Ctrl+L opens it empty. */
-+typedef int (*PlaneOskOpen)(int);
++ * preloaded); Ctrl+L opens it on the current address, as Android's. */
++typedef int (*PlaneOskOpen)(int, const char *);
 +typedef int (*PlaneOskPoll)(char *, unsigned long);
 +typedef void (*PlaneOskClose)(void);
 +
@@ -290,7 +290,7 @@ index e431b55..5b3e758 100644
 +    static gboolean tried;
 +    if (!tried) {
 +        tried = TRUE;
-+        fn = (PlaneOskOpen) dlsym(RTLD_DEFAULT, "thimsy_plane_osk_open");
++        fn = (PlaneOskOpen) dlsym(RTLD_DEFAULT, "thimsy_plane_osk_open_text");
 +    }
 +    return fn;
 +}
@@ -348,7 +348,8 @@ index e431b55..5b3e758 100644
 +on_action_browser_address(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
 +{
 +    PlaneOskOpen open = plane_osk_open_fn();
-+    if (!open || !open(0 /* text */))
++    const char *uri = webkit_web_view_get_uri(cog_shell_get_web_view(launcher->shell));
++    if (!open || !open(0 /* text */, uri ? uri : ""))
 +        return;
 +    struct AddressPrompt *prompt = g_new0(struct AddressPrompt, 1);
 +    prompt->launcher = launcher;
@@ -368,7 +369,7 @@ index e431b55..5b3e758 100644
  static gboolean
  on_signal_quit(CogLauncher *launcher)
  {
-@@ -1244,6 +1336,10 @@ cog_launcher_constructed(GObject *object)
+@@ -1244,6 +1337,10 @@ cog_launcher_constructed(GObject *object)
      cog_launcher_add_action(launcher, "next", on_action_next, NULL);
      cog_launcher_add_action(launcher, "reload", on_action_reload, NULL);
      cog_launcher_add_action(launcher, "open", on_action_open, G_VARIANT_TYPE_STRING);
