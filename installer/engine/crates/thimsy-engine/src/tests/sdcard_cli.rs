@@ -132,7 +132,10 @@ mod with_card_files {
     fn the_image_cannot_be_the_drive() {
         let d = tempfile::tempdir().unwrap();
         let drive = card(d.path(), 4 * GIB);
-        let (code, l) = run(&global(None), write_cmd(&drive, &drive, 4 * GIB, None, true));
+        let (code, l) = run(
+            &global(None),
+            write_cmd(&drive, &drive, 4 * GIB, None, true),
+        );
         assert_eq!(code, 1);
         assert_eq!(error_code(&l), "bad_input");
     }
@@ -169,7 +172,10 @@ mod with_card_files {
         assert!(head.iter().all(|&b| b == 0));
         // With a hash expected, the dry run checks and reports it.
         let sha = crate::util::sha256_hex(&std::fs::read(&img).unwrap());
-        let (code, l) = run(&global(None), write_cmd(&img, &drive, 4 * GIB, Some(&sha), true));
+        let (code, l) = run(
+            &global(None),
+            write_cmd(&img, &drive, 4 * GIB, Some(&sha), true),
+        );
         assert_eq!(code, 0, "{l:#?}");
         assert_eq!(l.last().unwrap()["image_sha256"], sha.as_str());
     }
