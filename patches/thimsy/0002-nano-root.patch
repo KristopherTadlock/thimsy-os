@@ -21891,10 +21891,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..81f609e8b34
+index 00000000000..480cdd007fb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4154 @@
+@@ -0,0 +1,4157 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -23196,10 +23196,11 @@ index 00000000000..81f609e8b34
 +    }
 +
 +    // RetroArch's own hotkeys, with the hotkey-enable button held first: each a button (_btn) or an
-+    // axis (_axis, a trigger: "+6" is LTRIGGER), either pressing it.
++    // axis (_axis, a trigger: "+6" is LTRIGGER), either pressing it; in the joypad driver's numbers, as
++    // the binds are (raButtonIn, raAxisIn: Android's key codes, or udev's buttons of the pad it reads).
 +    std::vector<Input> enable;
-+    addIn(&enable, raButton(get(cfg, "input_enable_hotkey_btn")));
-+    addIn(&enable, raAxis(get(cfg, "input_enable_hotkey_axis")));
++    addAll(&enable, raButtonIn(paths, driver, get(cfg, "input_enable_hotkey_btn")));
++    addAll(&enable, raAxisIn(paths, driver, get(cfg, "input_enable_hotkey_axis")));
 +    static const std::pair<const char*, const char*> kHot[] = {
 +        {"input_save_state", "Save state"}, {"input_load_state", "Load state"},
 +        {"input_toggle_fast_forward", "Fast forward"}, {"input_hold_fast_forward", "Fast forward (hold)"},
@@ -23209,8 +23210,10 @@ index 00000000000..81f609e8b34
 +        {"input_state_slot_decrease", "Previous state slot"}};
 +    for (const auto& h : kHot) {
 +        const std::string base = h.first;
-+        for (const Input& in : {raButton(get(cfg, base + "_btn")), raAxis(get(cfg, base + "_axis"))}) {
-+            if (in.none()) continue;
++        std::vector<Input> ins;
++        addAll(&ins, raButtonIn(paths, driver, get(cfg, base + "_btn")));
++        addAll(&ins, raAxisIn(paths, driver, get(cfg, base + "_axis")));
++        for (const Input& in : ins) {
 +            if (enable.empty() || std::find(enable.begin(), enable.end(), in) != enable.end())
 +                addHotkeyAlts(&res, h.second, {{in}});
 +            else
