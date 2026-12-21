@@ -15,13 +15,13 @@ After this change gammapad shows games **one virtual controller per player**, na
 - **Merge Controllers On (the default):** the first controller you connect plays as player 1 together with the handheld's own buttons. The next is player 2, then 3, and so on.
 - **Merge Controllers Off:** the handheld's own buttons are player 1 alone. The first controller you connect is player 2, the next player 3, and so on.
 - **A new controller always takes the lowest free number.** If player 2 leaves and a new controller arrives, it becomes player 2. Nobody else is ever renumbered on their own.
-- **Quick Menu > Controller > External Controllers** lists every connected controller with its player number. Pressing any button on a controller makes that controller vibrate and lights its row, so you know which is which. You can give any controller any number from 1 to 16, and two controllers may share a number (both then play as that player).
+- **Quick Menu > Controller > External Controllers** lists every connected controller with its player number. To find out which controller is which, player 1 moves to a controller's row and presses the screen's dedicated **Vibrate** button (Nano's Y button, shown as "Vibrate" in the screen's button prompt); that controller, and only that one, buzzes. **A button pressed on any controller lights that controller's own row for a second** (owner: "The controller can press a button and that row will light up, letting you know which controller it is."), whoever holds it: player 1's controllers (the handheld's own buttons light the "Built-in controls" row), players 2 to 16 and a waiting 17th pad alike. This is the fallback for a controller without a vibration motor. Player 1 drives this screen alone: player 1's press lights its row **and** moves the menu as usual; a press on a player 2, 3 … controller only lights its row, never moves the menu and never makes anything vibrate. A controller without a motor shows no Vibrate prompt on its row and says "No vibration motor". You can give any controller any number from 1 to 16, and two controllers may share a number (both then play as that player).
 
 Because "Thimsy Player 2" is always the same virtual device with the same name and the same Android identity, **each emulator is told once** "port 2 is Thimsy Player 2", in its own settings file, and never again. Dolphin's INI, RetroArch's config and the rest stop changing when controllers come and go; only gammapad decides who is player 2 right now.
 
 **Player 1 owns the system.** Only player 1 (the handheld's own buttons, the merged controller, and any controller you set to player 1 by hand) can move through Thimsy's menus, the Quick Menu, ES-DE and Android's screens, and only player 1 can use **Thimsy's** hotkeys: the Quick Menu chord, the 3 s Back hold, the Universal Hotkeys (save, load, fast forward…), and every other Thimsy chord. **ABXY Swap applies to player 1 only**; players 2 to 16 always get their buttons by position.
 
-**The emulators' own hotkey setup does not change** (owner, 2026-12-20: "Don't change the hotkey setup for emulators."). Every emulator-side hotkey bind and menu button stays exactly as Thimsy ships it today: RetroArch's menu combo (L3 + R3, or hold Start), its Select hotkeys, Joey64's hotkey button, Flycast's Select for its menu, M64Plus FZ's "Thimsy" profile binds, Dolphin's `Hotkeys.ini`. Thimsy only binds each emulator's **players** to the player devices. Which controllers can reach an emulator's own hotkeys then follows from how that emulator reads them: some read only player 1's port (RetroArch's Select hotkeys), some answer every controller as they do today (RetroArch's menu combo, Joey64's hotkey button, Flycast's Select). One side effect is stated plainly: Back and Guide (PS, Home) are system keys and come only from player 1 (§7.5), so a player 2 cannot open an emulator menu that sits on Back or Guide (Joey64's pause menu, hakuX's and YabaSanshiro 2's menus, Dolphin's). §23 settled: Back/Guide asks the owner to confirm that.
+**The emulators' own hotkey setup does not change** (owner, 2026-12-20: "Don't change the hotkey setup for emulators."). Every emulator-side hotkey bind and menu button stays exactly as Thimsy ships it today: RetroArch's menu combo (L3 + R3, or hold Start), its Select hotkeys, Joey64's hotkey button, Flycast's Select for its menu, M64Plus FZ's "Thimsy" profile binds, Dolphin's `Hotkeys.ini`. Thimsy only binds each emulator's **players** to the player devices. Which controllers can reach an emulator's own hotkeys then follows from how that emulator reads them: some read only player 1's port (RetroArch's Select hotkeys), some answer every controller as they do today (RetroArch's menu combo, Joey64's hotkey button, Flycast's Select). One side effect is stated plainly: Back and Guide (PS, Home) are system keys and come only from player 1 (§7.5), so a player 2 cannot open an emulator menu that sits on Back or Guide (Joey64's pause menu, hakuX's and YabaSanshiro 2's menus, Dolphin's). The owner confirmed it: "Yes, keep blocking them." (§23, settled: Back/Guide).
 
 Nothing here costs anything per frame: the routing is one array index per button press, done when the press happens.
 
@@ -41,6 +41,8 @@ Nothing here costs anything per frame: the routing is one array index per button
 8. "Only player 1 can control any of the menus. So that includes the quick menu, the nano menu. If the merge setting is checked, then the merged controller can also control the menus, as can any player that is manually assigned to player 1. But players 2 through N cannot control the menus."
 9. "All of the hotkeys also belong to player 1."
 10. "Don't change the hotkey setup for emulators." (2026-12-20, after the first draft of this doc had turned some emulator binds off.)
+11. "The external pad menu should have a dedicated button for vibrating the controller. It should be controlled by player 1." (2026-12-20, recorded at the end of `OWNER_DECISIONS_45.md`.)
+12. "If a controller has a button pressed in the external controllers menu, that button will light up. This can be used as a fallback if no vibration is supported for the controller. The controller can press a button and that row will light up, letting you know which controller it is." (2026-12-20, recorded at the end of `OWNER_DECISIONS_45.md`.)
 
 ### 1.2 How this doc reads them
 
@@ -51,10 +53,12 @@ Nothing here costs anything per frame: the routing is one array index per button
 | 3 | The same 16 player devices reach every emulator; each emulator's own maximum and what happens above it is stated per emulator. | §15 |
 | 5 | ABXY Swap acts on the pads routed to player 1 only. Players 2-16 always by position. Replaces "ABXY Swap swaps every pad" (test 37). | §7.3 |
 | 6 | 16 player slots ("Thimsy Player 1".."16"). A 17th controller waits. Per emulator: slots above its own maximum do nothing in it. | §5.7, §6, §15 |
-| 7 | A new controller takes the **lowest free** number; nobody else is renumbered (replaces the earlier "reserve, then compact at the next launch"). Manual reassignment may put several controllers on one number; they merge into that player. Any number 1..16 may be chosen by hand in both Merge modes, Player 1 included: with Merge Off the controller then shares player 1 with the built-in controls (req 7 allows any number and overlap; req 8 names "any player that is manually assigned to player 1"). | §5, §10 |
-| 8 | Menus = Nano (every theme, Settings tree), Quick Menu (GPU and CPU), the overlay, the OSK, Button Map, setup wizard, ES-DE home, Android's own screens (Settings, launcher, system UI). Player 1 = every controller routed to slot 1. The External Controllers screen still lets players 2..N **press to be identified**, without navigating. | §8, §10 |
+| 7 | A new controller takes the **lowest free** number; nobody else is renumbered (replaces the earlier "reserve, then compact at the next launch"). Manual reassignment may put several controllers on one number; they merge into that player. Any number 1..16 may be chosen by hand in both Merge modes, Player 1 included: with Merge Off the controller then shares player 1 with the built-in controls (req 7 allows any number and overlap; req 8 names "any player that is manually assigned to player 1"). The part "you can hit a button on a controller, which will cause the controller to vibrate" is replaced by req 11: the controller vibrates when player 1 presses the screen's Vibrate button on its row, not when a button on the controller itself is pressed. | §5, §10 |
+| 8 | Menus = Nano (every theme, Settings tree), Quick Menu (GPU and CPU), the overlay, the OSK, Button Map, setup wizard, ES-DE home, Android's own screens (Settings, launcher, system UI). Player 1 = every controller routed to slot 1. On the External Controllers screen a press on a player 2..N (or waiting) controller only **lights that controller's row** for 1 s (req 12): it never navigates, never moves the cursor and never vibrates anything (req 11). A press on one of player 1's controllers lights its row too and navigates as usual. | §8, §10 |
 | 9 | Read together with req 10: **Thimsy's own** hotkeys and chords work only from player 1: the Universal Hotkeys (PhoneWindowManager's chord detector and `ThimsyHotkeyController`'s injected keys), the Quick Menu chord, the 3 s Back hold, the 10 s recovery hold, every Thimsy chord (shader, Applications, button map, Switch Screen, disc), Nano's and drastic-nano's chord trackers, and gammapad's trigger chords, combos, press actions and mode toggles. Req 9 does **not** reach into the emulators' own binds (req 10). | §9.1, §11, §12 |
-| 10 | Every emulator-side hotkey bind and menu shortcut stays exactly as Thimsy ships it today: RetroArch's `input_menu_toggle_gamepad_combo` and Nano's existing 2 ↔ 7 move of it, RetroArch's Select hotkeys and the autoconfig's menu/hotkey binds the virtual pad has today, Joey64's hotkey button, Flycast's Select = menu, M64Plus FZ's "Thimsy" profile with its function binds, Dolphin's `Hotkeys.ini`, ARMSX2's, Azahar's, WatermelonDS's and every other app's binds. Thimsy writes only **player** bindings (which device is port N) and the few non-hotkey settings they need (§15: device types, reservations, Joey64's new-controller card). Who can reach an emulator's own binds follows from that emulator's own rules (some read player 1's port only, some read every controller, as today). Back and Guide are system keys under req 8 and come only from player 1 (§7.5 rule 1), so emulator menus on Back or Guide open only for player 1: a side effect the owner is asked to confirm (§23 settled: Back/Guide). | §0, §9.2, §15 |
+| 10 | Every emulator-side hotkey bind and menu shortcut stays exactly as Thimsy ships it today: RetroArch's `input_menu_toggle_gamepad_combo` and Nano's existing 2 ↔ 7 move of it, RetroArch's Select hotkeys and the autoconfig's menu/hotkey binds the virtual pad has today, Joey64's hotkey button, Flycast's Select = menu, M64Plus FZ's "Thimsy" profile with its function binds, Dolphin's `Hotkeys.ini`, ARMSX2's, Azahar's, WatermelonDS's and every other app's binds. Thimsy writes only **player** bindings (which device is port N) and the few non-hotkey settings they need (§15: device types, reservations, Joey64's new-controller card). Who can reach an emulator's own binds follows from that emulator's own rules (some read player 1's port only, some read every controller, as today). Back and Guide are system keys under req 8 and come only from player 1 (§7.5 rule 1), so emulator menus on Back or Guide open only for player 1: a side effect the owner confirmed ("Yes, keep blocking them.", §23, settled: Back/Guide). | §0, §9.2, §15 |
+| 11 | "The external pad menu" = Quick Menu > Controller > External Controllers (the same screen from Gamepad Settings and the Settings tree). "A dedicated button" = the screen's **Vibrate** action on **Nano's Y button** (`BTN_WEST`), Nano's existing per-screen contextual button with its own prompt in every theme (`menuYAction`, `nano/NanoMenuPS3Folder.cpp:193-212`; §10.4). It works on every external controller's row (the merged pad, a hand-set player 1, players 2..16 and waiting pads) and in that controller's Player Number picker. "Controlled by player 1" = only a press from player 1 (slot 1's devices, touch on the touch screen) triggers it; players 2..16 cannot vibrate any controller, their own included. A controller with no motor shows no Vibrate prompt and the note "No vibration motor". Nano asks gammapad to buzz one physical controller through a new command property, `sys.gammaos.gamepad.vibrate` (§7.7, §7.8). Replaces the earlier vibrate-on-press: a press on a controller no longer buzzes it (it lights its row instead, req 12). | §0, §7.7, §7.8, §10 |
+| 12 | "The external controllers menu" = the same External Controllers screen (the list and its Player Number picker). "A controller" = **every** controller the screen shows, whoever plays it: player 1's (the built-in pad, the merged pad, a controller set to Player 1 by hand), players 2..16 and waiting pads. "That button will light up … that row will light up" = the pressed controller's **own row** lights for 1 s (the **row light**: a light dot before the name and a half-strength tint, §10.2); "that button" is read as "that controller's entry on the screen", since the screen shows rows, not buttons. **The built-in pad is included:** the screen has a "Built-in controls" row (§10.2's mockup), so a press on the handheld's own buttons lights that row; the row stays information only (not selectable, no Vibrate). "A button" = one rule for every controller: a face button, a shoulder, a trigger, Start, Select, a stick click, Guide (PS, Home) **or a D-pad direction** lights the row; stick movement never does (an analog stick drifts and sweeps through many values on one push, so a resting or brushed stick must never light a row); the handheld's key-only keys (the function button, volume, power) do not count (they are system keys, not pad buttons). "Fallback if no vibration is supported" = it works on every controller, with or without a motor, and is the way to find one without (the row description says so, §10.3). For **player 1's** controllers the same press **also** drives the screen as usual (Up/Down move, A opens, B goes back, Y = Vibrate, req 11); for **players 2..16 and waiting pads** it only lights the row (req 8, req 11). The row light is separate from the cursor highlight: when player 1 presses Y on another controller's row, player 1's own row lights (the press) and the target row lights too on `ok` (the buzz); this is expected (§10.4). gammapad reports presses of every external member and the built-in pad while the screen is open (`sys.gammaos.gamepad.pressed`, rate limit 250 ms per member, §7.8). Resolves the earlier gap "two motorless controllers on player 1 cannot be told apart": each one's press lights its own row. | §0, §7.8, §10.2, §10.4, §10.5 |
 
 ### 1.3 Standing owner rules this design keeps
 
@@ -95,6 +99,9 @@ These are recorded in `docs/linux/DECISIONS.md` on branch `linux-next` (worktree
 | **Overlap** / **shared player** | Two or more members in one slot. Their buttons are OR-ed, their sticks last-mover-wins, as the built-in pad and the merged pad already are today. |
 | **Free number** | A slot with no member (an idle or standby slot counts as free). Under Merge On, slot 1 is free for an external while it has no external member. |
 | **Waiting** pad | A 17th (or later) controller while all 16 numbers are taken. Grabbed, silent, listed in External Controllers as "Waiting". |
+| **Vibrate** (the Vibrate button) | External Controllers' dedicated action (req 11): player 1 presses Nano's Y button (`BTN_WEST`) on a controller's row, or in its Player Number picker, and that one physical controller buzzes once. Prompted as "Vibrate" with the Y glyph in each theme's button prompt. Only player 1 can trigger it (§10.4). |
+| **Identify mode** | gammapad's state while External Controllers (the list or its picker) is open (`sys.gammaos.gamepad.identify` on): gammapad accepts Vibrate requests and reports a button press from **every** member, player 1's (the built-in pad included) and every other, so that controller's row lights up (§7.7, §7.8, §10.4). Off everywhere else. |
+| **Row light** | A 1 s mark on a controller's row in External Controllers (req 12): a light dot before the controller's name and the row tinted at half the theme's focus strength (§10.2). It comes on when a button is pressed on that controller, whoever plays it (player 1's controllers, the built-in row included, players 2..16, waiting pads), and when a Vibrate buzz plays on it (`vibrated ok`). It is **not** the cursor: it never moves the cursor and is drawn differently from the cursor highlight, and several rows can be lit at once. |
 | **Idle slot** | A slot device that exists with no member: kept open during a game after its last member left, so emulators keep their binding (§7.9). |
 | **Standby slot** | An idle slot created for a whole session because the app needs every bound player present (Joey64, §15.7). |
 | **Source stage** | Per member, gammapad's first transform: positional normalisation, ABXY Swap (player 1 only), calibration (built-in only), the user's remaps. |
@@ -146,16 +153,16 @@ These are recorded in `docs/linux/DECISIONS.md` on branch `linux-next` (worktree
  DualSense ────────┼─ member #9 ─► source stage ─┼─► slot 2 merger ─► gate ─► uinput slot 2 ───────► "Thimsy Player 2"  (controller no. 2, D2)
  Pro Controller ───┼─ member #12 ► source stage ─┐│
  8BitDo ───────────┼─ member #13 ► source stage ─┴┴► slot 3 merger ─► gate ─► uinput slot 3 ───────► "Thimsy Player 3"  (shared by #12, #13)
- 17th pad ─────────┘─ member #14   (waiting: grabbed, silent, identifiable)
+ 17th pad ─────────┘─ member #14   (waiting: grabbed, silent, listed; can be vibrated; a press lights its row)
                                          ▲                         ▲
                    PlayerPlan (who is in which slot)     gate: player-1-only keys; app player limit;
                    lowest free, overlap, waiting         menu context = slots 2..16 silent
                          ▲   │
      External Controllers │   └─► /data/misc/gammapad/slots + sys.gammaos.gamepad.slots_gen  ──► Nano, PWM, drastic-nano, Settings
-     (assign, identify) ──┘
+     (assign, vibrate) ───┘
 ```
 
-Every emulator binds "port N = Thimsy Player N" once (§15). Nano, PhoneWindowManager, nano-rescue and drastic-nano take menu and hotkey input only from slot 1 (§8, §9).
+Every emulator binds "port N = Thimsy Player N" once (§15). Nano, PhoneWindowManager, nano-rescue and drastic-nano take menu and hotkey input only from slot 1 (§8, §9). While External Controllers is open, gammapad also reports each member's button presses (every member, slot 1's included) to Nano through `sys.gammaos.gamepad.pressed`, taken from the raw presses before the slots and the gate, so that controller's row lights (§7.8, §10.4); this report is not input and moves nothing.
 
 ---
 
@@ -257,9 +264,9 @@ OA-77 (owner-accepted follow-up, `NanoPadMerge.h:28-31` linux-next) already fixe
 
 - A controller that arrives while all 16 numbers are taken **waits**: gammapad grabs it (so no app sees it raw), sends nothing from it, lists it in External Controllers as "Waiting", and Nano shows a toast once: "All 16 players are taken. This controller waits for a free player."
 - When a number frees up, the earliest waiting controller takes it at once (the lowest free number, as any arrival).
-- A waiting controller can be given a number by hand (it shares that player), and it can be identified by pressing a button (§10.4).
+- A waiting controller can be given a number by hand (it shares that player). Player 1 can make it buzz with Vibrate on its row, and a press on it lights its row, as a press on any controller does (req 12, §10.4).
 - A waiting controller cannot open the Quick Menu or use hotkeys (it is not player 1).
-- Q9 asks the owner to confirm "wait" over the alternatives.
+- Q8 asks the owner to confirm "wait" over the alternatives.
 - Hardware: one Bluetooth radio keeps at most 7 active links (UNVERIFIED for the Cube's radio); 16 needs USB pads on a hub or 2.4 GHz dongles as well.
 
 ### 5.8 Boot, gammapad restart and reboot
@@ -373,13 +380,17 @@ struct PhysicalDevice {             // existing, gammapad/GamepadManager.h:26-60
     int64_t grabMs;
     InputTransformer source;        // the source stage, one per member (§7.3)
     int slot;                       // routing index: 1..16; 0 = waiting
-    int64_t lastIdentifyMs;         // identify rumble rate limit (§10.4)
+    int64_t lastVibrateMs;          // the Vibrate button's rate limit, per member (§7.7)
+    int64_t lastPressedMs;          // the row-light report's rate limit (250 ms), per member (§7.8, §10.4)
+    uint8_t hatDir;                 // last D-pad hat direction seen, so a new direction counts as a press (§10.4)
 };
 ```
 
+A member's **motor** is "any of its nodes has `FF_RUMBLE`" (the existing per-node `hasFF`, `gammapad/GamepadManager.h:33`); it is published in the slots file (§7.8) so Nano can show or hide the Vibrate prompt (§10.4).
+
 - Each slot's uinput fd is in epoll with tag `TAG_UINPUT + n`, so FF uploads arrive per slot.
 - `padmerge::PlayerPlan` (§5.1) decides membership; gammapad applies its `Change`s: Join creates the slot if needed and adds the member; Part removes it and releases what it held.
-- **A property-wait thread** calls `__system_property_wait` on the command and context properties (§7.8) and wakes the epoll loop through an eventfd. It blocks in the kernel, so it costs nothing per frame, and commands act within milliseconds instead of at the 1 s poll.
+- **A property-wait thread** calls `__system_property_wait` on the command and context properties (§7.8: `assign`, `identify`, `vibrate`, `session`, `fg_pkg`, the Merge key) and wakes the epoll loop through an eventfd. It blocks in the kernel, so it costs nothing per frame, and commands act within milliseconds instead of at the 1 s poll.
 
 ### 7.3 Source stage, and ABXY Swap on player 1 only
 
@@ -408,8 +419,8 @@ The single `InputTransformer` becomes one per member:
 
 After the merger and before the uinput write, each event passes one gate with three rules:
 
-1. **Player-1-only keys.** Slots 2..16 never send the system and function keys: KEY_BACK, KEY_HOME, KEY_MENU, BTN_MODE (an external pad's Guide, PS or Home button), KEY_F10, KEY_DASHBOARD, KEY_HOMEPAGE, KEY_F9 on the RG Rotate (`kFunctionKeys`, `gammapad/TriggerGate.h:67`), KEY_POWER, the volume keys, KEY_RECORD (Xbox Share), and every keyboard-routed remap target (the companion keyboard is player 1's). The press still counts for identify (§10.4). A pad whose View/Select arrives as KEY_BACK from its driver (some Xbox Bluetooth firmwares, OA-77 item 10) is normalised to BTN_SELECT in its source stage first, so player 2's Select (the arcade coin) still works. Which pads do this is UNVERIFIED (device test).
-   **Why Back and Guide are here, and what it costs.** Back, Home and Guide drive Android itself: Back closes or leaves the app in front (an Android game, an emulator activity), Home leaves it, and both are what PhoneWindowManager's Back hold and Nano's menus act on. They are menu keys under req 8. The filter does not change any emulator's binds (req 10), but it has one visible side effect: **an emulator menu bound to Back or Guide opens only for player 1** (Joey64's pause menu, hakuX's and YabaSanshiro 2's menus, Dolphin's, a RetroArch autoconfig menu bind on Guide if the stock profile has one). Today every controller feeds the one virtual pad, so any controller could open them. §23 settled: Back/Guide asks the owner to confirm keeping the filter (recommended) or letting Back and Guide through from players 2+ while a game is in front.
+1. **Player-1-only keys.** Slots 2..16 never send the system and function keys: KEY_BACK, KEY_HOME, KEY_MENU, BTN_MODE (an external pad's Guide, PS or Home button), KEY_F10, KEY_DASHBOARD, KEY_HOMEPAGE, KEY_F9 on the RG Rotate (`kFunctionKeys`, `gammapad/TriggerGate.h:67`), KEY_POWER, the volume keys, KEY_RECORD (Xbox Share), and every keyboard-routed remap target (the companion keyboard is player 1's). While External Controllers is open, a press of Guide (PS, Home) still lights that controller's row, as any button of any controller does (the report is taken from the raw press before this gate, §10.4); it never vibrates anything. A pad whose View/Select arrives as KEY_BACK from its driver (some Xbox Bluetooth firmwares, OA-77 item 10) is normalised to BTN_SELECT in its source stage first, so player 2's Select (the arcade coin) still works. Which pads do this is UNVERIFIED (device test).
+   **Why Back and Guide are here, and what it costs.** Back, Home and Guide drive Android itself: Back closes or leaves the app in front (an Android game, an emulator activity), Home leaves it, and both are what PhoneWindowManager's Back hold and Nano's menus act on. They are menu keys under req 8. The filter does not change any emulator's binds (req 10), but it has one visible side effect: **an emulator menu bound to Back or Guide opens only for player 1** (Joey64's pause menu, hakuX's and YabaSanshiro 2's menus, Dolphin's, a RetroArch autoconfig menu bind on Guide if the stock profile has one). Today every controller feeds the one virtual pad, so any controller could open them. The owner confirmed keeping the filter ("Yes, keep blocking them.", §23, settled: Back/Guide).
 2. **App player limit.** While an app is in front, slots above its limit send nothing. The limit comes from a shipped table, `/system/etc/gammapad/players.txt` (`<package> <limit> [standby=<n>] [menu]`); Nano's runners and drastic-nano are named by Nano's `session` property (§7.8). Unknown packages: 16. The shipped rows are in §15.0.
 3. **Menu context.** When no game or app has the pad (§8.1), slots 2..16 send nothing. Slot 1 always passes.
 
@@ -424,13 +435,27 @@ Cost: rule 1 is one bit test on slots ≥ 2; rules 2 and 3 compare the slot numb
 - **TriggerGate and Trigger Keys.** Gate state is per slot, so a player 2 trigger is never held back by player 1's chord. Each slot gets its own Trigger Keys device, "Thimsy Trigger Keys N" (045e:0f02, phys `gammapad-triggers:pN`), created and removed with its slot. Only slot 1's chords can arm: `triggerChordAllowed` (`:1180-1202`) gains `slot == 1`. The trigger release on pad loss (`:1248-1261`) is per slot.
 - **DockWake** (`gammapad/DockWake.h:16-29`): any press on any slot wakes a docked screen, unchanged. Waking is not control; it opens nothing.
 
-### 7.7 Force feedback per slot, and identify rumble
+### 7.7 Force feedback per slot, and the Vibrate button's rumble
 
 - Each slot's uinput fd takes its own FF uploads and erases (today one fd: `GamepadManager.cpp:126-133`, `:1522-1546`). Play goes to that slot's members only.
 - **Slot 1:** today's Auto rule (`gammapad/RumbleRoute.h:72-109`): the last-pressed member with a motor, else the built-in motor, else a named Vibration Device.
 - **Slots 2-16:** every member with `FF_RUMBLE`, so two pads sharing a player both rumble. A member without a motor gets nothing; the Cube never buzzes for player 2.
 - A slot's FF reaches Android and Dolphin: EventHub gives a device with `FF_RUMBLE` the VIBRATOR class (`EventHub.cpp:2460-2461`), and Dolphin adds motors from the device's vibrator manager (`Android.cpp:777-806`), so each slot has its own "Motor 0" (device test).
-- **Identify rumble** (§10.4) is a short effect played on one physical member through `ForceFeedback::playOnPad` (`ForceFeedback.cpp:293`), bypassing the slots.
+
+**The Vibrate button's rumble (req 11).** One short buzz on one physical controller, asked for by Nano when player 1 presses Vibrate in External Controllers (§10.4). A press on the controller itself never starts it (that was the earlier design, now replaced).
+
+- **Who asks:** only Nano, and Nano only on a Y press from player 1 (slot 1's devices, or a tap on the prompt on the touch screen) while External Controllers or its picker is on top (§10.4, §10.5). Players 2..16 never reach Nano's menu input (§8.2), so they cannot ask.
+- **The channel:** a new command property, `sys.gammaos.gamepad.vibrate` = `<seq> <member id>` (§7.8), written by Nano, in the same shape and with the same seq rule as `assign` (the Linux format, `linux-next:libthimsy/include/thimsy/padd_protocol.h:79-84`): gammapad acts on each new seq once; a value already there when gammapad starts is an earlier run's and is never acted on; an unknown or departed member id is answered `gone`. The property-wait thread (§7.2) wakes the epoll loop, so the buzz starts within milliseconds instead of at the 1 s property poll (`GamepadManager.cpp:42`). A property, not the slots file, because the slots file flows only gammapad → readers (§7.8), and every Nano → gammapad command is already a property (`assign`, `identify`, `session`), so the seq handling and the SELinux rule are shared.
+- **Only while the screen is open:** gammapad accepts `vibrate` only while identify mode is on (`identify` on, §10.4), so a stray or stale value at any other time buzzes nothing.
+- **The effect:** `FF_RUMBLE`, `strong_magnitude` = `weak_magnitude` = 0xB333 (70 %), `replay.length` = 400 ms. Long and strong enough to feel in a hand or hear on a table; the slot's game effects are not touched.
+- **How it plays on one physical controller:** on every node of member M that has `FF_RUMBLE` (`hasFF`, `GamepadManager.h:33`), gammapad uploads the effect with `EVIOCSFF` (id -1, the kernel picks the physical id) and plays it with an `EV_FF` write of value 1. These are exactly the calls of `ForceFeedback::playOnPad` (`gammapad/ForceFeedback.cpp:293-317`); they are factored into one helper, `ForceFeedback::playOnce(PhysicalDevice&, const ff_effect&, int key)`, that both `playOnPad` and Vibrate call, so there is one upload-and-play path. The physical id is kept in that node's `ffEffects` map (`GamepadManager.h:39-40`) under a reserved key, `kVibrateEffectKey = -2` (virtual effect ids from the slots' uinput devices are ≥ 0, so it never collides with a game's effect), and erased with `EVIOCRMFF` 100 ms after the buzz ends, by a timerfd in the epoll loop. So Vibrate never keeps one of the controller's effect slots for a game.
+- **Only that controller:** the buzz bypasses the slots. It goes to M alone: not to the other members of M's player, not to the slot's virtual device (no app ever sees it), and never to the handheld's own motor (the PWM bridge, `ForceFeedback::playBuiltIn`, `ForceFeedback.cpp:341-361`). The built-in controls have no Vibrate (§10.2).
+- **Rate limit:** per member, a request that arrives less than 1 s after M's last accepted buzz began (`lastVibrateMs`, §7.2) is dropped and answered `busy`; a held Y does not repeat (Nano acts on the press only). Across different members there is no limit: only player 1 can ask, one press at a time, so at most a few buzzes per second ever play. The 400 ms buzz inside a 1 s window also keeps a Bluetooth pad's link from being flooded.
+- **No motor:** a member with no `FF_RUMBLE` node is answered `nomotor` and nothing is played. Nano hides the prompt for such a row anyway (§10.4), so this answer only covers a slots file that was a moment out of date.
+- **Failure:** an `EVIOCSFF` or `EV_FF` write that fails (the controller's effect table full, a Bluetooth link dropping) is logged and answered `fail`.
+- **The answer:** `sys.gammaos.gamepad.vibrated` = `<seq> <ok|busy|nomotor|gone|fail>` (§7.8), written once per request, so Nano can show a note under the row (§10.4).
+- **Waiting controllers** (§5.7) can be vibrated: gammapad has grabbed them, so it holds their fds.
+- **Linux:** padd plays the same effect through its `Rumble` core on the same request, on its own key `sys.thimsy.padd.vibrate` (§19).
 
 ### 7.8 What gammapad publishes and reads
 
@@ -443,15 +468,15 @@ slot 1 live
 slot 2 live
 slot 3 live
 slot 4 idle
-pad 1 1 builtin auto 484b:1101:0100:-:retrogame_joypad
-pad 7 1 ext auto 045e:0b13:0517:aa:bb:cc:dd:ee:ff:Xbox Wireless Controller
-pad 9 2 ext auto 054c:0ce6:8111:11:22:33:44:55:66:DualSense Wireless Controller
-pad 12 3 ext manual 057e:2009:0111:77:88:99:aa:bb:cc:Pro Controller
-pad 13 3 ext manual 2dc8:6101:0100:-:8BitDo SN30 Pro
-pad 14 0 ext waiting 045e:0b13:0517:dd:ee:ff:00:11:22:Xbox Wireless Controller
+pad 1 1 builtin auto norumble 484b:1101:0100:-:retrogame_joypad
+pad 7 1 ext auto rumble 045e:0b13:0517:aa:bb:cc:dd:ee:ff:Xbox Wireless Controller
+pad 9 2 ext auto rumble 054c:0ce6:8111:11:22:33:44:55:66:DualSense Wireless Controller
+pad 12 3 ext manual rumble 057e:2009:0111:77:88:99:aa:bb:cc:Pro Controller
+pad 13 3 ext manual norumble 2dc8:6101:0100:-:8BitDo SN30 Pro
+pad 14 0 ext waiting rumble 045e:0b13:0517:dd:ee:ff:00:11:22:Xbox Wireless Controller
 ```
 
-`pad <member id> <player, 0 = waiting> <builtin|ext> <auto|manual|waiting> <vid:pid:version:uniq:name>`; the name comes last because it can contain colons. `slot <n> <live|idle|standby>`. A property alone cannot hold this: values are capped at 91 bytes, which is why `pwm/PhoneWindowManager.java:3074-3076` trims `bmap_dev`.
+`pad <member id> <player, 0 = waiting> <builtin|ext> <auto|manual|waiting> <rumble|norumble> <vid:pid:version:uniq:name>`; the name comes last because it can contain colons. `rumble` = the member has a motor (any node with `FF_RUMBLE`, §7.2): Nano shows the Vibrate prompt only on such rows (§10.4). The built-in pad's line says `norumble` because its own node has no `FF_RUMBLE`; the handheld's motor is reached through the PWM bridge, and the built-in row has no Vibrate anyway. `slot <n> <live|idle|standby>`. A property alone cannot hold this: values are capped at 91 bytes, which is why `pwm/PhoneWindowManager.java:3074-3076` trims `bmap_dev`.
 
 **Properties:**
 
@@ -459,19 +484,21 @@ pad 14 0 ext waiting 045e:0b13:0517:dd:ee:ff:00:11:22:Xbox Wireless Controller
 |---|---|---|---|
 | `sys.gammaos.gamepad.slots_gen` | gammapad → all | counter | after every rename of the slots file |
 | `sys.gammaos.gamepad.assign` | Nano → gammapad | `<seq> <member id> <player 1..16, 0 = Automatic>`, the Linux format (`linux-next:libthimsy/include/thimsy/padd_protocol.h:79-84`, `:124`) | a reassignment |
-| `sys.gammaos.gamepad.identify` | Nano → gammapad | `<seq> on` or `<seq> off` | External Controllers opened or closed |
-| `sys.gammaos.gamepad.pressed` | gammapad → Nano | `<seq> <member id>` | a press while identify is on |
+| `sys.gammaos.gamepad.identify` | Nano → gammapad | `<seq> on` or `<seq> off` | External Controllers (or its picker) opened or closed: identify mode, which allows `vibrate` and turns on `pressed` |
+| `sys.gammaos.gamepad.vibrate` | Nano → gammapad | `<seq> <member id>` (the `assign` shape) | player 1 pressed Vibrate on that controller's row or picker (§7.7, §10.4); acted on only in identify mode |
+| `sys.gammaos.gamepad.vibrated` | gammapad → Nano | `<seq> <ok\|busy\|nomotor\|gone\|fail>`, the seq of the request it answers | once per `vibrate` request |
+| `sys.gammaos.gamepad.pressed` | gammapad → Nano | `<seq> <member id> [<member id> …]`: the member whose press caused this write first, then every other member reported in the last 250 ms, newest first, as many as fit in the 91-byte value | in identify mode, a button press (§10.4: face, shoulder, trigger, Start, Select, stick click, Guide, a D-pad direction) on **any** member: player 1's (the built-in pad, the merged pad, a hand-set player 1), players 2..16 and waiting pads, for its row light (req 12); at most one write per 250 ms per member. For a slot 1 member the press also goes on to slot 1 as normal input; the report is a side channel, not input. The list keeps a second controller's report that lands before Nano's next frame from being overwritten (Nano reads the value once per frame) |
 | `sys.gammaos.gamepad.session` | Nano → gammapad | `<seq>;<package or runner>` | before a launch: Nano waits up to 300 ms for `slots_gen` to move, then launches anyway and logs it |
 | `sys.gammaos.gamepad.fg_pkg` | system_server → gammapad (exists: `GammapadVibrationBridge.java:226-248`) | package | focus changes; ES-DE and other launches are seen here |
 | the Merge key (§14) | Settings → gammapad | 0 / 1 | a toggle |
 
-**SELinux:** Nano, system_server and drastic-nano need read access to the slots file; Nano needs `set_prop` for `assign`, `identify` and `session`; gammapad for `slots_gen` and `pressed`. Which contexts allow this today is UNVERIFIED.
+**SELinux:** Nano, system_server and drastic-nano need read access to the slots file; Nano needs `set_prop` for `assign`, `identify`, `vibrate` and `session`; gammapad for `slots_gen`, `pressed` and `vibrated`. Only Nano may set `vibrate` (the property's context allows no other writer), so no app can buzz a controller. Which contexts allow this today is UNVERIFIED.
 
 ### 7.9 Slot lifecycle
 
 - **Slot 1 always exists** while gammapad runs. YabaSanshiro 2 gives P1 no input when P1's device is missing (`PadManagerV16.kt:619-631`), and Joey64 pauses for a missing bound pad.
 - **Slots 2..16 exist while** they have a member, or are idle during a session (§5.3), or are standby for the session's app (Joey64, §15.7). So with 2 controllers apps see 2 players, not 4. Emulators that plug ports by presence see exactly the players present: Dolphin GC (§15.3), hakuX (`data/Controllers.kt:315-319`), M64Plus FZ at launch (`GamePrefs.java:609-625`), ARMSX2 at boot (`MainActivityRuntime.kt:1141-1144`).
-- **Session edges.** Start: Nano's `session` property (with the package, so standby slots and the limit are in place before the app reads its pads), or an `fg_pkg` change from home or Nano to a package that is not a resumed one (ES-DE launches; best effort, Q16). End: home or Nano in front with no game suspended. At the end, idle and standby slots are removed.
+- **Session edges.** Start: Nano's `session` property (with the package, so standby slots and the limit are in place before the app reads its pads), or an `fg_pkg` change from home or Nano to a package that is not a resumed one (ES-DE launches; best effort, Q15). End: home or Nano in front with no game suspended. At the end, idle and standby slots are removed.
 - **Re-creating slots** happens only for a trigger-mode change (the capability set is fixed, §6.1), a gammapad restart and `gammapad_restore`: all slots in order 1..N, each destroyed before it is created again (§6.4 step 4). Hotplug never re-creates a slot. Init plans first, then creates slot 1 once.
 
 ### 7.10 Hide source
@@ -484,7 +511,7 @@ pad 14 0 ext waiting 045e:0b13:0517:dd:ee:ff:00:11:22:Xbox Wireless Controller
 
 ### 8.1 What counts as a menu, and how players 2..16 are kept out
 
-"Player 1" is every member in slot 1. With gammapad off (Controller Enable Off) there are no players: Q19.
+"Player 1" is every member in slot 1. With gammapad off (Controller Enable Off) there are no players: Q18.
 
 Two layers, so that a reader that bypasses one is still covered:
 
@@ -506,7 +533,7 @@ Two layers, so that a reader that bypasses one is still covered:
 | Control Center | finds its key device by name, `persist.gammaos.nano.cc.keydev` (default "Xbox Wireless Controller", `nano/NanoControlCenter.cpp:1349-1353`) | default "Thimsy Player 1"; a stored old name is migrated (`slots56`) | Nano |
 | ES-DE home, Android Settings, the launcher, system UI, the Android Games launcher | Android dispatch from every device | gammapad's menu context (menu packages) silences slots 2..16 | gammapad |
 | Android system dialogs over a game (permission prompts) | dispatch from every device | covered when `fg_pkg` changes to `android`, `systemui` or the permission controller; whether it does for each dialog is UNVERIFIED (device test) | gammapad |
-| The External Controllers screen | (new) | players 2..16 and waiting pads are identified by gammapad from their raw presses, never by navigating (§10.4) | gammapad, Nano |
+| The External Controllers screen | (new) | player 1 alone drives it, the Vibrate button (Y) included (req 11); every controller's press is also reported by gammapad (`pressed`, from its raw presses) and lights that controller's row (req 12). A press from players 2..16 or a waiting pad reaches Nano **only** as that report: it never navigates, never moves the cursor and never vibrates anything. A press from player 1 reaches Nano twice, by design: as slot 1 input through the per-fd filter (it navigates) and as the report (it lights player 1's own row) (§10.4) | gammapad, Nano |
 
 Every row has a unit test (§20).
 
@@ -533,8 +560,8 @@ Every row has a unit test (§20).
 **What changes is only who can reach an emulator's own binds,** as a consequence of each controller now being its own player device instead of one shared virtual pad:
 - binds an emulator reads only on player 1's port: now player 1's (as they were for everyone today, because everyone was player 1);
 - binds an emulator reads from every controller: still every controller, as today;
-- binds on **Back or Guide**: player 1 only, because those are system keys that slots 2..16 never send (§7.5 rule 1). This is the one side effect of the design on emulator menus; §23 settled: Back/Guide asks the owner to confirm it (recommended: keep blocking them, because Back and Guide also drive Android's own screens);
-- binds in apps with a player limit below the player's number (single-player apps, limit 1): the app gets nothing from that player at all (§7.5 rule 2; Q17).
+- binds on **Back or Guide**: player 1 only, because those are system keys that slots 2..16 never send (§7.5 rule 1). This is the one side effect of the design on emulator menus; the owner confirmed it ("Yes, keep blocking them.", §23, settled: Back/Guide), because Back and Guide also drive Android's own screens;
+- binds in apps with a player limit below the player's number (single-player apps, limit 1): the app gets nothing from that player at all (§7.5 rule 2; Q16).
 
 | Emulator | Its own pad hotkeys and menu buttons (as shipped, unchanged) | Who reaches them after this change |
 |---|---|---|
@@ -542,8 +569,8 @@ Every row has a unit test (§20).
 | Flycast | `EMU_BTN_MENU` on BUTTON_SELECT in Flycast's default Android gamepad mapping (`android_gamepad.h:358`), used for every device without its own mapping file; the menu opens whatever the port (`gamepad_device.cpp:100-104`; only bitmapped buttons check the port, `:85-90`). Player 1's injected F-keys on `mappings/Android_Virtual.cfg` (`mods/hotkeys/flycast.json`). | Select = menu: every player 1-4, as today (Thimsy writes no per-slot mapping file, §15.4). The F-keys: player 1 (Thimsy's injection). |
 | M64Plus FZ | the "Thimsy" profile's function binds (map entries 21, 22, 26 = keys 132, 134, 136; 32 = 97, 100, 111; `mods/hotkeys/mupen64plus-fz.json`) | Players 2-4 use the **same** "Thimsy" profile as player 1 (§15.6), so every player has today's binds. The injected F-keys come only from player 1's device (`inject_device`, below); entry 32's pad keys (UNVERIFIED meaning) answer whichever player presses them, as they answered every controller today. |
 | Joey64 | its hotkey button + another button from **any** device (`MainActivity.kt:4646-4652`, `:4664-4667`); single hotkey keys from any device (`:4677`); the pause menu on Back (`:4640-4643`) | Hotkey button and single hotkey keys: every player 1-4, as today. Thimsy's F-key hotkeys: player 1. Pause menu on Back: player 1 only (§23 settled: Back/Guide). |
-| Azahar, WatermelonDS | L3 swaps screens and R3 cycles layouts, bound for any gamepad (`mods/hotkeys/azahar.json`, `watermelonds.json`), and Nano's existing L3/R3 take-off while Thimsy's combo is L3 + R3 (HOTKEYS.md) | single-player apps at limit 1 (§15.0): only player 1 reaches anything in them, binds included (Q17) |
-| PPSSPP, SeedlessDS, ScummVM, Vita3K, drastic-nano, Shattered Pixel Dungeon | their own pad binds, any device | limit 1 (§15.0; Vita3K: Q18): player 1 (Q17) |
+| Azahar, WatermelonDS | L3 swaps screens and R3 cycles layouts, bound for any gamepad (`mods/hotkeys/azahar.json`, `watermelonds.json`), and Nano's existing L3/R3 take-off while Thimsy's combo is L3 + R3 (HOTKEYS.md) | single-player apps at limit 1 (§15.0): only player 1 reaches anything in them, binds included (Q16) |
+| PPSSPP, SeedlessDS, ScummVM, Vita3K, drastic-nano, Shattered Pixel Dungeon | their own pad binds, any device | limit 1 (§15.0; Vita3K: Q17): player 1 (Q16) |
 | Dolphin | `Config/Hotkeys.ini` binds on `` `Android/0/Virtual:F2` `` etc., the injected keyboard (`mods/hotkeys/dolphin.json`), fully qualified, so they never read the file's `Device` line; Back opens its menu (which devices: UNVERIFIED) | `Hotkeys.ini` is not written or migrated (§15.3). The F-keys: player 1. Back: player 1 only (§23 settled: Back/Guide). |
 | ARMSX2 | `pad.*.keycode` hotkeys on injected keys (`mods/hotkeys/armsx2.json`); its own pad menu chord UNVERIFIED | the injected keys: player 1. Its own pad chord, if any: whoever ARMSX2 reads it from (device test); on Back or Guide, player 1 only (§23 settled: Back/Guide). |
 | hakuX, YabaSanshiro 2 | the menu on Back; Yaba's F-key handling is Thimsy's patch | Back: player 1 only (§23 settled: Back/Guide). The F-keys: player 1. |
@@ -558,86 +585,144 @@ Every row has a unit test (§20).
 
 - **Today (nano-144):** Quick Menu > Controller (`nano/NanoMenuPS3Menu.cpp:1947`) opens `buildQuickControllerSubmenu` (`:2060-2071`): Controller Bindings, ABXY Swap, DPAD/Analog Swap, Global Sensitivity, Invert Left and Right Stick. Merge Controllers is a row in Gamepad Settings > Controllers (`:2923-2925`, setting `:10091`; Settings tree `nano/NanoMenuSettingsTree.cpp:538-539`).
 - **Linux (linux-next):** the same submenu has an **External Controllers** row (`linux-next:nano/NanoMenuPS3Menu.cpp:2147-2149`) opening `buildExtPadsSubmenu` (`:2276-2291`): Merge Controllers, then one row per controller with its number. A row opens a "Player Number" picker (`buildExtPadPicker`, `:2294-2305`); the list is re-read every half second (`extPadsTick`, `:2325-2345`); the Settings tree has the same page (`linux-next:nano/NanoMenuSettingsTree.cpp:553-558`). It reads controllers through `nanoplat::ExternalPads` (`linux-next:nano/NanoPlatform.h:975-991`).
-- **Change:** nano-144 takes the shared screen and `NanoPadMerge.h` from linux-next with the owner56-1 changes below, and gets an Android `nanoplat::ExternalPads` that reads gammapad's slots file and writes `sys.gammaos.gamepad.assign`. One screen on both builds and in both menu styles (PS3 XMB and the Settings tree). Gamepad Settings > Controllers opens the same screen.
+- **Change:** nano-144 takes the shared screen and `NanoPadMerge.h` from linux-next with the owner56-1 changes below, and gets an Android `nanoplat::ExternalPads` that reads gammapad's slots file and writes `sys.gammaos.gamepad.assign` and `sys.gammaos.gamepad.vibrate`. The shared interface (`linux-next:nano/NanoPlatform.h:989-1005`) grows by two members on both builds: `ExternalPad::canVibrate` (from the slots file's `rumble` field on Android, from padd's list on Linux) and `virtual bool ExternalPads::vibrate(int id)` (false when the request could not be sent), next to `assign`. One screen on both builds and in both menu styles (PS3 XMB and the Settings tree). Gamepad Settings > Controllers opens the same screen.
 
 ### 10.2 Row by row
 
 ```
- Quick Menu > Controller > External Controllers
+ Quick Menu > Controller > External Controllers            (XMB theme shown; the other themes below)
  +------------------------------------------------------------------+
  | External Controllers                                             |
- | Press any button on a controller to find it.                     |  <- header line, not selectable
  |                                                                  |
- |   Merge Controllers                                   On         |  <- toggle
- |   Built-in controls                                   Player 1   |  <- information, not selectable
- | > Xbox Wireless Controller                            Player 1   |  <- the merged pad: shares player 1
- |   DualSense Wireless Controller                       Player 2   |
- |   Pro Controller                                      Player 3 * |  <- * = set by hand
- |   8BitDo SN30 Pro                                     Player 3 * |  <- shares player 3
- |   Xbox Wireless Controller (2)                        Player 4   |  <- same name: numbered
- |   Wireless Gamepad                                    Waiting    |  <- a 17th controller
+ |     Merge Controllers                                 On         |  <- toggle; no Vibrate; never lit
+ |     Built-in controls                                 Player 1   |  <- information, not selectable; no Vibrate; lit when the handheld's own buttons are pressed
+ | > ● Xbox Wireless Controller                          Player 1   |  <- the merged pad, shares player 1; the CURSOR row, and also LIT: player 1 just pressed Down on this pad to get here
+ |   ● DualSense Wireless Controller                     Player 2   |  <- LIT for 1 s: player 2 just pressed a button on it; the cursor stays where it is
+ |     Pro Controller                                    Player 3 * |  <- * = set by hand
+ |     8BitDo SN30 Pro                                   Player 3 * |  <- shares player 3; no motor: no Vibrate prompt; a press on it lights it
+ |     Xbox Wireless Controller (2)                      Player 4   |  <- same name: numbered
+ |     Wireless Gamepad                                  Waiting    |  <- a 17th controller; can be vibrated; a press on it lights it
  |                                                                  |
- | (A) Choose player   Left/Right Change player   (B) Back          |
+ |  Choose this controller's player with A, or change it with       |  <- the focused row's description
+ |  Left and Right. Two controllers can share a player. Vibrate     |
+ |  makes this controller buzz, so you can tell which one it is.    |
+ |  A button pressed on any controller lights its row.              |
+ |                                                                  |
+ |                        ( Y  Vibrate )                            |  <- the Y prompt, only on a row with a motor
  +------------------------------------------------------------------+
+
+ ">" = the cursor (the theme's full focus highlight, moved only by player 1).
+ "●" = the row light (a light dot before the name plus a half-strength tint, 1 s; see "Row light" below).
+ "*" = a number set by hand.
 ```
 
 - **Order:** Merge Controllers; the built-in row (only on a device with a built-in pad); then the controllers by player number, a shared player's controllers together in connection order, waiting ones last.
 - **Same names** get " (2)", " (3)" in connection order.
-- **A shared row** shows its number like any other, and its description says "Shares player 3 with 8BitDo SN30 Pro."
-- **With no external controller:** one note row, "No external controllers connected" (the Linux text, `linux-next:NanoMenuPS3Menu.cpp:2203`).
-- **The picker** ("Player Number"): **Automatic**, then Player 1..16 (Player 1 in both Merge modes, §5.5). Each row's value is who has that number now ("This controller", a name, or "2 controllers"). The cursor starts on the controller's current number.
+- **A shared row** shows its number like any other, and its description adds "Shares player 3 with 8BitDo SN30 Pro."
+- **With no external controller:** one note row, "No external controllers connected" (the Linux text, `linux-next:NanoMenuPS3Menu.cpp:2203`), and no Vibrate prompt.
+- **The picker** ("Player Number"): **Automatic**, then Player 1..16 (Player 1 in both Merge modes, §5.5). Each row's value is who has that number now ("This controller", a name, or "2 controllers"). The cursor starts on the controller's current number. The picker belongs to one controller, so **Vibrate works in the picker too**, on whichever row the cursor is: it buzzes the controller being assigned, so player 1 can check it is the right one before choosing a number.
+- **Which rows offer Vibrate:** every external controller row whose controller has a motor (`rumble` in the slots file, §7.8): the merged pad, a controller set to Player 1 by hand, players 2..16 and waiting controllers alike. Not the Merge Controllers row, not the built-in row (the handheld is in player 1's hands; its motor sits behind the PWM bridge, §7.7), not the "No external controllers connected" note.
+- **A controller with no motor:** its row shows **no Vibrate prompt** (Nano draws a button prompt only where the button acts: "Each is shown ONLY where its button actually does that", `nano/NanoMenuRender.cpp:4244-4246`, and `menuYAction` returns null where Y does nothing, `nano/NanoMenuPS3Folder.cpp:191-192`). Its description begins "No vibration motor." and says how to find it instead: a button press on it lights its row, whichever player it is (req 12's fallback). A Y press on that row still answers, so a press is never silently ignored: Nano's short confirmation banner (`photoShowBanner`, `nano/NanoMenuPhotos.cpp:999-1002`, drawn per theme by `drawPhotoBanner`, `:1004-1011`) shows "No vibration motor". Greying the prompt was considered and not chosen: no theme draws a disabled button prompt today, and a hidden prompt matches every other screen.
+- **Row light (req 12):** a lit row gets a **light dot** (a filled circle in the theme's accent colour) in a fixed column before the controller's name, and its background is tinted at **half** the theme's focus-highlight strength; both fade out over the last 250 ms of the 1 s. Every row keeps that column empty when unlit, so names never shift. The dot is what makes the light visible on the cursor row too: the cursor row keeps its own full highlight, so there the tint is hidden and the dot alone shows the light. Several rows can be lit at once.
+  - **When a row lights:** (a) a button is pressed on that controller (§10.4 lists which inputs count: a face button, shoulder, trigger, Start, Select, stick click, Guide or a D-pad direction; never stick movement), **whoever plays it**: the built-in pad (its "Built-in controls" row), the merged pad, a controller set to Player 1 by hand, players 2..16 and waiting controllers; (b) a Vibrate buzz plays on it (`vibrated ok`, 400 ms, held to 1 s). Both reasons look the same: "this controller just answered". A new report while lit starts the 1 s again.
+  - **Never lit:** the Merge Controllers row and the "No external controllers connected" note (they are not controllers). The built-in row lights but stays information only: not selectable, no Vibrate.
+  - **Cursor highlight vs row light:** the cursor (">", the full focus highlight) is where player 1 is; only player 1's Up/Down moves it. A light ("●" and the half tint) is where a controller just was pressed or buzzed; it never moves the cursor. So when player 1 moves with the merged Xbox pad, the cursor row moves and the Xbox pad's own row stays lit, wherever the cursor is; when player 1 uses the handheld's buttons, the "Built-in controls" row lights.
+  - **Player 1 vibrating another controller lights two rows, as expected:** player 1, holding the Xbox pad A, moves to C's row and presses Y. A's row lights at once (A was pressed: the press light, req 12), and on `ok` C's row lights too (the buzz light; C is the cursor row, so its dot shows). The cursor is on C; the dot on A only says "the pad in player 1's hands is this one". If player 1 vibrates their own pad, the press light and the buzz light land on the same row (one row, lit for both reasons). Nothing about this needs suppressing: each light names the controller it belongs to.
+- **Lights in the picker** ("Player Number", one controller's): the picker's rows are numbers, not controllers, so a press lights the **number row whose value names that controller** (its current player: "This controller" for the picker's own controller, its name or "N controllers" for another); a press on a waiting controller has no number row there and lights nothing in the picker; the picker's controller's buzz (`ok`) lights its "This controller" row. The same dot and tint, the same 1 s.
+
+**The button prompt in each theme.** The Vibrate prompt is Nano's existing Y prompt, which each theme already draws from `menuYAction()` (`nano/NanoMenuPS3Folder.cpp:191-212`), so no new prompt code is needed, only a new case there:
+
+| Theme | Where the prompt is | What it shows on a controller row with a motor | Source |
+|---|---|---|---|
+| PS3 XMB (Nano home, Quick Menu overlay, Settings tree) | a dark pill centred at the foot of the frame, over the rows; not a touch target | the Y glyph + "Vibrate" | `drawXmbYPrompt`, `nano/NanoMenuPS3Folder.cpp:214-235`, called from `renderPs3Xmb` (`nano/NanoMenuPS3Menu.cpp:8781`) |
+| DSi | the bottom hint bar: "Back" left, "OK" right, the Y prompt centred between them; a touch zone that presses Y | "Back   (Y) Vibrate   OK" | `nano/NanoMenuRender.cpp:1656-1673`; touch `nano/NanoMenuInput.cpp:2413-2419` |
+| Minima | the legend pills: B Back left, A Open right, Y centred; a touch zone | "(B) Back   (Y) Vibrate   (A) Open" | `nano/NanoMenuMinima.cpp:601-627` |
+
+The glyph follows the user's prompt preference (Nintendo letters, Xbox letters or PlayStation shapes, `refreshFaceButtonPrefs` / `drawFaceGlyph`), as every other Y prompt does; the label is always "Vibrate". On a row without Vibrate (Merge, built-in, a controller with no motor, the note) the Y prompt is absent; the B/Back and A/OK/Open legends stay as each theme draws them today. Left/Right (change number) has no prompt in any theme; the row description says it.
 
 ### 10.3 Strings (all through `trDyn()`; new or changed)
 
 | Id | Text |
 |---|---|
 | title | External Controllers |
-| header | Press any button on a controller to find it. |
 | Merge description | On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2. |
 | built-in row | Built-in controls |
+| built-in row description | The handheld's own controls. They are always player 1. Pressing them lights this row. |
 | row value | Player %d |
 | waiting value | Waiting |
-| row description | Choose this controller's player. Two controllers can share a player. A new controller takes the lowest free player. |
+| row description (with a motor) | Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player. A new controller takes the lowest free player. Vibrate makes this controller buzz, so you can tell which one it is. A button pressed on any controller lights its row. |
+| row description (no motor) | No vibration motor. Choose this controller's player with A, or change it with Left and Right. Two controllers can share a player. A new controller takes the lowest free player. To find it, press a button on it: its row lights up. |
 | shared description | Shares player %1$d with %2$s. |
 | hand-set description | You chose this player. |
+| waiting description | Waiting for a free player. You can give it a player now. |
+| Vibrate prompt label (`menuYAction`) | Vibrate |
+| banner: no motor | No vibration motor |
+| banner: failed | This controller didn't vibrate. |
+| banner: gone | This controller is no longer connected. |
 | picker title | Player Number |
 | picker Automatic | Automatic |
 | picker Automatic description | The lowest free player, as when the controller connected. |
 | picker value, self | This controller |
 | picker value, several | %d controllers |
 | picker Player 1 description | Plays together with the built-in controls, and can use the menus and hotkeys. |
-| no motor | This controller can't vibrate. |
 | waiting toast | All 16 players are taken. This controller waits for a free player. |
 | none | No external controllers connected |
 | Controller Enable off | Needs Controller Enable (Settings > Gamepad Settings). |
 | ABXY Swap description (replaces `kAbxySwapDesc`, `NanoMenuPS3Menu.cpp:2056-2057`) | With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm. |
 
-The Linux strings `kExtPadDesc` ("A number another controller has is swapped…", `linux-next:NanoMenuPS3Menu.cpp:2160-2161`) and `kMergeControllersDesc` (`:2133-2134`) are replaced by these on both builds.
+The earlier "header" string ("Press any button on a controller to find it.") and "no motor" string ("This controller can't vibrate.") are dropped: the first described the replaced vibrate-on-press, and the second is now the row description and the "No vibration motor" banner. A `busy` answer (a second Y within 1 s) shows nothing: the buzz from the first press is still going. The Linux strings `kExtPadDesc` ("A number another controller has is swapped…", `linux-next:NanoMenuPS3Menu.cpp:2160-2161`) and `kMergeControllersDesc` (`:2133-2134`) are replaced by these on both builds. Every string gets a catalog entry like the rest of Nano's (T-N28).
 
-### 10.4 Identify by press
+### 10.4 The Vibrate button (player 1), and rows that light up (every controller)
 
-- **On open** Nano sets `sys.gammaos.gamepad.identify=<seq> on`; on close (B, Back, the overlay hiding, leaving the level) `<seq> off`. gammapad treats it as off whenever `show_overlay` is 0 and Nano is not in front, so a crash cannot leave it on.
-- **While it is on,** gammapad looks at each member's raw presses before the gate, so players 2..16 and waiting pads count although they send nothing to the menu:
-  - a press of a face button, shoulder, trigger click, Start, Select, a stick click or Guide on member M: if M has a motor and at least 1.5 s has passed since M last buzzed, one 150 ms rumble at 60 % on M only (`playOnPad`), and M's time is noted;
-  - every such press, motor or not, writes `sys.gammaos.gamepad.pressed=<seq> <M>`;
-  - D-pad and stick movement never buzz, so player 1 navigating does not shake its own pad on every step. Q8 asks the owner to confirm this rule.
-- **Nano** checks the `pressed` property's serial once per frame, only while this screen is open (the cheap pointer check Nano already uses for the test-nav property, `nano/NanoMenuInput.cpp:50-53`), and then:
-  - flashes that controller's row for 1 s;
-  - if the press came from a controller **not** in player 1, moves the cursor to its row, so player 1 can press A and give it a number at once;
-  - for the built-in pad, flashes the "Built-in controls" row;
-  - for a controller with no motor, shows "This controller can't vibrate." under its row for 1.5 s.
-- Players 2..16 never navigate: their presses only identify (req 8).
+**Screen kinds.** The list gets its own screen kind, `EXT_PADS` (34), and the picker `EXT_PAD_PICK` (35), added after `EXT_DISPLAY` = 33 in `GsScreenKind` (`nano/NanoMenu.h:1905-1915`). That is how Nano routes X, Y, L1 and R1 per screen today ("Used to route the X / L1 / R1 / Y buttons contextually", `NanoMenu.h:1903-1904`): Game Systems' Y = Remove, Scan Folders' Y = Remove/Restore, the music, photo and video folder lists' Y = Remove (`menuYAction`, `NanoMenuPS3Folder.cpp:191-212`; the `BTN_WEST` handler's per-kind branches, `nano/NanoMenuInput.cpp:4106-4225`). Linux's screen uses `screenKind = 0` today (`linux-next:nano/NanoMenuPS3Menu.cpp:2333`); the shared screen takes the new kinds on both builds. Controller rows stay `PS3_QUICK` items with action `QA_EXT_PAD` and the member id in `it.b`, as on Linux (`:2340-2342`). Both kinds are added to `ndsCurLevelIsList`'s list kinds (`nano/NanoMenuRender.cpp:1271-1287`), so the DSi and Minima themes draw them as lists with their bottom bars.
+
+**Y on a controller row (player 1):**
+1. The `BTN_WEST` handler (`nano/NanoMenuInput.cpp:4106`) gets an `EXT_PADS` / `EXT_PAD_PICK` branch next to the `GS_LIST` and `GS_FOLDER` ones, with the same guards (`mPs3Xmb && !ndsInModal()`). On the list it takes the focused row's member id (`it.b`); in the picker, the picker's controller (`mExtPadId`, set by `extPadOpen`, `linux-next:NanoMenuPS3Menu.cpp:2298-2302`). Any other row: nothing.
+2. If that controller has a motor (`rumble`), Nano calls the new `nanoplat::ExternalPads::vibrate(id)`, which on Android writes `sys.gammaos.gamepad.vibrate=<seq> <id>` (seq = the last seq found there + 1, as `assign`) and on Linux `sys.thimsy.padd.vibrate`. If it has none, Nano writes nothing and shows the "No vibration motor" banner.
+3. gammapad plays the 400 ms buzz on that one controller (§7.7) and answers on `vibrated`.
+4. Nano reads `vibrated` with the same once-per-frame serial check as `pressed` (below): `ok` → that controller's row lights for 1 s (in the picker, its "This controller" row); `nomotor` → the "No vibration motor" banner; `gone` → the "This controller is no longer connected." banner and the list is re-read; `fail` → "This controller didn't vibrate."; `busy` → nothing.
+- **A held Y** does not repeat: Nano acts on the press (value 1) only, never on autorepeat (value 2).
+- **Only player 1:** the Y press reaches this handler only from player 1's devices (slot 1's nodes, after the per-fd filter of §8.2) or from a tap on the prompt's touch zone in the DSi and Minima themes (touch is not a gamepad node, so it passes, §8.1). Players 2..16 never reach Nano's menu input at all, so no player 2..16 button, Y included, can vibrate any controller, their own included. That is req 11's "controlled by player 1" (and req 8).
+- **The prompt** comes from `menuYAction()` (`nano/NanoMenuPS3Folder.cpp:191-212`), which gets: `case EXT_PADS:` "Vibrate" when the focused row is a controller row with a motor, else null; `case EXT_PAD_PICK:` "Vibrate" when the picker's controller has a motor, else null. Every theme then draws it as in §10.2.
+
+**Identify mode and row lights from every controller (req 12):**
+- **On open** of the list or the picker, Nano sets `sys.gammaos.gamepad.identify=<seq> on`; on close (B, Back, the overlay hiding, leaving the level) `<seq> off`. gammapad treats it as off whenever `show_overlay` is 0 and Nano is not in front, so a crash cannot leave it on.
+- **While it is on,** gammapad looks at **every** member's presses in the member's source stage, right after positional normalisation and before ABXY Swap, the user's remaps, the slot merger and the gate. It looks there because players 2..16 and waiting pads send nothing to the menu, and because the normalised code is the same whatever the swap or a remap does, so one rule holds for every controller:
+  - **What counts as a press (one rule for every controller, player 1's included):** a face button, a shoulder, a trigger (an analog trigger when it crosses the press threshold gammapad's trigger detection already uses), Start, Select, a stick click, Guide (PS, Home; `BTN_MODE`), and **a D-pad direction**: a `BTN_DPAD_*` press, or a D-pad hat (`ABS_HAT0X`/`ABS_HAT0Y`) moving from centre to a direction or to a new direction (`hatDir`, §7.2). The press only (value 1), never its release or autorepeat. A pad whose View arrives as KEY_BACK counts as the BTN_SELECT it is normalised to (§7.5 rule 1).
+  - **What never counts:** stick movement (an analog stick drifts and sweeps many values on one push, so a resting or brushed stick must never light a row; its click counts), and the handheld's key-only keys (the function button, volume, power: system keys, not pad buttons).
+  - **The report:** a counted press on member M writes `sys.gammaos.gamepad.pressed=<seq> <M> [<other ids>]` (§7.8), at most once per 250 ms per member (`lastPressedMs`, §7.2), so a mashing player or player 1 scrolling does not flood the property. The other ids are the members reported in the last 250 ms, so two controllers pressed in the same frame both light.
+  - **It applies to every member:** slot 1's (the built-in pad, the merged pad, a controller set to Player 1 by hand), slots 2..16 and waiting pads (player 0). The report is a side channel: it never changes the event. A slot 1 member's press goes on to slot 1 exactly as without identify mode, so player 1 still navigates with it; a slot 2..16 member's press goes on to its slot, where menu context (§7.5 rule 3) silences it as always; a waiting pad's press goes nowhere else.
+  - **Nothing vibrates:** a press never starts a buzz (req 11 replaced vibrate-on-press).
+- **Nano** checks the `pressed` and `vibrated` properties' serials once per frame, only while this screen is open (the cheap pointer check Nano already uses for the test-nav property, `nano/NanoMenuInput.cpp:50-53`), and on a new `pressed` value **lights the row of every member it names for 1 s** (the row light of §10.2; a row already lit starts its 1 s again; an id not on the screen is ignored). The built-in pad's member id lights the "Built-in controls" row. In the picker the light goes on the number row that names the controller (§10.2, "Lights in the picker").
+- **The report never navigates.** Lighting a row does not move the cursor, open anything or change any number, for any controller. Navigation is a separate path: only slot 1's input events, through the per-fd filter (§8.2), move the cursor. So:
+  - **Player 1's controllers:** one press does two things at once: it drives the screen as usual (Up/Down move, A opens, B goes back, Y = Vibrate) **and** lights that controller's own row. While player 1 scrolls with the merged pad, that pad's row stays lit (re-lit at most every 250 ms) wherever the cursor is; while player 1 scrolls with the handheld's buttons, the "Built-in controls" row stays lit.
+  - **Players 2..16 and waiting pads:** a press only lights the row (req 8, req 11). Player 1 sees which row lit and moves there with Up/Down.
+  - **Two rows lit by one Y press is expected:** player 1 pressing Y on another controller's row with the merged pad lights the merged pad's row (the press) and, on `ok`, the target row (the buzz). The cursor highlight shows which row Y acted on; the light dot on player 1's own row only says "this is the controller you are holding" (§10.2, "Cursor highlight vs row light").
+- **Why light without moving the cursor** (a design choice, not an open question): it lets anyone find a controller, with or without a motor, without letting player 2 take player 1's cursor away mid-choice. The earlier design moved the cursor to the pressed controller's row; that was a press from another player steering player 1's menu, which req 11 ("controlled by player 1") rules out. Player 1's own presses already move the cursor by navigating; moving it again to their own row would fight the navigation.
+- **Two controllers without a motor on player 1** (for example two motorless pads both set to Player 1, sharing it with the built-in pad): each one's press lights its own row (req 12), so they are told apart like any others; nothing needs moving to another number. (The previous draft did not report slot 1's presses and asked the user to move one away for a moment; req 12 removes that gap.)
 
 ### 10.5 Input handling (player 1)
 
-| Input | On a controller row | On Merge Controllers | In the picker |
-|---|---|---|---|
-| Up / Down | move | move | move |
-| A | open the picker | toggle | choose: `assign`, then back to the list with the cursor on that controller |
-| Left / Right | number −1 / +1 at once (wraps 1↔16 in both Merge modes). Automatic only in the picker. | toggle | — |
-| B / Back | back to Controller | back | back to the list, nothing changed |
+| Input | On a controller row | On Merge Controllers | On the built-in row or the note | In the picker |
+|---|---|---|---|---|
+| Up / Down | move | move | move | move |
+| A | open the picker | toggle | — | choose: `assign`, then back to the list with the cursor on that controller |
+| **Y (Vibrate)** | **buzz this controller** (§10.4); no motor: the "No vibration motor" banner | — (no prompt) | — (no prompt) | **buzz the picker's controller**, whichever number row the cursor is on |
+| Left / Right | number −1 / +1 at once (wraps 1↔16 in both Merge modes). Automatic only in the picker. | toggle | — | — |
+| X, L1, R1 | — | — | — | — |
+| B / Back | back to Controller | back | back | back to the list, nothing changed |
+| Touch: tap the Y prompt (DSi, Minima) | as Y | — | — | as Y |
+| **Every press above** (any counted input of §10.4, D-pad directions included; not stick movement or touch) | **also** lights the row of the player 1 controller that made it (req 12), wherever the cursor is | the same | the same (the handheld's buttons light the "Built-in controls" row) | the same: the number row that names that controller (§10.2) |
 
-A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer at once (as `extPadRequest` does, `linux-next:NanoMenuPS3Menu.cpp:2261-2273`) and the next `slots_gen` confirms it. If the picker's controller disconnects, the picker closes (`extPadListed`, `:2253-2257`).
+Player 1's press does both: the action in its column and the row light. Player 1 navigating with the left stick (if the theme takes stick navigation) moves the cursor but lights nothing (sticks never count, one rule for every controller). A tap on the touch screen lights nothing (touch is not a controller).
+
+| Input from players 2..16 or a waiting controller | Effect |
+|---|---|
+| any button (face, shoulder, trigger, Start, Select, stick click, Guide) **or a D-pad direction** | its row lights for 1 s (§10.4, req 12); nothing else: no navigation, no cursor move, no vibration |
+| stick movement | nothing (the same rule as for player 1) |
+| Back, Home | nothing (not pad buttons; Back and Home are never sent from slots 2..16, §7.5 rule 1). An external pad's Guide (`BTN_MODE`) lights its row like any other button |
+
+A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer at once (as `extPadRequest` does, `linux-next:NanoMenuPS3Menu.cpp:2261-2273`) and the next `slots_gen` confirms it. If the picker's controller disconnects, the picker closes (`extPadListed`, `:2253-2257`). While either level is on top Nano keeps its frame tick running (as `frameTicksPending` does for `EXT_DISPLAY`, `nano/NanoMenu.cpp:6521`), so row lights fade and the list refresh runs.
 
 ---
 
@@ -667,6 +752,12 @@ A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer a
 | `nano/NanoButtonMap.cpp:1440-1460` `gamepadStateFrom` | reads `device_name`, vid, pid and `abxy_swap` (`:1450`) | reads the slots file and Merge; the swap only for a slot 1 pad |
 | `nano/NanoMenuButtonMap.cpp:88-104` `connectedGamepads` | BTN_SOUTH nodes | slots with a member |
 | `nano/NanoMenuPS3Menu.cpp:2056-2071` | the ABXY text; the Controller submenu | the new text (§10.3); the External Controllers row |
+| `nano/NanoMenu.h:1905-1915` `GsScreenKind` | ends at `EXT_DISPLAY = 33` | `EXT_PADS = 34`, `EXT_PAD_PICK = 35` (§10.4) |
+| `nano/NanoMenuPS3Folder.cpp:191-212` `menuYAction` | Y = Remove / Restore on folder and system rows | `EXT_PADS`, `EXT_PAD_PICK`: "Vibrate" for a controller with a motor, else null (§10.4); every theme's Y prompt follows |
+| `nano/NanoMenuInput.cpp:4106-4225` `BTN_WEST` | per-screen Y actions | an `EXT_PADS` / `EXT_PAD_PICK` branch: `ExternalPads::vibrate(id)`, or the "No vibration motor" banner (§10.4) |
+| `nano/NanoMenuRender.cpp:1271-1287` `ndsCurLevelIsList` | list screen kinds | adds `EXT_PADS`, `EXT_PAD_PICK` |
+| The XMB, DSi and Minima row drawers for `EXT_PADS` / `EXT_PAD_PICK` | — | the row light (req 12): the fixed light-dot column before the name, the half-strength tint, the 250 ms fade, drawn on top of (not instead of) the cursor highlight (§10.2); per-row light deadlines kept by member id |
+| `nano/NanoMenu.cpp:6521` `frameTicksPending` | ticks while `EXT_DISPLAY` is open | also while `EXT_PADS` or `EXT_PAD_PICK` is on top (row lights, `pressed`/`vibrated` checks, the list refresh) |
 | `nano/NanoMenuPS3Menu.cpp:2923-2925`, `:10091`; `nano/NanoMenuSettingsTree.cpp:537-539` | Merge in Gamepad Settings | the same toggle, also in External Controllers (OA-77 F3) |
 | `nano/NanoControlCenter.cpp:1349-1353` | key device "Xbox Wireless Controller" | "Thimsy Player 1"; migration |
 | Waiting toast | — | Nano, on a new `waiting` line in the slots file (so it is translated) |
@@ -696,7 +787,7 @@ A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer a
 
 - **Controller Enable must be on** for players, Merge and positional buttons. With gammapad off, Android numbers raw pads in registration order (the built-in pad 1 at boot, externals 2+).
 - **Q1: on by default,** as a product default (`PRODUCT_PRODUCT_PROPERTIES` `persist.gammaos.gamepad.enable=1`; `gammapad/gammapad.rc:13-19` starts the service only on 1). UI defaults to change: `nano/NanoMenuPS3Menu.cpp:10090` ("0"), `nano/NanoMenuSettingsTree.cpp:537` ("0"), `GammaOSToolboxFragment.java:210`, LineageParts and TvSettings `PROP_ENABLE` (`:117`). SetupWizard already sets 1 on entry (`LineageSettingsActivity.java:95-96`); whether it runs on Thimsy images is UNVERIFIED. A stored `0` is the user's and is kept (Q2).
-- **Off stays as an escape hatch.** Help text: "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them." With it off, descriptor-bound emulators do not find their slot devices (Joey64 shows "controller isn't connected" with "Use built-in controls"; the others fall back to press order), and the menu and hotkey filters are off (Q19).
+- **Off stays as an escape hatch.** Help text: "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them." With it off, descriptor-bound emulators do not find their slot devices (Joey64 shows "controller isn't connected" with "Use built-in controls"; the others fall back to press order), and the menu and hotkey filters are off (Q18).
 - **Merge Controllers** defaults to 1 everywhere today (`gammapad/GamepadManager.cpp:237`, `nano/NanoMenuPS3Menu.cpp:10091`, `nano/NanoMenuSettingsTree.cpp:539`, `GammaOSToolboxFragment.java:211`).
 - **One key on both builds.** Linux uses `persist.gammaos.gamepad.merge_external` and has retired `persist.gammaos.gamepad.merge` (`linux-next:nano/NanoPadMerge.h:34-37`, `:53-56`; DECISIONS CU-W40-A2-1). Android adopts the shared key with the shared header. Migration `slots56` copies a stored Android `merge=0` into `merge_external=0` once, so the user's choice carries over, and gammapad then reads only the shared key.
 
@@ -720,9 +811,9 @@ A choice is sent as `sys.gammaos.gamepad.assign`. Nano shows the rule's answer a
 com.retroarch.aarch64                        8
 org.dolphinemu.dolphinemu                    4
 com.flycast.emulator                         4
-com.armsx2                                   8                 # Q12
+com.armsx2                                   8                 # Q11
 org.mupen64plusae.v3.fzurita                 4
-com.joeysretro.joey64                        4      standby=4  # Q10
+com.joeysretro.joey64                        4      standby=4  # Q9
 com.rfandango.haku_x                         4
 org.devmiyax.yabasanshioro2                  2
 org.ppsspp.ppsspp                            1
@@ -730,7 +821,7 @@ org.azahar_emu.azahar                        1
 me.magnum.melondualds                        1
 com.seedlessds.app                           1
 org.scummvm.scummvm                          1
-org.vita3k.emulator                          1                 # Q18
+org.vita3k.emulator                          1                 # Q17
 com.shatteredpixel.shatteredpixeldungeon     1
 com.dsemu.drastic                            1                 # not shipped; for a user's own install
 runner:libretro                              8                 # Nano's LibretroRunner
@@ -748,21 +839,21 @@ com.gammaos.shadercontrol                    1      menu
 
 | App | Max players | Slot N → port | Slots above its max | Bound by | Remaining limit |
 |---|---|---|---|---|---|
-| **RetroArch 1.22.2**, every core (§15.1) | 8 on Android (`input/input_driver.h:63-65`); each core its own (§15.1.3) | slot N → player N (reservation, type Preferred) | 9-16: silent (limit 8); RetroArch would not read them anyway (`android_joypad.c:68-69`, `:110-111`: raw port ≥ 8 reads nothing). Above a core's count: RetroArch keeps the port, the core never reads it. | name | multitap device types for 3+ players (Q13); hotkeys and the menu combo as shipped: the combo answers players 1-8, as today (§15.1.4) |
+| **RetroArch 1.22.2**, every core (§15.1) | 8 on Android (`input/input_driver.h:63-65`); each core its own (§15.1.3) | slot N → player N (reservation, type Preferred) | 9-16: silent (limit 8); RetroArch would not read them anyway (`android_joypad.c:68-69`, `:110-111`: raw port ≥ 8 reads nothing). Above a core's count: RetroArch keeps the port, the core never reads it. | name | multitap device types for 3+ players (Q12); hotkeys and the menu combo as shipped: the combo answers players 1-8, as today (§15.1.4) |
 | **Nano LibretroRunner** (Quick Resume, §15.2) | 8 (raised from 2) | slot N → port N-1 | 9-16 silent; above the core's count unread | `EVIOCGPHYS` `:pN` | none |
 | **Dolphin GameCube** (§15.3) | 4 | slot N → GC port N | 5-16 silent; no port names them | name + controller number | none |
 | **Dolphin Wii** (§15.3) | 4 remotes | slot N → Wii Remote N | 5-16 silent | name + controller number | none with patch 0005 (Q5) |
-| **Flycast 2.7** (§15.4) | 4 | `maple_<DN> = N-1` | 5-16 silent and pinned to -1 | descriptor | ports 2-4 always plugged (Q15) |
-| **ARMSX2 2.9.2** (§15.5) | 2 with Multitap off (default); 8 with it on | slot N → unified slot N-1 | Multitap off: 3-8 fold into P1 (ARMSX2's rule, `PadRouter.kt:423`); 9-16 silent | descriptor | the fold (Q12) |
-| **M64Plus FZ 3.0.335** (§15.6) | 4 | `playerMap` N$DN | 5-16 silent and unmapped | descriptor | players 2-4 plugged at launch (Q11) |
-| **Joey64 0.2.14** (§15.7) | 4 | `players[N-1]` = DN | 5-16 silent | descriptor | standby slots (Q10); its hotkey button as shipped, answering players 1-4 as today; its pause menu on Back is player 1's (§23 settled: Back/Guide, §15.7) |
+| **Flycast 2.7** (§15.4) | 4 | `maple_<DN> = N-1` | 5-16 silent and pinned to -1 | descriptor | ports 2-4 always plugged (Q14) |
+| **ARMSX2 2.9.2** (§15.5) | 2 with Multitap off (default); 8 with it on | slot N → unified slot N-1 | Multitap off: 3-8 fold into P1 (ARMSX2's rule, `PadRouter.kt:423`); 9-16 silent | descriptor | the fold (Q11) |
+| **M64Plus FZ 3.0.335** (§15.6) | 4 | `playerMap` N$DN | 5-16 silent and unmapped | descriptor | players 2-4 plugged at launch (Q10) |
+| **Joey64 0.2.14** (§15.7) | 4 | `players[N-1]` = DN | 5-16 silent | descriptor | standby slots (Q9); its hotkey button as shipped, answering players 1-4 as today; its pause menu on Back is player 1's (§23 settled: Back/Guide, §15.7) |
 | **hakuX** (Thimsy build, §15.8) | 4 | `controllers.json` slot N = `u:DN` | 5-16 silent, unassigned | descriptor | none |
-| **YabaSanshiro 2** (Thimsy build 7, §15.9) | 2 | `pref_playerN_inputdevice` = DN | 3-16 silent; patch 0012 ignores them too | descriptor | none with patch 0012 (Q14) |
+| **YabaSanshiro 2** (Thimsy build 7, §15.9) | 2 | `pref_playerN_inputdevice` = DN | 3-16 silent; patch 0012 ignores them too | descriptor | none with patch 0012 (Q13) |
 | **PPSSPP 2.0, Azahar, WatermelonDS, SeedlessDS, ScummVM, Shattered PD** (§15.10) | 1 | slot 1 drives the game | 2-16 silent | none | several pads on one player = set them all to Player 1 |
 | **drastic-nano, DrasticRunner** (§15.10) | 1 | slot 1 | 2-16 silent | `EVIOCGPHYS` | as above |
-| **Vita3K** (§15.10) | 1 (4 in PSTV mode) | slot 1 (Q18) | 2-16 silent at limit 1 | SDL order | PSTV multiplayer (Q18) |
+| **Vita3K** (§15.10) | 1 (4 in PSTV mode) | slot 1 (Q17) | 2-16 silent at limit 1 | SDL order | PSTV multiplayer (Q17) |
 | **Android games** (§15.11) | the game's own | controller number N = slot N | the game's rule | `getControllerNumber()`, order | none |
-| **ES-DE launches** (§15.12) | as the app | as the app | as the app | as the app | session start is best effort (Q16) |
+| **ES-DE launches** (§15.12) | as the app | as the app | as the app | as the app | session start is best effort (Q15) |
 
 **In every row the app's own hotkey binds and menu buttons are left exactly as shipped** (req 10, §9.2). No writer below touches a hotkey or menu key. The only cross-cutting effect on them is that Back and Guide come from player 1 alone, so an emulator menu on Back or Guide (Dolphin, hakuX, YabaSanshiro 2, Joey64's pause menu, possibly ARMSX2) opens only for player 1 (§23 settled: Back/Guide).
 
@@ -829,7 +920,7 @@ A core reads only the ports its console has; a slot above that count reaches a p
 | Lynx, Neo Geo Pocket, WonderSwan, Virtual Boy (D mednafen_*) | 1 | none |
 | PICO-8 (D fake08) | up to 8 (fake08 count UNVERIFIED) | none |
 
-**Multitap per game (Q13).** A multitap plugged in for every game breaks some that do not expect one (ARMSX2 documents it for the PS2, `MainActivityRuntime.kt:1174-1180`; the SNES has the same). Recommended: a per-game table generated from libretro-database's `users` field; for each 3+ player game a game remap (`config/remaps/<core>/<game>.rmp`) with only the `input_libretro_device_pN` keys plus the matching core option in a game options file, `onceFile`, so a user's own per-game file is never touched. Static: written once. Nano's runner reads the same files (§15.2).
+**Multitap per game (Q12).** A multitap plugged in for every game breaks some that do not expect one (ARMSX2 documents it for the PS2, `MainActivityRuntime.kt:1174-1180`; the SNES has the same). Recommended: a per-game table generated from libretro-database's `users` field; for each 3+ player game a game remap (`config/remaps/<core>/<game>.rmp`) with only the `input_libretro_device_pN` keys plus the matching core option in a game options file, `onceFile`, so a user's own per-game file is never touched. Static: written once. Nano's runner reads the same files (§15.2).
 
 #### 15.1.4 Hotkeys in RetroArch (unchanged, req 10)
 
@@ -900,7 +991,7 @@ Rules for `GameSettings/<ID3>.ini`:
 - **File:** `<flycast home>/emu.cfg` (`Android.cpp:382`; the home is `kFlycastDefHome`, `nano/NanoAppFiles.h:41`), section `[input]`; rule `ini`, `section: input`, `onceIfDefault`. A user's port or device type stays.
 - **Ports:** `maple_<D1> = 0` … `maple_<D4> = 3` (`core/input/gamepad_device.cpp:32`, `:790-795`). Slots 5-16: `maple_<D5..D16> = -1`, so even if gating were bypassed they would not take the next port (without an entry Flycast gives the next port by first appearance, capped at 3, `InputDeviceManager.java:203-206`). A negative port drops game buttons (`gamepad_device.cpp:85-90`) and axes (`:361`).
 - **Device types:** `device2 = 0`, `device3 = 0`, `device4 = 0` (Sega Controller; the default is `MDT_None`, `core/cfg/option.cpp:201-206`).
-- **Ports 2-4 are plugged whether or not a pad is there:** Flycast has no presence rule; upstream APK (Q15).
+- **Ports 2-4 are plugged whether or not a pad is there:** Flycast has no presence rule; upstream APK (Q14).
 - **Button mapping and hotkeys: unchanged (req 10), no per-slot mapping file.** Flycast gives every Android gamepad without its own `mappings/Android_<name>.cfg` its built-in default mapping (`AndroidGamepadDevice::getDefaultMapping`, `android_gamepad.h:82-87`: the default for every name but "SHIELD Remote"; the mapping itself `:249-366`). That default is what the one virtual pad uses today, Select = `EMU_BTN_MENU` included (`:358`). Each "Thimsy Player N" gets the same default, so every player has today's buttons and today's Select = menu. Thimsy writes **no** mapping file for the player devices: a file that equals the default would change nothing and only add risk (a per-name file replaces the default for that device, so one missing key would kill a button; the file's exact keys are UNVERIFIED). An earlier draft wrote per-slot files without `btn_menu`; that is dropped.
 - **Who reaches Flycast's menu:** Select opens it whatever the port (`gamepad_device.cpp:100-104`; only bitmapped game buttons check the port, `:85-90`), so any of players 1-4 can open it with Select, as any controller can today. Thimsy's own hotkeys stay on the injected "Virtual" device (`mappings/Android_Virtual.cfg`, `mods/hotkeys/flycast.json`), started only by player 1.
 - **Name-keyed user files:** a user's own `Android_Xbox Wireless Controller.cfg` stops applying after the rename (§6.3; a release note). That is the user's file, not Thimsy's shipped setup, and it is not migrated.
@@ -911,8 +1002,8 @@ Rules for `GameSettings/<ID3>.ini`:
 - **File:** `/data/data/com.armsx2/shared_prefs/ARMSX2.xml`; rule `xml_prefs`, `onceIfDefault` (default: missing or `{}`). An existing pin map stays.
 - **Pins:** `pad_router_pinned` = `{"<D1>":0,"<D2>":1,"<D3>":2,"<D4>":3,"<D5>":4,"<D6>":5,"<D7>":6,"<D8>":7}` (pins take any port in `0 until MAX_PADS` = 8, `input/PadRouter.kt:27-28`, `:92-107`); `pad_router_all_p1` = `false` (`:81-89`). ARMSX2 has no port 9: slots 9-16 are silent (limit 8).
 - **Port order** is ARMSX2's "unified slot" order: 0 = P1, 1 = P2, 2-4 = port-1 taps 1B-1D, 5-7 = port-2 taps 2B-2D (`PadRouter.kt:10-13`).
-- **Multitap off (default):** 2 ports armed, pins above 1 inert (`:38-41`, `:403-411`). Slots 1-2 play; **slots 3-8 fold into P1** (`:423`): an unpinned or inert pad with no free port plays as player 1. No key changes that; upstream APK (Q12).
-- **Multitap on** (global `pad.multitap.enabled` or per game `game.<serial>.pad.multitap.enabled`, `ControllerMappings.kt:461-493`): all 8 pins apply. Thimsy never turns Multitap on by itself (`MainActivityRuntime.kt:1174-1180`). In games that take player 2 from 1B (Sonic Riders), slot 2 sits on port 2 (Q12).
+- **Multitap off (default):** 2 ports armed, pins above 1 inert (`:38-41`, `:403-411`). Slots 1-2 play; **slots 3-8 fold into P1** (`:423`): an unpinned or inert pad with no free port plays as player 1. No key changes that; upstream APK (Q11).
+- **Multitap on** (global `pad.multitap.enabled` or per game `game.<serial>.pad.multitap.enabled`, `ControllerMappings.kt:461-493`): all 8 pins apply. Thimsy never turns Multitap on by itself (`MainActivityRuntime.kt:1174-1180`). In games that take player 2 from 1B (Sonic Riders), slot 2 sits on port 2 (Q11).
 - **Port 2 plugged at boot** when two pads are present (`MainActivityRuntime.kt:1141-1144`); Nano's `session` wait makes slot 2 exist first. A slot 2 joining mid-game goes through `onPlayer2Joined` (`PadRouter.kt:408`, `:419`); safe on 2.9.2 is UNVERIFIED.
 - **Button maps:** only P1 and P2 have their own; taps share P1's (`input/ControllerMappings.kt:84-95`). Every slot has the same identity.
 - **Hotkeys: unchanged (req 10).** Thimsy's are injected keycodes (`pad.savestate.keycode` 132 …, `mods/hotkeys/armsx2.json`), started only by player 1; their binds are not touched. ARMSX2's own pad menu chord is UNVERIFIED and not touched either; if it sits on Back or Guide, only player 1 reaches it (§23 settled: Back/Guide), otherwise whoever ARMSX2 reads it from (device test).
@@ -927,7 +1018,7 @@ Rules for `GameSettings/<ID3>.ini`:
 - **Thimsy's injected hotkeys keep working (`inject_device`, Thimsy's side, not M64Plus FZ's).** Once `playerMap` exists, a device not mapped drives nobody (`testHardware`, `PlayerMap.java:82-86`; with no map, as today, every device drives player 1, `:84`). Thimsy's F-keys come from `VIRTUAL_KEYBOARD` (id -1), which is in no map, so without a change Thimsy's save, load and fast forward would silently stop in M64Plus FZ although its binds are unchanged (how M64's provider treats id -1 is UNVERIFIED). `mupen64plus-fz.json` therefore gets `"inject_device": "player1"` (§9.2): Thimsy injects those keys with the device id of "Thimsy Player 1", which `playerMap` maps to player 1, so the shipped "Thimsy" profile binds fire for player 1 as today. This is needed only because of the player map, and only for M64Plus FZ by default.
 - **Slots 5-16:** unmapped, ignored (`:82-86`) and silent.
 - **`playerMap` has no `#id`,** so it resolves by descriptor only while `autoPlayerMapping` is false (`GlobalPrefs.java:769`); Thimsy leaves it at the default. A user who turns it on opts out.
-- **When players 2-4 are plugged:** once, at launch, in the `GamePrefs` constructor: player N is plugged if its mapped device is present (`GamePrefs.java:618-625`). A pad joining mid-game plays from the next launch; one that leaves stays plugged (its slot stays idle, §5.3). `allEmulatedControllersPlugged` (`GlobalPrefs.java:771`, used at `GamePrefs.java:623-625`) would plug 2-4 always: Q11.
+- **When players 2-4 are plugged:** once, at launch, in the `GamePrefs` constructor: player N is plugged if its mapped device is present (`GamePrefs.java:618-625`). A pad joining mid-game plays from the next launch; one that leaves stays plugged (its slot stays idle, §5.3). `allEmulatedControllersPlugged` (`GlobalPrefs.java:771`, used at `GamePrefs.java:623-625`) would plug 2-4 always: Q10.
 
 ### 15.7 Joey64 0.2.14 (the default N64 emulator)
 
@@ -940,7 +1031,7 @@ How Joey64 assigns players (read at v0.2.14):
 What is written:
 - **`files/controls/all.json`** (`ControlsStore.kt:25`): `players[0..3].device` = `{"kind":"pad","descriptor":"<DN>","name":"Thimsy Player N"}`. New installs: the first-run hook `mods/joey64-first-run.hook:143-196` (it writes P1 = `builtin` today). Existing installs: a new `json_players` rule, `onceIfDefault`; defaults `builtin` for P1 (Thimsy's) and `none` for P2-P4. A player the user set to anything else stays.
 - **`connecting.json`:** `{"ask":"Never"}`, `onceIfDefault` (default `Every`, `Connecting.kt:25`): no new-controller card; slots 5-16 then play as no one (and are silent).
-- **Standby slots:** `com.joeysretro.joey64 4 standby=4` in `players.txt`: slots 1-4 exist while Joey64 is the session's app, so a bound player is never missing and the pause never fires for a slot (Q10).
+- **Standby slots:** `com.joeysretro.joey64 4 standby=4` in `players.txt`: slots 1-4 exist while Joey64 is the session's app, so a bound player is never missing and the pause never fires for a slot (Q9).
 - **Hotkeys: unchanged (req 10).** Joey64's hotkey button and its chords (stats, slow motion, GameShark and the rest) stay exactly as shipped; nothing in `hotkeys.json` or Joey64's controls is written for hotkeys. Who reaches them afterwards:
   - the hotkey button + another button works from **any** device (`:4646-4652`, `:4664-4667`), and single hotkey keys from any device (`:4677`): every player 1-4 can use them, as every controller can today;
   - Thimsy's F-key hotkeys, which Joey64 reads "on their own" from the injected keyboard: started only by player 1 (§9.1); the device test checks they still arrive with the player bindings written (if not, `inject_device` as for M64Plus FZ, §9.2);
@@ -960,7 +1051,7 @@ What is written:
 - **File:** `/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml`, keys `pref_player1_inputdevice` = `<D1>`, `pref_player2_inputdevice` = `<D2>` (`Yabause.kt:2613-2668`).
 - **Writer:** `xml_prefs`, `set` for P1 (Yaba fills P1 itself with an arbitrary device on first run, `:2617-2626`) and `onceIfDefault` for P2. A user's P2 stays.
 - **2 players** (`PadManagerV16.kt:540`); the Saturn 6-player multitap is not in this build, and adding it is out of scope (Beetle Saturn, the default Saturn core, covers 3+ players, §15.1.3). Slots 3-16 are silent (limit 2).
-- **Patch `tools/yabasanshiro2/patches/0012-players-follow-their-device.sh`** (Q14): register an `InputDeviceListener`; when a device with P1's or P2's stored descriptor is added, attach it to that player; when removed, release that player's held buttons; input from any other device goes to no player. Today P2 attaches only if present at `updateInputDevice` (`Yabause.kt:2658-2668`). Cost: callbacks on hotplug only.
+- **Patch `tools/yabasanshiro2/patches/0012-players-follow-their-device.sh`** (Q13): register an `InputDeviceListener`; when a device with P1's or P2's stored descriptor is added, attach it to that player; when removed, release that player's held buttons; input from any other device goes to no player. Today P2 attaches only if present at `updateInputDevice` (`Yabause.kt:2658-2668`). Cost: callbacks on hotplug only.
 - **Hotkeys and menu: unchanged (req 10).** Thimsy's F2-F8 handling is its own existing patch (`mods/hotkeys/yabasanshiro2.json` note), started only by player 1; patch 0012 does not touch it, and the device test checks the F-keys still arrive once input from devices other than P1's and P2's goes to no player (if not, `inject_device`, §9.2). The menu is on Back, never sent by slots ≥ 2, so only player 1 opens it (§23 settled: Back/Guide).
 - These line numbers come from the earlier research and were not re-verified against build 7.
 
@@ -968,10 +1059,10 @@ What is written:
 
 PPSSPP 2.0, Azahar, WatermelonDS, SeedlessDS, ScummVM, Shattered Pixel Dungeon, drastic-nano and DrasticRunner, and Vita3K outside PSTV mode read every pad (for example PPSSPP `InputDeviceState.java:112-127`, Azahar `native.cpp:893-931`, Vita3K `ctrl.cpp:350-356`; PPSSPP and Vita3K citations not re-verified).
 
-- **Limit 1:** only player 1 drives them, so a second person's pad does not steer the one character. Their own pad hotkeys are not changed (req 10): Azahar's and WatermelonDS's L3/R3 screen binds, Nano's existing take-off of those binds while Thimsy's combo is L3 + R3 (HOTKEYS.md), PPSSPP's pad binds all stay as shipped. With limit 1 only player 1's presses reach these apps at all, so only player 1 reaches those binds too; that follows from the limit, not from a change to the binds. Q17 asks the owner to confirm the limit; its alternative (every controller drives them, as today) would leave every controller reaching those binds, as today.
+- **Limit 1:** only player 1 drives them, so a second person's pad does not steer the one character. Their own pad hotkeys are not changed (req 10): Azahar's and WatermelonDS's L3/R3 screen binds, Nano's existing take-off of those binds while Thimsy's combo is L3 + R3 (HOTKEYS.md), PPSSPP's pad binds all stay as shipped. With limit 1 only player 1's presses reach these apps at all, so only player 1 reaches those binds too; that follows from the limit, not from a change to the binds. Q16 asks the owner to confirm the limit; its alternative (every controller drives them, as today) would leave every controller reaching those binds, as today.
 - **To play together** on one character (a parent helping a child), set both controllers to Player 1 in External Controllers: they share player 1.
-- **Today** every pad drives these apps (one virtual pad). Q17 asks the owner to confirm the change.
-- **Vita3K in PSTV mode** has 4 ports filled in SDL's open order; names beginning `uinput-` are skipped (`ctrl.cpp:156-161`) and a second device with the same SDL GUID is never opened (`:163`); distinct names should keep slots apart if the SDL3 GUID hashes the name (UNVERIFIED). With limit 1, PSTV multiplayer is lost: Q18.
+- **Today** every pad drives these apps (one virtual pad). Q16 asks the owner to confirm the change.
+- **Vita3K in PSTV mode** has 4 ports filled in SDL's open order; names beginning `uinput-` are skipped (`ctrl.cpp:156-161`) and a second device with the same SDL GUID is never opened (`:163`); distinct names should keep slots apart if the SDL3 GUID hashes the name (UNVERIFIED). With limit 1, PSTV multiplayer is lost: Q17.
 - **DraStic** itself is not shipped (§3); `mods/hotkeys/drastic.json` remains for a user who installs it, so `players.txt` names it with limit 1 (`com.dsemu.drastic 1`), or it would get 16 as an unknown package.
 
 ### 15.11 Android games
@@ -983,7 +1074,7 @@ PPSSPP 2.0, Azahar, WatermelonDS, SeedlessDS, ScummVM, Shattered Pixel Dungeon, 
 
 - ES-DE launches the same apps (`mods/esde-emulators.txt`: RetroArch cores, Flycast, M64Plus FZ, WatermelonDS, Azahar, Dolphin, hakuX, ScummVM, PPSSPP, ARMSX2), so the same config applies and each behaves as in its row above.
 - ES-DE itself is a menu (limit 1, §8.1).
-- The difference is the session start: ES-DE does not go through Nano's launch path, so gammapad sees the launch on `fg_pkg`. For limits that is immediate; for Joey64's standby slots it is before Joey64's `connectAtStart` in practice (UNVERIFIED timing); ES-DE's default N64 emulator is M64Plus FZ anyway. Q16.
+- The difference is the session start: ES-DE does not go through Nano's launch path, so gammapad sees the launch on `fg_pkg`. For limits that is immediate; for Joey64's standby slots it is before Joey64's `connectAtStart` in practice (UNVERIFIED timing); ES-DE's default N64 emulator is M64Plus FZ anyway. Q15.
 
 ---
 
@@ -1000,11 +1091,11 @@ All on an RG Cube, Controller Enable On, Merge On unless stated, Dolphin GameCub
 
 **S3. Three and four controllers.** C → 3, D → 4. Dolphin ports 1-4 answer. RetroArch players 1-4 follow the reservations, whatever order the pads were pressed in.
 
-**S4. Five controllers in Dolphin.** E → slot 5. Dolphin has 4 ports and the limit is 4, so E sends nothing while Dolphin is in front. In RetroArch (limit 8) E is player 5: a 5-player SNES game with the multitap (Q13) gives E player 5.
+**S4. Five controllers in Dolphin.** E → slot 5. Dolphin has 4 ports and the limit is 4, so E sends nothing while Dolphin is in front. In RetroArch (limit 8) E is player 5: a 5-player SNES game with the multitap (Q12) gives E player 5.
 
 **S5. Sixteen controllers.** Slots 1-16 exist (with the built-in pad and 16 externals under Merge On: built-in + ext1 on slot 1, ext2..ext16 on 2..16). RetroArch hears 1-8; Dolphin 1-4; PPSSPP only 1.
 
-**S6. A 17th controller.** All numbers taken: it waits. Nano shows "All 16 players are taken. This controller waits for a free player." In External Controllers it reads "Waiting"; pressing its buttons makes it buzz and moves the cursor to its row; player 1 can give it a number (it then shares that player). When anyone disconnects, the waiting pad takes the freed number at once.
+**S6. A 17th controller.** All numbers taken: it waits. Nano shows "All 16 players are taken. This controller waits for a free player." In External Controllers it reads "Waiting"; pressing its buttons or D-pad lights its row (nothing buzzes, the cursor stays); player 1 can move to its row and press Vibrate to make it buzz, and can give it a number (it then shares that player). When anyone disconnects, the waiting pad takes the freed number at once.
 
 **S7. Merge Off.** Built-in = P1 alone. A → 2, B → 3. In a single-player app (PPSSPP, limit 1) A and B do nothing; to let A play PPSSPP, set A to Player 1 (it then shares player 1 with the built-in controls) or turn Merge On.
 
@@ -1028,9 +1119,9 @@ All on an RG Cube, Controller Enable On, Merge On unless stated, Dolphin GameCub
 
 **S17. Dual Screen.** The controller never has focus on the second screen. The Quick Menu and Applications over a game are touch-only on the second screen: not menu context, so every player keeps playing the game. The button map over a game takes the pad: menu context, players 2..16 silent until it closes.
 
-**S18. Controller Enable Off.** No slots, no Merge, no External Controllers list ("Needs Controller Enable"). Android numbers raw pads; emulators bound to "Thimsy Player N" find nothing and fall back to press order. Menus and hotkeys: Q19.
+**S18. Controller Enable Off.** No slots, no Merge, no External Controllers list ("Needs Controller Enable"). Android numbers raw pads; emulators bound to "Thimsy Player N" find nothing and fall back to press order. Menus and hotkeys: Q18.
 
-**S19. At home vs in a game.** At home (Nano, ES-DE, Settings): menu context, only player 1 navigates; players 2..16's presses do nothing (in External Controllers they identify). Launch a game: the limit of that app applies; everyone up to the limit plays. Open the Quick Menu over the game: menu context again; the dispatcher drops all game input while it is up, as today (Q20).
+**S19. At home vs in a game.** At home (Nano, ES-DE, Settings): menu context, only player 1 navigates; players 2..16's presses do nothing (in External Controllers they only light their own row, as player 1's presses light theirs while navigating). Launch a game: the limit of that app applies; everyone up to the limit plays. Open the Quick Menu over the game: menu context again; the dispatcher drops all game input while it is up, as today (Q19).
 
 **S20. Quick Resume.** A RetroArch game handed to Nano's LibretroRunner: the runner maps slot fds to ports 0-7 with the same device types; Nano's chords come from slot 1 only; the 3 s Back hold from P1 returns to Nano.
 
@@ -1041,6 +1132,17 @@ All on an RG Cube, Controller Enable On, Merge On unless stated, Dolphin GameCub
 4. Flycast: B presses Select → Flycast's menu opens, as today.
 5. M64Plus FZ: A's Anbernic + R1 → Thimsy injects F2 on "Thimsy Player 1" (`inject_device`), the "Thimsy" profile saves. B's controls come from the same "Thimsy" profile.
 
+**S22. Which controller is which (req 11, req 12).** Merge On; A (Xbox, merged, P1), B (DualSense, P2), C (Pro Controller, P3), D (8BitDo SN30 Pro without a motor, P4). Four people hold four controllers and nobody knows which one is player 3.
+1. Player 1, holding A, opens Quick Menu > Controller > External Controllers. Nano sets identify on; gammapad now reports a press on any of them: the Cube's buttons, A, B, C and D.
+2. Player 1 presses Down on A three times to reach "Pro Controller  Player 3". The cursor moves each time, and A's row lights from the first press and stays lit while player 1 scrolls (a light dot before "Xbox Wireless Controller"; re-lit at most every 250 ms): the screen shows player 1 that the pad in their hands is A. The prompt at the foot reads "(Y) Vibrate" (XMB), or "Back (Y) Vibrate OK" in the DSi bar, or the centre pill in Minima. Player 1 presses Y on A.
+3. Nano writes `vibrate=<seq> 12` (C's member id). gammapad plays one 400 ms buzz on C only: not on A, B or D, not on the Cube's motor, and no app sees it. It answers `vibrated <seq> ok`; C's row lights for 1 s. Two rows are lit now, as expected: A's (player 1's Y press on A) and C's (the buzz; C is the cursor row, so its light dot shows on top of the cursor highlight). The person holding the buzzing controller knows they are player 3.
+4. Player 1 presses Y again at once: gammapad answers `busy` (within 1 s), nothing more happens (A's row lights again for the press); a second later Y buzzes C again.
+5. Player 1 moves to "8BitDo SN30 Pro  Player 4": no Vibrate prompt; the description begins "No vibration motor." Pressing Y there shows the banner "No vibration motor" and sends nothing. The person holding D presses any button or the D-pad on it: D's row lights for 1 s; player 1's cursor does not move.
+6. The person holding B presses Y, A, Start and the D-pad on B, hoping to buzz it: B's row lights on each of them (at most every 250 ms), nothing vibrates and player 1's cursor stays where it is. Waggling B's stick lights nothing (sticks never count, for any controller). Only player 1 can make a controller buzz.
+7. Someone presses a button on the Cube while A is in player 1's hands: the "Built-in controls" row lights and the cursor moves if it was a navigation button (the Cube is player 1 too).
+8. Player 1 sets D to Player 1 by hand: D now shares player 1 with the Cube and A. D has no motor and the built-in row has no Vibrate, so Vibrate cannot tell D from the Cube. The person holding D presses a button: D's row lights, and the press also navigates (D is player 1 now). The Cube, A and D are each told apart by their own row light. (A second motorless pad on Player 1 would be told apart the same way; the previous draft could not, §22.)
+9. Player 1 presses A on C's row, opens Player Number, presses Y there: C buzzes again (the picker's controller, whichever number row the cursor is on) and the "Player 3 — This controller" row lights; then player 1 chooses Player 5 for C (C's number 3 is freed; nobody else moves). Player 1 presses B: back to the list; Nano sets identify off when the screen closes, and gammapad stops reporting presses and refuses `vibrate`.
+
 ---
 
 ## 17. Per-frame cost (no-performance-regressions rule)
@@ -1050,12 +1152,13 @@ All on an RG Cube, Controller Enable On, Merge On unless stated, Dolphin GameCub
 | gammapad, per input event | one array index (member → slot), the OR of a few held masks, one bit test (player-1-only keys, slots ≥ 2), one compare with the cached limit | per event, not per frame |
 | gammapad, rumble | per FF play, a loop over the slot's members (≤ 17) | per play |
 | gammapad, properties | a thread blocked in `__system_property_wait` | on change only |
-| gammapad, identify | one timestamp compare per press | only while External Controllers is open |
+| gammapad, identify mode | per press from **any** member (slot 1's included, req 12): one code-class test (counted button, D-pad direction), one timestamp compare (250 ms), at most one property write (at most 4 a second per controller, so a few a second while player 1 scrolls); outside identify mode one flag test | per press, only while External Controllers is open; nothing per frame |
+| gammapad, Vibrate | per request: one seq parse, one timestamp compare, one `EVIOCSFF` + one `EV_FF` write per motor node, one `EVIOCRMFF` from a timerfd 500 ms later | only on player 1's Y press, at most once a second per controller |
 | EventHub | two string compares, one property read, a scan of open devices | per device open |
 | InputDispatcher | nothing | — |
 | PhoneWindowManager | one `SparseIntArray` lookup per key | per key |
 | Nano `pollInput` | one array load per event (`mFdPlayer[fd]`) | per event |
-| Nano External Controllers | one property serial pointer compare per frame | only while the screen is open |
+| Nano External Controllers | two property serial pointer compares per frame (`pressed`, `vibrated`); row-light fades (more rows may be lit at once now, player 1's own included: the same per-row draw) | only while the list or the picker is open |
 | Nano LibretroRunner | the fd → port map built at open; ready fds only | at open/hotplug |
 | Devices | up to 16 uinput pads + 16 Trigger Keys nodes exist only while used | at create |
 
@@ -1098,7 +1201,7 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **Static emulator config:** RetroArch udev reservations by name for players 1-16 (Linux `DEFAULT_MAX_PADS` is 16, `input/input_driver.h:105-106`) replace the per-launch pinning; SDL GUIDs differ by name; Dolphin's evdev backend gives `evdev/0/Thimsy Player N` (no preferred id there: UNVERIFIED). The files differ from Android's; who is player N does not.
 - **ABXY Swap player 1 only** (replaces OA-69 Q14 for players 2+).
 - **Menus:** padd's intercept (the overlay's lease) takes only player 1's devices; players 2..16 are silent in menu context. **Hotkeys:** padd's chord layer (`padd/core/Chords.h`) takes only player 1. **Emulator hotkey binds** on Linux stay as shipped too (req 10, both builds); the same Back/Guide rule and §23 settled: Back/Guide answer apply.
-- **External Controllers:** the shared screen with identify (padd plays the rumble through its `Rumble` core) and the overlap rule; `sys.thimsy.padd.assign` keeps its format.
+- **External Controllers:** the shared screen with the overlap rule, the Vibrate button (req 11) and the row lights (req 12), on both builds. Nano's `ExternalPads::vibrate(id)` writes a new key, `sys.thimsy.padd.vibrate` = `<seq> <id>` (the `kAssignKey` shape, `padd_protocol.h:79-84`), declared in `libthimsy/include/thimsy/padd_protocol.h` next to `kAssignKey`; padd plays the same 400 ms effect on that one pad through its `Rumble` core, with the same 1 s per-pad limit, and answers on `sys.thimsy.padd.vibrated`. padd's pad list gains a motor flag so Nano can hide the prompt. Identify mode (`sys.thimsy.padd.identify`) and press reports (`sys.thimsy.padd.pressed`, the same `<seq> <id> [<id> …]` value) work as on Android: padd reports a counted press (§10.4: buttons and D-pad directions, never stick movement, never the key-only keys) from **every** pad, player 1's built-in sources and mirrors included, at most once per 250 ms per pad, taken from each pad's own events before padd's router and the overlay's intercept (the exact hook in padd is UNVERIFIED, §24). Player 1's press lights its row and also reaches the menu through the overlay's lease as usual; a press from players 2..16 or a waiting pad only lights its row. The built-in sources merged into "Thimsy Gamepad" report as one pad, the "Built-in controls" row. `sys.thimsy.padd.assign` keeps its format.
 - **Limits:** the same `players.txt` idea keyed by Linux emulator ids, read by padd from the session's launch definition.
 - **Record:** a new OA entry in `docs/linux/DECISIONS.md` ("owner56-1: per-player devices, overlap, 16 players, ABXY Swap and menus and Thimsy's hotkeys player 1's; emulator hotkey binds unchanged; replaces OA-77's swap and OA-69 Q14"), PARITY rows, and FEATURE-GAPS rows for any Linux emulator that cannot bind by name.
 
@@ -1138,7 +1241,12 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **T-G8** App limits: `players.txt` parsing (comments, options, bad lines); RetroArch in front → slot 9 silent, 8 sends; PPSSPP → slot 2 silent; an unknown package → all 16; `runner:libretro` → 8.
 - **T-G9** Menu context: home → slot 2 silent; overlay over a game (`show_overlay` 1) → silent; touch-only Dual Screen menu → sends; ES-DE in front → silent; `drop_input` 1 → silent.
 - **T-G10** Gate edges: slot 2 holding A when gated → a release is written; A still held when ungated → ignored until released.
-- **T-G11** Identify: identify on, press on member 9 → `pressed` written and one rumble; again within 1.5 s → `pressed`, no rumble; D-pad → nothing; no motor → `pressed`, no rumble; `show_overlay` 0 → identify treated as off.
+- **T-G11** Identify mode and presses (req 12), one rule for every member: identify on. (a) A on member 9 (slot 2) → `pressed <seq> 9` written, and slot 2's output gets the press as it would without identify mode (menu context then silences it, T-G9), **no** rumble on any device (a fake FF sink records none). (b) A on the merged pad (member 7, slot 1) → `pressed <seq> 7` written **and** slot 1's uinput device gets BTN_A exactly as with identify off (the event is not changed, delayed or dropped). (c) A D-pad press on the built-in pad (member 1) → `pressed <seq> 1` **and** slot 1 gets the D-pad press. (d) Again on member 9 within 250 ms → no second write; at +250 ms → written. (e) Member 9 then member 7 within 10 ms → the second write is `pressed <seq+1> 7 9` (the recent list). (f) A waiting pad's button → `pressed`, and nothing reaches any slot. (g) What counts, the same for slot 1, slot 2 and a waiting pad: face, shoulder, Start, Select, stick click, Guide (`BTN_MODE`, which slot 2 still never sends on, T-G7), a `BTN_DPAD_*` press, a hat going centre → left and left → up-left → counted; an analog trigger counted when crossing the press threshold, once; a hat back to centre, a release (value 0), autorepeat (value 2), stick movement (full sweeps and noise around centre), the built-in function key, volume and power → not counted. (h) A View-as-KEY_BACK pad on slot 2 → counted as Select. (i) ABXY Swap on, or a user remap on member 7 → the same counted set (classified before the swap and remaps). (j) Identify off → nothing written for any member; `show_overlay` 0 with Nano not in front → identify treated as off.
+- **T-G22** Vibrate, player 1's request: identify on, `vibrate <seq> 9` (member 9 has `FF_RUMBLE`) → one `EVIOCSFF` (FF_RUMBLE, 0xB333/0xB333, 400 ms) and one `EV_FF` play on member 9's motor node only; no write to members 7, 12, 13, to any slot's uinput device or to the PWM bridge; `vibrated <seq> ok`; the effect kept under `kVibrateEffectKey` (-2) and erased (`EVIOCRMFF`) 100 ms after it ends; a game effect with virtual id 0 on the same node untouched.
+- **T-G23** Vibrate rate limit: a second `vibrate` for member 9 at +400 ms → `busy`, no upload; at +1000 ms → played; a request for member 12 at +100 ms → played (the limit is per member); a repeated seq → ignored, no second answer.
+- **T-G24** Vibrate refused: member 13 without `FF_RUMBLE` → `nomotor`, no ioctl; an unknown or departed member id → `gone`; identify off → ignored, no answer; a value already present when gammapad starts → ignored; an `EVIOCSFF` failing with `ENOSPC` (a fake device with a full table) → `fail`, logged.
+- **T-G25** Vibrate on a waiting pad (player 0) → played; on a member with two nodes, one with `FF_RUMBLE` → played on that node only.
+- **T-G26** Only player 1 can trigger it (gammapad side): no input from any member, any slot, ever writes `vibrate` or starts the Vibrate effect (a fuzz of 1,000 random presses on slots 1..16 with identify on → zero Vibrate uploads).
 - **T-G12** Benchmark: events/s against build 56's transformer, 1 and 4 pads (no regression).
 - **T-G13** Slots file: format, names with colons, `idle`, `standby`, `waiting`, the `boot` line; a restart re-reads it with the same boot id and ignores it with another.
 - **T-G14** Fixed capability set: identical for 0, 1 and 3 grabbed pads of different families; unchanged by any remap target.
@@ -1177,16 +1285,21 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **T-N16** Control Center key device default and migration; SetupWizard and Settings skips by prefix.
 - **T-N17** Dolphin migration scope: one fixture per file type; a stored non-default `device_name`; `[GCPad2]` default detection (missing, empty, `LoadDefaults` fixture → written; user binds → kept, Device migrated).
 - **T-N18** Runner device types: a game remap's `input_libretro_device_p2` → `retro_set_controller_port_device(1, …)` before `retro_load_game` (fake core).
-- **T-N19** Multitap table (if Q13 (a)): `users` 4 → remap and options written once; a user remap → untouched; a 2-player game → nothing.
+- **T-N19** Multitap table (if Q12 (a)): `users` 4 → remap and options written once; a user remap → untouched; a 2-player game → nothing.
 - **T-N20** `pollInput` drops events from a slot ≥ 2 fd and keeps slot 1, touch and power fds.
 - **T-N21** `anbernicPhysicallyDown` ignores slot ≥ 2 fds.
 - **T-N22** `NanoAbxy` `gameSwap` true only for slot 1 fds.
 - **T-N23** External Controllers rows: order (Merge, built-in, by number, shared together, waiting last), same-name suffixes, the shared description, "Waiting", "No external controllers connected", "Needs Controller Enable".
 - **T-N24** Picker: Automatic then 1..16 in both Merge modes; values "This controller", a name, "N controllers"; Left/Right wrap.
-- **T-N25** Identify UI: a `pressed` change → that row flashes; the cursor moves only for a controller not in player 1; built-in press → the built-in row; no-motor note shown 1.5 s.
-- **T-N26** Android `ExternalPads`: list from a slots file; `assign` writes `<seq> <id> <player>`.
+- **T-N25** Row lights (req 12): a `pressed` change naming member 9 (slot 2) → its row lit for 1 s, the cursor (`sel`) unchanged, no level pushed or popped, no `assign` or `vibrate` written. A slot 1 member's press is reported **and** navigates: with the cursor on row 2, Down on the merged pad's fd (slot 1) plus a `pressed` change naming member 7 → the cursor on row 3 **and** member 7's row lit (its row, not the cursor row); a `pressed` naming member 1 (the built-in pad) → the "Built-in controls" row lit, the Merge row and the note never lit. A slot 2 press is reported only: the same Down on a slot 2 fd → dropped by the per-fd filter (T-N20), the cursor unchanged, only the `pressed` change lights member 9's row. A `pressed` value naming 7 and 9 → both rows lit; a second change naming 9 at +600 ms → 9's light runs to +1600 ms; two changes for different members within 1 s → both rows lit; an id not in the list → nothing. Y on member 12's row from the slot 1 fd with `pressed` naming 7, then `vibrated ok` → rows 7 and 12 both lit, the cursor on 12 (two lights, as designed). In `EXT_PAD_PICK` for member 12: `pressed` naming 12 → the number row whose value is "This controller" lit; naming 9 → the row of 9's number lit; naming a waiting pad → nothing lit. The light is drawn on the cursor row too (its dot), and every row keeps the empty dot column when unlit (render test per theme: XMB, DSi, Minima).
+- **T-N26** Android `ExternalPads`: list from a slots file, `canVibrate` from the `rumble` field; `assign` writes `<seq> <id> <player>`; `vibrate` writes `<seq> <id>` to `sys.gammaos.gamepad.vibrate`.
 - **T-N27** Merge key migration: Android `merge=0` → `merge_external=0` once; unset → nothing.
 - **T-N28** Every new string has a catalog entry (`trDyn`).
+- **T-N29** Vibrate from player 1 (Y = `BTN_WEST` on a slot 1 fd, `EXT_PADS`, cursor on member 9's row, `rumble`) → `vibrate <seq> 9` written once, seq = last + 1; Y autorepeat (value 2) → nothing more; in `EXT_PAD_PICK` for member 9 with the cursor on any number → `vibrate <seq> 9`; on the Merge row, the built-in row and the note → nothing written.
+- **T-N30** Player 2 cannot: the same Y from a slot 2 fd (or slot 16's) → dropped by the per-fd filter (§8.2): no `vibrate`, no cursor move; a tap on the DSi or Minima Y prompt's touch zone → `vibrate` (touch is player 1's). (A waiting pad sends Nano nothing at all: gammapad holds it, §5.7.)
+- **T-N31** No motor: member 13 (`norumble`) → `menuYAction()` null on its row (no prompt in the XMB, DSi and Minima themes), its description starts "No vibration motor."; Y on it → no `vibrate` written, the "No vibration motor" banner (`photoShowBanner`) shown.
+- **T-N32** Answers: `vibrated ok` → the row lit; `busy` → nothing shown; `nomotor` → the banner; `gone` → "This controller is no longer connected." and the list re-read; `fail` → "This controller didn't vibrate."; an answer with another seq → ignored.
+- **T-N33** `menuYAction()` per case: `EXT_PADS` controller row with motor → "Vibrate"; `EXT_PAD_PICK` with a motor → "Vibrate"; every existing case (`GS_LIST`, `GS_FOLDER`, the folder lists) unchanged.
 - **T-R1** nano-rescue opens slot ≥ 2 nodes but takes no menu input from them.
 - **T-D1** drastic-nano's menu and chords ignore slot ≥ 2 nodes.
 
@@ -1210,6 +1323,7 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - **T-L2** ABXY Swap only on player 1's devices.
 - **T-L3** Intercept and the chord layer take only player 1.
 - **T-L4** The replay goldens regenerated for the new devices.
+- **T-L5** Vibrate on Linux: `sys.thimsy.padd.vibrate <seq> <id>` → the effect on that pad only through the `Rumble` core, the 1 s limit, the answers as T-G22..T-G24; presses from players 2+ never start it. Press reports on Linux (req 12): with `sys.thimsy.padd.identify` on, a counted press on a player 1 source (built-in or a mirror set to player 1) → `sys.thimsy.padd.pressed` written **and** the press reaches the overlay's lease; on a player 2 pad → written, nothing else; the counted set and the 250 ms limit as T-G11.
 
 ### 20.8 Device tests (hardware, not unit)
 
@@ -1228,8 +1342,8 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 - Joey64: the hotkey button and its chords work from P1 and P2, as today; Thimsy's F-key hotkeys work from P1; P2's Back does not open the pause menu (§23 settled: Back/Guide).
 - Dolphin: Thimsy's save, load and speed toggle work from P1 with `Hotkeys.ini` unchanged; P2's Back opens nothing (§23 settled: Back/Guide).
 - YabaSanshiro 2 with 0012, hakuX, ARMSX2: Thimsy's F-key hotkeys still arrive from P1 (else `inject_device`, §9.2).
-- A 17th pad: waits, with the toast; identifiable; can be assigned.
-- External Controllers: buzz on press, cursor jump for players 2+, reassignment and overlap live in a game.
+- A 17th pad: waits, with the toast; player 1's Vibrate buzzes it; a press or D-pad direction on it lights its row; can be assigned.
+- External Controllers (req 11): player 1's Y on each row buzzes exactly that controller (Xbox BT, DualSense, Pro Controller, an 8BitDo, a USB pad), felt and not on the others or the Cube; the Y prompt shows "Vibrate" in the XMB, DSi and Minima themes and in the Quick Menu overlay; a pad with no motor has no prompt and shows the banner; Y twice within 1 s buzzes once; player 2's Y, A, Start and D-pad on its own pad never buzz anything and never move the cursor, only light its row, and its stick lights nothing; player 1's presses on the Cube light "Built-in controls" and on the merged pad light that pad's row while navigating as usual; two motorless pads set to Player 1 are told apart by their own lights (req 12); the lit dot is visible on the cursor row in every theme; the effect is gone from the pad afterwards (a game's rumble on it still works); reassignment and overlap live in a game.
 - ES-DE, Settings and Nano at home ignore player 2; Dual Screen touch-only Quick Menu lets every player keep playing.
 
 ---
@@ -1240,18 +1354,18 @@ The migration runs once per install (the `kFillId` pattern), records itself, and
 |---|---|---|
 | 1 | Shared planner: `NanoPadMerge.h` extended (16, overlap, waiting, Automatic, Player 1 by hand in both modes, Q6/Q7), brought to nano-144, `cases.json` updated (T-M1..T-M17) | 2-3 days |
 | 2 | EventHub patch: 1-16, uniqueId, release flag, stale close (T-E1..T-E4) | 1-2 days |
-| 3 | gammapad: slots, source stage (ABXY slot 1 only), merger, gate (keys, limits, menu context), per-slot FF, identify, Trigger Keys per slot, slots file and commands, property-wait thread, lifecycle and standby, restart re-read (T-G1..T-G21) | 7-9 days |
+| 3 | gammapad: slots, source stage (ABXY slot 1 only), merger, gate (keys, limits, menu context), per-slot FF, identify mode (press reports from every member, slot 1's included (req 12): the counted set with D-pad hats, the 250 ms limit, the recent-id list; no rumble), the Vibrate request (`vibrate`/`vibrated`, the shared `ForceFeedback::playOnce`, `kVibrateEffectKey`, the timerfd erase, the 1 s per-member limit), the `rumble` field in the slots file, Trigger Keys per slot, slots file and commands, property-wait thread, lifecycle and standby, restart re-read (T-G1..T-G26) | 7-9 days |
 | 4 | Player-1 filters for Thimsy's menus and hotkeys: PhoneWindowManager `nanoPlayerOneKey` and held helpers, Nano `mFdPlayer`, nano-rescue, drastic-nano; `ThimsyHotkeyController` `inject_device` (Thimsy's injection, for M64Plus FZ) (T-P1..T-P5, T-H1, T-N20..T-N22, T-R1, T-D1) | 2-3 days |
-| 5 | External Controllers on Android: the shared screen from linux-next with owner56-1's changes, identify UI, Android `ExternalPads`, strings (T-N23..T-N28) | 3-4 days |
+| 5 | External Controllers on Android: the shared screen from linux-next with owner56-1's changes; the Vibrate button (screen kinds `EXT_PADS`/`EXT_PAD_PICK`, the `menuYAction` cases and so every theme's Y prompt, the `BTN_WEST` branch, the answer banners); row lights for every controller (req 12), player 1's own and the built-in row included, without cursor moves: the light-dot column and tint in each theme, picker lights; Android `ExternalPads` with `canVibrate` and `vibrate`; strings (T-N23..T-N33) | 4-5 days |
 | 6 | Nano readers and runners: LibretroRunner 8 ports with device types, Quick Resume rescan, button map readers, Control Center, Settings/SetupWizard/Toolbox, Controller Enable default, §6.3 removals (T-N1..T-N4, T-N13, T-N15, T-N16, T-N18) | 4-5 days |
-| 7 | Provisioning of player bindings only (no hotkey or menu key, req 10): `onceIfDefault`, `json_slots`, `json_players`, `ini_section`; RetroArch (reservations, users, workaround, `Thimsy Player.cfg` with the stock profile's menu and hotkey binds copied from the on-device file); Flycast (`maple_*`, `device2-4`); ARMSX2; M64Plus (`playerMap`, profiles 2-4 = "Thimsy"); Joey64 (hook, rule, standby); hakuX; Yaba prefs; `players.txt`; the multitap table per Q13 (T-N5, T-N6, T-N11, T-N12, T-N14, T-N19) | 3-4 days |
+| 7 | Provisioning of player bindings only (no hotkey or menu key, req 10): `onceIfDefault`, `json_slots`, `json_players`, `ini_section`; RetroArch (reservations, users, workaround, `Thimsy Player.cfg` with the stock profile's menu and hotkey binds copied from the on-device file); Flycast (`maple_*`, `device2-4`); ARMSX2; M64Plus (`playerMap`, profiles 2-4 = "Thimsy"); Joey64 (hook, rule, standby); hakuX; Yaba prefs; `players.txt`; the multitap table per Q12 (T-N5, T-N6, T-N11, T-N12, T-N14, T-N19) | 3-4 days |
 | 8 | Dolphin: GCPad/Wiimote/SIDevice with section defaults (Hotkeys.ini untouched), per-slot profiles and the Profile1 → 2..4 invariant, migration `slots56`, pins and readers; patch 0005 + test; a build with the release key (T-N7..T-N10, T-N17) | 4 days |
 | 9 | YabaSanshiro 2 patch 0012 + test, a build with its key | 1-2 days |
-| 10 | Linux: padd per-player devices, ABXY, intercept and chords player 1 only, identify, static RetroArch reservations, shared Nano screen (T-L1..T-L4) | 6-9 days |
-| 11 | Docs: README controller sections, HOTKEYS.md (Thimsy's hotkeys are player 1's; emulator binds unchanged; who reaches each emulator's own binds, §9.2; Back and Guide player 1's, §23 settled: Back/Guide), `controller_layout_plan.md` §1.3/§6.6/§8/§9/§16 cleanup, Linux DECISIONS/PARITY | 1-2 days |
+| 10 | Linux: padd per-player devices, ABXY, intercept and chords player 1 only, the Vibrate request (`sys.thimsy.padd.vibrate`, the `Rumble` core) and press reports from every pad (req 12), static RetroArch reservations, shared Nano screen (T-L1..T-L5) | 6-9 days |
+| 11 | Docs: README controller sections, HOTKEYS.md (Thimsy's hotkeys are player 1's; emulator binds unchanged; who reaches each emulator's own binds, §9.2; Back and Guide player 1's, §23 settled: Back/Guide; External Controllers' Vibrate button is player 1's; any controller's press lights its row there), `controller_layout_plan.md` §1.3/§6.6/§8/§9/§16 cleanup, Linux DECISIONS/PARITY | 1-2 days |
 | 12 | Device test pass (§20.8) | 2-3 days on hardware |
 
-Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10 after 1 and alongside 3-9. No AOSP, Dolphin or YabaSanshiro 2 build until the owner asks. Total about 36-50 days.
+Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10 after 1 and alongside 3-9. No AOSP, Dolphin or YabaSanshiro 2 build until the owner asks. Total about 37-51 days.
 
 ---
 
@@ -1262,7 +1376,7 @@ Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10
 | RetroArch's `pads_connected` has no bound (`android_input.c:1361-1368`) | memory overwrite after 16 distinct devices in one run | the disconnect workaround reuses entries; the limit keeps slots 9-16 silent so RetroArch never registers them |
 | RetroArch's menu combo answers every port | player 2 can open RetroArch's menu (only player 1 navigates it) | accepted: the owner keeps emulator hotkeys as shipped (req 10), and it is today's behaviour (every controller could) |
 | Joey64's hotkey button and Flycast's Select menu answer every controller | player 2 can run Joey64's hotkey chords or open Flycast's menu | accepted, as above (req 10); today's behaviour |
-| Back and Guide blocked from players 2+ | player 2 can no longer open an emulator menu on Back or Guide (Joey64's pause menu, Dolphin, hakuX, YabaSanshiro 2), which any controller could today | stated in §0, §7.5, §9.2, §15; §23 settled: Back/Guide asks the owner; the alternative is a gate change only (§7.5 rule 1), no emulator change |
+| Back and Guide blocked from players 2+ | player 2 can no longer open an emulator menu on Back or Guide (Joey64's pause menu, Dolphin, hakuX, YabaSanshiro 2), which any controller could today | stated in §0, §7.5, §9.2, §15; accepted by the owner ("Yes, keep blocking them.", §23, settled: Back/Guide); a later change would be a gate change only (§7.5 rule 1), no emulator change |
 | The stock Xbox autoconfig's menu and hotkey binds unknown | `Thimsy Player.cfg` differs from today | the template is copied from the on-device stock file; T-N14 compares them |
 | Thimsy's injected F-keys and per-device filters (M64Plus FZ, possibly Joey64, ARMSX2, YabaSanshiro 2 with 0012) | Thimsy's hotkeys silently stop in that emulator although its binds are unchanged | `inject_device: player1` for M64Plus FZ; device test for the others |
 | The EventHub patch touches inputflinger | a regression for other devices | strict phys + vid:pid match; 1-16 reserved only with Controller Enable on; T-E1..T-E4 |
@@ -1273,14 +1387,25 @@ Order: 1 and 2 in parallel; 3 after 1; 4-9 after 3 (5-9 can run alongside 4); 10
 | Users relied on ABXY Swap for every pad | player 2's buttons change | release note; External Controllers lets them put a pad on player 1 |
 | Removing the identity settings | a user's custom name/VID/PID is lost | release note (Q3) |
 | Linux mirrors → per-player devices | larger padd change than Android's | its own phase and goldens |
+| A controller's FF effect table is full when Vibrate uploads (a game over which the Quick Menu is open has filled it) | that controller does not buzz | answered `fail` and shown ("This controller didn't vibrate."); the effect is erased after every buzz, so Vibrate itself never fills a table; device test with a game running |
+| A pad reports `FF_RUMBLE` but its driver plays nothing (some pads in some modes) | the prompt says Vibrate, nothing buzzes | the row still lights on `ok`; a press on the pad lights its row, whichever player it is (req 12's fallback); device test across the pads in §20.8 |
+| Vibrate while the game's own rumble plays on the same pad | the two effects mix for 400 ms | only while player 1 is in the Quick Menu, by choice; harmless |
+| Players 2+ lose the cursor jump of the earlier design | finding a controller takes one more step (player 1 moves to the lit row) | deliberate (req 11: player 1 controls the screen); the lit row shows where to go |
+| Player 1's own row lights on every navigation press (req 12) | while player 1 scrolls, the row of the controller in their hands stays lit next to the moving cursor; a first-time user may read the light as a second cursor | by design (the owner's wording covers every controller); the light is a dot plus a half tint, drawn unlike the full cursor highlight (§10.2); the description says "A button pressed on any controller lights its row."; checked in the device pass in all three themes |
+| Two controllers pressed within one Nano frame | one report would overwrite the other in the single `pressed` value, so one row would not light | each write lists every member reported in the last 250 ms (§7.8); T-G11 (e) |
+| A noisy D-pad hat or a pad that sends its D-pad as stick axes | a hat bouncing between directions keeps re-lighting a row; a D-pad sent as stick axes lights nothing | the 250 ms per-member limit bounds the writes; such a pad still lights its row on any button press; device test across the pads in §20.8 |
+| `vibrate` written by another process | an app buzzes controllers | SELinux: only Nano may set it (§7.8); gammapad acts only in identify mode |
 
 ---
 
 ## 23. Open questions for the owner
 
-Each has a recommendation and what each answer means. Requirements 1-10 are not asked again. These are settled and no longer asked:
+Each has a recommendation and what each answer means. Requirements 1-12 are not asked again. These are settled and no longer asked:
 - **A controller may be set to Player 1 by hand with Merge Off too** (req 7 allows any number and overlap; req 8 names "any player that is manually assigned to player 1"). It then shares player 1 with the built-in controls and can use the menus and Thimsy's hotkeys.
 - **Emulator buttons that open a menu or run a hotkey from every controller stay as shipped** (req 10, which replaces the earlier reading of req 9 that turned them off): RetroArch's menu combo (L3 + R3, or hold Start), Joey64's hotkey button and Flycast's Select menu keep answering every controller, as today. No Quick Menu row for RetroArch's menu is added. Req 9 covers Thimsy's own hotkeys and chords only.
+- **Back/Guide: Back and Guide (PS, Home) come only from player 1** (owner 2026-12-20: "Yes, keep blocking them."; the previous draft's Back/Guide question). Players 2 and up cannot open an emulator menu that is on Back or Guide (Joey64, Dolphin, hakuX, YabaSanshiro 2, possibly ARMSX2 and a RetroArch Guide bind); player 1 opens them. Why: Back, Home and Guide are system keys (§7.5 rule 1); a player 2 Back would otherwise leave or close the app for everyone.
+- **External Controllers: how a controller is made to vibrate** (req 11, owner 2026-12-20: "The external pad menu should have a dedicated button for vibrating the controller. It should be controlled by player 1."; this was the previous draft's Q8, "which presses make a controller vibrate?"). Player 1 presses the screen's Vibrate button (Y) on a controller's row or in its picker, and only that controller buzzes once (400 ms, at most once a second per controller). A press on a controller itself never makes it vibrate; a press on a player 2..16 or waiting controller only lights its row for 1 s and never moves player 1's cursor (a design choice, §10.4). A controller without a motor has no Vibrate prompt and shows "No vibration motor" (§10.2).
+- **External Controllers: a pressed controller's row lights up** (req 12, owner 2026-12-20: "If a controller has a button pressed in the external controllers menu, that button will light up. This can be used as a fallback if no vibration is supported for the controller. The controller can press a button and that row will light up, letting you know which controller it is."). A button press on **any** controller lights that controller's own row for 1 s: player 1's (the built-in pad lights the "Built-in controls" row; the merged pad and hand-set player 1 controllers their own rows), players 2..16 and waiting pads. One rule for every controller: buttons and D-pad directions count, stick movement and the handheld's key-only keys do not. Player 1's press also drives the screen as usual; a player 2..16 or waiting press only lights the row. The row light (a dot and a half tint) is separate from the cursor highlight, so player 1 pressing Y on another row lights player 1's own row and, on `ok`, the target row; that is expected (§10.2, §10.4). This replaces the previous draft's "presses on player 1's controllers are not reported" and closes its "two motorless controllers on player 1" gap.
 
 **Q1. Turn Controller Enable on by default?** Players, Merge and the External Controllers list need it.
 - Recommended: **yes**.
@@ -1311,55 +1436,50 @@ Each has a recommendation and what each answer means. Requirements 1-10 are not 
 - Recommended: **yes, until restart**.
 - Yes: after sleep, everyone is back where they were, whatever order the pads wake in. No: strictly the lowest free number, so two pads waking in the other order swap players.
 
-**Q8. External Controllers: which presses make a controller vibrate?**
-- Recommended: **any button (not the D-pad or sticks), at most once every 1.5 s per controller**; every press still lights its row.
-- Alternatives: every press including the D-pad (player 1's own pad buzzes while navigating); only one chosen button (e.g. Select).
-
-**Q9. A 17th controller?**
+**Q8. A 17th controller?**
 - Recommended: **it waits**, silent, until a number frees up; you can give it a number by hand.
 - Alternatives: it joins player 16; or Thimsy leaves it alone (apps see it raw, so it drives single-player games and may take a RetroArch player).
 
-**Q10. Joey64: bind players 1-4 to Thimsy Players 1-4, and keep 4 players connected (idle when empty) while Joey64 runs?**
+**Q9. Joey64: bind players 1-4 to Thimsy Players 1-4, and keep 4 players connected (idle when empty) while Joey64 runs?**
 - Recommended: **yes**.
 - Yes: never press order, and Joey64 never pauses with "controller isn't connected" for an empty player. No (player 1 only): Joey64 hands out players 2-4 by who presses first, saves that for good, and later pauses for whichever pad is missing.
 
-**Q11. M64Plus FZ: plug players 2-4 in always, or only those present at launch?**
+**Q10. M64Plus FZ: plug players 2-4 in always, or only those present at launch?**
 - Recommended: **at launch**.
 - At launch: N64 games see exactly the pads you have; a pad joining mid-game plays from the next launch. Always: mid-game joins work, but every game sees four controllers (Smash Bros. and Mario Party show empty human players).
 
-**Q12. ARMSX2 with Multitap off (its default): controllers 3-8 play as player 1. No setting changes that.**
+**Q11. ARMSX2 with Multitap off (its default): controllers 3-8 play as player 1. No setting changes that.**
 - (a) **Accept, and turn Multitap on per game when you want 3+ players** (recommended), plus (d) ask ARMSX2 upstream for "ignore extra controllers".
 - (b) Multitap on for every game: 3-8 always work, but games that don't expect one break.
 - (c) Build ARMSX2 from source with a patch: a large new build to maintain.
 - (e) Limit ARMSX2 to 2 players in Thimsy: controllers 3+ do nothing instead of joining player 1, but Multitap games lose players 3-8.
 
-**Q13. RetroArch systems that need a multitap for 3+ players (SNES, PlayStation, Saturn, Genesis, NES, PC Engine)?**
+**Q12. RetroArch systems that need a multitap for 3+ players (SNES, PlayStation, Saturn, Genesis, NES, PC Engine)?**
 - Recommended: **(a) a per-game table from libretro's database**, written once, never touching your own per-game files.
 - (b) Multitap on for every game (breaks some). (c) Leave it to you, per game, in RetroArch's menu (players 3+ do nothing until set).
 
-**Q14. YabaSanshiro 2: patch it so player 2 can join mid-game and extra controllers do nothing?**
+**Q13. YabaSanshiro 2: patch it so player 2 can join mid-game and extra controllers do nothing?**
 - Recommended: **yes**. No: player 2 must be connected before the game starts.
 
-**Q15. Flycast: ports 2-4 always look plugged in, and Thimsy doesn't build Flycast.**
+**Q14. Flycast: ports 2-4 always look plugged in, and Thimsy doesn't build Flycast.**
 - Recommended: **accept** (Dreamcast games ignore idle controllers). Alternative: build Flycast from source with a patch.
 
-**Q16. Launches from ES-DE don't go through Nano, so Thimsy learns of them as the app starts.**
+**Q15. Launches from ES-DE don't go through Nano, so Thimsy learns of them as the app starts.**
 - Recommended: **accept** (only Joey64's idle players depend on it, and ES-DE's N64 default is M64Plus FZ). Alternative: a system hook that holds every launch until Thimsy is ready (a change to Android's app start on every launch).
 
-**Q17. Single-player emulators (PPSSPP, Azahar, the DS emulators, ScummVM, Shattered Pixel Dungeon): only player 1 controls them.**
+**Q16. Single-player emulators (PPSSPP, Azahar, the DS emulators, ScummVM, Shattered Pixel Dungeon): only player 1 controls them.**
 - Recommended: **yes**. Other controllers do nothing there, so a second person's pad cannot steer the one character; to play together on one character, set both controllers to Player 1. The apps' own pad binds are not changed (req 10); with the limit, only player 1's presses reach them (Azahar's and WatermelonDS's L3/R3 screen binds included).
-- Alternative: every controller steers the one character, as today, in all of them (Azahar and WatermelonDS included); then every controller also reaches their own pad binds (the L3/R3 screen swaps), exactly as today. Back and Guide still come only from player 1 (Q18).
-- **Back and Guide (PS, Home) come only from player 1** (owner 2026-12-20: "Yes, keep blocking them"; was Q18 of the previous draft). Players 2 and up cannot open an emulator menu that is on Back or Guide (Joey64, Dolphin, hakuX, YabaSanshiro 2, possibly ARMSX2 and a RetroArch Guide bind); player 1 opens them. Why: Back, Home and Guide are system keys (§7.5 rule 1); a player 2 Back would otherwise leave or close the app for everyone.
+- Alternative: every controller steers the one character, as today, in all of them (Azahar and WatermelonDS included); then every controller also reaches their own pad binds (the L3/R3 screen swaps), exactly as today. Back and Guide still come only from player 1 (settled above: Back/Guide).
 
-**Q18. Vita3K: 1 player, or 4?**
+**Q17. Vita3K: 1 player, or 4?**
 - Recommended: **1** (every Vita game; PSTV-mode multiplayer is lost).
 - 4: PSTV-mode games get players 2-4, but outside PSTV mode every controller up to 4 drives the one player.
 
-**Q19. With Controller Enable off there are no player numbers. Who may use the menus and hotkeys?**
+**Q18. With Controller Enable off there are no player numbers. Who may use the menus and hotkeys?**
 - Recommended: **every controller**, as today (otherwise a docked user with Controller Enable off could be locked out).
 - Alternative: only the built-in controls.
 
-**Q20. While player 1 has the Quick Menu open over a game, should players 2..N keep playing?**
+**Q19. While player 1 has the Quick Menu open over a game, should players 2..N keep playing?**
 - Recommended: **no, as today**: the game gets nobody's input while the menu is open (the game keeps running).
 - Yes: players 2..N keep playing while player 1 is in the menu (a change to Android's input dispatch per device).
 
@@ -1376,10 +1496,12 @@ Each has a recommendation and what each answer means. Requirements 1-10 are not 
 - M64Plus FZ: how its provider treats VIRTUAL_KEYBOARD (id -1) once `playerMap` exists; what map index 32 is; that the "Thimsy" profile works as `controllerProfile2..4` exactly as for player 1; its default for `controllerProfile2..4` (the listed default for `onceIfDefault`).
 - Joey64: whether Thimsy's injected F-keys still reach it once players are bound by descriptor; ES-DE launch timing against `connectAtStart`; drift from self-updates.
 - YabaSanshiro 2: `Yabause.kt` and `PadManagerV16.kt` lines against build 7; whether stock Yaba sends other devices to P1; that Thimsy's F-key patch still receives the injected keys with patch 0012.
-- Single-player apps: which of PPSSPP, SeedlessDS, ScummVM and Shattered Pixel Dungeon bind hotkeys or a menu on pad buttons other than Back and Guide (Q17's alternative).
+- Single-player apps: which of PPSSPP, SeedlessDS, ScummVM and Shattered Pixel Dungeon bind hotkeys or a menu on pad buttons other than Back and Guide (Q16's alternative).
 - Vita3K: the SDL3 GUID with distinct names; PSTV port order on a mid-session join; PPSSPP and Vita3K line citations.
-- Linux: Dolphin evdev ids; RetroArch udev port order; padd's Rumble core for identify.
+- Linux: Dolphin evdev ids; RetroArch udev port order; padd's Rumble core for identify; where padd can see every pad's raw presses (player 1's built-in sources and mirrors included) before its router and the overlay's intercept, for the row-light reports (req 12).
 - Calibration key names for 0x02fd users.
+- External Controllers' Vibrate (req 11): that the Quick Menu overlay draws the XMB Y prompt (`drawXmbYPrompt` is called from `renderPs3Xmb`, `nano/NanoMenuPS3Menu.cpp:8781`; the overlay's use of that path is not re-read) and that the overlay's `BTN_WEST` reaches the same handler (`nano/NanoMenuInput.cpp:4106`); that the Settings tree's External Controllers page opens the same `EXT_PADS` level; which pads report `FF_RUMBLE` but play nothing (8BitDo modes, some 2.4 GHz dongles); whether a Bluetooth pad's driver accepts `EVIOCRMFF` while the effect has just stopped; the effect-table size of the shipped pads' drivers (xpad, hid-playstation, hid-nintendo) with a game's effects loaded; that 400 ms at 70 % is felt on every shipped pad and not too strong on the DualSense; padd's `Rumble` core playing on one chosen pad (Linux).
+- External Controllers' row lights (req 12): how each shipped pad and the Cube's `retrogame_joypad` send the D-pad (`BTN_DPAD_*`, a hat, or stick axes; only the first two light a row) and whether any hat bounces between directions; which of the Cube's keys are on the joypad node and which on gpio-keys (only the joypad node's buttons light the built-in row); the press threshold gammapad's trigger detection uses for each pad's analog triggers; that the DSi and Minima list rows have room for the light-dot column without truncating long controller names; whether Nano's menus navigate with the left stick in each theme (the stick moves the cursor but never lights a row).
 
 ---
 
@@ -1406,3 +1528,18 @@ Each has a recommendation and what each answer means. Requirements 1-10 are not 
   - Back and Guide from slots 2..16 stay blocked (req 8), and the side effect is now stated in §0, §7.5, §9.2 and each emulator section: players 2+ cannot open an emulator menu on Back or Guide. A new question asked the owner to confirm (recommended: keep blocking); Q17's alternative reworded (no longer "hotkeys are player 1's").
   - §15.0 note, §16 S2 and new S21 (emulator hotkeys with two players), §18 rows, §20 tests (T-N6, T-N8, T-N11, T-N12, T-N14, T-H1, device tests), §21 phases 4, 7, 8, 11 (total 36-50 days), §22 risks (the accepted every-controller binds, the Back/Guide side effect, the stock profile, injected keys) and §24 updated to match.
 - **2026-12-20, Back/Guide answered:** owner: "Yes, keep blocking them." The Back/Guide question moved to §23's settled list; the open questions are Q1-Q20 again (Q18 Vita3K, Q19 Controller Enable off, Q20 players 2+ during the Quick Menu), matching the list given to the owner.
+- **2026-12-20, owner decision "The external pad menu should have a dedicated button for vibrating the controller. It should be controlled by player 1." applied** (req 11 in §1.1 and §1.2; recorded at the end of `OWNER_DECISIONS_45.md`). It replaces the earlier vibrate-on-press, where any button pressed on a controller made it buzz while External Controllers was open.
+  - The dedicated button is Nano's Y (`BTN_WEST`), the per-screen contextual button with its own prompt in every theme (`menuYAction`), labelled "Vibrate"; it works on every external controller's row and in its Player Number picker; new screen kinds `EXT_PADS` and `EXT_PAD_PICK` (§10.2, §10.4, §10.5, §12).
+  - Only player 1 triggers it (slot 1's devices, or a tap on the prompt); players 2..16 cannot vibrate any controller. Their button presses now only light their own row for 1 s: no buzz, and no cursor jump any more (a design choice; the earlier design moved the cursor to the pressed controller's row). Presses on slot 1's controllers are no longer reported.
+  - No motor: no Vibrate prompt, the description begins "No vibration motor.", and a Y press shows the "No vibration motor" banner (`photoShowBanner`).
+  - gammapad: a new command property `sys.gammaos.gamepad.vibrate` (`<seq> <member id>`, the `assign` shape) and its answer `sys.gammaos.gamepad.vibrated`; acted on only in identify mode; one 400 ms, 70 % `FF_RUMBLE` on that one physical controller through a `ForceFeedback::playOnce` helper shared with `playOnPad`, kept under `kVibrateEffectKey` and erased after it ends; 1 s per-controller rate limit; the slots file's `pad` lines gain a `rumble|norumble` field; `nanoplat::ExternalPads` gains `canVibrate` and `vibrate(id)`; Linux gets `sys.thimsy.padd.vibrate` (§7.2, §7.5, §7.7, §7.8, §10.1, §19).
+  - Strings (§10.3): the header "Press any button on a controller to find it." and "This controller can't vibrate." dropped; "Vibrate", two row descriptions, a waiting description and three banners added.
+  - §0, §2 (Vibrate, identify mode, row light), §4, §5.7, §8.2, §16 (S6, S19, new S22), §17, §20 (T-G11 and T-N25 rewritten; new T-G22..T-G26, T-N29..T-N33, T-L5; T-N26 and device tests updated), §21 (phases 3, 5, 10, 11; total 37-51 days), §22 (six risks) and §24 updated.
+  - §23: the earlier Q8 ("which presses make a controller vibrate?") is settled by this decision and moved to the settled list; the Back/Guide answer moved there too (it had been left under Q17). The open questions are Q1-Q19: Q8 17th controller, Q9 Joey64, Q10 M64Plus FZ, Q11 ARMSX2, Q12 multitap, Q13 YabaSanshiro 2, Q14 Flycast, Q15 ES-DE launches, Q16 single-player apps, Q17 Vita3K, Q18 Controller Enable off, Q19 players 2+ during the Quick Menu; every cross-reference renumbered. Stale "§23 … asks the owner" wording about Back/Guide in §0, §1.2, §7.5, §9.2 and §22 now says the owner confirmed it.
+- **2026-12-20, owner decision "If a controller has a button pressed in the external controllers menu, that button will light up. This can be used as a fallback if no vibration is supported for the controller. The controller can press a button and that row will light up, letting you know which controller it is." applied** (req 12 in §1.1 and §1.2; recorded at the end of `OWNER_DECISIONS_45.md`). It replaces this doc's "presses on slot 1's members are not reported": a press on **any** controller now lights its own row.
+  - Who: every controller the screen shows: player 1's (the built-in pad lights the "Built-in controls" row, which stays information only; the merged pad; a hand-set player 1), players 2..16 and waiting pads. Decided: the built-in pad is included, because §10.2's mockup gives it a row.
+  - What counts, one rule for every controller: face buttons, shoulders, triggers (at the press threshold), Start, Select, stick clicks, Guide **and D-pad directions** (new: the D-pad used to count for nobody; a hat counts when it moves to a direction); stick movement never counts (drift); the handheld's key-only keys (function button, volume, power) do not. Classified after positional normalisation and before ABXY Swap and remaps (`hatDir`, `lastPressedMs` added to §7.2's `PhysicalDevice`).
+  - Player 1's press lights its row **and** drives the screen as usual (navigate, A, B, Y = Vibrate); a player 2..16 or waiting press only lights the row. The row light is drawn unlike the cursor: a light dot in a fixed column before the name plus a half-strength tint with a 250 ms fade, so it shows on the cursor row too; player 1 pressing Y on another row lights player 1's own row (the press) and the target row on `ok` (the buzz), which is expected. In the picker the light goes on the number row naming the controller.
+  - gammapad: `sys.gammaos.gamepad.pressed` is written for every member in identify mode (rate limit 250 ms per member unchanged); its value now lists the members reported in the last 250 ms (`<seq> <id> [<id> …]`) so two controllers pressed in one frame both light. The report is a side channel: a slot 1 press still goes to slot 1 unchanged.
+  - The risk "a slot 1 controller without a motor (two such on player 1) cannot be told apart" is gone (each one's press lights its own row); three risks added (player 1's row lit while scrolling, two reports in one frame, noisy or axis D-pads).
+  - Updated: §0, §1.1 (req 12), §1.2 (rows 8, 11, new 12), §2 (identify mode, row light), §4, §5.7, §7.2, §7.5, §7.8 (`pressed`), §8.2, §10.2 (mockup with the cursor and light markers, row light, cursor vs light, picker lights), §10.3 (row descriptions, new built-in row description), §10.4 (identify mode rewritten for every controller), §10.5 (player 1's presses also light; players 2+ D-pad lights), §12 (row drawers), §16 (S6, S19, S22 rewritten with steps 7-8), §17 (identify mode and Nano rows), §19 (Linux press reports from every pad), §20 (T-G11, T-N25 and T-L5 rewritten; device tests), §21 (phases 3, 5, 10, 11; effort unchanged), §22, §23 (settled: row lights), §24. No question renumbered: Q1-Q19 stay.
