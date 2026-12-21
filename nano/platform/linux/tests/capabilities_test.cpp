@@ -59,12 +59,14 @@ class CapabilityRulesTest : public ::testing::Test {
         setenv("THIMSY_FAMILY_DIR", family.c_str(), 1);
         setenv("THIMSY_PLANE_LIB", "/nonexistent/libthimsy-plane.so", 1);
         setenv("THIMSY_SHADERS_DIR", "/nonexistent/builtin", 1);
+        setenv("THIMSY_MEMINFO", "/nonexistent/meminfo", 1);
     }
     void TearDown() override {
         unsetenv("THIMSY_FEATURES_DIR");
         unsetenv("THIMSY_FAMILY_DIR");
         unsetenv("THIMSY_PLANE_LIB");
         unsetenv("THIMSY_SHADERS_DIR");
+        unsetenv("THIMSY_MEMINFO");
     }
 
     ScratchDir dir;
@@ -78,7 +80,7 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     ASSERT_TRUE(touch(features + "/keep-running"));
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_TRUE(caps->has(Cap::QuickResume));
-    EXPECT_TRUE(caps->has(Cap::KeepRunning));
+    EXPECT_FALSE(caps->has(Cap::KeepRunning));      // the marker alone: no meminfo read (KeepRunningNeedsMemory)
     EXPECT_FALSE(caps->has(Cap::BluetoothAudio));   // its own marker
     // Read once, when made: a marker installed later needs a new object (a new image).
     ASSERT_TRUE(touch(features + "/bluetooth-audio"));
@@ -87,6 +89,27 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     EXPECT_EQ(nanolinux::caps::markerPath("quick-resume"), features + "/quick-resume");
     EXPECT_EQ(nanolinux::caps::markerPath("../etc"), "");
     EXPECT_EQ(nanolinux::caps::markerPath(""), "");
+}
+
+// KEEPRUN (parity item 19): Keep Running needs thimsy-session's marker and MemTotal above Android's
+// low-memory cutoff (NanoLowMem.h): the ARC-D keeps apps, the ARC-S and the cutoff itself do not.
+TEST_F(CapabilityRulesTest, KeepRunningNeedsMemory) {
+    const std::string meminfo = dir / "meminfo";
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1913408 kB\n"));
+    setenv("THIMSY_MEMINFO", meminfo.c_str(), 1);
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));   // no marker
+    ASSERT_TRUE(touch(features + "/keep-running"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::KeepRunning));    // marker and the ARC-D's memory
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1300001 kB\n"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1300000 kB\n"));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));   // at the cutoff: low memory
+    ASSERT_TRUE(touch(meminfo, "MemTotal:         964608 kB\n"));     // the ARC-S
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    ASSERT_TRUE(touch(meminfo, "MemTotal: lots\n"));                   // unreadable: the safe side
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    setenv("THIMSY_MEMINFO", "/nonexistent/meminfo", 1);
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
 }
 
 // W40-D5: thimsy-padd's marker shows Custom Button Actions and, since D5b, Per-App Actions, whose

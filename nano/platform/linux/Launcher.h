@@ -346,6 +346,26 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
                        std::string* error);
 
+// Keep Running in Background (KEEPRUN, parity item 19): what a start does when thimsy-session has a
+// launch of the same package parked behind the home (/run/thimsy/parked.json, linux/docs/session.md
+// "Parked launches": an array of {n, definition, package, rom, parked_at}). Resume: the same package
+// with the same content, or a start with no content (an app, or a standalone from Applications), as
+// Android's warm start. Replace: the same package with other content; Android hands the running app
+// the new intent, which no Linux program can take, so the session closes the parked one by its
+// definition's ladder (it saves as at any quit), then launches. Launch: nothing of the package is
+// parked (another package's parked launch stays parked). The newest matching entry wins.
+struct ParkedChoice {
+    enum class Kind { Launch, Resume, Replace };
+    Kind kind = Kind::Launch;
+    int n = 0;   // the parked launch's number (Resume, Replace)
+};
+ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom);
+// The session request for a choice: kLaunchVerb, or kLaunchVerb + ":resume:<n>" / ":replace:<n>" (the
+// Launch module owns the "launch" prefix, so its argument is "resume:<n>").
+std::string parkedVerb(const ParkedChoice& choice);
+// The session's list of parked launches, under Options::runDir.
+extern const char kParkedJsonFile[];
+
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
 // first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,

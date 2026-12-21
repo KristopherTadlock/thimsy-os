@@ -69,6 +69,7 @@ const char kAppLaunchedKey[] = "sys.gammaos.nano.app_launched";
 const char kForkSwitchEnv[] = "THIMSY_LAUNCH_FORK";
 const char kLaunchVerb[] = "launch";
 const char kLaunchJsonFile[] = "launch.json";
+const char kParkedJsonFile[] = "parked.json";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
@@ -178,6 +179,18 @@ bool makeDirs(const std::string& path, std::string* error) {
 }
 
 // text to path through a temporary file renamed over it, so a reader never sees half a file.
+// A small file's text (parked.json: a handful of entries), at most 64 KiB; false when it cannot be read.
+bool readSmallFile(const std::string& path, std::string* out) {
+    out->clear();
+    FILE* f = fopen(path.c_str(), "re");
+    if (f == nullptr) return false;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out->size() < (64u << 10)) out->append(buf, n);
+    fclose(f);
+    return true;
+}
+
 bool writeFileAtomic(const std::string& path, const std::string& text, std::string* error) {
     if (!makeDirs(dirName(path), error)) return false;
     const std::string tmp = path + ".tmp";
@@ -276,17 +289,29 @@ const char* hookName(emudefs::Hook h) {
     return "preload";
 }
 
-// A package's entry: the one for the request's system, else the first with no systems of its own,
-// else the first.
-const emudefs::LinuxLaunch* pickEntry(const emudefs::Definition& def, const std::string& system) {
+// A standalone's entry for a start with no content (Applications, parity item 19 Q6): "id": "app".
+constexpr const char kAppEntryId[] = "app";
+
+// A package's entry: with no content, its "app" entry when it has one (Applications' start of a
+// standalone); else the one for the request's system, else the first with no systems of its own,
+// else the first. An "app" entry is never taken for content: it has no {file.*} item.
+const emudefs::LinuxLaunch* pickEntry(const emudefs::Definition& def, const std::string& system,
+                                      const std::string& rom) {
     if (def.launch.empty()) return nullptr;
+    if (rom.empty()) {
+        for (const emudefs::LinuxLaunch& e : def.launch)
+            if (e.id == kAppEntryId) return &e;
+    }
     if (!system.empty()) {
         const std::string sys = lower(system);
         for (const emudefs::LinuxLaunch& e : def.launch)
-            if (std::find(e.systems.begin(), e.systems.end(), sys) != e.systems.end()) return &e;
+            if (e.id != kAppEntryId && std::find(e.systems.begin(), e.systems.end(), sys) != e.systems.end())
+                return &e;
     }
     for (const emudefs::LinuxLaunch& e : def.launch)
-        if (e.systems.empty()) return &e;
+        if (e.id != kAppEntryId && e.systems.empty()) return &e;
+    for (const emudefs::LinuxLaunch& e : def.launch)
+        if (e.id != kAppEntryId) return &e;
     return &def.launch[0];
 }
 
@@ -646,32 +671,23 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     // O1's hand-off: launch.json, then the session's request; Nano exits after this.
     bool handOff(const Queued& q, const GameFacts& facts, std::string* error) {
-        // KEEPRUN: same package parked -> resume (same/no ROM) or replace (another game).
-        {
-            std::string parked; FILE* pf=fopen((options_.runDir+"/parked.json").c_str(),"re");
-            if(pf){char b[8192]={};size_t n=fread(b,1,sizeof(b)-1,pf);fclose(pf);parked.assign(b,n);}
-            // Minimal scan: entries {"n":N,...,"package":"PKG","rom":"ROM"}
-            size_t pos=0; while((pos=parked.find("\"package\"",pos))!=std::string::npos){
-                size_t c=parked.find(':',pos); size_t q1=parked.find('"',c); size_t q2=parked.find('"',q1+1);
-                std::string pkg=parked.substr(q1+1,q2-q1-1);
-                if(pkg==q.plan.package){
-                    size_t np=parked.rfind("\"n\"",pos); int n=atoi(parked.c_str()+parked.find(':',np)+1);
-                    size_t rp=parked.find("\"rom\"",pos); std::string rom;
-                    if(rp!=std::string::npos){size_t rc=parked.find(':',rp);size_t r1=parked.find('"',rc);size_t r2=parked.find('"',r1+1);rom=parked.substr(r1+1,r2-r1-1);}
-                    std::string verb=((rom==q.plan.rom||q.plan.rom.empty())?"resume:":"replace:")+std::to_string(n);
-                    if(options_.sessionRequest) options_.sessionRequest(verb); else controlkeys::sessionRequest(verb);
-                    ALOGI("parked launch %s for %s",verb.c_str(),pkg.c_str()); return true;
-                } pos=q2+1;
-            }
-        }
         const std::string path = options_.runDir + "/" + kLaunchJsonFile;
         if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
             return false;
+        // KEEPRUN (parity item 19): a parked launch of this package is resumed or replaced; launch.json
+        // is written first either way, so a replace starts this plan once the parked one has closed.
+        std::string parked;
+        readSmallFile(options_.runDir + "/" + kParkedJsonFile, &parked);
+        const ParkedChoice choice = parkedChoice(parked, q.plan.package, q.plan.rom);
+        const std::string verb = parkedVerb(choice);
         if (options_.sessionRequest) {
-            options_.sessionRequest(kLaunchVerb);
+            options_.sessionRequest(verb);
         } else {
-            controlkeys::sessionRequest(kLaunchVerb);
+            controlkeys::sessionRequest(verb);
         }
+        if (choice.kind != ParkedChoice::Kind::Launch)
+            ALOGI("launch of %s: its parked launch %d is %s", q.plan.package.c_str(), choice.n,
+                  choice.kind == ParkedChoice::Kind::Resume ? "resumed" : "closed by its ladder, then replaced");
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
@@ -934,7 +950,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
             return fail(error, "no Linux emulator for package \"" + request.package + "\"");
         if (!emudefs::visibleOn(*def, context.facts))
             return fail(error, def->name + " is not shown on this device (" + request.package + ")");
-        entry = pickEntry(*def, request.system);
+        entry = pickEntry(*def, request.system, request.rom);
     }
     if (!entry) return fail(error, "the definition " + def->id + " has no launch.linux entry for this launch");
 
@@ -1199,6 +1215,31 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
     if (symlink(paddProfile.c_str(), link.c_str()) != 0)
         ALOGW("autoconfig: %s: %s", link.c_str(), strerror(errno));
     return true;
+}
+
+ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom) {
+    ParkedChoice out;
+    if (parkedJson.empty() || package.empty()) return out;
+    njson::Value list;
+    if (!njson::parse(parkedJson, &list) || !list.isArray()) return out;
+    for (const njson::Value& e : list.arr) {   // oldest first: the newest match wins
+        if (!e.isObject() || e.getString("package") != package) continue;
+        const njson::Value* n = e.find("n");
+        if (n == nullptr || !n->isNumber() || n->asInt() <= 0) continue;
+        const std::string parkedRom = e.getString("rom");
+        out.n = n->asInt();
+        out.kind = rom.empty() || rom == parkedRom ? ParkedChoice::Kind::Resume : ParkedChoice::Kind::Replace;
+    }
+    return out;
+}
+
+std::string parkedVerb(const ParkedChoice& choice) {
+    switch (choice.kind) {
+        case ParkedChoice::Kind::Resume: return std::string(kLaunchVerb) + ":resume:" + std::to_string(choice.n);
+        case ParkedChoice::Kind::Replace: return std::string(kLaunchVerb) + ":replace:" + std::to_string(choice.n);
+        case ParkedChoice::Kind::Launch: break;
+    }
+    return kLaunchVerb;
 }
 
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables) {

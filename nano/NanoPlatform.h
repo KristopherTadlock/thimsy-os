@@ -952,9 +952,15 @@ class GamePause {
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
     virtual void closeGame(const std::string& package, int pid) = 0;
 
+    // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
+    // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,
+    // answered `ok` once its cgroup reads frozen; only with Cap::KeepRunning), and the caller then
+    // hides and lets the home come back. Blocks at most ~600 ms, so it is never called per frame.
+    // Firmware: false, Android keeps the app alive through the framework (the caller's restart).
+    virtual bool park() { return false; }
+
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).
-    virtual bool park() { return false; }  // Keep Running: Linux freezes via stage; firmware false
     virtual void recover() = 0;
 };
 // --- end GamePause -------------------------------------------------------------------------------

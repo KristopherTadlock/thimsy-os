@@ -431,14 +431,23 @@ namespace {
 bool runnableHere(const emudefs::Definition& def, const emudefs::DeviceFacts& facts, const std::string& root) {
     return emudefs::installed(def, root) && emudefs::visibleOn(def, facts);
 }
+
+// A standalone listed in Applications (parity item 19, Q6): it has a launch entry "app" that starts
+// it with no content (the Launcher's pickEntry takes it for a start with no ROM).
+bool startsWithoutContent(const emudefs::Definition& def) {
+    for (const emudefs::LinuxLaunch& e : def.launch)
+        if (e.id == "app") return true;
+    return false;
+}
 }  // namespace
 
 std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<emudefs::Definition>& defs,
                                                  const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::ListedApp> out;
     for (const emudefs::Definition& def : defs) {
-        bool appEntry=false; for(auto &e:def.launch) if(e.id=="app") appEntry=true;
-        if (!((def.kind == emudefs::Kind::App) || (def.kind == emudefs::Kind::Standalone && appEntry)) || !runnableHere(def, facts, root)) continue;
+        const bool listed = def.kind == emudefs::Kind::App ||
+                            (def.kind == emudefs::Kind::Standalone && startsWithoutContent(def));
+        if (!listed || !runnableHere(def, facts, root)) continue;
         out.push_back({def.packages.empty() ? "emu:" + def.id : def.packages[0], def.name.empty() ? def.id : def.name});
     }
     std::stable_sort(out.begin(), out.end(), [](const nanoplat::ListedApp& a, const nanoplat::ListedApp& b) {

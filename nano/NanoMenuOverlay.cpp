@@ -1769,11 +1769,21 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
     // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
     bool keepAlive = !pkg.empty() && (keepApp || backgroundHas(pkg));
-    if (keepAlive && nanoplat::get().pause->park()) { overlayHide(); return; }  // KEEPRUN: frozen behind home (Linux); firmware park() is false
     // A quit, like Close Game, does not resume the game first (OA-69 Q4): its pause is dropped here
     // and let go around the exit below, each exit's call from overlaypause::releaseCall. An app left
     // running gets a plain resume, not resumeKept: nothing is started over it (NanoOverlayPause.h).
     const bool held = overlayGameRelease();
+    // KEEPRUN (parity item 19): where the platform parks (Linux with Cap::KeepRunning), the kept app
+    // is frozen behind the home by its stage and this overlay ends with the park; the home comes back
+    // from the session. Its pause is let go as any kept app's is (a plain resume), so it comes back
+    // ungated at its resume. RetroArch and the DS player are never kept (isGame), as Android's
+    // nanoKeepAppAlive. The firmware's park() is false: Android's restart over the live app below.
+    if (keepAlive && !isGame && nanoplat::get().pause->park()) {
+        overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
+        ALOGI("overlay: quit -> %s parked behind the home", pkg.c_str());
+        overlayHide();
+        return;
+    }
 
     if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
         // Overlay-home: quit == return to the overlay launcher. Keep the overlay
@@ -2170,8 +2180,11 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
             // Resumed as a menu close resumes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves
             // it paused in the background, and waited for before the next app starts over it, so the
             // pause activity never lands on top of that app.
-            if (!nanoplat::get().pause->park())
-                overlayPauseRelease(overlaypause::releaseCall(held, true, false, true));
+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, true));
+            // KEEPRUN (parity item 19): where the platform parks (Linux), the kept app is then frozen
+            // behind the next launch, its pause already let go; RetroArch and the DS player never are.
+            // The firmware's park() is false: Android leaves it running.
+            if (!in.old.escApp) nanoplat::get().pause->park();
             return;
         case guard::Step::ForceStopNow: {
             const overlaypause::Release release = overlaypause::releaseCall(held, false, false, true);

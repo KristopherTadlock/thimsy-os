@@ -40,7 +40,12 @@ class FakeGamePause : public nanoplat::GamePause {
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
     }
     void stopping() override { event("pause", "\"op\":\"stopping\""); }
-    bool park() override { event("pause", "\"op\":\"park\""); return true; }
+    // Keep Running (KEEPRUN): recorded, and answered as the firmware answers (no stage to freeze the
+    // app), so the host's keep paths stay Android's (the restart over the live app).
+    bool park() override {
+        event("pause", "\"op\":\"park\"");
+        return false;
+    }
     void resumeKept() override { event("pause", "\"op\":\"resume_kept\""); }
     bool letRun(int timeoutMs) override {
         event("pause", "\"op\":\"let_run\",\"timeout_ms\":" + std::to_string(timeoutMs));

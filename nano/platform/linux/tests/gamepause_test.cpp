@@ -30,6 +30,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -309,6 +310,89 @@ TEST_F(GamePauseTest, ATooLongPathIsRefused) {
     std::unique_ptr<LinuxGamePause> p = create(o);
     p->pause("ppsspp", 0, kMenu);
     EXPECT_FALSE(p->paused());
+}
+
+// KEEPRUN (parity item 19): park asks the stage only with Cap::KeepRunning, and is true only when the
+// stage answers `ok` (the game's cgroup frozen) in time; anything else leaves the way home to close.
+class AnsweringStage {
+ public:
+    AnsweringStage(const std::string& path, std::string answer) : path_(path), answer_(std::move(answer)) {
+        const struct sockaddr_un addr = unixAddr(path);
+        listen_ = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        if (listen_ >= 0 && (bind(listen_, reinterpret_cast<const struct sockaddr*>(&addr), sizeof addr) != 0 ||
+                             listen(listen_, 4) != 0)) {
+            close(listen_);
+            listen_ = -1;
+        }
+        if (listen_ >= 0) {
+            thread_ = std::thread([this] {
+                const int c = accept4(listen_, nullptr, nullptr, SOCK_CLOEXEC);
+                if (c < 0) return;
+                char buf[64];
+                const ssize_t n = recv(c, buf, sizeof buf, 0);
+                if (n > 0) got_.assign(buf, static_cast<size_t>(n));
+                if (!answer_.empty()) send(c, answer_.data(), answer_.size(), MSG_NOSIGNAL);
+                close(c);
+            });
+        }
+    }
+    ~AnsweringStage() {
+        if (listen_ >= 0) shutdown(listen_, SHUT_RDWR);
+        if (thread_.joinable()) thread_.join();
+        if (listen_ >= 0) {
+            close(listen_);
+            unlink(path_.c_str());
+        }
+    }
+    bool ok() const { return listen_ >= 0; }
+    std::string got() {
+        if (thread_.joinable()) thread_.join();
+        return got_;
+    }
+
+ private:
+    std::string path_;
+    std::string answer_;
+    int listen_ = -1;
+    std::thread thread_;
+    std::string got_;
+};
+
+TEST_F(GamePauseTest, ParkNeedsKeepRunningAndTheStagesOk) {
+    bool keep = false;
+    Options o;
+    o.stagePath = stagePath;
+    o.keepRunning = [&keep] { return keep; };
+    {
+        // No Cap (no marker, or a low-memory device): nothing is asked, going home closes the app.
+        Stage stage(stagePath);
+        ASSERT_TRUE(stage.ok());
+        std::unique_ptr<LinuxGamePause> p = create(o);
+        EXPECT_FALSE(p->park());
+        EXPECT_TRUE(stage.verbs().empty());
+    }
+    keep = true;
+    {
+        AnsweringStage stage(stagePath, "ok");
+        ASSERT_TRUE(stage.ok());
+        std::unique_ptr<LinuxGamePause> p = create(o);
+        EXPECT_TRUE(p->park());
+        EXPECT_EQ(stage.got(), "park");
+    }
+    {
+        AnsweringStage stage(stagePath, "error frozen");   // the freeze did not take in 500 ms
+        ASSERT_TRUE(stage.ok());
+        EXPECT_FALSE(create(o)->park());
+        EXPECT_EQ(stage.got(), "park");
+    }
+    {
+        AnsweringStage stage(stagePath, "");   // no answer within kParkAnswerMs
+        ASSERT_TRUE(stage.ok());
+        const auto t0 = std::chrono::steady_clock::now();
+        EXPECT_FALSE(create(o)->park());
+        EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(kParkAnswerMs + 900));
+    }
+    EXPECT_FALSE(create(o)->park());   // no stage at all
 }
 
 }  // namespace

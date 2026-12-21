@@ -13566,7 +13566,12 @@ void NanoMenu::screenChoiceSet(const std::string& pkg, int which) {
 // app is left alive and re-launching it resumes warm. The framework reads the same list via
 // DualStackPropertyUtils.isPackageInList(persist.gammaos.nano.background_pkgs). Explicit Kill All /
 // Kill Background still stop it.
-bool NanoMenu::backgroundHas(const std::string& pkg) { return nanoPkgListHas(kBackgroundProp, pkg); }
+bool NanoMenu::backgroundHas(const std::string& pkg) {
+    // Only where the platform can keep an app behind the home (Cap::KeepRunning; Linux: the
+    // keep-running marker and MemTotal above the low-memory cutoff, parity items 6 and 19). A list
+    // restored from another device is ignored elsewhere, so every way home closes the app there.
+    return nanoplat::get().has(nanoplat::Cap::KeepRunning) && nanoPkgListHas(kBackgroundProp, pkg);
+}
 void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListSet(kBackgroundProp, pkg, enable); }
 
 // Pinned apps: a Game-home shortcut list of user-chosen apps, package-keyed. Reuses the same
@@ -13727,6 +13732,8 @@ void NanoMenu::openXmbOpt() {
         if (pkg.empty()
             || pkg.find("retroarch") != std::string::npos
             || (pkg.find("drastic") != std::string::npos && drasticNanoAvailable())) return;
+        // No row where the platform cannot keep an app (Cap::KeepRunning, parity items 6 and 19).
+        if (!nanoplat::get().has(nanoplat::Cap::KeepRunning)) return;
         std::vector<Ps3OptSub> bsub;
         auto B = [](const char* l, bool en) { Ps3OptSub s; s.label = l; s.kind = 6; s.bgEnable = en; return s; };
         bsub.push_back(B("Off", false));
