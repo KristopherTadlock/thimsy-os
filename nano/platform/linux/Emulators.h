@@ -43,10 +43,12 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "Launcher.h"
+#include "NanoDsLayout.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 
@@ -143,6 +145,35 @@ std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Defin
 // no config home: beside the content, RetroArch's rule without a frontend default.
 std::string retroarchDefaultDirFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    bool state);
+
+// SeedlessDS on Linux (parity-17, DECISIONS.md CU-SEEDLESS-LINUX). Its Android package, which its
+// definition (mods/emulators/seedlessds.json) stands for.
+inline constexpr const char* kSeedlessPackage = "com.seedlessds.app";
+// Where its frontend keeps its versionCode-equivalent: the settings model it follows (111, 1.0.1's;
+// android::nanodsl::kSeedlessVersionCode), installed by its package.
+inline constexpr const char* kSeedlessPrefsVersionFile = "/usr/share/seedlessds/prefs-version";
+// SeedlessDS's data folder on Linux (the EmulatorPaths seam's seedlessDataDir): the config.home of
+// the definition that names com.seedlessds.app and can run here, no trailing slash; "" when none can
+// (no package in the image, or hidden on this device), so nothing reads or writes its files.
+std::string seedlessDataDirFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                               const android::nanoemudefs::DeviceFacts& facts, const std::string& root);
+// prefs-version's text as a versionCode: one decimal number, blanks around it allowed; -1 otherwise.
+long long seedlessPrefsVersion(const std::string& text);
+// The DS layout step's places on Linux (the EmulatorPaths seam's dsLayoutPlaces): SeedlessDS only.
+// For any other package, or with no runnable SeedlessDS definition, *p is left alone (no Io: the
+// step writes nothing). Else: `screens` as the platform measured them (never Dual Screen: Linux holds
+// a game on one output, as Android holds SeedlessDS, CU-SEEDLESS-LINUX), `running`, seedlessData the
+// definition's config.home, seedlessVersion from prefs-version's text (`prefsVersion`), Dual Screen
+// off, and plainFileIo(root).
+void dsLayoutPlacesFor(const std::string& pkg, const std::vector<android::nanoemudefs::Definition>& defs,
+                       const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
+                       const android::nanodsl::Screens& screens, const std::string& prefsVersion,
+                       const std::set<std::string>& running, android::nanodsl::Places* p);
+// Files as Nano's own user reads and writes them under `root` ("" on the device): a read takes a
+// regular file of at most 16 MiB and follows no link at its end; write and create replace the file
+// through a temporary beside it (its mode kept; 0644 for a new one); mkdirs makes the missing folders
+// (0755). No relabel step: Linux's files carry no labels to fix.
+android::nanodsl::Io plainFileIo(const std::string& root);
 
 // One entry of an image definition's "defaults" list (CU-CORES-1; the schema's `defaults`, a key
 // NanoEmuDefs does not read): the image's default emulator for `system`, which is the core `core`

@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
-// The DS and 3DS screen profiles (NanoDsLayout.h) on the device: the displays as SurfaceFlinger has
-// them, WatermelonDS's versionCode, Azahar's user folder, the files as root writes them. Called just
+// The DS and 3DS screen profiles (NanoDsLayout.h) on the device. The places (the displays, the apps'
+// versions and folders, how files are written) are the platform's: nanoseam::dsLayoutPlaces
+// (platform/seams/EmulatorPaths.h; on the firmware SurfaceFlinger's displays, WatermelonDS's and
+// SeedlessDS's versionCode, Azahar's user folder, the files as root writes them; on Linux SeedlessDS
+// alone, parity-17). Called just
 // before WatermelonDS, SeedlessDS or Azahar starts, after NanoEmuSync's copy from the card
 // (NanoMenu::emuSettingsSyncLaunch), so the next sync takes Nano's result to the card rather than an
 // old card copy undoing it.

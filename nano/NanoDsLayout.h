@@ -350,6 +350,9 @@ struct Io {
     std::function<bool(const std::string& path)> isDir;
     // Makes a folder and the missing ones above it (with their parent's owner); errno.
     std::function<int(const std::string& path)> mkdirs;
+    // After the run: what was written gets the app's own file labels (the firmware's restorecon;
+    // unset on Linux and the host, whose files have no labels to fix).
+    std::function<void(const std::vector<std::string>& written)> relabel;
 };
 struct Places {
     std::string pkg;          // the app being launched

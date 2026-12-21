@@ -462,6 +462,9 @@ struct ReaderPaths {
     std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
     std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
     std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
+    // SeedlessDS's data folder, which holds shared_prefs/keymap.xml and seedless_config.xml ("": the
+    // Android app's /data/data/com.seedlessds.app; Linux: its definition's config.home, parity-17).
+    std::string seedlessData;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

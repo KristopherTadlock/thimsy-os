@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -15,6 +16,7 @@
 #include "NanoJson.h"
 #include "NanoOwnedFiles.h"
 #include "nano_test_fs.h"
+#include "nano_test_util.h"
 
 using namespace android;
 using namespace android::nanodsl;
@@ -878,6 +880,72 @@ TEST(DsLayoutSeedless, TheKeysAndTheLegacyOnes) {
     EXPECT_EQ(cfg["_SingleScreenBottom"], "true");
 }
 
+// The golden table the SeedlessDS Linux frontend's layout test reads too (parity-17,
+// CU-SEEDLESS-LINUX-2; test/fixtures/dslayout/seedless_layout_golden.json, copied into the app fork's
+// linux/tests): for each size, profile and swap, the seedless_config and ctrl_layout values Nano
+// writes, and the rects SeedlessDS 1.0.1's layout 0 gives from them. A change to Nano's SeedlessDS
+// maths shows here and updates both copies.
+TEST(DsLayoutSeedless, GoldenTable) {
+    std::ifstream in(nanotest::fixture("dslayout/seedless_layout_golden.json"));
+    ASSERT_TRUE(in.good());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    njson::Value doc;
+    ASSERT_TRUE(njson::parse(ss.str(), &doc));
+    const njson::Value* cases = doc.find("cases");
+    ASSERT_TRUE(cases != nullptr && cases->isArray());
+    ASSERT_EQ(cases->arr.size(), 24u);
+    auto rectOf = [](const njson::Value* v) {
+        RectF r;
+        if (!v || !v->isArray() || v->arr.size() != 4) return r;
+        r.x = v->arr[0].asNumber();
+        r.y = v->arr[1].asNumber();
+        r.w = v->arr[2].asNumber();
+        r.h = v->arr[3].asNumber();
+        return r;
+    };
+    auto near = [](const RectF& a, const RectF& b, double tol) {
+        return std::fabs(a.x - b.x) <= tol && std::fabs(a.y - b.y) <= tol && std::fabs(a.w - b.w) <= tol
+               && std::fabs(a.h - b.h) <= tol;
+    };
+    for (const njson::Value& c : cases->arr) {
+        const int w = c.getInt("w"), h = c.getInt("h");
+        const bool swap = c.getBool("swap");
+        Profile prof;
+        ASSERT_TRUE(profileFrom(c.getString("layout"), &prof));
+        const Mode mode = c.getString("mode") == "docked" ? Mode::kDocked : Mode::kHandheld;
+        const std::string what = std::to_string(w) + "x" + std::to_string(h) + " " + c.getString("layout")
+                                 + (swap ? " swapped" : "");
+        const Geometry g = layout(Console::kDs, prof, swap, w, h);
+        EXPECT_EQ(profileId(g.profile), c.getString("resolved")) << what;
+        const njson::Value* cfg = c.find("seedless_config");
+        const njson::Value* ctl = c.find("ctrl_layout");
+        ASSERT_TRUE(cfg && cfg->isObject() && ctl && ctl->isObject()) << what;
+        const std::vector<Pref> written = seedlessConfig(g, mode, swap);
+        EXPECT_EQ(written.size(), cfg->obj.size()) << what;
+        for (const Pref& pr : written) EXPECT_EQ(cfg->getString(pr.name), pr.type + ":" + pr.value) << what << " " << pr.name;
+        const SeedlessNudges n = seedlessNudges(g, w, h);
+        const std::vector<Pref> nudges = seedlessCtrl(n);
+        EXPECT_EQ(nudges.size(), ctl->obj.size()) << what;
+        for (const Pref& pr : nudges) EXPECT_EQ(ctl->getString(pr.name), pr.type + ":" + pr.value) << what << " " << pr.name;
+        // Nano's geometry is the table's rects.
+        EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
+        EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
+        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
+        // seven digits), as the frontend computes them: two screens through layout 0 and the nudges.
+        if (g.showTop && g.showBottom) {
+            auto val = [&](const char* k) {
+                const std::string t = ctl->getString(k);
+                return strtod(t.c_str() + t.find(':') + 1, nullptr);
+            };
+            const Nudge top{val("top_scale"), val("top_offx"), val("top_offy")};
+            const Nudge bot{val("bot_scale"), val("bot_offx"), val("bot_offy")};
+            EXPECT_TRUE(near(seedlessXform(seedlessBase(false, w, h), w, h, top), rectOf(c.find("top")), 0.05)) << what;
+            EXPECT_TRUE(near(seedlessXform(seedlessBase(true, w, h), w, h, bot), rectOf(c.find("bottom")), 0.05)) << what;
+        }
+    }
+}
+
 TEST(DsLayoutSeedless, TheDualScreenKeys) {
     std::map<std::string, std::string> cfg;
     for (const auto& p : seedlessConfig(layout(Console::kDs, Profile::kSideBL, false, 720, 720), Mode::kDual, false))
@@ -1430,6 +1498,36 @@ TEST(DsLayoutRun, SeedlessDsDualScreenIsHeldUntilT7) {
     EXPECT_EQ(w.pref(cfg, "_DualScreenPreset"), "1");
     EXPECT_EQ(w.pref(cfg, "_ExtDisplayScreen"), "1");
     EXPECT_EQ(w.pref(w.p.seedlessData + "/shared_prefs/ctrl_layout.xml", "top_scale"), "1.0");
+}
+
+// SeedlessDS's Linux frontend (parity-17): the places Linux gives (its definition's config.home,
+// 640x480 handheld) write the same files under /storage/.config/seedlessds/shared_prefs, and a
+// frontend whose prefs-version is not 1.0.1's settings model is left alone, as Android leaves 1.0.4.
+TEST(DsLayoutRun, SeedlessDsLinuxConfigHome) {
+    World w(kSeedlessPkg);
+    w.p.seedlessData = w.d / "storage/.config/seedlessds";
+    mkdirs(w.p.seedlessData + "/shared_prefs");
+    w.p.screens = Screens();
+    w.p.screens.main = {640, 480};
+    w.p.screens.panel = {640, 480};
+    w.p.romPath = "/storage/1234-ABCD/roms/nds/Game One.nds";
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
+    const std::string ctrl = w.p.seedlessData + "/shared_prefs/ctrl_layout.xml";
+    EXPECT_EQ(w.pref(cfg, "_CurrentFx"), "sharp_bilinear");
+    EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
+    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.5");   // Auto on 640x480: Stacked Big + Little
+    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "0.5");
+    struct stat st;
+    EXPECT_NE(stat((w.d / "seedless/shared_prefs/seedless_config.xml").c_str(), &st), 0);   // not Android's folder
+
+    World v(kSeedlessPkg);
+    v.p.seedlessVersion = 115;   // 1.0.4's layout system (Q11)
+    EXPECT_EQ(run(v.p).ran, Ran::kNotSetUp);
+    EXPECT_EQ(v.writes, 0);
+    v.p.seedlessVersion = -1;    // no prefs-version: not set up
+    EXPECT_EQ(run(v.p).ran, Ran::kNotSetUp);
+    EXPECT_EQ(v.writes, 0);
 }
 
 TEST(DsLayoutRun, AzaharWritesTheIniAndTheSwapPreference) {

@@ -1,0 +1,4 @@
+# SEEDLESSDS (parity-17, DECISIONS.md CU-SEEDLESS-LINUX): the EmulatorPaths seam's DS layout places
+# on Linux, which measure the output through the overlay's size prediction.
+[linux]
+platform/linux/DsLayoutPlaces.cpp

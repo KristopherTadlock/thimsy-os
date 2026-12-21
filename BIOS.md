@@ -1117,7 +1117,7 @@ hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads t
 | hakuX | hakuX's app folder, files/console | unchanged |
 | hakuX | hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive) | unchanged (the hard disk stays on internal storage) |
 | Vita3K | installed by Vita3K itself into its memory card folder (pref-path) | unchanged (Vita3K's folder stays on internal storage) |
-| SeedlessDS | SeedlessDS's app folder, files/SeedlessDS/system | unchanged |
+| SeedlessDS | SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system) | unchanged |
 | MAME4droid 2024 | Internal storage/Android/data/com.seleuco.mame4d2024/files/roms | unchanged |
 
 Arcade BIOS zips go to RetroArch's `system/fbneo/` (FBNeo) and `system/mame/bios/` (MAME). MAME 2003-Plus only reads BIOS zips from the folder of the game itself, so copy `neogeo.zip` / `pgm.zip` / `stvbios.zip` next to those games for it.

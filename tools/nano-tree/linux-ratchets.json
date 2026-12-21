@@ -27,22 +27,22 @@
   "spawners": {
     "execv": 1,
     "fork": 1,
-    "popen": 14,
+    "popen": 13,
     "system": 31
   },
   "android_tool_literals": {
-    "total": 84
+    "total": 82
   },
   "android_includes": {
-    "total": 108
+    "total": 105
   },
   "android_paths": {
     "/config": 12,
-    "/data": 361,
+    "/data": 354,
     "/mnt": 67,
     "/sdcard": 34,
     "/storage": 171,
-    "/system": 89
+    "/system": 88
   },
   "device_literals": {
     "baseparameter": 7,

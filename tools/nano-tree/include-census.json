@@ -475,18 +475,13 @@
   },
   "NanoDsLayoutApply.cpp": {
    "includes": [
-    "nano:NanoAppFiles.h",
-    "nano:NanoDisplayTargetSf.h",
     "nano:NanoDsLayout.h",
     "nano:NanoDsLayoutApply.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
-    "nano:NanoSdMove.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h"
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoDvbSub.cpp": {
@@ -2490,12 +2485,21 @@
   },
   "platform/firmware/EmulatorPaths.cpp": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoBiosWorker.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDsLayout.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoRaConfig.h",
     "nano:NanoScummvmList.h",
+    "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/EmulatorPaths.h",
-    "shim:compat/include/cutils/properties.h"
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h"
    ]
   },
   "platform/firmware/Emulators.cpp": {
@@ -3375,6 +3379,16 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/DsLayoutPlaces.cpp": {
+   "includes": [
+    "nano:NanoDsLayout.h",
+    "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/HotkeyPaths.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/EmulatorPaths.cpp": {
    "includes": [
     "nano:NanoBiosWorker.h",
@@ -3400,6 +3414,7 @@
   },
   "platform/linux/Emulators.h": {
    "includes": [
+    "nano:NanoDsLayout.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Launcher.h"
@@ -5945,7 +5960,8 @@
     "nano:NanoDsLayout.h",
     "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
-    "nano:test/unit/nano_test_fs.h"
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoEmuDefs_test.cpp": {
@@ -7101,14 +7117,7 @@
    "modules": [
     "gammaos-nano"
    ],
-   "needs": {
-    "stub": [
-     "gui/SurfaceComposerClient.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/StaticDisplayInfo.h"
-    ]
-   }
+   "needs": {}
   },
   "NanoDvbSub.cpp": {
    "modules": [
@@ -9156,7 +9165,14 @@
    "modules": [
     "gammaos-nano"
    ],
-   "needs": {}
+   "needs": {
+    "stub": [
+     "gui/SurfaceComposerClient.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
   },
   "platform/firmware/Emulators.cpp": {
    "modules": [

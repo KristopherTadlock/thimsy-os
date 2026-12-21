@@ -15,7 +15,7 @@
  */
 
 // Linux's ButtonMapPaths (nano/platform/seams/ButtonMapPaths.h, CU-BMAP): where the button map's
-// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's and the ports' files on Thimsy Base, and
+// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's, SeedlessDS's and the ports' files on Thimsy Base, and
 // the pad RetroArch, SDL and DraStic number their binds by. pathsFor is the pure part (tested by
 // tests/buttonmappaths_test.cpp); padCodesAt and the seam's own function read the device.
 //
@@ -39,6 +39,9 @@ namespace buttonmap {
 extern const char kPpssppMemstick[];   // /storage/.config/ppsspp (PSP/SYSTEM/controls.ini inside)
 extern const char kScummvmIni[];       // /storage/.config/scummvm/scummvm.ini
 extern const char kDrasticCfg[];       // /storage/.config/drastic/config/drastic.cfg
+// SeedlessDS's data folder (shared_prefs/keymap.xml, seedless_config.xml inside): its definition's
+// config.home, as EmulatorPaths' seedlessDataDir gives it (parity-17).
+extern const char kSeedlessData[];     // /storage/.config/seedlessds
 // The system Ports shows PortMaster's launch scripts in (OA-22).
 extern const char kPortsSystem[];
 // One file per installed core, named as the core, holding the upstream commit it was built from.
