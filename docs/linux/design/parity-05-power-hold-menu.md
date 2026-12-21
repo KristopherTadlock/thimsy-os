@@ -1,5 +1,5 @@
 # Linux: power-hold menu at home and over a game
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 5 of 20). No code in this PR yet.
+> Part of the Linux parity plan of 2026-12-20 (plan item 5 of 20). Implemented in this PR.
 
 ## Problem
 
@@ -85,7 +85,8 @@ Android stays unchanged: the shared code only acts when the platform answers tru
 
 - **0.5 s instead of 3 s.** A slow tap that was a sleep before can become a menu. That is Android's behaviour (settled below), but players used to today's Linux images will notice; the PR's notes say so.
 - **The value is AOSP's default.** GammaOS's base PhoneWindowManager and its resources are not in nano-144's tree, so 0.5 s is `config_globalActionsKeyTimeout`'s AOSP value, which nothing in nano-144 overrides. If timing a hold over RetroArch on an Android Cube shows another value, only `KeyConfig::longPressMs` changes.
-- **The overlay's 250 ms wake.** The menu can come up to a quarter second after the threshold. Acceptable; item 8 removes it.
+- **The overlay's 250 ms wake.** The menu can come up to a quarter second after the threshold. Acceptable; item 8 removes it. Recorded as a difference in PARITY PA-34.
+- **Per-frame cost.** The home reads the count every frame and the overlay every poll. Each key is read only when its serial moves (`SessionKeyWatch.h`, as the nav hook in `pollInput` does), so an unchanged key is one integer compare, and the overlay reads the shutdown flag once per poll.
 - **A hold while a raise is already coming** (padd's summon in flight): the toggle may hide what padd just raised. The one-overlay-at-a-time rule (armsnd53, `nano/NanoOverlayGate.h`, which reaches Linux with the SYNC54 stack) is not changed; a hold acts on what is up when the overlay reads it.
 - **Shutdown release timing.** If the overlay is stuck (GPU hang), it cannot lift the gate; the ladder then kills the game at 6 s as today, and the hook already lifts its gate when the overlay's heartbeat stops for 2 s (overlay.md 2A.6). No new failure mode.
 
@@ -94,9 +95,10 @@ Android stays unchanged: the shared code only acts when the platform answers tru
 ### Host
 
 - `linux/src/thimsy-session/tests/key_machine_test.cpp`: long press with `gameRunning` and no Nano emits `PowerLongPress`; with neither, nothing; it fires at 500 ms while held and the release does nothing; a release at 499 ms is `Sleep`; the resume rule still drops the wake press. Run by `make -C linux/src/thimsy-session check` (and `tests/run.sh cxx`).
-- `linux/src/thimsy-session/tests/e2e/test_e2e.py`: `test_08` with a 600 ms hold, and a 300 ms press that still sleeps; a new case with a stand-in game running (as `test_03` does) checks the counter is bumped and nothing is powered off.
+- `linux/src/thimsy-session/tests/e2e/test_e2e.py`: `test_08` with a 600 ms hold, and a 300 ms press that still sleeps; `NanoLeavesAGameRunning` checks the game-only case, where the home Nano has exited for the launch: a 600 ms hold over the game bumps the counter, the session logs it for the overlay, and nothing is powered off and no Nano is started. (Not in `BootDrivesKeysAndRequests`: its stand-in Nano keeps running, so `nanoRunning` alone would bump the count, and a press right after `test_08`'s sleep falls inside `resumeIgnoreMs`.)
 - `nano/platform/linux/tests/power_test.cpp` (in `platform.mk`): `takePowerHold` returns false on its first call whatever the key holds, true once per later change, false when the key is unchanged; `shutdownStarted` follows the key.
-- `nano/test/host/headless/tests/fake_power_test.cpp`: the fake's count drives the home: one change opens the Quick Menu's Power level (`quickMenuOpen()` and the top level titled "Power"); a change with a pop-up up does nothing.
+- `nano/test/unit/NanoPowerHold_test.cpp`: the decision, shared by both builds in `nano/NanoPowerHold.h` (`homePowerMenu`, `overlayAction`), one case per branch: at the home a hold opens Quick Menu > Power, not in overlay mode, not over a pop-up and not without the menu; over a game the overlay raises when hidden, hides when shown, opens the Power menu when shown as the home (not over a pop-up or without the menu), and does nothing during a shutdown. `pollInput` and `overlayPoll` call these and carry the answer out; the run of the whole menu waits for the scenarios (G10), since no host test links NanoMenu.
+- `nano/test/host/headless/tests/fake_power_test.cpp`: the fake follows the session's keys through Linux's own watches (`nano/platform/linux/SessionKeyWatch.h`): a count left from before the start opens nothing, each change is one hold, a count created after the start is a hold, and `shutdownStarted` follows its key.
 - `nano/test/host/scenarios/overlay_quick_menu.jsonl` (or a new `overlay_power_hold.jsonl`): in overlay mode a change raises the Quick Menu with raise kind PowerHold and the GamePause fake sees one pause; a second change hides it and the fake sees the resume; `shutdown_started` while held gives the release call.
 - `test/unit/NanoOverlayPause_test.cpp`: unchanged; confirms PowerHold still holds.
 - `tools/nano-tree/tests/test_registries.py`, `test_control_keys.py`: still pass with no new fragment.
