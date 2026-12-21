@@ -6262,6 +6262,7 @@
   "test/unit/NanoProvisionFile_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoOwnedFiles.h",
     "nano:NanoProvisionFile.h",
     "nano:test/unit/nano_test_fs.h"
    ]
