@@ -237,9 +237,10 @@ readers/runners/settings, provisioning including the RetroArch multitap
 table, docs and release notes), host-tested. Dolphin is config-only by the
 owner's decision (no Dolphin patch; build 3 stands, and Wii Remotes 2-4
 stay connected while their player is absent - `player_slots_plan.md`
-section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8, but
-that build is not yet built, signed or mirrored, so the image still pins
-thimsy7 until the owner mirrors build 8. No AOSP build or device pass has
+section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8 and
+`mods/added-apps.txt` pins thimsy8 (owner 2026-12-20), its sha256
+`TO-FILL-AFTER-BUILD` until build 8 is built with build 7's key, mirrored
+in `app-mirror-2` and the line filled; the image build stops until then. No AOSP build or device pass has
 verified this yet (phase 12, needs hardware).
 
 gammapad gives every controller a player number. The built-in controls are
