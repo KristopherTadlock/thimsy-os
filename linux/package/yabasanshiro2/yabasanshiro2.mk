@@ -27,7 +27,7 @@ YABASANSHIRO2_SITE = https://d1t36rsydvwkyk.cloudfront.net
 # libchdr is linked in (below), with the lzma, zlib and zstd copies it
 # vendors under deps/; their licence texts are in the libchdr-src tree
 # the hook unpacks, hashed in extra-downloads.hash.
-YABASANSHIRO2_LICENSE = GPL-2.0+ (YabaSanshiro 2, Thimsy's fork and Linux frontend), BSD-3-Clause (libchdr), BSD-3-Clause (zstd, in libchdr), Zlib (zlib, in libchdr), public domain (LZMA SDK, in libchdr)
+YABASANSHIRO2_LICENSE = GPL-2.0+ (YabaSanshiro 2, the Thimsy fork and Linux frontend), BSD-3-Clause (libchdr), BSD-3-Clause (zstd, in libchdr), Zlib (zlib, in libchdr), public domain (LZMA SDK, in libchdr)
 YABASANSHIRO2_LICENSE_FILES = LICENSE yabause/COPYING.txt \
 	libchdr-src/LICENSE.txt libchdr-src/deps/lzma-24.05/LICENSE \
 	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE
