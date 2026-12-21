@@ -4537,6 +4537,7 @@
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
    ]
   },
