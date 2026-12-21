@@ -52,7 +52,7 @@
     {"match": "persist.gammaos.nano.globe.*", "class": "D", "note": "Music globe renderer tuning; developer knobs with no settings row."},
     {"match": "persist.gammaos.nano.perf.*", "class": "D", "note": "Performance-HAL developer knobs."},
     {"match": "persist.gammaos.nano.vid.*", "class": "D", "note": "Video decoder developer knobs."},
-    {"match": "persist.gammaos.bfi.*", "class": "D", "note": "Black frame insertion: SurfaceFlinger tuning for this panel (plan §1.4)."},
+    {"match": "persist.gammaos.bfi.*", "class": "D", "note": "Black frame insertion: SurfaceFlinger tuning for this panel (plan §1.4). Linux ports Enable, Mode and Black Floor (prefs.d/bfi.json, libthimsy-plane); the other keys stay hidden there until GammaOS's SurfaceFlinger source is read (parity item 15)."},
     {"match": "persist.gammaos.dualstack.*", "class": "D", "note": "Dual-stack SurfaceFlinger and display service tuning (plan §1.4)."},
     {"match": "persist.gammaos.drastic_nano.*", "class": "D", "note": "drastic-nano (DraStic on Android) timing, audio and GPU knobs, read only by drastic-nano with no Nano settings row; per-game override files hold the rest (DrasticSettings.h). Not on Linux, where DS is melonDS."},
     {"match": "persist.gammaos.rgb.*", "class": "D", "note": "RGB LED settings: device only (OA-32 Q5)."},
