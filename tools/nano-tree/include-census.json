@@ -5408,7 +5408,8 @@
     "nano:platform/host/FakePower.h",
     "nano:platform/host/HostControl.h",
     "nano:test/host/headless/tests/headless_test_util.h",
-    "shim:compat/include/cutils/properties.h"
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "test/host/headless/tests/fake_settings_test.cpp": {
