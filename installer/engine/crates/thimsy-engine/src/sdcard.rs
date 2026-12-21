@@ -361,14 +361,26 @@ fn random_guid() -> [u8; 16] {
             }
         }
     }
-    // Fallback (Windows until its broker lands): time and pid. Uniqueness
-    // across cards is what matters, not unpredictability.
+    // Fallback (Windows until its broker lands): time, pid and a counter.
+    // Uniqueness across cards is what matters, not unpredictability --
+    // and within one card: finalize asks for up to seven GUIDs in a row,
+    // and a coarse clock (Windows' is) would hand the same time to each,
+    // so time+pid alone made them all identical. The counter keeps
+    // successive calls distinct however coarse the clock.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    g[..16].copy_from_slice(&(t ^ ((std::process::id() as u128) << 64)).to_le_bytes());
+    g[..16].copy_from_slice(&fallback_guid(t, std::process::id(), n).to_le_bytes());
     finish_guid(g)
+}
+
+/// The fallback GUID's bits: time in the low half (plus the counter, so
+/// successive calls at one clock tick differ), pid in the high half.
+fn fallback_guid(t: u128, pid: u32, counter: u64) -> u128 {
+    t.wrapping_add(counter as u128) ^ ((pid as u128) << 64)
 }
 
 fn finish_guid(mut g: [u8; 16]) -> [u8; 16] {
@@ -1290,6 +1302,19 @@ mod tests {
                 errno
             )));
         }
+    }
+
+    #[test]
+    fn fallback_guids_differ_at_one_clock_tick() {
+        // finalize asks for up to seven GUIDs in a row; at one coarse
+        // clock tick time+pid alone made them identical (duplicate
+        // unique GUIDs on the card). The counter separates them.
+        let guids: Vec<u128> = (0..7).map(|n| fallback_guid(12345, 42, n)).collect();
+        let mut sorted = guids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), guids.len());
+        assert_ne!(fallback_guid(12345, 42, 0), fallback_guid(12345, 43, 0));
     }
 
     #[test]
