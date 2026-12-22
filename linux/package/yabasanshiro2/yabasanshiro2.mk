@@ -113,6 +113,10 @@ YABASANSHIRO2_CONF_OPTS += \
 # Android and one for Linux that does not compile (it passes a timespec
 # to time() and ctime()); Linux takes the app's.
 #
+# thr-linux.cpp: the handler of the signal that wakes a core thread is
+# commented out of its sigaction, so the signal's default action ends the
+# emulator when the sound stops at exit.
+#
 # src/CMakeLists.txt builds the GLES core (USE_EGL) only when it finds
 # desktop OpenGL, which the image does not have. external_libchdr.cmake
 # hands libchdr's own CMake no toolchain on Linux, so a cross build would
@@ -143,6 +147,10 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 		$(@D)/yabause/src/scsp.cpp
 	@grep -q '^#if defined(ANDROID) || defined(ARCH_IS_LINUX)' $(@D)/yabause/src/scsp.cpp || { \
 		echo "yabasanshiro2: scsp.cpp changed shape; the sound thread's wait is not the app's"; exit 1; }
+	$(SED) 's/^   static struct sigaction sa;/& sa.sa_handler = dummy_sighandler;/' \
+		$(@D)/yabause/src/thr-linux.cpp
+	@grep -q '^   static struct sigaction sa; sa.sa_handler = dummy_sighandler;' $(@D)/yabause/src/thr-linux.cpp || { \
+		echo "yabasanshiro2: thr-linux.cpp changed shape; the wake signal has no handler"; exit 1; }
 	$(SED) 's/if (OPENGL_FOUND )/if (OPENGL_FOUND OR USE_EGL)/' $(@D)/yabause/src/CMakeLists.txt
 	@grep -q 'if (OPENGL_FOUND OR USE_EGL)' $(@D)/yabause/src/CMakeLists.txt || { \
 		echo "yabasanshiro2: src/CMakeLists.txt changed shape; the GLES core needs desktop OpenGL"; exit 1; }
