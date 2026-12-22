@@ -312,7 +312,17 @@ std::string baseSave(const Base& b) {
     return out;
 }
 
+bool neverEmpty(const std::string& path) {
+    for (const char* ext : {".xml", ".json", ".ini", ".yml"}) {
+        const size_t n = strlen(ext);
+        if (path.size() > n && path.compare(path.size() - n, n, ext) == 0) return true;
+    }
+    return false;
+}
+
 Base baseLoad(const std::string& text) {
+    // An earlier build's state with the top bit set (fileStamp): the same file's now. -1 is no file.
+    auto state = [](int64_t v) { return v < -1 ? v & INT64_MAX : v; };
     Base b;
     for (size_t p = 0; p < text.size();) {
         size_t nl = text.find('\n', p);
@@ -322,7 +332,8 @@ Base baseLoad(const std::string& text) {
         const size_t t1 = l.find('\t'), t2 = t1 == std::string::npos ? t1 : l.find('\t', t1 + 1);
         const size_t t3 = t2 == std::string::npos ? t2 : l.find('\t', t2 + 1);
         if (t3 == std::string::npos || t1 == 0) continue;
-        b[l.substr(0, t1)] = {atoll(l.c_str() + t1 + 1), atoll(l.c_str() + t2 + 1), strtoull(l.c_str() + t3 + 1, nullptr, 10)};
+        b[l.substr(0, t1)] = {state(atoll(l.c_str() + t1 + 1)), state(atoll(l.c_str() + t2 + 1)),
+                              strtoull(l.c_str() + t3 + 1, nullptr, 10)};
     }
     return b;
 }

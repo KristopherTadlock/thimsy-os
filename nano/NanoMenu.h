@@ -7517,7 +7517,7 @@ private:
     bool esdeSdTick();                              // the home: the choice done once it can be
     void esdeHomeMoveEnd(bool cancelled);           // the home: its move did not go through
     bool mEsdeSdRetry = false;      // the ES-DE move esdeSdTick started
-    int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts (one Nano process does)
+    int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts and while a move of ES-DE runs (one Nano process does)
     int64_t mEsdeSdCheckMs = 0;
     bool emuMoveAuto();
     // Emulator files kept on the card (NanoSdMove.cpp, NanoEmuSync.cpp).

@@ -721,3 +721,25 @@ TEST(EmuSyncInternalOnly, ReturnFolderNeverReplacesWhatIsThere) {
     EXPECT_EQ("", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Holds, &usable));   // refuse
     EXPECT_FALSE(usable);
 }
+
+TEST(EmuSyncStamp, AFileThatIsThereIsNeverNegative) {
+    // 2017-03-01, 2021-01-01, 2026-01-01 (their sums have the top bit set) and 2026-12-22, 1970.
+    for (int64_t sec : {1488326400LL, 1609459200LL, 1767225600LL, 1797897600LL, 0LL})
+        EXPECT_GE(emusync::fileStamp(sec, 5, 100), 0) << sec;
+    EXPECT_NE(emusync::fileStamp(1609459200, 0, 100), emusync::fileStamp(1609459200, 0, 101));
+    EXPECT_NE(emusync::fileStamp(1609459200, 0, 100), emusync::fileStamp(1609459201, 0, 100));
+}
+
+TEST(EmuSyncStamp, AnEarlierBuildsNegativeStateReadsAsTheSameFile) {
+    const int64_t now = emusync::fileStamp(1609459200, 0, 100);
+    const int64_t then = (int64_t)((uint64_t)now | (1ULL << 63));   // as it was saved
+    emusync::Base b = emusync::baseLoad("k\t" + std::to_string(then) + "\t-1\t7\n");
+    EXPECT_EQ(now, b["k"].app);
+    EXPECT_EQ(-1, b["k"].card);   // no file stays no file
+    EXPECT_EQ(7u, b["k"].hash);
+}
+
+TEST(EmuSyncStamp, SettingsFilesThatAreNeverEmpty) {
+    for (const char* p : {"/a/b.xml", "/a/layouts.json", "/a/scummvm.ini", "/a/config.yml"}) EXPECT_TRUE(emusync::neverEmpty(p)) << p;
+    for (const char* p : {"/a/b.opt", "/a/.ini", "/a/b", ""}) EXPECT_EQ(std::string(p) == "/a/.ini", emusync::neverEmpty(p)) << p;
+}
