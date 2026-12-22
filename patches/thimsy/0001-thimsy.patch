@@ -307848,7 +307848,7 @@ index 00000000000..d1c6c8efb48
 +
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f..64e0612 100644
+index fff4b1f0569..f42286dedfa 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -307979,17 +307979,19 @@ index fff4b1f..64e0612 100644
  | `GamepadRemapDialogFragment.java` | Interactive button/axis remap dialog with live input detection |
  | `GamepadCalibrationDialogFragment.java` | Multi-step calibration wizard for sticks and triggers |
  | `GamepadTestFragment.java` | Live input test view showing buttons, sticks, triggers, and HAT axis DPAD |
-@@ -87,17 +127,28 @@ service gammapad /system/bin/gammapad
+@@ -86,18 +126,29 @@ Defined in `gammapad.rc`:
+ service gammapad /system/bin/gammapad
      disabled
      user system
-     group system input
+-    group system input
++    group system input uhid
 +    capabilities MKNOD DAC_OVERRIDE
      seclabel u:r:gammapad:s0
      class main
  
 +on post-fs-data
 +    mkdir /data/misc/gammapad 0755 system system
-+    mkdir /data/misc/gammapad/screenmap 0777 system system
++    mkdir /data/misc/gammapad/screenmap 0770 system input
 +
  on property:persist.gammaos.gamepad.enable=1 && property:sys.boot_completed=1
      start gammapad
@@ -330592,6 +330594,19 @@ index 445a058d839..e204103750e 100644
  # Keep the DE-storage cache in sync if persist.bootanim.skip_nano is
  # changed through any other path (Android settings, OTA, factory reset
  # script). These fire after load_persist_props in post-fs-data, so the
+diff --git a/system/core/rootdir/ueventd.rc b/system/core/rootdir/ueventd.rc
+index 39e8fe9ebb5..07e3657c736 100644
+--- a/system/core/rootdir/ueventd.rc
++++ b/system/core/rootdir/ueventd.rc
+@@ -60,7 +60,7 @@ subsystem vfio
+ 
+ # these should not be world writable
+ /dev/uhid                 0660   uhid       uhid
+-/dev/uinput               0666   uhid       uhid
++/dev/uinput               0660   uhid       uhid
+ /dev/rtc0                 0640   system     system
+ /dev/tty0                 0660   root       system
+ /dev/graphics/*           0660   root       graphics
 diff --git a/system/logging/logd/LogSize.cpp b/system/logging/logd/LogSize.cpp
 index b9d41ce1ab0..a42a1d0659b 100644
 --- a/system/logging/logd/LogSize.cpp
@@ -337421,23 +337436,33 @@ index 5bd4a55..0786fb3 100644
      void tick();
  
 diff --git a/frameworks/native/services/gammapad/gammapad.rc b/frameworks/native/services/gammapad/gammapad.rc
-index bdbbe4b..65a7c99 100644
+index bdbbe4b3eb7..c624f3b7ee0 100644
 --- a/frameworks/native/services/gammapad/gammapad.rc
 +++ b/frameworks/native/services/gammapad/gammapad.rc
-@@ -7,7 +7,12 @@ service gammapad /system/bin/gammapad
+@@ -1,14 +1,20 @@
+ service gammapad /system/bin/gammapad
+     disabled
+     user system
+-    group system input
++    group system input uhid
+     capabilities MKNOD DAC_OVERRIDE
+     seclabel u:r:gammapad:s0
      class main
  
  on post-fs-data
 -    mkdir /data/misc/gammapad 0777 system system
+-    mkdir /data/misc/gammapad/screenmap 0777 system system
 +    # padmerge56: gammapad (uid system) is the only writer of the files directly in here (slots,
 +    # hidden_nodes); Nano, drastic-nano and system_server only read them, so r-x is enough for
 +    # others. A world-writable directory would let any app rename its own file over the slots file.
 +    # init applies the mode to a directory that already exists, so an updated device is tightened.
 +    mkdir /data/misc/gammapad 0755 system system
-+    # The screen mapper app keeps its config in this one, so it stays writable for it.
-     mkdir /data/misc/gammapad/screenmap 0777 system system
++    # The screen mapper app (uid system) keeps its config in this one and gammapad reads it; no other
++    # app has a part in it.
++    mkdir /data/misc/gammapad/screenmap 0770 system input
  
  on property:persist.gammaos.gamepad.enable=1 && property:sys.boot_completed=1
+     start gammapad
 diff --git a/frameworks/native/services/gammapad/test/PlannerLink_test.cpp b/frameworks/native/services/gammapad/test/PlannerLink_test.cpp
 new file mode 100644
 index 0000000..2e73f39

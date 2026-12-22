@@ -47,7 +47,10 @@ EXTRA_DIRS = (
     "device/lineage/sepolicy/common/private",
     "device/phh/treble/sepolicy",
 )
-EXTRA_FILES = ("frameworks/base/core/java/android/view/KeyEvent.java",)
+EXTRA_FILES = (
+    "frameworks/base/core/java/android/view/KeyEvent.java",
+    "frameworks/base/core/java/com/android/internal/os/ZygoteInit.java",
+)
 
 
 class Failure(Exception):
