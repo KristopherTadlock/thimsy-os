@@ -45,6 +45,7 @@
 
 #include <cutils/properties.h>
 #include <log/log.h>
+#include <nanocompat/nanocompat.h>
 #include <utils/StrongPointer.h>
 #include <utils/ThreadDefs.h>
 
@@ -80,6 +81,8 @@ int main(int argc, char** argv) {
     nanohost::setQuitHandler([weak]() {
         sp<NanoMenu> strong = weak.promote();
         if (strong != nullptr) strong->requestExit();
+        // threadLoop's exit path waits up to 10 s for the app it left for; a quit has none.
+        property_set("sys.gammaos.nano.app_launched", "1");
     });
 
     if (nano->run(overlayMode ? "GammaOSNanoOverlay" : "GammaOSNano", android::PRIORITY_DISPLAY) != android::OK) {
@@ -90,5 +93,6 @@ int main(int argc, char** argv) {
     ALOGI("nano-headless: NanoMenu running");
     const android::status_t st = nano->join();
     nanohost::event("exit", "\"code\":0,\"thread_status\":" + std::to_string((int)st));
-    return 0;
+    nano.clear();   // then the end, as main_linux.cpp
+    nanocompat::endProcess(0);
 }

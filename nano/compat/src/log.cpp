@@ -170,6 +170,11 @@ void appendToFileLocked(LogState& s, const std::string& text) {
 
 void setLogMinPriority(int priority) { logState().minPriority.store(priority, std::memory_order_relaxed); }
 
+void endProcess(int status) {
+    ::fflush(nullptr);
+    ::_exit(status);
+}
+
 void setLogFile(const std::string& path, size_t maxBytes) {
     LogState& s = logState();
     std::lock_guard<std::mutex> lock(s.mu);
