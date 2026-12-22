@@ -471,7 +471,7 @@ class Wiring(dual.Sections):
         self.assertNotIn("sendToast", change)
         prompt = self.text(f"{NANO}/NanoMenuPrompt.cpp")
         poll = self.body(prompt, "void NanoMenu::waitingPadsPoll(int64_t now) {")
-        self.seq(poll, "propEdge(mWaitingEdge)", "mExtPadsSvc.read(&pads)", "mWaitingAnnouncer.update(pads)",
+        self.seq(poll, "propEdge(mWaitingEdge)", "nanoplat::get().pads->read(&pads)", "mWaitingAnnouncer.update(pads)",
                  'trDyn("All 16 players are taken. This controller waits for a free player.")', "mBanner.offer(b, now)")
         self.assertIn("    bannerPoll(now);\n    waitingPadsPoll(now);\n}", prompt)
         header = self.text(f"{NANO}/NanoExtPads.h")

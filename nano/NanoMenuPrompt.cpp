@@ -29,6 +29,7 @@
 #include "NanoI18n.h"
 #include "NanoAbxy.h"
 #include "NanoTriggerKeys.h"
+#include "NanoPlatform.h"      // ExternalPads (waitingPadsPoll)
 
 #include <errno.h>
 #include <fcntl.h>
@@ -772,7 +773,7 @@ void NanoMenu::waitingPadsPoll(int64_t now) {
     const bool moved = propEdge(mWaitingEdge);
     if (!moved && mWaitingAnnouncer.primed()) return;
     std::vector<extpads::Pad> pads;
-    mExtPadsSvc.read(&pads);   // not there (gammapad off): no pads, nothing waits
+    nanoplat::get().pads->read(&pads);   // not there (gammapad off): no pads, nothing waits
     if (!mWaitingAnnouncer.update(pads)) return;
     nanoprompt::Banner b;
     b.gen = --mWaitingBannerGen;
