@@ -197,6 +197,33 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("ui-console/LICENSES", m["MUPEN64PLUS_LICENSE_FILES"].split())
         self.assertIn("ui-console/LICENSES", h)
 
+    def test_every_pinned_core_has_its_build_files_recorded(self):
+        # lint_packages.py holds each recipe to package/libretro/build-files.tsv; this keeps the file
+        # itself whole: one line per pinned core, at the recipe's commit.
+        known = lp.read_build_files(LINUX / lp.CORE_BUILD_FILES)
+        pinned = {}
+        for d in lp.package_dirs(LINUX):
+            if d.name.startswith("libretro-"):
+                r = lp.Recipe(d / (d.name + ".mk"))
+                v = r.vars[lp.prefix_of(d.name) + "_VERSION"]
+                if v != "TODO":
+                    pinned[lp.core_name(d.name, r)] = v
+        self.assertEqual({c: k[0] for c, k in known.items()}, pinned)
+
+    def test_mgba_and_bsnes_build_as_libretro_builds_them(self):
+        m = lp.Recipe(LINUX / "package/libretro-mgba/libretro-mgba.mk")
+        self.assertEqual(m.evals, ["libretro-cmake-core-package"])
+        self.assertEqual(m.vars["LIBRETRO_MGBA_CONF_OPTS"], "-DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON")
+        b = lp.Recipe(LINUX / "package/libretro-bsnes/libretro-bsnes.mk").vars
+        self.assertEqual(b["LIBRETRO_BSNES_MAKEFILE"], "GNUmakefile")
+        # nall's compiler is the build machine's g++ unless its own variable names another.
+        self.assertIn('compiler="$(TARGET_CXX)"', b["LIBRETRO_BSNES_MAKE_OPTS"])
+        # No OpenMP in Buildroot's toolchain (nor in Android's core): off, and off the link line.
+        self.assertIn("openmp=false", b["LIBRETRO_BSNES_MAKE_OPTS"])
+        patch, = (LINUX / "gpl/patches/libretro-bsnes").glob("*.patch")
+        text = patch.read_text(encoding="utf-8")
+        self.assertEqual([("-lgomp" in line) for line in re.findall(r"(?m)^[-+]\t.*", text)], [True, False])
+
     def test_bsnes_and_sameboy_come_from_androids_sources(self):
         # BUILD-3: libretro-super's Android recipe builds bsnes from libretro/bsnes-libretro, and
         # the buildbot's SameBoy names a commit of LIJI32/SameBoy's libretro branch.
@@ -842,6 +869,53 @@ class ScratchLint(unittest.TestCase):
         self.add("libretro-snes9x", mk=git_mk,
                  hash_text="sha256  %s  libretro-snes9x-%s-git4.tar.gz\n" % ("2" * 64, full))
         self.assertEqual(self.lint().errors, [])
+
+    def with_build_files(self, line, mk):
+        """The errors of a snes9x recipe MK beside a build-files.tsv holding LINE."""
+        full = "c" * 40
+        self.write("mods/retroarch-cores.src.lock",
+                   "snes9x  https://github.com/libretro/snes9x  %s  s@0\n" % full)
+        self.write("linux/package/libretro/build-files.tsv", "# x\n" + line.replace("COMMIT", full))
+        self.add("libretro-snes9x", mk=mk,
+                 hash_text="# sha256  <hash>  libretro-snes9x-%s.tar.gz\n" % full)
+        return self.lint().errors
+
+    def test_a_makefile_the_pinned_commit_lacks(self):
+        # bsnes: the recipe ran Makefile where the source has only GNUmakefile.
+        mk = self.core_mk("c" * 40).replace("_LICENSE =", "_SUBDIR = bsnes\nLIBRETRO_SNES9X_LICENSE =", 1)
+        line = "snes9x\tCOMMIT\tbsnes\tGNUmakefile\tLICENSE\n"
+        self.assertEqual(self.with_build_files(line, mk), [
+            "package/libretro-snes9x/libretro-snes9x.mk: bsnes has no Makefile at %s (it has: GNUmakefile)" % ("c" * 40)])
+        named = mk.replace("_LICENSE =", "_MAKEFILE = GNUmakefile\nLIBRETRO_SNES9X_LICENSE =", 1)
+        self.assertEqual(self.with_build_files(line, named), [])
+
+    def test_a_core_that_moved_to_cmake(self):
+        # mGBA: Makefile.libretro is gone from the pinned commit, CMakeLists.txt is there.
+        mk = self.core_mk("c" * 40).replace("_LICENSE =", "_MAKEFILE = Makefile.libretro\nLIBRETRO_SNES9X_LICENSE =", 1)
+        line = "snes9x\tCOMMIT\t.\tCMakeLists.txt\tLICENSE\n"
+        self.assertIn(". has no Makefile.libretro at", "\n".join(self.with_build_files(line, mk)))
+        cmake = self.core_mk("c" * 40).replace("$(libretro-core-package)", "$(libretro-cmake-core-package)")
+        self.assertEqual(self.with_build_files(line, cmake), [])
+        # And the other way round: a CMake recipe of a source with a makefile only.
+        self.assertIn(". has no CMakeLists.txt at",
+                      "\n".join(self.with_build_files(line.replace("CMakeLists.txt", "Makefile"), cmake)))
+
+    def test_a_folder_the_pinned_commit_lacks(self):
+        # FBNeo: the pin was a commit of upstream's, which has no libretro folder.
+        mk = self.core_mk("c" * 40).replace("_LICENSE =", "_SUBDIR = src/burner/libretro\nLIBRETRO_SNES9X_LICENSE =", 1)
+        self.assertIn("src/burner/libretro has no Makefile at %s (it has: no build file)" % ("c" * 40), "\n".join(
+            self.with_build_files("snes9x\tCOMMIT\tsrc/burner/libretro\t-\tLICENSE\n", mk)))
+
+    def test_a_moved_pin_needs_its_build_files_read_again(self):
+        mk = self.core_mk("c" * 40)
+        self.assertIn("run tools/core_build_files.py", "\n".join(
+            self.with_build_files("snes9x\t%s\t.\tMakefile\tLICENSE\n" % ("d" * 40), mk)))
+        self.assertIn("core snes9x has no line in package/libretro/build-files.tsv", "\n".join(
+            self.with_build_files("mgba\tCOMMIT\t.\tMakefile\tLICENSE\n", mk)))
+
+    def test_a_licence_file_the_pinned_commit_lacks(self):
+        self.assertEqual(self.with_build_files("snes9x\tCOMMIT\t.\tMakefile\t-\n", self.core_mk("c" * 40)), [
+            "package/libretro-snes9x/libretro-snes9x.mk: licence file LICENSE is not in the source at %s" % ("c" * 40)])
 
     def melondsds_mk(self, version):
         return textwrap.dedent("""\
