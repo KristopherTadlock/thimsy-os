@@ -127,6 +127,20 @@ class MultitapGenerator(unittest.TestCase):
             ' description "users 9 and name \\"Nope\\""\n)\n')
         self.assertEqual(games, [('A\\B "C"', 4)])
 
+    def test_a_name_with_its_files_extension_loses_it(self):
+        # PROV-3: the database names a few games for their .cue. RetroArch looks for "<title>.opt" whatever
+        # the content's extension, so a row must not keep it; two entries that then match merge into one.
+        (self.db / "psx.dat").write_text(
+            'game (\n name "Track (USA).cue"\n users 4\n)\n'
+            'game (\n name "Track (USA)"\n users 3\n)\n'
+            'game (\n name "Quiz (Japan).CUE"\n users 4\n)\n'
+            'game (\n name "Mr. Bin (USA) (v1.1)"\n users 4\n)\n'
+            'game (\n name "Relay (USA) (Disc 1).bin"\n users 4\n)\n')
+        rows = gen.generate(str(self.db), adapters(("psx",)))
+        self.assertEqual([(r["game"], r["users"]) for r in rows],
+                         [("Mr. Bin (USA) (v1.1)", 4), ("Quiz (Japan)", 4), ("Relay (USA)", 4),
+                          ("Relay (USA) (Disc 1)", 4), ("Track (USA)", 4)])
+
     def test_unfilled_adapter_refused(self):
         bad = {"snes": {"dat": "snes.dat", "core": "snes9x", "adapter": {}}}
         with self.assertRaises(SystemExit):

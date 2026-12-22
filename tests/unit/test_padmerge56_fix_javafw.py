@@ -328,10 +328,6 @@ public class HeldCheck {
                 "JF3: a device Android does not list yet is not player 1");
         check(ThimsyDeviceKeys.unseenDeviceIsPlayerOne(0, false, false),
                 "JF3: id 0 is no device (an injected key): as before");
-        // JF6: what a key injected for a real device id carries
-        check(ThimsyDeviceKeys.injectKeySource(-1) == 0x101, "JF6: virtual keyboard: SOURCE_KEYBOARD");
-        check(ThimsyDeviceKeys.injectKeySource(9) == (0x101 | 0x401),
-                "JF6: a real pad: SOURCE_KEYBOARD | SOURCE_GAMEPAD");
         System.out.println(fails == 0 ? "0 failed" : fails + " failed");
         if (fails != 0) System.exit(1);
     }
@@ -341,7 +337,7 @@ public class HeldCheck {
 
 @slow_tier
 class PlayerOneHeldWalk(util.TestCase):
-    """JF1 / JF3 / JF6: the held-button walk, run against a fake InputReader on the host."""
+    """JF1 / JF3: the held-button walk, run against a fake InputReader on the host."""
 
     def test_held_walk_and_unknown_ids(self):
         from tests.unit.test_padmerge56_phase4 import ORG_JSON_STUBS
@@ -384,10 +380,6 @@ class PlayerOneHeldWalk(util.TestCase):
         # JF8 (a lost bit logs a slot's warning twice: benign, so no behavioural test; the update is atomic)
         self.assertNotIn("mNanoSlotWarned |=", pm)
         self.assertIn("mNanoSlotWarned.getAndUpdate(bits -> bits | (1 << slot))", pm)
-        hk = arrangement.section_post(patch, PWM.rsplit("/", 1)[0] + "/ThimsyHotkeyController.java")
-        self.assertIsNotNone(hk)
-        self.assertIn("ThimsyDeviceKeys.injectKeySource(deviceId)", hk)
-
 
 
 class PlayerStrings(util.TestCase):

@@ -13,7 +13,10 @@ players 2, 3, ... up to 16; with Merge off, external controllers are
 players 2 and up. A new controller takes the lowest free number, nobody
 is renumbered when one disconnects, and a controller that comes back
 gets its old number back if it is free. A number you set by hand lasts
-until the handheld restarts.
+until the handheld restarts. The pads of one wireless receiver (an Xbox
+360 receiver, for example) are players of their own too. All of this also
+works in normal Android (Boot Android), where the app in front decides
+whether players 2 and up are heard.
 
 **Quick Menu → Controller → External Controllers** shows which controller
 is which player. Player 1 can change a controller's number there (Left

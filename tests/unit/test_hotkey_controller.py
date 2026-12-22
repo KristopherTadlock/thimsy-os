@@ -38,11 +38,8 @@ ANNOTATIONS = {
 }
 
 
-def ev(at, key, down, meta=0, repeat=0, device=-1):
-    # device: the InputDevice the key was injected with; -1 is the virtual
-    # keyboard, Thimsy Player 1's id under inject_device (padmerge56).
-    return {"at": at, "key": key, "down": down, "meta": meta, "repeat": repeat,
-            "device": device}
+def ev(at, key, down, meta=0, repeat=0):
+    return {"at": at, "key": key, "down": down, "meta": meta, "repeat": repeat}
 
 
 class KeyDrivers(util.TestCase):
@@ -69,7 +66,6 @@ class KeyDrivers(util.TestCase):
             sources += [os.path.join(top, n) for n in sorted(files) if n.endswith(".java")]
         sources += [os.path.join(ORG_JSON, n) for n in sorted(os.listdir(ORG_JSON)) if n.endswith(".java")]
         sources += [os.path.join(POLICY, "ThimsyHotkeyController.java"),
-                    os.path.join(POLICY, "ThimsyDeviceKeys.java"),   # its injectKeySource (padmerge56)
                     os.path.join(FIXTURES, "HotkeyControllerCheck.java")]
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
@@ -100,25 +96,6 @@ class KeyDrivers(util.TestCase):
         out = self.drive([{"at": 0, "run": {"driver": "key", "key": "F2"}}], 1000)
         self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False)])
         self.assertFalse(out["holding"])
-
-    def test_inject_device_player1(self):
-        """padmerge56: M64Plus FZ's injected F-keys go with Thimsy Player 1's
-        device id (matched by descriptor) so its player map hears them; the
-        key-up uses the same device; with no slot device present it falls
-        back to the virtual keyboard."""
-        d1 = "13295b2d080291d8e751f037f844c0226cd17f35"
-        out = self.drive([
-            {"at": 0, "devices": [{"id": 7, "name": "Thimsy Player 1",
-                                   "descriptor": d1, "vendor": 0x045e, "product": 0x0b13}]},
-            {"at": 0, "run": {"driver": "key", "key": "F2"}, "inject_device": "player1"},
-        ], 1000)
-        self.assertEqual(out["events"], [ev(0, F2, True, device=7),
-                                         ev(HOLD, F2, False, device=7)])
-        out = self.drive([
-            {"at": 0, "devices": []},
-            {"at": 0, "run": {"driver": "key", "key": "F2"}, "inject_device": "player1"},
-        ], 1000)
-        self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False)])
 
     def test_tap_with_a_modifier_wraps_the_key(self):
         out = self.drive([{"at": 5, "run": {"driver": "key", "key": "F", "mods": ["CTRL"]}}], 1000)

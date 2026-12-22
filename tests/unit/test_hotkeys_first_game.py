@@ -214,7 +214,7 @@ class Wiring(util.TestCase):
         early = fn.index("if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;")
         self.assertLess(early, fn.index("open(in.lockPath"))
         self.assertLess(fn.index("if (in.kept) return LaunchRun::kKept;"), fn.index("open(in.lockPath"))
-        self.assertIn("lockWithin(lock, in.waitMs)", fn)
+        self.assertIn("nanora::raLockWithin(lock, in.waitMs)", fn)
         self.assertNotIn("flock(lock, LOCK_EX)", fn)
         self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot)", fn)
         # The L3/R3 screen keys' state (dslayout53-8), read only when the app's rules run.

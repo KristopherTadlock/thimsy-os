@@ -10,8 +10,7 @@ not a shape checker. It fails on:
 - players.txt rows that PadSlots.h parsePlayersLine would reject (the same
   strict grammar, trailing comments included -- never stripped first),
   wrong limits/options, duplicates, or a missing/extra row;
-- an unknown profile key, rule key, mode, format or ${variable}, an
-  inject_device anywhere but M64Plus FZ's "player1", a player rule without
+- an unknown profile key, rule key, mode, format or ${variable}, a player rule without
   "always": true, mkdir without a template (or past 3), or a template on
   json_players (Joey64's complete file is the first-run hook's);
 - any player rule whose file, values or defaults differ from the exact
@@ -29,7 +28,7 @@ not a shape checker. It fails on:
   likewise: the exact install_system_file lines, not a mention);
 - a player rule is exactly the set NanoHotkeys.cpp's playerRule gates on
   Controller Enable (onceIfDefault, ini_section/json_players/json_slots,
-  YabaSanshiro 2's player-1 "once"), so with it stored Off no player rule
+  YabaSanshiro 2's player-1 "once", M64Plus FZ's playerMap "once"), so with it stored Off no player rule
   writes or records;
 - a duplicate JSON key in any file it reads (json.load would keep the
   last silently), or a provision rule that names a slot ("Thimsy
@@ -48,6 +47,11 @@ import sys
 D = {n: hashlib.sha1((":045e:0b13:uniqueId:thimsy-player-%d" % n).encode()).hexdigest()
      for n in range(1, 17)}
 DESCRIPTORS = {v: k for k, v in D.items()}
+# Android's virtual keyboard (id -1), which every key Thimsy injects comes from whatever device id it was
+# given (InputDispatcher::injectInputEvent). EventHub::createVirtualKeyboardLocked gives it the name
+# "Virtual" and the unique id "<virtual>", vendor and product 0; generateDescriptor hashes them so.
+# M64Plus FZ's player map drives a player only from a mapped device, so it is player 1's there (R57-JAVA-1).
+VIRTUAL_KEYBOARD = hashlib.sha1(b":0000:0000:uniqueId:<virtual>name:Virtual").hexdigest()
 EMPTY_PREFS = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n"
 
 KNOWN_VARS = {"${sdcard}", "${azahar}", "${flycast}", "${ra_autoconfig}"}
@@ -59,8 +63,7 @@ RULE_KEYS = {"file", "format", "mode", "values", "defaults", "section",
              "type", "template", "mkdir", "always", "onceFile", "requires",
              "binds", "separator", "assign", "freeKey", "stickClicks",
              "unique", "players", "slots"}
-PROFILE_KEYS = {"id", "name", "note", "packages", "actions", "provision",
-                "inject_device"}
+PROFILE_KEYS = {"id", "name", "note", "packages", "actions", "provision"}
 
 # players.txt, exactly: package -> (limit, standby, menu).
 EXPECTED_PLAYERS = {}
@@ -426,10 +429,10 @@ def check_players_cover_image(root):
     return bad
 
 
-def check_descriptors(text, where):
+def check_descriptors(text, where, also=()):
     bad = 0
     for desc in re.findall(r"\b[0-9a-f]{40}\b", text):
-        if desc not in DESCRIPTORS:
+        if desc not in DESCRIPTORS and desc not in also:
             bad += fail("%s: %s is not a slot descriptor" % (where, desc))
     return bad
 
@@ -470,12 +473,15 @@ def expected_player_rules():
 
     m64 = ("/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/"
            "org.mupen64plusae.v3.fzurita_preferences.xml")
+    m64_map = "1$%s,1$%s,%s" % (D[1], VIRTUAL_KEYBOARD,
+                                "".join("%d$%s," % (n, D[n]) for n in range(2, 5)))
     put("mupen64plus-fz", m64, "xml_prefs", None,
-        {"playerMap": "".join("%d$%s," % (n, D[n]) for n in range(1, 5)),
+        {"playerMap": m64_map,
          "controllerProfile2": "Thimsy", "controllerProfile3": "Thimsy",
          "controllerProfile4": "Thimsy"},
         {"playerMap": [""], "controllerProfile2": [""],
          "controllerProfile3": [""], "controllerProfile4": [""]})
+    put("mupen64plus-fz", m64, "xml_prefs", None, {"playerMap": m64_map})   # check_m64_upgrade
     put("mupen64plus-fz", m64, "xml_prefs", None,
         {"inputShareController": "false"}, {"inputShareController": []})
 
@@ -513,11 +519,24 @@ def is_player_rule(pid, rule):
     # The same set NanoHotkeys.cpp's playerRule gates on Controller
     # Enable; keep the two in step. YabaSanshiro 2's player 1 is "once"
     # (overrides the app's arbitrary first-run pick once, then a user
-    # re-pick stands -- never "set", which rewrote it every pass).
+    # re-pick stands -- never "set", which rewrote it every pass), and so
+    # is M64Plus FZ's replacement of an earlier build's player map.
     return (rule.get("mode") == "onceIfDefault"
             or rule.get("format") in ("ini_section", "json_players", "json_slots")
             or (pid == "yabasanshiro2" and rule.get("mode") == "once"
-                and "pref_player1_inputdevice" in rule.get("values", {})))
+                and "pref_player1_inputdevice" in rule.get("values", {}))
+            or (pid == "mupen64plus-fz" and rule.get("mode") == "once"
+                and "playerMap" in rule.get("values", {})))
+
+
+def check_m64_upgrade(name, rule):
+    """The "once" playerMap rule replaces only the exact map an earlier build wrote (the four slots, no
+    virtual keyboard): without that requirement it would overwrite a map the user made."""
+    old = "".join("%d$%s," % (n, D[n]) for n in range(1, 5))
+    want = {"file": rule.get("file"), "line": '<string name="playerMap">%s</string>' % old}
+    if rule.get("requires") != want or rule.get("type") != "string" or "template" in rule or "mkdir" in rule:
+        return fail("%s: the once playerMap rule must require exactly the earlier build's map" % name)
+    return 0
 
 
 def check_hotkeys(root):
@@ -530,7 +549,7 @@ def check_hotkeys(root):
             continue
         path = os.path.join(hotkeys, name)
         text = open(path).read()
-        bad += check_descriptors(text, name)
+        bad += check_descriptors(text, name, (VIRTUAL_KEYBOARD,) if name == "mupen64plus-fz.json" else ())
         try:
             profile = load_json_strict(path)
         except Exception as e:
@@ -540,9 +559,6 @@ def check_hotkeys(root):
         for key in profile:
             if key not in PROFILE_KEYS:
                 bad += fail("%s: unknown profile key %r" % (name, key))
-        if "inject_device" in profile and not (
-                pid == "mupen64plus-fz" and profile["inject_device"] == "player1"):
-            bad += fail("%s: inject_device only M64Plus FZ player1" % name)
         for rule in profile.get("provision", []):
             for key in rule:
                 if key not in RULE_KEYS:
@@ -591,6 +607,8 @@ def check_hotkeys(root):
                                 "a checked player rule (%s)"
                                 % (name, rule.get("file")))
                 continue
+            if pid == "mupen64plus-fz" and rule.get("mode") == "once":
+                bad += check_m64_upgrade(name, rule)
             # Player rules: always, exact values/defaults, no hotkey keys.
             if rule.get("always") is not True:
                 bad += fail("%s: player rule without always:true (%s)"
@@ -757,6 +775,10 @@ def check_multitap(root):
         if row_key in seen_rows:
             bad += fail("multitap: duplicate row for %r" % (row_key,))
         seen_rows.add(row_key)
+        # RetroArch names per-game files by the content's name without its extension (PROV-3).
+        if re.search(r"\.(?:cue|bin|chd|iso|img|m3u)$", row["game"], re.I):
+            bad += fail("multitap: %r keeps its file extension: RetroArch never "
+                        "reads its per-game file" % row["game"])
         # The Nano writer skips (and now fails on) names it cannot write
         # as a file name; the shipped table must contain none.
         for name in (row["core"], row["game"]):

@@ -186,9 +186,6 @@ int main() {
         for n in range(1, 17):
             self.assertEqual(got[str(n)], descriptor(n), n)
         self.assertEqual(len(set(got[str(n)] for n in range(1, 17))), 16)
-        hotkey = self.added_code("frameworks/base/services/core/java/com/android/server/policy/"
-            "ThimsyHotkeyController.java")
-        self.assertIn(f'PLAYER1_DESCRIPTOR = "{descriptor(1)}"', hotkey)
 
     def test_planner_and_slots_host_tests(self):
         for rel, text in self.files.items():

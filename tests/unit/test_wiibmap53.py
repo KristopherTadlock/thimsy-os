@@ -72,7 +72,7 @@ class Wiring(dual.Sections):
         self.assertIn("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;", here)
         self.assertNotIn("mBmapOverTouchOnly", bmap)
         fromQm = dual.function(bmap, "void NanoMenu::bmapOpenFromQuickMenu() {")
-        self.assertIn("bmapOpenHere(-1, dev, false, false)", fromQm)   # no game behind the layer: in place
+        self.assertIn("bmapOpenHere(mLastKeyDownFd, dev, false, false)", fromQm)   # no game behind the layer: in place
         opened = fromQm.index("bmapOpenOverApp(&dev);")
         nothing = fromQm.index("if (!bmapActive()) {", opened)
         self.assertLess(nothing, fromQm.index("mQsReturn = QsReturn();"))

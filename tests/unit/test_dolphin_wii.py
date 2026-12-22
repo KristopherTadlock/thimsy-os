@@ -49,6 +49,8 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.PlayerProfilesBindTheirSlot", "DolphinWiiRun.AUsersCopyIsCompletedToFourRemotes",
          "DolphinWiiRun.Slots56RenamesTheOldPadOnce",
          "DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove",
+         "DolphinWiiRun.ControllerEnableOffKeepsTheRealPad",
+         "DolphinWiiRun.ControllerEnableOffAfterTheRenameUndoesNothing",
          "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")

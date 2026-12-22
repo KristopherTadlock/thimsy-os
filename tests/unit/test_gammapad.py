@@ -402,7 +402,7 @@ class TriggerWiring(dual.Sections):
         self.assertIn("if (ev.value == 1 && mTriggerGate.isChordKey(ev.code)) triggerChordAllowed(", gate)
         # ACT_KEY L2/R2 become a pull too; input lost and reloads reset the gate.
         self.assertIn("if (!mTransformer->triggerKeyToAxis(e)) continue;", left)
-        # releaseDevice ends with it, next to BrowserMode's inputLost.
+        # playerOneInputLost ends with it, next to BrowserMode's inputLost.
         self.assertRegex(left, r"mBrowserMode->inputLost\(\);\n\s*drainBrowserPadEvents\(\);\n    \}\n(\s*//.*\n)*"
                                r"\s*if \(droveTrigger\) mTriggerGate\.releasePolicyKeys\(&mPendingTriggerKeys\);\n"
                                r"\s*resetTriggerGate\(\);\n\}")

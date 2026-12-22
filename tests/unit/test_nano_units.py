@@ -962,7 +962,11 @@ class HostTests(util.TestCase):
                      "RaMultitap.ADeletedFileStaysDeletedWhenAnEarlierRecordIsDamaged",
                      "RaMultitap.TheDoneCheckCostsNoTableReadOnceMemoised",
                      "RaMultitap.AFreshlyTouchedFileIsNotTrustedByTheMemo",
-                     "RaMultitap.TheMemoNeverSkipsAWriteAChangedInputNeeds"):
+                     "RaMultitap.TheMemoNeverSkipsAWriteAChangedInputNeeds",
+                     # PROV-1: the batch in passes, and the lock with a bounded wait
+                     "RaMultitap.PassesWriteTheWholeTableAndRecordEachOne",
+                     "RaMultitap.ThePassesOfTheShippedTableEnd",
+                     "RaMultitap.ALockWaitedForIsBounded"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("SKIPPED", proc.stdout)   # the shipped table's test ran
 
@@ -2030,8 +2034,9 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertIn("    if (disc >= 0 && !discLaunchFile(romPath, disc, raM3u, coreSo, &discFile, &discIndex)) return;\n",
                       added)
         xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
-        body = SdAdoptWiring.body(xmb, "int NanoMenu::discWriteIndex(const DiscIndexWrite& w)")
-        self.assertIn("    nanora::RaConfigLock lock;\n", body)
+        body = SdAdoptWiring.body(xmb, "int NanoMenu::discWriteIndex(const DiscIndexWrite& w, int lockWaitMs)")
+        # A bounded wait (PROV-1): a launch from the home runs this on the render thread.
+        self.assertIn("    nanora::RaConfigLock lock(lockWaitMs);\n", body)
 
     def test_the_disc_picker_settles_the_resume_point_before_the_launch(self):
         """A picker launch of a RetroArch playlist puts an auto save state of another disc aside (so
@@ -2041,7 +2046,7 @@ class ArcadeRemapWiring(util.TestCase):
         patch = util.slurp(PATCH, text=True)
         xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
-        self.assertLess(settle.index("discWriteIndex(w)"), settle.index("nanodiscs::swapState("))
+        self.assertLess(settle.index("discWriteIndex(w, afterClose ?"), settle.index("nanodiscs::swapState("))
         # The states are read first: what a state's own content names beats the record and the file times.
         self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs)", settle)
         self.assertIn("state says disc %d, record said disc %d", settle)

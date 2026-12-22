@@ -7,7 +7,9 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <functional>
@@ -53,15 +55,29 @@ inline int raReplaceFile(const std::string& path, const std::string& text,
     const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     return fclose(f) == 0 && ok ? 0 : EIO;
 }
-// The per-game multitap writer (padmerge56 Q12) has its own host test; here it does nothing.
+// The provisioning lock, polled (the real one has its own test, test_padmerge56_fix_r5_prov.py).
+inline bool raLockWithin(int fd, int waitMs) {
+    for (int ms = 0;; ms += 20) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
+        if (ms >= waitMs) return false;
+        usleep(20000);
+    }
+}
+// The per-game multitap writer (padmerge56 Q12) has its own host test; here it does nothing, unless a
+// test sets testMultitap (one pass of the writer).
 struct Multitap {
     std::string raConfig, sidecar;
     bool retroarchRunning = false;
+    int maxFiles = 0;
 };
-enum class MultitapRan : uint8_t { kDone, kFailed, kNoTable };
-inline MultitapRan writeMultitapOnce(const Multitap&, int* written, std::string*) {
+enum class MultitapRan : uint8_t { kDone, kFailed, kNoTable, kPart };
+inline std::function<MultitapRan(const Multitap&)>& testMultitap() {
+    static std::function<MultitapRan(const Multitap&)> f;
+    return f;
+}
+inline MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string*) {
     if (written) *written = 0;
-    return MultitapRan::kDone;
+    return testMultitap() ? testMultitap()(m) : MultitapRan::kDone;
 }
 }  // namespace nanora
 }  // namespace android

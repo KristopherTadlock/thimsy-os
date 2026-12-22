@@ -93,8 +93,8 @@ class M64PlusFz(util.TestCase):
         self.assertEqual(r["requires"], {"file": M64_CFG, "line": "[Thimsy]"})
         rules = profile("mupen64plus-fz")["provision"]
         self.assertLess(rules.index(m64_rule(M64_CFG)), rules.index(r))   # the profile first
-        # padmerge56: players 1-4 on the slot devices, no shared controller,
-        # injected hotkeys addressed to Thimsy Player 1.
+        # padmerge56: players 1-4 on the slot devices, no shared controller, and the virtual
+        # keyboard Thimsy's hotkeys come from is player 1's too (test_padmerge56_fix_r5_prov.py).
         player_rules = [r for r in rules if r.get("mode") == "onceIfDefault"]
         self.assertTrue(all(r["always"] for r in player_rules))
         values = {}
@@ -103,7 +103,7 @@ class M64PlusFz(util.TestCase):
         self.assertIn("playerMap", values)
         self.assertEqual(values["controllerProfile2"], "Thimsy")
         self.assertEqual(values["inputShareController"], "false")
-        self.assertEqual(profile("mupen64plus-fz")["inject_device"], "player1")
+        self.assertNotIn("inject_device", profile("mupen64plus-fz"))
 
     def test_note_names_the_profile(self):
         self.assertIn('"Thimsy"', profile("mupen64plus-fz")["note"])

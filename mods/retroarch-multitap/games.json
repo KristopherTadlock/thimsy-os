@@ -5813,7 +5813,7 @@
   },
   {
    "core": "Beetle PSX HW",
-   "game": "Ganbare Nippon! Olympic 2000 (Japan).cue",
+   "game": "Ganbare Nippon! Olympic 2000 (Japan)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
    },
@@ -5863,7 +5863,7 @@
   },
   {
    "core": "Beetle PSX HW",
-   "game": "International Track & Field 2 (Europe).cue",
+   "game": "International Track & Field 2 (Europe)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
    },
@@ -5873,7 +5873,7 @@
   },
   {
    "core": "Beetle PSX HW",
-   "game": "International Track & Field 2000 (USA).cue",
+   "game": "International Track & Field 2000 (USA)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
    },
@@ -6477,7 +6477,7 @@
   },
   {
    "core": "Beetle PSX HW",
-   "game": "NCAA March Madness '98 (USA).cue",
+   "game": "NCAA March Madness '98 (USA)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled",
     "beetle_psx_hw_enable_multitap_port2": "enabled"
@@ -7932,7 +7932,7 @@
   },
   {
    "core": "PCSX-ReARMed",
-   "game": "Ganbare Nippon! Olympic 2000 (Japan).cue",
+   "game": "Ganbare Nippon! Olympic 2000 (Japan)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
    },
@@ -7982,7 +7982,7 @@
   },
   {
    "core": "PCSX-ReARMed",
-   "game": "International Track & Field 2 (Europe).cue",
+   "game": "International Track & Field 2 (Europe)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
    },
@@ -7992,7 +7992,7 @@
   },
   {
    "core": "PCSX-ReARMed",
-   "game": "International Track & Field 2000 (USA).cue",
+   "game": "International Track & Field 2000 (USA)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
    },
@@ -8562,7 +8562,7 @@
   },
   {
    "core": "PCSX-ReARMed",
-   "game": "NCAA March Madness '98 (USA).cue",
+   "game": "NCAA March Madness '98 (USA)",
    "options": {
     "pcsx_rearmed_multitap": "ports 1 and 2"
    },
@@ -9982,7 +9982,7 @@
   },
   {
    "core": "SwanStation",
-   "game": "Ganbare Nippon! Olympic 2000 (Japan).cue",
+   "game": "Ganbare Nippon! Olympic 2000 (Japan)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
    },
@@ -10032,7 +10032,7 @@
   },
   {
    "core": "SwanStation",
-   "game": "International Track & Field 2 (Europe).cue",
+   "game": "International Track & Field 2 (Europe)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
    },
@@ -10042,7 +10042,7 @@
   },
   {
    "core": "SwanStation",
-   "game": "International Track & Field 2000 (USA).cue",
+   "game": "International Track & Field 2000 (USA)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
    },
@@ -10612,7 +10612,7 @@
   },
   {
    "core": "SwanStation",
-   "game": "NCAA March Madness '98 (USA).cue",
+   "game": "NCAA March Madness '98 (USA)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "BothPorts"
    },

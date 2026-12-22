@@ -448,8 +448,9 @@ class Wiring(dual.Sections):
         """A player 3 pad unplugged dropped player 1's chord, browser drag and policy key."""
         release = self.body(self.manager(), "void GamepadManager::releaseDevice(int fd) {")
         self.seq(release, "wasPlayerOne = mit != mMembers.end() && mit->second.slot == 1;", "unregisterMemberNode(fd);",
-                 "if (!wasPlayerOne) return;", "mBrowserMode->inputLost();", "mTriggerGate.releasePolicyKeys(",
-                 "resetTriggerGate();")
+                 "if (wasPlayerOne) playerOneInputLost(droveTrigger);")
+        lost = self.body(self.manager(), "void GamepadManager::playerOneInputLost(bool droveTrigger) {")
+        self.seq(lost, "mBrowserMode->inputLost();", "mTriggerGate.releasePolicyKeys(", "resetTriggerGate();")
 
     def test_gp10_a_restart_in_a_runner_session_keeps_the_session(self):
         manager = self.manager()

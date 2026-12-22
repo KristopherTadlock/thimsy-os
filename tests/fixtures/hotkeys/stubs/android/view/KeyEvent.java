@@ -43,8 +43,6 @@ public class KeyEvent {
     private final int mCode;
     private final int mMeta;
     private final int mRepeat;
-    private final int mDeviceId;
-    private final int mSource;
 
     public KeyEvent(long downTime, long eventTime, int action, int code, int repeat, int metaState,
             int deviceId, int scancode, int flags, int source) {
@@ -52,8 +50,6 @@ public class KeyEvent {
         mCode = code;
         mMeta = metaState;
         mRepeat = repeat;
-        mDeviceId = deviceId;
-        mSource = source;
     }
 
     public static int keyCodeFromString(String name) {
@@ -64,6 +60,4 @@ public class KeyEvent {
     public final int getKeyCode() { return mCode; }
     public final int getMetaState() { return mMeta; }
     public final int getRepeatCount() { return mRepeat; }
-    public final int getDeviceId() { return mDeviceId; }
-    public final int getSource() { return mSource; }
 }

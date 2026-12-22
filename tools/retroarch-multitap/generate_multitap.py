@@ -78,10 +78,15 @@ GAME_RE = re.compile(r"\bgame\s*\(", re.S)
 NAME_RE = re.compile(r'^\s*name\s+"((?:[^"\\]|\\.)*)"', re.M)
 COMMENT_RE = re.compile(r'^\s*comment\s+"((?:[^"\\]|\\.)*)"', re.M)
 USERS_RE = re.compile(r'^\s*users\s+"?(\d+)"?', re.M)
+# A few entries are named for their file ("NCAA March Madness '98 (USA).cue"). RetroArch names a
+# per-game file after the content's file name without its extension, so a row that kept it would
+# write "<title>.cue.opt", which nothing reads (review PROV-3).
+CONTENT_EXT_RE = re.compile(r"\.(?:cue|bin|chd|iso|img|m3u)$", re.I)
 
 
 def dat_games(text):
-    """(name, users) for every game entry in a libretro-database .dat file."""
+    """(name, users) for every game entry in a libretro-database .dat file,
+    the name without a disc image's extension (CONTENT_EXT_RE)."""
     out = []
     starts = [m.start() for m in GAME_RE.finditer(text)]
     starts.append(len(text))
@@ -91,7 +96,7 @@ def dat_games(text):
         users = USERS_RE.search(entry)
         if name and users:
             unescaped = name.group(1).replace("\\\\", "\x00").replace('\\"', '"').replace("\x00", "\\")
-            out.append((unescaped, int(users.group(1))))
+            out.append((CONTENT_EXT_RE.sub("", unescaped), int(users.group(1))))
     return out
 
 
