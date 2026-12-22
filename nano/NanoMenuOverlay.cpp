@@ -3059,6 +3059,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     break;
                 case nanoseam::overlaylaunch::Closed::Refused:
                     ALOGW("overlay: switch to %s refused: %s", pkg.c_str(), closeWhy.c_str());
+                    if (mLaunchGen.load() != launchGen) return;   // a newer launch owns the screen and the guard
                     property_set("sys.gammaos.nano.killing", "0");
                     overlaySwitchRefused(game, held, old);
                     return;
@@ -3206,8 +3207,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     property_set("service.bootanim.nano_retroarch", "0");
                     setLaunchRomPath("");
                     property_set("sys.gammaos.nano.killing", "0");
+                    if (parkOld) overlaySwitchRefused(game, held, old);   // nothing was parked: it is still held
                 }
-                if (parkOld) overlaySwitchRefused(game, held, old);   // nothing was parked: it is still held
                 return;
             }
         }

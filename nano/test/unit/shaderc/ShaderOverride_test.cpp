@@ -285,3 +285,26 @@ TEST(ShaderOverride, TheRowsTakeThisPresetsValuesOrItsOwnFile) {
     EXPECT_EQ(source("", GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_DEFAULTS);
     EXPECT_EQ(source(nullptr, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_DEFAULTS);
 }
+
+// A preset's row from outside: no "nan", no "inf", nothing past +-1e9, and never more steps than a held
+// button could walk through.
+TEST(ShaderParamMeta, NumbersFromAPresetAreBounded) {
+    auto parse = [](const std::string& line, gs_param_meta* m) {
+        memset(m, 0, sizeof(*m));
+        return gs_param_meta_parse(line.data(), line.size(), m);
+    };
+    gs_param_meta m;
+    ASSERT_EQ(parse("A|Name|0.5|0.0|1.0|0.05", &m), 1);
+    EXPECT_FLOAT_EQ(m.initial, 0.5f);
+    EXPECT_FLOAT_EQ(m.step, 0.05f);
+    ASSERT_EQ(parse("A|Name|nan|-inf|inf|nan", &m), 1);
+    EXPECT_FLOAT_EQ(m.initial, 0.0f);
+    EXPECT_FLOAT_EQ(m.min, 0.0f);
+    EXPECT_FLOAT_EQ(m.max, 0.0f);
+    EXPECT_FLOAT_EQ(m.step, 0.01f);
+    ASSERT_EQ(parse("A|Name|0|-1e30|1e30|1", &m), 1);
+    EXPECT_FLOAT_EQ(m.min, -1e9f);
+    EXPECT_FLOAT_EQ(m.max, 1e9f);
+    ASSERT_EQ(parse("A|Name|0|0|100|0.0000001", &m), 1);
+    EXPECT_FLOAT_EQ(m.step, 0.01f);
+}

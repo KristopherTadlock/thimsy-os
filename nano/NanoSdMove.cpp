@@ -3831,9 +3831,11 @@ static bool sdFlycastCfgFollow(const std::map<std::string, std::string>& dirs) {
 // folder (ARMSX2 sets that path itself when it starts).
 // From ARMSX2's own folder on the card ("armsx2-twin") its resources came along, so they follow too, and
 // armsx2-settings.json (which may name folders by full path) follows with the inis.
-static void sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
+// false: one of its files could not be changed.
+static bool sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
     const std::string from = sdEmuDir(dirs, "armsx2-from"), to = sdEmuDir(dirs, "armsx2");
-    if (from.empty() || to.empty()) return;
+    if (from.empty() || to.empty()) return true;
+    bool ok = true;
     const bool twin = !sdEmuDir(dirs, "armsx2-twin").empty();
     const std::string bios = std::string(appdef::kArmsx2DefDir) + "/bios";
     for (const char* ini : kArmsx2IniFiles) {
@@ -3843,16 +3845,17 @@ static void sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
             *t = n;
             return true;
         });
-        if (err && err != ENOENT) ALOGW("sdmove: ARMSX2's %s: %s", ini + 1, strerror(err));
+        if (err && err != ENOENT) { ALOGW("sdmove: ARMSX2's %s: %s", ini + 1, strerror(err)); ok = false; }
     }
-    if (!twin) return;
+    if (!twin) return ok;
     const int err = nanora::raEditFile(to + "/armsx2-settings.json", [&](std::string* t) {
         const std::string n = armsx2RewriteJson(*t, from, to);
         if (n == *t) return false;
         *t = n;
         return true;
     });
-    if (err && err != ENOENT) ALOGW("sdmove: ARMSX2's armsx2-settings.json: %s", strerror(err));
+    if (err && err != ENOENT) { ALOGW("sdmove: ARMSX2's armsx2-settings.json: %s", strerror(err)); ok = false; }
+    return ok;
 }
 
 // Worker thread, after a clean copy: points a group's emulator at its folder on the card.
@@ -3867,7 +3870,7 @@ bool NanoMenu::fileJobRelocate(int group) {
     if (mFileJobKind == 5) {   // Overwrite on SD Card: the restored settings files name the internal folders
         if (group == kGroupRetroArch) return retroarchFolderRewrite();
         if (group == kGroupFlycast) return sdFlycastCfgFollow(mSdMoveEmuDirs);
-        if (group == kGroupArmsx2) sdArmsx2IniFollow(mSdMoveEmuDirs);
+        if (group == kGroupArmsx2) return sdArmsx2IniFollow(mSdMoveEmuDirs);
         return true;
     }
     if (mFileJobKind != 4) return true;
@@ -3942,10 +3945,10 @@ bool NanoMenu::fileJobRelocate(int group) {
             if (it == mSdMoveEmuDirs.end()) return true;
             sdStopIfRunning("com.armsx2");
             sdMkdirs(it->second);
+            // Its files on the card first, as Flycast's.
             std::string prefs;
-            if (!sdPrefsToEdit(kArmsx2Prefs, &prefs)) return false;
+            if (!sdArmsx2IniFollow(mSdMoveEmuDirs) || !sdPrefsToEdit(kArmsx2Prefs, &prefs)) return false;
             if (!sdPrefsSet(&prefs, "systemDir", it->second) || !sdWriteAppFile(kArmsx2Prefs, prefs)) return false;
-            sdArmsx2IniFollow(mSdMoveEmuDirs);
             if (!sdEmuDir(mSdMoveEmuDirs, "armsx2-twin").empty())
                 ALOGI("sdmove: ARMSX2 now uses %s; its old folder %s on the card was kept (delete it when sure)",
                       it->second.c_str(), sdEmuDir(mSdMoveEmuDirs, "armsx2-from").c_str());

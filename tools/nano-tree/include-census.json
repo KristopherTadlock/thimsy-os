@@ -81,6 +81,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:zlib:zlib.h",
     "nano:LibretroRunner.h",
+    "nano:NanoAtomicFile.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -539,6 +540,7 @@
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoJson.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -1386,6 +1388,7 @@
     "nano:NanoDsLayout.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
+    "nano:NanoImageCap.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
@@ -1580,6 +1583,7 @@
   "NanoMenuScraper.cpp": {
    "includes": [
     "nano:NanoI18n.h",
+    "nano:NanoImageCap.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
     "nano:NanoScrapePlan.h",

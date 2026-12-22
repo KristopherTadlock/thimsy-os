@@ -5775,12 +5775,15 @@ private:
     static void parseAssHeader(const std::string& codecPrivate, const std::string& codecId, VidSubTrk& out);
     static void parseAssEvent(const std::string& rawBlock, const std::map<std::string, AssStyle>& styles,
                               int wrapStyle, int fileOrder, VidCue& c);
-    // Lazy MKV subtitle cue load (see vidLoadMkvSubCues): the bg worker fills mVidSubLoadCues then flips
-    // mVidSubLoadReady; the render thread moves it into the track and clears busy. One load at a time.
-    std::atomic<bool>   mVidSubLoadBusy{false};
-    std::atomic<bool>   mVidSubLoadReady{false};
-    int                 mVidSubLoadIdx = -1;
-    std::vector<VidCue> mVidSubLoadCues;
+    // Lazy MKV subtitle cue load (see vidLoadMkvSubCues): the worker fills an object of its own and flips
+    // ready; the render thread moves the cues into the track. One load at a time; opening another title
+    // lets go of it (vidBeginOpen), so a worker still reading the title before never reaches this one's.
+    struct VidSubLoad {
+        std::atomic<bool>   ready{false};
+        int                 idx = -1;
+        std::vector<VidCue> cues;
+    };
+    std::shared_ptr<VidSubLoad> mVidSubLoad;      // render thread only
     void vidSetAudioTrack(int ordinal);             // switch the active audio track (re-opens mVidAudio)
     void vidOpenTitleAudio(const std::string& file);   // open audio for a NON-.ts title (mVidAudio)
     // (vidOpenTitle is now vidOpenTitleRun above - runs on the open worker thread)

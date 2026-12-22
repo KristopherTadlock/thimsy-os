@@ -2156,15 +2156,17 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
     if (subIdx < 0 || subIdx >= (int)mVidSubTracks.size()) return;
     const VidSubTrk& tk = mVidSubTracks[subIdx];
     if (tk.mkvNum < 0 || !tk.cues.empty()) return;                 // not MKV-lazy, or already loaded
-    if (mVidSubLoadBusy.exchange(true, std::memory_order_acq_rel)) return;   // another load in flight
+    if (mVidSubLoad) return;                                       // another load in flight
     std::string file = tk.file; int mkvNum = tk.mkvNum; bool isAss = tk.mkvAss;
     // Snapshot the (immutable, render-thread-written) ASS style table into the closure. The worker must
     // NEVER index mVidSubTracks - the render thread may resize it while the worker runs.
     bool assParsed = tk.assParsed; int wrapStyle = tk.assWrapStyle;
     std::map<std::string, AssStyle> styles = tk.assStyles;
-    mVidSubLoadReady.store(false, std::memory_order_release);
-    std::thread([this, file, mkvNum, isAss, subIdx, assParsed, wrapStyle, styles]() {
-        std::vector<VidCue> cues;
+    auto load = std::make_shared<VidSubLoad>();
+    load->idx = subIdx;
+    mVidSubLoad = load;
+    std::thread([load, file, mkvNum, isAss, assParsed, wrapStyle, styles]() {
+        std::vector<VidCue>& cues = load->cues;
         int fd = ::open(file.c_str(), O_RDONLY);
         if (fd >= 0) {
             struct stat st;
@@ -2193,21 +2195,18 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
             }
             ::close(fd);
         }
-        mVidSubLoadCues = std::move(cues);
-        mVidSubLoadIdx = subIdx;
-        mVidSubLoadReady.store(true, std::memory_order_release);   // render thread publishes + clears busy
+        load->ready.store(true, std::memory_order_release);   // the render thread publishes it
     }).detach();
 }
 
 // Render thread: adopt a finished lazy MKV sub-cue load into its track. Called each frame from videoTick.
 void NanoMenu::vidPublishMkvSubCues() {
-    if (!mVidSubLoadReady.load(std::memory_order_acquire)) return;
-    int idx = mVidSubLoadIdx;
+    if (!mVidSubLoad || !mVidSubLoad->ready.load(std::memory_order_acquire)) return;
+    const std::shared_ptr<VidSubLoad> load = std::move(mVidSubLoad);
+    mVidSubLoad.reset();
+    const int idx = load->idx;
     if (idx >= 0 && idx < (int)mVidSubTracks.size())
-        mVidSubTracks[idx].cues = std::move(mVidSubLoadCues);
-    mVidSubLoadCues.clear();
-    mVidSubLoadReady.store(false, std::memory_order_release);
-    mVidSubLoadBusy.store(false, std::memory_order_release);
+        mVidSubTracks[idx].cues = std::move(load->cues);
     if (idx >= 0 && idx < (int)mVidSubTracks.size() && mVidSubTracks[idx].cues.empty())
         vidShowTransient(trDyn("No subtitles found"), 1600.0f);
 }
@@ -2702,6 +2701,9 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     }
     vidCloseTitleAudio();   // stop any prior demux/audio (it feeds mVideoTest) before freeing it
     if (mVideoTest) { vidAsyncFree(mVideoTest); mVideoTest = nullptr; }   // never block the render thread on teardown
+    mVidSubLoad.reset();        // a subtitle load of the title before is not this one's
+    vidFreeChapterThumbs();     // nor are its chapters, and their previews go with them
+    mVidChapters.clear();
 
     mVidIsStream = p.isStream;
     mVidPending = p;
@@ -2769,8 +2771,6 @@ void NanoMenu::vidSpawnOpenWorker() {
 void NanoMenu::vidAdoptOpen() {
     mVidAudioStarted = false;
     mVidPlaying = true;
-    mVidSubLoadBusy.store(false, std::memory_order_release);   // clear any abandoned lazy sub-cue load
-    mVidSubLoadReady.store(false, std::memory_order_release);
     double startPos = 0.0;
     bool prompting = false;
     if (!mVidIsStream) {

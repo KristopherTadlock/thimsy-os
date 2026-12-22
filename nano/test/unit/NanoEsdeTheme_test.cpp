@@ -183,6 +183,42 @@ TEST(EsdeTheme, CancelStopsTheLoad) {
 
 // ---- real themes: the limits and confinement must not change how they parse --------------------
 
+// Numbers are finite and within +-10000, whatever the file says.
+TEST(EsdeThemeLimits, NumbersAreFiniteAndBounded) {
+    const std::string dir = tempTheme("numbers");
+    writeFile(dir + "/theme.xml",
+              "<theme><view name=\"system\"><text name=\"t\"><pos>nan 1e30</pos><size>0.5 -inf</size>"
+              "<fontSize>inf</fontSize><lineSpacing>1.5</lineSpacing></text></view></theme>");
+    Theme t;
+    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
+    const Element* e = t.element("system", "text", "t");
+    ASSERT_NE(e, nullptr);
+    EXPECT_FLOAT_EQ(e->getPair("pos", 0, 7), 0.0f);
+    EXPECT_FLOAT_EQ(e->getPair("pos", 1, 7), 10000.0f);
+    EXPECT_FLOAT_EQ(e->getPair("size", 0, 7), 0.5f);
+    EXPECT_FLOAT_EQ(e->getPair("size", 1, 7), 0.0f);
+    ASSERT_NE(e->get("fontSize"), nullptr);
+    EXPECT_FLOAT_EQ(e->get("fontSize")->f, 0.0f);
+    EXPECT_FLOAT_EQ(e->get("lineSpacing")->f, 1.5f);
+    removeTree(dir);
+}
+
+// One view keeps its first 2000 elements; a later rule for one of those still applies.
+TEST(EsdeThemeLimits, AViewKeepsTwoThousandElements) {
+    const std::string dir = tempTheme("elements");
+    std::string xml = "<theme><view name=\"system\">";
+    for (int i = 0; i < 2100; i++) xml += "<text name=\"t" + std::to_string(i) + "\"><text>a</text></text>";
+    xml += "<text name=\"t0\"><text>b</text></text></view></theme>";
+    writeFile(dir + "/theme.xml", xml);
+    Theme t;
+    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
+    EXPECT_NE(t.element("system", "text", "t1999"), nullptr);
+    EXPECT_EQ(t.element("system", "text", "t2000"), nullptr);
+    ASSERT_NE(t.element("system", "text", "t0"), nullptr);
+    EXPECT_EQ(t.element("system", "text", "t0")->getS("text", ""), "b");
+    removeTree(dir);
+}
+
 namespace {
 
 struct ParseHash {
