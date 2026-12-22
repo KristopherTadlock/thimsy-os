@@ -2398,3 +2398,8 @@ Reported on test 54: Joey64 won't open ("games launch in the nano menus"; suspec
   - Status 2026-12-21 (a note, not a decision): not done yet, on purpose. Build 8 is in the series (`THIMSY_BUILD=8`, patch 0012) but has no built, signed APK or sha256, so `mods/added-apps.txt` still pins the complete thimsy7 until build 8 is built with build 7's key and mirrored in `app-mirror-2`; then thimsy8 is pinned with its real sha256. Until then the image's YabaSanshiro 2 lacks patch 0012. `tests/unit/test_padmerge56.py` pins exactly this state and fails on the day thimsy8 is pinned, as a prompt to update the test and docs.
 - Owner 2026-12-20: "Abandon linux-next work" (padmerge56 only after that).
 - Owner 2026-12-21, on the RetroArch multitap list: "Audit the list with high effort", "I prefer multitap off by default", clarified "No it should only be Enabled when the game supports it." (Multitap off per game by default, no global toggle; enabled only for audited simultaneous 3+ titles. Table 3,642 -> 1,394 rows.)
+- Owner 2026-12-21, on the four questions left open by the review fixes: "Yes, take recommended for the open questions and push to PR 145." Recommended was to keep the behaviour as built:
+  - Brave and Fulguris stay player-1-only (menu rows in `players.txt`).
+  - YabaSanshiro 2 stays on thimsy7 until build 8 is built, signed and mirrored; then thimsy8 is pinned.
+  - The "All 16 players are taken" notice shows only where Nano can draw it, translated.
+  - A Controller Enable value of "true" stored by an older build shows Off and is switched On once (release note; no migration).
