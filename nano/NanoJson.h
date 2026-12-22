@@ -13,6 +13,7 @@
 #pragma once
 
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -117,8 +118,10 @@ public:
 };
 
 // Parse JSON text into *out. Returns true on success, false on any syntax
-// error (out may be left partially populated; callers should discard on false).
-bool parse(const std::string& text, Value* out);
+// error (out may be left partially populated; callers should discard on false)
+// or when the text holds more than maxValues values: a Value is about 100
+// bytes, so "[0,0,..." of a few MB from another app's file would take hundreds.
+bool parse(const std::string& text, Value* out, size_t maxValues = SIZE_MAX);
 
 // Serialize a Value to JSON text. pretty => 2-space indented, one member/element
 // per line; otherwise compact. A non-finite number (no JSON form) is written as null.
