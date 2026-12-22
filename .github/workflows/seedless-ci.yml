@@ -1,0 +1,87 @@
+# SCRATCH, never merged: SeedlessDS as a Buildroot package, through linux/build.sh.
+name: Seedless CI
+
+on:
+  push:
+    branches: [linux-seedless-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seedless-ci-${{ github.sha }}
+
+env:
+  THIMSY_GUARD_LOAD_MAX: "100"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      hash: ${{ steps.p.outputs.hash }}
+      build: ${{ steps.p.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: cat ci/plan | tee -a "$GITHUB_OUTPUT"
+
+  hash:
+    needs: plan
+    if: needs.plan.outputs.hash == 'yes'
+    name: SeedlessDS tarball (${{ matrix.run }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/hash.sh
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build != '[]'
+    name: Packages for ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.build) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /home/runner/work-thimsy/dl
+            /home/runner/work-thimsy/build/ccache
+          key: seedless-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: seedless-ci-
+      - name: Build the packages
+        id: build
+        timeout-minutes: 325
+        run: bash ci/build.sh ${{ matrix.target }}
+      - name: Pack the caches
+        if: always()
+        run: bash ci/pack-cache.sh
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            /home/runner/work-thimsy/dl
+            /home/runner/work-thimsy/build/ccache
+          key: seedless-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-${{ matrix.target }}-${{ github.run_attempt }}
+          path: /home/runner/report
+          retention-days: 7
