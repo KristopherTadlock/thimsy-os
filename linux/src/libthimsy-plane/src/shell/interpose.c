@@ -1956,6 +1956,7 @@ static void note_game_plane_locked(const tp_atomic_scan* sc) {
     if (sc->plane != 0) {
         if (sc->plane != tp_g.show_plane) tp_g.show_crtc_prop = 0;
         tp_g.show_plane = sc->plane;
+        if (sc->game_crtc != 0) tp_g.crtc_id = sc->game_crtc; /* the CPU menu asks for its mode first */
         tp_g.show_fb_prop = sc->fb_prop;
         if (sc->crtc_prop != 0) tp_g.show_crtc_prop = sc->crtc_prop;
     } else if (sc->plane_off) {

@@ -17,13 +17,18 @@
   keyboard bridge (the keys Nano reads, CU-KEYBOARD);
 - features/sdl.fragment puts Thimsy's SDL in every tier, and nothing selects Buildroot's SDL2.
 
-Nothing here compiles C or reaches SDL's upstream sources: the series were checked against the
-release tags with git apply and GNU patch when written (CU-SDL-PATCH-9).
+Only the pure core file is compiled here (its plane rules, against the plane hook's fixture), and
+nothing reaches SDL's upstream sources: the series were checked against the release tags with git
+apply and GNU patch when written (CU-SDL-PATCH-9).
 """
 from __future__ import annotations
 
+import ctypes
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -230,6 +235,54 @@ class GlueTest(unittest.TestCase):
     def test_plane_zpos_is_the_ranges_minimum(self):
         plane = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_plane.c")
         self.assertIn("pd->zpos = pr->count_values >= 1 ? (int)pr->values[0] : (int)props->prop_values[k];", plane)
+
+    def test_plane_left_unturned(self):
+        # The kernel keeps a plane's rotation when it goes off; the Quick Menu or Nano may use it next.
+        for name in SERIES:
+            plane = new_file(name, KMS + "SDL_kmsdrm_thimsy_plane.c")
+            off = plane[plane.index("void THIMSY_PlaneOff("):]
+            self.assertIn("d->AtomicAddProperty(req, pl->plane_id, pl->rotation, DRM_MODE_ROTATE_0);",
+                          off[:off.index("\n}\n")], name)
+
+    @unittest.skipIf(sys.platform == "win32" or shutil.which("cc") is None, "no C compiler")
+    def test_plane_rules_are_the_hooks(self):
+        """The core file, compiled, gives the answers the hook's own tests expect of its rules
+        (libthimsy-plane/tests/fixtures/turn_planes.txt)."""
+        class PlaneDesc(ctypes.Structure):
+            _fields_ = [("id", ctypes.c_uint32), ("possible_crtcs", ctypes.c_uint32), ("type", ctypes.c_int),
+                        ("rotations", ctypes.c_uint64), ("format_ok", ctypes.c_int), ("zpos", ctypes.c_int)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in ("SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c"):
+                (Path(tmp) / f).write_text(new_file("sdl3", KMS + f), encoding="utf-8")
+            so = Path(tmp) / "core.so"
+            subprocess.run(["cc", "-DSDL_THIMSY", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", "-o", str(so),
+                            str(Path(tmp) / "SDL_kmsdrm_thimsy_core.c"), "-lm"], check=True)
+            core = ctypes.CDLL(str(so))
+        core.THIMSY_DrmRotationBit.restype = ctypes.c_uint64
+        ran = {"rotation": 0, "modifier": 0, "planes": 0}
+        text = (PLANE / "tests" / "fixtures" / "turn_planes.txt").read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if not line or line.startswith("#") or " hook " in line:
+                continue
+            kind, rest = line.split(" ", 1)
+            args, want = (s.split() for s in rest.split("->"))
+            if kind == "rotation":
+                bit = core.THIMSY_DrmRotationBit(int(args[0]))
+                got = ["%x" % (bit if bit & int(args[1], 16) else 0)]
+            elif kind == "modifier":
+                got = [str(core.THIMSY_ModifierUsable(ctypes.c_uint64(int(args[0], 16)), int(args[1]), int(args[2])))]
+            else:
+                rows = [a.split("/") for a in args[3:]]
+                planes = (PlaneDesc * len(rows))(*(
+                    PlaneDesc(int(i), int(crtcs, 16), int(t), int(rot, 16), 1, int(z)) for i, t, crtcs, rot, z in rows))
+                order = (ctypes.c_int * 8)()
+                bit = ctypes.c_uint64(core.THIMSY_DrmRotationBit(int(args[1])))
+                n = core.THIMSY_RankPlanes(planes, len(rows), int(args[0]), bit, order, 8)
+                got = [str(planes[order[k]].id) for k in range(n)] or ["none"]
+            ran[kind] += 1
+            self.assertEqual(got, want, line)
+        self.assertTrue(all(ran.values()), ran)
 
     def test_plane_rotation_reads_back_as_the_panels(self):
         """SDL's rotating plane holds a picture-oriented buffer, so the hook's

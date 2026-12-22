@@ -1159,8 +1159,8 @@ new file mode 100644
 +   waiting_for_flip, as its legacy flips pass). */
 +int THIMSY_PlaneFlip(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, uint32_t fb_id, void *user_data);
 +
-+/* Takes the plane off the CRTC with a blocking commit and frees the mode blob, before SDL puts the
-+   CRTC's old framebuffer back with its legacy set-CRTC. */
++/* Takes the plane off the CRTC with a blocking commit, its rotation back at none, and frees the mode
++   blob, before SDL puts the CRTC's old framebuffer back with its legacy set-CRTC. */
 +void THIMSY_PlaneOff(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl);
 +
 +#endif /* SDL_kmsdrm_thimsy_plane_h_ */
@@ -1168,7 +1168,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c b/src/video/kmsdrm/SDL_k
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,365 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1520,6 +1520,8 @@ new file mode 100644
 +        if (req) {
 +            d->AtomicAddProperty(req, pl->plane_id, pl->fb, 0);
 +            d->AtomicAddProperty(req, pl->plane_id, pl->crtc, 0);
++            /* The kernel keeps it on the plane, and whoever uses the plane next may not set it. */
++            d->AtomicAddProperty(req, pl->plane_id, pl->rotation, DRM_MODE_ROTATE_0);
 +            d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
 +            d->AtomicFree(req);
 +        }
