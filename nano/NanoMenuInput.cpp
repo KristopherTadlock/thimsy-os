@@ -796,6 +796,12 @@ void NanoMenu::tickNavRepeat() {
     // through the handle* functions, so they benefit from auto-repeat
     // just like the XMB list.
     if (mWaitForRelease || mNavRepeatHold) return;
+    // These took the screen while the direction was held, and the first four take its release too: it
+    // would go on stepping the menu behind them. (Pop-ups, notices and the button map end it as they open.)
+    if (mGpCaptureActive || mGpTestActive || mGpCalibActive || mCpActive || mPspClockOn || mPspClockReveal > 0.0f) {
+        navRelease(NavDir::None);
+        return;
+    }
 
     const int64_t now = android::uptimeMillis();
 
@@ -2403,6 +2409,11 @@ void NanoMenu::functionHomeHeld() {
         overlayQuitToHome();
         return;
     }
+    // A dialog is cancelled as Back cancels it, not just hidden: a slider or colour goes back to its saved
+    // value, a question gets its No. Twice, as an update package's confirm goes back to its list first.
+    // An update being downloaded or prepared keeps its dialog, and Home does nothing, as Back does.
+    for (int i = 0; i < 2 && mPs3DlgActive; i++) closePs3Dialog(false);
+    if (mPs3DlgActive && otaInProgress()) return;
     if (mVidActive) closeVideoPlayer();
     if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
     if (mPvActive) closePhotoViewer();
@@ -3545,14 +3556,16 @@ void NanoMenu::pollInput() {
             // switch, EV_SW SW_TABLET_MODE. The defaults match the KEY_F12 devices exactly.
             // slideVal: 1 = engaged (rotated / clock open), 0 = released. EV_KEY auto-repeat
             // (value 2) is not a state change and is ignored; an EV_SW switch has no repeat.
-            const int trigType = property_get_int32("persist.gammaos.rotate.key_type", EV_KEY);
-            const int trigCode = property_get_int32("persist.gammaos.rotate.key_code", 88);
-            const int trigActive = property_get_int32("persist.gammaos.rotate.key_active", 1);
+            // Asked for a key or a switch only: sticks and touch report hundreds of times a second.
             bool slideTrigger = false; int slideVal = 0;
-            if (ev.type == trigType && ev.code == trigCode
-                && !(trigType == EV_KEY && ev.value == 2)) {
-                slideTrigger = true;
-                slideVal = (ev.value == trigActive) ? 1 : 0;
+            if ((ev.type == EV_KEY && ev.value != 2) || ev.type == EV_SW) {
+                const int trigType = property_get_int32("persist.gammaos.rotate.key_type", EV_KEY);
+                const int trigCode = property_get_int32("persist.gammaos.rotate.key_code", 88);
+                const int trigActive = property_get_int32("persist.gammaos.rotate.key_active", 1);
+                if (ev.type == trigType && ev.code == trigCode) {
+                    slideTrigger = true;
+                    slideVal = (ev.value == trigActive) ? 1 : 0;
+                }
             }
             // Device filter: when persist.gammaos.rotate.dev_name names a specific
             // input device, only honour the slide from the fd whose EVIOCGNAME matches.
@@ -3916,7 +3929,7 @@ void NanoMenu::pollInput() {
                     // One list step per detent, driven directly so a concurrently held d-pad
                     // direction's auto-repeat is not disturbed. Respect the PSP-clock input block.
                     // The touch keyboard has nothing to scroll (a step would swap in the controller one).
-                    if (!(mPspClockOn || mPspClockReveal > 0.0f) && !(mOskActive && mOsk.touch)) {
+                    if (!(mPspClockOn || mPspClockReveal > 0.0f) && !(mOskActive && mOsk.touch) && !dockNoticeShowing()) {
                         if (ev.value > 0) handleUp(); else handleDown();
                     }
                     mCursorVisible = true;
@@ -3946,7 +3959,8 @@ void NanoMenu::pollInput() {
                     if (ev.code == BTN_RIGHT) {
                         if (mSetupWizardActive) handleSetupBack(); else handleBack();
                     } else if (mPs3Xmb && !mOskActive && !mSetupWizardActive && !mBiosDlgActive
-                               && !mEsdeViewerActive && !mEsdeInfoActive) {
+                               && !mEsdeViewerActive && !mEsdeInfoActive && !bmapActive()
+                               && !(mPspClockOn || mPspClockReveal > 0.0f)) {
                         openXmbOpt();   // middle = options
                     }
                 }
@@ -4102,6 +4116,15 @@ void NanoMenu::pollInput() {
                 if (ev.value == 1) biosDlgKey(ev.code);
                 continue;
             }
+            // The PSP clock covers the menu, so no press reaches what is behind it (navPress and
+            // handleSelect refuse theirs too): Back popped a level, L1 and R1 paged, Select searched,
+            // all unseen. The function button, Power and Volume go on, and Back where it lowers the
+            // overlay the clock itself raised over a game.
+            if ((mPspClockOn || mPspClockReveal > 0.0f) && ev.type == EV_KEY && ev.value == 1
+                && ev.code != KEY_POWER && ev.code != KEY_VOLUMEUP && ev.code != KEY_VOLUMEDOWN
+                && ev.code != KEY_F10 && ev.code != BTN_MODE
+                && !(mPspClockRaisedOverlay && (ev.code == KEY_BACK || ev.code == BTN_EAST || ev.code == KEY_ESC)))
+                continue;
             // Track SELECT button state; in XMB mode, press refreshes game lists
             if (ev.type == EV_KEY && ev.code == BTN_SELECT) {
                 if (ev.value == 1) {
@@ -4639,6 +4662,9 @@ void NanoMenu::pollInput() {
                         // Pure PS3 XMB: L1 fast page-skips up through the focused item list.
                         if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(-1); break; }
+                        // The rest is the old text menus' own: on the themes only a dialog, an option menu or
+                        // a player reaches it, and it changed the saved menu mode behind that.
+                        if (mPs3Xmb) break;
                         // Shut any open Settings sub-screen before leaving XMB
                         // so its scan thread exits instead of churning in bg.
                         if (mMenuState == MENU_WIFI) closeWifiScreen();
@@ -4687,6 +4713,7 @@ void NanoMenu::pollInput() {
                         // Pure PS3 XMB: R1 fast page-skips down through the focused item list.
                         if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(+1); break; }
+                        if (mPs3Xmb) break;   // as L1: it turned Quick Resume on or off behind a dialog or a video
                         // Quick Resume's R1 toggle, only where the platform has it
                         // (Cap::QuickResume, as its rows); elsewhere R1 does nothing here.
                         if (menurows::quickResumeSwitchShown(mRowCaps)) {
