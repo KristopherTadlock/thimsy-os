@@ -3965,8 +3965,7 @@ static void scenario_turn_fd_two_numbers(void) {
     CHECK(thimsy_plane_turn_fd(b, THIMSY_TURN_OFF) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
           "the one that showed the last frame closed: still shown");
     v.g.fd = a;
-    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the first goes on:
-%s", fk_log());
+    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the first goes on:\n%s", fk_log());
     CHECK(thimsy_plane_turn_fd(a, THIMSY_TURN_OFF) == 0 && fk_plane_fb(CLUSTER0) == 0 &&
               fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0,
           "both: given back");

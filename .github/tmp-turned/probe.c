@@ -236,6 +236,11 @@ int main(int argc, char **argv)
     if (SDL_Init(SDL_INIT_VIDEO)) { SAY("NO VIDEO: %s", SDL_GetError()); return 9; }
 #endif
     SAY("video driver %s", SDL_GetCurrentVideoDriver());
+#ifdef USE_SDL3
+    SDL_HideCursor();
+#else
+    SDL_ShowCursor(SDL_DISABLE);
+#endif
     if (getenv("PROBE_LATE") || getenv("PROBE_ONE")) dlopen("libvulkan.so.1", RTLD_NOW); /* SDL_Quit unloads its own */
     if (getenv("PROBE_TWICE") || getenv("PROBE_ONE")) { /* the instance outlives a window: SDL's docs want a reference of our own */
 #ifdef USE_SDL3
