@@ -78,6 +78,16 @@ jobs:
           MAKEFLAGS: -k
         run: tests/run.sh cxx
 
+      # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
+      # devices, a pad that drops out in a game, a restart. After the C++ suites, which build it.
+      - name: thimsy-padd on the kernel's input devices
+        run: |
+          sudo modprobe -a uinput uhid hid-generic
+          make -C libthimsy -j2 all
+          make -C linux/src/thimsy-padd -j2 all
+          sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py \
+            "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$HOME/.cache/thimsy/libthimsy/rel/thimsy-prop"
+
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         run: |
           cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \

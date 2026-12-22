@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -330,6 +331,7 @@ void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
     auto it = pads_.find(id);
     if (it == pads_.end()) return;
     PadRec& p = it->second;
+    p.heard = true;
     now_ = nowNs;
     if (dockWakeTakes(id, e)) return;
     if (identifyActive_) reportPress(p.member, &p.press, e);
@@ -447,6 +449,16 @@ void Router::attachPadTo(int id, PadRec& p, int player) {
     std::set<uint16_t> keys;
     std::map<uint16_t, int32_t> abs;
     if (!host_->padState(id, &keys, &abs)) return;
+    if (!p.heard) {
+        // The kernel's value of an axis nothing was reported on yet is 0: the middle of a signed one, but the
+        // far end of a HID pad's stick, 0 to 255. Such a pad may first report when it is touched, and a game
+        // would read a stick pushed up and left until then. It rests instead.
+        for (auto a = abs.begin(); a != abs.end();) {
+            auto range = p.caps.abs.find(a->first);
+            const bool unread = a->second == 0 && range != p.caps.abs.end() && range->second.min >= 0;
+            a = unread ? abs.erase(a) : std::next(a);
+        }
+    }
     std::vector<OutEvent> out;
     core->syncSource(p.source, keys, abs, &out, /*adopt=*/true);
     if (out.empty()) return;

@@ -276,7 +276,7 @@ Round 2 (2026-12-14):
 ### Catch-up PADD-XFORM: the pad settings in thimsy-padd (2026-12-08): written, uncompiled
 
 - [ ] Build check (OA-36), once builds are allowed: `nice -n 19 make -C linux/src/thimsy-padd -j1 check` (new: `xform_cases_test`, `xform_stage_test`, `xform_pwm_test`, the `xform-buttons` and `xform-sticks` goldens; every other golden must be unchanged); `make -C libthimsy check` (the fragment's `static_assert`s); Nano's `settings_xform_test` (the new padd settings supported on Linux) and `settings_test`; the Nano host unit test `NanoPadTransform_test`. The goldens were worked out by hand: if one differs, read the difference before `make golden`.
-- [ ] On a unit (Phase 0 or the first image with padd built): with Invert Left Stick, D-Pad to Analog, a Button Remap and a combo set, `evtest` on Thimsy Gamepad and on an Xbox pad's mirror shows each as `controls.md` 11.8 says; PWM Intensity 128 halves the ARC's motor and PWM Enable off silences it while a merged pad still rumbles; RetroArch and an SDL port still map Thimsy Gamepad as before (no new input declared).
+- [ ] On a unit (Phase 0 or the first image with padd built): with Invert Left Stick, D-Pad to Analog, a Button Remap and a combo set, `evtest` on Thimsy Gamepad and on `Thimsy Player 2` with an Xbox pad shows each (the combo on player 1's only) as `controls.md` 11.8 says; PWM Intensity 128 halves the ARC's motor and PWM Enable off silences it while a merged pad still rumbles; RetroArch and an SDL port still map Thimsy Gamepad as before (no new input declared).
 
 ### Catch-up PADD-CHORDS: padd's chords (wave 2, 2026-12-08): written, uncompiled
 
@@ -656,3 +656,9 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
 - [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
 - [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).
+
+### Player slots in padd (OA-85): tested in CI, device checks owed
+
+- [ ] `controls.md` C-1, C-2, C-7, C-10 to C-12 and C-14 to C-17, on the ARC-D and one family with trigger axes.
+- [ ] C-6 on the slowest supported device (H700): a button press to the game, and padd's CPU while two pads' sticks move. `linux/src/thimsy-padd/tests/daemon_e2e.py` prints both where the kernel has uinput and uhid.
+- [ ] Sleep and wake with two Bluetooth pads in a RetroArch game: each comes back to its player and the game never loses a joystick.
