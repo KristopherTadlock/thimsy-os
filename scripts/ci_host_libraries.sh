@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The libraries the host tests build against, for the jobs of .github/workflows/host-tests.yml
+# (Ubuntu 24.04). One list: a library only one job had would make the other skip its tests.
+set -euo pipefail
+
+sudo apt-get update -q
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+  build-essential cmake pkg-config python3 util-linux \
+  libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
+  libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+  libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
+  libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
+  libglib2.0-dev

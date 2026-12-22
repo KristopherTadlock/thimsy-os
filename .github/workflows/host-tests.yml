@@ -41,16 +41,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the build and test libraries
-        run: |
-          sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            build-essential cmake pkg-config python3 util-linux \
-            libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
-            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
-            libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
-            libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
-            libglib2.0-dev
+        run: bash scripts/ci_host_libraries.sh
 
       # The base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch
       # checks run and check-unit's programs that read the base's assets get NANO_DATA.
@@ -99,16 +90,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the build and test libraries
-        run: |
-          sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            build-essential cmake pkg-config python3 util-linux \
-            libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
-            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
-            libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
-            libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
-            libglib2.0-dev
+        run: bash scripts/ci_host_libraries.sh
 
       # The jail's /system/etc is exported from the composed tree.
       - name: Fetch and compose the Nano base
