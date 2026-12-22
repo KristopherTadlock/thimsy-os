@@ -1,0 +1,666 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (Linux GPU drivers, 2026-12-21; docs/linux/DECISIONS.md CU-GPU-LINUX-2); compiled on GitHub Actions, not yet run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 7/7] kmsdrm: hand SDL's output to the Vulkan driver
+
+Mesa's PanVK draws on the GPU's render node and opens no display device,
+so it lists no VK_KHR_display display and KMSDRM_Vulkan_CreateSurface
+finds nothing to show a picture on. SDL has the card and has picked the
+output (THIMSY_OUTPUT, the Dual Screen lease), so where the loader offers
+VK_EXT_direct_mode_display and VK_EXT_acquire_drm_display:
+
+- KMSDRM_Vulkan_GetInstanceExtensions names both, so the program's
+  instance enables them;
+- KMSDRM_Vulkan_CreateSurface takes DRM master on SDL's own descriptor,
+  gives the driver a copy of it for the window's connector, and makes the
+  surface at the window's size, or at the output's mode when it has no
+  such mode (the window is told its size, as for an OpenGL ES window);
+- on any failure, and when the window goes, the card is given back, so an
+  OpenGL ES window made next finds it as before.
+
+The driver's display surface has the identity transform only. On a turned
+panel (THIMSY_PANEL_ROTATION, or the plane hook's turned copy) loading
+Vulkan therefore fails with SDL's error set, before a window is made, and
+a program that has an OpenGL ES path takes it. A program that turns its
+own picture runs with THIMSY_SDL_ROTATE=0 and is not refused.
+
+Without the two extensions upstream's path is taken unchanged. Nothing
+here runs for an OpenGL ES window but two comparisons when it is
+destroyed and at video quit; no swap or page flip is touched.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c
+@@ -0,0 +1,405 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Thimsy OS's Vulkan surface on KMSDRM for SDL2; see SDL_kmsdrm_thimsy_vulkan.h. Everything below the
++   "Common" line is the same in Thimsy's SDL3 series; above it are SDL2's names for what differs. */
++
++#include "../../SDL_internal.h"
++
++#if defined(SDL_VIDEO_DRIVER_KMSDRM) && defined(SDL_VIDEO_VULKAN) && defined(SDL_THIMSY)
++
++#include <errno.h>
++#include <fcntl.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "SDL_log.h"
++#include "../SDL_sysvideo.h"
++#include "../../events/SDL_events_c.h"
++#include "SDL_kmsdrmvideo.h"
++#include "SDL_kmsdrmdyn.h"
++#include "SDL_kmsdrm_thimsy.h"
++#include "SDL_kmsdrm_thimsy_vulkan.h"
++
++#define THIMSY_DISPDATA(window) ((SDL_DisplayData *)SDL_GetDisplayForWindow(window)->driverdata)
++#define THIMSY_CONNECTOR_ID(dd) ((dd)->connector->connector_id)
++#define THIMSY_SEND_RESIZED(window, w, h) SDL_SendWindowEvent((window), SDL_WINDOWEVENT_RESIZED, (w), (h))
++
++/* ---- Common to Thimsy's SDL2 and SDL3 series from here on (the compatibility names above) ---- */
++
++static const char *const s_names[] = {
++    VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME,
++    VK_EXT_DIRECT_MODE_DISPLAY_EXTENSION_NAME, VK_EXT_ACQUIRE_DRM_DISPLAY_EXTENSION_NAME
++};
++static int s_have_extensions;
++
++/* The output handed to the driver. The driver keeps its own copy of SDL's descriptor (one open file,
++   so SDL's drop and set of DRM master reach it) until the program destroys the instance or the
++   process ends, so a second surface of the same instance finds the output acquired already. */
++static struct
++{
++    VkInstance instance;
++    VkPhysicalDevice gpu;
++    uint32_t connector;
++    struct SDL_Window *window; /* the last surface's; NULL when SDL has given the card back */
++} s_vk;
++
++/* The calls, from the program's instance (NULL where the extension is not enabled). */
++typedef struct THIMSY_VkFns
++{
++    PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices;
++    PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties;
++    PFN_vkGetDrmDisplayEXT GetDrmDisplay;
++    PFN_vkAcquireDrmDisplayEXT AcquireDrmDisplay;
++    PFN_vkReleaseDisplayEXT ReleaseDisplay;
++    PFN_vkGetDisplayModePropertiesKHR GetDisplayModeProperties;
++    PFN_vkGetPhysicalDeviceDisplayPlanePropertiesKHR GetDisplayPlaneProperties;
++    PFN_vkGetDisplayPlaneSupportedDisplaysKHR GetDisplayPlaneSupportedDisplays;
++    PFN_vkGetDisplayPlaneCapabilitiesKHR GetDisplayPlaneCapabilities;
++    PFN_vkCreateDisplayPlaneSurfaceKHR CreateDisplayPlaneSurface;
++} THIMSY_VkFns;
++
++static int vk_fns(SDL_VideoDevice *_this, VkInstance instance, THIMSY_VkFns *vk)
++{
++    PFN_vkGetInstanceProcAddr get = (PFN_vkGetInstanceProcAddr)_this->vulkan_config.vkGetInstanceProcAddr;
++    SDL_memset(vk, 0, sizeof(*vk));
++    vk->GetDrmDisplay = (PFN_vkGetDrmDisplayEXT)get(instance, "vkGetDrmDisplayEXT");
++    vk->AcquireDrmDisplay = (PFN_vkAcquireDrmDisplayEXT)get(instance, "vkAcquireDrmDisplayEXT");
++    vk->ReleaseDisplay = (PFN_vkReleaseDisplayEXT)get(instance, "vkReleaseDisplayEXT");
++    vk->GetDisplayModeProperties =
++        (PFN_vkGetDisplayModePropertiesKHR)get(instance, "vkGetDisplayModePropertiesKHR");
++    vk->GetDisplayPlaneProperties = (PFN_vkGetPhysicalDeviceDisplayPlanePropertiesKHR)get(
++        instance, "vkGetPhysicalDeviceDisplayPlanePropertiesKHR");
++    vk->GetDisplayPlaneSupportedDisplays =
++        (PFN_vkGetDisplayPlaneSupportedDisplaysKHR)get(instance, "vkGetDisplayPlaneSupportedDisplaysKHR");
++    vk->GetDisplayPlaneCapabilities =
++        (PFN_vkGetDisplayPlaneCapabilitiesKHR)get(instance, "vkGetDisplayPlaneCapabilitiesKHR");
++    vk->CreateDisplayPlaneSurface =
++        (PFN_vkCreateDisplayPlaneSurfaceKHR)get(instance, "vkCreateDisplayPlaneSurfaceKHR");
++    vk->EnumeratePhysicalDevices = (PFN_vkEnumeratePhysicalDevices)get(instance, "vkEnumeratePhysicalDevices");
++    vk->GetPhysicalDeviceProperties =
++        (PFN_vkGetPhysicalDeviceProperties)get(instance, "vkGetPhysicalDeviceProperties");
++    return vk->GetDrmDisplay && vk->AcquireDrmDisplay && vk->ReleaseDisplay && vk->GetDisplayModeProperties &&
++           vk->GetDisplayPlaneProperties && vk->GetDisplayPlaneSupportedDisplays &&
++           vk->GetDisplayPlaneCapabilities && vk->CreateDisplayPlaneSurface && vk->EnumeratePhysicalDevices &&
++           vk->GetPhysicalDeviceProperties;
++}
++
++int KMSDRM_Thimsy_VulkanRefused(void)
++{
++    const int turned = KMSDRM_Thimsy_Rotation();
++    const char *copy = SDL_getenv("THIMSY_TURN_COPY");
++    if (turned != 0) {
++        SDL_SetError("Thimsy: no Vulkan surface on a panel turned by %d degrees", turned);
++        return 1;
++    }
++    /* The plane hook turns a program's frames with OpenGL ES, on the program's EGL display: a Vulkan
++       program has none, and would be shown a landscape panel nothing turns. */
++    if (copy && SDL_strcmp(copy, "1") == 0 && THIMSY_PanelRotation(SDL_getenv("THIMSY_PANEL_ROTATION")) > 0) {
++        SDL_SetError("Thimsy: no Vulkan surface under the plane hook's turned copy");
++        return 1;
++    }
++    return 0;
++}
++
++void KMSDRM_Thimsy_VulkanNoteExtensions(const VkExtensionProperties *extensions, Uint32 count)
++{
++    int direct = 0, acquire = 0;
++    Uint32 i;
++    for (i = 0; i < count; i++) {
++        if (SDL_strcmp(extensions[i].extensionName, VK_EXT_DIRECT_MODE_DISPLAY_EXTENSION_NAME) == 0) {
++            direct = 1;
++        } else if (SDL_strcmp(extensions[i].extensionName, VK_EXT_ACQUIRE_DRM_DISPLAY_EXTENSION_NAME) == 0) {
++            acquire = 1;
++        }
++    }
++    s_have_extensions = direct && acquire;
++}
++
++const char *const *KMSDRM_Thimsy_VulkanExtensions(Uint32 *count)
++{
++    if (!s_have_extensions) {
++        return NULL;
++    }
++    *count = (Uint32)SDL_arraysize(s_names);
++    return s_names;
++}
++
++/* The program's GPU for the output: the first real GPU that takes SDL's card, else any device that
++   does (a software one). VK_NULL_HANDLE when none does. */
++static VkPhysicalDevice pick_gpu(const THIMSY_VkFns *vk, VkInstance instance, int fd, uint32_t connector,
++                                 VkDisplayKHR *display, VkResult *why)
++{
++    VkPhysicalDevice *gpus;
++    VkPhysicalDevice found = VK_NULL_HANDLE;
++    uint32_t n = 0, i;
++    int pass;
++    *why = vk->EnumeratePhysicalDevices(instance, &n, NULL);
++    if (*why != VK_SUCCESS || n == 0) {
++        return VK_NULL_HANDLE;
++    }
++    gpus = (VkPhysicalDevice *)SDL_calloc(n, sizeof(*gpus));
++    if (!gpus) {
++        *why = VK_ERROR_OUT_OF_HOST_MEMORY;
++        return VK_NULL_HANDLE;
++    }
++    *why = vk->EnumeratePhysicalDevices(instance, &n, gpus);
++    if (*why != VK_SUCCESS && *why != VK_INCOMPLETE) {
++        n = 0;
++    }
++    for (pass = 0; pass < 2 && found == VK_NULL_HANDLE; pass++) {
++        for (i = 0; i < n && found == VK_NULL_HANDLE; i++) {
++            VkPhysicalDeviceProperties props;
++            int real;
++            SDL_zero(props);
++            vk->GetPhysicalDeviceProperties(gpus[i], &props);
++            real = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
++                   props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
++            if (real != (pass == 0)) {
++                continue;
++            }
++            *display = VK_NULL_HANDLE;
++            *why = vk->GetDrmDisplay(gpus[i], fd, connector, display);
++            if (*why == VK_SUCCESS && *display != VK_NULL_HANDLE) {
++                found = gpus[i];
++            }
++        }
++    }
++    SDL_free(gpus);
++    return found;
++}
++
++/* The mode: the window's size as upstream asks for it, at the rate SDL chose for the output when that
++   mode has this size and at the highest one otherwise; without such a mode, the output's own current
++   mode (the driver makes no new modes, and a buffer smaller than the mode is refused). */
++static int pick_mode(const THIMSY_VkFns *vk, VkPhysicalDevice gpu, VkDisplayKHR display, SDL_Window *window,
++                     const SDL_DisplayData *dispdata, VkDisplayModePropertiesKHR *out)
++{
++    VkDisplayModePropertiesKHR *modes;
++    uint32_t n = 0, i;
++    uint32_t sizes[2][2];
++    int found = 0, k;
++    if (vk->GetDisplayModeProperties(gpu, display, &n, NULL) != VK_SUCCESS || n == 0) {
++        return 0;
++    }
++    modes = (VkDisplayModePropertiesKHR *)SDL_calloc(n, sizeof(*modes));
++    if (!modes) {
++        return 0;
++    }
++    if (vk->GetDisplayModeProperties(gpu, display, &n, modes) < 0) {
++        n = 0;
++    }
++    sizes[0][0] = (uint32_t)window->w;
++    sizes[0][1] = (uint32_t)window->h;
++    sizes[1][0] = dispdata->original_mode.hdisplay;
++    sizes[1][1] = dispdata->original_mode.vdisplay;
++    for (k = 0; k < 2 && !found; k++) {
++        const drmModeModeInfo *chosen = NULL;
++        Sint64 best = 0;
++        if ((window->flags & SDL_WINDOW_FULLSCREEN) && dispdata->fullscreen_mode.hdisplay == sizes[k][0] &&
++            dispdata->fullscreen_mode.vdisplay == sizes[k][1]) {
++            chosen = &dispdata->fullscreen_mode;
++        } else if (dispdata->original_mode.hdisplay == sizes[k][0] &&
++                   dispdata->original_mode.vdisplay == sizes[k][1]) {
++            chosen = &dispdata->original_mode;
++        }
++        for (i = 0; i < n; i++) {
++            const VkDisplayModeParametersKHR *p = &modes[i].parameters;
++            Sint64 cost;
++            if (p->visibleRegion.width != sizes[k][0] || p->visibleRegion.height != sizes[k][1]) {
++                continue;
++            }
++            cost = chosen ? (Sint64)p->refreshRate - (Sint64)chosen->vrefresh * 1000 : -(Sint64)p->refreshRate;
++            if (chosen && cost < 0) {
++                cost = -cost;
++            }
++            if (!found || cost < best) {
++                *out = modes[i];
++                best = cost;
++                found = 1;
++            }
++        }
++    }
++    SDL_free(modes);
++    return found;
++}
++
++/* A plane that can show the display, opaque. */
++static int pick_plane(const THIMSY_VkFns *vk, VkPhysicalDevice gpu, VkDisplayKHR display, VkDisplayModeKHR mode,
++                      uint32_t *index, uint32_t *stack)
++{
++    VkDisplayPlanePropertiesKHR *planes;
++    uint32_t n = 0, i;
++    int found = 0;
++    if (vk->GetDisplayPlaneProperties(gpu, &n, NULL) != VK_SUCCESS || n == 0) {
++        return 0;
++    }
++    planes = (VkDisplayPlanePropertiesKHR *)SDL_calloc(n, sizeof(*planes));
++    if (!planes) {
++        return 0;
++    }
++    if (vk->GetDisplayPlaneProperties(gpu, &n, planes) < 0) {
++        n = 0;
++    }
++    for (i = 0; i < n && !found; i++) {
++        VkDisplayPlaneCapabilitiesKHR caps;
++        VkDisplayKHR *shows;
++        uint32_t count = 0, j;
++        int ours = 0;
++        if (planes[i].currentDisplay != VK_NULL_HANDLE && planes[i].currentDisplay != display) {
++            continue;
++        }
++        if (vk->GetDisplayPlaneSupportedDisplays(gpu, i, &count, NULL) != VK_SUCCESS || count == 0) {
++            continue;
++        }
++        shows = (VkDisplayKHR *)SDL_calloc(count, sizeof(*shows));
++        if (!shows) {
++            break;
++        }
++        if (vk->GetDisplayPlaneSupportedDisplays(gpu, i, &count, shows) < 0) {
++            count = 0;
++        }
++        for (j = 0; j < count; j++) {
++            ours |= shows[j] == display;
++        }
++        SDL_free(shows);
++        SDL_zero(caps);
++        if (ours && vk->GetDisplayPlaneCapabilities(gpu, mode, i, &caps) == VK_SUCCESS &&
++            (caps.supportedAlpha & VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR)) {
++            *index = i;
++            *stack = planes[i].currentStackIndex;
++            found = 1;
++        }
++    }
++    SDL_free(planes);
++    return found;
++}
++
++int KMSDRM_Thimsy_VulkanCreateSurface(SDL_VideoDevice *_this, SDL_Window *window, VkInstance instance,
++                                      const struct VkAllocationCallbacks *allocator, VkSurfaceKHR *surface)
++{
++    SDL_DisplayData *dispdata = THIMSY_DISPDATA(window);
++    const uint32_t connector = THIMSY_CONNECTOR_ID(dispdata);
++    VkDisplaySurfaceCreateInfoKHR info;
++    VkDisplayModePropertiesKHR mode;
++    VkDisplayKHR display = VK_NULL_HANDLE;
++    VkPhysicalDevice gpu;
++    VkResult result = VK_SUCCESS;
++    THIMSY_VkFns vk;
++    uint32_t plane = 0, stack = 0;
++    int fd, copy, acquired = 0;
++
++    if (!_this->vulkan_config.loader_handle || !vk_fns(_this, instance, &vk)) {
++        return -1;
++    }
++    if (KMSDRM_Thimsy_VulkanRefused()) {
++        return 0;
++    }
++    fd = KMSDRM_Thimsy_TakeCard(_this);
++    if (fd < 0) {
++        return 0;
++    }
++    gpu = pick_gpu(&vk, instance, fd, connector, &display, &result);
++    if (gpu == VK_NULL_HANDLE) {
++        SDL_SetError("Thimsy: no Vulkan device can show a picture on connector %u: %s", (unsigned)connector,
++                     SDL_Vulkan_GetResultString(result));
++        goto fail;
++    }
++
++    /* The driver owns the descriptor it acquires with, and vkReleaseDisplayEXT closes it: a copy. */
++    copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++    if (copy < 0) {
++        SDL_SetError("Thimsy: cannot copy the card's descriptor: %s", strerror(errno));
++        goto fail;
++    }
++    result = vk.AcquireDrmDisplay(gpu, copy, display);
++    if (result == VK_SUCCESS) {
++        acquired = 1;
++    } else {
++        close(copy);
++        if (s_vk.instance != instance || s_vk.gpu != gpu || s_vk.connector != connector) {
++            SDL_SetError("Thimsy: vkAcquireDrmDisplayEXT failed: %s", SDL_Vulkan_GetResultString(result));
++            goto fail;
++        }
++        /* This instance has the output from an earlier surface: it is used again. */
++    }
++
++    SDL_zero(mode);
++    if (!pick_mode(&vk, gpu, display, window, dispdata, &mode)) {
++        SDL_SetError("Thimsy: the Vulkan display has no mode of %dx%d, nor the output's own", window->w, window->h);
++        goto fail;
++    }
++    if (!pick_plane(&vk, gpu, display, mode.displayMode, &plane, &stack)) {
++        SDL_SetError("Thimsy: no Vulkan display plane shows connector %u", (unsigned)connector);
++        goto fail;
++    }
++    SDL_zero(info);
++    info.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;
++    info.displayMode = mode.displayMode;
++    info.planeIndex = plane;
++    info.planeStackIndex = stack;
++    info.transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++    info.globalAlpha = 1.0f;
++    info.alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
++    info.imageExtent = mode.parameters.visibleRegion;
++    result = vk.CreateDisplayPlaneSurface(instance, &info, allocator, surface);
++    if (result != VK_SUCCESS) {
++        SDL_SetError("vkCreateDisplayPlaneSurfaceKHR failed: %s", SDL_Vulkan_GetResultString(result));
++        goto fail;
++    }
++
++    s_vk.instance = instance;
++    s_vk.gpu = gpu;
++    s_vk.connector = connector;
++    s_vk.window = window;
++    SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: Vulkan surface on connector %u, %ux%u at %u mHz", (unsigned)connector,
++                 (unsigned)info.imageExtent.width, (unsigned)info.imageExtent.height,
++                 (unsigned)mode.parameters.refreshRate);
++    if ((int)info.imageExtent.width != window->w || (int)info.imageExtent.height != window->h) {
++        THIMSY_SEND_RESIZED(window, (int)info.imageExtent.width, (int)info.imageExtent.height);
++    }
++    return 1;
++
++fail:
++    if (acquired) {
++        vk.ReleaseDisplay(gpu, display);
++    }
++    /* A surface this instance still shows keeps the card. */
++    if (!s_vk.window) {
++        KMSDRM_Thimsy_LeaveCard(_this);
++    }
++    return 0;
++}
++
++void KMSDRM_Thimsy_VulkanWindowGone(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    if (s_vk.window && s_vk.window == window) {
++        s_vk.window = NULL;
++        KMSDRM_Thimsy_LeaveCard(_this);
++    }
++}
++
++void KMSDRM_Thimsy_VulkanQuit(void)
++{
++    SDL_zero(s_vk);
++}
++
++#endif /* SDL_VIDEO_DRIVER_KMSDRM && SDL_VIDEO_VULKAN && SDL_THIMSY */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h
+@@ -0,0 +1,74 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Thimsy OS's Vulkan surface on KMSDRM (Thimsy OS docs/linux/DECISIONS.md CU-GPU-LINUX-2). A driver
++   that opens no display device of its own (Mesa's PanVK: the GPU's render node and the display
++   controller are two devices) lists no VK_KHR_display display, so upstream's KMSDRM_Vulkan_CreateSurface
++   finds none. SDL owns the card already, so it hands its own output to the driver with
++   VK_EXT_acquire_drm_display. Called from the patched SDL_kmsdrmvulkan.c and SDL_kmsdrmvideo.c.
++   Built only with SDL_THIMSY.
++
++   The environment it reads:
++     THIMSY_TURN_COPY      1 when the plane hook turns this program's frames (the session sets it)
++     THIMSY_PANEL_ROTATION as SDL_kmsdrm_thimsy.h has it */
++
++#ifndef SDL_kmsdrm_thimsy_vulkan_h_
++#define SDL_kmsdrm_thimsy_vulkan_h_
++
++#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
++
++#include "../SDL_vulkan_internal.h"
++
++struct SDL_VideoDevice;
++struct SDL_Window;
++
++/* In SDL_kmsdrmvideo.c. SDL's own card descriptor as DRM master with the atomic capability, opened
++   again (through the Dual Screen lease) when SDL had closed it; -1 with SDL's error set. Leave gives
++   both back, so an OpenGL ES window made next finds the card as if there had been no Vulkan one. */
++extern int KMSDRM_Thimsy_TakeCard(struct SDL_VideoDevice *_this);
++extern void KMSDRM_Thimsy_LeaveCard(struct SDL_VideoDevice *_this);
++
++/* 1, with SDL's error set, when a Vulkan picture could not be shown the right way up: the driver's
++   display surface only does the identity transform, so a turned panel is refused here, before a
++   program makes a window, and the program takes its OpenGL ES path. */
++extern int KMSDRM_Thimsy_VulkanRefused(void);
++
++/* KMSDRM_Vulkan_LoadLibrary: whether these instance extensions hold the two the surface needs. */
++extern void KMSDRM_Thimsy_VulkanNoteExtensions(const VkExtensionProperties *extensions, Uint32 count);
++
++/* KMSDRM_Vulkan_GetInstanceExtensions: the two further names a program is to enable; NULL when the
++   loader does not have them (upstream's list then). */
++extern const char *const *KMSDRM_Thimsy_VulkanExtensions(Uint32 *count);
++
++/* KMSDRM_Vulkan_CreateSurface: 1 with *surface made on the window's output, 0 with SDL's error set
++   and the card given back, -1 when the instance has no VK_EXT_acquire_drm_display (upstream's path). */
++extern int KMSDRM_Thimsy_VulkanCreateSurface(struct SDL_VideoDevice *_this, struct SDL_Window *window,
++                                             VkInstance instance, const struct VkAllocationCallbacks *allocator,
++                                             VkSurfaceKHR *surface);
++
++/* KMSDRM_DestroyWindow and KMSDRM_VideoQuit. No Vulkan call is made in either: the program may have
++   destroyed its instance already. */
++extern void KMSDRM_Thimsy_VulkanWindowGone(struct SDL_VideoDevice *_this, struct SDL_Window *window);
++extern void KMSDRM_Thimsy_VulkanQuit(void);
++
++#endif /* SDL_THIMSY && SDL_VIDEO_VULKAN */
++
++#endif /* SDL_kmsdrm_thimsy_vulkan_h_ */
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -51,6 +51,9 @@
+ #ifdef SDL_THIMSY
+ #include "SDL_kmsdrm_thimsy_osk.h"
+ #endif
++#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
++#include "SDL_kmsdrm_thimsy_vulkan.h"
++#endif
+ #ifdef SDL_THIMSY
+ #include <dlfcn.h>
+ #include <fcntl.h>
+@@ -593,6 +596,45 @@ static SDL_bool KMSDRM_DropMaster(_THIS)
+     return KMSDRM_drmDropMaster(viddata->drm_fd) < 0 ? SDL_FALSE : SDL_TRUE;
+ }
+ 
++#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
++/* The card for a Vulkan surface (SDL_kmsdrm_thimsy_vulkan.h). */
++int KMSDRM_Thimsy_TakeCard(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *viddata = (SDL_VideoData *)_this->driverdata;
++
++    if (viddata->drm_fd < 0) {
++        viddata->drm_fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);
++        if (viddata->drm_fd < 0) {
++            SDL_SetError("Could not reopen %s", viddata->devpath);
++            return -1;
++        }
++    }
++    KMSDRM_drmSetMaster(viddata->drm_fd);
++    if (KMSDRM_drmAuthMagic(viddata->drm_fd, 0) == -EACCES) {
++        SDL_SetError("Thimsy: %s is not ours to show a picture on", viddata->devpath);
++        return -1;
++    }
++    /* The plane hook refuses it for Dual-Stack Display's joined screen, which only the older calls drive. */
++    if (KMSDRM_drmSetClientCap(viddata->drm_fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
++        SDL_SetError("Thimsy: %s takes no atomic commits here, which a Vulkan surface needs", viddata->devpath);
++        KMSDRM_Thimsy_LeaveCard(_this);
++        return -1;
++    }
++    return viddata->drm_fd;
++}
++
++void KMSDRM_Thimsy_LeaveCard(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *viddata = (SDL_VideoData *)_this->driverdata;
++
++    if (viddata->drm_fd >= 0) {
++        KMSDRM_drmSetClientCap(viddata->drm_fd, DRM_CLIENT_CAP_ATOMIC, 0);
++        KMSDRM_drmSetClientCap(viddata->drm_fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 0);
++        KMSDRM_DropMaster(_this); /* a lease cannot be dropped, and stays ours */
++    }
++}
++#endif
++
+ /* Deinitializes the driverdata of the SDL Displays in the SDL display list. */
+ static void KMSDRM_DeinitDisplays(_THIS)
+ {
+@@ -1454,6 +1496,9 @@ void KMSDRM_VideoQuit(_THIS)
+ #ifdef SDL_THIMSY
+     KMSDRM_Thimsy_OskQuit(_this);
+ #endif
++#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
++    KMSDRM_Thimsy_VulkanQuit();
++#endif
+ 
+     KMSDRM_DeinitDisplays(_this);
+ 
+@@ -1603,6 +1648,9 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
+ #ifdef SDL_THIMSY
+     KMSDRM_Thimsy_WindowGone(window);
+ #endif
++#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
++    KMSDRM_Thimsy_VulkanWindowGone(_this, window);
++#endif
+ 
+     /*********************************************************************/
+     /* Free the window driverdata. Bye bye, surface and buffer pointers! */
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvulkan.c b/src/video/kmsdrm/SDL_kmsdrmvulkan.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvulkan.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvulkan.c
+@@ -34,6 +34,9 @@
+ 
+ #include "SDL_loadso.h"
+ #include "SDL_kmsdrmvulkan.h"
++#ifdef SDL_THIMSY
++#include "SDL_kmsdrm_thimsy_vulkan.h"
++#endif
+ #include "SDL_syswm.h"
+ #include "sys/ioctl.h"
+ 
+@@ -54,6 +57,11 @@ int KMSDRM_Vulkan_LoadLibrary(_THIS, const char *path)
+     if (_this->vulkan_config.loader_handle) {
+         return SDL_SetError("Vulkan already loaded");
+     }
++#ifdef SDL_THIMSY
++    if (KMSDRM_Thimsy_VulkanRefused()) {
++        return -1;
++    }
++#endif
+ 
+     /* Load the Vulkan library */
+     if (!path) {
+@@ -105,6 +113,9 @@ int KMSDRM_Vulkan_LoadLibrary(_THIS, const char *path)
+         }
+     }
+ 
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_VulkanNoteExtensions(extensions, extensionCount);
++#endif
+     SDL_free(extensions);
+ 
+     if (!hasSurfaceExtension) {
+@@ -153,6 +164,15 @@ SDL_bool KMSDRM_Vulkan_GetInstanceExtensions(_THIS,
+         SDL_SetError("Vulkan is not loaded");
+         return SDL_FALSE;
+     }
++#ifdef SDL_THIMSY
++    {
++        Uint32 n = 0;
++        const char *const *ours = KMSDRM_Thimsy_VulkanExtensions(&n);
++        if (ours) {
++            return SDL_Vulkan_GetInstanceExtensions_Helper(count, names, n, ours);
++        }
++    }
++#endif
+     return SDL_Vulkan_GetInstanceExtensions_Helper(
+         count, names, SDL_arraysize(extensionsForKMSDRM),
+         extensionsForKMSDRM);
+@@ -262,6 +282,15 @@ SDL_bool KMSDRM_Vulkan_CreateSurface(_THIS,
+         goto clean;
+     }
+ 
++#ifdef SDL_THIMSY
++    {
++        const int ours = KMSDRM_Thimsy_VulkanCreateSurface(_this, window, instance, NULL, surface);
++        if (ours >= 0) {
++            return ours == 1 ? SDL_TRUE : SDL_FALSE;
++        }
++    }
++#endif
++
+     /*************************************/
+     /* Block for vulkan surface creation */
+     /*************************************/
