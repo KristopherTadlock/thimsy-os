@@ -289,6 +289,10 @@ TEST(PlayerSlots, StandbyDevicesAreThereBeforeTheAppLooks) {
 TEST(PlayerSlots, TheSharedPlayersTable) {
     std::string text;
     ASSERT_TRUE(thimsy::readFile(linuxDir() + "/../mods/gammapad/players.txt", &text));
+    // The image's file is Android's with Linux's own rows after it (thimsy-padd.mk).
+    std::string own;
+    ASSERT_TRUE(thimsy::readFile(linuxDir() + "/package/thimsy-padd/players-linux.txt", &own));
+    text += own;
     Bench b({}, /*start=*/false);
     b.host.table = text;
     b.run();
@@ -297,7 +301,7 @@ TEST(PlayerSlots, TheSharedPlayersTable) {
         {"com.retroarch.aarch64", {8, 0}},     {"com.flycast.emulator", {4, 0}},
         {"com.joeysretro.joey64", {4, 4}},     {"org.mupen64plusae.v3.fzurita", {4, 0}},
         {"org.devmiyax.yabasanshioro2", {2, 0}}, {"com.seedlessds.app", {1, 0}},
-        {"org.ppsspp.ppsspp", {1, 0}},         {"org.scummvm.scummvm", {1, 0}}};
+        {"emu:joey64-app", {4, 4}},            {"org.ppsspp.ppsspp", {1, 0}},         {"org.scummvm.scummvm", {1, 0}}};
     for (const auto& w : want) {
         SCOPED_TRACE(w.first);
         b.app(w.first);
@@ -307,6 +311,8 @@ TEST(PlayerSlots, TheSharedPlayersTable) {
         b.app("");
         b.wait(6000);
     }
+    b.app("emu:portmaster-gui");
+    EXPECT_TRUE(b.router->gate().menuContext);
 }
 
 // ---- the gate: players 2 to 16 play games only ----

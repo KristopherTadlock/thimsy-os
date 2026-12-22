@@ -26,6 +26,11 @@ led event11 -> p3: none
 set sys.thimsy.padd.player.2="- 5448:0001 Thimsy Player 2"
 set sys.thimsy.padd.player.3="- 5448:0001 Thimsy Player 3"
 set sys.thimsy.padd.pads="2:2 3:3"
+90 game on
+100 p2 EV_MSC MSC_SERIAL 2
+100 p2 EV_KEY BTN_SOUTH 1
+100 p2 EV_ABS ABS_X 29989
+100 p2 EV_SYN SYN_REPORT 0
 120 pad EV_MSC MSC_SERIAL 1
 120 pad EV_KEY BTN_SOUTH 1
 120 pad EV_SYN SYN_REPORT 0
@@ -35,17 +40,40 @@ set sys.thimsy.padd.pads="2:2 3:3"
 130 pad EV_MSC MSC_SERIAL 1
 130 pad EV_KEY BTN_EAST 1
 130 pad EV_SYN SYN_REPORT 0
+140 p2 EV_MSC MSC_SERIAL 2
+140 p2 EV_KEY BTN_SOUTH 0
+140 p2 EV_SYN SYN_REPORT 0
 150 pad EV_MSC MSC_SERIAL 1
 150 pad EV_KEY BTN_EAST 0
 150 pad EV_SYN SYN_REPORT 0
 160 swap off
+200 p2 EV_MSC MSC_SERIAL 2
+200 p2 EV_KEY BTN_NORTH 1
+200 p2 EV_SYN SYN_REPORT 0
 210 intercept on
+210 p2 EV_MSC MSC_SERIAL 2
+210 p2 EV_KEY BTN_NORTH 0
+210 p2 EV_ABS ABS_X 0
+210 p2 EV_SYN SYN_REPORT 0
 210 set sys.thimsy.padd.intercept="1"
 250 intercept off
+250 p2 EV_ABS ABS_X 29989
+250 p2 EV_SYN SYN_REPORT 0
 250 set sys.thimsy.padd.intercept="0"
-310 gone p2
-310 set sys.thimsy.padd.player.2=""
+300 p2 EV_KEY BTN_TL 1
+300 p2 EV_KEY BTN_TL2 1
+300 p2 EV_SYN SYN_REPORT 0
+310 p2 EV_KEY BTN_TL 0
+310 p2 EV_KEY BTN_TL2 0
+310 p2 EV_ABS ABS_X 0
+310 p2 EV_SYN SYN_REPORT 0
 310 set sys.thimsy.padd.pads="3:3"
 350 ignore usb-keyboard: matches no source
+400 p3 EV_MSC MSC_SERIAL 2
+400 p3 EV_KEY BTN_SOUTH 1
+400 p3 EV_SYN SYN_REPORT 0
 410 swap on
+420 p3 EV_MSC MSC_SERIAL 2
+420 p3 EV_KEY BTN_SOUTH 0
+420 p3 EV_SYN SYN_REPORT 0
 430 swap off

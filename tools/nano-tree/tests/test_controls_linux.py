@@ -240,6 +240,8 @@ class ControlsContract(unittest.TestCase):
         values = {v: k for k, v in self.consts.items() if k not in NANOS_OWN}
         copies = []
         for path, text in list(self.padd.items()) + list(self.nano_linux.items()):
+            if os.path.basename(path) == "PadSlots.h":
+                continue  # gammapad's own text (tests/unit/test_padd_slots_parity.py); padd's tests compare the names
             for s in literals(text):
                 if s in values:
                     copies.append("%s: \"%s\" (%s)" % (os.path.relpath(path, ROOT), s, values[s]))
@@ -257,8 +259,8 @@ PAD_MERGE_H = os.path.join(NANO, "NanoPadMerge.h")
 RUMBLE_ROUTE_H = os.path.join(NANO, "NanoRumbleRoute.h")
 PS3_MENU = os.path.join(NANO, "NanoMenuPS3Menu.cpp")
 PLAYER_CASES = os.path.join(NANO, "test", "fixtures", "players", "cases.json")
-PLAN_V1_H = os.path.join(PADD, "core", "PadPlanV1.h")
-PLAN_V1_CASES = os.path.join(os.path.dirname(PADD), "tests", "traces", "players", "plan_v1_cases.json")
+SLOTS_H = os.path.join(NANO, "NanoSlots.h")
+PLAYERS_TABLE = os.path.join(ROOT, "mods", "gammapad", "players.txt")
 SETTINGS_TREE = os.path.join(NANO, "NanoMenuSettingsTree.cpp")
 SETTINGS_RENDER = os.path.join(NANO, "NanoMenuSettingsRender.cpp")
 
@@ -273,10 +275,10 @@ class MergeControllers(unittest.TestCase):
 
     def test_the_shared_headers_name_the_protocols_keys(self):
         self.assertEqual(constant(self.merge_h, "kMergeKey"), self.consts["kMergeKey"])
-        # The shared plan has 16 players (owner56-1); padd keeps its own older plan and publishes its 8 until
-        # CU-SYNC57-6's padd half, which makes these one number again.
+        # One plan, 16 players (owner56-1), all of them published (OA-85).
         self.assertEqual(constant(self.merge_h, "kMaxPlayers"), 16)
-        self.assertEqual(constant(read(PLAN_V1_H), "kMaxPlayers"), constant(read(PROTOCOL_H), "kMaxPublishedPlayers"))
+        self.assertEqual(constant(read(PROTOCOL_H), "kMaxPublishedPlayers"), 16)
+        self.assertEqual(constant(read(SLOTS_H), "kSessionProp"), self.consts["kSessionKey"])
         self.assertEqual(constant(read(RUMBLE_ROUTE_H), "kVibrationDeviceKey"), self.consts["kVibrationDeviceKey"])
 
     def test_linux_supports_the_row_and_padd_hears_the_requests(self):
@@ -401,122 +403,50 @@ class MergeControllers(unittest.TestCase):
                 steps += 1
         self.assertGreaterEqual(steps, 150)
 
-    def test_padds_plan_cases_keep_the_older_rule(self):
-        """thimsy-padd's plan until CU-SYNC57-6 (core/PadPlanV1.h, OA-77): the older table, checked as before."""
-        with open(PLAN_V1_CASES, encoding="utf-8") as fh:
-            doc = json.load(fh)
-        steps = 0
-        for case in doc["cases"]:
-            merge, order, before, merged_before = True, [], {}, -1
-            last_merged = None  # player 1's pad when merge was last turned off
-            for n, st in enumerate(case["steps"]):
-                where = "%s, step %d" % (case["name"], n)
-                what = st["do"]
-                was_merge = merge
-                if what == "arrive" and st["id"] not in order:
-                    order.append(st["id"])
-                elif what == "leave" and st["id"] in order:
-                    order.remove(st["id"])
-                elif what == "merge":
-                    merge = st["on"]
-                else:
-                    self.assertIn(what, ("arrive", "leave", "assign"), where)
-                players = {pid: num for pid, num in st["players"]}
-                merged = st["merged"]
-                # The connected pads, earliest first.
-                self.assertEqual([pid for pid, _ in st["players"]], order, where)
-                # Player 1: the built-in pad and at most one external pad, the merged one; with merge
-                # off, nobody else.
-                ones = [pid for pid, num in players.items() if num == 1]
-                self.assertEqual(ones, [] if merged < 0 else [merged], where)
-                if not merge:
-                    self.assertEqual(merged, -1, where)
-                # The rest: unique numbers, 2 or more.
-                rest = sorted(num for pid, num in players.items() if pid != merged)
-                self.assertEqual(len(rest), len(set(rest)), where)
-                self.assertTrue(all(num >= 2 for num in rest), where)
-                moved = sorted(pid for pid in players if pid in before and players[pid] != before[pid])
-                if what == "arrive":
-                    # Assigned once: nobody else moves; the arrival takes the lowest free number, 1
-                    # while merge is on and nobody holds it.
-                    self.assertEqual(moved, [], where)
-                    if st["want"]:
-                        others = {num for pid, num in players.items() if pid != st["id"]}
-                        first = 1 if merge else 2
-                        lowest = next(k for k in range(first, 100) if k not in others)
-                        self.assertEqual(players[st["id"]], lowest, where)
-                elif what == "leave":
-                    # No promotion, no renumbering.
-                    self.assertEqual(moved, [], where)
-                elif what == "assign":
-                    pid, want = st["id"], st["player"]
-                    ok = pid in before and (1 if merge else 2) <= want <= 8 and before[pid] != want
-                    if not ok:
-                        self.assertEqual((st["want"], players), ([], before), where)
-                    else:
-                        self.assertEqual(players[pid], want, where)
-                        held = [p for p, num in before.items() if num == want and p != pid]
-                        self.assertEqual(moved, sorted([pid] + held), where)
-                        for p in held:
-                            self.assertEqual(players[p], before[pid], where)
-                elif what == "merge" and merge != was_merge:
-                    if not merge:
-                        # Off: only player 1's pad moves, to the lowest free number of 2 or more.
-                        self.assertEqual(moved, [] if merged_before < 0 else [merged_before], where)
-                        if merged_before >= 0:
-                            others = {num for p, num in players.items() if p != merged_before}
-                            self.assertEqual(players[merged_before], next(k for k in range(2, 100) if k not in others),
-                                             where)
-                        last_merged = merged_before if merged_before >= 0 else None
-                    else:
-                        # On: the pad that was player 1 when it went off (if still here), else the
-                        # earliest connected, joins; nobody else moves.
-                        joins = last_merged if last_merged in order else (order[0] if order else -1)
-                        self.assertEqual(merged, joins, where)
-                        self.assertEqual(moved, [] if joins < 0 else [joins], where)
-                        last_merged = None
-                if what == "leave" and st["id"] == last_merged:
-                    last_merged = None
-                self.check_changes(before, merged_before, st["want"], players, merged, where)
-                before, merged_before = players, merged
-                steps += 1
-        self.assertGreaterEqual(steps, 100)
+    def test_padd_has_one_plan_and_no_mirrors(self):
+        """OA-85: the plan is nano/NanoPadMerge.h's PlayerPlan alone, and no external pad has a device of its
+        own identity. RetroArch's autoconfig and SDL's line find the players' devices by the names here."""
+        text = "".join(sources(PADD).values())
+        self.assertNotRegex(text, r"PadPlanV1|\bcreateMirror\b|\bmirrorPhys\b|class Mirror\b")
+        self.assertIn("PlayerPlan plan_", text)
+        self.assertEqual(self.consts["kPlayerNamePrefix"], "Thimsy Player ")
+        self.assertEqual(self.consts["kSlotsFile"], "/run/thimsy/padd-slots")
+        # padd hears each request, and never its own answers.
+        heard = self.tables["kWatchedKeys"]
+        for name in ("kAssignKey", "kVibrateKey", "kIdentifyKey", "kSessionKey", "kLaunchParkedKey",
+                     "kGamePackageKey"):
+            self.assertTrue(watched(self.consts[name], heard), name)
+        for name in ("kSlotsGenKey", "kVibratedKey", "kPressedKey", "kPlayerKeyPrefix"):
+            self.assertFalse(watched(self.consts[name], heard), name)
 
-    def check_changes(self, before, merged_before, want, after, merged_after, where):
-        """The step's changes, applied in order to the players before, give the players after; each
-        unmirror names the pad's number then; no number is ever held twice; every place is given up
-        before any is taken."""
-        own = {pid: num for pid, num in before.items() if pid != merged_before}
-        merged = merged_before
-        taking = False
-        for kind, pid, num in want:
-            if kind in ("unmirror", "unmerge"):
-                self.assertFalse(taking, where + ": a place given up after one was taken")
-            else:
-                taking = True
-            if kind == "unmirror":
-                self.assertEqual(own.get(pid), num, where)
-                del own[pid]
-            elif kind == "mirror":
-                self.assertNotIn(pid, own, where)
-                self.assertNotEqual(pid, merged, where)
-                self.assertNotIn(num, own.values(), where + ": number %d held twice" % num)
-                self.assertGreaterEqual(num, 2, where)
-                own[pid] = num
-            elif kind == "merge":
-                self.assertEqual((merged, num), (-1, 1), where)
-                self.assertNotIn(pid, own, where)
-                merged = pid
-            else:
-                self.assertEqual(kind, "unmerge", where)
-                self.assertEqual((merged, num), (pid, 1), where)
-                merged = -1
-        self.assertEqual(merged, merged_after, where)
-        want_after = dict(own)
-        if merged >= 0:
-            want_after[merged] = 1
-        # A pad that left is in neither; every other pad is as the step says.
-        self.assertEqual(want_after, after, where)
+    def test_the_image_has_the_players_table(self):
+        """The emulators' player limits are one file for both builds (mods/gammapad/players.txt)."""
+        build = read(os.path.join(ROOT, "linux", "build.sh"))
+        self.assertRegex(build, r"(?m)^archive - gammapad mods/gammapad$")
+        mk = read(os.path.join(ROOT, "linux", "package", "thimsy-padd", "thimsy-padd.mk"))
+        self.assertIn("gammapad-$(THIMSY_GIT_SHA).tar.gz", mk)
+        self.assertEqual(self.consts["kPlayersFile"], "/usr/share/thimsy/padd/players.txt")
+        self.assertIn("$(TARGET_DIR)" + self.consts["kPlayersFile"], mk)
+        self.assertIn("players-linux.txt", mk)
+        # Every emulator with a Linux build has a row, by each of its packages, and every app definition by the
+        # name Nano launches it by: one left out would get 16 players. A port is a game of its own (16).
+        def rows(path):
+            return {l.split()[0] for l in read(path).splitlines() if l.strip() and not l.startswith("#")}
+        android = rows(PLAYERS_TABLE)
+        linux = rows(os.path.join(ROOT, "linux", "package", "thimsy-padd", "players-linux.txt"))
+        self.assertEqual(android & linux, set())
+        apps = set()
+        for name in sorted(os.listdir(os.path.join(ROOT, "mods", "emulators"))):
+            if not name.endswith(".json"):
+                continue
+            with open(os.path.join(ROOT, "mods", "emulators", name), encoding="utf-8") as fh:
+                doc = json.load(fh)
+            for package in doc.get("packages", []):
+                if not package.endswith(".debug"):  # a developer's own build of one
+                    self.assertIn(package, android, name)
+            if doc["kind"] == "app":
+                apps.add("emu:" + doc["id"])
+        self.assertEqual(linux, apps)
 
     def test_the_merge_on_cases(self):
         with open(PLAYER_CASES, encoding="utf-8") as fh:

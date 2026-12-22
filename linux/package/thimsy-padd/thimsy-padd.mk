@@ -40,6 +40,23 @@ define THIMSY_PADD_NANO_HEADERS_UNPACK
 endef
 THIMSY_PADD_POST_RSYNC_HOOKS += THIMSY_PADD_NANO_HEADERS_UNPACK
 
+# How many players each emulator gets (OA-85): Android's own table
+# (mods/gammapad/players.txt, which linux/build.sh packs from HEAD as
+# gammapad-<sha>.tar.gz) and the rows of the programs only Linux has.
+THIMSY_PADD_PLAYERS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/gammapad-$(THIMSY_GIT_SHA).tar.gz
+define THIMSY_PADD_INSTALL_PLAYERS
+	@test -n "$(THIMSY_GIT_SHA)" || { \
+		echo "thimsy-padd: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
+			"which writes the players table's tarball"; exit 1; }
+	rm -rf $(@D)/thimsy-players
+	mkdir -p $(@D)/thimsy-players
+	$(TAR) -xzf $(THIMSY_PADD_PLAYERS_TARBALL) -C $(@D)/thimsy-players --strip-components=1
+	cat $(@D)/thimsy-players/players.txt $(THIMSY_PADD_PKGDIR)/players-linux.txt \
+		> $(@D)/thimsy-players/image.txt
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-players/image.txt $(TARGET_DIR)/usr/share/thimsy/padd/players.txt
+endef
+THIMSY_PADD_POST_INSTALL_TARGET_HOOKS += THIMSY_PADD_INSTALL_PLAYERS
+
 # The feature marker Nano's Linux capabilities read (nano/platform/linux/
 # Capabilities.h: /usr/share/thimsy/features/<name>): Cap::PadActions shows
 # Gamepad Settings > Button Mapping > Custom Button Actions, which padd carries
