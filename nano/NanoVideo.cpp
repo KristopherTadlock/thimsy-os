@@ -1,6 +1,7 @@
 #include "NanoVideo.h"
 #include "NanoTsDescramble.h"  // shared MPEG-TS descramble data source
 #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
+#include "NanoLogUrl.h"        // a stream in the log without its login
 
 #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
 #include <fcntl.h>
@@ -362,12 +363,12 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     if (mCancel.load()) { delete h; return false; }     // not published yet: free locally
     mHls.store(h, std::memory_order_release);            // publish for requestOpenCancel
     if (mCancel.load()) h->requestStop();                // canceled during publish: bail start fast
-    if (!h->start()) { LOGE("NanoHls start failed: %s", url.c_str()); return false; }  // owner freeHls deletes it
+    if (!h->start()) { LOGE("NanoHls start failed: %s", logUrl(url).c_str()); return false; }  // owner freeHls deletes it
     if (mCancel.load()) return false;
 
     mEx = AMediaExtractor_new();
     media_status_t st = AMediaExtractor_setDataSourceCustom(mEx, h->dataSource());
-    if (st != AMEDIA_OK) { LOGE("setDataSourceCustom(url) failed (%d): %s", st, url.c_str()); return false; }
+    if (st != AMEDIA_OK) { LOGE("setDataSourceCustom(url) failed (%d): %s", st, logUrl(url).c_str()); return false; }
     if (mCancel.load()) return false;
 
     size_t nTracks = AMediaExtractor_getTrackCount(mEx);
@@ -381,7 +382,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
         }
         AMediaFormat_delete(f);
     }
-    if (mVideoTrack < 0 || !fmt) { LOGE("no video track in url %s", url.c_str()); return false; }
+    if (mVideoTrack < 0 || !fmt) { LOGE("no video track in url %s", logUrl(url).c_str()); return false; }
 
     int32_t w = 0, h2 = 0; int64_t durUs = 0;
     AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, &w);
@@ -409,7 +410,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = 0.0; mFirstFramePts = 0.0; }
     mOpen = true;
     mWorker = std::thread(&NanoVideo::decodeLoop, this);
-    LOGV("opened url %s (%dx%d, %.1fs, %s)", url.c_str(), mWidth, mHeight, mDurationSec, mimeStr.c_str());
+    LOGV("opened url %s (%dx%d, %.1fs, %s)", logUrl(url).c_str(), mWidth, mHeight, mDurationSec, mimeStr.c_str());
     return true;
 }
 
