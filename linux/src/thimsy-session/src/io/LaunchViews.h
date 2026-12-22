@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Carries out a launch's file views (core/LaunchViews.h; ROOT-ORDERS-2), in two halves:
+//
+//   prepareLaunchViews, in the session before the fork: makes what is missing of the folders, takes a
+//   detached copy of each (open_tree) with nano's ids mapped to the launch's user (mount_setattr), and
+//   the same for every drive. Folders are opened part by part without following a link, as a game may
+//   have left one inside a tree it can write.
+//
+//   applyLaunchViews, in the child after the eMMC jail and before it stops being root: attaches the
+//   copies over their folders in the child's own mount namespace, covers what a launch must not see,
+//   and gives it its own /tmp.
+//
+// The copies are private mounts: what the child mounts on them stays in its namespace. The drives stay
+// at their own mount points, so an eject in the session's namespace still reaches the launch.
+//
+// A drive that cannot be mapped keeps the mount it has (FAT is open to group library, an ext drive is
+// readable), and the launch goes on. Anything else that fails refuses the launch: it never runs with
+// the config folder in sight, nor as Nano.
+#pragma once
+
+#include <sys/types.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/LaunchViews.h"
+#include "io/Idmap.h"
+
+namespace thimsy {
+namespace session {
+
+// The system calls beyond MountSys's. Each int result is 0 or an errno value.
+class ViewSys {
+ public:
+    virtual ~ViewSys() = default;
+    // ---- Before the fork ----
+    // The folder at path, opened from / part by part, following no link (O_PATH).
+    virtual int openFolder(const std::string& path, int* fd) = 0;
+    // The folder at path when it is missing, uid:gid's with this mode; its parents must be there and are
+    // walked like openFolder's. Something else under its name (a link, a file) is removed first. A
+    // folder that is there is left as it is.
+    virtual int makeFolder(const std::string& path, unsigned uid, unsigned gid, mode_t mode) = 0;
+    // A detached copy of the mount at the folder, without the mounts below it.
+    virtual int cloneTree(int folderFd, int* treeFd) = 0;
+    // The copy's settings, in one call: a private mount, these MS_NOSUID, MS_NODEV, MS_NOEXEC and
+    // MS_RDONLY, links followed again, and the ids mapped by the user namespace (nsFd < 0: not mapped).
+    virtual int setTree(int treeFd, int nsFd, unsigned long flags) = 0;
+    // A link's target.
+    virtual int readLink(const std::string& path, std::string* target) = 0;
+    virtual void closeFd(int fd) = 0;
+    // ---- In the child ----
+    // A mount namespace of its own with every mount a slave of the session's.
+    virtual int newNamespace() = 0;
+    // Attaches a copy at path (walked like openFolder's).
+    virtual int attach(int treeFd, const std::string& path) = 0;
+    virtual int mountTmpfs(const std::string& path, unsigned long flags, const std::string& options) = 0;
+    // The mount at path read-only, nosuid, nodev and noexec from now on.
+    virtual int makeReadOnly(const std::string& path) = 0;
+    virtual int makeDir(const std::string& path) = 0;
+    virtual int makeLink(const std::string& target, const std::string& path) = 0;
+    // umount2(path, MNT_DETACH), no link followed.
+    virtual int detach(const std::string& path) = 0;
+};
+
+ViewSys& realViewSys();
+
+// The user namespaces the views map ids with. The one for nano's files is made at a user's first launch
+// and kept, so later launches cost no fork; the one for another owner's drive is made for each launch.
+class ViewNamespaces {
+ public:
+    explicit ViewNamespaces(MountSys& mounts) : mounts_(mounts) {}
+    ~ViewNamespaces();
+    ViewNamespaces(const ViewNamespaces&) = delete;
+    ViewNamespaces& operator=(const ViewNamespaces&) = delete;
+    // For files of nano's; the descriptor stays this object's.
+    bool forNano(const LaunchViewPlan& plan, int* fd, std::string* err);
+    // For files of another owner's; the descriptor is the caller's to close.
+    bool forOwner(const LaunchViewPlan& plan, unsigned uid, unsigned gid, int* fd, std::string* err);
+
+ private:
+    struct Kept {
+        uid_t uid;
+        int fd;
+    };
+    MountSys& mounts_;
+    std::vector<Kept> kept_;
+};
+
+// What prepareLaunchViews made: the descriptors go when this goes (they are close-on-exec, and the
+// session drops its copy once the child has been forked).
+class PreparedViews {
+ public:
+    struct Tree {
+        std::string path;
+        int fd = -1;        // -1: hidden, an empty folder goes there
+    };
+    explicit PreparedViews(ViewSys& sys) : sys(sys) {}
+    ~PreparedViews();
+    PreparedViews(const PreparedViews&) = delete;
+    PreparedViews& operator=(const PreparedViews&) = delete;
+
+    ViewSys& sys;
+    std::vector<Tree> views;        // in order
+    int emulatorFd = -1;            // the user definition's own folder; -1 for none
+    std::string emulatorId;
+    std::string zone;               // the time zone link's target
+    int tmpFd = -1;                 // the user's /tmp
+    int busIdFd = -1;               // /tmp/dbus; -1 when the image runs no bus
+    std::vector<Tree> drives;
+};
+
+struct ViewContext {
+    ViewSys& sys;
+    MountSys& mounts;
+    ViewNamespaces& namespaces;
+    std::vector<MountInfo> mountInfo;   // /proc/self/mountinfo, read for this launch
+    std::string stageRoot;              // the session's private staging point (io/Idmap.h step 0)
+    std::function<void(const std::string&)> log;
+};
+
+// nullptr with *err when the launch must be refused.
+std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const LaunchViewPlan& plan,
+                                                  std::string* err);
+
+// In the child, as root. inNamespace: the eMMC jail made the child's mount namespace already. False with
+// *err: the caller must not start the program.
+bool applyLaunchViews(const PreparedViews& views, bool inNamespace, std::string* err);
+
+}  // namespace session
+}  // namespace thimsy

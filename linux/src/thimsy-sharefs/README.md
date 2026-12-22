@@ -46,7 +46,7 @@ after 5 s, 10 s, 30 s, 60 s, then every 2 minutes, backing off further each time
 ```
 thimsy-sharefs --type webdav|ftp --host HOST [--port N] [--path DIR] [--user NAME]
                [--password-fd FD] [--tls [--insecure]] [--read-only] [--slot N] [--name NAME]
-               (--fuse-fd FD --status-fd FD --go-fd FD --spool-dir DIR | --probe-only)
+               (--fuse-fd FD --status-fd FD --go-fd FD --spool-dir DIR [--gid GID] | --probe-only)
 ```
 
 `--probe-only` reaches the server, prints `ok` or the error's name and exits: for a person at a shell

@@ -54,6 +54,7 @@ NanoMonitor_test	-	-
 NanoMoveApp_test	-	-
 NanoMoveGate_test	-	-
 NanoNdsBanner_test	NanoNdsBanner.cpp	zlib.h
+NanoOskFiles_test	-	-
 NanoOtaVersion_test	-	-
 NanoOverlayPause_test	-	-
 NanoOverlayRaise_test	-	-

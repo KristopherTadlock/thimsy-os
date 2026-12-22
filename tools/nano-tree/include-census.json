@@ -1193,6 +1193,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
+    "nano:NanoOskFiles.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
@@ -4176,6 +4177,7 @@
   },
   "platform/linux/display/DisplayOverlayPlane.cpp": {
    "includes": [
+    "libthimsy:thimsy/users.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Screenshot.h",
     "nano:platform/linux/display/Display.h",
@@ -4459,6 +4461,7 @@
   },
   "platform/linux/rescue/RescueSocket.cpp": {
    "includes": [
+    "libthimsy:thimsy/users.h",
     "missing:rescue/RescueSocket.h",
     "shim:compat/include/log/log.h"
    ]
@@ -6573,6 +6576,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoOrientToken.h"
+   ]
+  },
+  "test/unit/NanoOskFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOskFiles.h"
    ]
   },
   "test/unit/NanoOtaVersion_test.cpp": {
@@ -10658,6 +10667,12 @@
    }
   },
   "test/unit/NanoOrientToken_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoOskFiles_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

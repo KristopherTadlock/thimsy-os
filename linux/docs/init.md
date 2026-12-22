@@ -90,6 +90,9 @@ wpa-action's lock, `active` and `mtu.<if>`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
 to (wpa-action and udhcpc.script write the name servers through the link).
+`/etc/resolv.conf` links to `/run/resolv.conf`, not into `/tmp` as Buildroot has it: a launched game or
+app has a `/tmp` of its own (ROOT-ORDERS-2). `/run/thimsy/game` (0755) is root's, the settings a game
+reads (ROOT-ORDERS-3), and `/run/thimsy/osk` is `nano:library` 2770 (ROOT-ORDERS-4).
 `/run/thimsy/log` stays root's, 0755; the four logs Nano's user opens by name
 (`nano.log`, and the stage's `game.log`, `overlay.log` and `rescue.log`) live
 in `log/nano`, a folder of nano's own (0700), so Nano's ring can rename and

@@ -138,7 +138,7 @@ std::string volumeIdFor(const FsInfo& fs) {
 }
 
 std::string fatOwnerOptions() {
-    return "uid=" + std::to_string(kNanoUid) + ",gid=" + std::to_string(kNanoGid) + ",fmask=0022,dmask=0022";
+    return "uid=" + std::to_string(kNanoUid) + ",gid=" + std::to_string(kLibraryGid) + ",fmask=0002,dmask=0002";
 }
 
 std::string mountOptions(const std::string& fsType, bool readOnly) {

@@ -2,7 +2,7 @@
 # makeusers format: username uid group gid password home shell groups comment).
 # SPDX-License-Identifier: MIT
 #
-# nano (uid and gid 1000): the user Nano, its scraper and its games run as
+# nano (uid and gid 1000): the user Nano and its scraper run as
 # (OA-27's switch, nonroot_nano_plan.md 4.2, phase L3, W40-D14c; thimsy-session's
 # kNanoRunsAsNano and the launcher's kRunAsNano), still inside thimsy-session's
 # mount namespace that fences them off the eMMC. Its
@@ -12,6 +12,23 @@
 # game only (OA-45). Buildroot's makeusers makes the groups that do not exist
 # (render, input and uinput get free gids). No login: the password is "*" and
 # the shell /bin/false.
+#
+# game (1001) and app (1002): the users the programs Nano starts run as
+# (ROOT-ORDERS-1, which replaces OA-28's games as nano): game for RetroArch,
+# the standalone emulators and the ports, app for Nano's Apps. The same device
+# groups as nano's, and never group nano, which may write the config store
+# (/run/thimsy/props and persist.props): the orders to root (a factory reset,
+# an update, a power-off, SSH and its password) travel there, so only Nano can
+# give one. Files are not theirs on disk: thimsy-session gives each launch a
+# view of /storage and of the drives in which nano's files are the launch's
+# own (core/LaunchViews.h).
+#
+# library (gid 1003) has no member in this table: thimsy-session gives it to
+# Nano, to the games and to the apps, for what they share and no view can map
+# (network shares, a FAT card put in during a game).
+#
+# The ids are fixed and also in libthimsy's thimsy/users.h
+# (linux/tests/test_users_table.py).
 #
 # Every file in the root is still owned by root: post-image.d/10-erofs.sh
 # writes each card's root with --all-root, which stays right because nano
@@ -35,3 +52,6 @@
 # 2025.02).
 nano 1000 nano 1000 * - /bin/false video,render,input,audio Thimsy menu (Nano)
 - -1 uinput -1 * - - - uinput for ports (OA-45)
+game 1001 game 1001 * - /bin/false video,render,input,audio Games (ROOT-ORDERS-1)
+app 1002 app 1002 * - /bin/false video,render,input,audio Apps (ROOT-ORDERS-1)
+- -1 library 1003 * - - - games library shared by nano, game and app

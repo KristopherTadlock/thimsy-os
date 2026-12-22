@@ -110,7 +110,7 @@ int listenSeqpacket(const std::string& path, std::string* err) {
         ::close(fd);
         return -1;
     }
-    chmod(path.c_str(), 0660);
+    chmod(path.c_str(), 0666);
     if (listen(fd, 16) != 0) {
         if (err) *err = path + ": listen: " + strerror(errno);
         ::close(fd);

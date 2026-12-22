@@ -41,6 +41,7 @@
 #include "core/VolumePolicy.h"
 #include "io/Blkid.h"
 #include "io/Evdev.h"
+#include "io/Idmap.h"
 #include "io/Mounter.h"
 #include "io/Netlink.h"
 #include "io/Privileges.h"
@@ -71,8 +72,6 @@ constexpr size_t kKeepReadOnlyMax = 64 * 1024;
 constexpr const char* kStateDir = "/run/thimsy/session";
 // <dev>.pid of every running check, so a respawned session can stop what an earlier one left.
 constexpr const char* kFsckDir = "/run/thimsy/session/fsck";
-// The private staging point of ext2/3/4 mounts for Nano (OA-29, io/Idmap.h).
-constexpr const char* kStageDir = "/run/thimsy/session/stage";
 // OA-27's switch (nonroot_nano_plan.md L3, W40-D14c): Nano and its scraper start as nano (1000) with
 // the GPU, input and sound groups and kNanoLimits (core/Accounts.h), and the ext2/3/4 drives are
 // mounted for nano (PolicyConfig::nanoRunsAsNano). Under fake hardware (the E2E, as the test's own
@@ -1061,7 +1060,7 @@ bool Session::init() {
                  "; with no eMMC Nano keeps this namespace and /sys/class/typec and /sys/kernel/config"
                  " are not hidden");
         }
-        mounter_ = makeSyscallMounter(P(kStageDir));
+        mounter_ = makeSyscallMounter(P(kPrivateStageDir));
     } else {
         mounter_ = makeCommandMounter(tool("mount"), tool("umount"), P(std::string(kLogDir) + "/mount.log"), childEnv());
     }
@@ -1491,11 +1490,12 @@ int Session::gamePid() const {
     if (!parseInt64(store_->get(kKeyGamePid), &v) || v <= 1 || v > INT32_MAX) return 0;
     pid_t pid = static_cast<pid_t>(v);
     if (!alive(pid)) return 0;
-    // The owner check (OA-27): the games' user, and never the session, padd or Nano. Under a test
-    // root the fake processes are the test's own user's.
+    // The owner check (OA-27, ROOT-ORDERS-1): the games' or the apps' user, and never the session,
+    // padd or Nano. Under a test root the fake processes are the test's own user's.
     uid_t uid = 0;
-    const uid_t gameUid = opts_.root.empty() ? (kNanoRunsAsNano ? kNanoUid : 0) : geteuid();
-    if (!processUid(pid, &uid) || !gamePidAllowed(pid, uid, gameUid, getpid(), paddPid_, sup_.nanoPid())) {
+    const std::vector<uid_t> gameUids =
+        opts_.root.empty() ? std::vector<uid_t>{kGameUid, kAppUid} : std::vector<uid_t>{geteuid()};
+    if (!processUid(pid, &uid) || !gamePidAllowed(pid, uid, gameUids, getpid(), paddPid_, sup_.nanoPid())) {
         return 0;
     }
     return pid;

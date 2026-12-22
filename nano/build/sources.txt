@@ -508,6 +508,7 @@ test/unit/NanoMonitor_test.cpp
 test/unit/NanoMoveApp_test.cpp
 test/unit/NanoMoveGate_test.cpp
 test/unit/NanoNdsBanner_test.cpp
+test/unit/NanoOskFiles_test.cpp
 test/unit/NanoOtaVersion_test.cpp
 test/unit/NanoOverlayPause_test.cpp
 test/unit/NanoOverlayRaise_test.cpp

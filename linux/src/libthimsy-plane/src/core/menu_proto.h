@@ -111,6 +111,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -270,6 +271,16 @@ int tp_rescue_presented(char* out, size_t cap, int idx);
 /* The first word of a line ("shader", "path", ...), for the sticky lines kept across reconnects:
  * copies at most cap - 1 bytes into out. */
 void tp_proto_verb(const char* line, char* out, size_t cap);
+
+/* The user the overlay, the rescue screen and the stage run as: libthimsy's thimsy/users.h
+ * THIMSY_UID_NANO, repeated here because this library is built without libthimsy (linux/tests/
+ * test_users_table.py holds the two together). */
+#define TP_NANO_UID 1000
+/* Whether a server of this user may be behind overlay.sock, rescue.sock or stage.sock: Nano's, this
+ * process's own, or root. Another game or app is neither (ROOT-ORDERS-1). */
+static inline int tp_server_ok(uid_t server, uid_t self) {
+    return server == TP_NANO_UID || server == self || server == 0;
+}
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "io/LaunchViews.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sched.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include <cstdint>
+
+#include "core/Accounts.h"
+
+// The new mount API's numbers and constants, as io/Idmap.cpp has them (the reasons are there).
+#ifndef __NR_open_tree
+#define __NR_open_tree 428
+#endif
+#ifndef __NR_move_mount
+#define __NR_move_mount 429
+#endif
+#ifndef __NR_mount_setattr
+#define __NR_mount_setattr 442
+#endif
+
+namespace thimsy {
+namespace session {
+namespace {
+
+constexpr unsigned kOpenTreeClone = 1;            // OPEN_TREE_CLONE
+constexpr unsigned kMoveFromEmptyPath = 0x4;      // MOVE_MOUNT_F_EMPTY_PATH
+constexpr unsigned kMoveToEmptyPath = 0x40;       // MOVE_MOUNT_T_EMPTY_PATH
+constexpr uint64_t kAttrRdonly = 0x00000001;      // MOUNT_ATTR_RDONLY
+constexpr uint64_t kAttrNosuid = 0x00000002;      // MOUNT_ATTR_NOSUID
+constexpr uint64_t kAttrNodev = 0x00000004;       // MOUNT_ATTR_NODEV
+constexpr uint64_t kAttrNoexec = 0x00000008;      // MOUNT_ATTR_NOEXEC
+constexpr uint64_t kAttrIdmap = 0x00100000;       // MOUNT_ATTR_IDMAP
+constexpr uint64_t kAttrNosymfollow = 0x00200000; // MOUNT_ATTR_NOSYMFOLLOW
+
+struct ViewAttr {
+    uint64_t attrSet;
+    uint64_t attrClr;
+    uint64_t propagation;
+    uint64_t usernsFd;
+};
+static_assert(sizeof(ViewAttr) == 32, "struct mount_attr is 32 bytes (MOUNT_ATTR_SIZE_VER0)");
+
+constexpr unsigned long kViewFlags = MS_NOSUID | MS_NODEV;
+constexpr unsigned long kEmptyFlags = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC;
+constexpr const char* kEmptyOptions = "size=4k,nr_inodes=4,mode=0555";
+// The config folder's cover: a few folders and links, all root's.
+constexpr const char* kCoverOptions = "size=64k,nr_inodes=32,mode=0755";
+
+bool fail(std::string* err, const std::string& why) {
+    if (err) *err = why;
+    return false;
+}
+
+class RealViewSys : public ViewSys {
+ public:
+    int openFolder(const std::string& path, int* fd) override {
+        std::string last;
+        int parent = -1;
+        int e = openParent(path, &parent, &last);
+        if (e != 0) return e;
+        if (last.empty()) {   // "/"
+            *fd = parent;
+            return 0;
+        }
+        const int f = openat(parent, last.c_str(), kWalk);
+        e = f < 0 ? errno : 0;
+        close(parent);
+        if (e == 0) *fd = f;
+        return e;
+    }
+
+    int makeFolder(const std::string& path, unsigned uid, unsigned gid, mode_t mode) override {
+        std::string last;
+        int parent = -1;
+        int e = openParent(path, &parent, &last);
+        if (e != 0) return e;
+        struct stat st;
+        if (fstatat(parent, last.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            if (S_ISDIR(st.st_mode)) {
+                close(parent);
+                return 0;
+            }
+            if (unlinkat(parent, last.c_str(), 0) != 0) {
+                e = errno;
+                close(parent);
+                return e;
+            }
+        }
+        // 0700 and root's until it is given away, on its own descriptor.
+        int f = -1;
+        if (mkdirat(parent, last.c_str(), 0700) != 0 ||
+            (f = openat(parent, last.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+            e = errno;
+            close(parent);
+            return e;
+        }
+        close(parent);
+        if (fchown(f, uid, gid) != 0 || fchmod(f, mode) != 0) e = errno;
+        close(f);
+        return e;
+    }
+
+    int cloneTree(int folderFd, int* treeFd) override {
+        const long f = syscall(__NR_open_tree, folderFd, "", kOpenTreeClone | AT_EMPTY_PATH | O_CLOEXEC);
+        if (f < 0) return errno;
+        *treeFd = static_cast<int>(f);
+        return 0;
+    }
+
+    int setTree(int treeFd, int nsFd, unsigned long flags) override {
+        ViewAttr a = {};
+        if (flags & MS_RDONLY) a.attrSet |= kAttrRdonly;
+        if (flags & MS_NOSUID) a.attrSet |= kAttrNosuid;
+        if (flags & MS_NODEV) a.attrSet |= kAttrNodev;
+        if (flags & MS_NOEXEC) a.attrSet |= kAttrNoexec;
+        a.attrClr = kAttrNosymfollow;
+        a.propagation = MS_PRIVATE;
+        if (nsFd >= 0) {
+            a.attrSet |= kAttrIdmap;
+            a.usernsFd = static_cast<uint64_t>(nsFd);
+        }
+        return syscall(__NR_mount_setattr, treeFd, "", AT_EMPTY_PATH, &a, sizeof a) == 0 ? 0 : errno;
+    }
+
+    int readLink(const std::string& path, std::string* target) override {
+        char buf[PATH_MAX];
+        const ssize_t n = readlink(path.c_str(), buf, sizeof buf);
+        if (n < 0) return errno;
+        target->assign(buf, static_cast<size_t>(n));
+        return 0;
+    }
+
+    void closeFd(int fd) override { close(fd); }
+
+    int newNamespace() override {
+        if (unshare(CLONE_NEWNS) != 0) return errno;
+        return mount(nullptr, "/", nullptr, MS_REC | MS_SLAVE, nullptr) == 0 ? 0 : errno;
+    }
+
+    int attach(int treeFd, const std::string& path) override {
+        int at = -1;
+        int e = openFolder(path, &at);
+        if (e != 0) return e;
+        if (syscall(__NR_move_mount, treeFd, "", at, "", kMoveFromEmptyPath | kMoveToEmptyPath) != 0) e = errno;
+        close(at);
+        return e;
+    }
+
+    int mountTmpfs(const std::string& path, unsigned long flags, const std::string& options) override {
+        int at = -1;
+        int e = openFolder(path, &at);
+        if (e != 0) return e;
+        if (mount("tmpfs", fdPath(at).c_str(), "tmpfs", flags, options.c_str()) != 0) e = errno;
+        close(at);
+        return e;
+    }
+
+    int makeReadOnly(const std::string& path) override {
+        int at = -1;
+        int e = openFolder(path, &at);
+        if (e != 0) return e;
+        if (mount(nullptr, fdPath(at).c_str(), nullptr,
+                  MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0) {
+            e = errno;
+        }
+        close(at);
+        return e;
+    }
+
+    int makeDir(const std::string& path) override {
+        if (mkdir(path.c_str(), 0755) != 0) return errno;
+        return chmod(path.c_str(), 0755) == 0 ? 0 : errno;   // whatever the umask is
+    }
+
+    int makeLink(const std::string& target, const std::string& path) override {
+        return symlink(target.c_str(), path.c_str()) == 0 ? 0 : errno;
+    }
+
+    int detach(const std::string& path) override {
+        return umount2(path.c_str(), MNT_DETACH | UMOUNT_NOFOLLOW) == 0 ? 0 : errno;
+    }
+
+ private:
+    static constexpr int kWalk = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+
+    static std::string fdPath(int fd) { return "/proc/self/fd/" + std::to_string(fd); }
+
+    // The folder that holds path's last part, and that part ("" for "/").
+    static int openParent(const std::string& path, int* parent, std::string* last) {
+        if (path.empty() || path[0] != '/') return EINVAL;
+        int at = open("/", kWalk);
+        if (at < 0) return errno;
+        std::string part;
+        size_t pos = 1;
+        while (pos < path.size()) {
+            size_t slash = path.find('/', pos);
+            if (slash == std::string::npos) slash = path.size();
+            const std::string next = path.substr(pos, slash - pos);
+            pos = slash + 1;
+            if (next.empty() || next == "." || next == "..") {
+                close(at);
+                return EINVAL;
+            }
+            if (!part.empty()) {
+                const int f = openat(at, part.c_str(), kWalk);
+                const int e = errno;
+                close(at);
+                if (f < 0) return e;
+                at = f;
+            }
+            part = next;
+        }
+        *parent = at;
+        *last = part;
+        return 0;
+    }
+};
+
+// A copy of the folder at path for the launch, *treeFd. nsFd < 0: its ids as they are.
+int viewOf(ViewSys& sys, const std::string& path, int nsFd, unsigned long flags, int* treeFd) {
+    int folder = -1;
+    int e = sys.openFolder(path, &folder);
+    if (e != 0) return e;
+    int tree = -1;
+    e = sys.cloneTree(folder, &tree);
+    sys.closeFd(folder);
+    if (e != 0) return e;
+    e = sys.setTree(tree, nsFd, flags);
+    if (e != 0) {
+        sys.closeFd(tree);   // a copy left detached goes with its last descriptor
+        return e;
+    }
+    *treeFd = tree;
+    return 0;
+}
+
+// The view of an ext drive the session mounted idmapped: the device again, at the private staging
+// point, whose ids are the drive's own.
+bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const LaunchDrive& d, unsigned long flags,
+                   int* treeFd, std::string* err) {
+    bool staged = false;
+    for (const MountInfo& m : ctx.mountInfo) staged = staged || m.mountPoint == ctx.stageRoot;
+    if (!staged) return fail(err, "no private staging point");
+    const size_t slash = d.device.rfind('/');
+    const std::string at =
+        ctx.stageRoot + "/view-" + (slash == std::string::npos ? d.device : d.device.substr(slash + 1));
+    int e = ctx.mounts.makeDir(at);
+    if (e != 0) return fail(err, "make " + at + ": " + strerror(e));
+    e = ctx.mounts.mount(d.device, at, d.fs, flags | (d.readOnly ? MS_RDONLY : 0ul), "");
+    if (e != 0) return fail(err, "second mount: " + std::string(strerror(e)));
+    unsigned uid = 0, gid = 0;
+    int ns = -1;
+    bool ok = true;
+    e = ctx.mounts.ownerOf(at, &uid, &gid);
+    if (e != 0) ok = fail(err, std::string("its owner: ") + strerror(e));
+    if (ok) ok = ctx.namespaces.forOwner(plan, uid, gid, &ns, err);
+    if (ok) {
+        e = viewOf(ctx.sys, at, ns, flags, treeFd);
+        if (e != 0) ok = fail(err, std::string("its view: ") + strerror(e));
+    }
+    if (ns >= 0) ctx.sys.closeFd(ns);
+    ctx.mounts.umount(at, MNT_DETACH);   // the file system stays mounted through the copy
+    return ok;
+}
+
+}  // namespace
+
+ViewSys& realViewSys() {
+    static RealViewSys sys;
+    return sys;
+}
+
+ViewNamespaces::~ViewNamespaces() {
+    for (const Kept& k : kept_) mounts_.closeFd(k.fd);
+}
+
+bool ViewNamespaces::forNano(const LaunchViewPlan& plan, int* fd, std::string* err) {
+    for (const Kept& k : kept_) {
+        if (k.uid == plan.uid) {
+            *fd = k.fd;
+            return true;
+        }
+    }
+    int made = -1;
+    if (!forOwner(plan, kNanoUid, kNanoGid, &made, err)) return false;
+    kept_.push_back(Kept{plan.uid, made});
+    *fd = made;
+    return true;
+}
+
+bool ViewNamespaces::forOwner(const LaunchViewPlan& plan, unsigned uid, unsigned gid, int* fd, std::string* err) {
+    return makeIdmapUserns(mounts_, idMapText(viewUidMap(plan, uid)), idMapText(viewGidMap(plan, gid)), fd, err);
+}
+
+PreparedViews::~PreparedViews() {
+    for (const Tree& t : views) {
+        if (t.fd >= 0) sys.closeFd(t.fd);
+    }
+    for (const Tree& t : drives) {
+        if (t.fd >= 0) sys.closeFd(t.fd);
+    }
+    for (int fd : {emulatorFd, tmpFd, busIdFd}) {
+        if (fd >= 0) sys.closeFd(fd);
+    }
+}
+
+std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const LaunchViewPlan& plan,
+                                                  std::string* err) {
+    auto refuse = [err](const std::string& why) {
+        fail(err, "the game's folders could not be prepared: " + why);
+        return std::shared_ptr<PreparedViews>();
+    };
+    auto out = std::make_shared<PreparedViews>(ctx.sys);
+    int ns = -1;
+    std::string why;
+    if (!ctx.namespaces.forNano(plan, &ns, &why)) return refuse(why);
+
+    for (const LaunchView& v : plan.views) {
+        int e = ctx.sys.makeFolder(v.path, kNanoUid, kNanoGid, v.makeMode);
+        if (e != 0) return refuse(v.path + ": " + strerror(e));
+        PreparedViews::Tree t;
+        t.path = v.path;
+        if (v.access != ViewAccess::Hidden) {
+            const unsigned long flags = kViewFlags | (v.access == ViewAccess::ReadOnly ? MS_RDONLY : 0ul);
+            e = viewOf(ctx.sys, v.path, ns, flags, &t.fd);
+            if (e != 0) return refuse(v.path + ": " + strerror(e));
+        }
+        out->views.push_back(t);
+    }
+
+    // The config folder's cover. It must have a place to go.
+    int cover = -1;
+    int e = ctx.sys.openFolder(kConfigFolder, &cover);
+    if (e != 0) return refuse(std::string(kConfigFolder) + ": " + strerror(e));
+    ctx.sys.closeFd(cover);
+    std::string zone;
+    if (ctx.sys.readLink(std::string(kConfigFolder) + "/localtime", &zone) != 0) zone.clear();
+    out->zone = launchZoneTarget(zone);
+    if (!plan.emulatorId.empty()) {
+        // A definition whose program is in the image has no folder of its own, and needs none.
+        const std::string dir = std::string(kUserEmulatorFolder) + "/" + plan.emulatorId;
+        e = viewOf(ctx.sys, dir, ns, kViewFlags, &out->emulatorFd);
+        if (e == 0) {
+            out->emulatorId = plan.emulatorId;
+        } else if (e != ENOENT) {
+            return refuse(dir + ": " + strerror(e));
+        }
+    }
+
+    // /tmp: the user's own, never anybody else's.
+    const std::string tmp = std::string(kLaunchTmpRoot) + "/" + std::to_string(plan.uid);
+    e = ctx.sys.makeFolder(kLaunchTmpRoot, 0, 0, 0711);
+    if (e == 0) e = ctx.sys.makeFolder(tmp, plan.uid, plan.gid, 0700);
+    if (e == 0) e = viewOf(ctx.sys, tmp, -1, kViewFlags, &out->tmpFd);
+    if (e != 0) return refuse(tmp + ": " + strerror(e));
+    e = viewOf(ctx.sys, kBusIdFolder, -1, kEmptyFlags, &out->busIdFd);
+    if (e == 0) e = ctx.sys.makeFolder(tmp + "/dbus", 0, 0, 0755);
+    if (e != 0 && e != ENOENT) return refuse(std::string(kBusIdFolder) + ": " + strerror(e));
+
+    for (const LaunchDrive& d : launchDrives(ctx.mountInfo)) {
+        PreparedViews::Tree t;
+        t.path = d.path;
+        // The drives' own flags (core/VolumePolicy.h); the copy has its mount's read-only flag too.
+        const unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+        why.clear();
+        if (d.mapped) {
+            remappedDrive(ctx, plan, d, flags, &t.fd, &why);
+        } else {
+            // An ext drive of nano's own may have another group (a PC user's 1000:100): the map
+            // names it, as a file whose group is not in the map cannot be written.
+            unsigned uid = 0, gid = 0;
+            int own = -1;
+            if (d.fs.compare(0, 3, "ext") == 0 && ctx.mounts.ownerOf(d.path, &uid, &gid) == 0 && uid == kNanoUid &&
+                gid != kNanoGid && !ctx.namespaces.forOwner(plan, uid, gid, &own, &why)) {
+                ctx.log(d.path + "'s group is not mapped: " + why);
+            }
+            e = viewOf(ctx.sys, d.path, own >= 0 ? own : ns, flags, &t.fd);
+            if (own >= 0) ctx.sys.closeFd(own);
+            if (e != 0) why = strerror(e);
+        }
+        if (t.fd < 0) {
+            ctx.log("the launch keeps the plain mount of " + d.path + " (" + d.fs + "): " + why);
+            continue;
+        }
+        out->drives.push_back(t);
+    }
+    return out;
+}
+
+bool applyLaunchViews(const PreparedViews& v, bool inNamespace, std::string* err) {
+    ViewSys& sys = v.sys;
+    auto step = [err](int e, const std::string& what) { return e == 0 || fail(err, what + ": " + strerror(e)); };
+    if (!inNamespace && !step(sys.newNamespace(), "the launch's mount namespace")) return false;
+    for (const PreparedViews::Tree& t : v.views) {
+        const int e = t.fd >= 0 ? sys.attach(t.fd, t.path) : sys.mountTmpfs(t.path, kEmptyFlags, kEmptyOptions);
+        if (!step(e, t.path)) return false;
+    }
+
+    // The config folder: only the names a launched program reads through it (/etc/localtime and /data).
+    const std::string config = kConfigFolder;
+    if (!step(sys.mountTmpfs(config, kEmptyFlags & ~static_cast<unsigned long>(MS_RDONLY), kCoverOptions), config) ||
+        !step(sys.makeLink(v.zone, config + "/localtime"), config + "/localtime") ||
+        !step(sys.makeDir(config + "/data"), config + "/data") ||
+        !step(sys.makeDir(config + "/data/media"), config + "/data/media") ||
+        !step(sys.makeLink(kInternalStorage, config + "/data/media/0"), config + "/data/media/0")) {
+        return false;
+    }
+    if (v.emulatorFd >= 0) {
+        const std::string dir = std::string(kUserEmulatorFolder) + "/" + v.emulatorId;
+        if (!step(sys.makeDir(kUserEmulatorFolder), kUserEmulatorFolder) || !step(sys.makeDir(dir), dir) ||
+            !step(sys.attach(v.emulatorFd, dir), dir)) {
+            return false;
+        }
+    }
+    if (!step(sys.makeReadOnly(config), config + " read-only")) return false;
+
+    if (!step(sys.attach(v.tmpFd, "/tmp"), "/tmp")) return false;
+    if (v.busIdFd >= 0 && !step(sys.attach(v.busIdFd, kBusIdFolder), kBusIdFolder)) return false;
+
+    for (const PreparedViews::Tree& t : v.drives) {
+        // The plain mount goes first, so the view hangs at the drive's own mount point and an eject
+        // reaches it. EINVAL: the drive was ejected since the view was made, and stays ejected here.
+        const int e = sys.detach(t.path);
+        if (e == EINVAL || e == ENOENT) continue;
+        if (!step(e, t.path + ", its plain mount") || !step(sys.attach(t.fd, t.path), t.path)) return false;
+    }
+    return true;
+}
+
+}  // namespace session
+}  // namespace thimsy

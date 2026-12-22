@@ -43,6 +43,7 @@ struct Options {
     int statusFd = -1;          // "probed\n" once the server answered
     int goFd = -1;              // "go\n" once the session mounted
     std::string spoolDir;       // where a file being written is kept until it is sent
+    int gid = -1;               // the group the share's files show (-1: this process's own)
     bool probeOnly = false;     // reach the server, print "ok" or the error, exit (by hand)
 };
 

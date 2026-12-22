@@ -98,6 +98,8 @@ namespace {
 
 constexpr const char* kPersistFile = "/storage/.config/thimsy/persist.props";
 constexpr const char* kRunDir = "/run/thimsy/props";
+// The keyboard bridge games and apps ask through (S00base makes it, group library's).
+constexpr const char* kOskDir = "/run/thimsy/osk";
 constexpr const char* kLogFile = "/run/thimsy/log/nano/nano.log";
 constexpr const char* kOverlayLogFile = "/run/thimsy/log/nano/overlay.log";   // thimsy-stage's file for it
 
@@ -179,6 +181,7 @@ int main(int argc, char** argv) {
     opts.persistFile = kPersistFile;
     opts.runDir = kRunDir;
     opts.watch = true;
+    opts.oskDir = kOskDir;
     if (!nanocompat::init(opts, &err)) {
         // Nano still runs on the lazy default store (every get gives its default): a menu with
         // default settings is better than no menu.

@@ -1,7 +1,8 @@
 # Joey64's first start on Linux, answered before it happens (CU-JOEY64-LINUX-4).
 # SPDX-License-Identifier: MIT
 #
-# Sourced by joey64-run, which the launch runs as the game's user (nano; OA-28): never as root, so every file
+# Sourced by joey64-run, which the launch runs as the user its kind has (game or app;
+# ROOT-ORDERS-1): never as root, so every file
 # and folder made here is the game user's own and Joey64 can rewrite it, and no root write ever goes through a
 # name the game user could plant (CU-REVIEW-48). It runs before Joey64 starts, so it never races a first launch.
 #
@@ -34,7 +35,8 @@ joey64_log() {
 
 # The boot card's games drive (CU-ESDE-STORE-2's rule, as Nano's Volumes takes it): a drive mounted at
 # /storage/<id> from a partition of the boot disk (S00base's /run/thimsy/bootdisk), read-write and writable by
-# this user; with several, the first by path. Nothing on an eMMC boot.
+# this user; with several, the first by path. Nothing on an eMMC boot. The folders of the data partition that a
+# launch has mounts of its own over (thimsy-session's core/LaunchViews.cpp: /storage/ports is one) are not drives.
 joey64_games_drive() {
 	local r=${THIMSY_ROOT:-} disk= k v dev mnt fs opts rest pat found=
 	[ -r "$r/run/thimsy/bootdisk" ] || return 1
@@ -50,7 +52,7 @@ joey64_games_drive() {
 	found=$(while read -r dev mnt fs opts rest; do
 		case $dev in "$pat"[0-9]*) ;; *) continue ;; esac
 		case ${dev#"$pat"} in *[!0-9]*) continue ;; esac
-		case $mnt in /storage/*/* | /storage/.* | /storage/emulated | /storage/self) continue ;; /storage/?*) ;; *) continue ;; esac
+		case $mnt in /storage/*/* | /storage/.* | /storage/emulated | /storage/self | /storage/ports) continue ;; /storage/?*) ;; *) continue ;; esac
 		case ",$opts," in *,ro,*) continue ;; esac
 		[ -d "$r$mnt" ] && [ -w "$r$mnt" ] && [ ! -L "$r$mnt" ] || continue
 		echo "$mnt"

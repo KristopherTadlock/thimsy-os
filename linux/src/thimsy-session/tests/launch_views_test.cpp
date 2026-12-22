@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// What a launch sees of the files (core/LaunchViews.h, io/LaunchViews.h; ROOT-ORDERS-2): the plan of
+// each kind, the id maps, every kind of drive, what each failing step does, and the order the child
+// mounts in. The system calls are fakes that record what they are asked.
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "core/Accounts.h"
+#include "gtest/gtest.h"
+#include "io/LaunchViews.h"
+
+using namespace thimsy::session;
+
+namespace {
+
+std::string flagText(unsigned long f) {
+    std::string s;
+    if (f & MS_RDONLY) s += " ro";
+    if (f & MS_NOSUID) s += " nosuid";
+    if (f & MS_NODEV) s += " nodev";
+    if (f & MS_NOEXEC) s += " noexec";
+    return s;
+}
+
+// One record for both fakes: what was called, what fails, which descriptors are open.
+struct Trace {
+    std::vector<std::string> calls;
+    std::vector<std::pair<std::string, int>> failures;   // by the call's start
+    std::set<int> open;
+    int nextFd = 10;
+
+    int record(const std::string& c) {
+        calls.push_back(c);
+        for (const auto& f : failures) {
+            if (c.compare(0, f.first.size(), f.first) == 0) return f.second;
+        }
+        return 0;
+    }
+    int newFd(int* fd) {
+        *fd = nextFd++;
+        open.insert(*fd);
+        return 0;
+    }
+    int count(const std::string& start) const {
+        int n = 0;
+        for (const std::string& c : calls) n += c.compare(0, start.size(), start) == 0;
+        return n;
+    }
+    // Where a call starting so is, -1 for nowhere.
+    int at(const std::string& start) const {
+        for (size_t i = 0; i < calls.size(); ++i) {
+            if (calls[i].compare(0, start.size(), start) == 0) return static_cast<int>(i);
+        }
+        return -1;
+    }
+};
+
+class FakeMounts : public MountSys {
+ public:
+    explicit FakeMounts(Trace& t) : t(t) {}
+    int mount(const std::string& src, const std::string& dir, const std::string& fs, unsigned long flags,
+              const std::string&) override {
+        return t.record("mount " + src + " " + dir + " " + fs + flagText(flags));
+    }
+    int umount(const std::string& dir, int) override { return t.record("umount " + dir); }
+    int makeDir(const std::string& dir) override { return t.record("stage-dir " + dir); }
+    int ownerOf(const std::string& path, unsigned* uid, unsigned* gid) override {
+        if (int e = t.record("owner " + path)) return e;
+        auto it = owners.find(path);
+        *uid = it == owners.end() ? 1000 : it->second.first;
+        *gid = it == owners.end() ? 1000 : it->second.second;
+        return 0;
+    }
+    int isReadOnly(const std::string&, bool* ro) override {
+        *ro = false;
+        return 0;
+    }
+    int chown(const std::string& path, unsigned, unsigned) override { return t.record("chown " + path); }
+    int startUsernsChild(pid_t* pid) override {
+        *pid = 4242;
+        return t.record("userns");
+    }
+    void endUsernsChild(pid_t) override {}
+    int writeFile(const std::string& path, const std::string& text) override {
+        return t.record("write " + path.substr(path.rfind('/') + 1) + " " + text);
+    }
+    int openRead(const std::string&, int* fd) override {
+        if (int e = t.record("open-ns " + std::to_string(t.nextFd))) return e;
+        return t.newFd(fd);
+    }
+    int openTree(const std::string&, int*) override { return ENOSYS; }
+    int setIdmap(int, int, unsigned long) override { return ENOSYS; }
+    int moveMount(int, const std::string&) override { return ENOSYS; }
+    void closeFd(int fd) override { t.open.erase(fd); }
+
+    std::map<std::string, std::pair<unsigned, unsigned>> owners;
+    Trace& t;
+};
+
+class FakeViews : public ViewSys {
+ public:
+    explicit FakeViews(Trace& t) : t(t) {}
+    int openFolder(const std::string& path, int* fd) override {
+        if (int e = t.record("open " + path)) return e;
+        if (missing.count(path)) return ENOENT;
+        t.newFd(fd);
+        names[*fd] = path;
+        return 0;
+    }
+    int makeFolder(const std::string& path, unsigned uid, unsigned gid, mode_t mode) override {
+        char m[8];
+        snprintf(m, sizeof m, "%o", static_cast<unsigned>(mode));
+        return t.record("folder " + path + " " + std::to_string(uid) + ":" + std::to_string(gid) + " " + m);
+    }
+    int cloneTree(int folder, int* tree) override {
+        if (int e = t.record("clone " + names[folder])) return e;
+        t.newFd(tree);
+        names[*tree] = names[folder];
+        return 0;
+    }
+    int setTree(int tree, int ns, unsigned long flags) override {
+        return t.record("set " + names[tree] + " ns=" + std::to_string(ns) + flagText(flags));
+    }
+    int readLink(const std::string& path, std::string* target) override {
+        if (int e = t.record("readlink " + path)) return e;
+        if (zone.empty()) return ENOENT;
+        *target = zone;
+        return 0;
+    }
+    void closeFd(int fd) override { t.open.erase(fd); }
+    int newNamespace() override { return t.record("namespace"); }
+    int attach(int tree, const std::string& path) override { return t.record("attach " + names[tree] + " " + path); }
+    int mountTmpfs(const std::string& path, unsigned long flags, const std::string&) override {
+        return t.record("tmpfs " + path + flagText(flags));
+    }
+    int makeReadOnly(const std::string& path) override { return t.record("read-only " + path); }
+    int makeDir(const std::string& path) override { return t.record("mkdir " + path); }
+    int makeLink(const std::string& target, const std::string& path) override {
+        return t.record("link " + path + " " + target);
+    }
+    int detach(const std::string& path) override { return t.record("detach " + path); }
+
+    std::set<std::string> missing;
+    std::string zone = "/usr/share/zoneinfo/Europe/Oslo";
+    std::map<int, std::string> names;
+    Trace& t;
+};
+
+const char kStageRoot[] = "/run/thimsy/session/stage";
+const char kDrive[] = "/storage/1234-ABCD";
+
+MountInfo mountOf(const std::string& at, const std::string& options, const std::string& fs, const std::string& dev) {
+    MountInfo m;
+    m.mountPoint = at;
+    m.mountOptions = options;
+    m.fsType = fs;
+    m.source = dev;
+    m.superOptions = "rw";
+    return m;
+}
+
+struct Bench {
+    Trace t;
+    FakeMounts mounts{t};
+    FakeViews views{t};
+    ViewNamespaces namespaces{mounts};
+    std::vector<MountInfo> info = {mountOf(kStageRoot, "rw", "tmpfs", "tmpfs")};
+    std::vector<std::string> log;
+    std::string err;
+
+    static LaunchViewPlan plan(const std::string& kind, const std::string& def = "x", bool user = false) {
+        LaunchViewPlan p;
+        EXPECT_TRUE(planLaunchViews(kind, def, user, &p));
+        return p;
+    }
+    std::shared_ptr<PreparedViews> prepare(const LaunchViewPlan& p) {
+        ViewContext ctx{views, mounts, namespaces, info, kStageRoot,
+                        [this](const std::string& m) { log.push_back(m); }};
+        err.clear();
+        return prepareLaunchViews(ctx, p, &err);
+    }
+    // The child's calls alone.
+    bool apply(const PreparedViews& v, bool inNamespace = false) {
+        t.calls.clear();
+        err.clear();
+        return applyLaunchViews(v, inNamespace, &err);
+    }
+};
+
+const LaunchView* viewAt(const LaunchViewPlan& p, const std::string& path) {
+    for (const LaunchView& v : p.views) {
+        if (v.path == path) return &v;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+// ---- The plan ----------------------------------------------------------------------------------
+
+TEST(LaunchViewPlan, EveryKindOfGameIsTheGameUsersAndHasTheSameFolders) {
+    for (const char* kind : {"retroarch", "standalone", "port"}) {
+        LaunchViewPlan p;
+        ASSERT_TRUE(planLaunchViews(kind, "x", false, &p)) << kind;
+        EXPECT_EQ(p.uid, 1001u) << kind;
+        EXPECT_EQ(p.gid, 1001u) << kind;
+        for (const std::string& dir : emulatorConfigFolders()) {
+            ASSERT_NE(viewAt(p, dir), nullptr) << dir;
+            EXPECT_EQ(viewAt(p, dir)->access, ViewAccess::ReadWrite) << dir;
+        }
+        EXPECT_EQ(viewAt(p, "/storage/ports")->access, ViewAccess::ReadWrite);
+        EXPECT_EQ(viewAt(p, "/storage/emulated/0")->access, ViewAccess::ReadWrite);
+        EXPECT_EQ(viewAt(p, "/storage/.cache/thimsy")->access, ViewAccess::ReadOnly);
+        EXPECT_EQ(viewAt(p, "/storage/.local/share/cog")->access, ViewAccess::Hidden);   // the browser's
+        EXPECT_EQ(viewAt(p, "/storage/.cache/cog")->access, ViewAccess::Hidden);
+        EXPECT_EQ(p.emulatorId, "");
+    }
+}
+
+TEST(LaunchViewPlan, AnAppIsTheAppUsersAndKeepsTheBrowsersFolders) {
+    const LaunchViewPlan p = Bench::plan("app");
+    EXPECT_EQ(p.uid, 1002u);
+    EXPECT_EQ(p.gid, 1002u);
+    EXPECT_EQ(viewAt(p, "/storage/.local/share/cog"), nullptr);
+    EXPECT_EQ(viewAt(p, "/storage/.cache/cog"), nullptr);
+    EXPECT_EQ(viewAt(p, "/storage/.local/share")->access, ViewAccess::ReadWrite);
+    EXPECT_EQ(viewAt(p, "/storage/.cache/thimsy-sharefs")->access, ViewAccess::Hidden);
+}
+
+TEST(LaunchViewPlan, AnUnknownKindHasNone) {
+    LaunchViewPlan p;
+    for (const char* kind : {"", "nano", "root", "Port"}) EXPECT_FALSE(planLaunchViews(kind, "x", false, &p)) << kind;
+}
+
+TEST(LaunchViewPlan, AParentComesBeforeItsChildrenAndTheConfigFolderIsNoView) {
+    for (const char* kind : {"port", "app"}) {
+        const LaunchViewPlan p = Bench::plan(kind);
+        for (size_t i = 0; i < p.views.size(); ++i) {
+            EXPECT_NE(p.views[i].path.compare(0, strlen(kConfigFolder), kConfigFolder), 0) << p.views[i].path;
+            for (size_t j = 0; j < i; ++j) {
+                EXPECT_NE(p.views[j].path.compare(0, p.views[i].path.size() + 1, p.views[i].path + "/"), 0)
+                    << p.views[j].path << " before " << p.views[i].path;
+            }
+        }
+    }
+}
+
+TEST(LaunchViewPlan, OnlyTheUsersOwnDefinitionOpensItsFolder) {
+    EXPECT_EQ(Bench::plan("standalone", "mine", true).emulatorId, "mine");
+    EXPECT_EQ(Bench::plan("standalone", "mine", false).emulatorId, "");
+}
+
+TEST(LaunchViewMaps, NanosFilesAreTheLaunchsAndRootsAreNobodys) {
+    EXPECT_EQ(idMapText(viewUidMap(Bench::plan("port"), 1000)), "1000 1001 1\n");
+    EXPECT_EQ(idMapText(viewGidMap(Bench::plan("port"), 1000)), "1000 1001 1\n1003 1003 1\n");
+    EXPECT_EQ(idMapText(viewUidMap(Bench::plan("app"), 1000)), "1000 1002 1\n");
+    EXPECT_EQ(idMapText(viewGidMap(Bench::plan("app"), 1000)), "1000 1002 1\n1003 1003 1\n");
+    // A drive whose group is library's number already: one line, as the kernel refuses two.
+    EXPECT_EQ(idMapText(viewGidMap(Bench::plan("app"), 1003)), "1003 1002 1\n");
+}
+
+TEST(LaunchViewDrives, TheMountsDirectlyUnderStorage) {
+    const std::vector<LaunchDrive> d = launchDrives({
+        mountOf("/storage", "rw", "ext4", "/dev/mmcblk1p4"),
+        mountOf("/storage/emulated/0", "rw", "ext4", "/dev/mmcblk1p4"),
+        mountOf("/storage/.config", "rw", "ext4", "/dev/mmcblk1p4"),
+        mountOf("/storage/a", "rw,nosuid", "vfat", "/dev/sda1"),
+        mountOf("/storage/b", "ro,nosuid", "exfat", "/dev/sdb1"),
+        mountOf("/storage/c", "rw,idmapped", "ext4", "/dev/sdc1"),
+        mountOf("/storage/d", "rw", "tmpfs", "tmpfs"),
+        mountOf("/storage/e", "rw", "vfat", "/dev/sdd1"),
+        mountOf("/storage/e", "rw", "ext2", "/dev/sde1"),   // the topmost counts
+        mountOf("/mnt/shares/nas", "rw", "cifs", "//nas/roms"),
+    });
+    ASSERT_EQ(d.size(), 4u);
+    EXPECT_EQ(d[0].fs, "vfat");
+    EXPECT_FALSE(d[0].readOnly || d[0].mapped);
+    EXPECT_TRUE(d[1].readOnly);
+    EXPECT_TRUE(d[2].mapped);
+    EXPECT_EQ(d[3].device, "/dev/sde1");
+}
+
+TEST(LaunchViewZone, OnlyACleanZonePathElseUtc) {
+    EXPECT_EQ(launchZoneTarget("/usr/share/zoneinfo/America/Port-au-Prince"),
+              "/usr/share/zoneinfo/America/Port-au-Prince");
+    EXPECT_EQ(launchZoneTarget("/usr/share/zoneinfo/Etc/GMT+8"), "/usr/share/zoneinfo/Etc/GMT+8");
+    for (const char* bad : {"", "/usr/share/zoneinfo/", "/etc/shadow", "/usr/share/zoneinfo/../../etc/shadow",
+                            "/usr/share/zoneinfo/a//b", "/usr/share/zoneinfo/a/", "Europe/Oslo"}) {
+        EXPECT_EQ(launchZoneTarget(bad), kZoneUtc) << bad;
+    }
+}
+
+// ---- Before the fork ---------------------------------------------------------------------------
+
+TEST(LaunchViewPrepare, EachFolderIsMadeNanosAndMapped) {
+    Bench b;
+    auto v = b.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr) << b.err;
+    EXPECT_GE(b.t.at("folder /storage/ports 1000:1000 755"), 0);
+    EXPECT_GE(b.t.at("folder /storage/.cache/cog 1000:1000 700"), 0);
+    EXPECT_GE(b.t.at("set /storage/ports ns=10 nosuid nodev"), 0);
+    EXPECT_GE(b.t.at("set /storage/.cache/thimsy ns=10 ro nosuid nodev"), 0);
+    EXPECT_EQ(b.t.count("clone /storage/.cache/cog"), 0);   // hidden: nothing of it is opened
+    EXPECT_EQ(b.t.count("clone /storage/.config/thimsy"), 0);
+    EXPECT_EQ(v->zone, "/usr/share/zoneinfo/Europe/Oslo");
+    // Ports are programs on /storage: no noexec there.
+    const std::string ports = b.t.calls[static_cast<size_t>(b.t.at("set /storage/ports"))];
+    EXPECT_EQ(ports.find("noexec"), std::string::npos) << ports;
+}
+
+TEST(LaunchViewPrepare, TheTmpFolderIsTheUsersOwn) {
+    Bench b;
+    ASSERT_NE(b.prepare(Bench::plan("port")), nullptr) << b.err;
+    EXPECT_GE(b.t.at("folder /run/thimsy-tmp 0:0 711"), 0);
+    EXPECT_GE(b.t.at("folder /run/thimsy-tmp/1001 1001:1001 700"), 0);
+    EXPECT_GE(b.t.at("folder /run/thimsy-tmp/1001/dbus 0:0 755"), 0);
+    EXPECT_GE(b.t.at("set /run/thimsy-tmp/1001 ns=-1 nosuid nodev"), 0);   // its ids are its own already
+    ASSERT_NE(b.prepare(Bench::plan("app")), nullptr) << b.err;
+    EXPECT_GE(b.t.at("folder /run/thimsy-tmp/1002 1002:1002 700"), 0);
+}
+
+TEST(LaunchViewPrepare, AnImageWithNoBusHasNoBusFolder) {
+    Bench b;
+    b.views.missing.insert(kBusIdFolder);
+    auto v = b.prepare(Bench::plan("app"));
+    ASSERT_NE(v, nullptr) << b.err;
+    EXPECT_EQ(v->busIdFd, -1);
+    EXPECT_EQ(b.t.count("folder /run/thimsy-tmp/1002/dbus"), 0);
+}
+
+TEST(LaunchViewPrepare, AUsersNamespaceIsMadeOnce) {
+    Bench b;
+    ASSERT_NE(b.prepare(Bench::plan("port")), nullptr);
+    ASSERT_NE(b.prepare(Bench::plan("retroarch")), nullptr);
+    EXPECT_EQ(b.t.count("userns"), 1);
+    ASSERT_NE(b.prepare(Bench::plan("app")), nullptr);
+    EXPECT_EQ(b.t.count("userns"), 2);
+    EXPECT_EQ(b.t.open.size(), 2u);   // the two namespaces; every view went with its launch
+}
+
+TEST(LaunchViewPrepare, AFailedStepRefusesTheLaunchAndLeavesNothingOpen) {
+    for (const char* step : {"userns", "write uid_map", "write gid_map", "open-ns", "folder /storage/ports",
+                             "open /storage/ports", "clone /storage/ports", "set /storage/ports",
+                             "open /storage/.config/thimsy", "folder /run/thimsy-tmp 0:0",
+                             "folder /run/thimsy-tmp/1001 ", "clone /run/thimsy-tmp/1001", "clone /tmp/dbus"}) {
+        Bench b;
+        b.t.failures = {{step, EPERM}};
+        EXPECT_EQ(b.prepare(Bench::plan("port")), nullptr) << step;
+        EXPECT_NE(b.err.find(strerror(EPERM)), std::string::npos) << step << ": " << b.err;
+        for (int fd : b.t.open) EXPECT_EQ(fd, 10) << step;   // at most the kept namespace
+    }
+}
+
+TEST(LaunchViewPrepare, TheUsersDefinitionGetsItsFolderAndNoOther) {
+    Bench b;
+    auto v = b.prepare(Bench::plan("standalone", "mine", true));
+    ASSERT_NE(v, nullptr) << b.err;
+    EXPECT_EQ(v->emulatorId, "mine");
+    EXPECT_GE(b.t.at("set /storage/.config/thimsy/emulators/mine ns=10 nosuid nodev"), 0);
+
+    // A definition of the user's for a program of the image has no folder: nothing to open.
+    Bench none;
+    none.views.missing.insert("/storage/.config/thimsy/emulators/mine");
+    auto w = none.prepare(Bench::plan("standalone", "mine", true));
+    ASSERT_NE(w, nullptr) << none.err;
+    EXPECT_EQ(w->emulatorId, "");
+
+    // A link in its place is refused (ELOOP, or ENOTDIR with O_DIRECTORY).
+    Bench link;
+    link.t.failures = {{"open /storage/.config/thimsy/emulators/mine", ENOTDIR}};
+    EXPECT_EQ(link.prepare(Bench::plan("standalone", "mine", true)), nullptr);
+}
+
+TEST(LaunchViewPrepare, NoTimeZoneLinkIsUtc) {
+    Bench b;
+    b.views.zone.clear();
+    auto v = b.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr);
+    EXPECT_EQ(v->zone, kZoneUtc);
+}
+
+// ---- Each kind of drive ------------------------------------------------------------------------
+
+TEST(LaunchViewDrive, FatAndExfatAreMappedAsNanosFiles) {
+    for (const char* fs : {"vfat", "exfat"}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw", fs, "/dev/sda1"));
+        auto v = b.prepare(Bench::plan("port"));
+        ASSERT_NE(v, nullptr);
+        ASSERT_EQ(v->drives.size(), 1u) << fs;
+        EXPECT_GE(b.t.at(std::string("set ") + kDrive + " ns=10 nosuid nodev noexec"), 0) << fs;
+        EXPECT_EQ(b.t.count(std::string("owner ") + kDrive), 0) << fs;   // its owner is a mount option
+        EXPECT_EQ(b.t.count("userns"), 1) << fs;
+    }
+}
+
+TEST(LaunchViewDrive, AnExtDriveOfNanosUsesTheSameMap) {
+    for (const char* fs : {"ext2", "ext3", "ext4"}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw", fs, "/dev/sda1"));
+        auto v = b.prepare(Bench::plan("port"));
+        ASSERT_NE(v, nullptr);
+        EXPECT_EQ(v->drives.size(), 1u) << fs;
+        EXPECT_EQ(b.t.count("userns"), 1) << fs;
+        EXPECT_EQ(b.t.count("mount "), 0) << fs;
+    }
+}
+
+TEST(LaunchViewDrive, AnExtDriveOfNanosWithAPcsGroupHasThatGroupInItsMap) {
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "rw", "ext4", "/dev/sda1"));
+    b.mounts.owners[kDrive] = {1000, 100};
+    auto v = b.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr);
+    EXPECT_EQ(v->drives.size(), 1u);
+    EXPECT_EQ(b.t.count("write gid_map 100 1001 1\n1003 1003 1\n"), 1);
+    EXPECT_EQ(b.t.count(std::string("set ") + kDrive + " ns=10"), 0);
+}
+
+TEST(LaunchViewDrive, AnExtDriveMadeElsewhereIsMountedAgainAndMapped) {
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "rw,nosuid,idmapped", "ext4", "/dev/sda1"));
+    b.mounts.owners[std::string(kStageRoot) + "/view-sda1"] = {501, 20};
+    auto v = b.prepare(Bench::plan("app"));
+    ASSERT_NE(v, nullptr);
+    ASSERT_EQ(v->drives.size(), 1u);
+    EXPECT_EQ(v->drives[0].path, kDrive);
+    const std::string at = std::string(kStageRoot) + "/view-sda1";
+    EXPECT_GE(b.t.at("mount /dev/sda1 " + at + " ext4 nosuid nodev noexec"), 0);
+    EXPECT_EQ(b.t.count("write uid_map 501 1002 1\n"), 1);
+    EXPECT_EQ(b.t.count("write gid_map 20 1002 1\n1003 1003 1\n"), 1);
+    EXPECT_GT(b.t.at("umount " + at), b.t.at("set " + at));
+}
+
+TEST(LaunchViewDrive, AReadOnlyDriveStaysReadOnlyInItsSecondMount) {
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "ro,nosuid,idmapped", "ext4", "/dev/sda1"));
+    ASSERT_NE(b.prepare(Bench::plan("port")), nullptr);
+    EXPECT_GE(b.t.at(std::string("mount /dev/sda1 ") + kStageRoot + "/view-sda1 ext4 ro nosuid"), 0);
+}
+
+TEST(LaunchViewDrive, ADriveThatFailsKeepsItsMountAndTheGameStarts) {
+    const std::string at = std::string(kStageRoot) + "/view-sda1";
+    for (const std::string& step : {"mount /dev/sda1", "owner " + at, "open " + at, "clone " + at, "set " + at}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw,idmapped", "ext4", "/dev/sda1"));
+        b.t.failures = {{step, EINVAL}};
+        auto v = b.prepare(Bench::plan("port"));
+        ASSERT_NE(v, nullptr) << step;
+        EXPECT_TRUE(v->drives.empty()) << step;
+        ASSERT_EQ(b.log.size(), 1u) << step;
+        EXPECT_NE(b.log[0].find(kDrive), std::string::npos) << step;
+        // The second mount never outlives the attempt.
+        EXPECT_EQ(b.t.count("umount " + at), step == "mount /dev/sda1" ? 0 : 1) << step;
+    }
+    Bench fat;
+    fat.info.push_back(mountOf(kDrive, "rw", "vfat", "/dev/sda1"));
+    fat.t.failures = {{std::string("set ") + kDrive, EINVAL}};
+    auto v = fat.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr);
+    EXPECT_TRUE(v->drives.empty());
+    EXPECT_EQ(fat.log.size(), 1u);
+}
+
+TEST(LaunchViewDrive, WithoutThePrivateStagingPointNoSecondMountIsMade) {
+    Bench b;
+    b.info = {mountOf(kDrive, "rw,idmapped", "ext4", "/dev/sda1")};
+    auto v = b.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr);
+    EXPECT_TRUE(v->drives.empty());
+    EXPECT_EQ(b.t.count("mount "), 0);
+}
+
+// ---- In the child ------------------------------------------------------------------------------
+
+TEST(LaunchViewApply, TheOrder) {
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "rw", "vfat", "/dev/sda1"));
+    auto v = b.prepare(Bench::plan("standalone", "mine", true));
+    ASSERT_NE(v, nullptr) << b.err;
+    ASSERT_TRUE(b.apply(*v)) << b.err;
+    const char* const order[] = {
+        "namespace",
+        "attach /storage/.config/retroarch /storage/.config/retroarch",
+        "attach /storage/.local /storage/.local",
+        "attach /storage/.local/share /storage/.local/share",
+        "tmpfs /storage/.local/share/cog ro nosuid nodev noexec",
+        "attach /storage/.cache /storage/.cache",
+        "tmpfs /storage/.cache/cog ro nosuid nodev noexec",
+        "attach /storage/.cache/thimsy /storage/.cache/thimsy",
+        "attach /storage/emulated/0 /storage/emulated/0",
+        "tmpfs /storage/.config/thimsy nosuid nodev noexec",
+        "link /storage/.config/thimsy/localtime /usr/share/zoneinfo/Europe/Oslo",
+        "link /storage/.config/thimsy/data/media/0 /storage/emulated/0",
+        "attach /storage/.config/thimsy/emulators/mine /storage/.config/thimsy/emulators/mine",
+        "read-only /storage/.config/thimsy",
+        "attach /run/thimsy-tmp/1001 /tmp",
+        "attach /tmp/dbus /tmp/dbus",
+        "detach /storage/1234-ABCD",
+        "attach /storage/1234-ABCD /storage/1234-ABCD",
+    };
+    int last = -1;
+    for (const char* call : order) {
+        const int at = b.t.at(call);
+        EXPECT_GT(at, last) << call;
+        last = at;
+    }
+}
+
+TEST(LaunchViewApply, TheJailsNamespaceIsUsedWhenThereIsOne) {
+    Bench b;
+    auto v = b.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr);
+    ASSERT_TRUE(b.apply(*v, true));
+    EXPECT_EQ(b.t.count("namespace"), 0);
+}
+
+TEST(LaunchViewApply, AnEjectedDriveStaysEjected) {
+    for (int e : {EINVAL, ENOENT}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw", "vfat", "/dev/sda1"));
+        auto v = b.prepare(Bench::plan("port"));
+        ASSERT_NE(v, nullptr);
+        b.t.failures = {{"detach", e}};
+        EXPECT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_EQ(b.t.count(std::string("attach ") + kDrive), 0);
+    }
+}
+
+TEST(LaunchViewApply, AnyFailedStepKeepsTheProgramFromStarting) {
+    for (const char* step : {"namespace", "attach /storage/ports", "tmpfs /storage/.cache/cog",
+                             "tmpfs /storage/.config/thimsy", "link /storage/.config/thimsy/localtime",
+                             "mkdir /storage/.config/thimsy/data", "link /storage/.config/thimsy/data/media/0",
+                             "mkdir /storage/.config/thimsy/emulators",
+                             "attach /storage/.config/thimsy/emulators/mine", "read-only /storage/.config/thimsy",
+                             "attach /run/thimsy-tmp/1001", "attach /tmp/dbus", "detach /storage/1234-ABCD",
+                             "attach /storage/1234-ABCD"}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw", "vfat", "/dev/sda1"));
+        auto v = b.prepare(Bench::plan("standalone", "mine", true));
+        ASSERT_NE(v, nullptr) << b.err;
+        b.t.failures = {{step, EPERM}};
+        EXPECT_FALSE(b.apply(*v)) << step;
+        EXPECT_NE(b.err.find(strerror(EPERM)), std::string::npos) << step;
+        EXPECT_EQ(b.t.at(step), static_cast<int>(b.t.calls.size()) - 1) << step;   // nothing after it
+    }
+}

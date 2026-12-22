@@ -269,6 +269,16 @@ TEST_F(StoreTest, APersistFileOverItsLimitIsNotRead) {
     EXPECT_EQ(s->get("persist.thimsy.theirs", "dflt"), "9");
 }
 
+// A key's file is read up to kMaxKeyFileBytes, far over any value: the keyboard bridge's folder is
+// one a game may write, and Nano reads its keys there.
+TEST_F(StoreTest, ARunKeysFileOverItsLimitIsNoValue) {
+    const std::string path = roots.runDir + "/sys.thimsy.big";
+    thimsy_test::spit(path, std::string(thimsy::kMaxKeyFileBytes + 1, 'x'));
+    EXPECT_EQ(store->get("sys.thimsy.big", "dflt"), "dflt");
+    thimsy_test::spit(path, "small");
+    EXPECT_EQ(store->get("sys.thimsy.big", "dflt"), "small");
+}
+
 TEST_F(StoreTest, AFifoOrALinkUnderARunKeysNameIsNoValue) {
     ASSERT_TRUE(store->set("sys.thimsy.real", "1"));
     ASSERT_EQ(mkfifo((roots.runDir + "/sys.thimsy.fifo").c_str(), 0660), 0);

@@ -19,6 +19,8 @@ MOUNTED=
 # Nano's user and group (users.table; OA-27, nonroot_nano_plan.md 4.2). By
 # number, as this runs before anything reads /etc/group.
 NANO_ID=1000
+# Group library (users.table): nano, and every game and app.
+LIBRARY_ID=1003
 # The version of the /storage ownership migration (nano_owner). Raised when
 # the trees must be given to nano again: 2 since L3 (W40-D14c), which starts
 # Nano as nano, for the files a root Nano wrote meanwhile; 3 for the folders
@@ -105,15 +107,20 @@ run_dirs() {
 	is_mounted /run/thimsy/props/ro ||
 		"$MOUNT" --bind "$R/run/thimsy/props/ro" "$R/run/thimsy/props/ro" ||
 		thimsy_warn $TAG "props/ro is not a mount point: nano could rename it"
+	# The settings a game reads (thimsy-session's GameStore, ROOT-ORDERS-3):
+	# root's, readable by all, and made before nano could take the name.
+	mkdir -p "$R/run/thimsy/game" && chmod 0755 "$R/run/thimsy/game" || return 1
 	# Nano's Linux Updater prepares an update in /run/thimsy/update (0700).
 	mkdir -p "$R/run/thimsy/update" &&
 		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/update" &&
 		chmod 0700 "$R/run/thimsy/update"
-	# Nano's keyboard bridge for SDL games (DECISIONS.md CU-KEYBOARD-4):
-	# the game, as nano, writes the field there and Nano writes the text back.
+	# Nano's keyboard bridge for SDL games (DECISIONS.md CU-KEYBOARD-4,
+	# ROOT-ORDERS-4): a game or an app, neither of them nano, writes its
+	# request and the field there and Nano writes the text back, so the
+	# folder is nano's with group library, and its files take that group.
 	mkdir -p "$R/run/thimsy/osk" &&
-		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/osk" &&
-		chmod 0700 "$R/run/thimsy/osk"
+		"$CHOWN" "$NANO_ID:$LIBRARY_ID" "$R/run/thimsy/osk" &&
+		chmod 2770 "$R/run/thimsy/osk"
 }
 
 # The log folder stays root's (0755): root's programs and scripts open their
@@ -154,8 +161,10 @@ nano_logs() {
 #                     folder of nano's, nano could put its own file there);
 #   /tmp/dbus         D35bluetooth: the bus's machine id;
 #   swap.lock, ssh.lock   D15swap's and D50ssh's locks, opened with O_CREAT;
-#   the file /etc/resolv.conf links to (Buildroot's skeleton: in /tmp), which
-#   wpa-action and udhcpc.script write the name servers through.
+#   the file /etc/resolv.conf links to, which wpa-action and udhcpc.script
+#   write the name servers through: /run/resolv.conf, in root's own folder
+#   (30-permissions.sh). Buildroot's skeleton has it in /tmp, which a game or
+#   an app has one of its own of (thimsy-session's launch views).
 # D35bluetooth's lock is in /run, and D60firstboot's lock, probe and seed
 # names are in boot/ above, root's own folder (CU-REVIEW-48): made and
 # removed as it runs, they could not be made here and kept.

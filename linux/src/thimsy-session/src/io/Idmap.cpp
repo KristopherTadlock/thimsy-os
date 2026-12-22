@@ -281,21 +281,26 @@ bool prepareStage(MountSys& sys, const std::string& stageRoot, std::string* err)
 }
 
 bool makeIdmapUserns(MountSys& sys, unsigned uid, unsigned gid, int* nsFd, std::string* err) {
+    const std::string nano = " " + std::to_string(kNanoId) + " 1\n";
+    return makeIdmapUserns(sys, std::to_string(uid) + nano, std::to_string(gid) + nano, nsFd, err);
+}
+
+bool makeIdmapUserns(MountSys& sys, const std::string& uidMap, const std::string& gidMap, int* nsFd,
+                     std::string* err) {
     pid_t pid = 0;
     int e = sys.startUsernsChild(&pid);
     if (e != 0) return fail(err, std::string("unshare(CLONE_NEWUSER): ") + strerror(e));
     const std::string proc = "/proc/" + std::to_string(pid);
-    const std::string nano = " " + std::to_string(kNanoId) + " 1\n";
     // setgroups first: gid_map needs it denied for an unprivileged writer, and it costs nothing here.
     std::string step = proc + "/setgroups";
     e = sys.writeFile(step, "deny");
     if (e == 0) {
         step = proc + "/uid_map";
-        e = sys.writeFile(step, std::to_string(uid) + nano);
+        e = sys.writeFile(step, uidMap);
     }
     if (e == 0) {
         step = proc + "/gid_map";
-        e = sys.writeFile(step, std::to_string(gid) + nano);
+        e = sys.writeFile(step, gidMap);
     }
     int fd = -1;
     if (e == 0) {

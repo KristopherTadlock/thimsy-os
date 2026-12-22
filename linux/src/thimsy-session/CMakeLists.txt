@@ -99,6 +99,8 @@ set(_core_sources
 )
 # SHARES: the Shares module's pure planner and its system calls (core/ShareMounts.h, io/ShareIo.h).
 list(APPEND _core_sources src/core/ShareMounts.cpp src/io/ShareIo.cpp)
+# ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
+list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 

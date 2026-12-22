@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// What a launched game or app sees of the files (ROOT-ORDERS-2; linux/docs/session.md, "Launches").
+//
+// Games run as `game` and apps as `app` (core/Accounts.h), while everything Nano, the scraper, MTP
+// and Syncthing write is nano's. Neither side should have to care: a save the game writes must be
+// Nano's to back up, and a ROM the user copied over USB must be the game's to rename. So the owners
+// on the disk do not change, and each launch gets, in its own mount namespace, a view of the shared
+// folders in which nano's files are its own (an idmapped mount: uid 1000 on the disk is the launch's
+// uid in the view, and what the launch makes is stored as 1000).
+//
+// Only the folders listed here are writable. Everything else of /storage keeps its owner and its mode
+// for the launch: read where others may read. The config folder, which holds the settings, the
+// passwords and the emulator definitions root acts on, is covered.
+//
+// This file is the plan (pure); io/LaunchViews.h carries it out.
+#pragma once
+
+#include <sys/types.h>
+
+#include <string>
+#include <vector>
+
+#include "core/VolumePolicy.h"
+
+namespace thimsy {
+namespace session {
+
+constexpr const char* kStorageDir = "/storage";
+// Nano's config folder (S00base's THIMSY_CONFIG), covered in every launch.
+constexpr const char* kConfigFolder = "/storage/.config/thimsy";
+constexpr const char* kUserEmulatorFolder = "/storage/.config/thimsy/emulators";
+constexpr const char* kInternalStorage = "/storage/emulated/0";
+// The launch users' own /tmp folders: <kLaunchTmpRoot>/<uid>, bound over /tmp. One for each user, not
+// for each launch: a kept game and a switch go on sharing it.
+constexpr const char* kLaunchTmpRoot = "/run/thimsy-tmp";
+// The bus's machine id, which dbus-run-session (the browser's start) reads.
+constexpr const char* kBusIdFolder = "/tmp/dbus";
+constexpr const char* kZoneInfo = "/usr/share/zoneinfo/";
+constexpr const char* kZoneUtc = "/usr/share/zoneinfo/Etc/UTC";
+
+enum class ViewAccess {
+    ReadWrite,   // nano's files are the launch's own
+    ReadOnly,    // the same, and nothing can be changed
+    Hidden,      // an empty read-only folder in its place
+};
+const char* toString(ViewAccess a);
+
+struct LaunchView {
+    std::string path;
+    ViewAccess access = ViewAccess::ReadWrite;
+    mode_t makeMode = 0755;   // when the folder is missing it is made, nano's, with this mode
+};
+
+struct LaunchViewPlan {
+    uid_t uid = 0;
+    gid_t gid = 0;
+    std::vector<LaunchView> views;   // in the order they are mounted: a parent before its children
+    std::string emulatorId;          // the launch's own user definition, whose folder it may use; "" for none
+};
+
+// The standalone emulators' and RetroArch's config folders (S00base's first_boot_tree makes the same
+// ones; linux/tests/test_launch_views.py compares the two).
+const std::vector<std::string>& emulatorConfigFolders();
+
+// The plan for a launch of this kind. userDefinition: the definition is the user's own (from
+// kUserEmulatorFolder), so its program folder there is opened to it. False for an unknown kind.
+bool planLaunchViews(const std::string& kind, const std::string& definition, bool userDefinition,
+                     LaunchViewPlan* plan);
+
+// One line of an id map: the id on the disk, and the id the launch sees it as.
+struct IdLine {
+    unsigned onDisk = 0;
+    unsigned inView = 0;
+};
+// The maps for files whose owner on the disk is ownerUid:ownerGid (nano's 1000:1000 but for an ext
+// drive made elsewhere): that owner is the launch. Group library stays itself, as a FAT drive's files
+// carry it and the kernel lets nobody write a file whose group has no line in the map. Nothing else is
+// mapped, so root's files belong to nobody in the view and cannot be changed.
+std::vector<IdLine> viewUidMap(const LaunchViewPlan& plan, unsigned ownerUid);
+std::vector<IdLine> viewGidMap(const LaunchViewPlan& plan, unsigned ownerGid);
+// The map file's text.
+std::string idMapText(const std::vector<IdLine>& lines);
+
+// A drive a launch gets a view of.
+struct LaunchDrive {
+    std::string path;     // /storage/<id>
+    std::string device;   // /dev/sda1
+    std::string fs;
+    bool readOnly = false;
+    // The session mounted it idmapped already (an ext drive made elsewhere, io/Idmap.h): a mount
+    // cannot be mapped twice, so the view is made from a second mount of the device.
+    bool mapped = false;
+};
+// The drives mounted directly under /storage, from mountinfo: ext2/3/4, vfat and exfat. The topmost
+// mount at a path counts. Network shares are not here: they are open to group library as they are.
+std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts);
+
+// The time zone link of the covered config folder, from the original link's target: the target when it
+// is a clean path to a zone file, else UTC. "" (missing, not a link) gives UTC too.
+std::string launchZoneTarget(const std::string& target);
+
+}  // namespace session
+}  // namespace thimsy

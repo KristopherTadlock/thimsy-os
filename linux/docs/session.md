@@ -616,7 +616,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    (empty with no cgroup) in its environment; its output goes to `/run/thimsy/log/stage.log`. It
    writes `sys.thimsy.stage.pid` and answers the request `ok`.
 5. At the stage's `spawn` the session forks the game into `launch-<n>/game`: its own session and
-   process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs` as nano, the stdio the stage passed (stdin, stdout, stderr; a
+   process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs`, its own user and its own view of the
+   files (Users, below), the stdio the stage passed (stdin, stdout, stderr; a
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
    with the game's pidfd. One game at a time: a second `spawn` is answered `spawn-failed` unless a
@@ -657,14 +658,54 @@ definition needs the stage and is refused. A Nano whose launcher still forks the
 (LAUNCH-NANO's test switch, `THIMSY_LAUNCH_FORK=1` in Nano's environment) writes `sys.thimsy.game.pid` and exits; the session waits for that
 game as before.
 
-**Users.** The stage and the game run as the user Nano runs as, `nano`, since OA-27's switch
-(W40-D14c: `kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`); the `nano`
-user, its groups, the node policy and FAT's `uid=` options are in the image since L1 (W40-D14a).
-Both run as
-`nano` (1000) in the groups `video`, `render`, `input` and `audio` from `/etc/group`; a port's game
-also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgroup.procs`,
-`cgroup.threads`, `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is
-given to `nano`. Each process joins its cgroup as root, before it drops to `nano`.
+**Users (ROOT-ORDERS-1).** What can order something of root (a factory reset, an update, a
+power-off, SSH) is what may write the store, `/run/thimsy/props` and `persist.props`: group `nano`.
+So nothing Nano launches is in it, nor runs as `nano`:
+
+| Runs as | What | Groups |
+|---|---|---|
+| `nano` (1000) | Nano, its overlay, the rescue screen, the stage, the scraper, the shader compiler, Syncthing, File Transfer, the share helpers | `video`, `render`, `input`, `audio`, `library` |
+| `game` (1001) | RetroArch, the standalone emulators, the ports (`kind` `retroarch`, `standalone`, `port`) | the same, and `uinput` for a port (OA-45) |
+| `app` (1002) | Nano's Apps (`kind` `app`) | the same as an emulator's |
+
+The kind is the definition's, never the file's alone (step 1). All have `no_new_privs` and no
+capability. A launch whose user cannot be taken, or whose views (below) cannot be made, is refused:
+nothing falls back to `nano`. `launch-<n>/game` with its `cgroup.procs`, `cgroup.threads`,
+`cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is given to `nano`, for
+the stage. Each process joins its cgroup as root, before it drops.
+
+The stage cannot signal another user's game, so it asks on the launch channel: `signal term`,
+`signal cont` or `signal kill`, and the session signals the process group of that launch's own game.
+The message carries no pid. The plane hook's sockets (`overlay.sock`, `rescue.sock`, `stage.sock`) are
+0666 and look at the peer's user: the first two take root, their own user, `game` and `app`; on
+`stage.sock` a launched program may send `lease` and nothing else (`error denied`).
+
+**What a launch sees of the files (ROOT-ORDERS-2, `core/LaunchViews.h`).** On the disk everything stays
+`nano`'s, so Nano, File Transfer and Syncthing work as before. In the launch's own mount namespace the
+shared folders are mounted again with `nano`'s id mapped to the launch's user (idmapped mounts), so it
+reads, writes, renames and deletes everything there, and what it makes is `nano`'s on the disk:
+
+| Path | A game | An app |
+|---|---|---|
+| The emulators' config folders of `first_boot_tree`, `/storage/.local`, `/storage/.cache`, `/storage/ports`, `/storage/emulated/0` | read and write | read and write |
+| `/storage/<id>`, FAT, exFAT and ext drives | read and write | read and write |
+| `/mnt/shares/<name>` | read and write through group `library` | the same |
+| `/storage/.cache/thimsy` (compiled shaders) | read | read |
+| `/storage/.cache/thimsy-sharefs` | hidden | hidden |
+| The browser's `/storage/.local/share/cog` and `/storage/.cache/cog` | hidden | read and write |
+| `/storage/.config/thimsy` | covered: only `localtime`, `data/media/0` and, for a definition of the user's own, its folder in `emulators/` | the same |
+| `/tmp` | the user's own (`/run/thimsy-tmp/<uid>`) | the same |
+| Anything else | as its owner and mode say | the same |
+
+An ext drive made on a PC, which is mounted idmapped for Nano already, is mapped from a second mount of
+the device at the session's private staging point. A drive that cannot be mapped keeps its plain mount
+and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
+launch too.
+
+**What a launch reads of the settings (ROOT-ORDERS-3, the GameStore module).** The plane hook, the
+equalizer and the ALSA plugin read a few keys inside the game. The session copies those, and no
+others, to `/run/thimsy/game` (root's, readable by all) and gives the launch `THIMSY_RUN_DIR` and
+`THIMSY_PERSIST_FILE` for it, over anything a definition sets.
 
 **The eMMC jail.** The stage and the game get the mount namespace Nano gets (the Nano section above;
 decision I40, `core/NanoJail.h`): every eMMC node masked by `/dev/null`, `/sys/class/typec` and
@@ -837,11 +878,12 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 
 | Filesystem | Check | Mount options |
 |---|---|---|
-| vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1000,fmask=0022,dmask=0022` |
-| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1000,fmask=0022,dmask=0022` |
+| vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002` |
+| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
 | ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec` |
 
-FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27): files 0644, folders 0755.
+FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27) and group `library`
+(ROOT-ORDERS-2), which the games and the apps are in: files and folders 0775.
 Nothing on the card changes, so Android sees the same card.
 
 Every drive mount carries `nosuid` and `nodev`: the options above say so, and on a device the
@@ -1212,9 +1254,9 @@ the loop never waits: the child resolves the server (getaddrinfo), then calls `m
 
 | Type | Calls, in order | Options |
 |---|---|---|
-| SMB | `cifs` `vers=3`, then `vers=2.1` when the server answers that it does not speak 3 | `ip=<address>`, `port=`, `uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8`, `domain=`, `username=`, `password=` last (a comma written twice) |
+| SMB | `cifs` `vers=3`, then `vers=2.1` when the server answers that it does not speak 3 | `ip=<address>`, `port=`, `uid=1000,forceuid,gid=1003,forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8`, `domain=`, `username=`, `password=` last (a comma written twice) |
 | NFS | `nfs` `vers=3` (as Android's libnfs), then `nfs4` `vers=4.1` unless the server refused the device | `proto=tcp` (`tcp6`), `nolock` (no `rpc.statd`), `soft,timeo=100,retrans=2`, `addr=` |
-| WebDAV, FTP | `fuse.thimsy-sharefs`, once thimsy-sharefs reached the server (below) | `fd=<the opened /dev/fuse>,rootmode=40000,user_id=1000,group_id=1000,allow_other,default_permissions`; the source is the server's URL without the sign-in |
+| WebDAV, FTP | `fuse.thimsy-sharefs`, once thimsy-sharefs reached the server (below) | `fd=<the opened /dev/fuse>,rootmode=40000,user_id=1000,group_id=1003,allow_other,default_permissions`; the source is the server's URL without the sign-in |
 
 **WebDAV and FTP** (CU-WEBDAV). The attempt is the client itself, `/usr/libexec/thimsy/thimsy-sharefs`,
 a child of the session that stays while the share is mounted. The session opens `/dev/fuse`, puts the

@@ -37,8 +37,8 @@ LINUX_HOME = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915"
 LINUX_RESERVED = "8DA63339-0007-60C0-C436-083AC8230908"
 LINUX_ROOT_ARM64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"
 
-# OA-27: FAT's files look owned by nano (VolumePolicy fatOwnerOptions).
-FAT_OWNER = "uid=1000,gid=1000,fmask=0022,dmask=0022"
+# OA-27: FAT's files look owned by nano, and group library may write them (VolumePolicy fatOwnerOptions).
+FAT_OWNER = "uid=1000,gid=1003,fmask=0002,dmask=0002"
 VFAT_OPTS = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + FAT_OWNER
 EXFAT_OPTS = "dirsync,noatime,nodev,nosuid,noexec," + FAT_OWNER
 
@@ -2175,7 +2175,7 @@ class BluetoothAcrossASleep(SessionCase):
 # --- network shares (SHARES) ------------------------------------------------------------------------
 
 SHARE_PASS_HEX = "70772c31"   # "pw,1": Linux keeps a share's password as hex (ShareSecrets.cpp)
-SMB_OPTS = ("vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,"
+SMB_OPTS = ("vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1003,forcegid,file_mode=0664,"
             "dir_mode=0775,iocharset=utf8,username=kris,password=<redacted>")
 
 
@@ -2382,12 +2382,12 @@ class WebdavShare(NetworkShares):
         target = self.r.p("/mnt/shares/Dav")
         spool = self.r.p("/storage/.cache/thimsy-sharefs/3")
         client = ("thimsy-sharefs --slot 3 --name Dav --type webdav --host 192.168.1.10 --port 5006 --path dav "
-                  "--user kris --fuse-fd 3 --password-fd 4 --status-fd 5 --go-fd 6 --spool-dir %s --tls" % spool)
+                  "--user kris --fuse-fd 3 --password-fd 4 --status-fd 5 --go-fd 6 --spool-dir %s --gid 1003 --tls" % spool)
         wait_for(lambda: client in self.commands(), what="thimsy-sharefs started")
         wait_for(lambda: "thimsy-sharefs read the password" in self.commands(), what="the password on fd 4")
         self.assertNotIn("pw,1", " ".join(c for c in self.commands() if c.startswith("thimsy-sharefs --")))
         self.assertTrue(os.path.isdir(spool))
-        want = ("mount -t fuse.thimsy-sharefs -o fd=3,rootmode=40000,user_id=1000,group_id=1000,allow_other,"
+        want = ("mount -t fuse.thimsy-sharefs -o fd=3,rootmode=40000,user_id=1000,group_id=1003,allow_other,"
                 "default_permissions https://192.168.1.10:5006/dav %s" % target)
         wait_for(lambda: want in self.commands(), what="the FUSE mount")
         wait_for(lambda: "thimsy-sharefs got go" in self.commands(), what="the go line")

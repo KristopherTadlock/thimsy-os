@@ -9,6 +9,9 @@
 # - mount points: /storage (the data partition, S00base);
 # - /etc/localtime -> /storage/.config/thimsy/localtime (Nano rewrites the
 #   target; plan 5.2, "Time");
+# - /etc/resolv.conf -> /run/resolv.conf: Buildroot's skeleton has the file in
+#   /tmp, but a launched game or app has a /tmp of its own (ROOT-ORDERS-2) and
+#   must still resolve names; /run is root's alone and the same for all;
 # - /root stays the directory Buildroot's skeleton and system/device_table.txt
 #   ("/root d 700") make: on dev builds, and release builds with SSH turned
 #   on, S00base bind-mounts /storage/.config/thimsy/home/root over it at boot
@@ -49,6 +52,7 @@ mkdir -p "$target/storage" "$target/run" "$target/tmp"
 
 # Links into the data partition.
 ln -sfn /storage/.config/thimsy/localtime "$target/etc/localtime"
+ln -sfn /run/resolv.conf "$target/etc/resolv.conf"
 # /root: a plain directory (an earlier build of this tree made it a link).
 if [ -L "$target/root" ]; then
 	rm -f "$target/root"

@@ -663,7 +663,7 @@ class TestS00Base(WorldCase):
     def test_names_root_writes_later_are_made_before_nano_runs(self) -> None:
         self.w.mounted_root("179:19")
         (self.w.root / "tmp").mkdir(exist_ok=True)
-        os.symlink("../tmp/resolv.conf", str(self.w.root / "etc/resolv.conf"))
+        os.symlink("../run/resolv.conf", str(self.w.root / "etc/resolv.conf"))
         self.w.run(INITD + "/S00base", "start")
         for d, mode in (("run/thimsy/net", 0o755), ("tmp/dbus", 0o755), ("run/thimsy/ssh", 0o700)):
             self.assertTrue((self.w.root / d).is_dir(), d)
@@ -674,8 +674,8 @@ class TestS00Base(WorldCase):
             self.assertIn("LOCK=$R/run/thimsy/" + f,
                           (self.w.root / INITD / "deferred" / ("D15swap" if f[1] == "w" else "D50ssh")).read_text())
         self.assertIn("RUN_DIR=$R/run/thimsy/ssh\n", (self.w.root / INITD / "deferred/D50ssh").read_text())
-        # /etc/resolv.conf's file in /tmp (Buildroot's link), which wpa-action writes through
-        self.assertEqual(self.w.read("tmp/resolv.conf"), "")
+        # /etc/resolv.conf's file (30-permissions.sh's link), which wpa-action writes through
+        self.assertEqual(self.w.read("run/resolv.conf"), "")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
         for c in chown:
             for a in c[1:]:
@@ -962,9 +962,13 @@ class TestS00Base(WorldCase):
         self.assertEqual((self.w.root / "run/thimsy/props/ro").stat().st_mode & 0o7777, 0o755)
         self.assertIn(["1000:1000", "/run/thimsy/update"], chown)
         self.assertEqual((self.w.root / "run/thimsy/update").stat().st_mode & 0o7777, 0o700)
-        # Nano's keyboard bridge for SDL games (CU-KEYBOARD-4).
-        self.assertIn(["1000:1000", "/run/thimsy/osk"], chown)
-        self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o700)
+        # The settings a game reads (ROOT-ORDERS-3): root's, never given away.
+        self.assertEqual((self.w.root / "run/thimsy/game").stat().st_mode & 0o7777, 0o755)
+        self.assertFalse([c for c in chown if "/run/thimsy/game" in c])
+        # Nano's keyboard bridge for SDL games (CU-KEYBOARD-4): a game and an app write there too,
+        # through group library, and nobody else (ROOT-ORDERS-4).
+        self.assertIn(["1000:1003", "/run/thimsy/osk"], chown)
+        self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o2770)
         for f in ("protected_regular", "protected_fifos"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
         # The kernel leaves these two off; nothing else in the image turns them on.
@@ -4770,6 +4774,8 @@ class TestPostBuild(unittest.TestCase):
         self.assertEqual(tab.count("ttyS2::respawn:/sbin/getty -L ttyS2 1500000 vt100"), 1)
         self.assertEqual(os.readlink(str(target / "etc/localtime")),
                          "/storage/.config/thimsy/localtime")
+        # Not in /tmp, Buildroot's place for it: a game or an app has its own (ROOT-ORDERS-2).
+        self.assertEqual(os.readlink(str(target / "etc/resolv.conf")), "/run/resolv.conf")
         # /root stays a directory (Buildroot's device table has "/root d 700"; S00base
         # bind-mounts root's home over it), even where an earlier build made it a link.
         self.assertTrue((target / "root").is_dir())

@@ -558,8 +558,8 @@ void tp_shot_on_message_locked(const tp_msg* m);
 
 /* ---- The links' transport (seqpacket.c) ------------------------------------------------------- */
 
-/* A non-blocking SOCK_SEQPACKET client on path; the server must be this user's or root's. -1 when
- * it is not there or is refused. name is the socket's, for the log. */
+/* A non-blocking SOCK_SEQPACKET client on path; the server must be one tp_server_ok lets be
+ * (core/menu_proto.h). -1 when it is not there or is refused. name is the socket's, for the log. */
 int tp_seq_connect(const char* path, const char* name);
 
 /* Sends one line with n fds (SCM_RIGHTS; the caller keeps its fds). Never blocks: a full queue or a
