@@ -528,7 +528,7 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
         opts.durable = false;
         if (!writeFileAtomic(path, value, opts)) return SetResult::IoError;
         std::unique_lock<std::shared_mutex> lock(impl_->mu);
-        impl_->applyLocked(std::string(key), std::string(value), &changes);
+        impl_->refreshKeyLocked(key, &changes);
     } else if (isPersist(key)) {
         const SetResult r = impl_->writePersist(key, value, &changes);
         if (r != SetResult::Ok) return r;
@@ -542,8 +542,11 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
             opts.durable = false;  // tmpfs on a device
             if (!writeFileAtomic(path, value, opts)) return SetResult::IoError;
         }
+        // What the file holds now, not the value written: another thread or process may have written
+        // the key since, and its value must not be put back by this one's (the watcher may have seen
+        // both writes already, so nothing would correct the cache).
         std::unique_lock<std::shared_mutex> lock(impl_->mu);
-        impl_->applyLocked(std::string(key), std::string(value), &changes);
+        impl_->refreshKeyLocked(key, &changes);
     }
     impl_->publish(changes);
     return SetResult::Ok;
