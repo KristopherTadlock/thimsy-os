@@ -1,0 +1,32 @@
+# The Quick Menu's "<Emulator> Menu" row (parity item 21; overlay.md 5.5; padd_settings.d/router.inc's
+# "action <name>"), on the ARC: the overlay holds the lease from the summon, gives it back and asks for
+# the game's menu action on the same connection; padd runs the profile's menu action (SeedlessDS's
+# Escape on Thimsy Keys) kThawNs (500 ms) after intercept went off, once the game has been resumed.
+# Another action's name is refused. Asked while another client still holds a lease, it waits for the
+# last lease to go, then for the thaw.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+profiles profiles
+set sys.thimsy.overlay.path=a
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+100 set sys.thimsy.game.definition=seedlessds
+200 game 1
+# The overlay is connected; the function button opens the Quick Menu: the overlay holds the lease.
+900 tap 1 connect
+1000 event3 EV_KEY BTN_BACK 1
+1000 event3 EV_SYN SYN_REPORT 0
+1100 event3 EV_KEY BTN_BACK 0
+1100 event3 EV_SYN SYN_REPORT 0
+# Only the menu action: quit asked this way is refused.
+1200 tap 1 action quit
+# SeedlessDS Menu: the lease given back, then the action, on the same connection.
+1300 tap 1 intercept off
+1300 tap 1 action menu
+# Another client holds a lease when the action is asked: it waits for that lease to go.
+2000 tap 2 connect
+2000 tap 2 intercept on
+2100 tap 1 action menu
+2500 tap 2 close
+3200 game 0

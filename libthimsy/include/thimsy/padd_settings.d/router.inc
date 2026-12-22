@@ -35,7 +35,11 @@ THIMSY_PADD_KEY(kSafeModeKey, "sys.thimsy.safe_mode")
 //   "intercept on"   this connection holds an intercept lease (intercept stays on while any does)
 //   "intercept off"  it gives its lease back; the last lease given back turns intercept off
 //   "key <code>"     a key on Thimsy Keys for the game: press, 100 ms, release (overlay.md 5.5)
-// A connection that closes gives its lease back at once.
+//   "action <name>"  the running game's profile action <name>; only "menu" is accepted (the Quick
+//                    Menu's "<Emulator> Menu" row, parity item 21, overlay.md 5.5). It runs once
+//                    intercept is off and the game has had kThawNs to thaw, so Nano sends it right
+//                    after its "intercept off" on the same connection
+// A connection that closes gives its lease back at once (its requests sent before are still read).
 THIMSY_PADD_KEY(kTapLeaseOn, "intercept on")
 THIMSY_PADD_KEY(kTapLeaseOff, "intercept off")
 THIMSY_PADD_KEY(kTapKeyRequest, "key ")
@@ -44,3 +48,4 @@ THIMSY_PADD_KEY(kTapKeyRequest, "key ")
 // definition's "browser": true, never launch.json's word alone). padd's BrowserMode drives it.
 THIMSY_PADD_KEY(kGameBrowserKey, "sys.thimsy.game.browser")
 THIMSY_PADD_WATCH(kGameBrowserKey)
+THIMSY_PADD_KEY(kTapActionRequest, "action ")

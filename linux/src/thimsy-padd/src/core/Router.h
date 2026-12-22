@@ -302,9 +302,11 @@ class Router {
     void tapConnected(int client, int64_t nowNs);
     // Its connection closed: its lease, if it held one, is given back at once.
     void tapGone(int client, int64_t nowNs);
-    // One request on a client's connection: thimsy/padd_protocol.h's kTapLeaseOn, kTapLeaseOff or
-    // kTapKeyRequest followed by a key code (a tap on Thimsy Keys; core/HotkeyRouter.h's routerKeys).
-    // A trailing newline is ignored. False for anything else, or a key Thimsy Keys lacks.
+    // One request on a client's connection: thimsy/padd_protocol.h's kTapLeaseOn, kTapLeaseOff,
+    // kTapKeyRequest followed by a key code (a tap on Thimsy Keys; core/HotkeyRouter.h's routerKeys),
+    // or kTapActionRequest followed by "menu" (the game's profile menu action, run once the game can
+    // take keys: HotkeyRouter::runAfterThaw). A trailing newline is ignored. False for anything else,
+    // a key Thimsy Keys lacks, or another action's name.
     bool tapRequest(int client, const std::string& text, int64_t nowNs);
     bool leased(int client) const { return leases_.count(client) > 0; }
     size_t leases() const { return leases_.size(); }

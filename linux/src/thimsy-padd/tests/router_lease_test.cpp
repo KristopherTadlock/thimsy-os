@@ -255,6 +255,71 @@ TEST(RouterLease, TheOverlaysKeyRequestsTapThimsyKeys) {
     EXPECT_TRUE(a.router->intercept());  // nothing of that touched the lease
 }
 
+// The Quick Menu's "<Emulator> Menu" row (parity item 21, overlay.md 5.5): Nano gives its lease back
+// and asks for the game's menu action on the same connection; padd runs the profile's menu action
+// kThawNs later, once the game has been resumed. Only "menu" is accepted.
+TEST(RouterLease, TheOverlaysActionRequestRunsTheMenuActionAfterTheThaw) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "seedlessds", "actions": {
+        "menu": {"driver": "key", "key": "ESCAPE"}}, "menu_row": true})",
+                                   &p, &err))
+        << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "seedlessds";
+    a.set(pp::kStagePidKey, "100", 5);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 100 * kMs));
+    a.host.calls.clear();
+    // Refused, whatever the lease: another action, no name, an unknown word.
+    EXPECT_FALSE(a.router->tapRequest(7, std::string(pp::kTapActionRequest) + "quit", 200 * kMs));
+    EXPECT_FALSE(a.router->tapRequest(7, std::string(pp::kTapActionRequest) + "save_state", 200 * kMs));
+    EXPECT_FALSE(a.router->tapRequest(7, pp::kTapActionRequest, 200 * kMs));
+    EXPECT_FALSE(a.router->tapRequest(7, "action menu please", 200 * kMs));
+    EXPECT_TRUE(a.router->intercept());
+    EXPECT_FALSE(a.host.called("stage close"));
+    // The row: the lease back, then the request, in one batch.
+    EXPECT_TRUE(a.router->tapRequest(7, std::string(pp::kTapLeaseOff) + "\n", 1000 * kMs));
+    EXPECT_TRUE(a.router->tapRequest(7, std::string(pp::kTapActionRequest) + "menu\n", 1000 * kMs));
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_FALSE(a.host.called("keys KEY_ESC 1"));  // not before the game has thawed
+    a.router->tick(1499 * kMs);
+    EXPECT_FALSE(a.host.called("keys KEY_ESC 1"));
+    a.router->tick(1500 * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_ESC 1"));
+    a.router->tick(1600 * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_ESC 0"));
+}
+
+TEST(RouterLease, AnActionAskedUnderAnotherLeaseWaitsForTheMenuToClose) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "seedlessds", "actions": {
+        "menu": {"driver": "key", "key": "ESCAPE"}}})",
+                                   &p, &err))
+        << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "seedlessds";
+    a.set(pp::kStagePidKey, "100", 5);
+    ASSERT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 100 * kMs));
+    ASSERT_TRUE(a.router->tapRequest(2, pp::kTapLeaseOn, 100 * kMs));
+    a.host.calls.clear();
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOff, 1000 * kMs));
+    EXPECT_TRUE(a.router->tapRequest(1, std::string(pp::kTapActionRequest) + "menu", 1000 * kMs));
+    EXPECT_TRUE(a.router->intercept());  // client 2 still holds one
+    a.router->tick(3000 * kMs);
+    EXPECT_FALSE(a.host.called("keys KEY_ESC 1"));
+    a.router->tapGone(2, 4000 * kMs);  // the last lease goes
+    EXPECT_FALSE(a.router->intercept());
+    a.router->tick(4499 * kMs);
+    EXPECT_FALSE(a.host.called("keys KEY_ESC 1"));
+    a.router->tick(4500 * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_ESC 1"));
+}
+
 TEST(RouterLease, HoldToQuitClosesThroughTheStage) {
     Arc a({{pp::kStagePidKey, "100"}});
     a.fn(1, 1000);

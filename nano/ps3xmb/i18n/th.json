@@ -4124,5 +4124,6 @@
  "Setting the password...": "กำลังตั้งรหัสผ่าน...",
  "File transfer restarts: the copy in progress stops": "การถ่ายโอนไฟล์เริ่มใหม่: การคัดลอกที่กำลังทำอยู่จะหยุด",
  "Log in over SSH with the password or key you set, through the USB cable.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่านสาย USB",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต"
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต",
+ "%s Menu": "เมนู %s"
 }

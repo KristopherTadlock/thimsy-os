@@ -26,6 +26,11 @@ A Linux file holds:
                  folder outside /storage/.config/; with --emulators, also one outside the config.home
                  of the definitions the profile serves. Not with "provision".
   "note", "name" replace the shared text
+  "menu_row"     true: Nano's Quick Menu shows "<name> Menu" over the profile's games, which runs the
+                 profile's "menu" action (parity item 21, nano/NanoQuickEmuMenu.h): for an emulator
+                 whose own menu opens with a key the handheld lacks (SeedlessDS: Android's Back). A
+                 JSON boolean, and only with a "menu" action (the Linux file's or the shared one's).
+                 Linux only: a shared profile never carries it, so Android's Quick Menu is unchanged
 The output is one profile per Linux file: the shared profile with those members applied, and
 without the shared "provision" when the Linux file gives neither "provision" nor "provision_paths".
 """
@@ -35,7 +40,7 @@ import json
 import os
 import sys
 
-LINUX_KEYS = {"id", "name", "note", "definitions", "actions", "provision", "provision_paths"}
+LINUX_KEYS = {"id", "name", "note", "definitions", "actions", "provision", "provision_paths", "menu_row"}
 # Where every Linux emulator keeps its settings (LIBRARY-FORMAT.md 4.15): a moved rule lands there.
 LINUX_CONFIG_ROOT = "/storage/.config/"
 
@@ -115,6 +120,11 @@ def merge(base, linux, where, homes=None):
         if base is None or not base.get("provision"):
             raise Error(f"{where}: \"provision_paths\" with no shared rules to move")
         provision = moved_rules(base["provision"], paths, where, homes)
+    menu_row = linux.get("menu_row")
+    if menu_row is not None and not isinstance(menu_row, bool):
+        raise Error(f"{where}: \"menu_row\" is not true or false")
+    if base is not None and "menu_row" in base:
+        raise Error(f"{where}: the shared profile has \"menu_row\"; it is Linux's only (Android's Quick Menu has no such row)")
     if base is None:
         if "name" not in linux:
             raise Error(f"{where}: a profile with no shared one needs a \"name\"")
@@ -134,6 +144,11 @@ def merge(base, linux, where, homes=None):
         out["actions"][name] = action
     if provision:
         out["provision"] = provision
+    if menu_row is not None:
+        if menu_row and not isinstance(out["actions"].get("menu"), dict):
+            raise Error(f"{where}: \"menu_row\" needs a \"menu\" action, here or in the shared profile")
+        if menu_row:
+            out["menu_row"] = True
     return out
 
 

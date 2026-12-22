@@ -155,6 +155,20 @@ class ShippedProfiles(unittest.TestCase):
         self.assertIn("shader0", (REPO / "mods" / "shaders" / "thimsy" / "sharp-bilinear-simple.glslp")
                       .read_text(encoding="utf-8"))
 
+    def test_no_shared_profile_has_menu_row(self):
+        # Android's Quick Menu has no "<Emulator> Menu" row: Back opens an app's menu there. Only a
+        # Linux file may ask for it (NanoQuickEmuMenu.h reads it from the merged profile).
+        for f in sorted(BASE.glob("*.json")):
+            with self.subTest(profile=f.name):
+                self.assertNotIn("menu_row", json.loads(f.read_text(encoding="utf-8")))
+
+    def test_every_menu_row_has_a_menu_action(self):
+        for name, p in self.profiles.items():
+            if "menu_row" in p:
+                with self.subTest(profile=name):
+                    self.assertIs(p["menu_row"], True)
+                    self.assertIsInstance(p["actions"].get("menu"), dict)
+
     def test_every_action_has_a_driver(self):
         for name, p in self.profiles.items():
             for action, a in p["actions"].items():
@@ -178,7 +192,19 @@ class ShippedProfiles(unittest.TestCase):
         for rule in linux["provision"]:
             self.assertTrue(rule["file"].startswith(home + "/"), rule["file"])
         own = json.loads((OVERLAY / "seedlessds.json").read_text(encoding="utf-8"))
-        self.assertEqual(sorted(own), ["definitions", "id", "provision_paths"])   # no copied rule
+        self.assertEqual(sorted(own), ["actions", "definitions", "id", "menu_row", "provision_paths"])   # no copied rule
+
+    def test_seedlessds_offers_its_menu_in_the_quick_menu(self):
+        # parity-21 (CU-SEEDLESS-SCREENS-2): the Quick Menu's "SeedlessDS Menu" row runs the menu
+        # action, Escape, which the frontend reads as Android's Back; the shared actions stay.
+        linux = hp.build(str(BASE), str(OVERLAY), str(DEFS))["seedlessds.json"]
+        self.assertIs(linux["menu_row"], True)
+        self.assertEqual(linux["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
+        self.assertEqual(linux["name"], "SeedlessDS")
+        shared = json.loads((BASE / "seedlessds.json").read_text(encoding="utf-8"))["actions"]
+        self.assertNotIn("menu", shared)
+        for action, a in shared.items():
+            self.assertEqual(linux["actions"][action], a)
 
     def test_the_tool_checks_the_shipped_files(self):
         self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--check"]), 0)
@@ -280,6 +306,48 @@ class MergeRules(unittest.TestCase):
                                          "provision_paths": {"/data/": "/storage/.config/solo/"}})
         (self.linux / "app.json").unlink()
         with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux))
+
+    # The Quick Menu's "<Emulator> Menu" row (parity item 21, nano/NanoQuickEmuMenu.h): menu_row is
+    # Linux's, a boolean, and needs a menu action to run.
+    def test_menu_row_with_a_menu_action_is_kept(self):
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True,
+                                        "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        p = hp.build(str(self.base), str(self.linux))["emu.json"]
+        self.assertIs(p["menu_row"], True)
+        self.assertEqual(p["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
+
+    def test_menu_row_may_use_the_shared_menu_action(self):
+        _write(self.base, "emu.json", {"id": "emu", "name": "Emu", "packages": ["com.emu"],
+                                       "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True})
+        self.assertIs(hp.build(str(self.base), str(self.linux))["emu.json"]["menu_row"], True)
+
+    def test_menu_row_false_is_left_out(self):
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": False})
+        self.assertNotIn("menu_row", hp.build(str(self.base), str(self.linux))["emu.json"])
+
+    def test_menu_row_without_a_menu_action_is_refused(self):
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True})
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
+            hp.build(str(self.base), str(self.linux))
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True, "actions": {"quit": {"driver": "exit"}}})
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
+            hp.build(str(self.base), str(self.linux))
+
+    def test_menu_row_that_is_not_a_boolean_is_refused(self):
+        for bad in ("true", 1, 0, [], {}):
+            with self.subTest(bad=bad):
+                _write(self.linux, "emu.json", {"id": "emu", "menu_row": bad,
+                                                "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+                with self.assertRaisesRegex(hp.Error, "menu_row"):
+                    hp.build(str(self.base), str(self.linux))
+
+    def test_menu_row_in_a_shared_profile_is_refused(self):
+        _write(self.base, "emu.json", {"id": "emu", "name": "Emu", "packages": ["com.emu"], "menu_row": True,
+                                       "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        _write(self.linux, "emu.json", {"id": "emu"})
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
             hp.build(str(self.base), str(self.linux))
 
     def test_a_definition_is_served_once(self):

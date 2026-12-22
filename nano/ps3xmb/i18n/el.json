@@ -4124,5 +4124,6 @@
  "Setting the password...": "Ορισμός κωδικού...",
  "File transfer restarts: the copy in progress stops": "Η μεταφορά αρχείων επανεκκινείται: η αντιγραφή σε εξέλιξη διακόπτεται",
  "Log in over SSH with the password or key you set, through the USB cable.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω του καλωδίου USB.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε.",
+ "%s Menu": "Μενού %s"
 }

@@ -380,6 +380,7 @@ void HotkeyRouter::dropAll(std::vector<HotkeyOut>* out) {
     seq_ = Sequence();
     queued_.clear();
     thens_.clear();
+    thaw_ = Thaw();
     quitting_ = false;
 }
 
@@ -398,6 +399,12 @@ void HotkeyRouter::setHeld(bool menu, bool asleep, int64_t nowNs, std::vector<Ho
     if (asleep && !asleep_) releaseHolds(out);  // the screen goes off
     menu_ = menu;
     asleep_ = asleep;
+    if (was && !held()) freedAt_ = nowNs;
+    if (!thaw_.action.empty()) {
+        // An action asked for while held waits for the menu to close, then for the thaw.
+        if (held()) thaw_.at = -1;
+        else if (was) thaw_.at = nowNs + kThawNs;
+    }
     if (!seq_.active) return;
     if (held()) {
         seq_.deferred = true;
@@ -576,6 +583,21 @@ void HotkeyRouter::endSequence(int64_t now, std::vector<HotkeyOut>* out) {
     }
 }
 
+void HotkeyRouter::runAfterThaw(const std::string& action, int64_t nowNs, std::vector<HotkeyOut>* out) {
+    thaw_.action = action;
+    if (held()) {
+        thaw_.at = -1;  // setHeld starts the thaw wait when the menu closes
+        return;
+    }
+    const int64_t at = freedAt_ < 0 ? nowNs : freedAt_ + kThawNs;
+    if (at > nowNs) {
+        thaw_.at = at;
+        return;
+    }
+    thaw_ = Thaw();
+    run(action, nowNs, out);
+}
+
 bool HotkeyRouter::tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out,
                           const std::set<uint16_t>& allowed) {
     if (!allowed.count(code)) return false;
@@ -585,6 +607,11 @@ bool HotkeyRouter::tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* 
 
 void HotkeyRouter::tick(int64_t nowNs, std::vector<HotkeyOut>* out) {
     releaseTaps(nowNs, /*all=*/false, out);
+    if (!thaw_.action.empty() && thaw_.at >= 0 && thaw_.at <= nowNs) {
+        const std::string action = thaw_.action;
+        thaw_ = Thaw();
+        run(action, nowNs, out);
+    }
     stepSequence(nowNs, out);
     for (auto it = thens_.begin(); it != thens_.end();) {
         if (it->at > nowNs) {
@@ -606,6 +633,7 @@ int64_t HotkeyRouter::nextDeadlineNs() const {
     };
     for (const Tap& t : taps_) take(t.upAt);
     if (seq_.active && !seq_.deferred) take(seq_.nextAt);
+    if (!thaw_.action.empty()) take(thaw_.at);
     for (const Then& t : thens_) take(t.at);
     return next;
 }

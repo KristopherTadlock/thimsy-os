@@ -62,7 +62,7 @@ SeedlessDS runs DS games on the RG ARC-D and ARC-S as the `nds` default, started
 
 ### 2. Versions (CU-SEEDLESS-LINUX-2)
 
-- **Settings model and JNI call order:** upstream 1.0.1 = cb801966 (in the fork's history), the version Android ships. The frontend reads 1.0.1's keys with 1.0.1's defaults (cb801966's `DsSettings.kt`, `KeyMap.kt`) and installs `/usr/share/seedlessds/prefs-version` containing `111`, so Nano's writer and readers apply unchanged.
+- **Settings model and JNI call order:** `SapphireRhodonite/SeedlessDS` commit 3bd4645d1a, which declares versionCode 111 / 1.0.1, the version Android ships (upstream's tag 1.0.1, cb801966, still builds 110; CU-SEEDLESS-SCREENS-1). The frontend reads 1.0.1's keys with 1.0.1's defaults (3bd4645d1a's `DsSettings.kt`, `KeyMap.kt`) and installs `/usr/share/seedlessds/prefs-version` containing `111`, so Nano's writer and readers apply unchanged.
 - **Core:** the commit carrying the Linux platform layer, based on e5cd9c1 (the fork's core, 1.0.4's), deliberately: the platform seam work is on the fork's line. This is a risk for saves made on Android 1.0.1 (core 51443c7f): device check 6b. If 6b fails, the platform layer is based on 51443c7f instead (open question 2).
 
 ### 3. Core changes (SeedlessDS-Core, `SEEDLESS_PLATFORM=linux`)
@@ -79,12 +79,12 @@ SeedlessDS runs DS games on the RG ARC-D and ARC-S as the `nds` default, started
 
 Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/seedlessds`, `prefs-version` included) and `linux/src/`: `main.c` (the loop, SIGTERM, the empty `ui_open()`/`ui_frame()` hooks), `video.c`, `audio.c`, `input.c`, `prefs.c`, `layout.c`, `saves.c`, `assets.c`.
 
-- **Video (`video.c`).** SDL2 window on KMSDRM with a GLES2 context; the core draws its screen textures into rects the frontend computes; `SDL_GL_SwapWindow` each frame. Rotation is Thimsy SDL's (definition `rotation.mode: sdl`). The call order follows SeedlessDS 1.0.1's JNI bridge (`jni/core_frame.c`, `core_surface.c`, `core_system.c` at cb801966). `_CurrentFx=sharp_bilinear` loads the app's sharp-bilinear filter through `nds_fx_load`.
+- **Video (`video.c`).** SDL2 window on KMSDRM with a GLES2 context; the core draws its screen textures into rects the frontend computes; `SDL_GL_SwapWindow` each frame. Rotation is Thimsy SDL's (definition `rotation.mode: sdl`). The call order follows SeedlessDS 1.0.1's JNI bridge (`jni/core_frame.c`, `core_surface.c`, `core_system.c` at 3bd4645d1a). `_CurrentFx=sharp_bilinear` loads the app's sharp-bilinear filter through `nds_fx_load`.
 - **Audio (`audio.c`).** SDL audio for the core's output, and SDL capture for the mic with the blow-sample fallback.
 - **Assets (`assets.c`).** Installed to `/usr/share/seedlessds/` and copied into the system folder on first start as the app's `EmuAssets.ensureInstalled` does (`game_database.xml`, `config/LC_default.dat`, `system/nds_bios_*_replacement.bin`, `shaders/`), skipping files already there, so a game boots without the user's BIOS, as on Android.
 - **Settings (`prefs.c`).** Folder `$HOME/.config/seedlessds` (HOME=/storage): `system/`, `user/`, `shared_prefs/` (`keymap.xml`, `seedless_config.xml`, `profiles.xml`, `ctrl_layout.xml`, `pg_*.xml`). A SharedPreferences XML reader for int, float, boolean and string. Each preference maps to the same core config bits as 1.0.1's `DsSettings` code, with 1.0.1's defaults when a key is missing; profiles select the file name as `NanoDsLayout.cpp:1238-1255` computes it.
 - **Screen layout (`layout.c`).** What Nano writes (`seedlessConfig`, `seedlessCtrl`, `NanoDsLayout.cpp:1183-1209`):
-  - `_DefaultLayout` 0 and 1 with 1.0.1's maths (side by side and stacked, `DsGlView` at cb801966): layout 0 is `seedlessBase` (`NanoDsLayout.cpp:1162-1168`) moved by `ctrl_layout.xml`'s `top_*`/`bot_*` nudges (`seedlessXform`, `:1170-1173`); any other `_DefaultLayout` falls back to 0 until item 21.
+  - `_DefaultLayout` 0 and 1 with 1.0.1's maths (side by side and stacked, `DsGlView` at 3bd4645d1a): layout 0 is `seedlessBase` (`NanoDsLayout.cpp:1162-1168`) moved by `ctrl_layout.xml`'s `top_*`/`bot_*` nudges (`seedlessXform`, `:1170-1173`); any other `_DefaultLayout` falls back to 0 until item 21.
   - `_SingleScreen`, `_SingleScreenBottom` (one screen, centred and fitted), `_ScreenSwap`, `_DsKeepRatio`, `_DsSameSize`, `_IntegerScale`.
   - `_RotationMode` is ignored: Thimsy SDL turns the window.
   - `_DualScreenPreset` and `_ExtDisplay*` are read and ignored: there is no Dual Screen (Not in scope).

@@ -988,6 +988,24 @@ TEST(DsLayoutSeedless, ProfileAndPerGameFiles) {
     EXPECT_FALSE(seedlessPerGameLayout("<map>\n<int name=\"_DefaultLayout\" value=\"1\" />\n</map>\n"));
 }
 
+// The game key of SeedlessDS's per-game files (EmulatorActivity's gameBase): the ROM file's name without
+// its folder and extension, hashed as Java's String.hashCode over UTF-16 code units. The Linux frontend's
+// prefs model (parity item 21, the app fork's linux/tests) checks the same vectors, so a per-game setting
+// made on one build is found on the other for any name, not only ASCII ones (CU-SEEDLESS-SCREENS-6).
+TEST(DsLayoutSeedless, PerGameNamesForNamesBeyondAscii) {
+    // Japanese: each kana one UTF-16 unit.
+    const std::string jp = "\xe3\x83\x9d\xe3\x82\xb1\xe3\x83\xa2\xe3\x83\xb3 "
+                           "\xe3\x83\x96\xe3\x83\xa9\xe3\x83\x83\xe3\x82\xaf (Japan)";
+    EXPECT_EQ(javaHash(jp), -18165787);
+    EXPECT_EQ(seedlessPerGameName("", "/storage/1234-ABCD/ROMs/nds/" + jp + ".nds"), "pg_-18165787.xml");
+    // A Latin-1 letter and an astral-plane character (a surrogate pair).
+    const std::string astral = "Pok\xc3\xa9mon \xf0\x9f\x8e\xae Edition";
+    EXPECT_EQ(javaHash(astral), -2084072063);
+    EXPECT_EQ(seedlessPerGameName("", "/storage/1234-ABCD/ROMs/nds/" + astral + ".zip"), "pg_-2084072063.xml");
+    // Only the last extension goes; the folder never counts.
+    EXPECT_EQ(seedlessPerGameName("", "/a/b.c/abc.nds"), "pg_96354.xml");
+}
+
 // ---------------------------------------------------------------- Azahar
 
 namespace {

@@ -4124,5 +4124,6 @@
  "Setting the password...": "パスワードを設定しています...",
  "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
  "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。"
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
+ "%s Menu": "%sメニュー"
 }

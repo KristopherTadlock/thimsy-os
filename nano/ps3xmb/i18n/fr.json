@@ -4124,5 +4124,6 @@
  "Setting the password...": "Définition du mot de passe...",
  "File transfer restarts: the copy in progress stops": "Le transfert de fichiers redémarre : la copie en cours s'arrête",
  "Log in over SSH with the password or key you set, through the USB cable.": "Connectez-vous en SSH avec le mot de passe ou la clé que vous avez définis, par le câble USB.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Connectez-vous en SSH avec le mot de passe ou la clé que vous avez définis, en Wi-Fi sur un réseau que vous autorisez."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Connectez-vous en SSH avec le mot de passe ou la clé que vous avez définis, en Wi-Fi sur un réseau que vous autorisez.",
+ "%s Menu": "Menu %s"
 }

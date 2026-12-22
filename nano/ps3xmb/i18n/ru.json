@@ -4124,5 +4124,6 @@
  "Setting the password...": "Установка пароля...",
  "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
  "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети.",
+ "%s Menu": "Меню %s"
 }

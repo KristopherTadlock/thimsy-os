@@ -4124,5 +4124,6 @@
  "Setting the password...": "Asetetaan salasanaa...",
  "File transfer restarts: the copy in progress stops": "Tiedostonsiirto käynnistyy uudelleen: käynnissä oleva kopiointi keskeytyy",
  "Log in over SSH with the password or key you set, through the USB cable.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella USB-kaapelin kautta.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa.",
+ "%s Menu": "%s-valikko"
 }

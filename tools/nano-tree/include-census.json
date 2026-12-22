@@ -1393,6 +1393,7 @@
     "nano:NanoPadRemap.h",
     "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
+    "nano:NanoQuickEmuMenu.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
     "nano:NanoSearchEngines.h",
@@ -1404,6 +1405,7 @@
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/GameMenu.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/ShaderCompile.h",
@@ -1923,6 +1925,13 @@
   "NanoProvisionFile.h": {
    "includes": [
     "nano:NanoJson.h"
+   ]
+  },
+  "NanoQuickEmuMenu.h": {
+   "includes": [
+    "nano:NanoHotkeys.h",
+    "nano:NanoJson.h",
+    "nano:NanoPackageMatch.h"
    ]
   },
   "NanoRaConfig.cpp": {
@@ -2590,6 +2599,12 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/firmware/GameMenu.cpp": {
+   "includes": [
+    "nano:platform/seams/GameMenu.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/firmware/GamePause.cpp": {
    "includes": [
     "nano:NanoAppSuspendClient.h",
@@ -3173,6 +3188,12 @@
     "nano:platform/seams/FileOps.h"
    ]
   },
+  "platform/host/GameMenu.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/GameMenu.h"
+   ]
+  },
   "platform/host/HostConfig.cpp": {
    "includes": [
     "libthimsy:thimsy/json.h",
@@ -3579,6 +3600,13 @@
   "platform/linux/FileOpsPosix.h": {
    "includes": [
     "nano:platform/seams/FileOps.h"
+   ]
+  },
+  "platform/linux/GameMenu.cpp": {
+   "includes": [
+    "nano:platform/linux/InputPolicy.h",
+    "nano:platform/seams/GameMenu.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/GamePause.cpp": {
@@ -4574,6 +4602,14 @@
    "includes": [
     "missing:compat_test_util.h",
     "nano:platform/seams/FileOps.h"
+   ]
+  },
+  "platform/linux/tests/gamemenu_test.cpp": {
+   "includes": [
+    "missing:InputPolicy.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/GameMenu.h",
+    "nano:platform/seams/MenuFeed.h"
    ]
   },
   "platform/linux/tests/gamepause_test.cpp": {
@@ -6599,6 +6635,15 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoProxyKey.h"
+   ]
+  },
+  "test/unit/NanoQuickEmuMenu_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCloseLabel.h",
+    "nano:NanoHotkeys.h",
+    "nano:NanoJson.h",
+    "nano:NanoQuickEmuMenu.h"
    ]
   },
   "test/unit/NanoRaConfig_test.cpp": {
@@ -9586,6 +9631,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/GameMenu.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/GamePause.cpp": {
    "modules": [
     "gammaos-nano"
@@ -10635,6 +10686,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoQuickEmuMenu_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRaConfig_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11044,6 +11101,7 @@
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/FactoryReset.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/FileOps.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/GameMenu.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/HotkeyPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

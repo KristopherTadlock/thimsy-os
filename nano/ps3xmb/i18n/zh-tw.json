@@ -4124,5 +4124,6 @@
  "Setting the password...": "正在設定密碼...",
  "File transfer restarts: the copy in progress stops": "檔案傳輸將重新開始：進行中的複製會停止",
  "Log in over SSH with the password or key you set, through the USB cable.": "使用您設定的密碼或金鑰，透過 USB 傳輸線以 SSH 登入。",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。"
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。",
+ "%s Menu": "%s 選單"
 }

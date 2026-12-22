@@ -4124,5 +4124,6 @@
  "Setting the password...": "جارٍ تعيين كلمة المرور...",
  "File transfer restarts: the copy in progress stops": "يُعاد تشغيل نقل الملفات: يتوقف النسخ الجاري",
  "Log in over SSH with the password or key you set, through the USB cable.": "سجّل الدخول عبر SSH بكلمة المرور أو المفتاح الذي عيّنته، عبر كابل USB.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "سجّل الدخول عبر SSH بكلمة المرور أو المفتاح الذي عيّنته، عبر Wi-Fi على شبكة تسمح بها."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "سجّل الدخول عبر SSH بكلمة المرور أو المفتاح الذي عيّنته، عبر Wi-Fi على شبكة تسمح بها.",
+ "%s Menu": "قائمة %s"
 }

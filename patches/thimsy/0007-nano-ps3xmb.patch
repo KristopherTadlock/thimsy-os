@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..09f60307040 100644
+index 727476b8ab2..267332acaa2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -374,7 +374,7 @@ index 727476b8ab2..09f60307040 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -2562,10 +2562,11 @@ index 727476b8ab2..09f60307040 100644
 + "Setting the password...": "パスワードを設定しています...",
 + "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
 + "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。"
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
++ "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..4825e9743c6 100644
+index 88e9a1716f1..130c04e18a0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -2940,7 +2941,7 @@ index 88e9a1716f1..4825e9743c6 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -5128,14 +5129,15 @@ index 88e9a1716f1..4825e9743c6 100644
 + "Setting the password...": "비밀번호 설정 중...",
 + "File transfer restarts: the copy in progress stops": "파일 전송이 다시 시작됩니다: 진행 중인 복사가 중단됩니다",
 + "Log in over SSH with the password or key you set, through the USB cable.": "설정한 비밀번호나 키로 USB 케이블을 통해 SSH에 로그인합니다.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "설정한 비밀번호나 키로 허용한 네트워크의 Wi-Fi를 통해 SSH에 로그인합니다."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "설정한 비밀번호나 키로 허용한 네트워크의 Wi-Fi를 통해 SSH에 로그인합니다.",
++ "%s Menu": "%s 메뉴"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..c86e1a98fb0
+index 00000000000..a5da243eadf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4128 @@
+@@ -0,0 +1,4129 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -9262,10 +9264,11 @@ index 00000000000..c86e1a98fb0
 + "Setting the password...": "Angir passordet...",
 + "File transfer restarts: the copy in progress stops": "Filoverføringen starter på nytt: kopieringen som pågår, stopper",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, gjennom USB-kabelen.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater.",
++ "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..90602642fd7 100644
+index 4b29a41811b..d7b3c483755 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -9640,7 +9643,7 @@ index 4b29a41811b..90602642fd7 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -11828,10 +11831,11 @@ index 4b29a41811b..90602642fd7 100644
 + "Setting the password...": "Wachtwoord instellen...",
 + "File transfer restarts: the copy in progress stops": "Bestandsoverdracht start opnieuw: de lopende kopie stopt",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via de USB-kabel.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat.",
++ "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..05be53468ed 100644
+index 15afaff1086..60f4dfc9a86 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -12210,7 +12214,7 @@ index 15afaff1086..05be53468ed 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -14398,10 +14402,11 @@ index 15afaff1086..05be53468ed 100644
 + "Setting the password...": "Ustawianie hasła...",
 + "File transfer restarts: the copy in progress stops": "Przesyłanie plików uruchamia się ponownie: trwające kopiowanie zostaje przerwane",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez kabel USB.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
++ "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..90092c707de 100644
+index 319c4a507b1..7ae618aeeb8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -14776,7 +14781,7 @@ index 319c4a507b1..90092c707de 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -16964,10 +16969,11 @@ index 319c4a507b1..90092c707de 100644
 + "Setting the password...": "Definindo a senha...",
 + "File transfer restarts: the copy in progress stops": "A transferência de arquivos reinicia: a cópia em andamento é interrompida",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Entre por SSH com a senha ou chave que você definiu, pelo cabo USB.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Entre por SSH com a senha ou chave que você definiu, por Wi-Fi em uma rede que você permite."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Entre por SSH com a senha ou chave que você definiu, por Wi-Fi em uma rede que você permite.",
++ "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..ccd2aa0c267 100644
+index 82805fed7da..79b338082e2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -17342,7 +17348,7 @@ index 82805fed7da..ccd2aa0c267 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -19530,14 +19536,15 @@ index 82805fed7da..ccd2aa0c267 100644
 + "Setting the password...": "Установка пароля...",
 + "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети.",
++ "%s Menu": "Меню %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..6d4cdd34cd7
+index 00000000000..d5993dda400
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4128 @@
+@@ -0,0 +1,4129 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -23664,14 +23671,15 @@ index 00000000000..6d4cdd34cd7
 + "Setting the password...": "Anger lösenordet...",
 + "File transfer restarts: the copy in progress stops": "Filöverföringen startar om: den pågående kopieringen avbryts",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Logga in via SSH med lösenordet eller nyckeln du angav, genom USB-kabeln.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter.",
++ "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..44490a1d778
+index 00000000000..831030ba6cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4128 @@
+@@ -0,0 +1,4129 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -27798,10 +27806,11 @@ index 00000000000..44490a1d778
 + "Setting the password...": "กำลังตั้งรหัสผ่าน...",
 + "File transfer restarts: the copy in progress stops": "การถ่ายโอนไฟล์เริ่มใหม่: การคัดลอกที่กำลังทำอยู่จะหยุด",
 + "Log in over SSH with the password or key you set, through the USB cable.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่านสาย USB",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต"
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต",
++ "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..8e35a671b56 100644
+index 858e735ad3e..83e4e6d5c67 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -28176,7 +28185,7 @@ index 858e735ad3e..8e35a671b56 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1941,2188 @@
+@@ -1897,5 +1941,2189 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -30364,10 +30373,11 @@ index 858e735ad3e..8e35a671b56 100644
 + "Setting the password...": "Parola belirleniyor...",
 + "File transfer restarts: the copy in progress stops": "Dosya aktarımı yeniden başlıyor: devam eden kopyalama duruyor",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Belirlediğiniz parola veya anahtarla USB kablosu üzerinden SSH ile oturum açın.",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın."
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın.",
++ "%s Menu": "%s Menüsü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..b8abd20c8ed 100644
+index cfdda019e0b..c38a57a077e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -30743,7 +30753,7 @@ index cfdda019e0b..b8abd20c8ed 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1957,2172 @@
+@@ -1913,5 +1957,2173 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -32915,10 +32925,11 @@ index cfdda019e0b..b8abd20c8ed 100644
 + "Setting the password...": "正在设置密码...",
 + "File transfer restarts: the copy in progress stops": "文件传输将重新开始：正在进行的复制会停止",
 + "Log in over SSH with the password or key you set, through the USB cable.": "使用您设置的密码或密钥，通过 USB 线缆以 SSH 登录。",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。"
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。",
++ "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..11e3e43c8d5 100644
+index dfca5685285..eff9be294a0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -33294,7 +33305,7 @@ index dfca5685285..11e3e43c8d5 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1957,2172 @@
+@@ -1913,5 +1957,2173 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -35466,5 +35477,6 @@ index dfca5685285..11e3e43c8d5 100644
 + "Setting the password...": "正在設定密碼...",
 + "File transfer restarts: the copy in progress stops": "檔案傳輸將重新開始：進行中的複製會停止",
 + "Log in over SSH with the password or key you set, through the USB cable.": "使用您設定的密碼或金鑰，透過 USB 傳輸線以 SSH 登入。",
-+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。"
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。",
++ "%s Menu": "%s 選單"
  }
