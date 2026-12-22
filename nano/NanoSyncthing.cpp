@@ -574,6 +574,7 @@ std::string canonicalFolderPath(const std::string& in) {
 }
 
 bool isSupportedFolderPath(const std::string& path) {
+    if (nanoseam::syncthingpaths::climbs(path)) return false;
     return nanoseam::syncthingpaths::isSupportedFolderPath(path);
 }
 

@@ -307,7 +307,6 @@ public:
         std::vector<std::string> displayNames; // Pre-stripped display names (parallel to roms)
         bool scanned = false;
         bool pathExists = false;
-        int64_t lastScanTime = 0; // elapsedRealtime() of last scan - for periodic rescan
         uint32_t scanInputsGen = 0; // bumped when its folders or extensions change
         // Boxart/cover scraper per-system overrides (empty = inherit the global
         // Settings). scraperOverride: ""=default, "screenscraper", "thegamesdb",
@@ -410,7 +409,7 @@ private:
 
     virtual bool        threadLoop();
     virtual status_t    readyToRun();
-    status_t readyToRunSetup();   // readyToRun's work; a failure there ends the process once the USB-C thread runs
+    status_t readyToRunSetup();   // readyToRun's work; a failure there ends the process
     virtual void        onFirstRef();
     virtual void        binderDied(const wp<IBinder>& who);
 
@@ -583,7 +582,7 @@ private:
     // 0 = top level only (toggle off = the legacy one-level behavior).
     // (kRomScanMaxDepth is a file-static const in NanoMenuXmb.cpp - only the scanners need it.)
     // Consolidated ROM scan candidate-path builder (replaces the duplicated
-    // logic in scanRomPaths / scanOneSystemAsync / bgScanThreadFunc). Honors
+    // logic in the scan thread, bgScanThreadFunc). Honors
     // scanSources when present, else reproduces the legacy default candidates.
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
@@ -596,13 +595,11 @@ private:
     std::string xmbCachePath(const XmbSystem& sys) const {
         return "/data/system/nano_xmb_cache/" + sys.id + ".list";
     }
-    void scanRomPaths();
     void forceRescanAllSystems();
     // Drop the ROM caches + scanned flags and kick a fresh library rescan. Called
     // when the Scan ROM Subfolders / Group Multi-Disc (.m3u) toggles change so the
     // grouping baked into the cache is re-derived with the new setting.
     void romRescanFromSettings();
-    bool scanOneSystemAsync(int sysIdx);
     void renderXmb();
     void launchXmbGame();
     void launchInstalledApp(const std::string& pkg, bool returnToApps);
@@ -1061,9 +1058,6 @@ private:
     // post-HWC render loop can drive wallpaper-only rendering on those panels.
     // Idempotent — first call wires the surfaces, subsequent calls are no-ops.
     void setupSecondaryEglSurfaces();
-    // Deferred SF init: create SurfaceComposerClient + SF surface when
-    // transitioning from DRM boot path to app launch.
-    void initSurfaceFlingerPath();
 
     // ---- Overlay XMB (NanoMenuOverlay.cpp) ----------------------------------
     // The power-hold in-game overlay: the same PS3 XMB renderer presented on a
@@ -1584,13 +1578,13 @@ private:
     GLuint mShaderProgram;
     GLint  mLocPosition;
     GLint  mLocColor;
-    GLint  mLocRotation; // DRM orientation rotation
+    GLint  mLocRotation = -1; // DRM orientation rotation
 
     // Batched particle shader (per-vertex color)
     GLuint mParticleProgram;
     GLint  mParticleLocPosition;
     GLint  mParticleLocColor;
-    GLint  mParticleLocRotation;
+    GLint  mParticleLocRotation = -1;
 
     // Fullscreen effect shader
     GLuint mFxProgram;
@@ -1598,18 +1592,18 @@ private:
     GLint  mFxLocTime;
     GLint  mFxLocResolution;
     GLint  mFxLocEffect;
-    GLint  mFxLocRotation;
-    GLint  mFxLocCoordSwap;
+    GLint  mFxLocRotation = -1;
+    GLint  mFxLocCoordSwap = -1;
     GLint  mFxLocYFlip;
     GLint  mFxLocXFlip;
 
     // XMB background shader (PS3-style volumetric ribbons, 60fps)
-    GLuint mXmbProgram;
-    GLint  mXmbLocPosition;
-    GLint  mXmbLocTime;
-    GLint  mXmbLocResolution;
-    GLint  mXmbLocRotation;
-    GLint  mXmbLocCoordSwap;
+    GLuint mXmbProgram = 0;
+    GLint  mXmbLocPosition = -1;
+    GLint  mXmbLocTime = -1;
+    GLint  mXmbLocResolution = -1;
+    GLint  mXmbLocRotation = -1;
+    GLint  mXmbLocCoordSwap = -1;
     GLint  mXmbLocYFlip;
     GLint  mXmbLocXFlip;
 
@@ -2093,7 +2087,7 @@ private:
     struct Ps3Level {       // a submenu level on the navigation stack
         std::string title;
         std::vector<Ps3Item> items;
-        int sel;
+        int sel = 0;
         int screenKind = 0;   // 0 = normal submenu; GS_* for the Game Systems editor screens
         int sysIdx = -1;      // >=0 only for a ROM list level (set by buildRomSubmenu); lets a
                               // rescan rebuild the open ROM column in place. -1 for every other level.
@@ -2253,6 +2247,9 @@ private:
                         std::vector<std::string>* names, std::vector<std::string>* haveDirs);
     std::string esdeDefaultStarPath(bool filled);   // materialise ES-DE's built-in rating star svg, return its path
     std::unordered_map<std::string, std::string> mEsdeMediaPath;  // "rom\x1ftype" -> resolved file ("" = none)
+    // The game a gameselector picked for a system and media type, with the list size it was picked from.
+    struct EsdeGsPick { size_t idx = 0, count = 0; std::string rom; };
+    std::unordered_map<std::string, EsdeGsPick> mEsdeGsPick;   // forgotten with the media paths
     int64_t mEsdeMediaMissFlushMs = 0;            // when esdeGameMediaPath last checked the media folders
     uint32_t mEsdeMediaRootsPresent = 0;          // which media folders were readable then (bit per root)
     void esdeForgetMediaMisses();
@@ -2505,7 +2502,11 @@ private:
     void openApplicationsView();
     void closeApplicationsView();
     bool applicationsViewOpen() const {
-        return !mPs3Stack.empty() && mPs3Stack.back().title == "Applications";
+        return !mPs3Stack.empty() && isApplicationsLevel(mPs3Stack.back());
+    }
+    // By its rows too: a playlist, an album folder or a game system may be named "Applications".
+    static bool isApplicationsLevel(const Ps3Level& l) {
+        return l.title == "Applications" && (l.items.empty() || l.items.front().kind == PS3_APP);
     }
     // Kiosk Mode (Quick Menu, persist.gammaos.nano.kiosk): on the ES-DE home Start opens
     // Applications instead of the ES-DE menu, and Select (Game Options) does nothing in a game list.
@@ -2513,7 +2514,7 @@ private:
     static bool kioskMode();
     static bool functionOpensQuickMenu();   // Toolbox's switch, or the button is HOME
     bool kioskAppsOpen() const {   // Applications opened by Start in Kiosk Mode is the only level open
-        return mPs3Stack.size() == 1 && mPs3Stack.back().title == "Applications";
+        return mPs3Stack.size() == 1 && applicationsViewOpen();
     }
     // Settings Theme "minima": the ES-DE home's settings screens are open in the Minima theme.
     bool         mEsdeSettingsMinima = false;
@@ -4705,7 +4706,9 @@ private:
     nanost::DeviceCfg mStDeviceDraft;           // device editor subject
     bool mStFolderIsNew = false, mStDeviceIsNew = false;
     bool mStShareFolderMode = true;             // ST_SHARE: devices for a folder (true) / folders for a device
-    bool mStPendingIsDevice = true; int mStPendingIdx = 0;   // the pending row a chooser is open for
+    bool mStPendingIsDevice = true;             // the pending request a chooser is open for (a copy)
+    nanost::PendingDevice mStPendingDevice;
+    nanost::PendingFolder mStPendingFolder;
     std::vector<std::string> mStIgnores;        // ST_IGNORES working copy
     int  mStIgnoreIdx = -1;
     bool stInstalled() const;                   // the daemon binary is in this image
@@ -5015,7 +5018,7 @@ private:
     njson::Value mEsdeKeptSystems;      // the card's systems Nano does not use, written back as they were
     std::string mEsdeKeptFor;           // ... for that ES-DE folder
     bool mEsdeKeptLoaded = false;
-    void esdeKeptSystemsSave();
+    bool esdeKeptSystemsSave();   // false: not on disk
     bool mEsdeAdoptLater = false;       // a save found the card's systems changed elsewhere: read them
     std::string mEsdeStagingRomDir;     // a move to the card is staging: ES-DE's ROM folder there
     struct EsdeRoots { int64_t first = 0; std::string sig; std::vector<std::string> second; };
@@ -6811,10 +6814,11 @@ private:
     };
     std::mutex mBgScanMutex;
     std::vector<BgScanResult> mBgScanResults; // one per system, guarded by mutex
-    bool mBgScanResultReady;                  // set by thread, cleared by render loop
-    bool mBgScanThreadRunning;                // true while thread is active
+    std::atomic<bool> mBgScanResultReady;     // set by thread, cleared by render loop
+    std::atomic<bool> mBgScanThreadRunning;   // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
-    void bgScanThreadFunc();                  // the thread entry point
+    int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
+    void bgScanThreadFunc(std::vector<XmbSystem> systems);   // the thread entry point, on copies of the systems
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
     // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
@@ -7002,7 +7006,7 @@ private:
     // with the raw string and the overlay closes. Reusing mOskActive so the
     // existing render path still handles dismissal + keyboard grid.
     bool mOskPasswordMode;
-    bool mOskPlaintext;
+    bool mOskPlaintext = false;
     std::string mOskPasswordPrompt;
     std::function<void(const std::string&)> mOskPasswordCallback;
     // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
@@ -7042,7 +7046,7 @@ private:
                        float saturation, float brightness, float cornerRadius = 0.0f,
                        const float* gradEnd = nullptr, bool gradHoriz = true,
                        bool flipH = false, bool flipV = false);
-    GLuint mIconTextures[21]; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
+    GLuint mIconTextures[21] = {}; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
 
     // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
     // external code reads/writes directly; all new runtime state is in mOsk.
@@ -7215,7 +7219,7 @@ private:
     GLint  mTextLocTexCoord;
     GLint  mTextLocColor;
     GLint  mTextLocTexture;
-    GLint  mTextLocRotation;
+    GLint  mTextLocRotation = -1;
     GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
     GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
     // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
@@ -7236,29 +7240,29 @@ private:
     float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
 
     // Rounded-rect shader (OSK keys)
-    GLuint mRoundProgram;
-    GLint  mRoundLocPosition;
-    GLint  mRoundLocLocal;
-    GLint  mRoundLocRotation;
-    GLint  mRoundLocHalf;
-    GLint  mRoundLocRadius;
+    GLuint mRoundProgram = 0;
+    GLint  mRoundLocPosition = -1;
+    GLint  mRoundLocLocal = -1;
+    GLint  mRoundLocRotation = -1;
+    GLint  mRoundLocHalf = -1;
+    GLint  mRoundLocRadius = -1;
     GLint  mRoundLocInset = -1;
-    GLint  mRoundLocColor;
+    GLint  mRoundLocColor = -1;
     // Frosted-glass shader (OSK panel) + framebuffer snapshot texture
-    GLuint mGlassProgram;
-    GLint  mGlassLocPosition;
-    GLint  mGlassLocLocal;
-    GLint  mGlassLocTexCoord;
-    GLint  mGlassLocRotation;
-    GLint  mGlassLocHalf;
-    GLint  mGlassLocRadius;
-    GLint  mGlassLocTexture;
-    GLint  mGlassLocTexel;
-    GLint  mGlassLocTint;
-    GLint  mGlassLocAlpha;
-    GLint  mGlassLocTonemap;
-    GLuint mGlassTex;
-    int    mGlassTexW, mGlassTexH;
+    GLuint mGlassProgram = 0;
+    GLint  mGlassLocPosition = -1;
+    GLint  mGlassLocLocal = -1;
+    GLint  mGlassLocTexCoord = -1;
+    GLint  mGlassLocRotation = -1;
+    GLint  mGlassLocHalf = -1;
+    GLint  mGlassLocRadius = -1;
+    GLint  mGlassLocTexture = -1;
+    GLint  mGlassLocTexel = -1;
+    GLint  mGlassLocTint = -1;
+    GLint  mGlassLocAlpha = -1;
+    GLint  mGlassLocTonemap = -1;
+    GLuint mGlassTex = 0;
+    int    mGlassTexW = 0, mGlassTexH = 0;
     // Dual-Kawase downsample blur for the frosted panel: render the full-res
     // capture down through box-filter passes into progressively smaller FBO
     // textures, then upsample with a tent filter in the panel pass. Every source

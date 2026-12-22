@@ -52,6 +52,7 @@
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"       // Emulators: which cores and apps can run here (W8-EMU)
 #include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
+#include "NanoAtomicFile.h"   // the lists Nano keeps, replaced whole
 #include "NanoAppFiles.h"     // appdef::kMaxSettingsFile: retroarch.cfg read for the disc save and state folders
 #include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
 #include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
@@ -92,7 +93,11 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     int fd = open(romPath.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 0x1000) { close(fd); return false; }
+    // The largest N64 game is 64 MB: anything past twice that is not one, and is not hashed here.
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0x1000 || st.st_size > (128LL << 20)) {
+        close(fd);
+        return false;
+    }
     uint8_t hdr[4];
     if (read(fd, hdr, 4) != 4) { close(fd); return false; }
     // 80371240 = z64 (big-endian, native); 37804012 = v64 (16-bit swapped); 40123780 = n64 (32-bit LE)
@@ -104,14 +109,14 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     // md5 cache: path|size|mtime|md5|crc|name (one ROM per line). The 2: the name is now read as the app's
     // Java reads it (review53 m64seed53), so the first file's raw names are not used again.
     const char* cachePath = "/data/system/nano_mupen_rom_cache2.txt";
-    char key[640];
-    snprintf(key, sizeof key, "%s|%lld|%lld|", romPath.c_str(), (long long)st.st_size, (long long)st.st_mtime);
+    const std::string key = romPath + "|" + std::to_string((long long)st.st_size) + "|"
+                            + std::to_string((long long)st.st_mtime) + "|";
     {
         std::ifstream cf(cachePath);
         std::string line;
         while (std::getline(cf, line)) {
-            if (line.compare(0, strlen(key), key) == 0) {
-                std::string rest = line.substr(strlen(key));
+            if (line.compare(0, key.size(), key) == 0) {
+                std::string rest = line.substr(key.size());
                 size_t a = rest.find('|'), b = (a == std::string::npos) ? a : rest.find('|', a + 1);
                 if (a != std::string::npos && b != std::string::npos) {
                     md5Hex = rest.substr(0, a); crc = rest.substr(a + 1, b - a - 1); headerName = rest.substr(b + 1);
@@ -127,10 +132,16 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     std::vector<uint8_t> first(0x40);
     bool haveFirst = false;
     for (;;) {
-        ssize_t n = read(fd, buf.data(), buf.size());
-        if (n < 0) { close(fd); return false; }
-        if (n == 0) break;
-        size_t len = (size_t)n & ~(size_t)3;   // ROMs are 4-byte multiples; drop any stray tail
+        size_t got = 0;   // filled whole: a short read (a card through FUSE) must not drop bytes midway
+        while (got < buf.size()) {
+            const ssize_t n = read(fd, buf.data() + got, buf.size() - got);
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) { close(fd); return false; }
+            if (n == 0) break;
+            got += (size_t)n;
+        }
+        if (got == 0) break;
+        size_t len = got & ~(size_t)3;   // ROMs are 4-byte multiples; drop any stray tail
         if (fmt == V64) {
             for (size_t i = 0; i + 1 < len; i += 2) std::swap(buf[i], buf[i + 1]);
         } else if (fmt == N64) {
@@ -228,6 +239,22 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
 }
 
 namespace android {
+
+// The launch intent of a standalone emulator, for the launch handshake's "file"; false when it could not
+// be written whole: the file may then hold the last game's, which must not start.
+static bool writeLaunchIntent(const std::string& tabIntent) {
+    const char* path = "/data/system/nano_launch_intent.txt";
+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    bool ok = fd >= 0 && write(fd, tabIntent.data(), tabIntent.size()) == (ssize_t)tabIntent.size();
+    if (fd >= 0) {
+        fchmod(fd, 0644);
+        if (close(fd) != 0) ok = false;
+    }
+    if (!ok) ALOGE("NanoMenu: failed to write the launch intent: %s", strerror(errno));
+    return ok;
+}
+
+static void esdeForgetSynced();   // with the ES-DE folder's systems, below
 
 // The ScummVM system (ROM folder "scummvm") played by a ScummVM whose game list Nano shows
 // (NanoScummvmList.h): the platform says which packages those are (the EmulatorPaths seam: the
@@ -361,9 +388,17 @@ void NanoMenu::initXmbSystems() {
     // Load the persisted dynamic-systems config from DE storage
     // (/data/system/nano_systems.json), readable at early boot before user
     // unlock. On first run / missing file / parse error, seed it from the
-    // built-in defaults so behavior is byte-for-byte unchanged.
-    const bool seeded = !loadSystemsConfig();
+    // built-in defaults so behavior is byte-for-byte unchanged. A file that is there but cannot be used
+    // (read twice) is the user's: it is set aside, not written over. And a list seeded here never goes to
+    // the card as "only Nano's changed": the card's own list is taken instead (esdeStoreAdoptSystems).
+    const char* systemsPath = "/data/system/nano_systems.json";
+    (void)chmod(systemsPath, 0600);   // it can hold the scraper accounts; older builds left it readable
+    const bool seeded = !loadSystemsConfig() && (access(systemsPath, F_OK) != 0 || !loadSystemsConfig());
     if (seeded) {
+        const std::string bad = std::string(systemsPath) + ".bad";
+        if (rename(systemsPath, bad.c_str()) == 0)
+            ALOGE("NanoMenu: %s cannot be used; kept as %s", systemsPath, bad.c_str());
+        esdeForgetSynced();
         seedSystemsConfig();
         mSystemsSeeded = true;
     }
@@ -430,55 +465,45 @@ void NanoMenu::initXmbSystems() {
 void NanoMenu::loadRomCacheForSystem(XmbSystem& sys) {
     sys.roms.clear();
     sys.displayNames.clear();
-    std::string cachePath = xmbCachePath(sys);
-    int cfd = open(cachePath.c_str(), O_RDONLY);
-    if (cfd >= 0) {
-        struct stat cst;
-        if (fstat(cfd, &cst) == 0 && cst.st_size > 0 && cst.st_size < 64 * 1024 * 1024) {
-            std::string content(cst.st_size, '\0');
-            ssize_t rd = read(cfd, &content[0], cst.st_size);
-            if (rd > 0) {
-                content.resize(rd);
-                std::vector<std::string> lines;
-                size_t pos = 0;
-                while (pos < content.size()) {
-                    size_t eol = content.find('\n', pos);
-                    if (eol == std::string::npos) eol = content.size();
-                    std::string line = content.substr(pos, eol - pos);
-                    pos = eol + 1;
-                    if (!line.empty()) lines.push_back(std::move(line));
-                }
-                // Detect legacy format: first line is a directory, rest bare.
-                std::string dirPrefix;
-                if (lines.size() >= 2 && lines[0].find('/') != std::string::npos) {
-                    bool allBare = true;
-                    for (size_t i = 1; i < lines.size(); i++) {
-                        if (lines[i].find('/') != std::string::npos) { allBare = false; break; }
-                    }
-                    if (allBare) {
-                        dirPrefix = lines[0];
-                        if (!dirPrefix.empty() && dirPrefix.back() == '/') dirPrefix.pop_back();
-                        lines.erase(lines.begin());
-                        ALOGD("NanoMenu: %s: legacy cache format, dir=%s",
-                              sys.name.c_str(), dirPrefix.c_str());
-                    }
-                }
-                for (auto& l : lines) {
-                    if (!dirPrefix.empty()) sys.roms.push_back(dirPrefix + "/" + l);
-                    else                    sys.roms.push_back(std::move(l));
-                }
-                if (!sys.roms.empty()) {
-                    size_t ls = sys.roms[0].rfind('/');
-                    if (ls != std::string::npos) sys.activePath = sys.roms[0].substr(0, ls);
-                    sys.pathExists = true;
-                }
-                buildRomDisplayNames(sys.roms, sys.displayNames);
-                if (!sys.roms.empty())
-                    ALOGD("NanoMenu: %s: loaded %zu ROMs from cache",
-                          sys.name.c_str(), sys.roms.size());
+    std::string content;
+    if (sdReadFile(xmbCachePath(sys), &content) && !content.empty()) {
+        std::vector<std::string> lines;
+        size_t pos = 0;
+        while (pos < content.size()) {
+            size_t eol = content.find('\n', pos);
+            if (eol == std::string::npos) eol = content.size();
+            std::string line = content.substr(pos, eol - pos);
+            pos = eol + 1;
+            if (!line.empty()) lines.push_back(std::move(line));
+        }
+        // Detect legacy format: first line is a directory, rest bare.
+        std::string dirPrefix;
+        if (lines.size() >= 2 && lines[0].find('/') != std::string::npos) {
+            bool allBare = true;
+            for (size_t i = 1; i < lines.size(); i++) {
+                if (lines[i].find('/') != std::string::npos) { allBare = false; break; }
+            }
+            if (allBare) {
+                dirPrefix = lines[0];
+                if (!dirPrefix.empty() && dirPrefix.back() == '/') dirPrefix.pop_back();
+                lines.erase(lines.begin());
+                ALOGD("NanoMenu: %s: legacy cache format, dir=%s",
+                      sys.name.c_str(), dirPrefix.c_str());
             }
         }
-        close(cfd);
+        for (auto& l : lines) {
+            if (!dirPrefix.empty()) sys.roms.push_back(dirPrefix + "/" + l);
+            else                    sys.roms.push_back(std::move(l));
+        }
+        if (!sys.roms.empty()) {
+            size_t ls = sys.roms[0].rfind('/');
+            if (ls != std::string::npos) sys.activePath = sys.roms[0].substr(0, ls);
+            sys.pathExists = true;
+        }
+        buildRomDisplayNames(sys.roms, sys.displayNames);
+        if (!sys.roms.empty())
+            ALOGD("NanoMenu: %s: loaded %zu ROMs from cache",
+                  sys.name.c_str(), sys.roms.size());
     }
     // If cache had ROMs, mark as scanned so early boot does not clear them.
     if (!sys.roms.empty()) sys.scanned = true;
@@ -818,7 +843,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
         sys.libraryEnabled = sys.enabled;
         sys.enabled = false;
     }
-    sys.order = o.getInt("order", 0);
+    sys.order = std::clamp(o.getInt("order", 0), -1000000, 1000000);   // a new one goes at the highest + 1
     sys.name = o.getString("displayName");
     sys.shortname = o.getString("shortname");
     sys.romDir = o.getString("romDir", sys.id);
@@ -867,6 +892,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
 static bool systemsFromJson(const njson::Value& root, std::vector<NanoMenu::XmbSystem>* out) {
     const njson::Value* systems = root.find("systems");
     if (!systems || !systems->isArray() || systems->arr.empty()) return false;
+    if (systems->arr.size() > 2000) return false;   // no list of systems: a damaged or prepared file
     std::vector<NanoMenu::XmbSystem> list;
     list.reserve(systems->arr.size());
     for (const auto& sv : systems->arr) {
@@ -913,22 +939,12 @@ int64_t NanoMenu::systemsConfigStamp() const {
 }
 
 bool NanoMenu::loadSystemsConfig() {
-    const char* path = "/data/system/nano_systems.json";
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return false;
     std::string content;
-    struct stat st;
-    if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < 64 * 1024 * 1024) {
-        content.resize(st.st_size);
-        ssize_t rd = read(fd, &content[0], st.st_size);
-        if (rd > 0) content.resize(rd); else content.clear();
-    }
-    close(fd);
-    if (content.empty()) return false;
+    if (!sdReadFile("/data/system/nano_systems.json", &content) || content.empty()) return false;
 
     njson::Value root;
     if (!njson::parse(content, &root) || !root.isObject()) {
-        ALOGW("NanoMenu: nano_systems.json parse failed; reseeding from defaults");
+        ALOGW("NanoMenu: nano_systems.json parse failed");
         return false;
     }
     if (!systemsFromJson(root, &mXmbSystems)) return false;
@@ -1175,34 +1191,13 @@ bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list, const std:
     }
     std::string text = njson::serialize(root, true);
 
-    // Atomic write: temp file, fsync, rename over the target; re-own root:root
-    // 0644 (nano holds CHOWN/FOWNER), matching the existing cache hygiene. The
-    // temp file is this process's: the overlay and the home may save at once.
+    // Replaced whole; 0600: the scraper accounts are in it, and only Nano (root) reads it.
     const char* path = "/data/system/nano_systems.json";
-    const std::string tmpName = std::string(path) + ".tmp." + std::to_string(getpid());
-    const char* tmp = tmpName.c_str();
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
-    if (fd < 0) {
-        ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno);
-        return false;
-    }
-    size_t off = 0;
-    bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
-    }
-    fsync(fd);
-    close(fd);
-    if (!ok) { unlink(tmp); ALOGW("NanoMenu: write of nano_systems.json failed"); return false; }
-    if (rename(tmp, path) != 0) {
-        ALOGW("NanoMenu: rename of nano_systems.json failed (errno %d)", errno);
-        unlink(tmp);
+    if (!atomicfile::writeFile(path, text, 0600)) {
+        ALOGW("NanoMenu: writing %s failed (errno %d)", path, errno);
         return false;
     }
     (void)chown(path, 0, 0);
-    (void)chmod(path, 0644);
     ALOGD("NanoMenu: wrote %s (%zu systems, %zu bytes)", path, list.size() + held.size(), text.size());
     return true;
 }
@@ -1237,6 +1232,18 @@ static void esdeSetSyncedHash(uint64_t h) {
     if (fclose(f) != 0 || rename(tmp.c_str(), kEsdeSystemsSync) != 0) unlink(tmp.c_str());
 }
 
+// This device's list is no longer the one the two were last the same with (it was seeded again).
+static void esdeForgetSynced() { unlink(kEsdeSystemsSync); }
+
+// The systems list in the ES-DE folder, into *card. 1: read; 0: none there; -1: there, but not to be
+// used (it cannot be read whole, or no list of systems is that large).
+static int esdeReadCardSystems(const std::string& path, std::string* card) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return errno == ENOENT ? 0 : -1;
+    if (st.st_size > 8 * 1024 * 1024 || !sdReadFile(path, card)) return -1;
+    return 1;
+}
+
 static std::string esdeCardId(const std::string& esdeDir) {
     if (esdeDir.compare(0, 9, "/storage/") != 0) return std::string();
     const std::string id = esdeDir.substr(9, esdeDir.find('/', 9) == std::string::npos ? std::string::npos
@@ -1251,16 +1258,14 @@ static void esdeReplaceAll(std::string& s, const std::string& from, const std::s
 
 static const char* const kEsdeKeptSystems = "/data/system/nano_esde_kept_systems.json";
 
-void NanoMenu::esdeKeptSystemsSave() {
+bool NanoMenu::esdeKeptSystemsSave() {
     njson::Value root = njson::Value::makeObject();
     root.set("systems") = mEsdeKeptSystems;
     root.set("for") = njson::Value::makeString(mEsdeKeptFor);
-    const std::string text = njson::serialize(root, true), tmp = std::string(kEsdeKeptSystems) + ".tmp." + std::to_string(getpid());
-    FILE* f = fopen(tmp.c_str(), "we");
-    const bool ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();
-    if (f && fclose(f) != 0) unlink(tmp.c_str());
-    else if (!ok || rename(tmp.c_str(), kEsdeKeptSystems) != 0) unlink(tmp.c_str());
     mEsdeKeptLoaded = true;
+    if (atomicfile::writeFile(kEsdeKeptSystems, njson::serialize(root, true))) return true;
+    ALOGW("esde: writing %s failed (errno %d)", kEsdeKeptSystems, errno);
+    return false;
 }
 
 // OA-56: a system that is this device's own (deviceOnly, made while no card was in use) is never
@@ -1336,24 +1341,23 @@ void NanoMenu::esdeStoreSaveSystems() {
     const std::string path = esdeDataDir() + "/nano/systems.json";
     std::string card, mine;
     bool push = true;
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        char buf[65536];
-        ssize_t n;
-        while ((n = read(fd, buf, sizeof(buf))) > 0) card.append(buf, (size_t)n);
-        const bool readOk = n == 0;
-        close(fd);
+    const int found = esdeReadCardSystems(path, &card);
+    if (found > 0) {
         mine = esdeSystemsJson(card);   // with the card's launch fields as they are (OA-46)
         // Changed elsewhere since: the card's are read instead (esdeStoreAdoptSystems, next tick).
-        if (!readOk || (card != mine && esdeTextHash(card) != esdeSyncedHash())) { push = false; mEsdeAdoptLater = true; }
+        if (card != mine && esdeTextHash(card) != esdeSyncedHash()) { push = false; mEsdeAdoptLater = true; }
+    } else if (found < 0) {
+        push = false;
+        mEsdeAdoptLater = true;
     } else {
-        if (errno != ENOENT) push = false;   // before esdeSystemsJson, whose reads can set errno
         mine = esdeSystemsJson(std::string());
     }
     if (push && card != mine) {
         const std::string tmp = path + ".nanotmp";
         mkdir((esdeDataDir() + "/nano").c_str(), 0775);
-        FILE* f = fopen(tmp.c_str(), "we");
+        unlink(tmp.c_str());   // never written through a link left under that name (root writes here)
+        const int tfd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0664);
+        FILE* f = tfd >= 0 ? fdopen(tfd, "w") : nullptr;
         const bool ok = f && fwrite(mine.data(), 1, mine.size(), f) == mine.size() && fflush(f) == 0 && fsync(fileno(f)) == 0;
         if (f) fclose(f);
         if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("esde: writing %s failed", path.c_str()); push = false; }
@@ -1407,15 +1411,12 @@ bool NanoMenu::esdeStoreAdoptSystems() {
     if (!esdeStoreReady() || mEsdeSystemsAdopted || systemsConfigStamp() != mSystemsCfgStamp) return false;
     const std::string path = esdeDataDir() + "/nano/systems.json";
     std::string card;
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        if (errno == ENOENT) esdeStoreSaveSystems();   // none there yet: Nano's go
+    const int found = esdeReadCardSystems(path, &card);
+    if (found <= 0) {
+        if (found == 0) esdeStoreSaveSystems();   // none there yet: Nano's go
+        else ALOGW("esde: %s cannot be read; Nano's systems kept", path.c_str());
         return false;
     }
-    char buf[65536];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0) card.append(buf, (size_t)n);
-    close(fd);
     const std::string mine = esdeSystemsJson(card);
     const uint64_t synced = esdeSyncedHash();
     if (card == mine) {
@@ -1471,7 +1472,7 @@ bool NanoMenu::esdeStoreAdoptSystems() {
                                                  return !esdeStoragePath(src.value) || (!src.rawHint.empty() && !esdeStoragePath(src.rawHint));
                                              }),
                               sys.scanSources.end());
-        const bool iconOk = (sys.iconRef.compare(0, 8, "builtin:") == 0 && sys.iconRef.size() > 8
+        const bool iconOk = (sys.iconRef.compare(0, 8, "builtin:") == 0 && sys.iconRef.size() > 8 && sys.iconRef.size() < 13
                              && std::all_of(sys.iconRef.begin() + 8, sys.iconRef.end(), ::isdigit))
                             || (sys.iconRef.compare(0, 10, "retroarch:") == 0 && plainName(sys.iconRef.substr(10)));
         const XmbSystem* cur = nullptr;
@@ -1490,7 +1491,15 @@ bool NanoMenu::esdeStoreAdoptSystems() {
             }
             cur = same;
         }
-        if (cur) { sys.scrapeUser = cur->scrapeUser; sys.scrapePass = cur->scrapePass; sys.scrapeKey = cur->scrapeKey; }
+        // The accounts are this device's own, never the card's (it is written without them).
+        sys.scrapeUser = cur ? cur->scrapeUser : std::string();
+        sys.scrapePass = cur ? cur->scrapePass : std::string();
+        sys.scrapeKey = cur ? cur->scrapeKey : std::string();
+        if (sys.name.size() > 256) sys.name = sys.id;
+        if (sys.shortname.size() > 256) sys.shortname = sys.id;
+        // Compared in small letters (the scan, buildScanCandidates).
+        sys.acceptExts = autoAddLower(sys.acceptExts);
+        for (auto& d : sys.disabledDefaultFolders) d = autoAddLower(d);
         if (!iconOk) sys.iconRef = cur ? cur->iconRef : std::string();
         // How a system starts its games is this device's own (OA-46), never the card's: another device
         // wrote those, anything can write there, and Nano starts games as root. A system this device
@@ -1520,19 +1529,28 @@ bool NanoMenu::esdeStoreAdoptSystems() {
     if (!keep.empty() && njson::parse(card, &raw) && raw.isObject())
         if (const njson::Value* arr = raw.find("systems"))
             if (arr->isArray()) {
-                std::set<std::string> usedIds, seen;
-                for (const auto& s : safe) usedIds.insert(s.id);
+                // The entry used for each id, as above: the first usable one in the category order.
+                std::map<std::string, const njson::Value*> used;
+                for (const auto& o : arr->arr) {
+                    if (!o.isObject()) continue;
+                    const std::string oid = o.getString("id");
+                    if (!plainName(oid) || !plainName(o.getString("romDir", oid))) continue;
+                    const auto it = used.find(oid);
+                    if (it == used.end()) used.emplace(oid, &o);
+                    else if (o.getInt("order", 0) < it->second->getInt("order", 0)) it->second = &o;
+                }
                 for (const auto& o : arr->arr) {
                     if (!o.isObject()) continue;
                     const std::string oid = o.getString("id");
                     if (!keep.count(oid)) continue;
-                    // A duplicate: the first is the one used, the others kept; one not used: all kept.
-                    if (usedIds.count(oid) && seen.insert(oid).second) continue;
+                    const auto it = used.find(oid);
+                    if (it != used.end() && it->second == &o) continue;   // the one used; the others are kept
                     mEsdeKeptSystems.arr.push_back(o);
                 }
             }
-    esdeKeptSystemsSave();
     if (safe.empty()) return false;
+    // Not on disk: a restart would lose them, and the next save would take them off the card.
+    if (!esdeKeptSystemsSave()) return false;
     // The ROM lists are cached by id (xmbCachePath), and the view may show another system under an id
     // now: one of this device's own the card's entry shows, or shown under a view id, and the card's
     // systems that had an id this list has not. Their lists go before the write, so a stop between
@@ -1890,8 +1908,8 @@ void NanoMenu::splitFoldersHealTick() {
         }).detach();
         return;
     }
-    // bgScanThreadFunc reads mXmbSystems unlocked; and a save by the other process since this one
-    // loaded is applied first (it may have healed).
+    // A running scan's results are matched to the systems by position; and a save by the other process
+    // since this one loaded is applied first (it may have healed).
     if (mBgScanThreadRunning || systemsConfigStamp() != mSystemsCfgStamp) return;
     std::vector<nanosys::FoundFolder> found;
     { std::lock_guard<std::mutex> lk(mSplitHealLock); found.swap(mSplitHealFound); }
@@ -1940,10 +1958,11 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
     XmbSystem& sys = mXmbSystems[sysIdx];
     if (!sys.builtin) return false;
+    const std::string id = storedIdOf(sys);   // the view can show it under another (systemsView)
     std::vector<XmbSystem> bundled;
     if (loadBundledSystems(&bundled)) {
         for (const auto& b : bundled) {
-            if (!b.builtin || b.id != sys.id) continue;
+            if (!b.builtin || b.id != id) continue;
             sys.name = b.name;
             sys.shortname = b.shortname;
             sys.romDir = b.romDir;
@@ -1958,6 +1977,7 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
             sys.acceptExts = b.acceptExts;
             sys.scanSources = b.scanSources;
             sys.disabledDefaultFolders = b.disabledDefaultFolders;
+            if (emuCanRun(sys)) gsEmulatorChosen(sys);   // it has an emulator here again (OA-55 Q15)
             invalidateSystemScan(sys);
             forceRescanAllSystems();
             ALOGI("ps3menu: reset system %s to the build's defaults", sys.id.c_str());
@@ -1966,7 +1986,7 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
     }
     int idx = -1;
     for (int i = 0; i < kNumXmbSystemDefs; i++) {
-        if (sys.id == kXmbSystemDefs[i].romDir) { idx = i; break; }
+        if (id == kXmbSystemDefs[i].romDir) { idx = i; break; }
     }
     if (idx < 0) return false;
     const SystemDef& def = kXmbSystemDefs[idx];
@@ -1984,6 +2004,7 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
     sys.scanSources.clear();
     sys.disabledDefaultFolders.clear();
     char ref[24]; snprintf(ref, sizeof(ref), "builtin:%d", idx); sys.iconRef = ref;
+    if (emuCanRun(sys)) gsEmulatorChosen(sys);
     invalidateSystemScan(sys);
     forceRescanAllSystems();
     ALOGI("ps3menu: reset system %s to built-in defaults", sys.id.c_str());
@@ -2025,10 +2046,10 @@ static const char* kBulkAddGenericExts =
 void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
     if (root.empty()) return;
     if (mBulkAddScanning.load(std::memory_order_acquire)) {   // one scan at a time
-        if (!quiet && mBulkAddQuiet) {   // an ES-DE move's quiet scan: the user's folder runs after it
+        if (!quiet) {   // an ES-DE move's quiet scan, or the user's last folder: this one runs after it
             mBulkAddNextRoot = root;
             showXmbMessage(trDyn("Scanning folder..."), trDyn("Looking for game systems to add."), 100000);
-        } else if (quiet && !mBulkAddQuiet) {   // the user's folder scan: the card's quiet one runs after it
+        } else if (!mBulkAddQuiet) {   // the user's folder scan: the card's quiet one runs after it
             mBulkAddNextQuietRoot = root;
         }
         return;
@@ -2091,7 +2112,7 @@ void NanoMenu::gsAutoAddTick() {
     systemsHealTick();   // the same render paths, and the same rule for changing mXmbSystems
     if (!mBulkAddScanning.load(std::memory_order_acquire)) return;
     if (!mBulkAddDone.load(std::memory_order_acquire)) return;
-    // bgScanThreadFunc reads mXmbSystems unlocked: apply once it is done (it never waits on this).
+    // A running scan's results are matched to the systems by position: apply once it is done.
     if (mBgScanThreadRunning) return;
 
     std::vector<BulkAddCand> cands;
@@ -2104,8 +2125,9 @@ void NanoMenu::gsAutoAddTick() {
 
     // Find an existing system that already represents a platform/folder (attach rather than duplicate).
     auto findExisting = [&](const std::string& folderLower, const std::string& platformIdLower) -> int {
-        for (int i = 0; i < (int)mXmbSystems.size(); i++) {
+        for (int i = 0; i < (int)mXmbSystems.size(); i++)   // the platform's own before one with its alias
             if (autoAddLower(mXmbSystems[i].id) == platformIdLower) return i;
+        for (int i = 0; i < (int)mXmbSystems.size(); i++) {
             for (const auto& a : getRomFolderAliases(mXmbSystems[i].romDir)) {
                 std::string la = autoAddLower(a);
                 if (la == folderLower || la == platformIdLower) return i;
@@ -2503,10 +2525,11 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
         std::string nameLower = name;
         for (size_t i = 0; i < nameLower.size(); i++)
             if (nameLower[i] >= 'A' && nameLower[i] <= 'Z') nameLower[i] += 32;
-        if (!seenNames.insert(nameLower).second) continue;
+        if (seenNames.count(nameLower)) continue;
 
-        struct stat st;
+        struct stat st;   // before its name counts as seen: an empty file must not hide the game elsewhere
         if (stat(child.c_str(), &st) == 0 && st.st_size == 0) continue;
+        seenNames.insert(nameLower);
 
         outRoms.push_back(child);
         if (isM3u) outM3u.push_back(child);
@@ -2634,240 +2657,6 @@ static bool romM3uGroupEnabled() {
     return (buf[0] != '0' && strcasecmp(buf, "false") != 0);
 }
 
-void NanoMenu::scanRomPaths() {
-    ALOGD("NanoMenu: scanning ROM paths");
-    for (auto& sys : mXmbSystems) {
-        if (!sys.enabled) continue;   // disabled systems are never scanned
-        if (sys.scanned) continue;
-
-        syncScummvmList(sys);
-        std::vector<std::string> scanPaths = buildScanCandidates(sys);
-        const std::map<std::string, int> folderDepths = folderScanDepths(sys);
-
-        // Build extension set from comma-separated list
-        std::set<std::string> exts;
-        {
-            const std::string& extStr = sys.acceptExts;
-            size_t pos = 0;
-            while (pos < extStr.size()) {
-                size_t comma = extStr.find(',', pos);
-                if (comma == std::string::npos) comma = extStr.size();
-                std::string ext = extStr.substr(pos, comma - pos);
-                while (!ext.empty() && ext[0] == ' ') ext.erase(0, 1);
-                if (!ext.empty()) exts.insert(ext);
-                pos = comma + 1;
-            }
-        }
-        exts.insert(".zip");
-        exts.insert(".7z");
-
-        // Clear any cached data -- fresh scan replaces it
-        sys.roms.clear();
-        sys.displayNames.clear();
-        sys.activePaths.clear();
-
-        // Track filenames already seen (case-insensitive) for deduplication
-        std::set<std::string> seenFilenames;
-        // Per-path ROM count for determining activePath (largest collection)
-        std::string bestPath;
-        int bestCount = 0;
-        bool anyPath = false;
-        // Recursive-scan depth + .m3u grouping toggles (default ON).
-        int maxDepth = romScanMaxDepth();
-        bool groupM3u = romM3uGroupEnabled();
-        std::vector<std::string> m3uPaths;
-
-        // Scan ALL candidate paths and merge results
-        for (const auto& candidatePath : scanPaths) {
-            int pathRomCount = 0;
-            const auto fd = folderDepths.find(candidatePath);
-            const int depth = fd != folderDepths.end() ? fd->second : maxDepth;
-            scanSystemDir(candidatePath, 0, depth, exts, seenFilenames,
-                          sys.roms, m3uPaths, pathRomCount);
-
-            if (pathRomCount > 0) {
-                sys.activePaths.push_back(candidatePath);
-                anyPath = true;
-                if (pathRomCount > bestCount) {
-                    bestCount = pathRomCount;
-                    bestPath = candidatePath;
-                }
-            }
-        }
-
-        // Fold multi-disc discs under their .m3u playlist (once, before the sort).
-        if (groupM3u) applyM3uGrouping(sys.roms, m3uPaths);
-
-        if (!anyPath) {
-            sys.pathExists = false;
-            ALOGD("NanoMenu: %s: no accessible path found (will retry)", sys.name.c_str());
-            continue;
-        }
-
-        sys.scanned = true;
-        sys.pathExists = true;
-        sys.activePath = bestPath;
-        sys.lastScanTime = elapsedRealtime();
-
-        buildRomDisplayNames(sys.roms, sys.displayNames);
-        applyRomNameOverrides(sys);   // patch in any per-game title overrides
-
-        ALOGD("NanoMenu: %s: %zu ROMs across %zu paths (primary: %s)",
-              sys.name.c_str(), sys.roms.size(), sys.activePaths.size(),
-              bestPath.c_str());
-
-        // Save cache to DE storage -- each line is a full ROM path
-        {
-            std::string cacheDir = "/data/system/nano_xmb_cache";
-            mkdir(cacheDir.c_str(), 0755);
-            std::string cachePath = cacheDir + "/" + sys.id + ".list";
-            int cfd = open(cachePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (cfd >= 0) {
-                for (const auto& rom : sys.roms) {
-                    std::string line = rom + "\n";
-                    write(cfd, line.c_str(), line.size());
-                }
-                close(cfd);
-            }
-        }
-    }
-    // Only mark scan complete if all systems were scanned
-    bool allScanned = true;
-    for (const auto& s : mXmbSystems) {
-        if (!s.scanned) { allScanned = false; break; }
-    }
-    mXmbRomScanDone = allScanned;
-}
-
-// Scan a single system's ROM paths into temp buffers. Only updates
-// the system's rom/displayNames/activePath if the result differs from
-// the current data. Returns true if the system was updated.
-bool NanoMenu::scanOneSystemAsync(int sysIdx) {
-    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
-    auto& sys = mXmbSystems[sysIdx];
-    if (!sys.enabled) return false;   // disabled systems are never scanned
-
-    syncScummvmList(sys);
-    std::vector<std::string> scanPaths = buildScanCandidates(sys);
-    const std::map<std::string, int> folderDepths = folderScanDepths(sys);
-
-    // Build extension set
-    std::set<std::string> exts;
-    {
-        const std::string& extStr = sys.acceptExts;
-        size_t pos = 0;
-        while (pos < extStr.size()) {
-            size_t comma = extStr.find(',', pos);
-            if (comma == std::string::npos) comma = extStr.size();
-            std::string ext = extStr.substr(pos, comma - pos);
-            while (!ext.empty() && ext[0] == ' ') ext.erase(0, 1);
-            if (!ext.empty()) exts.insert(ext);
-            pos = comma + 1;
-        }
-    }
-    exts.insert(".zip");
-    exts.insert(".7z");
-
-    // Scan into TEMP buffers (don't touch sys.roms yet)
-    std::vector<std::string> newRoms;
-    std::vector<std::string> newActivePaths;
-    std::set<std::string> seenFilenames;
-    std::string newBestPath;
-    int bestCount = 0;
-    // Recursive-scan depth + .m3u grouping toggles (default ON).
-    int maxDepth = romScanMaxDepth();
-    bool groupM3u = romM3uGroupEnabled();
-    std::vector<std::string> m3uPaths;
-
-    for (const auto& candidatePath : scanPaths) {
-        int pathRomCount = 0;
-        const auto fd = folderDepths.find(candidatePath);
-        const int depth = fd != folderDepths.end() ? fd->second : maxDepth;
-        scanSystemDir(candidatePath, 0, depth, exts, seenFilenames,
-                      newRoms, m3uPaths, pathRomCount);
-
-        if (pathRomCount > 0) {
-            newActivePaths.push_back(candidatePath);
-            if (pathRomCount > bestCount) {
-                bestCount = pathRomCount;
-                newBestPath = candidatePath;
-            }
-        }
-    }
-
-    // Fold multi-disc discs under their .m3u playlist (once, before the sort).
-    if (groupM3u) applyM3uGrouping(newRoms, m3uPaths);
-
-    std::vector<std::string> newDisplayNames;
-    buildRomDisplayNames(newRoms, newDisplayNames);
-    {   // DSi theme: queue this DS system's banners (async, dedup) so the titles land shortly after
-        std::string dir = sys.romDir; for (auto& c : dir) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-        if (dir == "nds" || sys.shortname == "NDS") ndsBannerPrefetch(newRoms);
-    }
-    applyRomNameOverrides(newRoms, newDisplayNames);
-
-    ALOGD("NanoMenu: %s: scan found %zu ROMs across %zu paths (current: %zu ROMs)",
-          sys.name.c_str(), newRoms.size(), newActivePaths.size(), sys.roms.size());
-
-    // Check if result differs from current data
-    bool changed = (newRoms != sys.roms);
-
-    // Guard against downgrading cached data when storage is partially
-    // mounted (e.g., SD card not yet available after reboot). Only
-    // replace with fewer ROMs if the new scan found at least as many
-    // source directories. Otherwise storage likely isn't fully mounted.
-    if (changed && !newRoms.empty() && newRoms.size() < sys.roms.size()
-        && sys.scanned) {
-        size_t curPathCount = sys.activePaths.size();
-        if (curPathCount == 0 && !sys.roms.empty()) {
-            std::set<std::string> dirs;
-            for (const auto& r : sys.roms) {
-                size_t sl = r.rfind('/');
-                if (sl != std::string::npos) dirs.insert(r.substr(0, sl));
-            }
-            curPathCount = dirs.size();
-        }
-        if (newActivePaths.size() < curPathCount) {
-            sys.lastScanTime = elapsedRealtime();
-            return false;
-        }
-    }
-
-    if (changed || !sys.scanned) {
-        // Swap in new data atomically (fast -- just pointer swaps)
-        sys.roms = std::move(newRoms);
-        sys.activePaths = std::move(newActivePaths);
-        sys.activePath = newBestPath;
-        sys.pathExists = !sys.roms.empty();
-
-        sys.displayNames = std::move(newDisplayNames);
-
-        // Update cache file (xmbCachePath keys on the stable id, matching the
-        // loader and the bg-scan writer; romDir is NOT the cache key)
-        mkdir("/data/system/nano_xmb_cache", 0755);
-        std::string cachePath = xmbCachePath(sys);
-        int cfd = open(cachePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (cfd >= 0) {
-            for (const auto& rom : sys.roms) {
-                std::string line = rom + "\n";
-                write(cfd, line.c_str(), line.size());
-            }
-            close(cfd);
-        }
-
-        if (changed) {
-            ALOGD("NanoMenu: %s: %zu ROMs across %zu paths (primary: %s)",
-                  sys.name.c_str(), sys.roms.size(), sys.activePaths.size(),
-                  sys.activePath.c_str());
-            mDisplayDirty = true;
-        }
-    }
-
-    sys.scanned = true;
-    sys.lastScanTime = elapsedRealtime();
-    return changed;
-}
-
 // A system's folders or extensions changed: a scan already running read the old ones, so its
 // result for this system is dropped when it lands (it would mark the system scanned and leave
 // the follow-up scan to the partial-mount guard). The caller then calls forceRescanAllSystems.
@@ -2884,7 +2673,25 @@ void NanoMenu::forceRescanAllSystems() {
     mBgScanAgain = false;
     mBgScanThreadRunning = true;
     ALOGI("NanoMenu: launching background scan thread");
-    std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
+    // What the scan reads of each system, copied here: the menu may add, remove or edit one while the
+    // thread runs. The game lists stay behind (a library is thousands of paths).
+    std::vector<XmbSystem> inputs;
+    inputs.reserve(mXmbSystems.size());
+    for (const auto& sys : mXmbSystems) {
+        XmbSystem in;
+        in.id = sys.id;
+        in.enabled = sys.enabled;
+        in.name = sys.name;
+        in.romDir = sys.romDir;
+        in.launchPkg = sys.launchPkg;
+        in.scanSources = sys.scanSources;
+        in.deviceSources = sys.deviceSources;
+        in.disabledDefaultFolders = sys.disabledDefaultFolders;
+        in.acceptExts = sys.acceptExts;
+        in.scanInputsGen = sys.scanInputsGen;
+        inputs.push_back(std::move(in));
+    }
+    std::thread(&NanoMenu::bgScanThreadFunc, this, std::move(inputs)).detach();
 }
 
 // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
@@ -2902,12 +2709,12 @@ void NanoMenu::romRescanFromSettings() {
 // Background thread: scans all systems and stores results for the render
 // thread to pick up. Never touches sys.roms/displayNames directly -- only
 // writes to mBgScanResults behind a mutex.
-void NanoMenu::bgScanThreadFunc() {
-    int numSys = (int)mXmbSystems.size();
+void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
+    int numSys = (int)systems.size();
     std::vector<BgScanResult> results(numSys);
 
     for (int si = 0; si < numSys; si++) {
-        const auto& sys = mXmbSystems[si];
+        const auto& sys = systems[si];
         auto& res = results[si];
         res.valid = false;
         res.scanInputsGen = sys.scanInputsGen;
@@ -3061,16 +2868,15 @@ void NanoMenu::loadCollections() {
 
 void NanoMenu::saveCollections() {
     if (esdeStoreMode()) { esdeStoreSaveCollections(); return; }
-    int fd = open(kCollectionsFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return;
-    chmod(kCollectionsFile, 0644);
+    std::string text;
     for (const auto& c : mXmbCollections) {
-        std::string block = c.name + "\n";
-        for (const auto& r : c.roms) block += r + "\n";
-        block += "\n";
-        ssize_t w = write(fd, block.c_str(), block.size()); (void)w;
+        text += c.name + "\n";
+        for (const auto& r : c.roms) text += r + "\n";
+        text += "\n";
     }
-    close(fd);
+    // Not synced: a favourite changed must not hold the frame for the disk.
+    if (!atomicfile::writeFile(kCollectionsFile, text, 0644, atomicfile::Sync::None))
+        ALOGW("NanoMenu: writing %s failed (errno %d)", kCollectionsFile, errno);
 }
 
 // Resolve a stored ROM path to a live (system, rom) index so a collection game reuses the normal
@@ -3188,14 +2994,11 @@ static void loadPathList(const char* file, std::vector<std::string>& out) {
 }
 
 static void savePathList(const char* file, const std::vector<std::string>& list) {
-    int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return;
-    chmod(file, 0644);
-    for (const auto& r : list) {
-        std::string ln = r + "\n";
-        ssize_t w = write(fd, ln.c_str(), ln.size()); (void)w;
-    }
-    close(fd);
+    std::string text;
+    for (const auto& r : list) text += r + "\n";
+    // Not synced: a favourite changed must not hold the frame for the disk.
+    if (!atomicfile::writeFile(file, text, 0644, atomicfile::Sync::None))
+        ALOGW("NanoMenu: writing %s failed (errno %d)", file, errno);
 }
 
 void NanoMenu::loadFavorites() {
@@ -3239,7 +3042,7 @@ bool NanoMenu::esdeIsFavorite(const std::string& romPath, const ScrapeEntry* met
     if (isFavorite(romPath)) return true;
     if (esdeStoreMode()) return false;   // the favourites are the gamelists' own
     if (!meta || !meta->favorite) return false;
-    for (const auto& r : mEsdeUnfavorites) if (r == romPath) return false;
+    for (const auto& r : mEsdeUnfavorites) if (sameFile(r, romPath)) return false;
     return true;
 }
 
@@ -3448,9 +3251,15 @@ static void gameFilesOf(const std::string& path, std::vector<std::string>* out, 
             if (name.compare(p, q - p, "..") == 0 && q - p == 2) return;
             p = q + 1;
         }
+        // Nor through a link at any step (a card or share that has them): Delete Game removes what is
+        // listed here, as root.
         const std::string full = dir + "/" + name;
-        struct stat st;
-        if (stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode)) gameFilesOf(full, out, depth + 1);
+        struct stat st = {};
+        for (size_t p = dir.size(); p != std::string::npos;) {
+            p = full.find('/', p + 1);
+            if (lstat(full.substr(0, p).c_str(), &st) != 0 || S_ISLNK(st.st_mode)) return;
+        }
+        if (S_ISREG(st.st_mode) && out->size() < 512) gameFilesOf(full, out, depth + 1);
     };
     if (ext == "ccd") {
         const std::string stem = path.substr(sl + 1, dot - sl - 1);
@@ -3459,6 +3268,8 @@ static void gameFilesOf(const std::string& path, std::vector<std::string>* out, 
     }
     if (ext == "m3u8") ext = "m3u";
     if (ext != "cue" && ext != "gdi" && ext != "m3u") return;
+    struct stat lst;   // a list is a few lines of text: a large file under that name is not read here
+    if (stat(path.c_str(), &lst) != 0 || !S_ISREG(lst.st_mode) || lst.st_size > (1 << 20)) return;
     std::ifstream f(path);
     std::string line;
     bool first = true;
@@ -3884,7 +3695,7 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
 
     // Remove duplicate if already in list
     for (auto it = mXmbRecent.begin(); it != mXmbRecent.end(); ++it) {
-        if (it->romPath == e.romPath) {
+        if (sameFile(it->romPath, e.romPath)) {
             mXmbRecent.erase(it);
             break;
         }
@@ -4242,8 +4053,12 @@ std::string discRawPath(const std::string& p) {
 // A small text file's contents; "" when it is missing or larger than cap.
 std::string discReadText(const std::string& path, size_t cap) {
     std::string out;
-    FILE* f = fopen(path.c_str(), "rbe");
-    if (!f) return out;
+    // O_NONBLOCK and a regular file only: a FIFO in its place must not hold the RetroArch lock for good.
+    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0) return out;
+    FILE* f = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : nullptr;
+    if (!f) { close(fd); return out; }
     char buf[8192];
     size_t n = 0;
     while (out.size() <= cap && (n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
@@ -4630,7 +4445,7 @@ void NanoMenu::launchXmbGame() {
         // the standalone app was uninstalled). Warn instead of black-screening on launch.
         if (re.standalone) {
             if (!packageInstalled(re.launchPkg)) { showEmuMissingMsg(re.displayName, true); return; }
-        } else if (!coreSoExists(re.coreSo)) {
+        } else if (re.coreSo.empty() || !coreSoExists(re.coreSo)) {   // "" counts as there: no core to check
             showEmuMissingMsg(re.displayName, false); return;
         }
 
@@ -4693,10 +4508,7 @@ void NanoMenu::launchXmbGame() {
                                                                     ? mXmbSystems[recentSystemIndex(re)].romDir
                                                                     : re.romDir);
             commitLaunch(LaunchTuple().app(re.launchPkg));
-            { const char* f = "/data/system/nano_launch_intent.txt";
-              int ifd = open(f, O_WRONLY|O_CREAT|O_TRUNC, 0666);
-              if (ifd >= 0) { write(ifd, tabIntent.c_str(), tabIntent.size()); close(ifd); chmod(f, 0644); }
-              commitLaunch(LaunchTuple().intent("file")); }
+            commitLaunch(LaunchTuple().intent(writeLaunchIntent(tabIntent) ? "file" : ""));
             commitLaunch(LaunchTuple()
                     .romPath("")
                     .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile)
@@ -4851,7 +4663,7 @@ void NanoMenu::launchXmbGame() {
     // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
     if (sys.isStandalone()) {
         if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
-    } else if (!coreSoExists(sys.coreSo)) {
+    } else if (sys.coreSo.empty() || !coreSoExists(sys.coreSo)) {   // "" counts as there: no core to check
         showEmuMissingMsg(sys.name, false); return;
     }
 
@@ -4898,19 +4710,7 @@ void NanoMenu::launchXmbGame() {
         // Thimsy's Wii Remote layouts (NanoDolphinWii.h) before Dolphin starts.
         if (sys.launchPkg == "org.dolphinemu.dolphinemu") nanohotkeys::dolphinWiiBeforeLaunch(fullRomPath, sys.romDir);
         commitLaunch(LaunchTuple().app(sys.launchPkg));
-        {
-            const char* intentFile = "/data/system/nano_launch_intent.txt";
-            int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-            if (ifd >= 0) {
-                write(ifd, tabIntent.c_str(), tabIntent.size());
-                close(ifd);
-                chmod(intentFile, 0644);
-                commitLaunch(LaunchTuple().intent("file"));
-            } else {
-                ALOGE("NanoMenu: failed to write intent file: %s", strerror(errno));
-                commitLaunch(LaunchTuple().intent(""));
-            }
-        }
+        commitLaunch(LaunchTuple().intent(writeLaunchIntent(tabIntent) ? "file" : ""));
         commitLaunch(LaunchTuple()
                 .romPath("")
                 .game(sys.romDir, fullRomPath)

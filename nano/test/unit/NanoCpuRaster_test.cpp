@@ -381,3 +381,38 @@ TEST(CpuRaster, AFull1080pFrameIsFast) {
     const auto msr = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
     EXPECT_LT(msr, 100);
 }
+
+TEST(CpuRaster, TheFallbackFontsAccentsAndControls) {
+    // Every Latin-1 letter and sign has ink; the no-break space is empty.
+    for (uint32_t cp = 0xA0; cp <= 0xFF; cp++) {
+        const uint8_t* g = android::nanofont::glyph(cp);
+        int ink = 0;
+        for (int i = 0; i < 128; i++) ink += g[i] ? 1 : 0;
+        EXPECT_EQ(ink > 0, cp != 0xA0) << "U+" << cp;
+    }
+    // Controls and everything outside the table are '?'.
+    const uint8_t* q = android::nanofont::glyph('?');
+    for (uint32_t cp : {0u, 0x1Fu, 0x7Fu, 0x85u, 0x9Fu, 0x100u, 0xFFFFFFFFu})
+        EXPECT_TRUE(android::nanofont::glyph(cp) == q) << "U+" << cp;
+}
+
+TEST(CpuRaster, Utf8RefusesOtherSpellings) {
+    // Two and three bytes for an ASCII character, a surrogate, past U+10FFFF: no character of theirs.
+    for (const char* bad : {"\xC0\xAF", "\xE0\x81\xA1", "\xED\xA0\x80", "\xF4\x90\x80\x80"})
+        for (char32_t c : decodeUtf8(bad)) EXPECT_EQ((uint32_t)c, 0xFFFDu);
+    // The first and last of each length are kept.
+    EXPECT_TRUE(decodeUtf8("\xC2\x80\xDF\xBF") == (std::u32string{0x80, 0x7FF}));
+    EXPECT_TRUE(decodeUtf8("\xE0\xA0\x80\xEF\xBF\xBF") == (std::u32string{0x800, 0xFFFF}));
+    EXPECT_TRUE(decodeUtf8("\xF0\x90\x80\x80\xF4\x8F\xBF\xBF") == (std::u32string{0x10000, 0x10FFFF}));
+}
+
+TEST(CpuRaster, AVeryLongNameStaysSmall) {
+    BitmapText bt;
+    const std::string name(100000, 'a');
+    const AlphaImage img = bt.render(name, 64);
+    EXPECT_EQ(img.w, 65536);
+    EXPECT_EQ(img.h, 64);
+    EXPECT_EQ(bt.measure(name, 64), 100000 * 8 * 4);
+    EXPECT_EQ(bt.render("A", 1 << 20).h, 512);
+    EXPECT_EQ(wrap(bt, name, 40 * 8, 16, 3).size(), 1u);
+}

@@ -332,7 +332,7 @@ NanoBtStable.cpp
 LibretroRunner.cpp
 # DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more
 DrasticRunner.cpp
-# DrasticGpu3d.cpp: [core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd
+# DrasticGpu3d.cpp: [core]/[drm] name what it defines: android::compile, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd
 DrasticGpu3d.cpp
 
 # The Linux platform (G9): every platform/linux/**.cpp except platform/linux/tests/ (the platform's

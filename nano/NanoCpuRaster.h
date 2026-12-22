@@ -114,7 +114,8 @@ class BitmapText : public TextRasterizer {
 public:
     AlphaImage render(const std::string& utf8, int pxHeight) override;
     int measure(const std::string& utf8, int pxHeight) override;
-    static int scaleFor(int pxHeight) { return pxHeight >= 16 ? pxHeight / 16 : 1; }
+    // Up to 512 pixels tall, as the FreeType text.
+    static int scaleFor(int pxHeight) { return pxHeight < 16 ? 1 : pxHeight < 512 ? pxHeight / 16 : 32; }
 };
 
 // Breaks text into lines no wider than maxW at pxHeight, at spaces; a word wider than maxW gets a line

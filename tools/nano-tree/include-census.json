@@ -636,6 +636,11 @@
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
    ]
   },
+  "NanoImageCap.h": {
+   "includes": [
+    "nano:stb_image.h"
+   ]
+  },
   "NanoJson.cpp": {
    "includes": [
     "nano:NanoJson.h"
@@ -1770,6 +1775,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAppFiles.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
@@ -2167,6 +2173,7 @@
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
     "nano:NanoI18n.h",
+    "nano:NanoImageCap.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -6464,6 +6471,12 @@
     "nano:NanoIdlePolicy.h"
    ]
   },
+  "test/unit/NanoImageCap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoImageCap.h"
+   ]
+  },
   "test/unit/NanoJson_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10558,6 +10571,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoImageCap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoJson_test.cpp": {
    "modules": [
     "gammaos_nano_json_fastmath_tests",
@@ -11254,7 +11273,7 @@
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
    "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
-   "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
+   "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
   }
  },
  "not_stubbed": {

@@ -128,6 +128,10 @@ std::u32string decodeUtf8(const std::string& s) {
             if (i + k >= n || ((unsigned char)s[i + k] & 0xC0) != 0x80) { ok = false; break; }
             cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
         }
+        // Too long for its code point (C0 AF is no '/'), a surrogate, or past the last one: malformed.
+        if (ok && extra > 0)
+            ok = cp >= (extra == 1 ? 0x80u : extra == 2 ? 0x800u : 0x10000u) && cp <= 0x10FFFF &&
+                 !(cp >= 0xD800 && cp <= 0xDFFF);
         if (!ok) { out.push_back(0xFFFD); i++; continue; }
         out.push_back(cp);
         i += extra + 1;
@@ -137,7 +141,10 @@ std::u32string decodeUtf8(const std::string& s) {
 
 AlphaImage BitmapText::render(const std::string& utf8, int pxHeight) {
     const int k = scaleFor(pxHeight);
-    const std::u32string cps = decodeUtf8(utf8);
+    std::u32string cps = decodeUtf8(utf8);
+    // Wider than any panel is enough: the rescue process locks its memory, and a name can be any length.
+    const size_t most = (size_t)std::max(1, 65536 / (nanofont::kGlyphW * k));
+    if (cps.size() > most) cps.resize(most);
     AlphaImage img;
     img.w = (int)cps.size() * nanofont::kGlyphW * k;
     img.h = nanofont::kGlyphH * k;
@@ -159,14 +166,19 @@ AlphaImage BitmapText::render(const std::string& utf8, int pxHeight) {
 }
 
 int BitmapText::measure(const std::string& utf8, int pxHeight) {
-    return (int)decodeUtf8(utf8).size() * nanofont::kGlyphW * scaleFor(pxHeight);
+    // Capped only so that the product fits.
+    return (int)std::min<size_t>(decodeUtf8(utf8).size(), 1u << 20) * nanofont::kGlyphW * scaleFor(pxHeight);
 }
 
 std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
     std::vector<std::string> words;
     {
         std::string cur;
-        for (char ch : text) {
+        // A message is a few lines; the rest of a text of megabytes would be measured word by word.
+        size_t end = std::min<size_t>(text.size(), 8192);
+        while (end < text.size() && end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
+        for (size_t c = 0; c < end; c++) {
+            const char ch = text[c];
             if (ch == ' ' || ch == '\n') {
                 if (!cur.empty()) words.push_back(cur);
                 cur.clear();
