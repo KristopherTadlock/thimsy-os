@@ -176,7 +176,7 @@ class RunCxx(util.TestCase):
     def test_scenarios_builds_headless_then_plays_them_required(self):
         proc, log = self.scenarios()
         self.assertOk(proc)
-        self.assertEqual(proc.stdout.splitlines()[-1], "tests/run.sh scenarios: every scenario passed")
+        self.assertEqual(proc.stdout.splitlines()[-1], "tests/run.sh scenarios: every scenario played passed")
         self.assertEqual(self.guard_of(log, "-C nano/test/host headless"), "guard headless")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-shade tools"), "guard thimsy-padd")
         play = [line for line in log if "-k NanoHeadless" in line]
@@ -238,4 +238,4 @@ class RunCxx(util.TestCase):
     def test_scenarios_a_failing_scenario_fails_the_mode(self):
         proc, log = self.scenarios(python_exit="1")
         self.assertFails(proc, "FAILED: scenarios")
-        self.assertNotIn("every scenario passed", proc.stdout)
+        self.assertNotIn("every scenario played passed", proc.stdout)

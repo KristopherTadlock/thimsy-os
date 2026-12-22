@@ -105,6 +105,15 @@ TEST_F(DrmHost, TheHomeOnItsOwnPanelKeepsItsMatrix) {
     EXPECT_FALSE(android::sDrmGlRotation);
 }
 
+TEST_F(DrmHost, TheFirstFrameCompletesTheBoot) {
+    // As Linux's control keys publish it: without it no ROM is scanned and no game starts.
+    ASSERT_EQ(property_get_int32("sys.boot_completed", 0), 0);
+    android::drmEarlySplash();
+    EXPECT_EQ(property_get_int32("sys.gammaos.nano.drm_active", 0), 1);
+    EXPECT_EQ(property_get_int32("sys.boot_completed", 0), 1);
+    android::drmReleaseEarly();
+}
+
 TEST_F(DrmHost, ThePanelsFlipKeysAreReadAndAMonitorClearsThem) {
     ASSERT_EQ(property_set(kFlipH, "1"), 0);
     ASSERT_EQ(property_set(kFlipV, "true"), 0);

@@ -62,7 +62,7 @@ Mupen64Plus must build first (plan item 3 pins GLideN64). On an ARC-D or ARC-S:
 ### parity-02: the full systems list (#123): written, uncompiled
 
 - [ ] Build check: `linux/build.sh`'s asset step (`systems`) runs `scripts/nano_systems.py --linux` without an error, its log names the dropped systems (gc, wii, n3ds, xbox, ps2, androidgames), it writes `gammaos/nano_systems.json` into the export, and the image has `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` (35 systems). `NanoSystemsHeal_test`'s `TakeImageDefaults.*` and `FindImageDefault.*` pass in `check-unit`; the Android build compiles `NanoMenuXmb.cpp`, `NanoMenuPS3EmuCatalog.cpp` and `NanoSystemsHeal.cpp` at the next AOSP window. Flagged for cherry-pick to nano-144 after the AOSP job.
-- [ ] Host scenario `systems_seed_linux.jsonl` on the first nano-headless run (TODO(G10)): the seeded file carries `mgba_libretro_android.so` and `fceumm_libretro_android.so`, and Saturn is `noEmulator`.
+- [x] Host scenario `systems_seed_linux.jsonl` (in CI since 2026-12-22): the seeded file carries `mgba_libretro_android.so` and `fceumm_libretro_android.so`, and Saturn is `noEmulator`.
 - [ ] Device check 1 (ARC-D and ARC-S): on a fresh card, Game Systems lists the 35 kept systems plus Ports, and `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` is there.
 - [ ] Device check 2 (ARC-D and ARC-S): the home shows a system for each pack-in game whose emulator is installed, Sega CD and 32X among them and, with #124's light set, the Atari, PC Engine and MSX ones.
 - [ ] Device check 3 (ARC-D and ARC-S): the GBA pack-in game starts in RetroArch with `mgba` (RetroArch's Quick Menu > Information), not gpSP.
@@ -554,7 +554,7 @@ Round 2 (2026-12-14):
 ### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
 
 - [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.
-- [ ] **Host scenario** `overlay_emu_menu.jsonl` where nano-headless builds (G10): its two Down presses and waits are first guesses.
+- [x] **Host scenario** `overlay_emu_menu.jsonl` (in CI since 2026-12-22).
 - [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device"), once plan item 17 and the fork's 21a and 21b are in the image. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.

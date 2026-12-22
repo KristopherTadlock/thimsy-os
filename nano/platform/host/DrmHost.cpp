@@ -30,7 +30,8 @@
 //   - the EGL native fence pointers point at host fakes (a sync always signalled, no fence fd), so
 //     the render loops' ring path runs as on the device instead of its no-fence fallback;
 //   - the property writes the real code makes (sys.gammaos.nano.drm_active) and the persist props
-//     it reads (drm_flip_h, drm_flip_v) are the same.
+//     it reads (drm_flip_h, drm_flip_v) are the same, and drm_active=1 completes the boot as on Linux
+//     (sys.boot_completed).
 // The AHardwareBuffer handles are dummies nothing dereferences: the only callers of the
 // AHardwareBuffer functions are firmware files the host does not link.
 //
@@ -284,6 +285,9 @@ void drmEarlySplash(int existingFd) {
     sDrmFd = -1;
     sDrmActive = !sDrmDisplays.empty();
     property_set("sys.gammaos.nano.drm_active", sDrmActive ? "1" : "0");
+    // The boot is over at Nano's first frame, as Linux's control keys publish it (ControlKeys.cpp,
+    // Action::FirstFrame): the ROM scan and every launch wait for it.
+    if (sDrmActive) property_set("sys.boot_completed", "1");
     nanohost::event("splash", "\"displays\":" + std::to_string(sDrmDisplays.size()) + ",\"w\":" +
                                   std::to_string(cfg.width) + ",\"h\":" + std::to_string(cfg.height) +
                                   ",\"rotation\":" + std::to_string(cfg.rotationDeg));

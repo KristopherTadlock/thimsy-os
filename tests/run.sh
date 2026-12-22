@@ -32,7 +32,8 @@
 #   scenarios  the host scenarios (nano/test/host/scenarios/*.jsonl): builds nano-headless
 #           (nano/test/host's headless target, under the guard's headless class) and
 #           libthimsy-shade's thimsy-shade-settings (the expect_shader steps read through it), then
-#           plays every scenario through tests/e2e/test_nano_headless.py's NanoHeadless, as slow
+#           plays every scenario (but scenarios/pending.json's, which cannot pass yet) through
+#           tests/e2e/test_nano_headless.py's NanoHeadless, as slow
 #           mode does where the binary happens to be built. Unlike slow, this mode never skips:
 #           a guard refusal, a headless build the Makefile SKIPs for missing headers
 #           (nano/test/host/DEPS.md), or a jail the machine cannot make (unprivileged user
@@ -178,7 +179,7 @@ case "$mode" in
           THIMSY_SHADE_SETTINGS="$out/libthimsy-shade/rel/thimsy-shade-settings" \
           nice -n 19 python3 -I -B -W ignore::ResourceWarning -m unittest discover \
             -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless -v "$@"; then
-        echo "tests/run.sh scenarios: every scenario passed"
+        echo "tests/run.sh scenarios: every scenario played passed"
         exit 0
       fi
       echo "tests/run.sh scenarios: FAILED: scenarios" >&2

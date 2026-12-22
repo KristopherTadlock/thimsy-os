@@ -80,6 +80,8 @@ int main(int argc, char** argv) {
     nanohost::setQuitHandler([weak]() {
         sp<NanoMenu> strong = weak.promote();
         if (strong != nullptr) strong->requestExit();
+        // threadLoop's exit path waits up to 10 s for the app it left for; a quit has none.
+        property_set("sys.gammaos.nano.app_launched", "1");
     });
 
     if (nano->run(overlayMode ? "GammaOSNanoOverlay" : "GammaOSNano", android::PRIORITY_DISPLAY) != android::OK) {
