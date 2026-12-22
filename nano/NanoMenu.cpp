@@ -107,6 +107,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoBtStable.h"
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
+#include "NanoLaunch.h"         // nanolaunch::resumableCore
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/Hud.h"          // the bar over a game (parity-08)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
@@ -1225,6 +1226,31 @@ void NanoMenu::nanoRestorePerfClock() {
     nanoApplyPerfClock(mode);
 }
 
+// State only an older image can have left, put right once on the first start after the update; each key
+// is cleared, so nothing here runs again. Also with Quick Resume off: main.cpp's stray-instance check
+// reads qr_prepared too.
+//  - A Quick Resume prime whose core is not a libretro core's file: its player is gone, nothing resumes it.
+//  - The performance mode a DS game's own setting had parked: the raised mode would stay for good.
+void NanoMenu::olderImageStateClear() {
+    const std::string core = android::base::GetProperty("persist.gammaos.nano.qr_core", "");
+    if (!core.empty() && !nanolaunch::resumableCore(core)) {
+        ALOGW("Quick Resume: nothing resumes a prime for '%s', cleared", core.c_str());
+        property_set("persist.gammaos.nano.qr_prepared", "0");
+        property_set("persist.gammaos.nano.qr_core", "");
+        setQrRomPath("");
+    }
+    static constexpr const char* kParkedMode = "persist.gammaos.drastic.perf_restore";
+    char saved[PROPERTY_VALUE_MAX] = {};
+    property_get(kParkedMode, saved, "");
+    if (!saved[0]) return;
+    if (!strcmp(saved, "max") || !strcmp(saved, "stock") || !strcmp(saved, "powersave")) {
+        ALOGI("NanoMenu: the performance mode is %s again, as before a DS game changed it", saved);
+        property_set("persist.gammaos.performance_mode", saved);
+        nanoApplyPerfClock(saved);
+    }
+    property_set(kParkedMode, "");
+}
+
 // The clocks for a screen that is off: powersave, unless a computer is moving files over MTP (a copy
 // crawls at the lowest clocks and the computer gives up on it). mtpActivityTick calls it again when a
 // transfer starts or ends with the screen off.
@@ -1664,6 +1690,8 @@ bool NanoMenu::threadLoop() {
         }
     }
 
+    if (!mOverlayMode) olderImageStateClear();
+
     // Quick Resume: auto-launch into saved game on boot if prepared.
     // Never in the resident overlay instance: it runs this same
     // threadLoop mid-session (started at the first app-launch handoff,
@@ -1709,14 +1737,7 @@ bool NanoMenu::threadLoop() {
                 }
             }
 
-            // A stale prime from an older image whose Quick Resume core was
-            // the since-removed DS wrapper (qr_core="drastic"): nothing
-            // resumes it now, so clear the prime and show the home.
-            if (qrCore == "drastic") {
-                ALOGW("Quick Resume: clearing a stale qr_core=drastic prime");
-                property_set("persist.gammaos.nano.qr_prepared", "0");
-                property_set("persist.gammaos.nano.qr_core", "");
-            } else if (!qrRom.empty() && !qrCore.empty()) {
+            if (!qrRom.empty() && !qrCore.empty()) {
                 // padmerge56 (sections 7.8, 15.2): the runner session, so
                 // gammapad lets slots 2..8 through (not menu context). The
                 // device types come from RetroArch's remap chain, read by

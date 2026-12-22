@@ -52,6 +52,7 @@ persist.gammaos.display.mode
 persist.gammaos.display.tweaks
 persist.gammaos.display.unique_names
 persist.gammaos.dolphin.wii_layouts
+persist.gammaos.drastic.perf_restore
 persist.gammaos.drm.force_l3
 persist.gammaos.ds.azahar_sharp
 persist.gammaos.ds.melon_sharp

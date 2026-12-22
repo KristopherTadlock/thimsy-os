@@ -662,6 +662,7 @@
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
+    "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMaliSx2Upgrade.h",
     "nano:NanoMenu.h",

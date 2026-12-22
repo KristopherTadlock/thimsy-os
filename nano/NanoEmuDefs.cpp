@@ -500,7 +500,11 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
     return true;
 }
 
-bool parseBios(const njson::Value& v, std::vector<BiosTarget>* out, std::string* why) {
+// A slot the installer does not know refuses a definition of the image's (its own build made it), and
+// is left out of a user's: that file may come from an older image whose installer knew the slot, and
+// the emulator it names must keep starting.
+bool parseBios(const njson::Value& v, Origin origin, std::vector<BiosTarget>* out, std::vector<std::string>* notes,
+               std::string* why) {
     if (!v.isArray() || v.arr.size() > 16) {
         *why = "bios is not a list of at most 16 targets";
         return false;
@@ -517,7 +521,12 @@ bool parseBios(const njson::Value& v, std::vector<BiosTarget>* out, std::string*
             !readString(b, "no_card_dir", &t.noCardDir, why))
             return false;
         if (!kSlots.count(t.slot)) {
-            *why = "bios slot \"" + t.slot + "\" is not one the installer knows";
+            const std::string unknown = "bios slot \"" + t.slot + "\" is not one the installer knows";
+            if (origin == Origin::User) {
+                notes->push_back(unknown + ", left out");
+                continue;
+            }
+            *why = unknown;
             return false;
         }
         for (const std::string* p : {&t.dir, &t.noCardDir}) {
@@ -629,7 +638,7 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         if (out->configMain.empty()) return fail("game_list scummvm_ini reads config.main, which is missing");
     }
     if (const njson::Value* b = root.find("bios"))
-        if (!parseBios(*b, &out->bios, &why)) return fail(why);
+        if (!parseBios(*b, origin, &out->bios, &out->notes, &why)) return fail(why);
     if (const njson::Value* d = root.find("devices")) {
         if (!d->isObject() || !onlyKeys(*d, {"families", "not_families", "min_ram_mb"}, "devices", &why))
             return fail(why.empty() ? "devices is not an object" : why);
@@ -714,6 +723,7 @@ LoadResult load(const LoadOptions& options) {
                 continue;
             }
             def.file = file;
+            for (const std::string& note : def.notes) result.notes.push_back(file + ": " + note);
             result.defs.push_back(std::move(def));
         }
     };

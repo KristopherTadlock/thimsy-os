@@ -1,5 +1,5 @@
 # MENU-A (docs/linux/DECISIONS.md CU-MENU-A): the menus reach the system seams, not a shell. At start
-# Nano applies the persisted global performance mode at start (nanoRestorePerfClock, then
+# Nano applies the persisted global performance mode (nanoRestorePerfClock, then
 # nanoApplyPerfClock), through platform/seams/PerfMode.h: the host's fake records "perf max"
 # (nano/platform/host/FakeSys.h) and no setclock script runs. A calibrating key left at 1 by a Nano
 # that ended with the Calibrate Analog Sticks wizard open is cleared at start (C-5a, CU-MENU-A-6).

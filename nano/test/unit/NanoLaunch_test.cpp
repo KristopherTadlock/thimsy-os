@@ -599,6 +599,14 @@ TEST(NanoLaunchValidate, RepoNames) {
     EXPECT_FALSE(isValidRepoName(std::string(65, 'a')));
 }
 
+TEST(NanoLaunchValidate, ResumableCoreIsACoresFile) {
+    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/not_there_libretro_android.so"));
+    // A name an older image's own player armed, no core at all, and a path that names no file.
+    for (const char* c : {"drastic", "", "snes9x_libretro_android.so", "/data/cores/", "/data/cores/.so", ".so"})
+        EXPECT_FALSE(resumableCore(c)) << c;
+}
+
 TEST(NanoLaunchShell, QuoteRoundTrip) {
     for (const char* s : {"", "plain", "it's", "'", "$(id)", "a\nb", "-x", "`id`;|&<>"})
         EXPECT_EQ(shellArgv(shellQuote(s)), std::string(s) + '\x1f') << s;

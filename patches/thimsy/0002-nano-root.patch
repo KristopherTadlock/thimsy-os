@@ -54736,10 +54736,10 @@ index 00000000000..f804b7ad56c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..48159f54d79
+index 00000000000..3e16797bad6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,901 @@
+@@ -0,0 +1,911 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55242,7 +55242,11 @@ index 00000000000..48159f54d79
 +    return true;
 +}
 +
-+bool parseBios(const njson::Value& v, std::vector<BiosTarget>* out, std::string* why) {
++// A slot the installer does not know refuses a definition of the image's (its own build made it), and
++// is left out of a user's: that file may come from an older image whose installer knew the slot, and
++// the emulator it names must keep starting.
++bool parseBios(const njson::Value& v, Origin origin, std::vector<BiosTarget>* out, std::vector<std::string>* notes,
++               std::string* why) {
 +    if (!v.isArray() || v.arr.size() > 16) {
 +        *why = "bios is not a list of at most 16 targets";
 +        return false;
@@ -55259,7 +55263,12 @@ index 00000000000..48159f54d79
 +            !readString(b, "no_card_dir", &t.noCardDir, why))
 +            return false;
 +        if (!kSlots.count(t.slot)) {
-+            *why = "bios slot \"" + t.slot + "\" is not one the installer knows";
++            const std::string unknown = "bios slot \"" + t.slot + "\" is not one the installer knows";
++            if (origin == Origin::User) {
++                notes->push_back(unknown + ", left out");
++                continue;
++            }
++            *why = unknown;
 +            return false;
 +        }
 +        for (const std::string* p : {&t.dir, &t.noCardDir}) {
@@ -55371,7 +55380,7 @@ index 00000000000..48159f54d79
 +        if (out->configMain.empty()) return fail("game_list scummvm_ini reads config.main, which is missing");
 +    }
 +    if (const njson::Value* b = root.find("bios"))
-+        if (!parseBios(*b, &out->bios, &why)) return fail(why);
++        if (!parseBios(*b, origin, &out->bios, &out->notes, &why)) return fail(why);
 +    if (const njson::Value* d = root.find("devices")) {
 +        if (!d->isObject() || !onlyKeys(*d, {"families", "not_families", "min_ram_mb"}, "devices", &why))
 +            return fail(why.empty() ? "devices is not an object" : why);
@@ -55456,6 +55465,7 @@ index 00000000000..48159f54d79
 +                continue;
 +            }
 +            def.file = file;
++            for (const std::string& note : def.notes) result.notes.push_back(file + ": " + note);
 +            result.defs.push_back(std::move(def));
 +        }
 +    };
@@ -55643,10 +55653,10 @@ index 00000000000..48159f54d79
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..48c9418262b
+index 00000000000..3bfa8b4dd25
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,228 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55792,6 +55802,7 @@ index 00000000000..48c9418262b
 +    bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
 +                           // and its argv may hold {url} as a whole item (CU-BROWSER)
 +    std::vector<LinuxLaunch> launch;
++    std::vector<std::string> notes;  // what a user definition named that this build does not know, left out
 +};
 +
 +// What a device is, for Devices (the caller reads ro.thimsy.family and ro.thimsy.device.ram_mb).
@@ -55811,6 +55822,7 @@ index 00000000000..48c9418262b
 +struct LoadResult {
 +    std::vector<Definition> defs;      // the image's first, each folder in name order
 +    std::vector<std::string> errors;   // "<file>: <why>" for each file refused
++    std::vector<std::string> notes;    // "<file>: <what>" for each thing left out of a loaded one
 +};
 +
 +// One definition's text. False with *error when it breaks a rule (the schema's and the code's:

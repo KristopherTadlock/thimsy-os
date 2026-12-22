@@ -391,6 +391,7 @@
     {"match": "persist.gammaos.retroarchoverride.backbutton", "class": "D", "note": "Android component and device tuning: RetroArch back button (plan §1.4 and §1.8)."},
     {"match": "persist.gammaos.immersive", "class": "D", "note": "Android component and device tuning: immersive mode (plan §1.4 and §1.8)."},
     {"match": "persist.gammaos.fan_mode", "class": "D", "note": "Android component and device tuning: fan (plan §1.4 and §1.8)."},
+    {"match": "persist.gammaos.drastic.perf_restore", "class": "R", "note": "The performance mode an older image's DS player had parked: applied and cleared once at the home's start (NanoMenu::olderImageStateClear); nothing writes it any more."},
     {"match": "persist.gammaos.performance_mode", "class": "D", "note": "Android component and device tuning: performance mode (plan §1.4 and §1.8)."},
     {"match": "persist.gammaos.ultra_low_power_saving_mode", "class": "D", "note": "Android component and device tuning: ultra-low power (plan §1.4 and §1.8)."},
     {"match": "persist.gammaos.ultra_low_power_saving_freeze_exclude_packages", "class": "D", "note": "Android component and device tuning: ultra-low power (plan §1.4 and §1.8)."},

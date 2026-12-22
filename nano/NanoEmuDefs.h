@@ -143,6 +143,7 @@ struct Definition {
     bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
                            // and its argv may hold {url} as a whole item (CU-BROWSER)
     std::vector<LinuxLaunch> launch;
+    std::vector<std::string> notes;  // what a user definition named that this build does not know, left out
 };
 
 // What a device is, for Devices (the caller reads ro.thimsy.family and ro.thimsy.device.ram_mb).
@@ -162,6 +163,7 @@ struct LoadOptions {
 struct LoadResult {
     std::vector<Definition> defs;      // the image's first, each folder in name order
     std::vector<std::string> errors;   // "<file>: <why>" for each file refused
+    std::vector<std::string> notes;    // "<file>: <what>" for each thing left out of a loaded one
 };
 
 // One definition's text. False with *error when it breaks a rule (the schema's and the code's:

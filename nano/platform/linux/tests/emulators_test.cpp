@@ -1061,6 +1061,37 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
 
 // ---- SeedlessDS (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
 
+// A definition the user made for an older image: a BIOS slot the installer no longer knows and the old
+// "folders" key are left out, and the emulator still starts. The image's own must name known slots.
+TEST_F(DefinitionsTest, AUserDefinitionWithARetiredBiosSlotStillStarts) {
+    const char kOld[] = R"({"schema": 1, "id": "myds", "name": "My DS", "kind": "standalone",
+      "packages": ["com.example.myds"], "systems": ["nds"], "extensions": [".nds"],
+      "config": {"home": "/storage/.config/myds"}, "folders": {"saves": "{home}/backup"},
+      "bios": [{"slot": "retired_slot", "dir": "{home}/system"}, {"slot": "retroarch", "dir": "{home}/ra"}],
+      "launch": {"linux": [{"id": "myds", "argv": ["/usr/bin/myds", "{file.path}"], "sdl": true}]}})";
+    install("/usr/bin/myds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+
+    define(nanolinux::kUserDefinitionsDir, "myds", kOld);
+    emudefs::LoadResult r = emudefs::load(lo);
+    ASSERT_EQ(r.defs.size(), 1u);
+    EXPECT_TRUE(r.errors.empty());
+    ASSERT_EQ(r.notes.size(), 1u);
+    EXPECT_NE(r.notes[0].find("retired_slot"), std::string::npos);
+    ASSERT_EQ(r.defs[0].bios.size(), 1u);   // the slot it does know is kept
+    EXPECT_EQ(r.defs[0].bios[0].slot, "retroarch");
+    EXPECT_TRUE(make({"rk3566", 1024})->appInstalled("com.example.myds"));
+
+    ASSERT_EQ(unlink((root + nanolinux::kUserDefinitionsDir + "/myds.json").c_str()), 0);
+    define(emudefs::kImageDir, "myds", kOld);
+    r = emudefs::load(lo);
+    EXPECT_TRUE(r.defs.empty());
+    ASSERT_EQ(r.errors.size(), 1u);
+    EXPECT_NE(r.errors[0].find("retired_slot"), std::string::npos);
+}
+
 // The BIOS slot the schema and NanoEmuDefs accept, and its folder: the definition's system folder.
 TEST_F(DefinitionsTest, SeedlessDsBiosSlotIsItsSystemFolder) {
     define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
