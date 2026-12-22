@@ -125,5 +125,7 @@ NanoPadAxes_test	-	-
 NanoTriggerKeys_test	-	-
 NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
 NanoAppRefresh_test	NanoAppRefresh.cpp	-
+NanoLogUrl_test	-	-
+NanoVidContainer_test	-	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

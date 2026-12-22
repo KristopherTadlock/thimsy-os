@@ -66,6 +66,11 @@ Closed closeForSwitch(std::string* why);
 // not called: the platform parks it and starts `pkg` over it. False: nothing was started or parked.
 bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool parkOld = false);
 void giveUp(const std::string& pkg);
+// Quit to the home: the app under the overlay is closed with nothing started after it. Android: the
+// force-stop (blocks for it, as before). Linux: the stage's `close`, whose ladder lets the game save; it
+// does not wait, and the session brings the home back once the game has gone. The caller has let a held
+// game through first (GamePause::stopping).
+void quit(const std::string& pkg);
 
 // The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's
 // launchReady and startFailed judge them; the rule stays shared): it has drawn its first frame, and

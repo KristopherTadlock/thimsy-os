@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "NanoLogUrl.h"
 #include "NanoMediaFetch.h"   // the requests and the HLS text rules (CU-MEDIA-APPS)
 #include "platform/seams/Http.h"
 
@@ -217,7 +218,7 @@ void NanoHls::fetchThread() {
 
     std::string playlistUrl = mUrl;
     std::string text = fetchText(playlistUrl);
-    if (text.empty()) { HLOGW("NanoHls: empty fetch for %s", mUrl.c_str()); setDone(); return; }
+    if (text.empty()) { HLOGW("NanoHls: empty fetch for %s", logUrl(mUrl).c_str()); setDone(); return; }
 
     if (!mediafetch::looksLikePlaylist(text)) {
         if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl);   // direct media stream

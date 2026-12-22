@@ -43,6 +43,8 @@ void giveUp(const std::string& pkg) {
     }
 }
 
+void quit(const std::string& pkg) { nanoseam::apps::forceStop(pkg); }
+
 // The overlay poll's and the worker's comparisons, moved unchanged: system_server's win_drawn_pkg,
 // and the resumed package.
 bool startedDrawn(const std::string& pkg) { return nanoseam::launchwatch::drawn() == pkg; }

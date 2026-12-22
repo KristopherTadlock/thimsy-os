@@ -53,6 +53,8 @@ bool start(const std::string& pkg, const std::string& amCmd, std::string* why, b
 
 void giveUp(const std::string& pkg) { nanohost::recordSys("overlayLaunch giveUp " + pkg); }
 
+void quit(const std::string& pkg) { nanohost::recordSys("overlayLaunch quit " + pkg); }
+
 // As the firmware's (the host's LaunchWatch reads Android's win_drawn_pkg from the property store).
 // The host's dumpsys names no resumed package, so a scenario says which one is in front with
 // sys.thimsy.host.overlay_launch_front.

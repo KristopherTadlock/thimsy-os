@@ -90,6 +90,15 @@ bool staleLocalKey(const std::string& pkg, const std::string& rel, const std::st
 // haveBase: both sides as the last sync left them (none: never synced on this card, when the card's
 // copy wins, or with preferApp this device's).
 enum class Act { None, ToApp, ToCard, DeleteApp, DeleteCard };
+// That number, never negative (only a file that is not there is): the sum in 64 bits without its top bit.
+// Builds before kept the top bit, which a time from February 2017 to July 2026 sets (a clock that was
+// wrong, files copied with their times): such a file counted as not there. baseLoad reads theirs the same.
+inline int64_t fileStamp(int64_t sec, int64_t nsec, int64_t size) {
+    return (int64_t)((((uint64_t)sec * 1000000000ULL + (uint64_t)nsec) * 31 + (uint64_t)size) & (uint64_t)INT64_MAX);
+}
+// A settings file no emulator leaves empty (XML, JSON, INI, YAML): an empty copy is one a write or a card
+// lost, and never goes into an app.
+bool neverEmpty(const std::string& path);
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);
 
 // What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's

@@ -2018,9 +2018,10 @@ void NanoMenu::overlayGpuUnpark() {
             GLuint was = mParkedCatTex[i];
             mParkedCatTex[i] = 0;
             if (!was || was == mPs3CatTex[i]) continue;
-            for (auto& lvl : mPs3Stack)
-                for (auto& it : lvl.items)
-                    if (it.iconTex == was) it.iconTex = mPs3CatTex[i];
+            for (auto* st : {&mPs3Stack, &mAppsReturn.stack, &mQsReturn.stack})   // as overlayGpuPark kept them
+                for (auto& lvl : *st)
+                    for (auto& it : lvl.items)
+                        if (it.iconTex == was) it.iconTex = mPs3CatTex[i];
         }
         // Rebuild by LABEL, not by index. The launch that parked us added the game to
         // Recently Played (and may have starred, pinned or collected it), which inserts
@@ -2269,6 +2270,8 @@ void NanoMenu::overlayHide() {
         mTouchVizBatches.clear();
     }
     mOverlayShown = false;
+    // Back to the app: a launch still waiting for emulator files must not start over it later.
+    mLaunchQueued = QueuedLaunch();
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)
     mOverlayWallpaper = false;     // next in-game summon starts in scrim mode
     // Clear any PSP-clock standalone summon so a stale prop cannot re-trigger the
@@ -2437,20 +2440,33 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         } else if (!pkg.empty()) {
             std::string p = pkg;
             const overlaypause::Target heldTarget = overlayHoldTarget();
-            std::thread([p, isGame, held, heldTarget]() {
+            const uint32_t launchGen = mLaunchGen.load();
+            std::thread([this, p, isGame, held, heldTarget, launchGen]() {
                 if (isGame) {
+                    const std::set<int> pids = overlayGetPids(p.c_str());   // before the ESC, as overlayCloseRunningApp
                     // The pause lets the ESC through first (lifecycle: the game has its focus back;
                     // Linux: the hook's gate opens, though the overlay stays up as the launcher); it
                     // is not resumed as a menu close would, the launcher stays over it.
                     overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
-                    property_set("sys.gammaos.nano.qr_send_esc", "1");
-                    for (int i = 0; i < 30 && overlaySignalPackage(p.c_str(), 0) > 0; i++)
+                    // The ESC RetroArch answers is PhoneWindowManager's (overlay_esc), and the input gate
+                    // drops even that one while it is shut: opened for the wait, re-sent early as in
+                    // overlayCloseRunningApp, then shut again for the launcher. A launch the user made
+                    // from the launcher meanwhile owns the gate and the screen: this ends there.
+                    property_set("sys.gammaos.nano.drop_input", "0");
+                    property_set("sys.gammaos.nano.overlay_esc", "1");
+                    for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && overlayAnyAlive(pids) &&
+                                    mLaunchGen.load() == launchGen; i++) {
                         usleep(100000);
+                        if (i == 15 || i == 35) property_set("sys.gammaos.nano.overlay_esc", "1");
+                    }
+                    if (mLaunchGen.load() != launchGen) return;
+                    if (property_get_bool("sys.gammaos.nano.show_overlay", false))
+                        property_set("sys.gammaos.nano.drop_input", "1");
                 }
                 // Force-stop if still alive: either a non-game app, or a game
                 // that ignored the injected ESC (observed: RetroArch keeps
                 // rendering at ~33fps behind the opaque launcher forever,
-                // burning GPU/CPU the cold-boot menu never pays). The 3s ESC
+                // burning GPU/CPU the cold-boot menu never pays). The ESC
                 // grace above still gives RetroArch/DraStic their clean
                 // save-state exit when they do honor it.
                 if (!isGame && overlayHasForegroundService(p)) {
@@ -2489,8 +2505,8 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     const overlaypause::Release release = overlaypause::releaseCall(held, keepAlive, false, false);
     if (!pkg.empty() && !keepAlive) {
         overlayPauseStopping(release);
-        nanoseam::apps::forceStop(pkg);
-        ALOGI("overlay: quit -> force-stopped %s, returning to home XMB", pkg.c_str());
+        nanoseam::overlaylaunch::quit(pkg);
+        ALOGI("overlay: quit -> closed %s, returning to home XMB", pkg.c_str());
     }
     if (overlaypause::releaseBlocks(release))
         std::thread([release]() { overlayPauseRelease(release); }).detach();
@@ -2733,7 +2749,8 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
         fg = overlayResolveForegroundPkg(&pauseActivity);
         if (fg.empty() && pauseActivity) fg = mOverlayPausedPkg;
     }
-    std::thread([includeForeground, fg, release]() {
+    const uint32_t launchGen = mLaunchGen.load();
+    std::thread([this, includeForeground, fg, release, launchGen]() {
         overlayPauseStopping(release);   // Kill All: the gated game reads its stop (Linux)
         std::string list = overlayShellCapture("pm list packages -3 2>/dev/null");
         size_t pos = 0;
@@ -2750,6 +2767,10 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
             if (pkg.empty() || pkg.find('.') == std::string::npos) continue;
             if (pkg.find("gammaos") != std::string::npos) continue;          // never ourselves
             if (!includeForeground && !fg.empty() && pkg == fg) continue;    // keep the running game
+            // The sweep takes seconds and the launcher works meanwhile: what the user started since is
+            // not one of the apps to stop.
+            if (mLaunchGen.load() != launchGen &&
+                android::base::GetProperty("sys.gammaos.nano.launch_app", "") == pkg) continue;
             nanoseam::apps::forceStop(pkg);
             killed++;
         }
@@ -3201,7 +3222,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             usleep(100000);
             if (pkg.empty() || nanoseam::overlaylaunch::startedInFront(pkg, overlayResolveForegroundPkg())) break;
         }
-        property_set("sys.gammaos.nano.killing", "0");
+        // A newer launch (after a Back hold ended this one) holds the guard for its own transition.
+        if (mLaunchGen.load() == launchGen) property_set("sys.gammaos.nano.killing", "0");
     }).detach();
 }
 
@@ -3600,6 +3622,7 @@ void NanoMenu::overlayPoll() {
                     mOverlayLaunchPending = false;
                     mOverlayLaunchWatch = false;
                     mOverlayLaunchTarget.clear();
+                    mLaunchQueued = QueuedLaunch();   // and one still waiting for emulator files
                 }
             }
         }
@@ -4249,7 +4272,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
 
 void NanoMenu::appOrientSet(const std::string& pkg, const std::string& value) {
     if (pkg.empty()) return;
-    if (!mAppOrientLoaded) appOrientLoad();
+    // As appOrientGet: the other Nano may have saved since, and its choices are kept.
+    if (!mAppOrientLoaded || nanoAppOrientMtime() != mAppOrientStamp) appOrientLoad();
     if (value.empty() || value == "default") mAppOrient.erase(pkg);
     else                                     mAppOrient[pkg] = value;
     appOrientSave();

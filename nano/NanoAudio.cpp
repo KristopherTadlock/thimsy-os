@@ -20,6 +20,7 @@
 #include "NanoAc3.h"   // liba52 AC-3 -> int16 stereo (device has no AC-3 codec)
 #include "NanoTsDescramble.h"   // descramble scrambled-flagged .ts so its audio track extracts
 #include "NanoHls.h"   // in-process HTTP/HLS fetcher (IPTV audio over http)
+#include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoIcyDemux.h"   // custom streaming demuxer for radio Ogg/FLAC/AAC
 #include "NanoPlatform.h"   // the output streams (nanoplat::get().audio; AAudio on the firmware)
 
@@ -345,7 +346,7 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
     // demuxer; the decode thread and every later seek reuse it without re-parsing.
     Meta m;
     if (!setupExtractor(path, audioTrackIndex, m)) {
-        ALOGW("NanoAudio: open failed %s", path.c_str());
+        ALOGW("NanoAudio: open failed %s", logUrl(path).c_str());
         mOpenFailed.store(true);
         freeExtractor();
         return false;
@@ -733,14 +734,14 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
         AMediaExtractor* ex = AMediaExtractor_new();
         media_status_t dst = AMediaExtractor_setDataSourceCustom(ex, mExHls->dataSource());
         if (dst != AMEDIA_OK) {
-            ALOGW("NanoAudio: setDataSourceCustom failed (%d) for %s", (int)dst, path.c_str());
+            ALOGW("NanoAudio: setDataSourceCustom failed (%d) for %s", (int)dst, logUrl(path).c_str());
             AMediaExtractor_delete(ex); delete mExHls; mExHls = nullptr; return false;
         }
         int track = -1;
         AMediaFormat* tf = nullptr;
         if (!readMetaFromExtractor(ex, -1, outMeta, &track, &tf, wantTrack)) {
             ALOGW("NanoAudio: no audio track in stream %s (tracks=%zu)",
-                  path.c_str(), AMediaExtractor_getTrackCount(ex));
+                  logUrl(path).c_str(), AMediaExtractor_getTrackCount(ex));
             AMediaExtractor_delete(ex); delete mExHls; mExHls = nullptr; return false;
         }
         AMediaExtractor_selectTrack(ex, track);
