@@ -1604,29 +1604,15 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
 // Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
 // computes from the DRM orientation + flip props, for callers that draw
 // DRM-direct but never construct a NanoMenu (the drastic single-panel
-// composite). Mirrors the rotation cases and flip composition in
-// NanoMenuShaders.cpp exactly: the rotated cases bake the GL y-up correction
-// into the matrix, the 0-degree case applies the same PRIME Y-flip that
+// composite). The arithmetic is canvasturn::installMatrix: the rotated cases bake the GL y-up
+// correction into the matrix, the 0-degree case applies the same PRIME Y-flip that
 // drmSetupZeroCopy does, and the user flips negate row 0 (H) / row 1 (V).
-// Keep this in sync with initShaders() if those props' handling changes.
 void drmBuildInstallMatrix(float out[4], int degrees) {
     // degrees < 0 means "use the panel install orientation". A caller can pass
     // an effective rotation (install + a user Display Rotation) so the whole
     // single-panel output can be turned for portrait play.
-    const int deg = (degrees < 0) ? sDrmRotationDeg : (((degrees % 360) + 360) % 360);
-    switch (deg) {
-    case 90:  out[0] =  0.0f; out[1] = -1.0f; out[2] =  1.0f; out[3] =  0.0f; break;
-    case 180: out[0] = -1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] = -1.0f; break;
-    case 270: out[0] =  0.0f; out[1] =  1.0f; out[2] = -1.0f; out[3] =  0.0f; break;
-    default:  out[0] =  1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] =  1.0f; break;
-    }
-    // The PRIME scanout Y-flip is a property of the PHYSICAL panel install, not
-    // the logical content rotation. Apply it only on a true 0-degree-install
-    // panel. A rotated panel (install 90/180/270) turned to an effective 0 by a
-    // user Display Rotation must NOT get it, or that one orientation comes out
-    // mirrored/upside-down while every other rotation is correct.
-    if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
-    android::canvasturn::applyPanelFlips(out, sDrmFlipH, sDrmFlipV);
+    android::canvasturn::installMatrix((degrees < 0) ? sDrmRotationDeg : degrees, sDrmRotationDeg,
+                                       sDrmFlipH, sDrmFlipV, out);
 }
 
 // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
@@ -1638,42 +1624,52 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
 // SF window path is not the AHB scanout path). Only meaningful when nano is NOT DRM-direct.
 void nanoSetOverlayRenderRotation(int rot) {
     if (sDrmActive) return;   // DRM-direct home bakes rotation into the install matrix already
-    switch (rot & 3) {
-    case 1:  sDrmRotMat[0] = 0.0f; sDrmRotMat[1] = -1.0f; sDrmRotMat[2] = 1.0f;  sDrmRotMat[3] = 0.0f;  break; // 90
-    case 2:  sDrmRotMat[0] = -1.0f; sDrmRotMat[1] = 0.0f; sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = -1.0f; break; // 180
-    case 3:  sDrmRotMat[0] = 0.0f; sDrmRotMat[1] = 1.0f;  sDrmRotMat[2] = -1.0f; sDrmRotMat[3] = 0.0f;  break; // 270
-    default: sDrmRotMat[0] = 1.0f; sDrmRotMat[1] = 0.0f;  sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = 1.0f;  break; // 0
-    }
+    android::canvasturn::rotationMatrix((rot & 3) * 90, sDrmRotMat);
     sDrmGlRotation = (rot & 3) != 0;
 }
 
 // A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
-static int sCanvasTurnDeg = 0;
-static int sCanvasW = 0;
+static int sCanvasPanelDeg = 0;      // the panel's rotation
+static int sCanvasHomeTurnDeg = 0;   // the Screen Orientation row's turn, as sDrmHomeTurnDeg is the home's
+static int sCanvasW = 0;             // 0: no canvas of Nano's own
 static int sCanvasH = 0;
 
-void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
+void nanoSetCanvasTurn(int panelDeg, int homeTurnDeg, int canvasW, int canvasH) {
     if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
-    const int d = android::canvasturn::normalized(deg);
-    sCanvasTurnDeg = d;
+    sCanvasPanelDeg = android::canvasturn::normalized(panelDeg);
+    sCanvasHomeTurnDeg = android::canvasturn::normalized(homeTurnDeg);
     sCanvasW = canvasW;
     sCanvasH = canvasH;
     // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
-    if (!android::canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
-    float install[4];
-    drmBuildInstallMatrix(install, d);
-    android::canvasturn::canvasMatrix(install, sDrmRotMat);
-    sDrmGlRotation = true;
+    if (android::canvasturn::canvasMatrixFor(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH, sDrmFlipV,
+                                             sDrmRotMat))
+        sDrmGlRotation = true;
 }
 
-int nanoTargetTurnDeg() { return sDrmActive ? drmContentTurnDeg() : sCanvasTurnDeg; }
+bool nanoCanvasOwn() { return !sDrmActive && sCanvasW > 0; }
 
-bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
+int nanoTargetTurnDeg() {
+    return sDrmActive ? drmContentTurnDeg()
+                      : android::canvasturn::contentTurn(sCanvasPanelDeg, sCanvasHomeTurnDeg);
+}
+
+int nanoTargetHomeTurnDeg() { return sDrmActive ? sDrmHomeTurnDeg : sCanvasHomeTurnDeg; }
+
+bool nanoTargetEffectHalfTurn() {
+    return sDrmActive ? android::canvasturn::effectHalfTurnForHomeTurn(
+                                sDrmRotationDeg, sDrmHomeTurnDeg, sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV)
+                      : android::canvasturn::effectHalfTurnForCanvas(sCanvasPanelDeg, sCanvasHomeTurnDeg,
+                                                                     sDrmFlipH, sDrmFlipV);
+}
+
+static bool canvasTurned() { return sCanvasPanelDeg != 0 || sCanvasHomeTurnDeg != 0; }
+
+bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || canvasTurned(); }
 
 void nanoTargetViewport(int logicalW, int logicalH) {
     if (sDrmGlRotation && sDrmZeroCopy) {
         glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
+    } else if (canvasTurned() && sCanvasW > 0 && sCanvasH > 0) {
         glViewport(0, 0, sCanvasW, sCanvasH);
     } else {
         glViewport(0, 0, logicalW, logicalH);

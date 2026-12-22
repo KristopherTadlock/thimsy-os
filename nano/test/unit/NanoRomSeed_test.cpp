@@ -433,6 +433,13 @@ TEST(RomSeedFolders, VolumeOfAPath) {
     EXPECT_EQ("primary", volumeOf("/storage/emulated/0/ROMs"));
     EXPECT_EQ("primary", volumeOf("/sdcard"));
     EXPECT_EQ("primary", volumeOf("/storage/emulated/0/ES-DE/../ROMs"));
+    // Each name of internal storage, at itself and below it (one list, StorageNames.h).
+    EXPECT_EQ("primary", volumeOf("/data/media/0"));
+    EXPECT_EQ("primary", volumeOf("/data/media/0/ROMs"));
+    EXPECT_EQ("primary", volumeOf("/storage/emulated/0"));
+    EXPECT_EQ("primary", volumeOf("/storage/self/primary"));
+    EXPECT_EQ("primary", volumeOf("/storage/self/primary/ROMs"));
+    EXPECT_EQ("", volumeOf("/sdcard2/ROMs"));
     EXPECT_EQ("1A2B-3C4D", volumeOf("/storage/1A2B-3C4D/ROMs"));
     EXPECT_EQ("1A2B-3C4D", volumeOf("/mnt/media_rw/1A2B-3C4D"));
     EXPECT_EQ("", volumeOf("/storage/emulated"));

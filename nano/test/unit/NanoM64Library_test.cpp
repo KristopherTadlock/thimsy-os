@@ -345,6 +345,20 @@ TEST(M64Cfg, TheOwnersFileAsTheAppReadsIt) {
     EXPECT_EQ(gameKey("/sdcard/roms/N64/the swoop 64.n64"), gameKey(f));
 }
 
+// One game, whichever of storage's names its path is under (platform/seams/StorageNames.h).
+TEST(M64GameKey, EveryNameOfAFolderIsOneKey) {
+    const std::string internal = gameKey("/storage/emulated/0/ROMs/n64/A.z64");
+    EXPECT_EQ("primary:roms/n64/a.z64", internal);
+    for (const char* p : {"/data/media/0/ROMs/n64/A.z64", "/sdcard/ROMs/n64/A.z64",
+                          "/storage/self/primary/ROMs/n64/A.z64"})
+        EXPECT_EQ(internal, gameKey(p)) << p;
+    const std::string card = gameKey("/storage/1A2B-3C4D/ROMs/n64/A.z64");
+    EXPECT_EQ("1a2b-3c4d:roms/n64/a.z64", card);
+    EXPECT_EQ(card, gameKey("/mnt/media_rw/1A2B-3C4D/ROMs/n64/A.z64"));
+    EXPECT_EQ("", gameKey("/mnt/media_rw/1A2B-3C4D"));   // a volume's root is no game
+    EXPECT_EQ("", gameKey("/sdcard"));
+}
+
 TEST(M64Cfg, ValuesAndLinesTheReaderStopsAt) {
     std::vector<Section> s;
     std::string why;

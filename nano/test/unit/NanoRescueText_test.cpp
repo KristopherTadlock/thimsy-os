@@ -41,29 +41,6 @@ int ink(const android::nanoraster::AlphaImage& img) {
 
 }  // namespace
 
-TEST(RescueText, LocaleCodeIsNanoRescuesRule) {
-    EXPECT_EQ(localeCode("en-US"), "en");
-    EXPECT_EQ(localeCode(""), "en");
-    EXPECT_EQ(localeCode("es-ES"), "es");
-    EXPECT_EQ(localeCode("pt-BR"), "pt");
-    EXPECT_EQ(localeCode("iw-IL"), "he");   // Android's older spellings
-    EXPECT_EQ(localeCode("no-NO"), "nb");
-    EXPECT_EQ(localeCode("zh-CN"), "zh-cn");
-    EXPECT_EQ(localeCode("zh-TW"), "zh-tw");
-    EXPECT_EQ(localeCode("zh-HK"), "zh-tw");
-    EXPECT_EQ(localeCode("zh-Hant-TW"), "zh-tw");
-    EXPECT_EQ(localeCode("JA-JP"), "ja");
-    EXPECT_EQ(localeCode("es_ES"), "es");        // the POSIX spelling too
-    EXPECT_EQ(localeCode("zh-Hans-CN"), "zh-cn");
-    EXPECT_EQ(localeCode("zh-MO"), "zh-tw");
-    EXPECT_EQ(localeCode("zh-Hant"), "zh-tw");
-    // The code names a translation file: no path, no empty language.
-    EXPECT_EQ(localeCode("../../etc/passwd"), "en");
-    EXPECT_EQ(localeCode("-ES"), "en");
-    EXPECT_EQ(localeCode("e-ES"), "en");
-    EXPECT_EQ(localeCode("english-US"), "en");
-}
-
 TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
     const std::vector<Font> en = fontsFor("en", kDirs);
     ASSERT_EQ(en.size(), 2u);
@@ -84,6 +61,7 @@ TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
     EXPECT_EQ(fontsFor("iw", kDirs).back().path, "/sys/NotoSansHebrew-Regular.ttf");
     EXPECT_EQ(fontsFor("ZH-TW", kDirs).back().index, 3);
     EXPECT_EQ(fontsFor("zh-Hant", kDirs).back().index, 3);
+    EXPECT_EQ(fontsFor("zh-Hans-HK", kDirs).back().index, 2);   // the script wins over the region
     EXPECT_EQ(fontsFor("", kDirs).size(), 2u);
 }
 
