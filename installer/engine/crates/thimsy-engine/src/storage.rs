@@ -2120,7 +2120,7 @@ mod tests {
     #[cfg(unix)]
     fn make_unreadable(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
         std::fs::File::open(path).is_err()
     }
 
