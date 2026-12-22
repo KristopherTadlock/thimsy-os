@@ -173,7 +173,7 @@ class PrivateFiles(unittest.TestCase):
                     text = util.slurp(os.path.join(root, name), text=True)
                     givers.update(re.findall(r"^allow (\S+) thimsy_private_file:", text, re.M))
         self.assertEqual(givers, {"bootanim", "system_server", "system_app", "updater_app", "gammaosota",
-                                  "gammaossetupwizard"})
+                                  "gammaossetupwizard", "gammaos_sharefs"})
         contexts = util.slurp(os.path.join(util.AOSP, guard.POLICY, "file_contexts"), text=True)
         for path in ("/dev/nano_orders", "/data/system/nano_orders", "/data/system/thimsy_secrets"):
             self.assertRegex(contexts, r"(?m)^%s\(/\.\*\)\?\s+u:object_r:thimsy_private_file:s0$" % re.escape(path))

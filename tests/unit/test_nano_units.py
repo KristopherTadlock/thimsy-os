@@ -2174,7 +2174,7 @@ class MoveGateWiring(util.TestCase):
         self.assertIn("    if (kind == 4) mEmuMovingPkgs.clear();", finish)
         # Android Settings from the overlay goes through the narrowed check only.
         menu = section_new_side(patch, f"{NANO}/NanoMenuPS3Menu.cpp")
-        settings = menu[menu.index("void NanoMenu::launchAndroidSettings() {"):]
+        settings = menu[menu.index("void NanoMenu::launchAndroidSettings(bool factoryReset) {"):]
         settings = settings[:settings.index("if (!isLaunchReady())")]
         self.assertNotIn("emuSdAdopting", settings)
         self.assertNotIn("emuMoveRunning", settings)
