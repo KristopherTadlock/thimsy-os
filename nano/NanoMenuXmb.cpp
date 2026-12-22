@@ -52,6 +52,7 @@
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"       // Emulators: which cores and apps can run here (W8-EMU)
 #include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
+#include "NanoEmuSync.h"      // emusync::cardVolume: a card that is out
 #include "NanoAtomicFile.h"   // the lists Nano keeps, replaced whole
 #include "NanoAppFiles.h"     // appdef::kMaxSettingsFile: retroarch.cfg read for the disc save and state folders
 #include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
@@ -3647,12 +3648,23 @@ void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone
                               : trDyn("Download its core in RetroArch: Online Updater > Core Downloader."), 300);
 }
 
+// The card or drive a path is on is not in (nothing is mounted at its root): its games are not gone.
+static bool romVolumeAbsent(const std::string& romPath) {
+    const std::string id = emusync::cardVolume(romPath);
+    if (id.empty()) return false;
+    const std::string root = romPath.substr(0, romPath.find("/" + id) + 1 + id.size());
+    struct stat st, up;
+    if (stat(root.c_str(), &st) != 0) return true;
+    return stat(root.substr(0, root.rfind('/')).c_str(), &up) == 0 && st.st_dev == up.st_dev;
+}
+
 // Drop Recently Played entries whose ROM file is gone, so a rescan (or a deleted game) does not
-// leave rows that cannot launch. Only rewrites the list file when something actually changed.
+// leave rows that cannot launch. Those on a card that is out stay for when it is back.
+// Only rewrites the list file when something actually changed.
 void NanoMenu::pruneStaleRecentEntries() {
     size_t before = mXmbRecent.size();
     for (auto it = mXmbRecent.begin(); it != mXmbRecent.end();) {
-        if (romFileExists(it->romPath)) ++it;
+        if (romFileExists(it->romPath) || romVolumeAbsent(it->romPath)) ++it;
         else it = mXmbRecent.erase(it);
     }
     if (mXmbRecent.size() != before) {

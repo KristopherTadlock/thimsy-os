@@ -1791,6 +1791,7 @@
     "nano:NanoBiosUtil.h",
     "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
+    "nano:NanoEmuSync.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
