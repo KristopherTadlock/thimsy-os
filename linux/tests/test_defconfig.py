@@ -385,6 +385,14 @@ class CommittedTree(unittest.TestCase):
                 self.assertTrue(self.tree.merge(t.name, features=True).is_y("BR2_PACKAGE_JOEY64"))
                 self.assertTrue(self.tree.merge(t.name, features=True).is_y("BR2_PACKAGE_THIMSY_SDL2"))
 
+    def test_hakux_joins_every_tier_at_build_time(self):
+        # CU-HAKUX-LINUX-1: as Joey64's; the Vulkan loader it depends on is the Panfrost pack's fragment's.
+        for t in (t for t in self.tree.targets.values() if t.kind == "tier"):
+            with self.subTest(target=t.name):
+                m = self.tree.merge(t.name, features=True)
+                self.assertTrue(m.is_y("BR2_PACKAGE_HAKUX"))
+                self.assertTrue(m.is_y("BR2_PACKAGE_VULKAN_LOADER"))
+
     def test_release_targets_are_their_dev_twins_with_release(self):
         for tier in ("v8_0", "v8_2"):
             dev, rel = self.tree.targets["thimsy_" + tier], self.tree.targets["thimsy_%s_release" % tier]

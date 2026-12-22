@@ -326,6 +326,23 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 - [ ] 11. Speed on the Cube and an H700 device against M64Plus FZ on a few games (no-performance-regression rule).
 - [ ] 12. (The Nano button map reads Joey64 since joeyfix52-2.) the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
 
+## hakuX on Linux (docs/linux/DECISIONS.md CU-HAKUX-LINUX): written, uncompiled, not tried on a device
+
+Waiting on the fork's first Linux release:
+- [ ] 0a. Pin the tarball: set `HAKUX_VERSION` to the release `linux-v<version>`, download the tarball and the source archive once, run `linux/tools/pin_hashes.py --package hakux`.
+- [ ] 0b. Record `rootfs.erofs` before and after hakuX against the 1 GiB root slot.
+
+Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Applications):
+- [ ] 1. Applications > hakuX opens its library with `ROMs/xbox` of the card listed and no folder question; pads, text entry and rotation are right.
+- [ ] 2. A game started from Nano shows a picture. If not, `nano.log` has the reason (exit 3: the Vulkan driver lacks an extension). Note the speed: it decides whether RK3566 keeps hakuX (OA-22).
+- [ ] 3. The Quick Menu opens over the game and pauses it; hakuX Menu and the guide button open hakuX's own menu; save state, load state, restart and a cheat work.
+- [ ] 4. A game started in hakuX's library returns to the library after; one started from Nano returns to Nano.
+- [ ] 5. Savestates land in `emulator_config/hakux/native/states` on the games drive; the hard disk stays in `/storage/.local/share/hakux`.
+- [ ] 6. Install Your Own BIOS Files puts the console files and a dashboard in hakuX's folders.
+- [ ] 7. Button Map in a game shows hakuX's mapping, also after a button is changed in hakuX.
+- [ ] 8. Two pads, one unplugged and back; rumble; sound on speaker, headphones and HDMI.
+- [ ] 9. Another emulator still sees no Vulkan device on RK3566 (hakuX and Joey64 only).
+
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): written, uncompiled, not tried on a device
 
 The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Waiting on the fork's first release:

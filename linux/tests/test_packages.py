@@ -1780,6 +1780,34 @@ class Joey64Package(unittest.TestCase):
             self.assertTrue(out.stdout.startswith("100755"), out.stdout)
 
 
+class HakuxPackage(unittest.TestCase):
+    """linux/package/hakux (CU-HAKUX-LINUX-1); its ELF check is Joey64Package's elf_deps.py."""
+
+    def test_recipe(self):
+        pkg = LINUX / "package/hakux"
+        mk = (pkg / "hakux.mk").read_text(encoding="utf-8")
+        version = re.search(r"(?m)^HAKUX_VERSION = ([0-9]+\.[0-9]+\.[0-9]+)$", mk).group(1)
+        self.assertIn("HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/", mk)
+        self.assertIn("tools/elf_deps.py", mk)
+        self.assertIn("ln -sfn ../lib/hakux/bin/hakux $(TARGET_DIR)/usr/bin/hakux", mk)
+        self.assertRegex(mk, r"(?m)^HAKUX_DEPENDENCIES = .*\bvulkan-loader\b")
+        h = (pkg / "hakux.hash").read_text(encoding="utf-8")
+        files = ["hakux-%s-linux-aarch64.tar.gz" % version, "hakux-%s-source.tar.gz" % version]
+        files += re.findall(r"(?m)^\t(share/hakux/\S+)", mk)
+        self.assertGreater(len(files), 8)
+        for f in files:
+            self.assertRegex(h, r"(?m)^(# )?sha256  (<hash>|[0-9a-f]{64})  %s$" % re.escape(f))
+        self.assertIn("depends on BR2_PACKAGE_VULKAN_LOADER", (pkg / "Config.in").read_text(encoding="utf-8"))
+
+    def test_the_wrapper(self):
+        run = (LINUX / "package/hakux/hakux-run").read_text(encoding="utf-8")
+        self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
+        out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/hakux/hakux-run"],
+                             capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout:
+            self.assertTrue(out.stdout.startswith("100755"), out.stdout)
+
+
 class BtPack(unittest.TestCase):
     """tools/bt_pack.py on a fake tier root (decision OA-15)."""
 

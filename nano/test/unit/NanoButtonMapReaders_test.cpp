@@ -3460,6 +3460,7 @@ ReaderPaths linuxPaths() {
     p.m64DataDir = "/usr/share/mupen64plus";
     p.seedlessData = "/storage/.config/seedlessds";
     p.joey64Files = "/storage/.local/share/joey64/files";
+    p.hakuxFiles = "/storage/.local/share/hakux/files";
     p.portsSystem = "ports";
     return p;
 }
@@ -3832,6 +3833,33 @@ TEST(ButtonMapLinux, Joey64ReadsItsFilesFolder) {
     const std::string r = realDir(t);
     copyTree(nanotest::fixture("buttonmap/joey64/none"), r);
     EXPECT_EQ(Source::kDefaults, readJoey64(joey64LinuxEnv(r), game("joey64", "n64")).source);
+}
+
+// hakuX on Linux (CU-HAKUX-LINUX-3): SDL's numbers in the same file under HAKUX_HOME.
+TEST(ButtonMapLinux, HakuXReadsSdlNumbersFromItsHome) {
+    nanotest::TempDir t("bmaphakux");
+    const ReaderEnv e = linuxEnvAt(t.path());
+    const PadModel pad = thimsyPad();
+    const std::string file = t.path() + "/storage/.local/share/hakux/files/controllers.json";
+    MapResult r = build(e, game("hakux", "xbox"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, r.source);
+    const auto def = rows(r, pad);   // every button by position
+    writeFile(file, R"({"slots": [], "profiles": {"m:5448:0001:Thimsy Gamepad": {"bind": {
+        "A": ["k1"], "B": ["k0"], "WHITE": ["k99", "x", "a9+"], "RT": ["a5+"], "LS_Y": ["a1-", "a1+"]}}}})");
+    r = build(e, game("hakux", "xbox"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("Profile for this model", r.notes.at(0));
+    auto m = rows(r, pad);
+    EXPECT_EQ(def.at("btn-b"), m["btn-a"]);
+    EXPECT_EQ(def.at("btn-a"), m["btn-b"]);
+    EXPECT_EQ(def.at("btn-rt"), m["btn-rt"]);
+    EXPECT_NE(def.at("btn-white"), m["btn-white"]);   // no such button or axis: none
+    // The unit's profile (a pad with no id of its own: its name) comes before the model's.
+    writeFile(file, R"({"profiles": {"m:5448:0001:Thimsy Gamepad": {"bind": {"A": ["k1"]}},
+        "u:5448:0001:Thimsy Gamepad": {"bind": {"A": ["k3"]}}}})");
+    r = build(e, game("hakux", "xbox"), pad, cat());
+    EXPECT_EQ("Profile for this controller", r.notes.at(0));
+    EXPECT_EQ(def.at("btn-y"), rows(r, pad)["btn-a"]);
 }
 
 TEST(ButtonMapLinux, Joey64SeededResolvesOnThimsyGamepadByPosition) {

@@ -460,6 +460,16 @@ class Standalones(unittest.TestCase):
         self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
 
 
+    def test_hakux_menu_row_opens_its_own_menu(self):
+        # CU-HAKUX-LINUX-3: hakuX has no state keys; its menu opens with Escape, which hakux-game reads.
+        p = self.profiles["hakux.json"]
+        self.assertEqual(p["definitions"], ["hakux", "hakux-app"])
+        self.assertIs(p["menu_row"], True)
+        self.assertEqual(p["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
+        self.assertEqual(p["actions"]["save_state"], {"driver": "none"})
+        self.assertEqual(p["actions"]["quit"], {"driver": "exit"})
+
+
 class Packaging(unittest.TestCase):
     def test_build_sh_archives_the_profiles(self):
         text = (LINUX / "build.sh").read_text(encoding="utf-8")

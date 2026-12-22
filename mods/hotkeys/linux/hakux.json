@@ -1,0 +1,9 @@
+{
+  "id": "hakux",
+  "definitions": ["hakux", "hakux-app"],
+  "menu_row": true,
+  "note": "hakuX has no save or load state key: its own menu (hakuX Menu in the Quick Menu, or the guide button) has all 10 slots. No fast forward, rewind or disc swap.",
+  "actions": {
+    "menu": {"driver": "key", "key": "ESCAPE"}
+  }
+}

@@ -1,0 +1,34 @@
+config BR2_PACKAGE_HAKUX
+	bool "hakux"
+	depends on BR2_aarch64
+	depends on BR2_TOOLCHAIN_USES_GLIBC
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_MESA3D_GBM
+	depends on BR2_PACKAGE_THIMSY_SDL2 # the app's window, with the plane hook linked in
+	depends on BR2_PACKAGE_VULKAN_LOADER # the game program draws with Vulkan only
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_ZLIB
+	help
+	  hakuX, the Xbox emulator, as the Linux build of Kristopher's
+	  fork (KristopherTadlock/hakuX): the release tarball pinned by
+	  SHA-256, with its own trimmed Java runtime and its own SDL3.
+	  Installed in /usr/lib/hakux with /usr/bin/hakux, and Thimsy's
+	  hakux-run (the drives' games folders, the savestates on the
+	  games drive, PanVK's opt-in on RK3566) in
+	  /usr/share/thimsy/hakux. Started from mods/emulators/hakux.json
+	  and hakux-app.json (CU-HAKUX-LINUX). GPL-3.0+ with its bundled
+	  components' licences; legal-info keeps the fork's source.
+
+	  https://github.com/KristopherTadlock/hakuX
+
+comment "hakux needs an aarch64 glibc toolchain"
+	depends on !BR2_aarch64 || !BR2_TOOLCHAIN_USES_GLIBC
+
+comment "hakux needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2
+
+comment "hakux needs EGL, OpenGL ES, GBM and the Vulkan loader"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || \
+		!BR2_PACKAGE_MESA3D_GBM || !BR2_PACKAGE_VULKAN_LOADER

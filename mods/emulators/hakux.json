@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "hakux",
+  "name": "hakuX",
+  "kind": "standalone",
+  "packages": ["com.rfandango.haku_x"],
+  "systems": ["xbox"],
+  "extensions": [".iso", ".xiso"],
+  "config": {"home": "/storage/.local/share/hakux"},
+  "bios": [
+    {"slot": "hakux", "dir": "{home}/files/console"},
+    {"slot": "hakux_c", "dir": "{home}/files/native/hdd/Partition2"}
+  ],
+  "devices": {"not_families": ["h700", "rk3326", "rk3399", "s922x"], "min_ram_mb": 1800},
+  "defaults": [{"system": "xbox"}],
+  "launch": {
+    "linux": [
+      {
+        "id": "hakux",
+        "name": "hakuX",
+        "argv": ["/usr/share/thimsy/hakux/hakux-run", "{file.path}"],
+        "env": {"HOME": "/storage", "HAKUX_HOME": "/storage/.local/share/hakux"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 12000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "hakuX's Linux build from Kristopher's fork (KristopherTadlock/hakuX), package hakux (linux/package/hakux); it stands for Android's hakuX (com.rfandango.haku_x), the Xbox emulator on both builds (docs/linux/DECISIONS.md CU-HAKUX-LINUX-2). thimsy-os carries no hakuX code.",
+    "hakux-run gives hakuX the drives' ROMs/xbox (HAKUX_GAMES), links its savestates to the games drive, turns PanVK's opt-in on for it on RK3566, then execs /usr/bin/hakux with the game: hakuX's exit codes reach the stage's log (0 a normal end, 3 a game that did not start, 4 another hakuX runs, 70 a crash).",
+    "devices: hakuX draws with Vulkan only, so it is hidden where the image has no Vulkan driver for it (Mali-G31 and T860; the S922X's G52 has no opt-in yet), and with less than 2 GB. Its speed on RK3566 is not measured (OA-22): the first device run decides whether that family joins not_families.",
+    "hook preload: hakux-game shows its frames through libdrm's legacy page flips, which libthimsy-plane takes over, and pauses by the plane's gate. rotation none: it turns its own picture and menus by THIMSY_PANEL_ROTATION, which the hook's launches get in every mode.",
+    "close: SIGTERM, which hakux passes to the program running, and kills it after 10 s; the stage waits a little longer. The hard disk stays on internal storage on both builds (hakuxhdd-1)."
+  ]
+}

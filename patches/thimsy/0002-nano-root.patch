@@ -5896,10 +5896,10 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..c86e16a741e
+index 00000000000..dc8ca3b6b79
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1268 @@
+@@ -0,0 +1,1270 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6863,6 +6863,8 @@ index 00000000000..c86e16a741e
 +        case SLOT_SCUMMVM: return "scummvm";
 +        case SLOT_FLYCAST: return "flycast";
 +        case SLOT_JOEY64: return "joey64";
++        case SLOT_HAKUX: return "hakux";
++        case SLOT_HAKUX_C: return "hakux_c";
 +        default: return "";
 +    }
 +}
@@ -7170,7 +7172,7 @@ index 00000000000..c86e16a741e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..f622a4834db
+index 00000000000..bc2c79a2e51
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 @@ -0,0 +1,219 @@
@@ -7328,7 +7330,7 @@ index 00000000000..f622a4834db
 +const char* slotWhereMoved(int kind);
 +// The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
 +// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "drastic", "scummvm",
-+// "flycast", "joey64"; "" for a slot no layout fixes.
++// "flycast", "joey64", "hakux" (its console files), "hakux_c" (its C: drive); "" for a slot no layout fixes.
 +const char* slotLayoutName(int kind);
 +
 +// ---- matchers ----
@@ -9716,10 +9718,10 @@ index 00000000000..ee441cf2039
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..68e09b3e996
+index 00000000000..598a8a1a9e9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1523 @@
+@@ -0,0 +1,1527 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10489,8 +10491,12 @@ index 00000000000..68e09b3e996
 +                break;
 +            }
 +            case SLOT_AZAHAR: { std::string prefs, uri; appPrefsRead(P(appdef::kAzaharPrefs), &prefs, R); const std::string a = azaharDir(prefs, &uri); if (!a.empty()) b = at(a); break; }
-+            case SLOT_HAKUX: b = P(kHakuxConsole); break;
-+            case SLOT_HAKUX_C: b = P(kHakuxC); break;
++            case SLOT_HAKUX:
++            case SLOT_HAKUX_C:
++                // Linux: its definition's folders (CU-HAKUX-LINUX-4); Android: the app's own.
++                if (!(b = fixedDir(slotLayoutName(kind))).empty()) break;
++                b = P(kind == SLOT_HAKUX ? kHakuxConsole : kHakuxC);
++                break;
 +            case SLOT_SEEDLESSDS: {
 +                // Linux: its definition's system folder (parity-17); Android: the app's own.
 +                if (!(b = fixedDir("seedlessds")).empty()) break;
@@ -18446,10 +18452,10 @@ index 00000000000..e4f0e9720c5
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..b7f15b74159
+index 00000000000..04bad71bae5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,635 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18944,6 +18950,9 @@ index 00000000000..b7f15b74159
 +    // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
 +    // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
 +    std::string joey64Files;
++    // hakuX's files folder, which holds controllers.json; "": the Android app's. Its Linux build names
++    // SDL's buttons and axes there, where Android's names key codes (CU-HAKUX-LINUX-3).
++    std::string hakuxFiles;
 +    // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
 +    std::string portsSystem;
 +};
@@ -22268,10 +22277,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..3c0704f6cc0
+index 00000000000..0e547b06d2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4690 @@
+@@ -0,0 +1,4722 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26374,6 +26383,8 @@ index 00000000000..3c0704f6cc0
 +
 +ReadResult readHakuX(const ReaderEnv& env, const Context&) {
 +    ReadResult res;
++    // Linux's build: the same file under HAKUX_HOME, with SDL's button and axis numbers (CU-HAKUX-LINUX-3).
++    const bool sdl = !env.paths.hakuxFiles.empty();
 +    res.emulatorName = "hakuX";
 +    res.console = "xbox";
 +    static const std::pair<const char*, const char*> kXbox[] = {
@@ -26385,22 +26396,36 @@ index 00000000000..3c0704f6cc0
 +    njson::Value v;
 +    const njson::Value* bind = nullptr;
 +    std::string used;
-+    static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
++    const std::string kHakuxControls =
++        (sdl ? env.paths.hakuxFiles : std::string("/data/data/com.rfandango.haku_x/files")) + "/controllers.json";
 +    const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
 +    if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
 +    if (gotFile && njson::parse(text, &v) && v.isObject()) {
 +        const njson::Value* profiles = v.find("profiles");
 +        char model[320];
 +        snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
-+        for (const std::string& key : {"u:" + env.dev.descriptor, std::string(model)}) {
++        // Linux's unit key ends in the pad's own id, or its name when it has none, as Thimsy Gamepad: the pad in
++        // hand's id is not known here, so a profile of a unit with one shows only through its model's.
++        const std::string unit = sdl ? "u" + std::string(model).substr(1) : "u:" + env.dev.descriptor;
++        for (const std::string& key : {unit, std::string(model)}) {
 +            if (!profiles || key == "u:") continue;
 +            const njson::Value* pr = profiles->find(key);
 +            if (pr && pr->find("bind") && pr->find("bind")->isObject()) { bind = pr->find("bind"); used = key; break; }
 +        }
 +    }
-+    auto parse = [](const std::string& s, std::vector<Input>* out, bool stickX, bool stickY, bool neg) {
++    auto parse = [sdl](const std::string& s, std::vector<Input>* out, bool stickX, bool stickY, bool neg) {
 +        if (s.size() < 2) return;
 +        int n;
++        if (sdl) {   // SDL_GamepadButton 0-14 (Sdl's order) and SDL_GamepadAxis: the sticks, then the triggers
++            const int dir = s.back() == '-' ? -1 : 1;
++            if (s[0] == 'k' && parseInt(s.substr(1), &n) && n >= 0 && n <= static_cast<int>(Sdl::DRight))
++                for (const Input& in : sdlInputs(static_cast<Sdl>(n))) addIn(out, in);
++            else if (s[0] == 'a' && s.size() == 3 && s[1] >= '0' && s[1] <= '3' && (s[2] == '+' || s[2] == '-'))
++                addIn(out, sdlStick(s[1] >= '2', (s[1] - '0') % 2 == 1, dir));
++            else if (s == "a4+" || s == "a5+")
++                for (const Input& in : sdlInputs(s[1] == '4' ? Sdl::LTrigger : Sdl::RTrigger)) addIn(out, in);
++            return;
++        }
 +        if (s[0] == 'k' && parseInt(s.substr(1), &n)) { addIn(out, Input::key(n)); return; }
 +        if (s[0] != 'a') return;
 +        const char last = s.back();
@@ -26416,6 +26441,22 @@ index 00000000000..3c0704f6cc0
 +    if (!bind) {
 +        res.source = Source::kDefaults;
 +        auto k = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
++        if (sdl) {   // the same positions (nc_pad_read_sdl)
++            static const std::pair<const char*, Sdl> kDefault[] = {
++                {"btn-a", Sdl::A}, {"btn-b", Sdl::B}, {"btn-x", Sdl::X}, {"btn-y", Sdl::Y},
++                {"btn-black", Sdl::RShoulder}, {"btn-white", Sdl::LShoulder}, {"btn-start", Sdl::Start},
++                {"btn-back", Sdl::Back}, {"btn-l3", Sdl::LStick}, {"btn-r3", Sdl::RStick},
++                {"btn-lt", Sdl::LTrigger}, {"btn-rt", Sdl::RTrigger}, {"dpad-up", Sdl::DUp},
++                {"dpad-down", Sdl::DDown}, {"dpad-left", Sdl::DLeft}, {"dpad-right", Sdl::DRight}};
++            for (const auto& d : kDefault) k(d.first, sdlInputs(d.second));
++            for (const bool right : {false, true}) {
++                const std::string s = right ? "stick-r:" : "stick-l:";
++                k((s + "up").c_str(), {sdlStick(right, true, -1)}); k((s + "down").c_str(), {sdlStick(right, true, 1)});
++                k((s + "left").c_str(), {sdlStick(right, false, -1)}); k((s + "right").c_str(), {sdlStick(right, false, 1)});
++            }
++            res.hotkeys.push_back({"hakuX menu", sdlInputs(Sdl::Guide)});
++            return res;
++        }
 +        k("btn-a", {Input::key(96)}); k("btn-b", {Input::key(97)}); k("btn-x", {Input::key(99)}); k("btn-y", {Input::key(100)});
 +        k("btn-black", {Input::key(103)}); k("btn-white", {Input::key(102)}); k("btn-start", {Input::key(108)});
 +        k("btn-back", {Input::key(109)}); k("btn-l3", {Input::key(106)}); k("btn-r3", {Input::key(107)});
@@ -35241,7 +35282,7 @@ index 00000000000..98e574cc099
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..c94ffad5f01
+index 00000000000..7e0dfbd9799
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 @@ -0,0 +1,910 @@
@@ -35753,7 +35794,7 @@ index 00000000000..c94ffad5f01
 +        return false;
 +    }
 +    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "yabasanshiro2",
-+                                                 "seedlessds", "joey64"};
++                                                 "seedlessds", "joey64", "hakux", "hakux_c"};
 +    for (const njson::Value& b : v.arr) {
 +        if (!b.isObject() || !onlyKeys(b, {"slot", "dir", "no_card_dir"}, "bios", why)) {
 +            if (why->empty()) *why = "a bios target is not an object";
@@ -58897,1061 +58938,3 @@ index 62e77314ccd..352f0a63160 100644
      mNdsIntroStart = 0;
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..d137c559e3d 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-@@ -25,6 +25,7 @@
- #include <thread>
- #include <fcntl.h>
- #include <unistd.h>
-+#include <sys/ioctl.h>
- #include <sys/mman.h>
- #include <poll.h>
- #include <string.h>
-@@ -52,6 +53,7 @@
- 
- // Include NanoMenuDrm.h BEFORE arm_neon.h so GAMMAOS_NANO_HAVE_NEON is defined
- #include "NanoMenuDrm.h"
-+#include "NanoCanvasTurn.h"
- 
- #if GAMMAOS_NANO_HAVE_NEON
- #include <arm_neon.h>
-@@ -67,6 +69,8 @@ int sDrmFd = -1;
- std::vector<DrmDisplay> sDrmDisplays;
- bool sDrmActive = false;
- int sDrmRotationDeg = 0;
-+int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
-+int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
- bool sDrmZeroCopy = false;
- bool sDrmGlRotation = false;
- bool sDrmYFlipForPrime = false;
-@@ -83,6 +87,7 @@ int sPendingFlipEvents = 0;
- uint32_t sDrmSeamRotCrtc = 0;
- int sDrmSecondaryRotDeg = 0;       // mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
- int sDrmVp1DisplayIdx = -1;        // index in sDrmDisplays of the panel on VOP video port 1, -1 if none
-+                                   // (both: of the port the platform's mount-turn hook names, where it names another)
- bool sDrmPrimaryTurned = false;    // nano home: the primary ring's panel is the turned (port 1) one
- bool sDrmSecondaryTurned = false;  // nano home: the secondary ring's panel is the turned one
- 
-@@ -219,6 +224,8 @@ void drmResolveTurnedTargets(int idx) {
- }
- 
- int drmPanelMountRotationDeg(int port) {
-+    // The platform's (DUAL-PANEL): it names any port's turn itself, port 0's included.
-+    if (sDrmPanelMountTurnHook) return port >= 0 ? sDrmPanelMountTurnHook(port) : 0;
-     if (port <= 0) return 0;   // port 0 is SurfaceFlinger's primary: ro.surface_flinger.primary_display_orientation
-     auto toDeg = [](const char* s) -> int {
-         if (!strcmp(s, "ORIENTATION_90")  || !strcmp(s, "90"))  return 90;
-@@ -359,6 +366,20 @@ int sRingPrimedCount = 0;
- int sDrmPrimaryIdx = 0;
- int64_t sDrmRescanDeadlineNs = 0;
- 
-+// The platform's output (NanoMenuDrm.h; DISP-OUT). The firmware leaves all three as they are here.
-+bool sDrmPlatformOutput = false;
-+uint32_t sDrmOutputConnector = 0;
-+int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count) = nullptr;
-+// The platform's panel refresh pick and frame hook (NanoMenuDrm.h; DISPLAY-2). The firmware leaves
-+// both null, so its splash and its presents are as before.
-+int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
-+                         const struct drm_mode_modeinfo* current) = nullptr;
-+void (*sDrmPlatformFrameHook)() = nullptr;
-+void (*sDrmPlatformStopHook)() = nullptr;
-+int (*sDrmPanelMainPortHook)() = nullptr;
-+int (*sDrmPanelMountTurnHook)(int port) = nullptr;
-+void (*sDrmDisplaysChangedHook)() = nullptr;
-+
- // ---------------------------------------------------------------------------
- // EGL setup
- // ---------------------------------------------------------------------------
-@@ -427,13 +448,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
-     create.width = w; create.height = h; create.bpp = 32;
-     if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) return false;
- 
-+    struct drm_gem_close gc = {};
-+    gc.handle = create.handle;
-     struct drm_mode_map_dumb mapReq = {};
-     mapReq.handle = create.handle;
--    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mapReq) != 0) return false;
-+    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mapReq) != 0) {
-+        ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); return false;
-+    }
- 
-     void* mapped = mmap(nullptr, create.size, PROT_READ | PROT_WRITE,
-                        MAP_SHARED, fd, mapReq.offset);
--    if (mapped == MAP_FAILED) return false;
-+    if (mapped == MAP_FAILED) {
-+        ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); return false;
-+    }
- 
-     // Fill with dark background so the display isn't garbage on first scanout
-     uint32_t* px = (uint32_t*)mapped;
-@@ -444,7 +471,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
-     fbCmd.pitch = create.pitch; fbCmd.bpp = 32; fbCmd.depth = 24;
-     fbCmd.handle = create.handle;
-     if (ioctl(fd, DRM_IOCTL_MODE_ADDFB, &fbCmd) != 0) {
--        munmap(mapped, create.size); return false;
-+        munmap(mapped, create.size); ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); return false;
-     }
-     out->handle = create.handle;
-     out->fbId = fbCmd.fb_id;
-@@ -600,6 +627,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
-     return ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
- }
- 
-+// Whether a connector is DisplayPort or HDMI, and the encoder driving it. Asks for one mode so the
-+// kernel does not probe the connector (an EDID read) as it does when asked for none.
-+static bool drmConnectorExternal(int fd, uint32_t connId, uint32_t* encoderId) {
-+    struct drm_mode_modeinfo mode;
-+    struct drm_mode_get_connector conn = {};
-+    conn.connector_id = connId;
-+    conn.count_modes = 1;
-+    conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0) return false;
-+    if (encoderId) *encoderId = conn.encoder_id;
-+    return conn.connector_type == DRM_MODE_CONNECTOR_DisplayPort ||
-+           conn.connector_type == DRM_MODE_CONNECTOR_HDMIA ||
-+           conn.connector_type == DRM_MODE_CONNECTOR_HDMIB;
-+}
-+
-+// The card's connector and CRTC ids.
-+static bool drmResources(int fd, std::vector<uint32_t>* conns, std::vector<uint32_t>* crtcs) {
-+    struct drm_mode_card_res res = {};
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0) return false;
-+    conns->resize(res.count_connectors);
-+    crtcs->resize(res.count_crtcs);
-+    struct drm_mode_card_res res2 = {};
-+    res2.count_connectors = res.count_connectors;
-+    res2.connector_id_ptr = (uint64_t)(uintptr_t)conns->data();
-+    res2.count_crtcs = res.count_crtcs;
-+    res2.crtc_id_ptr = (uint64_t)(uintptr_t)crtcs->data();
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res2) != 0) return false;
-+    conns->resize(std::min(res.count_connectors, res2.count_connectors));
-+    crtcs->resize(std::min(res.count_crtcs, res2.count_crtcs));
-+    return true;
-+}
-+
-+// The connector driving this CRTC, 0 if none; *external says whether it is DisplayPort or HDMI.
-+static uint32_t drmCrtcConnector(int fd, uint32_t crtcId, bool* external) {
-+    std::vector<uint32_t> conns, crtcs;
-+    if (!drmResources(fd, &conns, &crtcs)) return 0;
-+    for (uint32_t connId : conns) {
-+        uint32_t encoderId = 0;
-+        const bool ext = drmConnectorExternal(fd, connId, &encoderId);
-+        if (encoderId == 0) continue;
-+        struct drm_mode_get_encoder enc = {};
-+        enc.encoder_id = encoderId;
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id == crtcId) {
-+            *external = ext;
-+            return connId;
-+        }
-+    }
-+    return 0;
-+}
-+
-+// Built-in panel connectors that could light this unlit CRTC, best first: not DisplayPort or HDMI,
-+// with an encoder that lists the CRTC, and not driven by another CRTC. A panel the callers pair (by
-+// index) with another CRTC it can drive is left for that CRTC unless this one has no other. The
-+// caller's connector leads, and may also be taken from a CRTC Nano has not added (lit by the
-+// bootloader), as when it was used alone, so panels keep their order, but only while a free panel
-+// can still light that CRTC. Ahead of all that, a choice that leaves the callers' other unlit CRTC
-+// a panel comes first. Others already known to be disconnected are skipped; whether a candidate is
-+// connected is left to the probe that reads its modes.
-+static std::vector<uint32_t> drmPanelConnectorsFor(int fd, uint32_t crtcId, uint32_t preferred) {
-+    std::vector<uint32_t> out;
-+    std::vector<uint32_t> conns, crtcs;
-+    if (!drmResources(fd, &conns, &crtcs)) return out;
-+    auto bitOf = [&](uint32_t id) -> uint32_t {
-+        const size_t i = std::find(crtcs.begin(), crtcs.end(), id) - crtcs.begin();
-+        return i < crtcs.size() && i < 32 ? 1u << i : 0;
-+    };
-+    const uint32_t crtcBit = bitOf(crtcId);
-+    if (!crtcBit) return out;
-+
-+    struct Panel { uint32_t id, mask, drivenBy, connection; };
-+    std::vector<Panel> panels;
-+    for (uint32_t connId : conns) {
-+        uint32_t current = 0;
-+        if (drmConnectorExternal(fd, connId, &current)) continue;
-+        Panel p = {connId, 0, 0, 0};
-+        if (current != 0) {
-+            struct drm_mode_get_encoder enc = {};
-+            enc.encoder_id = current;
-+            if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id != crtcId)
-+                p.drivenBy = enc.crtc_id;
-+        }
-+        struct drm_mode_modeinfo mode;
-+        struct drm_mode_get_connector conn = {};
-+        conn.connector_id = connId;
-+        conn.count_modes = 1;   // no probe, as in drmConnectorExternal
-+        conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_encoders == 0) continue;
-+        p.connection = conn.connection;
-+        std::vector<uint32_t> encoders(conn.count_encoders);
-+        struct drm_mode_get_connector conn2 = {};
-+        conn2.connector_id = connId;
-+        conn2.count_modes = 1;
-+        conn2.modes_ptr = (uint64_t)(uintptr_t)&mode;
-+        conn2.count_encoders = conn.count_encoders;
-+        conn2.encoders_ptr = (uint64_t)(uintptr_t)encoders.data();
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0) continue;
-+        encoders.resize(std::min(conn.count_encoders, conn2.count_encoders));
-+        for (uint32_t encoderId : encoders) {
-+            struct drm_mode_get_encoder enc = {};
-+            enc.encoder_id = encoderId;
-+            if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) p.mask |= enc.possible_crtcs;
-+        }
-+        panels.push_back(p);
-+    }
-+    auto panelOf = [&](uint32_t id) {
-+        return std::find_if(panels.begin(), panels.end(), [&](const Panel& p) { return p.id == id; });
-+    };
-+    // The callers pair connectors[c] with crtcs[c] for the first two CRTCs; a CRTC Nano has added
-+    // or that a panel already drives is not waiting for its pair.
-+    auto taken = [&](uint32_t crtc) {
-+        return std::any_of(sDrmDisplays.begin(), sDrmDisplays.end(),
-+                           [&](const DrmDisplay& d) { return d.crtcId == crtc; }) ||
-+               std::any_of(panels.begin(), panels.end(),
-+                           [&](const Panel& p) { return p.drivenBy == crtc; });
-+    };
-+    auto reserved = [&](uint32_t id) {
-+        for (size_t c = 0; c < 2 && c < crtcs.size() && c < conns.size(); c++) {
-+            if (crtcs[c] == crtcId || conns[c] != id || taken(crtcs[c])) continue;
-+            const auto p = panelOf(id);
-+            if (p != panels.end() && (p->mask & (1u << c))) return true;
-+        }
-+        return false;
-+    };
-+
-+    const auto pref = panelOf(preferred);
-+    if (pref != panels.end() && (pref->mask & crtcBit)) {
-+        if (!pref->drivenBy) {
-+            out.push_back(pref->id);
-+        } else {
-+            // Lit on a CRTC Nano has not added: taken only if another free panel fits that CRTC.
-+            const bool ours = std::any_of(sDrmDisplays.begin(), sDrmDisplays.end(),
-+                                          [&](const DrmDisplay& d) { return d.crtcId == pref->drivenBy; });
-+            const uint32_t theirBit = bitOf(pref->drivenBy);
-+            const bool replaceable = std::any_of(panels.begin(), panels.end(), [&](const Panel& q) {
-+                return q.id != pref->id && !q.drivenBy && (q.mask & theirBit) &&
-+                       q.connection != 2 /* disconnected */;
-+            });
-+            if (!ours && replaceable) out.push_back(pref->id);
-+        }
-+    }
-+    std::vector<uint32_t> others;   // paired with another CRTC: only when this CRTC has nothing else
-+    for (const Panel& p : panels) {
-+        if (p.id == preferred || p.drivenBy || !(p.mask & crtcBit) ||
-+            p.connection == 2 /* disconnected */)
-+            continue;
-+        (reserved(p.id) ? others : out).push_back(p.id);
-+    }
-+    if (out.empty()) out = others;
-+
-+    // The other of the callers' two CRTCs, still waiting for a panel: a choice that leaves it one
-+    // goes first, so both light when some assignment lights both.
-+    for (size_t j = 0; j < 2 && j < crtcs.size(); j++) {
-+        if (crtcs[j] == crtcId || taken(crtcs[j])) continue;
-+        const uint32_t pairOfJ = j < conns.size() ? conns[j] : 0;
-+        auto leavesJ = [&](uint32_t chosen) {
-+            return std::any_of(panels.begin(), panels.end(), [&](const Panel& q) {
-+                return q.id != chosen && !q.drivenBy && (q.mask & (1u << j)) &&
-+                       (q.connection != 2 || q.id == pairOfJ);
-+            });
-+        };
-+        std::stable_partition(out.begin(), out.end(), leavesJ);
-+    }
-+    return out;
-+}
-+
-+// A connected connector's preferred mode, probing it.
-+static bool drmConnectorMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode) {
-+    struct drm_mode_get_connector conn = {};
-+    conn.connector_id = connId;
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0 ||
-+        conn.connection != 1 /* connected */)
-+        return false;
-+    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
-+    struct drm_mode_get_connector conn2 = {};
-+    conn2.connector_id = connId;
-+    conn2.count_modes = conn.count_modes;
-+    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0) return false;
-+    *mode = modes[0];   // first mode is preferred
-+    return true;
-+}
-+
-+// The platform output's mode (NanoMenuDrm.h; DISP-OUT), probing the connector (an EDID read): the
-+// platform's pick from its list (sDrmOutputModePick), else the mode it marks preferred, else its
-+// first. False when it is not connected or lists no mode.
-+static bool drmOutputMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode) {
-+    struct drm_mode_get_connector conn = {};
-+    conn.connector_id = connId;
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0 ||
-+        conn.connection != 1 /* connected */)
-+        return false;
-+    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
-+    struct drm_mode_get_connector conn2 = {};
-+    conn2.connector_id = connId;
-+    conn2.count_modes = conn.count_modes;
-+    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
-+    // More modes than room (the list grew between the calls): the kernel copied none.
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
-+        conn2.count_modes > conn.count_modes)
-+        return false;
-+    const int n = (int)conn2.count_modes;
-+    int pick = sDrmOutputModePick ? sDrmOutputModePick(modes.data(), n) : -1;
-+    if (pick < 0 || pick >= n) {
-+        pick = 0;
-+        for (int i = 0; i < n; i++) {
-+            if (modes[i].type & DRM_MODE_TYPE_PREFERRED) {
-+                pick = i;
-+                break;
-+            }
-+        }
-+    }
-+    *mode = modes[pick];
-+    return true;
-+}
-+
-+// The platform's refresh lock on a panel (NanoMenuDrm.h, sDrmPanelModePick; DISPLAY-2, S-25b; never
-+// on the firmware): the connector's modes (a probe, made only while the platform asks for a lock)
-+// go to the platform's pick with the mode about to be lit, and its choice replaces that mode. The
-+// mode stays as it is when the connector cannot be read or the pick finds nothing.
-+static void drmPlatformPanelMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode, const char* stage) {
-+    if (!sDrmPanelModePick || connId == 0) return;
-+    struct drm_mode_get_connector conn = {};
-+    conn.connector_id = connId;
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0) return;
-+    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
-+    struct drm_mode_get_connector conn2 = {};
-+    conn2.connector_id = connId;
-+    conn2.count_modes = conn.count_modes;
-+    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
-+        conn2.count_modes > conn.count_modes)
-+        return;
-+    const int n = (int)conn2.count_modes;
-+    const int pick = sDrmPanelModePick(modes.data(), n, mode);
-+    if (pick < 0 || pick >= n) return;
-+    if (memcmp(&modes[pick], mode, sizeof(*mode)) == 0) return;
-+    ALOGW("NanoMenu DRM %s: connector %u locked to %ux%u@%u (was %ux%u@%u)", stage, connId,
-+          modes[pick].hdisplay, modes[pick].vdisplay, modes[pick].vrefresh, mode->hdisplay, mode->vdisplay,
-+          mode->vrefresh);
-+    *mode = modes[pick];
-+}
-+
-+static void drmFreeDumbBuffer(int fd, DrmBuffer& b) {
-+    ioctl(fd, DRM_IOCTL_MODE_RMFB, &b.fbId);
-+    munmap(b.mapped, b.size);
-+    struct drm_gem_close gc = {};
-+    gc.handle = b.handle;
-+    ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc);
-+}
-+
- // Try to bring up a single DRM CRTC with the given connector. Returns true
- // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
- // valid (display not ready), returns false immediately -- caller can retry
-@@ -609,55 +886,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
-     crtc.crtc_id = crtcId;
-     ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
- 
--    // If CRTC has no active mode (e.g. early boot before cont_splash is
--    // read by the driver), try getting the preferred mode from the connector.
--    if (!crtc.mode_valid && connId != 0) {
--        struct drm_mode_get_connector conn = {};
--        conn.connector_id = connId;
--        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) == 0 &&
--            conn.count_modes > 0 && conn.connection == 1 /* connected */) {
--            std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
--            struct drm_mode_get_connector conn2 = {};
--            conn2.connector_id = connId;
--            conn2.count_modes = conn.count_modes;
--            conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
--            if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) == 0 &&
--                conn2.count_modes > 0) {
--                crtc.mode = modes[0]; // first mode is preferred
--                crtc.mode_valid = 1;
--                ALOGW("NanoMenu DRM %s: CRTC %u had no mode, using connector %u "
--                      "preferred mode %ux%u", stage, crtcId, connId,
--                      modes[0].hdisplay, modes[0].vdisplay);
--            }
-+    // External monitors (DisplayPort / HDMI) are Android's, not panels: a lit CRTC one of them
-+    // drives is left alone, and an unlit one is lit from a panel connector that can drive it, never
-+    // a monitor's. Either uses the connector that really goes with it, not just the caller's pairing.
-+    // The one exception is the output a platform names (sDrmOutputConnector, DISP-OUT; never on the
-+    // firmware), and only on its own call (stage "output", drmSplashOnOutput): it is modeset afresh at
-+    // its own mode, whatever the CRTC showed. The panel fallback and the rescans pair CRTCs with
-+    // connectors by index, so a pairing that happens to name the output takes the paths above.
-+    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector &&
-+        strcmp(stage, "output") == 0) {
-+        if (!drmOutputMode(fd, connId, &crtc.mode)) {
-+            ALOGW("NanoMenu DRM %s: output connector %u is not connected or has no mode", stage, connId);
-+            return false;
-+        }
-+        crtc.mode_valid = 1;
-+        ALOGW("NanoMenu DRM %s: output connector %u on CRTC %u at %ux%u@%u", stage, connId, crtcId,
-+              crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh);
-+    } else if (crtc.mode_valid) {
-+        bool external = false;
-+        const uint32_t driving = drmCrtcConnector(fd, crtcId, &external);
-+        if (external) return false;
-+        if (driving) connId = driving;
-+    } else {
-+        // No active mode (e.g. early boot before cont_splash is read by the driver): the first
-+        // candidate panel that probes connected lends its preferred mode.
-+        const std::vector<uint32_t> candidates = drmPanelConnectorsFor(fd, crtcId, connId);
-+        for (uint32_t candidate : candidates) {
-+            if (!drmConnectorMode(fd, candidate, &crtc.mode)) continue;
-+            connId = candidate;
-+            crtc.mode_valid = 1;
-+            ALOGW("NanoMenu DRM %s: CRTC %u had no mode, using connector %u "
-+                  "preferred mode %ux%u", stage, crtcId, connId,
-+                  crtc.mode.hdisplay, crtc.mode.vdisplay);
-+            break;
-         }
-     }
- 
-     if (!crtc.mode_valid) return false;
- 
-+    // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
-+    // call: its pick (sDrmOutputModePick) has the lock already. The mode before the pick is kept: a
-+    // locked mode the driver refuses falls back to it below (same size, so the same buffers).
-+    const struct drm_mode_modeinfo unlocked = crtc.mode;
-+    if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
-+        drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
-+
-     uint32_t w = crtc.mode.hdisplay, h = crtc.mode.vdisplay;
-     DrmBuffer buf0, buf1;
-     if (!drmCreateDumbBuffer(fd, w, h, &buf0)) return false;
-     if (!drmCreateDumbBuffer(fd, w, h, &buf1)) {
--        munmap(buf0.mapped, buf0.size);
-+        drmFreeDumbBuffer(fd, buf0);
-         return false;
-     }
- 
-     crtc.fb_id = buf0.fbId;
-     crtc.set_connectors_ptr = (uint64_t)(uintptr_t)&connId;
-     crtc.count_connectors = 1;
--    int ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
--    int setcrtc_errno = errno;
--
--    // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
--    // atomic modeset (shared helper, also used by the wake recommit).
--    if (ret != 0 && setcrtc_errno == EINVAL) {
--        ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
--                                       buf0.fbId, w, h);
-+    int ret = 0;
-+    int setcrtc_errno = 0;
-+    // Twice at most: the second time only when the refresh lock changed the mode and the driver
-+    // refused it; the panel is then lit at the mode it had (CU-DISPLAY-2-9).
-+    for (int attempt = 0; attempt < 2; ++attempt) {
-+        ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
-         setcrtc_errno = errno;
--        if (ret == 0) {
--            ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
--                  stage);
-+
-+        // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
-+        // atomic modeset (shared helper, also used by the wake recommit).
-+        if (ret != 0 && setcrtc_errno == EINVAL) {
-+            ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
-+                                           buf0.fbId, w, h);
-+            setcrtc_errno = errno;
-+            if (ret == 0) {
-+                ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
-+                      stage);
-+            }
-         }
-+        if (ret == 0 || attempt != 0 || memcmp(&unlocked, &crtc.mode, sizeof(unlocked)) == 0) break;
-+        ALOGW("NanoMenu DRM %s: connector %u refused the locked %ux%u@%u (%s); back to %ux%u@%u", stage,
-+              connId, crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh, strerror(setcrtc_errno),
-+              unlocked.hdisplay, unlocked.vdisplay, unlocked.vrefresh);
-+        crtc.mode = unlocked;
-     }
- 
-     int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-@@ -674,8 +982,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
-     }
- 
-     if (ret != 0) {
--        munmap(buf0.mapped, buf0.size);
--        munmap(buf1.mapped, buf1.size);
-+        drmFreeDumbBuffer(fd, buf0);
-+        drmFreeDumbBuffer(fd, buf1);
-         return false;
-     }
- 
-@@ -690,6 +998,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
-     return true;
- }
- 
-+// --- The platform's output (NanoMenuDrm.h; DISP-OUT). The firmware never reaches these. ----------
-+
-+// Turns a CRTC off: the planes still showing on it first (an atomic driver refuses to disable a CRTC
-+// with a plane left on it), then the CRTC itself (no mode, no framebuffer, no connector). A refusal
-+// is logged and left: the output is lit already.
-+static void drmCrtcOff(int fd, uint32_t crtcId, const char* why) {
-+    struct drm_mode_crtc cur = {};
-+    cur.crtc_id = crtcId;
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &cur) != 0 || !cur.mode_valid) return;   // off already
-+    struct drm_mode_get_plane_res pres = {};
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres) == 0 && pres.count_planes > 0) {
-+        std::vector<uint32_t> planes(pres.count_planes);
-+        struct drm_mode_get_plane_res pres2 = {};
-+        pres2.count_planes = pres.count_planes;
-+        pres2.plane_id_ptr = (uint64_t)(uintptr_t)planes.data();
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres2) == 0) {
-+            planes.resize(std::min(pres.count_planes, pres2.count_planes));
-+            for (uint32_t planeId : planes) {
-+                struct drm_mode_get_plane gp = {};
-+                gp.plane_id = planeId;
-+                if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) != 0 || gp.crtc_id != crtcId || gp.fb_id == 0)
-+                    continue;
-+                struct drm_mode_set_plane sp = {};
-+                sp.plane_id = planeId;   // fb_id 0: the plane is turned off (a primary may refuse; SETCRTC takes it)
-+                ioctl(fd, DRM_IOCTL_MODE_SETPLANE, &sp);
-+            }
-+        }
-+    }
-+    struct drm_mode_crtc off = {};
-+    off.crtc_id = crtcId;   // mode_valid 0, fb_id 0, count_connectors 0: the CRTC is turned off
-+    if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &off) == 0) {
-+        ALOGW("NanoMenu DRM output: CRTC %u off (%s)", crtcId, why);
-+    } else {
-+        ALOGW("NanoMenu DRM output: could not turn CRTC %u off (%s): %s", crtcId, why, strerror(errno));
-+    }
-+}
-+
-+// The CRTC for the output connector: the one driving it now, else one its encoders can drive, an
-+// unlit one first. 0 when none can. `crtcs` is the card's list, whose order possible_crtcs indexes.
-+static uint32_t drmOutputCrtc(int fd, uint32_t connId, const std::vector<uint32_t>& crtcs) {
-+    struct drm_mode_modeinfo mode;
-+    struct drm_mode_get_connector conn = {};
-+    conn.connector_id = connId;
-+    conn.count_modes = 1;   // no probe, as in drmConnectorExternal
-+    conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_encoders == 0) return 0;
-+    if (conn.encoder_id != 0) {
-+        struct drm_mode_get_encoder enc = {};
-+        enc.encoder_id = conn.encoder_id;
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id != 0 &&
-+            std::find(crtcs.begin(), crtcs.end(), enc.crtc_id) != crtcs.end())
-+            return enc.crtc_id;
-+    }
-+    std::vector<uint32_t> encoders(conn.count_encoders);
-+    struct drm_mode_get_connector conn2 = {};
-+    conn2.connector_id = connId;
-+    conn2.count_modes = 1;
-+    conn2.modes_ptr = (uint64_t)(uintptr_t)&mode;
-+    conn2.count_encoders = conn.count_encoders;
-+    conn2.encoders_ptr = (uint64_t)(uintptr_t)encoders.data();
-+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0) return 0;
-+    encoders.resize(std::min(conn.count_encoders, conn2.count_encoders));
-+    uint32_t mask = 0;
-+    for (uint32_t encoderId : encoders) {
-+        struct drm_mode_get_encoder enc = {};
-+        enc.encoder_id = encoderId;
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) mask |= enc.possible_crtcs;
-+    }
-+    uint32_t lit = 0;
-+    for (size_t i = 0; i < crtcs.size() && i < 32; i++) {
-+        if (!(mask & (1u << i))) continue;
-+        struct drm_mode_crtc c = {};
-+        c.crtc_id = crtcs[i];
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &c) == 0 && !c.mode_valid) return crtcs[i];
-+        if (lit == 0) lit = crtcs[i];
-+    }
-+    return lit;
-+}
-+
-+// drmEarlySplash with the platform naming an output: lights it alone, then turns every other CRTC
-+// off (the panel's too: Docked has the panel off). False when it cannot (no CRTC for it, not
-+// connected, no mode, the modeset refused): nothing has been turned off then, and the caller lights
-+// the panels as usual, so Nano is never left without a picture.
-+static bool drmSplashOnOutput(int fd, const std::vector<uint32_t>& crtcs) {
-+    const uint32_t crtcId = drmOutputCrtc(fd, sDrmOutputConnector, crtcs);
-+    if (crtcId == 0) {
-+        ALOGW("NanoMenu DRM output: no CRTC can drive connector %u", sDrmOutputConnector);
-+        return false;
-+    }
-+    if (!drmTryAddDisplay(fd, crtcId, sDrmOutputConnector, "output")) return false;
-+    for (uint32_t c : crtcs) {
-+        if (c != crtcId) drmCrtcOff(fd, c, "Nano shows on the output alone");
-+    }
-+    return true;
-+}
-+
-+// The platform names the panels: a CRTC an external connector still drives (Nano's docked picture
-+// from before, the monitor since unplugged or the mode changed) is turned off before they light.
-+static void drmExternalCrtcsOff(int fd, const std::vector<uint32_t>& crtcs) {
-+    for (uint32_t c : crtcs) {
-+        struct drm_mode_crtc cur = {};
-+        cur.crtc_id = c;
-+        if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &cur) != 0 || !cur.mode_valid) continue;
-+        bool external = false;
-+        drmCrtcConnector(fd, c, &external);
-+        if (external) drmCrtcOff(fd, c, "the panels are Nano's output");
-+    }
-+}
-+
-+bool drmOnPlatformOutput() {
-+    if (!sDrmPlatformOutput || sDrmOutputConnector == 0 || !sDrmActive || sDrmDisplays.empty()) return false;
-+    int idx = sDrmPrimaryIdx;
-+    if (idx < 0 || idx >= (int)sDrmDisplays.size()) idx = 0;
-+    return sDrmDisplays[idx].connId == sDrmOutputConnector;
-+}
-+
- // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
- // periodically from the main loop so a slow-to-come-up display can be
- // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
-@@ -727,6 +1151,7 @@ void drmRescanDisplays() {
-         if (drmTryAddDisplay(sDrmFd, crtcs[c], connId, "rescan")) {
-             ALOGW("NanoMenu DRM rescan: brought up late CRTC %u (now %zu displays)",
-                   crtcs[c], sDrmDisplays.size());
-+            if (sDrmDisplaysChangedHook) sDrmDisplaysChangedHook();
-             // A new display came up. We don't re-allocate the secondary AHB
-             // here because the GL context for AHB allocation lives on the
-             // render thread and drmRescanDisplays is called from the main
-@@ -777,6 +1202,31 @@ void drmReleaseEarly() {
-           "falling back to SurfaceFlinger window-surface path");
- }
- 
-+static int drmCrtcIndex(int fd, uint32_t crtcId);   // below (drmSetupZeroCopy's)
-+
-+// GammaOS: Read user-requested flip props. Some panels scan out mirrored
-+// relative to the logical image and need a software correction that
-+// SurfaceFlinger's install-orientation string can't express. These props
-+// are applied on top of sDrmRotationDeg in initShaders() (the home) and in
-+// nanoSetCanvasTurn() (the overlay's canvas over a game, which starts no
-+// splash: Linux's Display calls this at its startScanout), and their state
-+// is surfaced to fragment-space procedural shaders so wallpaper FX stay
-+// consistent with the corrected vertex orientation.
-+//   persist.gammaos.nano.drm_flip_h : 1 → mirror horizontally (left <-> right)
-+//   persist.gammaos.nano.drm_flip_v : 1 → mirror vertically   (top  <-> bottom)
-+void drmReadFlipProps() {
-+    char flipProp[PROPERTY_VALUE_MAX] = {};
-+    property_get("persist.gammaos.nano.drm_flip_h", flipProp, "0");
-+    sDrmFlipH = android::canvasturn::panelFlipOn(flipProp);
-+    flipProp[0] = 0;
-+    property_get("persist.gammaos.nano.drm_flip_v", flipProp, "0");
-+    sDrmFlipV = android::canvasturn::panelFlipOn(flipProp);
-+    if (sDrmFlipH || sDrmFlipV) {
-+        ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
-+              sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
-+    }
-+}
-+
- void drmEarlySplash(int existingFd) {
-     int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-     int fd;
-@@ -807,7 +1257,18 @@ void drmEarlySplash(int existingFd) {
-     // Enumerate CRTCs independently -- a slow display does NOT hold back a
-     // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
-     int attempted = 0, addedCount = 0;
--    for (uint32_t c = 0; c < numCrtcs && c < 2; c++) {
-+    // A platform that names Nano's output (DISP-OUT; never the firmware): that output alone when
-+    // it lights, else the panels below, with a CRTC still on a monitor turned off first.
-+    bool outputLit = false;
-+    if (sDrmPlatformOutput) {
-+        if (sDrmOutputConnector != 0) {
-+            attempted++;
-+            outputLit = drmSplashOnOutput(fd, crtcs);
-+            if (outputLit) addedCount++;
-+        }
-+        if (!outputLit) drmExternalCrtcsOff(fd, crtcs);
-+    }
-+    for (uint32_t c = 0; !outputLit && c < numCrtcs && c < 2; c++) {
-         attempted++;
-         uint32_t connId = (c < numConns) ? connectors[c] : 0;
-         if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
-@@ -830,6 +1291,8 @@ void drmEarlySplash(int existingFd) {
-     // This is a bounded window: if a panel hasn't come up by then, it is
-     // either broken or never going to, so we stop spending ioctls on it.
-     sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
-+    // Shown on the platform's output alone: no panel is brought in late beside it.
-+    if (outputLit) sDrmRescanDeadlineNs = 0;
- 
-     // GammaOS: Read persist.gammaos.nano.primary_display to choose which
-     // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -841,6 +1304,14 @@ void drmEarlySplash(int existingFd) {
-         char primaryProp[PROPERTY_VALUE_MAX] = {};
-         property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
-         int wantIdx = atoi(primaryProp);
-+        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC.
-+        if (sDrmPanelMainPortHook && sDrmOutputConnector == 0) {
-+            const int port = sDrmPanelMainPortHook();
-+            wantIdx = 0;
-+            for (size_t i = 0; port >= 0 && i < sDrmDisplays.size(); i++)
-+                if (drmCrtcIndex(fd, sDrmDisplays[i].crtcId) == port) wantIdx = (int)i;
-+            snprintf(primaryProp, sizeof(primaryProp), "port %d", port);
-+        }
-         if (wantIdx < 0 || wantIdx >= (int)sDrmDisplays.size()) {
-             wantIdx = 0;
-         }
-@@ -868,29 +1339,15 @@ void drmEarlySplash(int existingFd) {
-         }
-     }
- 
--    // GammaOS: Read user-requested flip props. Some panels scan out mirrored
--    // relative to the logical image and need a software correction that
--    // SurfaceFlinger's install-orientation string can't express. These props
--    // are applied on top of sDrmRotationDeg in initShaders(), and their state
--    // is surfaced to fragment-space procedural shaders so wallpaper FX stay
--    // consistent with the corrected vertex orientation.
--    //   persist.gammaos.nano.drm_flip_h : 1 → mirror horizontally (left <-> right)
--    //   persist.gammaos.nano.drm_flip_v : 1 → mirror vertically   (top  <-> bottom)
--    {
--        char flipProp[PROPERTY_VALUE_MAX] = {};
--        property_get("persist.gammaos.nano.drm_flip_h", flipProp, "0");
--        sDrmFlipH = (flipProp[0] == '1' || flipProp[0] == 't' ||
--                     flipProp[0] == 'T' || flipProp[0] == 'y' ||
--                     flipProp[0] == 'Y');
--        flipProp[0] = 0;
--        property_get("persist.gammaos.nano.drm_flip_v", flipProp, "0");
--        sDrmFlipV = (flipProp[0] == '1' || flipProp[0] == 't' ||
--                     flipProp[0] == 'T' || flipProp[0] == 'y' ||
--                     flipProp[0] == 'Y');
--        if (sDrmFlipH || sDrmFlipV) {
--            ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
--                  sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
--        }
-+    // The panel's flip correction (drmReadFlipProps above; the overlay reads it at its startScanout).
-+    drmReadFlipProps();
-+
-+    // The platform's output is a monitor (DISP-OUT): the install orientation and the flips correct
-+    // the built-in panel, never a monitor, which is shown as it is.
-+    if (outputLit) {
-+        sDrmRotationDeg = 0;
-+        sDrmHomeTurnDeg = 0;
-+        sDrmFlipH = sDrmFlipV = false;
-     }
- }
- 
-@@ -898,196 +1355,6 @@ void drmEarlySplash(int existingFd) {
- // AHB zero-copy setup
- // ---------------------------------------------------------------------------
- 
--// Build an AHB-backed FBO of the given dimensions. Fills out `target` on
--// success; leaves it zeroed and returns false on failure. Factored out so we
--// can allocate both primary and secondary render targets from the same code.
--bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
--                        AhbRenderTarget* target, const char* label) {
--    AHardwareBuffer_Desc desc = {};
--    desc.width = w;
--    desc.height = h;
--    desc.layers = 1;
--    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
--    // CPU_READ_OFTEN is required on RK3568 Mali gralloc for the AHB
--    // to be allocated LINEAR (ABGR8888). Removing it picks an AFBC
--    // compressed / tiled layout and DRM_IOCTL_MODE_ADDFB2 rejects
--    // with EINVAL, breaking PRIME. COMPOSER_OVERLAY is a hint that
--    // the buffer is for direct composition -- some gralloc impls
--    // use it to pick a DRM-scanout-friendly (coherent, linear)
--    // layout. Kept alongside CPU_READ so the blit fallback path
--    // still has a CPU mapping if PRIME ever fails at runtime.
--    desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
--                 AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
--                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |
--                 AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
--    // AFBC mode (rk356x + Low Latency): drop CPU_READ_OFTEN so Mali gralloc
--    // allocates an AFBC-compressed buffer. On RK3568 the Cluster planes (which,
--    // unlike the Smart planes, do NOT carry the per-VP output-pipeline offset
--    // that desyncs the two DSI panels) can ONLY scan AFBC. The DRM import below
--    // tags the fb with the matching AFBC modifier and the flip drives Cluster.
--    // If any of that fails we fall back to linear+Smart (drmFbId stays 0).
--    if (sDrmAfbcMode) {
--        desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
--                     AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
--                     AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
--    }
--    if (AHardwareBuffer_allocate(&desc, &target->ahb) != 0 || !target->ahb) {
--        ALOGW("NanoMenu DRM zero-copy: AHardwareBuffer_allocate(%s) failed", label);
--        return false;
--    }
--
--    EGLClientBuffer clientBuf = sEglGetNativeClientBufferANDROID(target->ahb);
--    if (!clientBuf) {
--        ALOGW("NanoMenu DRM zero-copy: eglGetNativeClientBufferANDROID(%s) failed", label);
--        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
--        return false;
--    }
--
--    EGLint imgAttrs[] = { EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE };
--    target->eglImage = sEglCreateImageKHR(eglDpy, EGL_NO_CONTEXT,
--                                           EGL_NATIVE_BUFFER_ANDROID, clientBuf, imgAttrs);
--    if (target->eglImage == EGL_NO_IMAGE_KHR) {
--        ALOGW("NanoMenu DRM zero-copy: eglCreateImageKHR(%s) failed", label);
--        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
--        return false;
--    }
--
--    glGenTextures(1, &target->glTexture);
--    glBindTexture(GL_TEXTURE_2D, target->glTexture);
--    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
--    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
--    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
--    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
--    sGlEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)target->eglImage);
--    if (glGetError() != GL_NO_ERROR) {
--        ALOGW("NanoMenu DRM zero-copy: glEGLImageTargetTexture2DOES(%s) failed", label);
--        glDeleteTextures(1, &target->glTexture); target->glTexture = 0;
--        sEglDestroyImageKHR(eglDpy, target->eglImage); target->eglImage = EGL_NO_IMAGE_KHR;
--        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
--        return false;
--    }
--
--    glGenFramebuffers(1, &target->glFbo);
--    glBindFramebuffer(GL_FRAMEBUFFER, target->glFbo);
--    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
--                           GL_TEXTURE_2D, target->glTexture, 0);
--    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
--    glBindFramebuffer(GL_FRAMEBUFFER, 0);
--    if (status != GL_FRAMEBUFFER_COMPLETE) {
--        ALOGW("NanoMenu DRM zero-copy: AHB FBO(%s) incomplete 0x%x", label, status);
--        glDeleteFramebuffers(1, &target->glFbo); target->glFbo = 0;
--        glDeleteTextures(1, &target->glTexture); target->glTexture = 0;
--        sEglDestroyImageKHR(eglDpy, target->eglImage); target->eglImage = EGL_NO_IMAGE_KHR;
--        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
--        return false;
--    }
--
--    target->w = w;
--    target->h = h;
--
--    // Best-effort DRM PRIME import: try to make this AHB directly
--    // scanout-able by the DRM panel, so drmFlipRingSlot can page flip
--    // straight to it instead of CPU-blit'ing AHB->dumb buffer.
--    //
--    // Sequence: native_handle's first fd is the dma-buf for the AHB's
--    // backing store -> PRIME_FD_TO_HANDLE in our DRM context returns
--    // a GEM handle -> ADDFB2 with DRM_FORMAT_ABGR8888 (matches AHB's
--    // R8G8B8A8 memory order) gives us a fb_id.
--    //
--    // If any step fails (driver doesn't accept foreign dma-buf imports,
--    // or the AHB has a non-trivial gralloc layout), we leave drmFbId=0
--    // and the flip path falls back to the blit path. So this is a
--    // no-risk experiment.
--    target->drmFbId = 0;
--    target->drmGemHandle = 0;
--    if (sDrmFd >= 0) {
--        const native_handle_t* nh = AHardwareBuffer_getNativeHandle(target->ahb);
--        if (nh && nh->numFds > 0) {
--            int dmabufFd = nh->data[0];
--            // Pull the AHB's stride (in pixels) for fb pitch.
--            AHardwareBuffer_Desc d = {};
--            AHardwareBuffer_describe(target->ahb, &d);
--            uint32_t pitch = d.stride * 4;  // R8G8B8A8 = 4 bytes/px
--
--            // AFBC mode: the linear pitch/offset/modifier are all wrong for a
--            // compressed buffer -- the kernel's fb size checks then reject
--            // ADDFB2 (EINVAL). Query gralloc for the REAL modifier and plane
--            // layout (byte stride + offset) so the import matches Mali's exact
--            // AFBC allocation. This is what drm_hwcomposer does for SF.
--            unsigned long long afbcMod = 0;
--            if (sDrmAfbcMode) {
--                using android::GraphicBufferMapper;
--                using android::ui::PlaneLayout;
--                auto& gm = GraphicBufferMapper::get();
--                uint64_t realMod = 0;
--                if (gm.getPixelFormatModifier(nh, &realMod) == android::OK &&
--                    realMod != 0) {
--                    afbcMod = (unsigned long long)realMod;
--                }
--                std::vector<PlaneLayout> layouts;
--                if (gm.getPlaneLayouts(nh, &layouts) == android::OK &&
--                    !layouts.empty()) {
--                    if (layouts[0].strideInBytes > 0)
--                        pitch = (uint32_t)layouts[0].strideInBytes;
--                }
--                // A prop override still wins, for A/B tuning if gralloc lies.
--                unsigned long long ov = (unsigned long long)property_get_int64(
--                        "sys.gammaos.drastic_nano.afbc_mod", 0);
--                if (ov) afbcMod = ov;
--                ALOGW("NanoMenu DRM AFBC: gralloc modifier=0x%llx pitch=%u (%s)",
--                      afbcMod, pitch, label);
--            }
--
--            struct drm_prime_handle ph = {};
--            ph.fd = dmabufFd;
--            ph.flags = 0;
--            ph.handle = 0;
--            if (ioctl(sDrmFd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) == 0
--                && ph.handle != 0) {
--                struct drm_mode_fb_cmd2 cmd = {};
--                cmd.width = w;
--                cmd.height = h;
--                cmd.pixel_format = DRM_FORMAT_ABGR8888;
--                cmd.flags = 0;
--                cmd.handles[0] = ph.handle;
--                cmd.pitches[0] = pitch;
--                cmd.offsets[0] = 0;
--                // AFBC mode: tag the fb with the real gralloc AFBC modifier so
--                // the Cluster planes accept it and decode the exact layout.
--                if (sDrmAfbcMode && afbcMod) {
--                    cmd.flags = DRM_MODE_FB_MODIFIERS;
--                    cmd.modifier[0] = afbcMod;
--                }
--                if (ioctl(sDrmFd, DRM_IOCTL_MODE_ADDFB2, &cmd) == 0
--                    && cmd.fb_id != 0) {
--                    target->drmFbId = cmd.fb_id;
--                    target->drmGemHandle = ph.handle;
--                    ALOGW("NanoMenu DRM PRIME: AHB(%s) imported as fb_id=%u "
--                          "(gem=%u dmabuf_fd=%d pitch=%u mod=0x%llx)",
--                          label, target->drmFbId, target->drmGemHandle,
--                          dmabufFd, pitch, afbcMod);
--                } else {
--                    ALOGW("NanoMenu DRM PRIME: ADDFB2 failed for AHB(%s) "
--                          "(errno=%d) -- will fall back to blit path",
--                          label, errno);
--                    // GEM handle leaks slightly; close via GEM_CLOSE
--                    struct drm_gem_close gc = {};
--                    gc.handle = ph.handle;
--                    ioctl(sDrmFd, DRM_IOCTL_GEM_CLOSE, &gc);
--                }
--            } else {
--                ALOGW("NanoMenu DRM PRIME: PRIME_FD_TO_HANDLE failed for "
--                      "AHB(%s) (errno=%d) -- will fall back to blit path",
--                      label, errno);
--            }
--        }
--    }
--
--    ALOGW("NanoMenu DRM zero-copy: AHB(%s) ENABLED — fbo=%u tex=%u (%ux%u) drmFb=%u",
--          label, target->glFbo, target->glTexture, w, h, target->drmFbId);
--    return true;
--}
--
- // Set up fast GPU->DRM rendering via AHardwareBuffer.
- // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
- // (fast, no driver format conversion) and memcpy to DRM dumb buffer.
-@@ -1167,12 +1434,20 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
-         // persist.gsf.rot.1 as that display's physical orientation, and the
-         // DRM-direct producers apply the same prop here. Only 180 is supported on
-         // this path (a quarter turn would need the panel dimensions swapped).
--        sDrmSecondaryRotDeg = drmPanelMountRotationDeg(1);
-+        // The firmware's turned panel is port 1's. A platform that names the mount turn itself
-+        // (sDrmPanelMountTurnHook; Linux: device.json's panels.mount_rotation, ports 0 to 3) may
-+        // name another port: this path half-turns one panel, the lowest port it names.
-+        // The choice is canvasturn::mountTurnedPort (NanoCanvasTurn.h), tested on the host.
-+        int named = 0;
-+        const int turnedPort = android::canvasturn::mountTurnedPort(sDrmPanelMountTurnHook, &named);
-+        if (named > 1)
-+            ALOGW("NanoMenu DRM: %d ports name a mount rotation, only port %d's is drawn", named, turnedPort);
-+        sDrmSecondaryRotDeg = drmPanelMountRotationDeg(turnedPort);
-         if (sDrmSecondaryRotDeg != 0 && sDrmSecondaryRotDeg != 180)
--            ALOGW("NanoMenu DRM: port 1 mount rotation %d not supported on the DRM path, ignoring", sDrmSecondaryRotDeg);
-+            ALOGW("NanoMenu DRM: port %d mount rotation %d not supported on the DRM path, ignoring", turnedPort, sDrmSecondaryRotDeg);
-         sDrmVp1DisplayIdx = -1;
-         for (size_t i = 0; i < sDrmDisplays.size(); i++)
--            if (drmCrtcIndex(sDrmFd, sDrmDisplays[i].crtcId) == 1) sDrmVp1DisplayIdx = (int)i;
-+            if (drmCrtcIndex(sDrmFd, sDrmDisplays[i].crtcId) == turnedPort) sDrmVp1DisplayIdx = (int)i;
-         sDrmSeamRotCrtc = 0;
-         if (sDrmSecondaryRotDeg == 180 && sDrmVp1DisplayIdx >= 0)
-             sDrmSeamRotCrtc = sDrmDisplays[sDrmVp1DisplayIdx].crtcId;
-@@ -1186,8 +1461,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
-             sDrmPrimaryTurned   = rot && primIsVp1  && !sDrmAfbcClient;
-             sDrmSecondaryTurned = rot && !primIsVp1 && !sDrmAfbcClient;
-             if (sDrmSecondaryRotDeg)
--                ALOGW("NanoMenu DRM: port 1 mount rotation=%d vp1 display idx %d primary idx %d -> seamRotCrtc %u, turned primary=%d secondary=%d",
--                      sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
-+                ALOGW("NanoMenu DRM: port %d mount rotation=%d vp1 display idx %d primary idx %d -> seamRotCrtc %u, turned primary=%d secondary=%d",
-+                      turnedPort, sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
-                       sDrmPrimaryTurned ? 1 : 0, sDrmSecondaryTurned ? 1 : 0);
-         }
-         if (property_get_bool("sys.gammaos.drastic_nano.phase_probe", false))
-@@ -1351,8 +1626,7 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
-     // user Display Rotation must NOT get it, or that one orientation comes out
-     // mirrored/upside-down while every other rotation is correct.
-     if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
--    if (sDrmFlipH) { out[0] = -out[0]; out[2] = -out[2]; }
--    if (sDrmFlipV) { out[1] = -out[1]; out[3] = -out[3]; }
-+    android::canvasturn::applyPanelFlips(out, sDrmFlipH, sDrmFlipV);
- }
- 
- // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
-@@ -1373,6 +1647,41 @@ void nanoSetOverlayRenderRotation(int rot) {
-     sDrmGlRotation = (rot & 3) != 0;
- }
- 
-+// A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
-+static int sCanvasTurnDeg = 0;
-+static int sCanvasW = 0;
-+static int sCanvasH = 0;
-+
-+void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
-+    if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
-+    const int d = android::canvasturn::normalized(deg);
-+    sCanvasTurnDeg = d;
-+    sCanvasW = canvasW;
-+    sCanvasH = canvasH;
-+    // No turn and no panel flip: the identity the canvas has always drawn with. A flip alone still
-+    // takes the home's matrix (drmBuildInstallMatrix carries it), as initShaders forces the matrix
-+    // path for a flip at a 0-degree install; the scissors key off sDrmGlRotation too.
-+    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;
-+    float install[4];
-+    drmBuildInstallMatrix(install, d);
-+    android::canvasturn::canvasMatrix(install, sDrmRotMat);
-+    sDrmGlRotation = true;
-+}
-+
-+int nanoTargetTurnDeg() { return sDrmActive ? drmContentTurnDeg() : sCanvasTurnDeg; }
-+
-+bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
-+
-+void nanoTargetViewport(int logicalW, int logicalH) {
-+    if (sDrmGlRotation && sDrmZeroCopy) {
-+        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-+    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
-+        glViewport(0, 0, sCanvasW, sCanvasH);
-+    } else {
-+        glViewport(0, 0, logicalW, logicalH);
-+    }
-+}
-+
- // ---------------------------------------------------------------------------
- // Rendering helpers
- // ---------------------------------------------------------------------------
-@@ -2165,6 +2474,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
-         }
-     }
- 
-+    // The platform's frame hook (NanoMenuDrm.h; DISPLAY-2): here, with the last flip landed and the
-+    // next commit not yet made, a blocking property commit of its own meets no flip in flight. The
-+    // firmware never sets it.
-+    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
-+
-     // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
-     // its logical content matches what the PRIMARY CRTC is showing at
-     // the same wall-clock moment.
-@@ -2254,7 +2568,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
-     const bool primeActive = (prim.drmFbId != 0) &&
-                              (!sec.ahb || sec.drmFbId != 0);
-     const bool haveSecondary = (sec.ahb != nullptr);
--    const int blitRotation = sDrmGlRotation ? 0 : sDrmRotationDeg;
-+    const int blitRotation = sDrmGlRotation ? 0 : drmContentTurnDeg();
- 
-     // GPU fence wait. Two paths:
-     //
-@@ -3070,6 +3384,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
- 
-     int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
- 
-+    // The platform's frame hook (sDrmPlatformFrameHook; never set by the firmware), as in
-+    // drmFlipRingSlot: the last legacy flip was queued a frame ago, and a blocking property commit
-+    // the hook makes waits for it.
-+    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
-+
-     // Page flip each display
-     for (auto& d : sDrmDisplays) {
-         int idx = 1 - d.activeBuffer;
-@@ -3108,6 +3427,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
- // Stop DRM direct rendering (HWC has taken over)
- void drmStop() {
-     if (!sDrmActive) return;
-+    // The platform's stop hook (NanoMenuDrm.h; never set by the firmware): what it lit on sDrmFd goes
-+    // before the rings and the card do.
-+    if (sDrmPlatformStopHook) sDrmPlatformStopHook();
-     sDrmActive = false;
-     // GammaOS: release the SurfaceFlinger composition gate now that HWC
-     // owns the display again. Mirrors the set at drmEarlySplash().

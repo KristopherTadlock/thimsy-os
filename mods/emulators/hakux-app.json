@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "hakux-app",
+  "name": "hakuX",
+  "kind": "app",
+  "devices": {"not_families": ["h700", "rk3326", "rk3399", "s922x"], "min_ram_mb": 1800},
+  "launch": {
+    "linux": [
+      {
+        "id": "hakux-app",
+        "argv": ["/usr/share/thimsy/hakux/hakux-run"],
+        "env": {"HOME": "/storage", "HAKUX_HOME": "/storage/.local/share/hakux"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 12000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "hakuX's own library and settings, which Nano lists in Applications, as Android's hakuX opens from its icon (CU-HAKUX-LINUX-2). A game started there ends the library first and returns to it after, in one launch of the stage; mods/hotkeys/linux/hakux.json serves this definition too.",
+    "No packages, systems or defaults: com.rfandango.haku_x is hakux.json's alone."
+  ]
+}

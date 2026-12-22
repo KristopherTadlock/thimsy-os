@@ -193,6 +193,12 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     std::string joey = kPpsspp;
     joey.replace(joey.find("\"ppsspp_font\""), std::string("\"ppsspp_font\"").size(), "\"joey64\"");
     EXPECT_EQ("(accepted)", refusal(joey));
+    // hakuX's two (CU-HAKUX-LINUX-4).
+    for (const char* slot : {"\"hakux\"", "\"hakux_c\""}) {
+        std::string hakux = kPpsspp;
+        hakux.replace(hakux.find("\"ppsspp_font\""), std::string("\"ppsspp_font\"").size(), slot);
+        EXPECT_EQ("(accepted)", refusal(hakux)) << slot;
+    }
     // The good ones still pass.
     EXPECT_EQ("(accepted)", refusal(kPpsspp));
     EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));

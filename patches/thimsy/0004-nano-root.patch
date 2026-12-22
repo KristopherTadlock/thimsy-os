@@ -1,3 +1,1404 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
+index 0963bba9cbb..3f81035962a 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
+@@ -33,15 +33,16 @@
+ #include <vector>
+ 
+ #include <cutils/properties.h>
++#include <linux/input.h>   // BTN_* codes for the footer's button prompts
+ 
+ #include <utils/Log.h>
+ 
+ #include "NanoMenu.h"
+ #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+ #include "NanoOsk.h"
++#include "NanoUtf8Case.h"
+ #include "NanoOskLayouts.h"
+ #include "NanoOskLayoutsExtra.h"  // non-Latin keyboards (Korean, ...)
+-#include "NanoOskArabic.h"        // native Arabic contextual-shaping table
+ #include "NanoOskInput.h"         // HangulInput and other per-script engines
+ #include "NanoMenuShaders.h"   // FONT_CHAR_W / FONT_CHAR_H
+ #include "NanoMenuStrings.h"   // tr(), nanoGetLocale(), nanoGetLocaleInfo()
+@@ -113,9 +114,13 @@ uint32_t utf8DecodeAt(const std::string& s, int pos, int& advance) {
+     else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; len = 2; }
+     else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; len = 3; }
+     else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; len = 4; }
+-    else { cp = c; len = 1; }
+-    for (int k = 1; k < len && pos + k < n; k++)
+-        cp = (cp << 6) | ((unsigned char)s[pos + k] & 0x3F);
++    else { advance = 1; return 0xFFFD; }
++    if (pos + len > n) { advance = 1; return 0xFFFD; }
++    for (int k = 1; k < len; k++) {
++        const unsigned char b = (unsigned char)s[pos + k];
++        if ((b & 0xC0) != 0x80) { advance = 1; return 0xFFFD; }
++        cp = (cp << 6) | (b & 0x3F);
++    }
+     advance = len;
+     return cp;
+ }
+@@ -127,35 +132,18 @@ int utf8Len(const std::string& s) {
+     return n;
+ }
+ 
+-// --- Native Arabic contextual shaping (replaces ICU u_shapeArabic) ---
+-// Table-driven: each Arabic letter resolves to one of four presentation forms
+-// (isolated/final/initial/medial) based on whether it connects to its logical
+-// neighbours, plus the lam-alef ligature. Data lives in NanoOskArabic.h; the
+-// shaping itself (arShapeVector) lives with the bidi engine below, which the
+-// glyph renderer runs on every drawn string via textForDisplay.
+-
+-const OskArShape* arShapeFor(uint32_t cp) {
+-    int lo = 0, hi = kOskArShapeCount - 1;     // table is sorted by base
+-    while (lo <= hi) {
+-        int m = (lo + hi) / 2;
+-        if (kOskArShape[m].base == cp) return &kOskArShape[m];
+-        if (kOskArShape[m].base < cp) lo = m + 1; else hi = m - 1;
+-    }
+-    return nullptr;
+-}
+-// Best-effort Latin uppercase for case folding. Covers ASCII, Latin-1
+-// Supplement, and the odd->even pairing of Latin Extended-A that the accent
+-// popups use. Replaced by ICU u_toupper when the RTL/ICU phase lands.
++// Shifted key caps: one character for one (ß stays ß), and a Greek vowel keeps its tonos.
+ uint32_t toUpperCp(uint32_t cp) {
+-    if (cp >= 'a' && cp <= 'z') return cp - 32;
+-    if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return cp - 0x20; // a-grave..thorn
+-    if (cp == 0xFF) return 0x178;                                  // y-diaeresis -> Y
+-    if (cp >= 0x100 && cp <= 0x17F && (cp & 1)) return cp - 1;     // ext-A odd -> even
+-    if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x20;            // Cyrillic а-я -> А-Я
+-    if (cp == 0x0451) return 0x0401;                              // ё -> Ё
+-    if (cp == 0x03C2) return 0x03A3;                              // final sigma ς -> Σ
+-    if (cp >= 0x03B1 && cp <= 0x03C9) return cp - 0x20;           // Greek α-ω -> Α-Ω
+-    return cp;
++    switch (cp) {
++        case 0x3AC: return 0x386;
++        case 0x3AD: return 0x388;
++        case 0x3AE: return 0x389;
++        case 0x3AF: return 0x38A;
++        case 0x3CC: return 0x38C;
++        case 0x3CD: return 0x38E;
++        case 0x3CE: return 0x38F;
++    }
++    return nanoToUpperCp(cp);
+ }
+ 
+ std::string utf8Upper(const std::string& s) {
+@@ -191,12 +179,52 @@ const char* glyphFor(OskGlyph g, OskShift shift) {
+ // Compute the aspect-aware keyboard panel geometry. Pure function of the
+ // surface size and the measured action-button label width, so it is
+ // deterministic and host-testable.
+-OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
++// The touch keyboard: the whole width of the screen at the bottom, with the toggle, language and
++// action buttons in a bar above the keys, keys as large as the screen allows and no footer.
++static OskBox oskComputeTouchBox(int W, int H, float actLabelPx, bool promptLine, float sf) {
+     OskBox b{};
++    b.touch = true;
+     b.promptLine = promptLine;
++    b.sf = sf;
++    b.portrait = (H > 0 ? (float)W / (float)H : 1.6f) < 0.85f;
++    b.actBelow = false;
++    const float margin = 6.0f * sf, rowGap = 8.0f * sf, panelPad = 10.0f * sf, btnGap = 8.0f * sf;
++    const float promptH = promptLine ? (FONT_CHAR_H * 1.5f * sf + 6.0f * sf) : 0.0f;
++    const float previewH = FONT_CHAR_H * 2.0f * sf + 10.0f * sf + promptH;
++    b.tbH = fmaxf((float)H * 0.065f, 28.0f * sf);
++    b.kbW = (float)W - 2.0f * margin;
++    b.kbH = fminf((float)H * (b.portrait ? 0.38f : 0.44f), b.kbW * 0.5f);
++    float innerH = previewH + rowGap + b.tbH + rowGap + b.kbH;
++    const float budget = 0.9f * (float)H - 2.0f * panelPad;
++    if (innerH > budget) { b.kbH = fmaxf(b.kbH - (innerH - budget), b.kbH * 0.5f); innerH = budget; }
++    b.keyPx = b.kbW * kKeyFrac;
++    b.ks = sf * fminf(1.5f, fmaxf(1.0f, b.kbH * 0.2093f / (44.0f * sf)));
++    b.panelX = 0.0f; b.panelW = (float)W;
++    b.panelH = innerH + 2.0f * panelPad;
++    b.panelY = fmaxf(0.0f, (float)H - b.panelH);
++    b.kbX = margin;
++    b.previewX = margin + 4.0f * sf;
++    b.promptY = b.panelY + panelPad;
++    b.previewY = b.promptY + promptH;
++    b.tbY = b.previewY + previewH + rowGap;
++    b.kbY = b.tbY + b.tbH + rowGap;
++    b.actH = b.langH = b.tbH;
++    b.actW = b.langW = actLabelPx + 32.0f * sf;
++    b.actX = b.kbX + b.kbW - b.actW;
++    b.langX = b.actX - btnGap - b.langW;
++    b.actY = b.langY = b.tbY;
++    b.footerY = (float)H;
++    return b;
++}
++
++OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false, bool touch = false) {
+     float sf = fminf((float)W / 1080.0f, (float)H / 720.0f);
+     if (sf < 0.5f) sf = 0.5f;
++    if (touch) return oskComputeTouchBox(W, H, actLabelPx, promptLine, sf);
++    OskBox b{};
++    b.promptLine = promptLine;
+     b.sf = sf;
++    b.ks = sf;
+ 
+     float aspect = (H > 0) ? (float)W / (float)H : 1.6f;
+     b.portrait = aspect < 0.85f;
+@@ -218,6 +246,7 @@ OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
+ 
+     b.actW = actLabelPx + 2.0f * actPadH;
+     b.actH = 36.0f * sf;
++    const float btnGap = 8.0f * sf;   // between the action and language buttons
+ 
+     float availW = (float)W * wFrac;
+     float kbW = b.actBelow ? availW : (availW - b.actW - gap);
+@@ -238,7 +267,7 @@ OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
+     // all of which live INSIDE the panel padding. Vertical budget keeps the
+     // field/content above the keyboard visible; portrait gets a taller budget.
+     float rowGap = 8.0f * sf;
+-    float extra  = b.actBelow ? (gap + b.actH) : 0.0f;
++    float extra  = b.actBelow ? (gap + 2.0f * b.actH + btnGap) : 0.0f;
+     float innerH = previewH + rowGap + kbH + extra + rowGap + footerH;
+     float budget = (b.portrait ? 0.85f : 0.66f) * (float)H - 2.0f * panelPad;
+     if (innerH > budget && innerH > 0.0f) {
+@@ -265,13 +294,14 @@ OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
+     b.kbY = b.previewY + previewH + rowGap;
+     if (!b.actBelow) {
+         b.actX = b.kbX + kbW + gap;
+-        b.actY = b.kbY + kbH / 2.0f - b.actH / 2.0f;
+-        b.footerY = b.kbY + kbH + rowGap;
++        b.actY = b.kbY + kbH / 2.0f - (2.0f * b.actH + btnGap) / 2.0f;
+     } else {
+         b.actX = ((float)W - b.actW) / 2.0f;
+         b.actY = b.kbY + kbH + gap;
+-        b.footerY = b.actY + b.actH + rowGap;
+     }
++    b.langX = b.actX; b.langW = b.actW; b.langH = b.actH;
++    b.langY = b.actY + b.actH + btnGap;
++    b.footerY = b.actBelow ? (b.langY + b.langH + rowGap) : (b.kbY + kbH + rowGap);
+     return b;
+ }
+ 
+@@ -281,6 +311,14 @@ inline void keyRect(const OskBox& b, float fx, float fw, float fy, float fh,
+     y = b.kbY + fy * b.kbH;
+     w = fw * b.kbW;
+     h = fh * b.kbH;
++    if (b.touch) {   // the touch keyboard's keys take the gaps around them: no dead space to miss in
++        // (only the gaps between keys: the outer ones keep inside the keyboard and the screen)
++        const float gx = 0.028037f * b.kbW, gy = 0.046511f * b.kbH;
++        const float x0 = fmaxf(b.kbX, x - gx * 0.5f), x1 = fminf(b.kbX + b.kbW, x + w + gx * 0.5f);
++        const float y0 = fmaxf(b.kbY, y - gy * 0.5f), y1 = fminf(b.kbY + b.kbH, y + h + gy * 0.5f);
++        x = x0; w = x1 - x0;
++        y = y0; h = y1 - y0;
++    }
+ }
+ 
+ // Korean dubeolsik shift: base consonant/vowel -> tense/compound jamo.
+@@ -304,294 +342,6 @@ JapaneseInput* oskJapaneseInput() { static JapaneseInput inst; return &inst; }
+ 
+ } // anonymous namespace
+ 
+-// ---------------------------------------------------------------------------
+-// UBA-lite bidirectional layout for the glyph renderer (see NanoOsk.h).
+-//
+-// drawText/measureText walk the string in order and advance the pen along +x,
+-// so RTL scripts need a logical-to-visual transform up front: Arabic letters
+-// substitute their contextual presentation forms and RTL runs reverse, while
+-// embedded Latin/digit runs keep flowing left-to-right. This is the small
+-// subset of UAX #9 the nano UI needs: a single embedding level, the first
+-// strong codepoint sets the paragraph direction, a neutral span between two
+-// runs of the same direction joins that direction and otherwise takes the
+-// paragraph direction, numbers always read left-to-right, combining marks
+-// travel with their base letter, and paired brackets mirror inside reversed
+-// runs. ZWJ/ZWNJ are honoured by the shaper and then stripped along with the
+-// other zero-width direction marks: no bundled font has glyphs for them, so
+-// left in the stream they surface as '?' fallback boxes.
+-// ---------------------------------------------------------------------------
+-
+-namespace {
+-
+-enum BidiClass : uint8_t { BC_L = 0, BC_R, BC_NUM, BC_NEU, BC_MARK };
+-
+-// Zero-width format codepoints stripped from the visual stream (ZWSP..RLM,
+-// embedding controls, word joiner + invisible operators, isolates, variation
+-// selectors, BOM/ZWNBSP, and the Arabic letter mark).
+-bool bidiIsZeroWidth(uint32_t cp) {
+-    return cp == 0x061C
+-        || (cp >= 0x200B && cp <= 0x200F)
+-        || (cp >= 0x202A && cp <= 0x202E)
+-        || (cp >= 0x2060 && cp <= 0x2064)
+-        || (cp >= 0x2066 && cp <= 0x2069)
+-        || (cp >= 0xFE00 && cp <= 0xFE0F)
+-        || cp == 0xFEFF;
+-}
+-
+-// Combining marks that overlay the preceding base glyph (zero advance in the
+-// Noto faces): they must stay directly after their base in the visual stream
+-// and are transparent for Arabic join context.
+-bool bidiIsCombining(uint32_t cp) {
+-    return (cp >= 0x0300 && cp <= 0x036F)                                  // Latin/Greek/Cyrillic
+-        || (cp >= 0x0591 && cp <= 0x05C7)                                  // Hebrew points
+-        || (cp >= 0x0610 && cp <= 0x061A)                                  // Arabic honorific signs
+-        || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670                  // harakat + superscript alef
+-        || (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4)
+-        || (cp >= 0x06E7 && cp <= 0x06E8) || (cp >= 0x06EA && cp <= 0x06ED)
+-        || (cp >= 0x08D3 && cp <= 0x08FF);                                 // Arabic Extended-A marks
+-}
+-
+-// Strong right-to-left letters (Hebrew + Arabic blocks and their presentation
+-// forms). Combining marks and digits from these blocks are classified before
+-// this test, so the broad ranges are safe.
+-bool bidiIsRtlLetter(uint32_t cp) {
+-    return (cp >= 0x0590 && cp <= 0x05FF) || (cp >= 0xFB1D && cp <= 0xFB4F)
+-        || (cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F)
+-        || (cp >= 0x08A0 && cp <= 0x08D2)
+-        || (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFE);
+-}
+-
+-bool bidiIsDigit(uint32_t cp) {
+-    return (cp >= '0' && cp <= '9')
+-        || (cp >= 0x0660 && cp <= 0x0669)    // Arabic-Indic digits
+-        || (cp >= 0x06F0 && cp <= 0x06F9);   // extended Arabic-Indic digits
+-}
+-
+-// Direction-neutral codepoints: spacing, ASCII/Latin-1 punctuation and
+-// symbols, general punctuation, arrows/math/misc symbols, CJK and fullwidth
+-// punctuation. Anything unlisted that is not a digit/mark/RTL letter counts
+-// as strong LTR, which keeps unknown scripts in logical order.
+-bool bidiIsNeutral(uint32_t cp) {
+-    return cp == ' ' || cp == '\t' || cp == '\n'
+-        || (cp >= 0x21 && cp <= 0x2F) || (cp >= 0x3A && cp <= 0x40)
+-        || (cp >= 0x5B && cp <= 0x60) || (cp >= 0x7B && cp <= 0x7E)
+-        || (cp >= 0x00A0 && cp <= 0x00BF) || cp == 0x00D7 || cp == 0x00F7
+-        || (cp >= 0x2000 && cp <= 0x2BFF)
+-        || (cp >= 0x3000 && cp <= 0x3020)
+-        || (cp >= 0xFE30 && cp <= 0xFE6F)
+-        || (cp >= 0xFF01 && cp <= 0xFF0F) || (cp >= 0xFF1A && cp <= 0xFF20)
+-        || (cp >= 0xFF3B && cp <= 0xFF40) || (cp >= 0xFF5B && cp <= 0xFF65);
+-}
+-
+-// Paired-bracket mirroring for codepoints that land inside a reversed run.
+-uint32_t bidiMirror(uint32_t cp) {
+-    switch (cp) {
+-        case '(':    return ')';    case ')':    return '(';
+-        case '[':    return ']';    case ']':    return '[';
+-        case '{':    return '}';    case '}':    return '{';
+-        case '<':    return '>';    case '>':    return '<';
+-        case 0x00AB: return 0x00BB; case 0x00BB: return 0x00AB;   // double angle quotes
+-        case 0x2039: return 0x203A; case 0x203A: return 0x2039;   // single angle quotes
+-        default:     return cp;
+-    }
+-}
+-
+-// Does the nearest non-transparent logical neighbour of cps[i] (step = -1
+-// toward the string start, +1 toward the end) join across the boundary?
+-// Combining marks and zero-width formats (except ZWNJ/ZWJ) are transparent;
+-// ZWJ forces the join, ZWNJ blocks it. A letter neighbour joins when the
+-// facing side of its shape entry connects: the left neighbour must join left
+-// (toward its follower), the right neighbour must join right (toward its
+-// predecessor).
+-bool arNeighbourJoins(const std::vector<uint32_t>& cps, int i, int step) {
+-    for (int j = i + step; j >= 0 && j < (int)cps.size(); j += step) {
+-        uint32_t cp = cps[j];
+-        if (cp == 0x200D) return true;    // zero-width joiner
+-        if (cp == 0x200C) return false;   // zero-width non-joiner
+-        if (bidiIsCombining(cp) || bidiIsZeroWidth(cp)) continue;
+-        const OskArShape* sh = arShapeFor(cp);
+-        if (!sh) return false;
+-        return (step < 0) ? (sh->joinsLeft != 0) : (sh->joinsRight != 0);
+-    }
+-    return false;
+-}
+-
+-// Codepoint-level Arabic contextual shaping: resolves each letter to its
+-// isolated/final/initial/medial presentation form, ligates directly adjacent
+-// lam+alef, and looks THROUGH combining marks and zero-width formats for join
+-// context so harakat do not break the join between their neighbours.
+-void arShapeVector(std::vector<uint32_t>& cps) {
+-    const int n = (int)cps.size();
+-    std::vector<uint32_t> out;
+-    out.reserve(n);
+-    for (int i = 0; i < n; i++) {
+-        uint32_t cp = cps[i];
+-        if (cp == 0x0644 && i + 1 < n) {   // lam + alef variant -> ligature
+-            const OskArLamAlef* lig = nullptr;
+-            for (int k = 0; k < kOskArLamAlefCount; k++)
+-                if (kOskArLamAlef[k].alef == cps[i + 1]) { lig = &kOskArLamAlef[k]; break; }
+-            if (lig) {
+-                bool joinPrev = arNeighbourJoins(cps, i, -1);
+-                uint32_t g = joinPrev ? lig->fin : lig->iso;
+-                out.push_back(g ? g : cp);
+-                i++;                 // consume the alef
+-                continue;
+-            }
+-        }
+-        const OskArShape* sh = arShapeFor(cp);
+-        if (!sh) { out.push_back(cp); continue; }
+-        bool joinPrev = sh->joinsRight && arNeighbourJoins(cps, i, -1);
+-        bool joinNext = sh->joinsLeft  && arNeighbourJoins(cps, i, +1);
+-        uint32_t g;
+-        if (joinPrev && joinNext) g = sh->med ? sh->med : (sh->fin ? sh->fin : sh->iso);
+-        else if (joinPrev)        g = sh->fin ? sh->fin : sh->iso;
+-        else if (joinNext)        g = sh->ini ? sh->ini : sh->iso;
+-        else                      g = sh->iso;
+-        out.push_back(g ? g : cp);
+-    }
+-    cps.swap(out);
+-}
+-
+-} // namespace
+-
+-bool nanoTextIsRtl(const char* s) {
+-    if (!s) return false;
+-    for (const unsigned char* p = (const unsigned char*)s; *p; ) {
+-        uint32_t cp; uint8_t b0 = *p;
+-        if (b0 < 0x80) { cp = b0; p++; }
+-        else if ((b0 & 0xE0) == 0xC0 && p[1]) { cp = ((b0 & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
+-        else if ((b0 & 0xF0) == 0xE0 && p[1] && p[2]) { cp = ((b0 & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
+-        else if ((b0 & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) { cp = ((b0 & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
+-        else { p++; continue; }
+-        if (bidiIsZeroWidth(cp) || bidiIsCombining(cp) || bidiIsDigit(cp) || bidiIsNeutral(cp))
+-            continue;                       // weak/neutral: keep scanning
+-        return bidiIsRtlLetter(cp);         // first strong codepoint decides
+-    }
+-    return false;
+-}
+-
+-// True when the string contains ANY RTL letter (not just first-strong). The
+-// OSK preview uses this to avoid the caret-split path for a value that is
+-// LTR-first but has an embedded Arabic/Hebrew run: splitting at the caret and
+-// bidi-transforming each half independently would garble that run.
+-static bool nanoTextHasRtl(const char* s) {
+-    if (!s) return false;
+-    for (const unsigned char* p = (const unsigned char*)s; *p; ) {
+-        uint32_t cp; uint8_t b0 = *p;
+-        if (b0 < 0x80) { cp = b0; p++; }
+-        else if ((b0 & 0xE0) == 0xC0 && p[1]) { cp = ((b0 & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
+-        else if ((b0 & 0xF0) == 0xE0 && p[1] && p[2]) { cp = ((b0 & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
+-        else if ((b0 & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) { cp = ((b0 & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
+-        else { p++; continue; }
+-        if (!bidiIsCombining(cp) && bidiIsRtlLetter(cp)) return true;
+-    }
+-    return false;
+-}
+-
+-std::string nanoBidiVisual(const std::string& s) {
+-    if (s.empty()) return s;
+-    // Decode, noting whether any work is needed at all.
+-    std::vector<uint32_t> cps;
+-    cps.reserve(s.size());
+-    bool hasRtl = false, hasZw = false;
+-    for (int i = 0; i < (int)s.size(); ) {
+-        int adv = 0;
+-        uint32_t cp = utf8DecodeAt(s, i, adv);
+-        i += (adv > 0 ? adv : 1);
+-        cps.push_back(cp);
+-        if (bidiIsZeroWidth(cp)) hasZw = true;
+-        else if (!bidiIsCombining(cp) && bidiIsRtlLetter(cp)) hasRtl = true;
+-    }
+-    if (!hasRtl && !hasZw) return s;
+-
+-    if (hasRtl) arShapeVector(cps);   // ZWJ/ZWNJ still present for join context
+-
+-    if (hasZw) {
+-        std::vector<uint32_t> kept;
+-        kept.reserve(cps.size());
+-        for (uint32_t cp : cps)
+-            if (!bidiIsZeroWidth(cp)) kept.push_back(cp);
+-        cps.swap(kept);
+-    }
+-    if (!hasRtl) {   // only stripped zero-width marks: logical order stands
+-        std::string out;
+-        out.reserve(s.size());
+-        for (uint32_t cp : cps) out += utf8Encode(cp);
+-        return out;
+-    }
+-
+-    const int n = (int)cps.size();
+-    std::vector<uint8_t> cls(n);
+-    for (int i = 0; i < n; i++) {
+-        uint32_t cp = cps[i];
+-        if (bidiIsCombining(cp))      cls[i] = BC_MARK;
+-        else if (bidiIsDigit(cp))     cls[i] = BC_NUM;
+-        else if (bidiIsRtlLetter(cp)) cls[i] = BC_R;
+-        else if (bidiIsNeutral(cp))   cls[i] = BC_NEU;
+-        else                          cls[i] = BC_L;
+-    }
+-    // Combining marks take their base's class (marks with no base act neutral).
+-    for (int i = 0; i < n; i++)
+-        if (cls[i] == BC_MARK) cls[i] = (i > 0) ? cls[i - 1] : (uint8_t)BC_NEU;
+-    // Paragraph direction: first strong letter (digits are weak, neutrals skip).
+-    uint8_t para = BC_L;
+-    for (int i = 0; i < n; i++) {
+-        if (cls[i] == BC_R) { para = BC_R; break; }
+-        if (cls[i] == BC_L) { para = BC_L; break; }
+-    }
+-    // Neutral spans join their surrounding direction when both sides agree,
+-    // otherwise the paragraph direction. Numbers count as LTR context.
+-    auto strongOf = [](uint8_t c) -> uint8_t { return c == BC_NUM ? (uint8_t)BC_L : c; };
+-    {
+-        uint8_t prev = para;
+-        for (int i = 0; i < n; ) {
+-            if (cls[i] != BC_NEU) { prev = strongOf(cls[i]); i++; continue; }
+-            int j = i;
+-            while (j < n && cls[j] == BC_NEU) j++;
+-            uint8_t next = (j < n) ? strongOf(cls[j]) : para;
+-            uint8_t fill = (prev == next) ? prev : para;
+-            for (int k = i; k < j; k++) cls[k] = fill;
+-            i = j;
+-        }
+-    }
+-    for (int i = 0; i < n; i++) cls[i] = strongOf(cls[i]);   // fold numbers into LTR runs
+-
+-    // Emit runs: paragraph-RTL lists runs right-to-left; RTL runs reverse
+-    // cluster-wise (base + trailing combining marks stay together, brackets
+-    // mirror); LTR runs stay in logical order.
+-    std::string out;
+-    out.reserve(s.size());
+-    auto emitRun = [&](int a, int b, bool rtl) {   // inclusive range
+-        if (!rtl) {
+-            for (int i = a; i <= b; i++) out += utf8Encode(cps[i]);
+-            return;
+-        }
+-        std::vector<int> starts;
+-        for (int i = a; i <= b; i++)
+-            if (i == a || !bidiIsCombining(cps[i])) starts.push_back(i);
+-        for (int k = (int)starts.size() - 1; k >= 0; k--) {
+-            int cs = starts[k];
+-            int ce = (k + 1 < (int)starts.size()) ? starts[k + 1] - 1 : b;
+-            out += utf8Encode(bidiMirror(cps[cs]));
+-            for (int i = cs + 1; i <= ce; i++) out += utf8Encode(cps[i]);
+-        }
+-    };
+-    struct Run { int a, b; uint8_t c; };
+-    std::vector<Run> runs;
+-    for (int i = 0; i < n; ) {
+-        int j = i;
+-        while (j < n && cls[j] == cls[i]) j++;
+-        runs.push_back({i, j - 1, cls[i]});
+-        i = j;
+-    }
+-    if (para == BC_R)
+-        for (int k = (int)runs.size() - 1; k >= 0; k--) emitRun(runs[k].a, runs[k].b, runs[k].c == BC_R);
+-    else
+-        for (int k = 0; k < (int)runs.size(); k++)       emitRun(runs[k].a, runs[k].b, runs[k].c == BC_R);
+-    return out;
+-}
+-
+-
+ // ---------------------------------------------------------------------------
+ // Language -> layout (faithful LeanbackKeyboardContainer.initKeyboards chain)
+ // ---------------------------------------------------------------------------
+@@ -750,7 +500,43 @@ OskBox NanoMenu::oskLayoutBox() {
+     // its one-line "Search:" preview.
+     const bool promptLine = (mOskPasswordCallback || mOskPasswordMode) && !mPs3WizActive
+                             && !mOskPasswordPrompt.empty();
+-    return oskComputeBox(mWidth, mHeight, actLabelPx, promptLine);
++    return oskComputeBox(mWidth, mHeight, actLabelPx, promptLine, mOsk.touch);
++}
++
++// The button that switches between the touch and the controller keyboard: in the touch keyboard's
++// bar, at its left; above the controller keyboard's panel, at its right (or at the right of its
++// text line when there is no room above). Returns its label.
++const char* NanoMenu::oskToggleRect(const OskBox& b, float& x, float& y, float& w, float& h) {
++    const char* label = trDyn(b.touch ? "Controller keyboard" : "Touch keyboard");
++    w = measureText(label, 1.5f * b.sf) + 28.0f * b.sf;
++    if (b.touch) {
++        x = b.kbX; y = b.tbY; h = b.tbH;
++        return label;
++    }
++    h = b.actH;
++    x = b.panelX + b.panelW - w;
++    y = b.panelY - h - 6.0f * b.sf;
++    if (y < 2.0f * b.sf) { x = b.kbX + b.kbW - w; y = b.previewY; }
++    return label;
++}
++
++float NanoMenu::oskTouchKeyScale() const {
++    return oskComputeBox(mWidth, mHeight, 0.0f, false, true).ks;
++}
++
++void NanoMenu::oskSetTouch(bool touch) {
++    mOsk.touch = touch;
++    mOsk.inAction = mOsk.inLang = mOsk.inCandidateBar = false;
++    mOskGlassValid = false;   // the panel changed size: capture its backdrop again
++    mDisplayDirty = true;
++}
++
++// A button on the touch keyboard: the controller keyboard comes up instead, and the press only
++// brings it (true).
++bool NanoMenu::oskButtonLeavesTouch() {
++    if (!mOskActive || !mOsk.touch) return false;
++    oskSetTouch(false);
++    return true;
+ }
+ 
+ // Clamp focus indices into the current page (defensive after page swaps).
+@@ -919,7 +705,7 @@ void NanoMenu::oskToggleCaps() {
+ void NanoMenu::oskToggleSym() {
+     mOsk.page = (mOsk.page == PAGE_ABC) ? PAGE_SYM : PAGE_ABC;
+     mOsk.miniOpen = false;
+-    mOsk.inAction = false;
++    mOsk.inAction = false; mOsk.inLang = false;
+     const OskKeyboard* kb = oskCurrentKb();
+     clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
+     mDisplayDirty = true;
+@@ -1032,6 +818,7 @@ void NanoMenu::oskAPress() {
+         return;
+     }
+     if (mOsk.inAction)        { oskConfirm(); return; }
++    if (mOsk.inLang)          { oskCycleLanguage(1); return; }
+ 
+     const OskKeyboard* kb = oskCurrentKb();
+     clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
+@@ -1114,7 +901,8 @@ void NanoMenu::oskTick() {
+ 
+ // ---------------------------------------------------------------------------
+ // Touchscreen input: raw digitizer -> panel-normalized -> logical hit-test.
+-// Called once per SYN_REPORT while the OSK is up. The tuning members
++// Called once per SYN_REPORT while the OSK is up on the secondary panel (on the
++// primary its keys are touch zones, registered in renderOsk). The tuning members
+ // (mOskTouchSwap/FlipX/FlipY) are read from props by the caller so this stays
+ // free of the property API. Works for both DRM (rotated/flipped, corrected by
+ // the props) and SF (upright, defaults) back-ends.
+@@ -1133,19 +921,33 @@ void NanoMenu::oskTouchFrame() {
+     float py = ny * (float)mHeight;
+     bool tap = (mTouchDown && !mTouchWasDown);   // press edge only presses a key
+     if (mTouchDown) oskTouchAt(px, py, tap);
++    // A key that closed the keyboard: its release must not reach the screen behind.
++    if (tap && (mOsk.closing || !mOskActive)) mTouchPressUsed = true;
+     mTouchWasDown = mTouchDown;
+ }
+ 
+ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
+     if (!mOskActive || mOsk.miniOpen || mOsk.inCandidateBar) return;
+     OskBox b = oskLayoutBox();
++    float tx, ty, tw, th;
++    oskToggleRect(b, tx, ty, tw, th);
++    if (px >= tx && px <= tx + tw && py >= ty && py <= ty + th) {
++        if (tap) oskSetTouch(!mOsk.touch);
++        return;
++    }
+     // Action button (Done / Search).
+     if (px >= b.actX && px <= b.actX + b.actW && py >= b.actY && py <= b.actY + b.actH) {
+-        mOsk.inAction = true;
++        mOsk.inAction = true; mOsk.inLang = false;
+         mDisplayDirty = true;
+         if (tap) oskConfirm();
+         return;
+     }
++    if (px >= b.langX && px <= b.langX + b.langW && py >= b.langY && py <= b.langY + b.langH) {
++        mOsk.inLang = true; mOsk.inAction = false;
++        mDisplayDirty = true;
++        if (tap) oskCycleLanguage(1);
++        return;
++    }
+     // Grid keys: on the press edge press the key under the finger; a held slide
+     // just moves the focus so the user can correct before lifting.
+     const OskKeyboard* kb = oskCurrentKb();
+@@ -1156,7 +958,7 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
+             float kx, ky, kw, kh;
+             keyRect(b, k.fx, k.fw, rr.fy, rr.fh, kx, ky, kw, kh);
+             if (px >= kx && px <= kx + kw && py >= ky && py <= ky + kh) {
+-                mOsk.inAction = false;
++                mOsk.inAction = false; mOsk.inLang = false;
+                 mOsk.focusRow = r;
+                 mOsk.focusCol = c;
+                 mDisplayDirty = true;
+@@ -1206,12 +1008,21 @@ void NanoMenu::oskMoveCursor(NavDir dir) {
+     if (mOsk.inAction) {
+         if (dir == NavDir::Left) {
+             mOsk.inAction = false;
++        } else if (dir == NavDir::Down) {
++            mOsk.inAction = false; mOsk.inLang = true;
+         } else if (dir == NavDir::Up && !mOsk.candidates.empty()) {
+             mOsk.inAction = false; mOsk.inCandidateBar = true; mOsk.candFocus = 0;
+         }
+         mDisplayDirty = true;
+         return;
+     }
++    // Language button focus (below the action button).
++    if (mOsk.inLang) {
++        if (dir == NavDir::Left) mOsk.inLang = false;
++        else if (dir == NavDir::Up) { mOsk.inLang = false; mOsk.inAction = true; }
++        mDisplayDirty = true;
++        return;
++    }
+ 
+     const OskRow& row = kb->rows[mOsk.focusRow];
+     const OskKey& cur = row.keys[mOsk.focusCol];
+@@ -1284,6 +1095,7 @@ void NanoMenu::openOsk() {
+     mOskFieldFmt = 0;
+     mOskQuery.clear();
+     mOsk.resetForOpen();
++    mOsk.touch = mLastInputTouch;
+     oskApplyLocale();
+     mOsk.caret = 0;
+     mSearchResults.clear();
+@@ -1361,6 +1173,7 @@ void NanoMenu::openOskForPassword(const std::string& prompt,
+     mOskFieldFmt = 0;          // wizOpenTextField sets this for date/time fields
+     mOskQuery.clear();
+     mOsk.resetForOpen();
++    mOsk.touch = mLastInputTouch;
+     oskApplyLocale();
+     mOsk.caret = 0;
+     mOskActive = true;
+@@ -1411,6 +1224,17 @@ void NanoMenu::renderOsk() {
+     const OskKeyboard* kb = oskCurrentKb();
+     clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
+ 
++    // Touch zones: only for the keyboard in the primary panel's frame (the secondary one keeps
++    // oskTouchFrame), and none while the PSP clock is up. The keyboard is modal: nothing behind it
++    // is reached, and a tap off the accent popup closes it. Closing, it takes no key presses.
++    const bool zones = mRenderingPanel == 0 && !mOskOnSecondary && !(mPspClockOn || mPspClockReveal > 0.0f);
++    const bool keyZones = zones && !mOsk.closing;
++    if (zones) {
++        mTouch.block(TouchRect{0.0f, 0.0f, (float)mWidth, (float)mHeight}, [this]() {
++            if (mOskActive && mOsk.miniOpen) { oskClosePopup(); mDisplayDirty = true; }
++        });
++    }
++
+     // --- Palette (osk.png-inspired dark glass) ---
+     const float panelRad = 20.0f * b.sf;
+     const float keyRad   = 9.0f * b.sf;
+@@ -1519,6 +1343,18 @@ void NanoMenu::renderOsk() {
+             drawText(cand.c_str(), cx, cy, chipScale,
+                      sel ? kFocTxtR : accR, sel ? kFocTxtG : accG,
+                      sel ? kFocTxtB : accB, fade);
++            if (keyZones && !mOsk.miniOpen) {
++                mTouch.tap(TouchRect{cx - 6.0f * b.sf, cy - 3.0f * b.sf,
++                                     tw + 12.0f * b.sf, FONT_CHAR_H * chipScale + 6.0f * b.sf},
++                           [this, i, cand]() {
++                    if (!mOskActive || mOsk.closing || mOsk.miniOpen
++                        || i >= (int)mOsk.candidates.size() || mOsk.candidates[i] != cand) return;
++                    mOsk.inAction = false; mOsk.inLang = false;
++                    mOsk.inCandidateBar = true; mOsk.candFocus = i;
++                    oskAPress();
++                    mDisplayDirty = true;
++                });
++            }
+             cx += tw + 18.0f * b.sf;
+         }
+     }
+@@ -1637,14 +1473,6 @@ void NanoMenu::renderOsk() {
+         }
+     }
+ 
+-    // Language badge (top-right of the panel).
+-    {
+-        float ls = 1.5f * b.sf;
+-        float lw = measureText(mOsk.langLabel, ls);
+-        drawText(mOsk.langLabel, b.panelX + b.panelW - lw - 12.0f * b.sf,
+-                 b.previewY, ls, 0.45f, 0.78f, 1.0f, 0.9f * fade);
+-    }
+-
+     // Helper: draw a single key cap (rounded) + its label/glyph.
+     auto drawKeyCap = [&](const OskKey& key, float x, float y, float w, float h,
+                           bool focused, float dim) {
+@@ -1671,14 +1499,14 @@ void NanoMenu::renderOsk() {
+             text = (key.glyph == GLYPH_DELETE) ? std::string("\xc3\x97") // U+00D7 multiply -> backspace
+                  : glyphFor(key.glyph, mOsk.shift);
+             bool isMode = (key.glyph == GLYPH_SYMBOLS || key.glyph == GLYPH_ALPHABET);
+-            scale = (isMode ? 1.35f : 1.7f) * b.sf;
++            scale = (isMode ? 1.35f : 1.7f) * b.ks;
+             if (isAccentShift) { tr = 1.0f; tg = 1.0f; tb = 1.0f; }
+             else if (focused)  { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
+             else               { tr = kTxtR; tg = kTxtG; tb = kTxtB; }
+         } else {
+             text = key.label ? key.label : "";
+             if (key.caseFoldable && mOsk.shift != SHIFT_OFF) text = utf8Upper(text);
+-            scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.sf;
++            scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.ks;
+             if (focused) { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
+             else         { tr = kTxtR; tg = kTxtG; tb = kTxtB; }
+         }
+@@ -1689,7 +1517,7 @@ void NanoMenu::renderOsk() {
+                          cx - s * 0.15f, cy + s * 0.78f, tr, tg, tb, dim * fade);
+             drawRoundedRect(cx - s * 0.15f, cy - s * 0.55f, s * 1.15f, s * 1.10f,
+                             s * 0.22f, tr, tg, tb, dim * fade);
+-            float xs = 0.85f * b.sf;
++            float xs = 0.85f * b.ks;
+             float xw = measureText("\xc3\x97", xs);
+             drawText("\xc3\x97", cx + s * 0.18f - xw / 2.0f,
+                      cy - FONT_CHAR_H * xs / 2.0f, xs, capR, capG, capB, dim * fade);
+@@ -1703,7 +1531,7 @@ void NanoMenu::renderOsk() {
+         if (key.code >= '0' && key.code <= '9' && key.glyph == GLYPH_NONE) {
+             static const char kSup[] = ")!@#$%^&*(";
+             char sup[2] = { kSup[key.code - '0'], 0 };
+-            float ss = 1.0f * b.sf;
++            float ss = 1.0f * b.ks;
+             float sw = measureText(sup, ss);
+             drawText(sup, bx + bw - sw - 4.0f * b.sf, by + 3.0f * b.sf, ss,
+                      focused ? kFocTxtR : 0.60f, focused ? kFocTxtG : 0.64f,
+@@ -1713,15 +1541,34 @@ void NanoMenu::renderOsk() {
+ 
+     // --- Key caps (dark rounded) ---
+     float dimAll = mOsk.miniOpen ? 0.28f : 1.0f;
++    // The touch keyboard has no focus; the key under the finger lights up instead.
++    float fingerX = -1.0f, fingerY = -1.0f;
++    if (b.touch && mTouchDown && !touchMapRaw(mTouchRawX, mTouchRawY, fingerX, fingerY)) fingerX = fingerY = -1.0f;
+     for (int r = 0; r < kb->rowCount; r++) {
+         const OskRow& row = kb->rows[r];
+         for (int c = 0; c < row.keyCount; c++) {
+             const OskKey& key = row.keys[c];
+             float x, y, w, h;
+             keyRect(b, key.fx, key.fw, row.fy, row.fh, x, y, w, h);
+-            bool focused = (!mOsk.inAction && !mOsk.miniOpen &&
+-                            r == mOsk.focusRow && c == mOsk.focusCol);
++            bool focused = b.touch
++                ? (!mOsk.miniOpen && fingerX >= x && fingerX < x + w && fingerY >= y && fingerY < y + h)
++                : (!mOsk.inAction && !mOsk.inLang && !mOsk.miniOpen &&
++                   r == mOsk.focusRow && c == mOsk.focusCol);
+             drawKeyCap(key, x, y, w, h, focused, dimAll);
++            if (keyZones && !mOsk.miniOpen) {
++                // Tap types the key; a long press opens its accent popup.
++                auto onKey = [this, kb, r, c](bool hold) {
++                    if (!mOskActive || mOsk.closing || mOsk.miniOpen || oskCurrentKb() != kb) return;
++                    mOsk.inAction = false; mOsk.inLang = false; mOsk.inCandidateBar = false;
++                    mOsk.focusRow = r; mOsk.focusCol = c;
++                    if (hold) oskOpenPopup(kb->rows[r].keys[c]);
++                    else      oskActivateKey(kb->rows[r].keys[c]);
++                    mDisplayDirty = true;
++                };
++                mTouch.tap(TouchRect{x, y, w, h}, [onKey]() { onKey(false); },
++                           key.popupIndex >= 0 ? TouchZones::Action([onKey]() { onKey(true); })
++                                               : TouchZones::Action());
++            }
+         }
+     }
+ 
+@@ -1737,11 +1584,19 @@ void NanoMenu::renderOsk() {
+             keyRect(b, fx, cell.fw, orow.fy, orow.fh, x, y, w, h);
+             float bx = x + keyGap, by = y + keyGap, bw = w - 2 * keyGap, bh = h - 2 * keyGap;
+             bool sel = (i == mOsk.miniFocus);
++            if (keyZones) {
++                mTouch.tap(TouchRect{x, y, w, h}, [this, popup = mOsk.miniPopupIndex, i]() {
++                    if (!mOskActive || mOsk.closing || !mOsk.miniOpen || mOsk.miniPopupIndex != popup) return;
++                    mOsk.miniFocus = i;
++                    oskCommitPopupCell();
++                    mDisplayDirty = true;
++                });
++            }
+             if (sel) drawRoundedRect(bx, by, bw, bh, keyRad, 0.96f, 0.97f, 0.99f, 0.97f * fade);
+             else     drawRoundedRect(bx, by, bw, bh, keyRad, 0.20f, 0.24f, 0.30f, 0.96f * fade);
+             std::string text = cell.label ? cell.label : "";
+             if (cell.caseFoldable && mOsk.shift != SHIFT_OFF) text = utf8Upper(text);
+-            float scale = 1.85f * b.sf;
++            float scale = 1.85f * b.ks;
+             float tw = measureText(text.c_str(), scale);
+             float th = FONT_CHAR_H * scale;
+             if (sel) drawText(text.c_str(), bx + (bw - tw) / 2.0f, by + (bh - th) / 2.0f,
+@@ -1755,7 +1610,7 @@ void NanoMenu::renderOsk() {
+     {
+         const char* actLabel = trDyn(mOskPasswordCallback ? "Enter" : "Search");
+         float scale = 1.6f * b.sf;
+-        bool foc = mOsk.inAction;
++        bool foc = mOsk.inAction && !b.touch;
+         if (foc) drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
+                                  0.96f, 0.97f, 0.99f, 0.97f * fade);
+         else     drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
+@@ -1766,17 +1621,89 @@ void NanoMenu::renderOsk() {
+                           scale, kFocTxtR, kFocTxtG, kFocTxtB, fade);
+         else     drawText(actLabel, b.actX + (b.actW - tw) / 2.0f, b.actY + (b.actH - th) / 2.0f,
+                           scale, oskAtc, oskAtc, oskAtc, fade);   // legible on a light Minima accent
++        if (keyZones && !mOsk.miniOpen) {
++            mTouch.tap(TouchRect{b.actX, b.actY, b.actW, b.actH}, [this]() {
++                if (!mOskActive || mOsk.closing || mOsk.miniOpen) return;
++                mOsk.inAction = true; mOsk.inLang = false; mOsk.inCandidateBar = false;
++                oskConfirm();
++                mDisplayDirty = true;
++            });
++        }
+     }
+ 
+-    // --- Footer / help line ---
++    // --- Language button (below the action button): the active language; A cycles it ---
+     {
++        float scale = 1.6f * b.sf;
++        bool foc = mOsk.inLang && !b.touch;
++        if (foc) drawRoundedRect(b.langX, b.langY, b.langW, b.langH, keyRad,
++                                 0.96f, 0.97f, 0.99f, 0.97f * fade);
++        else     drawRoundedRect(b.langX, b.langY, b.langW, b.langH, keyRad,
++                                 kBgR, kBgG, kBgB, kBgA * fade);
++        float tw = measureText(mOsk.langLabel, scale);
++        float th = FONT_CHAR_H * scale;
++        float lr = foc ? kFocTxtR : kTxtR, lg = foc ? kFocTxtG : kTxtG, lb = foc ? kFocTxtB : kTxtB;
++        drawText(mOsk.langLabel, b.langX + (b.langW - tw) / 2.0f, b.langY + (b.langH - th) / 2.0f,
++                 scale, lr, lg, lb, fade);
++        if (keyZones && !mOsk.miniOpen) {
++            mTouch.tap(TouchRect{b.langX, b.langY, b.langW, b.langH}, [this]() {
++                if (!mOskActive || mOsk.closing || mOsk.miniOpen) return;
++                mOsk.inLang = true; mOsk.inAction = false; mOsk.inCandidateBar = false;
++                oskCycleLanguage(1);
++                mDisplayDirty = true;
++            });
++        }
++    }
++
++    // --- Touch / controller keyboard toggle ---
++    {
++        float tx, ty, tw, th;
++        const char* label = oskToggleRect(b, tx, ty, tw, th);
++        drawRoundedRect(tx, ty, tw, th, keyRad, kBgR, kBgG, kBgB, kBgA * fade);
++        const float scale = 1.5f * b.sf;
++        drawText(label, tx + (tw - measureText(label, scale)) / 2.0f, ty + (th - FONT_CHAR_H * scale) / 2.0f,
++                 scale, kTxtR, kTxtG, kTxtB, fade);
++        if (keyZones && !mOsk.miniOpen) {
++            mTouch.tap(TouchRect{tx, ty, tw, th}, [this]() {
++                if (!mOskActive || mOsk.closing || mOsk.miniOpen) return;
++                oskSetTouch(!mOsk.touch);
++            });
++        }
++    }
++
++    // --- Footer / help line (the controller keyboard) ---
++    if (!b.touch) {
+         float fScale = 1.35f * b.sf;
+-        const char* footer = trDyn(mOskPasswordCallback
+-            ? "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Sel:Lang  Start:Enter  B:Cancel"
+-            : "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Sel:Lang  Start:Search  B:Cancel");
+-        float fw = measureText(footer, fScale);
+-        drawText(footer, b.panelX + b.panelW / 2.0f - fw / 2.0f, b.footerY, fScale,
+-                 0.58f, 0.60f, 0.68f, 0.80f * fade);
++        const std::string footerText = trDyn(mOskPasswordCallback
++            ? "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Start:Enter  B:Cancel"
++            : "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Start:Search  B:Cancel");
++        const float fw = measureText(footerText.c_str(), fScale);
++        const float fx = b.panelX + b.panelW / 2.0f - fw / 2.0f;
++        // What each prompt's button does in the key handler (X erases, Y pastes), by its letter.
++        static const struct { const char* id; uint16_t code; } kPrompts[] = {
++            {"A", BTN_SOUTH}, {"X", BTN_NORTH}, {"Y", BTN_WEST}, {"L", BTN_TL},
++            {"R", BTN_TR}, {"Start", BTN_START}, {"B", BTN_EAST},
++        };
++        // Each prompt (the runs between double spaces) is drawn where it sits in the centred line,
++        // so it can be its own button.
++        size_t pos = 0;
++        while (pos < footerText.size()) {
++            size_t end = footerText.find("  ", pos);
++            if (end == std::string::npos) end = footerText.size();
++            const std::string seg = footerText.substr(pos, end - pos);
++            const float sx = fx + measureText(footerText.substr(0, pos).c_str(), fScale);
++            drawText(seg.c_str(), sx, b.footerY, fScale, 0.58f, 0.60f, 0.68f, 0.80f * fade);
++            if (keyZones) {
++                const std::string id = seg.substr(0, seg.find(':'));
++                for (const auto& p : kPrompts) {
++                    if (id != p.id) continue;
++                    touchButtonZone(p.code, TouchRect{sx, b.footerY, measureText(seg.c_str(), fScale),
++                                                      FONT_CHAR_H * fScale});
++                    break;
++                }
++            }
++            pos = footerText.find_first_not_of(' ', end);
++            if (pos == std::string::npos) break;
++        }
+     }
+     mTextOutlineMode = oskPrevOutline;
+ }
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.h b/frameworks/base/cmds/gammaos-nano/NanoOsk.h
+index d33246ab732..3f48e1637e6 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoOsk.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.h
+@@ -33,6 +33,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "NanoBidi.h"         // nanoTextIsRtl / nanoTextHasRtl / nanoBidiVisual
+ #include "NanoOskTypes.h"
+ 
+ namespace android {
+@@ -60,6 +61,7 @@ struct OskBox {
+     float kbX, kbY, kbW, kbH;       // keyboard grid rect
+     float keyPx;                    // one key-cell width in pixels
+     float actX, actY, actW, actH;   // action (Done/Search) button rect
++    float langX, langY, langW, langH; // language button rect, below the action button
+     bool  actBelow;                 // action button stacked below grid (portrait)
+     float previewX, previewY;       // top-left of the text-preview line
+     bool  promptLine;               // a field prompt is drawn on its own line above the preview
+@@ -67,6 +69,9 @@ struct OskBox {
+     float footerY;                  // baseline y for the help footer
+     float panelX, panelY, panelW, panelH; // full translucent panel background
+     bool  portrait;
++    bool  touch;                    // the touch keyboard: full width, big keys, no focus or footer
++    float ks;                       // key label scale factor (sf, larger on the touch keyboard)
++    float tbY, tbH;                 // touch keyboard: the bar above the keys (toggle, language, action)
+ };
+ 
+ // ---------------------------------------------------------------------------
+@@ -167,10 +172,12 @@ struct NanoOskState {
+     int      candFocus       = -1;           // focused candidate index
+     bool     inCandidateBar  = false;        // D-pad focus is on the candidate bar
+     bool     inAction        = false;        // D-pad focus is on the Done/Search button
++    bool     inLang          = false;        // D-pad focus is on the language button
+ 
+     // Show/hide fade transition.
+     float    anim            = 0.0f;         // 0 = hidden, 1 = fully shown
+     bool     closing         = false;        // fading out toward hide
++    bool     touch           = false;        // the touch keyboard (opened by a touch), not the controller one
+ 
+     void resetForOpen() {
+         page = PAGE_ABC;
+@@ -185,7 +192,7 @@ struct NanoOskState {
+         aPressRow = -1; aPressCol = -1;
+         caret = 0;
+         candidates.clear(); candFocus = -1; inCandidateBar = false;
+-        inAction = false;
++        inAction = false; inLang = false;
+         anim = 0.0f; closing = false;
+     }
+ };
+@@ -195,26 +202,6 @@ struct NanoOskState {
+ // Returns qwerty_eu / sym_eu for anything unmatched.
+ OskLayoutChoice oskPickLayout(const char* code, const char* region);
+ 
+-// ---------------------------------------------------------------------------
+-// Bidirectional text for display (implemented in NanoOsk.cpp, used by the
+-// glyph renderer in NanoMenuRender.cpp for every drawn string).
+-// ---------------------------------------------------------------------------
+-
+-// True when the first strong-direction codepoint of the UTF-8 string is an
+-// Arabic/Hebrew letter, i.e. the string reads right-to-left as a whole. Used
+-// for caret placement and field alignment decisions (digits and punctuation
+-// are direction-neutral and skipped).
+-bool nanoTextIsRtl(const char* s);
+-
+-// Logical order -> visual order for the glyph renderer: Arabic contextual
+-// shaping (presentation forms + lam-alef ligatures, ZWJ/ZWNJ aware), RTL run
+-// reversal with embedded Latin/digit runs kept left-to-right, paired-bracket
+-// mirroring inside RTL runs, and stripping of zero-width joiner/direction
+-// codepoints (no bundled font has glyphs for them, so they would render as
+-// '?' boxes). Returns the input unchanged when it contains neither RTL nor
+-// zero-width codepoints.
+-std::string nanoBidiVisual(const std::string& s);
+-
+ } // namespace android
+ 
+ #endif // GAMMAOS_NANO_OSK_H
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
+index 58a8a1d6c20..d24c641c6dc 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
+@@ -39,6 +39,7 @@
+ #include <android/log.h>
+ 
+ #include <sys/stat.h>
++#include <sys/statvfs.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+@@ -54,6 +55,8 @@
+ #include <string>
+ #include <vector>
+ 
++#include <ziparchive/zip_archive.h>
++
+ #define NOC_TAG "GammaOSNano"
+ #define NOC_I(...) __android_log_print(ANDROID_LOG_INFO, NOC_TAG, __VA_ARGS__)
+ #define NOC_W(...) __android_log_print(ANDROID_LOG_WARN, NOC_TAG, __VA_ARGS__)
+@@ -77,6 +80,7 @@ static const char* kDefaultServerUrl =
+ 
+ static const char* kOtaDir      = "/data/gammaos_ota";
+ static const char* kPackageDir  = "/data/gammaos_ota/package";
++const char* const kOtaPackageDir = kPackageDir;
+ 
+ // -----------------------------------------------------------------------------
+ // Tiny hand-rolled JSON scanning. The manifest is small and flat; we only need
+@@ -252,6 +256,10 @@ static void mkdirs(const std::string& path) {
+ 
+ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+     info = OtaUpdateInfo{};
++    if (!kOnlineOtaEnabled) {
++        NOC_W("ota: online update check is disabled in this build");
++        return false;
++    }
+ 
+     // Current build identity.
+     std::string device  = android::base::GetProperty(kPropGammaDevice, "");
+@@ -446,8 +454,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+         // 1) timestamp: newer than current, unless downgrading is allowed.
+         bool tsOk = allowDowngrade || (entryDate > curDate);
+         // 2) version: entry version must NOT be older than the current version
+-        //    (String.compareTo >= 0). This is the GammaOS-relaxed rule.
+-        bool verOk = (strcmp(sVersion.c_str(), cmpVersion.c_str()) >= 0);
++        //    (numerically per dotted part, so 1.10 is not older than 1.9). This is the
++        //    GammaOS-relaxed rule.
++        bool verOk = otaCompareVersions(sVersion, cmpVersion) >= 0;
+         // 3) romtype must match the current release type, case-insensitive.
+         bool typeOk = !curReleaseType.empty() &&
+                       (strcasecmp(sRomtype.c_str(), curReleaseType.c_str()) == 0);
+@@ -487,6 +496,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+         if (progress) progress(pct, phase);
+     };
+ 
++    if (!kOnlineOtaEnabled) {
++        NOC_E("ota: online update download is disabled in this build");
++        report(0, "Download failed");
++        return false;
++    }
++
+     if (info.url.empty() || info.filename.empty()) {
+         NOC_E("ota: download requested with empty url/filename");
+         report(0, "Invalid update");
+@@ -635,4 +650,137 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+     return true;
+ }
+ 
++// ---- Storage-media package: unpacked to the private folder before it is confirmed --------
++
++// A zip member name that stays inside the package folder.
++static bool safeMemberName(const std::string& n) {
++    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
++        return false;
++    size_t i = 0;
++    while (i <= n.size()) {
++        size_t e = n.find('/', i);
++        if (e == std::string::npos) e = n.size();
++        const std::string seg = n.substr(i, e - i);
++        if (seg == "..") return false;
++        i = e + 1;
++    }
++    return true;
++}
++
++namespace {
++struct UnpackSink {
++    int fd;
++    uint64_t done, total;
++    const std::function<bool()>* cancelled;
++    const std::function<void(int)>* progress;
++    int lastPct;
++    bool stopped;
++};
++}  // namespace
++
++static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
++    UnpackSink& s = *static_cast<UnpackSink*>(cookie);
++    if (*s.cancelled && (*s.cancelled)()) { s.stopped = true; return false; }
++    size_t off = 0;
++    while (off < len) {
++        const ssize_t n = write(s.fd, buf + off, len - off);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) return false;
++        off += (size_t)n;
++    }
++    s.done += len;
++    const int pct = s.total ? (int)(s.done * 100 / s.total) : 100;
++    if (pct != s.lastPct && *s.progress) { s.lastPct = pct; (*s.progress)(pct); }
++    return true;
++}
++
++OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<bool()>& cancelled,
++                                 const std::function<void(int)>& progress) {
++    OtaUnpackStatus st;
++    ZipArchiveHandle za = nullptr;
++    // The archive stays open on one descriptor for the whole copy, so a file renamed over the
++    // chosen path meanwhile is not read.
++    if (OpenArchive(zip.c_str(), &za) != 0) {
++        CloseArchive(za);
++        st.result = OtaUnpackResult::Invalid;
++        return st;
++    }
++    struct Member { ZipEntry64 e; std::string name; };
++    std::vector<Member> members;
++    uint64_t total = 0;
++    bool manifest = false, bad = false;
++    void* cookie = nullptr;
++    if (StartIteration(za, &cookie) == 0) {
++        Member m;
++        int32_t r;
++        while ((r = Next(cookie, &m.e, &m.name)) == 0) {
++            if (!m.name.empty() && m.name.back() == '/') continue;   // folders are made as needed
++            if (!safeMemberName(m.name)) { bad = true; break; }
++            if (m.name == "manifest.json") manifest = true;
++            total += m.e.uncompressed_length;
++            members.push_back(m);
++        }
++        if (r < -1) bad = true;
++        EndIteration(cookie);
++    } else {
++        bad = true;
++    }
++    if (bad || !manifest) {
++        NOC_W("ota: %s is not an update package", zip.c_str());
++        CloseArchive(za);
++        st.result = OtaUnpackResult::Invalid;
++        return st;
++    }
++
++    otaRemovePackage();
++    mkdir(kOtaDir, 0700);
++    chmod(kOtaDir, 0700);
++    mkdir(kPackageDir, 0700);
++    struct statvfs vfs{};
++    const uint64_t margin = 64ull << 20;   // room for the flasher's log and staging files
++    if (statvfs(kOtaDir, &vfs) == 0) {
++        const uint64_t avail = (uint64_t)vfs.f_bavail * vfs.f_frsize;
++        if (total + margin > avail) {
++            CloseArchive(za);
++            st.result = OtaUnpackResult::NoSpace;
++            st.needBytes = total + margin;
++            st.freeBytes = avail;
++            return st;
++        }
++    }
++
++    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false};
++    bool ok = true;
++    for (const Member& m : members) {
++        const std::string out = std::string(kPackageDir) + "/" + m.name;
++        for (size_t sl = out.find('/', strlen(kPackageDir) + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
++            mkdir(out.substr(0, sl).c_str(), 0700);
++        sink.fd = open(out.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++        if (sink.fd < 0) { ok = false; break; }
++        const int32_t r = ProcessZipEntryContents(za, &m.e, unpackWrite, &sink);
++        const bool closed = close(sink.fd) == 0;
++        if (r != 0 || !closed) { ok = false; break; }
++    }
++    CloseArchive(za);
++    if (ok) sync();
++    if (!ok) {
++        otaRemovePackage();
++        st.result = sink.stopped ? OtaUnpackResult::Cancelled : OtaUnpackResult::Failed;
++        if (!sink.stopped) NOC_E("ota: could not unpack %s", zip.c_str());
++        return st;
++    }
++    NOC_I("ota: unpacked %s (%llu bytes) to %s", zip.c_str(), (unsigned long long)total, kPackageDir);
++    st.result = OtaUnpackResult::Ok;
++    return st;
++}
++
++void otaRemovePackage() {
++    removeTree(kPackageDir);
++}
++
++void otaDropStalePackage() {
++    if (android::base::GetProperty("init.svc.gammaos-ota", "") == "running") return;
++    if (fileExists(kPackageDir)) removeTree(kPackageDir);
++}
++
+ }  // namespace nano
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
+index 6c78937b8e5..387ee3d9b81 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
+@@ -30,12 +30,19 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <string>
+ #include <cstdint>
++#include <cstdlib>
+ #include <functional>
+ 
+ namespace nano {
+ 
++// Off until Thimsy has its own update server (the GammaOS one above is kept in NanoOtaCheck.cpp
++// for then). While off, nano never contacts an update server: the two calls below fail without
++// doing anything, and System Update goes straight to choosing a package from storage media.
++constexpr bool kOnlineOtaEnabled = false;
++
+ struct OtaUpdateInfo {
+     bool        available = false;      // a build newer than current exists for this device/variant
+     std::string version;                // e.g. "1.3.2"
+@@ -57,4 +64,54 @@ bool otaCheckForUpdate(OtaUpdateInfo& info);
+ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+                          const std::function<void(int, const char*)>& progress);
+ 
++// Compare dotted versions numerically, part by part ("1.10" is newer than "1.9"; "1.2" equals
++// "1.2.0"). A part's leading digits are its number; what follows them ("1.3b") breaks a tie as
++// text. Returns <0, 0 or >0.
++inline int otaCompareVersions(const std::string& a, const std::string& b) {
++    size_t i = 0, j = 0;
++    while (i < a.size() || j < b.size()) {
++        const size_t ie = std::min(a.find('.', i), a.size()), je = std::min(b.find('.', j), b.size());
++        const std::string pa = i < a.size() ? a.substr(i, ie - i) : std::string();
++        const std::string pb = j < b.size() ? b.substr(j, je - j) : std::string();
++        size_t da = 0, db = 0;
++        while (da < pa.size() && pa[da] >= '0' && pa[da] <= '9') da++;
++        while (db < pb.size() && pb[db] >= '0' && pb[db] <= '9') db++;
++        // Compared as digit strings, so a part longer than an integer cannot overflow.
++        std::string na = pa.substr(0, da), nb = pb.substr(0, db);
++        na.erase(0, std::min(na.find_first_not_of('0'), na.size()));
++        nb.erase(0, std::min(nb.find_first_not_of('0'), nb.size()));
++        if (na.size() != nb.size()) return na.size() < nb.size() ? -1 : 1;
++        if (int c = na.compare(nb)) return c < 0 ? -1 : 1;
++        if (int c = pa.compare(da, std::string::npos, pb, db, std::string::npos)) return c < 0 ? -1 : 1;
++        i = ie + 1;
++        j = je + 1;
++    }
++    return 0;
++}
++
++// The private, root-only folder an update package is unpacked into before it is confirmed and
++// flashed (the flasher reads it as a pre-extracted package and checks every image against its
++// manifest.json). A package on storage media could otherwise be replaced between the check
++// shown to the user and the flash.
++extern const char* const kOtaPackageDir;
++
++enum class OtaUnpackResult { Ok, NoSpace, Invalid, Cancelled, Failed };
++struct OtaUnpackStatus {
++    OtaUnpackResult result = OtaUnpackResult::Failed;
++    uint64_t needBytes = 0;   // NoSpace: what the unpacked package needs
++    uint64_t freeBytes = 0;   // NoSpace: what /data has
++};
++
++// Unpack zip into kOtaPackageDir, replacing what is there. progress gets 0..100; cancelled is
++// polled and stops the copy. On anything but Ok the folder is left empty. Worker thread only.
++OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<bool()>& cancelled,
++                                 const std::function<void(int)>& progress);
++
++// Delete kOtaPackageDir's contents.
++void otaRemovePackage();
++
++// Startup: delete a package a failed or abandoned update left behind, unless the flasher is
++// running (it may still be reading it).
++void otaDropStalePackage();
++
+ }  // namespace nano
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h
+new file mode 100644
+index 00000000000..e7953199211
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h
+@@ -0,0 +1,144 @@
++// One Nano overlay at a time over a game (single53, owner decision 2026-12-16): "only a single overlay
++// should be allowed at a time. If in a quick menu, you have to exit the quick menu to load the button
++// map, or the apps menu, ect."
++//
++// While an overlay is up over a game (the Quick Menu, Applications, the button map, the app's keyboard,
++// a pop-up), the chord or hotkey that opens a different overlay does nothing: its press is swallowed
++// (it never reaches the game either) and the user closes the current overlay first. Each overlay's own
++// chord still closes it (Anbernic the Quick Menu, Anbernic + Start Applications, Anbernic + the Button
++// Map Button the map). A dialog (Close Game?) belongs to the menu it is on: Anbernic still cancels it and
++// closes the Quick Menu. The 3 s Back hold is not a chord: it closes everything (owner rule).
++//
++// Before this, the Button Map opened over the Quick Menu and Applications over it, each needing its own
++// close; a second close press then landed on the Quick Menu's Close Game row (build 52 Flycast) and the
++// game stayed paused under Nano's home ("fails to restart the game when both are closed").
++//
++// At Nano's own home (no game behind it) nothing changes: the menus there are the home, not overlays.
++// Dual Screen over a game is the same rule (a touch-only Quick Menu is an overlay too).
++//
++// No Android calls: Android's Nano and the Linux build (nanoplat) can share it. Asked only when a chord
++// is pressed (no per-frame cost).
++#pragma once
++
++#include <cstdint>
++
++namespace nanogate {
++
++// What is up over a game, the one that decides.
++enum class Up : uint8_t {
++    None,          // the layer is up for nothing a chord could stack on (the PSP clock), or no layer
++    QuickMenu,     // the Quick Menu (and a dialog or screen opened from it)
++    Applications,  // the Applications view raised by its own chord (Anbernic + Start over the game)
++    OtherMenu,     // the Quick Menu's overlay moved to another of Nano's categories (still the same overlay)
++    ButtonMap,     // the button map
++    Keyboard,      // the app's keyboard (Nano's keyboard over the app)
++    Prompt,        // a Nano pop-up
++};
++
++// The chord or hotkey pressed.
++enum class Chord : uint8_t {
++    QuickMenu,     // the Anbernic button (or Start + Select, or the hotkey combo) released alone
++    Applications,  // Anbernic + Start
++    ButtonMap,     // Anbernic + the Button Map Button (or the pair + it)
++};
++
++enum class Verdict : uint8_t {
++    Open,     // nothing in the way: open it as before
++    Close,    // its own overlay is up: the chord closes it (as before)
++    Swallow,  // another overlay is up: nothing opens, the press is taken
++    Yield,    // a pop-up yields to the Quick Menu (it waits while the menu shows; already one at a time)
++};
++
++// What Nano has up, as flags (NanoMenu's state).
++struct State {
++    bool overGame = false;      // the layer is up over a running app (not Nano's home)
++    bool buttonMap = false;     // bmapActive()
++    bool prompt = false;        // a pop-up is up
++    bool keyboard = false;      // Nano's keyboard for a text field that is not the Applications grid's own
++    bool applications = false;  // applicationsViewOpen() and raised by its own chord (mAppsSummoned)
++    bool quickMenu = false;     // quickMenuOpen()
++    bool menuShown = false;     // Nano's menu is drawn on the layer (not deferred for a pop-up or the map alone)
++};
++
++inline Up current(const State& s) {
++    if (!s.overGame) return Up::None;
++    if (s.buttonMap) return Up::ButtonMap;
++    if (s.prompt) return Up::Prompt;
++    if (s.keyboard) return Up::Keyboard;
++    if (s.applications) return Up::Applications;
++    if (s.quickMenu) return Up::QuickMenu;
++    if (s.menuShown) return Up::OtherMenu;
++    return Up::None;
++}
++
++inline Verdict gate(Up up, Chord c) {
++    switch (up) {
++        case Up::None:
++            return Verdict::Open;
++        case Up::QuickMenu:
++            return c == Chord::QuickMenu ? Verdict::Close : Verdict::Swallow;
++        case Up::Applications:
++            return c == Chord::Applications ? Verdict::Close : Verdict::Swallow;
++        case Up::ButtonMap:
++            return c == Chord::ButtonMap ? Verdict::Close : Verdict::Swallow;
++        case Up::OtherMenu:
++            // The Anbernic button brings the same overlay back to its Quick Menu (as before); nothing else opens.
++            return c == Chord::QuickMenu ? Verdict::Open : Verdict::Swallow;
++        case Up::Keyboard:
++            return Verdict::Swallow;   // close the keyboard first (B / Back)
++        case Up::Prompt:
++            return c == Chord::QuickMenu ? Verdict::Yield : Verdict::Swallow;
++    }
++    return Verdict::Swallow;
++}
++
++inline Verdict gate(const State& s, Chord c) {
++    return gate(current(s), c);
++}
++
++// For the logs.
++inline const char* upName(Up up) {
++    switch (up) {
++        case Up::None: return "nothing";
++        case Up::QuickMenu: return "the Quick Menu";
++        case Up::Applications: return "Applications";
++        case Up::OtherMenu: return "Nano's menu";
++        case Up::ButtonMap: return "the button map";
++        case Up::Keyboard: return "the keyboard";
++        case Up::Prompt: return "a pop-up";
++    }
++    return "?";
++}
++
++inline const char* chordName(Chord c) {
++    switch (c) {
++        case Chord::QuickMenu: return "Quick Menu";
++        case Chord::Applications: return "Applications";
++        case Chord::ButtonMap: return "Button Map";
++    }
++    return "?";
++}
++
++// Whether a new Nano pop-up waits (system_server asks again every second) for what is up over a game:
++// Applications, another of Nano's categories or the button map, as it already waits for the Quick Menu
++// (quickMenuShowing, which also knows a parked menu) and the keyboard (mOskActive). Otherwise a pop-up
++// drawn over Applications would be two layers on screen, and the Anbernic button would then swap
++// Applications for the Quick Menu under it (armsnd53 review). nullptr: it does not wait for this.
++inline const char* popUpWaitsFor(Up up) {
++    switch (up) {
++        case Up::Applications:
++        case Up::OtherMenu:
++        case Up::ButtonMap:
++            return upName(up);
++        default:
++            return nullptr;
++    }
++}
++
++// The chord a PhoneWindowManager summon (sys.gammaos.nano.qs_summon) stands for: 1 the Quick Menu,
++// 2 Applications, 3 the button map.
++inline Chord chordForSummon(int summon) {
++    return summon == 3 ? Chord::ButtonMap : summon == 2 ? Chord::Applications : Chord::QuickMenu;
++}
++
++}  // namespace nanogate
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
 new file mode 100644
 index 00000000000..6fc14383e6d

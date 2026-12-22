@@ -1,0 +1,84 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Starts hakuX for Thimsy (CU-HAKUX-LINUX-2; mods/emulators/hakux.json's and hakux-app.json's argv[0]).
+#
+# Run by the launch as the game's user. It
+#   1. gives hakuX the games folders of this start in HAKUX_GAMES: ROMs/xbox of internal storage and of every
+#      mounted drive, the ones there. Nothing is written in hakuX's settings: a drive taken out is no folder,
+#      and the folders added in hakuX stay as they are;
+#   2. keeps hakuX's savestates on the boot card's games drive, where Android's Move Emulator Files keeps them
+#      (emulator_config/hakux/native/states), by a link; the hard disk stays on internal storage on both builds
+#      (hakuxhdd-1). A states folder that already holds something is left as it is;
+#   3. on RK3566, turns Mesa's PanVK on for hakuX (CU-HAKUX-LINUX-5, as joey64-run does, CU-JOEY64-LINUX-9);
+#   4. execs /usr/bin/hakux with the game, so its exit code and the stage's SIGTERM are hakuX's own.
+#
+# Test seam (linux/tests/test_hakux_run.py): THIMSY_ROOT prefixes /run, /proc and /storage; a device sets none.
+set -u
+
+ROOT=${THIMSY_ROOT:-}
+HAKUX_HOME=${HAKUX_HOME:-/storage/.local/share/hakux}
+export HAKUX_HOME
+
+log() {
+	echo "hakux-run: $*" >&2
+}
+
+# "<device> <mount point>" of each drive mounted at /storage/<id>, by path.
+drives() {
+	local dev mnt fs opts rest
+	[ -r "$ROOT/proc/mounts" ] || return 0
+	while read -r dev mnt fs opts rest; do
+		case $mnt in /storage/*/* | /storage/.* | /storage/emulated | /storage/self) continue ;; /storage/?*) ;; *) continue ;; esac
+		echo "$dev $mnt"
+	done <"$ROOT/proc/mounts" | sort -k 2
+}
+
+# The boot card's games drive, as joey64's first-run.sh and Nano's Volumes take it: a partition of the boot
+# disk, writable by this user; the first by path. Nothing on an eMMC boot.
+games_drive() {
+	local disk= k v dev mnt pat
+	[ -r "$ROOT/run/thimsy/bootdisk" ] || return 1
+	while IFS='=' read -r k v; do
+		[ "$k" = BOOT_DISK ] && disk=$v
+	done <"$ROOT/run/thimsy/bootdisk"
+	case $disk in '' | */* | *[!A-Za-z0-9]*) return 1 ;; *[0-9]) pat="/dev/${disk}p" ;; *) pat="/dev/$disk" ;; esac
+	drives | while read -r dev mnt; do
+		case $dev in "$pat"[0-9]*) ;; *) continue ;; esac
+		case ${dev#"$pat"} in *[!0-9]*) continue ;; esac
+		[ -d "$ROOT$mnt" ] && [ -w "$ROOT$mnt" ] && [ ! -L "$ROOT$mnt" ] || continue
+		echo "$mnt"
+		break
+	done
+}
+
+games=
+for d in /storage/emulated/0 $(drives | while read -r dev mnt; do echo "$mnt"; done); do
+	[ -d "$ROOT$d/ROMs/xbox" ] && games=${games:+$games:}$d/ROMs/xbox
+done
+HAKUX_GAMES=$games
+export HAKUX_GAMES
+
+states=$ROOT$HAKUX_HOME/files/native/states
+drive=$(games_drive)
+if [ -n "$drive" ]; then
+	card=$drive/emulator_config/hakux/native/states
+	if [ -L "$states" ]; then
+		rm -f "$states"			# another card's, or this one's: made again
+	elif [ -d "$states" ]; then
+		rmdir "$states" 2>/dev/null || log "the savestates stay on internal storage: that folder holds some"
+	fi
+	if [ ! -e "$states" ]; then
+		mkdir -p "${states%/*}" "$ROOT$card" && ln -s "$card" "$states" ||
+			log "the savestates' folder on $drive can't be used"
+	fi
+elif [ -L "$states" ]; then
+	rm -f "$states"				# no games drive now: hakuX makes its own
+fi
+
+family=
+[ -r "$ROOT/run/thimsy/family" ] && read -r family <"$ROOT/run/thimsy/family"
+case $family in
+rk3566) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 && export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER ;;
+esac
+
+exec "${HAKUX_BIN:-/usr/bin/hakux}" "$@"

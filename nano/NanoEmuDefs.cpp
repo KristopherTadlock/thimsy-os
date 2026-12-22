@@ -506,7 +506,7 @@ bool parseBios(const njson::Value& v, std::vector<BiosTarget>* out, std::string*
         return false;
     }
     static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "yabasanshiro2",
-                                                 "seedlessds", "joey64"};
+                                                 "seedlessds", "joey64", "hakux", "hakux_c"};
     for (const njson::Value& b : v.arr) {
         if (!b.isObject() || !onlyKeys(b, {"slot", "dir", "no_card_dir"}, "bios", why)) {
             if (why->empty()) *why = "a bios target is not an object";

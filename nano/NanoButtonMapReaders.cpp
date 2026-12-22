@@ -4100,6 +4100,8 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
 
 ReadResult readHakuX(const ReaderEnv& env, const Context&) {
     ReadResult res;
+    // Linux's build: the same file under HAKUX_HOME, with SDL's button and axis numbers (CU-HAKUX-LINUX-3).
+    const bool sdl = !env.paths.hakuxFiles.empty();
     res.emulatorName = "hakuX";
     res.console = "xbox";
     static const std::pair<const char*, const char*> kXbox[] = {
@@ -4111,22 +4113,36 @@ ReadResult readHakuX(const ReaderEnv& env, const Context&) {
     njson::Value v;
     const njson::Value* bind = nullptr;
     std::string used;
-    static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
+    const std::string kHakuxControls =
+        (sdl ? env.paths.hakuxFiles : std::string("/data/data/com.rfandango.haku_x/files")) + "/controllers.json";
     const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
     if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
     if (gotFile && njson::parse(text, &v) && v.isObject()) {
         const njson::Value* profiles = v.find("profiles");
         char model[320];
         snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
-        for (const std::string& key : {"u:" + env.dev.descriptor, std::string(model)}) {
+        // Linux's unit key ends in the pad's own id, or its name when it has none, as Thimsy Gamepad: the pad in
+        // hand's id is not known here, so a profile of a unit with one shows only through its model's.
+        const std::string unit = sdl ? "u" + std::string(model).substr(1) : "u:" + env.dev.descriptor;
+        for (const std::string& key : {unit, std::string(model)}) {
             if (!profiles || key == "u:") continue;
             const njson::Value* pr = profiles->find(key);
             if (pr && pr->find("bind") && pr->find("bind")->isObject()) { bind = pr->find("bind"); used = key; break; }
         }
     }
-    auto parse = [](const std::string& s, std::vector<Input>* out, bool stickX, bool stickY, bool neg) {
+    auto parse = [sdl](const std::string& s, std::vector<Input>* out, bool stickX, bool stickY, bool neg) {
         if (s.size() < 2) return;
         int n;
+        if (sdl) {   // SDL_GamepadButton 0-14 (Sdl's order) and SDL_GamepadAxis: the sticks, then the triggers
+            const int dir = s.back() == '-' ? -1 : 1;
+            if (s[0] == 'k' && parseInt(s.substr(1), &n) && n >= 0 && n <= static_cast<int>(Sdl::DRight))
+                for (const Input& in : sdlInputs(static_cast<Sdl>(n))) addIn(out, in);
+            else if (s[0] == 'a' && s.size() == 3 && s[1] >= '0' && s[1] <= '3' && (s[2] == '+' || s[2] == '-'))
+                addIn(out, sdlStick(s[1] >= '2', (s[1] - '0') % 2 == 1, dir));
+            else if (s == "a4+" || s == "a5+")
+                for (const Input& in : sdlInputs(s[1] == '4' ? Sdl::LTrigger : Sdl::RTrigger)) addIn(out, in);
+            return;
+        }
         if (s[0] == 'k' && parseInt(s.substr(1), &n)) { addIn(out, Input::key(n)); return; }
         if (s[0] != 'a') return;
         const char last = s.back();
@@ -4142,6 +4158,22 @@ ReadResult readHakuX(const ReaderEnv& env, const Context&) {
     if (!bind) {
         res.source = Source::kDefaults;
         auto k = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
+        if (sdl) {   // the same positions (nc_pad_read_sdl)
+            static const std::pair<const char*, Sdl> kDefault[] = {
+                {"btn-a", Sdl::A}, {"btn-b", Sdl::B}, {"btn-x", Sdl::X}, {"btn-y", Sdl::Y},
+                {"btn-black", Sdl::RShoulder}, {"btn-white", Sdl::LShoulder}, {"btn-start", Sdl::Start},
+                {"btn-back", Sdl::Back}, {"btn-l3", Sdl::LStick}, {"btn-r3", Sdl::RStick},
+                {"btn-lt", Sdl::LTrigger}, {"btn-rt", Sdl::RTrigger}, {"dpad-up", Sdl::DUp},
+                {"dpad-down", Sdl::DDown}, {"dpad-left", Sdl::DLeft}, {"dpad-right", Sdl::DRight}};
+            for (const auto& d : kDefault) k(d.first, sdlInputs(d.second));
+            for (const bool right : {false, true}) {
+                const std::string s = right ? "stick-r:" : "stick-l:";
+                k((s + "up").c_str(), {sdlStick(right, true, -1)}); k((s + "down").c_str(), {sdlStick(right, true, 1)});
+                k((s + "left").c_str(), {sdlStick(right, false, -1)}); k((s + "right").c_str(), {sdlStick(right, false, 1)});
+            }
+            res.hotkeys.push_back({"hakuX menu", sdlInputs(Sdl::Guide)});
+            return res;
+        }
         k("btn-a", {Input::key(96)}); k("btn-b", {Input::key(97)}); k("btn-x", {Input::key(99)}); k("btn-y", {Input::key(100)});
         k("btn-black", {Input::key(103)}); k("btn-white", {Input::key(102)}); k("btn-start", {Input::key(108)});
         k("btn-back", {Input::key(109)}); k("btn-l3", {Input::key(106)}); k("btn-r3", {Input::key(107)});

@@ -767,8 +767,12 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 break;
             }
             case SLOT_AZAHAR: { std::string prefs, uri; appPrefsRead(P(appdef::kAzaharPrefs), &prefs, R); const std::string a = azaharDir(prefs, &uri); if (!a.empty()) b = at(a); break; }
-            case SLOT_HAKUX: b = P(kHakuxConsole); break;
-            case SLOT_HAKUX_C: b = P(kHakuxC); break;
+            case SLOT_HAKUX:
+            case SLOT_HAKUX_C:
+                // Linux: its definition's folders (CU-HAKUX-LINUX-4); Android: the app's own.
+                if (!(b = fixedDir(slotLayoutName(kind))).empty()) break;
+                b = P(kind == SLOT_HAKUX ? kHakuxConsole : kHakuxC);
+                break;
             case SLOT_SEEDLESSDS: {
                 // Linux: its definition's system folder (parity-17); Android: the app's own.
                 if (!(b = fixedDir("seedlessds")).empty()) break;
