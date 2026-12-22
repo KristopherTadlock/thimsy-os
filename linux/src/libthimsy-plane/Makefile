@@ -15,6 +15,8 @@
 #                   Refresh Rate Lock, the docked menu plane, the target line). UBSan only:
 #                   AddressSanitizer would itself call the hook's dlsym before the process is set up.
 #                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2
+#   make check-vkms  the library itself on vkms, the kernel's virtual display: the turned panels' picture
+#                   read back and compared pixel by pixel (tests/vkms/; as root, with vkms loaded)
 #   make clean
 #
 # The hook is C11 with no libstdc++ (overlay.md 10): it is loaded into arbitrary games. It links
@@ -56,7 +58,7 @@ RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
-.PHONY: all check check-shell clean guard
+.PHONY: all check check-shell check-vkms vkms-programs clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -156,6 +158,17 @@ else
 check-shell: guard
 	@echo "libthimsy-plane: no libdrm, GBM, EGL or GLES headers (pkg-config libdrm gbm egl glesv2): the shell test is skipped" >&2
 endif
+
+# ---- check-vkms: the library itself, with the real libdrm, GBM and Mesa, on the kernel's virtual display
+# (as root, after: modprobe vkms enable_overlay=1 enable_writeback=1); .github/workflows/turned-vkms.yml.
+$(O)/rel/turned_vkms: $(SRC)/tests/vkms/turned_vkms.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) -std=gnu11 $(WARN) -O1 -g -I$(SRC)/include $(SYS_CFLAGS) $< -ldrm -ldl -o $@
+
+vkms-programs: $(O)/rel/libthimsy-plane.so $(O)/rel/turned_vkms
+
+check-vkms: vkms-programs
+	bash $(SRC)/tests/vkms/run.sh $(O)/rel/turned_vkms $(O)/rel/libthimsy-plane.so $(O)/vkms
 
 clean:
 	rm -rf $(O)

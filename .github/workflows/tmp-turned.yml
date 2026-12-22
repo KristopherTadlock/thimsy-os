@@ -31,3 +31,5 @@ jobs:
       - name: Python tests
         if: always()
         run: python3 -m unittest discover -s linux/tests -p 'test_sdl_patch.py'
+  vkms:
+    uses: ./.github/workflows/turned-vkms.yml
