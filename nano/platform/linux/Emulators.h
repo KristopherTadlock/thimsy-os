@@ -138,7 +138,7 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
 extern const char kBiosManifestDir[];
 // romseed's "installed" on Linux (the EmulatorPaths seam's romSeedInstalled, C2): the definition
 // `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses.
-// RetroArch, Flycast and PPSSPP have both a Linux definition and a romseed writer (slice 2);
+// RetroArch, Flycast, PPSSPP (slice 2) and Joey64 have both a Linux definition and a romseed writer;
 // Mupen64Plus's definition stands for M64Plus FZ, whose library writer is Android-only.
 bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root,

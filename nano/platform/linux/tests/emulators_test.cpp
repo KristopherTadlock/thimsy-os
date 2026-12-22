@@ -575,13 +575,33 @@ TEST(RomSeedSettingsFile, Joey64sDataStoreWithPlainFolders) {
 // Only the ROM-seeding writers whose files the Linux build shares run here (CU-YABA2-LINUX-1):
 // YabaSanshiro 2's writer is Android's app library, and Nano is the library on Linux, so seedersOf
 // leaves it out; every other Android writer is inert the same way.
-TEST(RomSeedWriterOnPlatform, RetroArchFlycastAndPpssppOnly) {
+TEST(RomSeedWriterOnPlatform, RetroArchFlycastPpssppAndJoey64Only) {
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
-                            "org.ppsspp.ppssppgold"})
+                            "org.ppsspp.ppssppgold", "com.joeysretro.joey64"})
         EXPECT_TRUE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
     for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "org.dolphinemu.dolphinemu",
                             "io.github.lime3ds.android", "org.mupen64plusae.v3.fzurita", ""})
         EXPECT_FALSE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
+}
+
+// The menu asks romSeedWriterOnPlatform first (seedersOf), then romSeedSettingsFile: a package only the
+// second one knows is never seeded (as Joey64 once was). RetroArch is the one writer whose file
+// is the Launcher seam's.
+TEST(RomSeedWriterOnPlatform, EveryPackageWithASettingsFileHasAWriterAndTheOtherWayRound) {
+    for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold",
+                            "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "com.seedlessds.app",
+                            "me.magnum.melondualds", "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
+                            "org.mupen64plusae.v3.fzurita"}) {
+        emudefs::Definition d;
+        d.id = "x";
+        d.packages = {pkg};
+        d.configHome = "/storage/.config/x";
+        const bool psp = std::string(pkg).compare(0, 10, "org.ppsspp") == 0;
+        d.configMain = std::string("/storage/.config/x/") + (psp ? "ppsspp.ini" : "emu.cfg");
+        const bool file = !nanolinux::romSeedSettingsFileFor({d}, pkg).empty();
+        const bool launcherSeam = std::string(pkg) == "com.retroarch.aarch64";
+        EXPECT_EQ(nanoseam::romSeedWriterOnPlatform(pkg), file || launcherSeam) << pkg;
+    }
 }
 
 TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {

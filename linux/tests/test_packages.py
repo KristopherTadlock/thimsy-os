@@ -1755,7 +1755,13 @@ class Joey64Package(unittest.TestCase):
         self.assertNotIn("update", install.lower())
         # The core's source comes from the same release, for legal-info.
         self.assertRegex(mk, r"(?m)^JOEY64_CORE_VERSION = [0-9a-f]{40}$")
-        self.assertIn("JOEY64_EXTRA_DOWNLOADS = joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz", mk)
+        # So does the trimmed runtime's (GPL-2.0), from the project that built it: the release attaches none.
+        extra = mk.split("JOEY64_EXTRA_DOWNLOADS = \\\n", 1)[1].split("\nJOEY64_", 1)[0].replace("\\\n", " ").split()
+        self.assertEqual(extra, [
+            "joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz",
+            "https://github.com/adoptium/temurin21-binaries/releases/download/"
+            "jdk-$(JOEY64_JDK_VERSION)%2B$(JOEY64_JDK_BUILD)/"
+            "OpenJDK21U-jdk-sources_$(JOEY64_JDK_VERSION)_$(JOEY64_JDK_BUILD).tar.gz"])
         self.assertNotIn("'", mk.split("JOEY64_LICENSE = ", 1)[1].split("\n#", 1)[0])   # legal-info echoes it in quotes
         cfg = (LINUX / "package/joey64/Config.in").read_text(encoding="utf-8")
         for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_INSTALL_LIBSTDCPP", "BR2_PACKAGE_THIMSY_SDL2"):
@@ -1766,11 +1772,12 @@ class Joey64Package(unittest.TestCase):
         self.assertRegex(build, r"(?m)^archive - joey64-seed mods/joey64$")
 
     def test_every_file_is_pinned(self):
-        # joey64.hash holds the release's three archives and exactly the licence files the recipe names, one
+        # joey64.hash holds the tarball, its three source archives and exactly the licence files the recipe names, one
         # SHA-256 each: a text added on one side only would stop legal-info, or go out unchecked.
         mk = (LINUX / "package/joey64/joey64.mk").read_text(encoding="utf-8")
         version = re.search(r"(?m)^JOEY64_VERSION = (\S+)$", mk).group(1)
         core = re.search(r"(?m)^JOEY64_CORE_VERSION = (\S+)$", mk).group(1)
+        jdk = [re.search(r"(?m)^JOEY64_JDK_%s = (\S+)$" % part, mk).group(1) for part in ("VERSION", "BUILD")]
         listed = mk.split("JOEY64_LICENSE_FILES = \\\n", 1)[1].split("\nJOEY64_", 1)[0].replace("\\\n", " ").split()
         pinned = {}
         for line in (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8").splitlines():
@@ -1782,7 +1789,7 @@ class Joey64Package(unittest.TestCase):
             self.assertNotIn(m.group(2), pinned)
             pinned[m.group(2)] = m.group(1)
         archives = ["joey64-%s-linux-aarch64.tar.gz" % version, "joey64-%s-source.tar.gz" % version,
-                    "joey64-core-%s-source.tar.gz" % core]
+                    "joey64-core-%s-source.tar.gz" % core, "OpenJDK21U-jdk-sources_%s_%s.tar.gz" % tuple(jdk)]
         self.assertEqual(len(listed), len(set(listed)))
         self.assertEqual(sorted(pinned), sorted(archives + listed))
         self.assertIn("share/joey64/SOURCE.txt", listed)

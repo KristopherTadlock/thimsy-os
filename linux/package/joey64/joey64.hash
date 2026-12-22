@@ -5,6 +5,9 @@
 sha256  675a9ac04d342dfb0379db974be0fc6fa16c984a34379845e3439772c945eb38  joey64-0.2.18-linux1-linux-aarch64.tar.gz
 # The core's source, attached to the same release (SOURCE.txt's offer).
 sha256  7c6a7998bee77e1ed43a9f1f8610643615a83125a565ebc13bc9e2c8ed9ef7c0  joey64-core-959868eb5ff73ad9c86ec83a48eded1aa454a0f4-source.tar.gz
+# OpenJDK's source for the trimmed runtime in jre/: Temurin 21.0.13.1+2, from
+# the hash Adoptium publishes beside it (GitHub's digest of the file agrees).
+sha256  427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c  OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz
 # The fork's source at the tag, as Buildroot's github helper downloads it.
 sha256  112bdfd037bfa26d154469be86b0e35cdec587b96d5f542e2660e95325117a00  joey64-0.2.18-linux1-source.tar.gz
 # Every licence text in the tarball, and its source offer.

@@ -331,7 +331,7 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Pinned to the fork's v0.2.18-linux1 on 2026-12-22 (CU-JOEY64-LINUX-11):
 - [x] ~~0a. Pin the tarball, the source archives and the licence files.~~ Done 2026-12-22, from the release's own files.
 - [x] ~~0a-2. The fork's release v0.2.18-linux1 is published.~~ It was a draft when it was pinned; published 2026-12-22 14:50 UTC, and its files, downloaded without a login afterwards, match the pinned hashes.
-- [ ] 0a-3. The first image build with Joey64: the install's `elf_deps.py` passes, and `make joey64-legal-info` keeps the tarball's licences and both source archives.
+- [ ] 0a-3. The first image build with Joey64: the install's `elf_deps.py` passes, and `make joey64-legal-info` keeps the tarball's licences and its three source archives (the fork's, the core's, and OpenJDK's 115 MB one).
 - [ ] 0b. Record the measured `rootfs.erofs` and `gpu-panfrost.erofs` sizes before and after Joey64 and T3 against the 1 GiB root slot (`post-image.d/10-erofs.sh`) in CU-JOEY64-LINUX-1.
 
 Device checks (RG ARC-D and ARC-S):
@@ -342,11 +342,11 @@ Device checks (RG ARC-D and ARC-S):
 - [ ] 5. Hotkeys in a game: Function + R1 saves (F2), + L1 loads (F4), + R2 toggles fast-forward (F6); the quit chord saves and returns to Nano within 10 s; Select + Start does not quit Joey64; Back opens Joey64's pause menu.
 - [ ] 6. Joey64 from Applications opens its library; a game started there runs, the F keys work in it, and Quit ends Joey64 and returns to Nano, as on Android. B at the library's first screen does nothing (as on Android); Close Game, and the quit chord after its 10 s, leave the library.
 - [ ] 7. ARC-S: one JVM process during a game (`ps`), RSS recorded; no OOM kill in 30 minutes of play.
-- [ ] 8. Close Game from the Quick Menu: the recovery state and save RAM are written (file times), no quit save, the process ends inside Joey64's own 12 s (exit 0, not 137, in the stage's log), and the next start goes on from there by itself, with no question; after a Quit (its quit save) the next start asks where to start. Time the write on a slow card.
+- [ ] 8. Close Game from the Quick Menu: the recovery state and save RAM are written (file times), no quit save, the process ends inside Joey64's own 12 s (exit 0, not 137, in the stage's log), and the next start goes on from there by itself, with no question; after a Quit (its quit save) the next start asks where to start. Time the write on a slow card. The same with a power-off over the game: it waits for the write (19 s at most), and the stage logs no kill (CU-JOEY64-LINUX-13).
 - [ ] 9. Cold first frame from Nano on both models, against the 60 s timeout.
 - [ ] 10. Button Map over a Joey64 game shows Joey64's binds (Bottom for N64 A), and a game's own controls when it has them.
 - [ ] 11. Install Your Own BIOS Files puts `IPL_JPN.n64` in `emulator_config/joey64/bios`; an `.ndd` then starts with no pick in Joey64.
-- [ ] 12. A card moved from an Android device running Joey64 to a Linux device and back: saves and states load both ways; another drive's `ROMs/n64` appears in Joey64's folders after Nano's ROM seeding; data partition use after a 500-game scan recorded.
+- [ ] 12. A card moved from an Android device running Joey64 to a Linux device and back: saves and states load both ways; another drive's `ROMs/n64` appears in Joey64's folders at the start after its first one (Nano's ROM seeding, CU-JOEY64-LINUX-13); data partition use after a 500-game scan recorded.
 - [ ] 13. Restore Default Settings: Joey64's settings come back as the first-run seed, its saves on the games drive stay (PARITY PA-251).
 - [ ] 14. With a fork release newer than the pinned one: the update check logs, its pop-up shows with no download, `/usr/lib/joey64` unchanged.
 - [ ] 15. (T3) The card has `libvulkan.so.1`, `libvulkan_panfrost.so` and its ICD file; `joey64 --probe` reports the Mali-G52 Vulkan device with `VK_KHR_display`; Joey64's first game logs parallel-RDP.

@@ -5,8 +5,8 @@
 //
 //   close       Graceful: QUIT on RetroArch's stdin, or SIGTERM to the game's process group (SDL
 //               turns it into SDL_QUIT; ports' scripts and their children get it too).
-//               graceMs (3 s) later, Term: SIGCONT and SIGTERM to the group (the session's old
-//               quit-game step, for a game that ignored QUIT).
+//               graceMs (3 s, or launch.json's close_grace_ms) later, Term: SIGCONT and SIGTERM to
+//               the group (the session's old quit-game step, for a game that ignored QUIT).
 //               termMs (3 s) later, Killed: cgroup.kill (SIGKILL to every process of the game's
 //               cgroup, helpers that left the group included), or SIGKILL to the group when the
 //               launch has no cgroup.
@@ -45,8 +45,15 @@ class Ladder {
     Acts mainExited(Ms now);
     // The cgroup emptied (or, with no cgroup, the main process ended): the ladder is over.
     void finished();
-    // A switch's next game: idle again, with its own graceful step.
-    void reset(bool retroarchStdin) { retroarchStdin_ = retroarchStdin; step_ = Step::Idle; deadline_ = kNever; }
+    // A switch's next game: idle again, with its own graceful step and grace.
+    void reset(bool retroarchStdin, Ms graceMs) {
+        retroarchStdin_ = retroarchStdin;
+        config_.graceMs = graceMs;
+        step_ = Step::Idle;
+        deadline_ = kNever;
+    }
+    // From a close to the kill, when the game answers neither step.
+    Ms closeMs() const { return config_.graceMs + config_.termMs; }
 
     Acts onTick(Ms now);
     Ms nextDeadline() const { return deadline_; }

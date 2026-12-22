@@ -18122,10 +18122,10 @@ index 00000000000..1bb13942a1b
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..927a9b72d85
+index 00000000000..8f27fe1b645
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,169 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18244,7 +18244,7 @@ index 00000000000..927a9b72d85
 +bool romSeedInstalled(const std::string& package);
 +// Whether this platform has a seeding writer for `package` at all. False is cleanly
 +// inert (the seeding neither waits for nor retries its settings file); true with no
-+// settings file yet is waited for. Linux: RetroArch, Flycast and PPSSPP only --
++// settings file yet is waited for. Linux: RetroArch, Flycast, PPSSPP and Joey64 only --
 +// YabaSanshiro 2's Linux frontend has no game-folder list to seed (Nano is the
 +// library; CU-YABA2-LINUX-1), and the other Android writers have no Linux build.
 +// The firmware and the host: true (their writers are the Android ones).
@@ -18256,8 +18256,9 @@ index 00000000000..927a9b72d85
 +// finds those through Launcher::retroarchFiles and the apps' own home/memstick settings).
 +// Linux (SYNC54 slice 2): the definition's config.main for the writers whose file format the
 +// Linux build shares -- Flycast's emu.cfg (Dreamcast.ContentPath) and PPSSPP's ppsspp.ini
-+// (PinnedPaths/CurrentDirectory) -- and "" for every other writer, so the Android-only
-+// writers (M64Plus FZ's library, SeedlessDS, Joey64, YabaSanshiro 2, ARMSX2, Dolphin,
++// (PinnedPaths/CurrentDirectory) -- Joey64's DataStore under its definition's home
++// (CU-JOEY64-LINUX-5), and "" for every other writer, so the Android-only
++// writers (M64Plus FZ's library, SeedlessDS, YabaSanshiro 2, ARMSX2, Dolphin,
 +// Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
 +// RetroArch stays "" (the menu's Launcher seam). The host: "".
 +std::string romSeedSettingsFile(const std::string& package);
@@ -19181,10 +19182,10 @@ index 00000000000..fa479754596
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
 new file mode 100644
-index 00000000000..b63ae65d038
+index 00000000000..670367658b0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,78 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19231,7 +19232,8 @@ index 00000000000..b63ae65d038
 +//     host's property store (win_drawn_pkg), with sys.thimsy.host.overlay_launch_front standing in
 +//     for the resumed package, which the host's dumpsys never names.
 +//
-+// Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, start up to ~5 s);
++// Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, on Linux longer for a
++// program whose definition asks a longer close grace; start up to ~5 s);
 +// giveUp on the poll thread and does not block; startedDrawn and startedInFront read a few
 +// properties and never block (the poll thread while a start is watched, and the worker).
 +#pragma once

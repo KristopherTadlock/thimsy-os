@@ -181,7 +181,7 @@
             "key": {"type": "string", "pattern": "^KEY_[A-Z0-9_]+$"},
             "grace_ms": {"type": "integer", "minimum": 0, "maximum": 60000}
           },
-          "description": "The first step of Close Game; the session's SIGKILL after grace_ms (default 3000) is always the last."
+          "description": "The first step of a close that saves. The stage waits grace_ms (default 3000) for it, then sends SIGTERM, and kills what is left 3 s later."
         },
         "exit_key": {"type": "string", "description": "The pad chord the emulator quits on in-game (hotkey+start), shown in the button map; empty for none."}
       }
