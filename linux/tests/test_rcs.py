@@ -2469,14 +2469,18 @@ class TestSshStatic(unittest.TestCase):
 @needs_sh
 class TestD50Ssh(WorldCase):
     """OA-3: SSH follows ro.thimsy.build.type and persist.thimsy.ssh.enabled (dev on, release off
-    by default); tcpsvd runs dropbear -i per connection, behind ssh-gate unless
-    persist.thimsy.ssh.any_network=1; while it runs, /etc/shadow is bound from a copy with root's
-    hash (ssh/root.hash, else "thimsy")."""
+    by default); tcpsvd runs dropbear -i per connection, behind ssh-gate; while it runs,
+    /etc/shadow is bound from a copy with root's hash (ssh/root.hash, else "thimsy" in dev images
+    and a locked password in release images: CU-FIRST-IMAGE-8). The cases here have a key of the
+    user's own unless they say otherwise."""
 
     D50 = INITD + "/deferred/D50ssh"
+    KEYS_REL = "storage/.config/thimsy/home/root/.ssh/authorized_keys"
+    LOCKED = "root:*:19000:0:99999:7:::"
 
     def setUp(self) -> None:
         super().setUp()
+        self.w.write(self.KEYS_REL, "ssh-ed25519 AAAAC3Nz test\n")
         self.w.write("etc/shadow", IMAGE_SHADOW)
         (self.w.root / "run/thimsy/log").mkdir(parents=True, exist_ok=True)
         self.dropbear = posix(self.w.bin / "dropbear")
@@ -2564,8 +2568,94 @@ class TestD50Ssh(WorldCase):
                 for args in self.start(build_type, "1"):
                     self.assertNotIn("-s", args)
 
-    def test_default_password_in_the_bound_shadow(self) -> None:
+    def refused(self, build_type: Optional[str] = "release") -> None:
+        """A start with SSH on that is refused: no listener, no shadow, a warning, exit 1."""
+        self.build(build_type)
+        self.props(enabled="1")
+        self.w.write("dev/kmsg", "")
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
+        self.assertFalse((self.w.root / SHADOW_REL).exists())
+        self.assertIn("no SSH password and no key", self.w.read("dev/kmsg"))
+
+    def test_release_with_only_a_key_locks_the_password(self) -> None:
+        """CU-FIRST-IMAGE-8: the published password worked here, because the key counted as the
+        user's credential and the missing hash still meant "thimsy"."""
+        for build_type in ("release", None):
+            with self.subTest(build_type=build_type):
+                self.assertEqual(self.start(build_type, "1"), [self.lan()])
+                self.assertEqual(self.shadow().splitlines()[0], self.LOCKED)
+                self.assertNotIn(default_hash(), self.shadow())
+
+    def test_release_without_a_credential_does_not_start(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        for build_type in ("release", None):
+            with self.subTest(build_type=build_type):
+                self.refused(build_type)
+
+    def test_release_usb_debugging_without_a_credential_does_not_start(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        self.build("release")
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.usb.debug=1\n")
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
+
+    def test_a_key_file_with_no_key_is_no_credential(self) -> None:
+        for text in ("", "\n \n", "# a comment\n\n  # another\n"):
+            with self.subTest(text=text):
+                self.w.write(self.KEYS_REL, text)
+                self.refused()
+
+    def test_a_key_on_the_last_line_without_newline_counts(self) -> None:
+        self.w.write(self.KEYS_REL, "# mine\nssh-ed25519 AAAAC3Nz last")
+        self.assertEqual(self.start("release", "1"), [self.lan()])
+
+    @needs_links
+    def test_a_linked_key_file_is_no_credential(self) -> None:
+        keys = self.w.root / self.KEYS_REL
+        elsewhere = self.w.root / "storage/emulated/0/keys"
+        elsewhere.parent.mkdir(parents=True, exist_ok=True)
+        elsewhere.write_text("ssh-ed25519 AAAAC3Nz planted\n", encoding="utf-8")
+        keys.unlink()
+        os.symlink(str(elsewhere), str(keys))
+        self.refused()
+
+    def test_the_published_hash_stored_is_no_credential(self) -> None:
+        self.w.write(HASH_REL, default_hash() + "\n")
         self.start("release", "1")
+        self.assertEqual(self.shadow().splitlines()[0], self.LOCKED)   # with a key: locked
+        (self.w.root / SHADOW_REL).unlink()
+        (self.w.root / self.KEYS_REL).unlink()
+        self.refused()
+
+    def test_release_with_only_a_password_starts(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        h = sha512_crypt("mine", "$6$s4")
+        self.w.write(HASH_REL, h + "\n")
+        self.assertEqual(self.start("release", "1"), [self.lan()])
+        self.assertEqual(self.shadow().splitlines()[0], "root:%s:19000:0:99999:7:::" % h)
+
+    def test_dev_image_without_a_credential_starts_on_the_default(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        self.assertEqual(self.start("dev", None), [self.lan()])
+        self.assertEqual(self.shadow().splitlines()[0],
+                         "root:%s:19000:0:99999:7:::" % default_hash())
+
+    def test_a_refused_start_unbinds_an_old_shadow(self) -> None:
+        self.start("release", "1")
+        (self.w.root / self.KEYS_REL).unlink()
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                     "tmpfs /etc/shadow tmpfs rw 0 0\n")
+        self.refused()
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/etc/shadow"]])
+
+    def test_default_password_in_the_bound_shadow(self) -> None:
+        self.start("dev", "1")
         lines = self.shadow().splitlines()
         self.assertEqual(lines[0], "root:%s:19000:0:99999:7:::" % default_hash())
         self.assertEqual(lines[1:], IMAGE_SHADOW.splitlines()[1:])
@@ -2616,7 +2706,7 @@ class TestD50Ssh(WorldCase):
         self.start("release", "1")
         self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"
                           and "/etc/shadow" in c["args"]], [])
-        self.assertTrue(self.shadow().startswith("root:" + default_hash() + ":"))
+        self.assertEqual(self.shadow().splitlines()[0], self.LOCKED)
 
     def test_roots_home_bound_when_turned_on_after_boot(self) -> None:
         """A release build with SSH off at boot left /root unbound; turning SSH on binds it, so
@@ -2929,9 +3019,28 @@ class TestSshPasswd(WorldCase):
         self.passwd("--stdin", stdin=b"swordfish\n")
         self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0],
                          "root:%s:19000:0:99999:7:::" % sha512_crypt("swordfish", "$6$FakeSalt"))
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
         self.passwd("--default")
         self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0],
                          "root:%s:19000:0:99999:7:::" % default_hash())
+
+    def test_default_on_a_release_image(self) -> None:
+        """CU-FIRST-IMAGE-8: there is no default there. With a key the password is locked; with
+        none SSH ends: the shadow is unbound and gone."""
+        self.w.write("etc/shadow", IMAGE_SHADOW)
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                     "tmpfs /etc/shadow tmpfs rw 0 0\n")
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+        self.w.write(TestD50Ssh.KEYS_REL, "ssh-ed25519 AAAAC3Nz test\n")
+        self.passwd("--stdin", stdin=b"swordfish\n")
+        self.passwd("--default")
+        self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0], TestD50Ssh.LOCKED)
+        (self.w.root / TestD50Ssh.KEYS_REL).unlink()
+        self.passwd("--stdin", stdin=b"swordfish\n")
+        self.passwd("--default")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/etc/shadow"]])
+        self.assertFalse((self.w.root / SHADOW_REL).exists())
 
     def test_ssh_off_writes_no_shadow(self) -> None:
         self.passwd("--stdin", stdin=b"swordfish\n")

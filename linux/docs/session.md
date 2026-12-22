@@ -1579,6 +1579,8 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   read without following a link; `0` otherwise. It is published at the start, after each
   password, and at each look. Nano reads it without waiting and asks for a password first. A
   switch turned on any other way without a credential is turned off again, and SSH is not started.
+  D50ssh holds the same rule itself, since the boot starts it before the session looks, and with
+  only a key it locks the password (init.md, SSH; CU-FIRST-IMAGE-8).
   Dev images keep D50ssh's default: an unset `persist.thimsy.ssh.enabled` is on there, trusted on
   any network, asks nothing, and the credential rule is not enforced.
 - **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads

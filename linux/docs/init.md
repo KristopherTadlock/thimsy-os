@@ -554,9 +554,12 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 
 ## SSH (decision OA-3)
 
-As on other handheld firmware: SSH is a switch, root logs in with the
-password `thimsy` until the user sets another, keys keep working, and only
-the local network can connect unless the user allows any network.
+As on other handheld firmware: SSH is a switch, keys work, and only the
+local network can connect unless the user allows any network. In dev images
+root logs in with the password `thimsy` until the user sets another. Release
+images have no default password (CU-PARITY-14-1, CU-FIRST-IMAGE-8): with only
+a key set the password is locked, and with neither a password nor a key of
+the user's own D50ssh warns, does not start SSH and exits 1.
 
 The settings, for D50ssh now and Nano's settings later:
 
@@ -564,7 +567,7 @@ The settings, for D50ssh now and Nano's settings later:
 |---|---|---|
 | SSH on | `persist.thimsy.ssh.enabled` in `persist.props` | `1` or `0`; unset: `1` on dev images, `0` on release images |
 | Any network | `persist.thimsy.ssh.any_network` in `persist.props` | `1` allows every address; unset or `0`: local network only |
-| Root's password | `/storage/.config/thimsy/ssh/root.hash`, 0600 | one line, a crypt(3) hash (`$6$...`); no file: the default `thimsy` |
+| Root's password | `/storage/.config/thimsy/ssh/root.hash`, 0600 | one line, a crypt(3) hash (`$6$...`); no file: `thimsy` in dev images, locked in release images |
 
 `/storage/.config` is on the boot card's ext4 partition named `data`
 (mounted at `/storage` by S00base), which updates do not rewrite, so the
@@ -577,8 +580,9 @@ open stay open on stop.
 keeps the image's root entry (locked on release images, empty on dev
 images). While SSH runs, D50ssh writes `/run/thimsy/ssh/shadow` (0600, in a
 0700 directory): the image's shadow with root's hash replaced by
-`root.hash`'s, or by the hash of `thimsy` built into D50ssh, and binds it
-over `/etc/shadow`; `stop` unbinds it. If the unbind fails, the file stays
+`root.hash`'s, or, with none (or with the published one), by the hash of
+`thimsy` built into D50ssh in dev images and by `*` in release images, and
+binds it over `/etc/shadow`; `stop` unbinds it. If the unbind fails, the file stays
 (with a warning), so the next start or password change still reaches the
 bound `/etc/shadow`. A `root.hash` that is a link, or
 holds anything but a crypt(3) hash (`$id$...` in `[A-Za-z0-9./$=]`), locks
@@ -591,12 +595,13 @@ getty, so the password is in practice an SSH login only.
 ```
 thimsy-ssh-passwd            asks twice on the terminal, without echo
 thimsy-ssh-passwd --stdin    one line from stdin (for programs; never a command-line argument)
-thimsy-ssh-passwd --default  removes root.hash: back to thimsy
+thimsy-ssh-passwd --default  removes root.hash: back to thimsy in dev images, no password in release images
 ```
 
 It hashes with BusyBox `cryptpw -m sha512` (the password on a pipe), writes
 `root.hash.new` 0600, syncs, renames it over `root.hash` and syncs, then runs
-`D50ssh password`, which rewrites the bound shadow in place if SSH runs. An
+`D50ssh password`, which rewrites the bound shadow in place if SSH runs (and
+ends SSH in a release image left with neither a password nor a key). An
 empty password, two different answers, or a `cryptpw` failure change
 nothing.
 
@@ -607,7 +612,8 @@ only for 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7, fe80::/10
 (any `%interface` dropped), `::1`, and IPv4 peers in IPv6 form
 (`::ffff:a.b.c.d`), and takes a bare `a.b.c.d` with no port too; anything
 else, or no address, gets the connection closed
-with nothing sent. With `any_network=1` tcpsvd runs dropbear directly. This
+with nothing sent. With `any_network=1` the gate still runs, and drops only
+the ranges (`THIMSY_SSH_REACH=any`). This
 needs no netfilter in the kernel or `nft`/`iptables` in the image, and fails
 closed. A peer on the same network that reaches the device's global IPv6
 address comes from a global address too, and is refused unless any network
@@ -620,8 +626,8 @@ D50ssh starts, stops and changes the password one at a time, under
 listen (port 22 taken) exits at once with an error: start then warns,
 unbinds the shadow and exits 1.
 
-The residual risk OA-3 accepts: while SSH is on with the default password,
-anyone on the same local network can log in as root.
+The residual risk OA-3 accepts, in dev images only: while SSH is on with the
+default password, anyone on the same local network can log in as root.
 
 ## The games partition (E.6, decisions I39, I44, OA-2 and OA-9)
 

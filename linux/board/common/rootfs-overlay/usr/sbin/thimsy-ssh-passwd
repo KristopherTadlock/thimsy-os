@@ -4,7 +4,9 @@
 #
 #   thimsy-ssh-passwd            asks twice on the terminal, without echo
 #   thimsy-ssh-passwd --stdin    reads one line from stdin (for programs)
-#   thimsy-ssh-passwd --default  back to the default password, "thimsy"
+#   thimsy-ssh-passwd --default  forgets it: "thimsy" again in dev images; in
+#                                release images no password at all, and SSH
+#                                ends unless root has a key (D50ssh)
 #
 # Only the hash is kept: BusyBox "cryptpw -m sha512" (the password goes to
 # it on a pipe, never on a command line), written 0600 to
@@ -60,7 +62,12 @@ if [ "$mode" = default ]; then
 	rm -f "$HASH_FILE" || die "could not remove $HASH_FILE"
 	"$SYNC"
 	apply
-	echo "SSH password: back to the default"
+	thimsy_build_prop ro.thimsy.build.type release
+	if [ "$BUILD_PROP_OUT" = dev ]; then
+		echo "SSH password: back to the default"
+	else
+		echo "SSH password removed: only a key logs in"
+	fi
 	exit 0
 fi
 
