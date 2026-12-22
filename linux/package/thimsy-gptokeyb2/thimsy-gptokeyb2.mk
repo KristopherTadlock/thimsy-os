@@ -22,8 +22,12 @@ THIMSY_GPTOKEYB2_DEPENDENCIES = thimsy-sdl2 libevdev
 # the staging folder only.
 # libinterpose defines open and open64 both, which Buildroot's
 # _FILE_OFFSET_BITS=64 makes one name (the same function on a 64-bit system).
+# gptokeyb2 needs libinterpose.so and has no install rule, so it would carry the
+# build folder as its run path: the installed folder instead.
 THIMSY_GPTOKEYB2_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -U_FILE_OFFSET_BITS" \
+	-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+	-DCMAKE_INSTALL_RPATH=/usr/lib/thimsy/portmaster \
 	-DLIBEVDEV_DIR=$(@D)/cmake/modules
 
 # Its CMakeLists.txt adds -Werror, and glibc's fortified write() fails it on

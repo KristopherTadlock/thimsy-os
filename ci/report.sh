@@ -3,7 +3,7 @@ SET=$1
 cp "$THIMSY_WORK/images/$T/build.log" "$REPORT/build.log" || true
 cp "$O/.config" "$REPORT/config.txt" || true
 for p in $(sed -n "s/^$SET|//p" ci/sets); do
-  d=$(ls "$O/build" 2>/dev/null | grep -E "^$p(-([0-9]|v[0-9]|[0-9a-f]{40}).*)?$" | head -1); d="$O/build/$d"
+  d=$(ls "$O/build" 2>/dev/null | grep -E "^$p(-([0-9]|v[0-9]|vulkan-|[0-9a-f]{40}).*)?$" | head -1) || true; d="$O/build/$d"
   if [ -n "$d" ] && [ -e "$d/.stamp_installed" -o -e "$d/.stamp_target_installed" ]; then echo "BUILT  $p"; else echo "FAILED $p (${d##*/})"; fi
 done | tee "$REPORT/result.txt"
 for f in "$O"/per-package/*/target/usr/lib/libretro/*.so; do
