@@ -83,12 +83,14 @@ void setAirplaneMode(bool on) {
         if (!getProp(kAirplaneWifiKey).empty()) return;
         const bool wifiOn = switchOn(kWifiSwitchKey);
         const bool btOn = bt && switchOn(kBluetoothSwitchKey);
-        property_set(kAirplaneWifiKey, wifiOn ? "1" : "0");
-        property_set(kAirplaneBluetoothKey, btOn ? "1" : "0");
+        // The radios first, as the boot scripts do: the remembered states say "done", here and at the
+        // next boot, so an end between the two must not leave them set with the radios still on.
         if (a != nullptr) {
             if (wifiOn) a->setWifiEnabled(false);
             if (btOn) a->setBluetoothEnabled(false);
         }
+        property_set(kAirplaneWifiKey, wifiOn ? "1" : "0");
+        property_set(kAirplaneBluetoothKey, btOn ? "1" : "0");
         ALOGI("airplane mode on (Wi-Fi was %s, Bluetooth %s)", wifiOn ? "on" : "off", btOn ? "on" : "off");
         return;
     }
