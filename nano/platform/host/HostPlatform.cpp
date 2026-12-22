@@ -164,6 +164,7 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     // parity-13: whether Nano draws Show Touches and Pointer Location (Linux's answer unless the
     // config gives the firmware's).
     nanoseam::touchviz::setNanoDrawsForTest(cfg.touchVizNanoDraws);
+    setOverlayLayerAvailable(cfg.overlayLayer);   // CU-FIRST-IMAGE-6
     std::unique_ptr<nanoplat::Platform> platform(new HostPlatform(std::move(cfg)));
     // The services, one line each (G7 steps).
     platform->display = createFakeDisplay(createHostDrm());  // G7-display

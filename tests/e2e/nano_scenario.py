@@ -91,7 +91,7 @@ STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expe
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
                "emulators", "caps", "http", "overlay", "quick_resume", "settings",
-               "touch_viz_nano_draws")
+               "touch_viz_nano_draws", "overlay_layer", "exit_status")
 # The jail's read-only folders: the image's files are mounted over anything written there before.
 IMAGE_ROOTS = ("/system/", "/usr/", "/etc/", "/opt/nano/", "/proc/", "/dev/")
 # boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
@@ -104,6 +104,8 @@ QUICK_RESUME_BOOTS = ("firmware", "linux")
 SETTINGS_STORES = ("prop", "global", "secure", "system")
 # boot.touch_viz_nano_draws: the host's answer to platform/seams/TouchViz.h's nanoDraws() (true, as
 # Linux's, unless false: as the firmware's, where Android's framework draws the touches; parity-13).
+# boot.exit_status: the status nano-headless must end with (0, unless the scenario is a start that fails).
+# boot.overlay_layer: false makes the fake overlay layer fail to be made (CU-FIRST-IMAGE-6).
 # boot.overlay: nano-headless runs as `--overlay`, the instance Linux's stage starts over a game
 # (main_headless.cpp, W40-D3c, CU-W40-D3-6): the fake display leaves the panel to the game and the menu
 # goes through the overlay layer (FakeOverlayLayer.h). Its input comes through the "feed" step, as
@@ -347,6 +349,11 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: boot.quick_resume is %s" % (where, " or ".join(QUICK_RESUME_BOOTS)))
         if not isinstance(v.get("touch_viz_nano_draws", True), bool):
             raise ScenarioError("%s: boot.touch_viz_nano_draws is true or false" % where)
+        if not isinstance(v.get("overlay_layer", True), bool):
+            raise ScenarioError("%s: boot.overlay_layer is true or false" % where)
+        status = v.get("exit_status", 0)
+        if not isinstance(status, int) or isinstance(status, bool) or not 0 <= status <= 255:
+            raise ScenarioError("%s: boot.exit_status is 0 to 255" % where)
         _check_settings(v.get("settings", {}), where)
         for d in v.get("devices", []):
             props = d.get("props", []) if isinstance(d, dict) else []
@@ -580,6 +587,8 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         cfg["settings"] = boot["settings"]
     if "touch_viz_nano_draws" in boot:
         cfg["touch_viz_nano_draws"] = bool(boot["touch_viz_nano_draws"])
+    if "overlay_layer" in boot:
+        cfg["overlay_layer"] = bool(boot["overlay_layer"])
     return cfg
 
 
@@ -750,14 +759,15 @@ class HeadlessRun:
             self.exits.append((self.starts, self.proc.returncode))
 
     def check_exits(self) -> None:
-        """Fails on a process that ended other than with status 0, and on a sanitizer report in
+        """Fails on a process that ended other than with status 0 (or boot.exit_status), and on a sanitizer report in
         the output (the scenarios run nano-headless with ASan and abort_on_error=1)."""
         self._reap()
         problems = []
+        want = self.boot.get("exit_status", 0)
         for n, status in self.exits[self.checked_exits:]:
             if status < 0:
                 problems.append("nano-headless #%d died of signal %d" % (n, -status))
-            elif status != 0:
+            elif status != want:
                 problems.append("nano-headless #%d exited with status %d" % (n, status))
         self.checked_exits = len(self.exits)
         try:

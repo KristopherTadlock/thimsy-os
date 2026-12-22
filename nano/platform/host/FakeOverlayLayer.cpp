@@ -87,6 +87,8 @@ bool available() {
     return gAvailable;
 }
 
+bool needsComposer() { return false; }   // as Linux
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

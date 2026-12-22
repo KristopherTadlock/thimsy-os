@@ -1087,6 +1087,13 @@ status_t NanoMenu::readyToRunSetup() {
             }
             nanoseam::overlaylayer::destroy();   // a layer with a window is the SurfaceFlinger path's
         }
+        // Where the layer needs no compositor (Linux) there is nothing below to wait for: the start
+        // fails and the process ends, so thimsy-stage starts the overlay again or gives up on it. The
+        // wait below for SurfaceFlinger never ended there (CU-FIRST-IMAGE-6).
+        if (!nanoseam::overlaylayer::needsComposer()) {
+            ALOGE("NanoMenu: no overlay layer; this overlay ends");
+            return NO_INIT;
+        }
     }
 
     // Deferred SF surface creation: on the non-DRM path, all GL init
