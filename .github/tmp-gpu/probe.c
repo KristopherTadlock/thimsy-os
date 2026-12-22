@@ -114,6 +114,8 @@ static int surface(SDL_Window *w, VkInstance inst, VkSurfaceKHR *s)
 #endif
 }
 
+static int gles(int frames);
+
 static int vulkan(int frames, int ww, int wh)
 {
     SDL_Window *w = window("vk", ww, wh, SDL_WINDOW_VULKAN); VkInstance inst; VkSurfaceKHR s = 0; int rc = 1, x = 0, y = 0;
@@ -133,6 +135,9 @@ static int vulkan(int frames, int ww, int wh)
                 SDL_DestroyWindow(w); w = window("vk2", ww, wh, SDL_WINDOW_VULKAN); s = 0; SAY("second window, same instance");
                 if (w && surface(w, inst, &s)) { rc |= present(inst, gipa, s, frames); vkDestroySurfaceKHR(inst, s, 0); }
                 else { SAY("NO THIRD SURFACE: %s", SDL_GetError()); rc = 1; }
+                /* an OpenGL ES window while the instance, and its event thread, live */
+                if (w) SDL_DestroyWindow(w);
+                w = NULL; rc |= gles(20);
             }
         } else SAY("NO VULKAN SURFACE: %s", SDL_GetError());
         vkDestroyInstance(inst, 0);
@@ -166,6 +171,13 @@ int main(int argc, char **argv)
     if (SDL_Init(SDL_INIT_VIDEO)) { SAY("NO VIDEO: %s", SDL_GetError()); return 9; }
 #endif
     SAY("video driver %s", SDL_GetCurrentVideoDriver());
+    if (getenv("PROBE_TWICE")) { /* the instance outlives a window: SDL's docs want a reference of our own */
+#ifdef USE_SDL3
+        if (!SDL_Vulkan_LoadLibrary(NULL)) SAY("no loader: %s", SDL_GetError());
+#else
+        if (SDL_Vulkan_LoadLibrary(NULL)) SAY("no loader: %s", SDL_GetError());
+#endif
+    }
     for (c = c ? c : "vg"; *c; c++) { if (*c == 'v') vk = vulkan(frames, ww, wh); else gl |= gles(frames); }
     SDL_Quit(); SAY("RESULT vulkan=%d gles=%d", vk, gl); return gl ? 5 : vk;
 }

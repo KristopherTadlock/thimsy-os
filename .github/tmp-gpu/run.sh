@@ -17,7 +17,8 @@ for v in 2 3; do P=/opt/t/probe$v
   t "SDL$v GLES alone" 'RESULT vulkan=0 gles=0' PROBE_ORDER=g $P 20
   t "SDL$v Vulkan frames, then GLES" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_STATE=1 $P 30
   t "SDL$v GLES, Vulkan, GLES, Vulkan" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_ORDER=gvgv $P 10
-  t "SDL$v second surface and window" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_TWICE=1 $P 10
+  t "SDL$v GLES and Vulkan five times over" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_ORDER=gvgvgvgvgvg $P 7
+  t "SDL$v second surface and window, GLES with the instance alive" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_TWICE=1 $P 10
   t "SDL$v window size without a mode" 'VULKAN SURFACE, window 1024x768' LVP_TEST_ANY_CARD=1 PROBE_SIZE=333x222 $P 5
   t "SDL$v driver refuses the card" 'NO VULKAN SURFACE: Thimsy: no Vulkan device can show' $P 5
   grep -q 'gles=0' /tmp/o || bad=1

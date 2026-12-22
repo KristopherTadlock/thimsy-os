@@ -29,3 +29,14 @@ jobs:
           n=$(for c in /sys/class/drm/card[0-9]; do [ -d ${c}-Virtual-1 ] || ls -d ${c}-* | grep -q Virtual && basename $c; done | head -1); n=${n#card}
           sudo mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
           docker run --privileged -v /dev:/dev -v /sys:/sys -v "$GITHUB_WORKSPACE:/src:ro" -e CARD=$n gputest:1 bash /src/.github/tmp-gpu/run.sh
+  plane-hook:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: the plane hook's tests
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends build-essential libegl-dev libgles-dev libdrm-dev libgbm-dev
+          make -C linux/src/libthimsy-plane check O=/tmp/plane
+          make -C linux/src/libthimsy-plane check-shell O=/tmp/plane
