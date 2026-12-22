@@ -225,6 +225,11 @@ static int one_instance(const char *order, int frames)
     return rc;
 }
 
+#ifdef USE_SDL3
+#define HIDE() SDL_HideCursor()
+#else
+#define HIDE() SDL_ShowCursor(SDL_DISABLE)
+#endif
 int main(int argc, char **argv)
 {
     int frames = argc > 1 ? atoi(argv[1]) : 30, vk = 0, gl = 0, ww, wh; const char *c = getenv("PROBE_ORDER"); const char *sz = getenv("PROBE_SIZE");
@@ -250,6 +255,6 @@ int main(int argc, char **argv)
 #endif
     }
     if (getenv("PROBE_ONE")) { vk = one_instance(getenv("PROBE_ONE"), frames); c = ""; }
-    for (c = c ? c : "vg"; *c; c++) { if (*c == 'v') { vk |= vulkan(frames, ww, wh); if (getenv("PROBE_LATE") && getenv("PROBE_LATE")[0] == 'q') SDL_Init(SDL_INIT_VIDEO); } else gl |= gles(frames); }
+    for (c = c ? c : "vg"; *c; c++) { if (*c == 'v') { vk |= vulkan(frames, ww, wh); if (getenv("PROBE_LATE") && getenv("PROBE_LATE")[0] == 'q') { SDL_Init(SDL_INIT_VIDEO); HIDE(); } } else gl |= gles(frames); }
     SDL_Quit(); vk |= g_bad_mode; SAY("RESULT vulkan=%d gles=%d", vk, gl); return gl ? 5 : vk;
 }

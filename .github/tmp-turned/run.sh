@@ -21,6 +21,14 @@ turn() { # degrees counter-clockwise: the environment of a launch
   case $1 in 90|270) M=480x640;; *) M=640x480;; esac
   T="THIMSY_PANEL_ROTATION=$1 PROBE_TURN=$(( (360-$1)%360 )) PANEL_MODE=$M"
 }
+if [ -n "${QUICK:-}" ]; then
+  for v in 2 3; do P=/opt/s/probe$v; turn 90
+    t "SDL$v 90 plane: SDL_Quit before the swapchain" "$OK" - $T THIMSY_TURN_PATH=plane PROBE_LATE=q PROBE_ORDER=vgvg $P 7
+    t "SDL$v 90 the session's hook mode" "$OK" - THIMSY_PLANE_DEBUG=1 $T THIMSY_TURN_COPY=1 THIMSY_SDL_ROTATE=0 PROBE_ORDER=g $P 7
+    t "SDL$v 90 the session's hook mode, twice" "$OK" - $T THIMSY_TURN_COPY=1 THIMSY_SDL_ROTATE=0 PROBE_ORDER=gvg $P 7
+  done
+  exit $bad
+fi
 for v in 2 3; do P=/opt/s/probe$v
   for d in 0 90 180 270; do turn $d
     for path in plane copy; do
