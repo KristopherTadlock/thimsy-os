@@ -58,14 +58,15 @@ std::string readSettingValue(SettingSource src, const std::string& key,
                                 " 2>/dev/null";
         FILE* f = popen(cmd.c_str(), "r");
         if (!f) return def;
-        char buf[256] = {};
-        if (fgets(buf, sizeof(buf), f)) {
-            size_t len = strlen(buf);
-            while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r'))
-                buf[--len] = '\0';
+        // The whole first line: a value can be longer than one buffer (a list of components).
+        std::string val;
+        char buf[256];
+        while (fgets(buf, sizeof(buf), f)) {
+            val += buf;
+            if (!val.empty() && val.back() == '\n') break;
         }
+        while (!val.empty() && (val.back() == '\n' || val.back() == '\r')) val.pop_back();
         pclose(f);
-        std::string val(buf);
         if (val.empty() || val == "null") return def;
         return val;
     }
