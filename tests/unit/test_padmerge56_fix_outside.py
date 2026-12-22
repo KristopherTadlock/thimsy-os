@@ -445,9 +445,10 @@ class InitRc(util.TestCase):
         self.assertEqual((owner, group), ("system", "system"))   # the daemon's `user system`
         self.assertEqual(mode & 0o022, 0, "group or others can write: any app could replace the slots file")
 
-    def test_the_screen_mapper_directory_stays_writable(self):
-        mode, owner, _ = self.mkdirs()["/data/misc/gammapad/screenmap"]
-        self.assertEqual(mode, 0o777)   # GammaScreenMapper writes its configuration there
+    def test_the_screen_mapper_directory_is_the_mapper_apps_and_gammapads(self):
+        # GammaScreenMapper (uid system) writes its configuration there and gammapad reads it; it was open
+        # to every app until lockdown58-3.
+        self.assertEqual(self.mkdirs()["/data/misc/gammapad/screenmap"], (0o770, "system", "input"))
 
     def test_nothing_outside_gammapad_writes_there(self):
         """Every mention of the directory or the slots file outside gammapad (Nano, drastic-nano, system_server,
@@ -613,7 +614,7 @@ class ReadmeMatchesTheCode(util.TestCase):
     def test_the_lifecycle_block_is_the_rc(self):
         rc = arrangement.section_post(self.patch, f"{GP}/gammapad.rc")
         self.assertIsNotNone(rc)
-        block = between(self.readme, "    capabilities MKNOD", "\n```\n")
+        block = between(self.readme, "service gammapad /system/bin/gammapad", "\n```\n")
         for line in rc.split("\n"):
             s = line.strip()
             if s and not s.startswith("#"):

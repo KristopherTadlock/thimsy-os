@@ -311052,85 +311052,22 @@ index 421381cdbf2..ee99c4caad9 100644
      // Classify: where does the right stick end up in the final codes?
      enum class RStickPos { NONE, RX_RY, Z_RZ };
 diff --git a/frameworks/native/services/gammapad/KeyLayoutParser.h b/frameworks/native/services/gammapad/KeyLayoutParser.h
-index d9fc14e1f1b..7e6e8359968 100644
+index d9fc14e1f1b..7ed59d02574 100644
 --- a/frameworks/native/services/gammapad/KeyLayoutParser.h
 +++ b/frameworks/native/services/gammapad/KeyLayoutParser.h
-@@ -1,60 +1,91 @@
--#pragma once
--
--#include <linux/input.h>
--#include <string>
--#include <unordered_map>
--
--namespace gammapad {
--
--struct AxisInfo {
--    int min = -32768;
--    int max = 32767;
--    int fuzz = 0;
--    int flat = 0;
--};
--
--class KeyLayoutParser {
--public:
--    // Parse .kl file for given vendor/product.
--    // Tries: Vendor_XXXX_Product_YYYY.kl in /system/usr/keylayout,
--    //        /vendor/usr/keylayout, then Generic.kl as fallback.
--    // Populates absMap (scancode->final axis code) and keyMap (scancode->final key code).
--    // Existing entries in absMap/keyMap are overwritten by .kl mappings.
--    static bool parse(uint16_t vendor, uint16_t product,
--                      std::unordered_map<int, int>& absMap,
--                      std::unordered_map<int, int>& keyMap);
--
--    // Resolve collisions: when two scancodes map to the same final axis,
--    // prefer trigger scancodes (ABS_Z=0x02, ABS_RZ=0x05) or larger range.
--    static void resolveAxisCollisions(
--            std::unordered_map<int, int>& absMap,
--            const std::unordered_map<int, AxisInfo>& absInfo);
--
--    // Apply heuristic axis remapping for controllers without a .kl file.
--    // Detects non-standard layouts where ABS_Z/ABS_RZ are bipolar sticks
--    // and ABS_GAS/ABS_BRAKE are unipolar triggers, and remaps them to
--    // standard Xbox layout (right stick on ABS_RX/ABS_RY, triggers on ABS_Z/ABS_RZ).
--    static void applyHeuristicMapping(
--            std::unordered_map<int, int>& absMap,
--            const std::unordered_map<int, AxisInfo>& absInfo);
--
--    // Normalize a device's axis layout to match the target preset PID.
--    // Detects the device's native right-stick/trigger layout from absInfo
--    // and remaps axis codes so all devices output in the same coordinate space.
--    //   0x0b13 (Xbox BT native): right stick=Z/RZ, triggers=GAS/BRAKE
--    //   0x02fd (Xbox 360 standard): right stick=RX/RY, triggers=Z/RZ
--    static void normalizeToPreset(
--            std::unordered_map<int, int>& absMap,
--            const std::unordered_map<int, AxisInfo>& absInfo,
--            int presetPid);
--
--private:
--    static void parseLine(const std::string& line,
--                          std::unordered_map<int, int>& absMap,
--                          std::unordered_map<int, int>& keyMap);
--
--    static int axisNameToCode(const std::string& name);
--    static int keyNameToCode(const std::string& name);
--};
--
--} // namespace gammapad
-+#pragma once
-+
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
 +#include <cstdint>
-+#include <linux/input.h>
+ #include <linux/input.h>
 +#include <set>
-+#include <string>
-+#include <unordered_map>
-+
-+namespace gammapad {
-+
-+struct AxisInfo {
-+    int min = -32768;
-+    int max = 32767;
-+    int fuzz = 0;
-+    int flat = 0;
+ #include <string>
+ #include <unordered_map>
+ 
+@@ -11,6 +13,14 @@ struct AxisInfo {
+     int max = 32767;
+     int fuzz = 0;
+     int flat = 0;
 +    // Where the axis was when gammapad opened the pad (EVIOCGABS).
 +    int value = 0;
 +    // The built-in pad's stick axis: centred (stick scale; restCentre is where it starts, the
@@ -311139,35 +311076,35 @@ index d9fc14e1f1b..7e6e8359968 100644
 +    bool restStick = false;
 +    int restCentre = 0;
 +    unsigned restEpoch = 0;
-+};
-+
-+class KeyLayoutParser {
-+public:
-+    // Parse .kl file for given vendor/product.
-+    // Tries: Vendor_XXXX_Product_YYYY.kl in /system/usr/keylayout,
-+    //        /vendor/usr/keylayout, then Generic.kl as fallback.
-+    // Populates absMap (scancode->final axis code) and keyMap (scancode->final key code).
-+    // Existing entries in absMap/keyMap are overwritten by .kl mappings.
+ };
+ 
+ class KeyLayoutParser {
+@@ -20,15 +30,36 @@ public:
+     //        /vendor/usr/keylayout, then Generic.kl as fallback.
+     // Populates absMap (scancode->final axis code) and keyMap (scancode->final key code).
+     // Existing entries in absMap/keyMap are overwritten by .kl mappings.
 +    // With a version (EVIOCGID), Vendor_XXXX_Product_YYYY_Version_ZZZZ.kl comes first, as Android
 +    // looks it up: hid-sony's DualShock 3/4 (version 0x8000 bits) have their own layouts there, and
 +    // the plain one is the raw HID layout (review53: L1/R1 lost, the right stick read as triggers).
-+    static bool parse(uint16_t vendor, uint16_t product,
-+                      std::unordered_map<int, int>& absMap,
+     static bool parse(uint16_t vendor, uint16_t product,
+                       std::unordered_map<int, int>& absMap,
+-                      std::unordered_map<int, int>& keyMap);
 +                      std::unordered_map<int, int>& keyMap, uint16_t version = 0);
 +
 +    // The lines of a .kl file's text, as parse reads them.
 +    static void parseText(const std::string& text,
 +                          std::unordered_map<int, int>& absMap,
 +                          std::unordered_map<int, int>& keyMap);
-+
-+    // Resolve collisions: when two scancodes map to the same final axis,
-+    // prefer trigger scancodes (ABS_Z=0x02, ABS_RZ=0x05) or larger range.
+ 
+     // Resolve collisions: when two scancodes map to the same final axis,
+     // prefer trigger scancodes (ABS_Z=0x02, ABS_RZ=0x05) or larger range.
 +    // The loser is dropped (kAxisDropped, PadAxes.h), never erased: an unmapped code would pass
 +    // through as it is. An identity-mapped loser that is a bipolar axis may take a free axis of
 +    // ALLOWED (all standard axes without it); a unipolar one (a second set of trigger channels, as
 +    // the RG Cube pad's ABS_GAS/ABS_BRAKE) never does (padaxes53: it became a dead RX/RY).
-+    static void resolveAxisCollisions(
-+            std::unordered_map<int, int>& absMap,
+     static void resolveAxisCollisions(
+             std::unordered_map<int, int>& absMap,
+-            const std::unordered_map<int, AxisInfo>& absInfo);
 +            const std::unordered_map<int, AxisInfo>& absInfo,
 +            const std::set<int>* allowed = nullptr);
 +
@@ -311178,35 +311115,9 @@ index d9fc14e1f1b..7e6e8359968 100644
 +                              const std::set<int>& discoveredAxes,
 +                              const std::unordered_map<int, AxisInfo>& absInfo,
 +                              int presetPid);
-+
-+    // Apply heuristic axis remapping for controllers without a .kl file.
-+    // Detects non-standard layouts where ABS_Z/ABS_RZ are bipolar sticks
-+    // and ABS_GAS/ABS_BRAKE are unipolar triggers, and remaps them to
-+    // standard Xbox layout (right stick on ABS_RX/ABS_RY, triggers on ABS_Z/ABS_RZ).
-+    static void applyHeuristicMapping(
-+            std::unordered_map<int, int>& absMap,
-+            const std::unordered_map<int, AxisInfo>& absInfo);
-+
-+    // Normalize a device's axis layout to match the target preset PID.
-+    // Detects the device's native right-stick/trigger layout from absInfo
-+    // and remaps axis codes so all devices output in the same coordinate space.
-+    //   0x0b13 (Xbox BT native): right stick=Z/RZ, triggers=GAS/BRAKE
-+    //   0x02fd (Xbox 360 standard): right stick=RX/RY, triggers=Z/RZ
-+    static void normalizeToPreset(
-+            std::unordered_map<int, int>& absMap,
-+            const std::unordered_map<int, AxisInfo>& absInfo,
-+            int presetPid);
-+
-+private:
-+    static void parseLine(const std::string& line,
-+                          std::unordered_map<int, int>& absMap,
-+                          std::unordered_map<int, int>& keyMap);
-+
-+    static int axisNameToCode(const std::string& name);
-+    static int keyNameToCode(const std::string& name);
-+};
-+
-+} // namespace gammapad
+ 
+     // Apply heuristic axis remapping for controllers without a .kl file.
+     // Detects non-standard layouts where ABS_Z/ABS_RZ are bipolar sticks
 diff --git a/frameworks/native/services/gammapad/MouseMode.cpp b/frameworks/native/services/gammapad/MouseMode.cpp
 index 601a478..5980ca6 100644
 --- a/frameworks/native/services/gammapad/MouseMode.cpp
@@ -312746,10 +312657,18 @@ index 1334dc8..4ecea08 100644
          if (ioctl(mFd, UI_ABS_SETUP, &absSetup) < 0) {
              LOG(ERROR) << "UI_ABS_SETUP failed for axis " << code;
 diff --git a/frameworks/native/services/gammapad/VirtualGamepad.h b/frameworks/native/services/gammapad/VirtualGamepad.h
-index 103ad7f..b8fa30b 100644
+index 103ad7f8dba..43105cd1e32 100644
 --- a/frameworks/native/services/gammapad/VirtualGamepad.h
 +++ b/frameworks/native/services/gammapad/VirtualGamepad.h
-@@ -42,6 +42,22 @@ public:
+@@ -2,6 +2,7 @@
+ 
+ #include <linux/input.h>
+ #include <linux/uinput.h>
++#include <cstdint>
+ #include <set>
+ #include <string>
+ #include <vector>
+@@ -42,6 +43,22 @@ public:
      // Write a SYN_REPORT.
      bool writeSyn();
  
@@ -312772,7 +312691,7 @@ index 103ad7f..b8fa30b 100644
      // Get the uinput fd (for epoll monitoring of FF events).
      int fd() const { return mFd; }
  
-@@ -61,6 +77,8 @@ private:
+@@ -61,6 +78,8 @@ private:
      // the physical node, so without re-advertising these on the virtual device the kernel drops the
      // forwarded EV_SW events and the switch becomes invisible to the framework.
      bool setupSwitches();
@@ -312781,7 +312700,7 @@ index 103ad7f..b8fa30b 100644
      bool createDevice(const std::set<int>& buttons, const std::set<int>& axes);
      bool createDevice(const std::set<int>& buttons,
                        const std::vector<AxisSetup>& axes,
-@@ -68,6 +86,9 @@ private:
+@@ -68,6 +87,9 @@ private:
                        uint16_t vendor, uint16_t product);
  
      int mFd;
