@@ -3,12 +3,17 @@
 GamepadManager's own member, planning, gate and release functions are cut out of GamepadManager.cpp and run in a
 stand-in class: the real PadSlots.h, TriggerGate.h and planner (NanoPadMerge.h), with fake nodes in place of
 /dev/input and a pad that records what it was sent. The pure parts (placeNode, usbInterfaceNumber,
-PlayerPlan::comeBack) also have cases of their own in gammapad's PadSlots_test.cpp and PlannerLink_test.cpp."""
+PlayerPlan::comeBack) also have cases of their own in gammapad's PadSlots_test.cpp and PlannerLink_test.cpp.
+
+ProductHomes: every home app of the products that ship gammapad is a menu row of mods/gammapad/players.txt. In
+normal Android the app in front alone decides the focus (R57N-1), so a home without a row takes players 2 to 16."""
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 
+from scripts import make_test_aosp_tree
 from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_screen_arrangement as arrangement
@@ -436,6 +441,7 @@ static void receiverPads() {   // R57N-3
         GamepadManager m(false);
         PhysicalDevice a = receiver("a", -1), b = receiver("c", -1);
         a.uniq = b.uniq = "aa:bb";
+        a.bus = b.bus = BUS_BLUETOOTH;
         m.plugged = {builtIn(), a, b};
         m.boot();
         EXPECT(&m.of("a") == &m.of("c"));
@@ -600,3 +606,112 @@ class ProductDefault(util.TestCase):
             props = [w for name in values if name.endswith("_PROPERTIES") for w in values[name]]
             self.assertIn("persist.gammaos.gamepad.enable=1", props, rel)
         self.assertIn("device/phh/treble/lineage_tv_arm64_bvN.mk", seen)
+
+
+# The home apps the products can install: module -> package. The packages are those of the modules' manifests at
+# BASE (packages/apps/Trebuchet, packages/apps/SecondaryHome, device/google/atv/TvSampleLeanbackLauncher and
+# TvProvision, packages/apps/SetupWizard) and of device/lineage/atv/apps/TVLauncherNoGMS/TVLauncherNoGMS.apk.
+HOME_MODULES = {
+    "TrebuchetQuickStep": "com.android.launcher3", "TrebuchetQuickStepGo": "com.android.launcher3",
+    "Launcher3QuickStep": "com.android.launcher3", "LineageSetupWizard": "org.lineageos.setupwizard",
+    "SecondaryHome": "com.gammaos.secondaryhome", "TvSampleLeanbackLauncher": "com.example.sampleleanbacklauncher",
+    "TVLauncherNoGMS": "com.google.android.tvlauncher", "TvProvision": "com.android.tv.provision",
+}
+HOME_NAME = re.compile(r"(Launcher|Home|Trebuchet|Provision$|SetupWizard$)(?!.*Overlay$)")
+NOT_A_HOME = {
+    "Provision",   # LineageSetupWizard overrides it
+}
+PLAYERS = os.path.join(util.MODS, "gammapad", "players.txt")
+
+HOMES = r'''
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include "PadSlots.h"
+#include "TriggerGate.h"
+using namespace android::padslots;
+int main(int, char** argv) {
+    PlayersTable table;
+    std::ifstream f(argv[1]);
+    std::string line, pkg;
+    while (std::getline(f, line)) {
+        PlayerLimit row;
+        if (parsePlayersLine(line, pkg, row)) table[pkg] = row;
+    }
+    for (int i = 2; argv[i]; ++i) {
+        GateInputs in;
+        in.fgPkg = argv[i];
+        in.appFocus = gammapad::gateAppFocus(/*minimalBoot=*/false, false, in.fgPkg, false, false);
+        const GateDecision android = decideGate(table, in);
+        in.appFocus = gammapad::gateAppFocus(/*minimalBoot=*/true, /*appLaunched=*/true, in.fgPkg, true, false);
+        const GateDecision nano = decideGate(table, in);
+        std::printf("%s %d %d\n", argv[i], android.menuContext ? 1 : android.appLimit,
+                    nano.menuContext ? 1 : nano.appLimit);
+    }
+    return 0;
+}
+'''
+
+
+class ProductHomes(util.TestCase):
+    def test_players_2_to_16_navigate_no_home(self):
+        """The shipped players.txt through gammapad's own parser, focus rule and gate, for each home in front:
+        in normal Android and in Nano mode. Daijisho is no product's, but a user may have kept it."""
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("g++ isn't on PATH")
+        headers = ("PadSlots.h", "TriggerGate.h", "TriggerThreshold.h")
+        texts = texts_or_skip(self, headers)
+        homes = sorted(set(HOME_MODULES.values()) | {"com.magneticchen.daijishou"})
+        work = tempfile.mkdtemp(prefix="thimsy-r5-homes-")
+        try:
+            write_all(work, headers + ("homes.cpp",), texts + [HOMES])
+            exe = os.path.join(work, "homes")
+            self.assertOk(util.run([gxx] + AOSP_CXX + ["-Wall", "-Wextra", "-Werror", "-I", work,
+                                    os.path.join(work, "homes.cpp"), "-o", exe], timeout=300))
+            proc = self.assertOk(util.run([exe, PLAYERS] + homes + ["com.retroarch.aarch64", "some.unlisted.game"]))
+        finally:
+            util.rmtree(work)
+        want = ["%s 1 1" % h for h in homes] + ["com.retroarch.aarch64 8 8", "some.unlisted.game 16 16"]
+        self.assertEqual(proc.stdout.splitlines(), want)
+
+    def test_the_products_install_no_other_home(self):
+        """HOME_MODULES against the products: the makefiles each patched lineage_* product pulls in, read from
+        the AOSP repository's BASE as the patch leaves them. A new launcher module there needs an entry (and
+        so a row); an entry no product installs is stale."""
+        try:
+            repo = make_test_aosp_tree.find_repo()[0]
+        except make_test_aosp_tree.Failure as e:
+            self.skipTest(str(e))
+        patch = util.slurp(dual.PATCH, text=True)
+        patched = set(re.findall(r"(?m)^diff --git a/(\S+\.mk) b/", patch))
+        products = sorted(m for m in patched if re.match(r"device/phh/treble/lineage_\w+\.mk$", m))
+        self.assertIn("device/phh/treble/lineage_arm64_bgN.mk", products)
+        self.assertIn("device/phh/treble/lineage_tv_arm64_bvN.mk", products)
+        found, seen, todo = set(), set(), list(products)
+        while todo:
+            rel = todo.pop()
+            if rel in seen:
+                continue
+            seen.add(rel)
+            if rel in patched:
+                text = arrangement.shipped_text(patch, rel)
+                if text is None:
+                    self.skipTest(f"no copy of {rel} as the patch leaves it")
+            else:
+                shown = subprocess.run(["git", "-c", "safe.directory=*", "-C", repo, "show",
+                                        f"{make_test_aosp_tree.BASE}:{rel}"], capture_output=True, text=True)
+                if shown.returncode:   # an -if-exists file this source does not have
+                    continue
+                text = shown.stdout
+            for name, words in assignments(text).items():
+                if name.startswith("PRODUCT_PACKAGES"):
+                    found.update(w for w in words if HOME_NAME.search(w))
+            for inc in re.findall(r"(?m)^[^#\n]*?(?:include\s+|inherit-product(?:-if-exists)?,\s*)([^\s,]+\.mk)", text):
+                inc = inc.replace("$(SRC_TARGET_DIR)", "build/make/target")
+                inc = inc.replace("$(LOCAL_PATH)", os.path.dirname(rel))
+                if "$" not in inc:
+                    todo.append(inc)
+        self.assertIn("device/google/atv/products/gsi_tv_base.mk", seen)
+        self.assertIn("vendor/lineage/config/common_mobile.mk", seen)
+        self.assertEqual(found - NOT_A_HOME, set(HOME_MODULES))

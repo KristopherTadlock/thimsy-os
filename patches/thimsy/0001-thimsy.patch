@@ -44966,10 +44966,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 0000000..11145b5
+index 0000000..73bc97d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,2125 @@
+@@ -0,0 +1,2212 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -45387,6 +45387,35 @@ index 0000000..11145b5
 +bool ruleRecordsOnce(const njson::Value& rule) {
 +    const std::string mode = rule.getString("mode", "add");
 +    return mode == "once" || mode == "onceIfDefault" || rule.getBool("onceFile");
++}
++
++// The descriptors Android gives the slot devices "Thimsy Player 1" to "Thimsy Player 16" (section 6.2):
++// what every player rule on a settings file writes. The host test computes them from EventHub's formula.
++const char* const kSlotDescriptors[] = {
++    "13295b2d080291d8e751f037f844c0226cd17f35", "63a73400230e9f5a500c46059b938258c80a3140",
++    "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "70f9eb3877ee4ad33378289473a93ebe27780933",
++    "88882a4173241e5d01a4c24d05e68d94a8ed0d76", "f3eb4ca48921c091cbd8a982f766884e4050b445",
++    "8476319db368efedb66818de40440dd68ded1d15", "8bde232fb1da0b8b9c087033d36f4f1ec246196a",
++    "5d7de25a1edacc66d9dce7def04aa2d2791e7954", "451ac7d44f2341a9760d7beec231d86f3ab38374",
++    "912b995a688c1aff7a6a168c0b27438b639d52ec", "c95066383fc7d40b21dd318dcab1ac587d680fec",
++    "a97885464dc99a4c1ed6aa1ddfdfedc82ad3eaff", "e96e086b49d297a9c3f55ea04f1daccfe6fde3a0",
++    "69df08d33687b3b5ae8bc14548641f6390f9d6ce", "5ce6775943e63058ab871d3e36db917ec0aad75c",
++};
++bool namesSlot(const std::string& text) {
++    if (text.find("Thimsy Player ") != std::string::npos) return true;
++    return std::any_of(std::begin(kSlotDescriptors), std::end(kSlotDescriptors),
++                       [&](const char* d) { return text.find(d) != std::string::npos; });
++}
++
++// The record keys (recordKeyFor) that are not a player binding's: Joey64's "ask" (a setting whose default
++// the user may have picked) and the bare keys of plain "once" rules stay recorded for good.
++std::set<std::string> withoutPlayerKeys(const std::set<std::string>& done) {
++    std::set<std::string> out;
++    for (const std::string& k : done)
++        if (k.compare(0, 10, "xml_prefs|") != 0 && k.compare(0, 13, "json_players|") != 0 &&
++            k.compare(0, 11, "json_slots|") != 0)
++            out.insert(k);
++    return out;
 +}
 +
 +// Every key of a "once"/"onceIfDefault" rule (or the file of an "onceFile"
@@ -46571,11 +46600,14 @@ index 0000000..11145b5
 +
 +// Per-game RetroArch multitap files (padmerge56 section 15.1.3, Q12): written once from the
 +// shipped table, only where the game's file does not exist yet. Not a hotkey: with hotkeys off too.
-+// One pass of at most kMultitapPass files; *total adds up what the passes wrote. The lock is held.
++// One pass of at most kMultitapPass files, fewer on a slow card; *total adds up what the passes wrote.
++// The lock is held.
 +static constexpr int kMultitapPass = 32;
++static constexpr int kMultitapPassMs = 200;
 +static nanora::MultitapRan raMultitapLocked(const std::set<std::string>& skip, const std::string& raConfig, int* total) {
 +    nanora::Multitap m;
 +    m.maxFiles = kMultitapPass;
++    m.maxMs = kMultitapPassMs;
 +    m.raConfig = raConfig;
 +    m.sidecar = nanoowned::kOwnedFile;
 +    m.retroarchRunning = skip.count("com.retroarch.aarch64") || skip.count("com.retroarch") ||
@@ -46596,26 +46628,51 @@ index 0000000..11145b5
 +
 +// The whole table: its first run writes some 1400 files, which can take minutes on a card, and a launch
 +// (a multi-disc game's disc, Dolphin's layouts, an arcade remap) needs the same lock. So it is let go
-+// between the passes, for longer than a waiter's poll (raLockWithin) or it would never get it; and each
++// between the passes, for longer than a waiter's poll (raLockWithin) or it would never get it, and a waiter
++// must poll for longer than a pass takes (kMultitapPassMs and the flush: kLaunchLockWaitMs); and each
 +// pass looks afresh at what may have changed meanwhile (the running apps, RetroArch's folder, the
-+// record of files written). `lock` is held on entry.
++// record of files written). `lock` is held on entry, but not after a pass that could not get it back.
++//
++// One run writes the table at a time, of either process: kMultitapLock, held to the last pass. Another
++// run that starts meanwhile gets the config lock in a gap, does its own steps and leaves the table to the
++// first, so it ends there: two runs in their passes would hand the lock to each other, and a waiter that
++// polls would see it free in no gap. For the same reason the lock is polled for after a gap, more slowly
++// than raLockWithin does: a blocking flock would be next in line whenever such a run lets it go.
++static constexpr int kMultitapGapMs = 60;
++static constexpr int kMultitapGiveUpMs = 30000;   // something hangs with the lock: the next run writes the rest
 +static void raMultitapInPasses(int lock, const std::function<std::set<std::string>()>& running) {
++    const int table = open(nanora::kMultitapLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (table < 0) {
++        ALOGW("retroarch multitap: cannot open %s: %s", nanora::kMultitapLock, strerror(errno));
++        return;
++    }
++    if (flock(table, LOCK_EX | LOCK_NB) != 0) {   // another run is writing it
++        close(table);
++        return;
++    }
 +    int total = 0;
 +    for (;;) {
 +        char raDir[PROPERTY_VALUE_MAX] = {};
 +        property_get(nanora::kRaDirProp, raDir, "");
 +        if (raMultitapLocked(running(), nanora::raLaunchConfigNow(raDir, nullptr), &total) != nanora::MultitapRan::kPart)
-+            return;
++            break;
 +        flock(lock, LOCK_UN);
-+        usleep(60000);
-+        if (flock(lock, LOCK_EX) != 0) return;   // the next run writes the rest
++        bool back = false;
++        for (int waited = 0; !back && waited < kMultitapGiveUpMs; waited += kMultitapGapMs) {
++            usleep(kMultitapGapMs * 1000);
++            back = flock(lock, LOCK_EX | LOCK_NB) == 0;
++        }
++        if (!back) break;
 +    }
++    close(table);   // releases it
 +}
 +
 +void provision(const std::string& skipPkg) {
 +    // One run at a time, across the home and overlay processes; a later one waits (runs are cheap
 +    // and change nothing the second time), as an emulator may have closed since the first began.
-+    // At most one waits in each process: a run that hangs does not pile up threads.
++    // At most one waits in each process: a run that hangs does not pile up threads. Beside the one that
++    // waits and the one that runs there can be the run that writes the multitap table, between two of its
++    // passes (raMultitapInPasses): no more, as the others leave the table to it.
 +    static std::atomic<bool> sWaiting{false};
 +    if (sWaiting.exchange(true)) return;
 +    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -46740,6 +46797,11 @@ index 0000000..11145b5
 +    else ALOGI("hotkeys: %s's rules before its launch: %ld ms%s", pkg.c_str(), ms, what);
 +}
 +
++// How long the two launch steps below wait for the config lock: longer than one pass of the multitap table
++// (raMultitapInPasses), which may be running for minutes after an update, so they get it in a gap. No longer
++// than this: a launch must not hang on a run that does.
++static constexpr int kLaunchLockWaitMs = 1000;
++
 +void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
 +    // The game's id from its disc header (0x80 bytes; a GCZ's first block): its table profile is
 +    // what Wii Remote 1 could take in a leak during this game.
@@ -46750,8 +46812,9 @@ index 0000000..11145b5
 +    }
 +    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return;
-+    // The launch must not wait on a provisioning run (which does the same).
-+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
++    // Skipped only when it stays busy: no provisioning run knows the game, so none sets its watch.
++    if (!nanora::raLockWithin(lock, kLaunchLockWaitMs)) {
++        ALOGW("dolphin wii: the config lock stayed busy; this launch goes without");
 +        close(lock);
 +        return;
 +    }
@@ -46766,9 +46829,9 @@ index 0000000..11145b5
 +    if (nanoarcade::libraryFor(core).empty() || romPath.empty()) return;
 +    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return;
-+    // The launch must not wait on a provisioning run: the next launch writes what this one skipped.
-+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
-+        ALOGW("arcade remap: the RetroArch config lock is busy; %s left for the next launch", romPath.c_str());
++    // Skipped only when it stays busy: the next launch writes what this one did not.
++    if (!nanora::raLockWithin(lock, kLaunchLockWaitMs)) {
++        ALOGW("arcade remap: the RetroArch config lock stayed busy; %s left for the next launch", romPath.c_str());
 +        close(lock);
 +        return;
 +    }
@@ -47018,6 +47081,29 @@ index 0000000..11145b5
 +    return s;
 +}
 +
++bool restoreSettings(const std::string& path, const std::string& text, const std::function<bool()>& write,
++                     const ProvisionState& st, int waitMs) {
++    auto settled = [&](const std::set<std::string>& done) { return withoutPlayerKeys(done).size() != done.size(); };
++    if (namesSlot(text) || !settled(onceDone(st, path))) return write();   // nothing to do again: no lock
++    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (lock < 0) return write();
++    // Held over the write too: a provisioning run in between would find the old file bound and record it again.
++    if (!nanora::raLockWithin(lock, waitMs)) {
++        ALOGW("hotkeys: %s: provisioning stayed busy; the card's copy is left for the next sync", path.c_str());
++        close(lock);
++        return false;
++    }
++    const std::set<std::string> done = onceDone(st, path);   // as it is now, under the lock
++    const bool again = settled(done);
++    // Before the write: a process that ends here leaves a bound file, which the next run only records again.
++    if (again) onceRestore(st, path, withoutPlayerKeys(done));
++    const bool ok = write();
++    if (again && !ok) onceRestore(st, path, done);
++    if (again && ok) ALOGI("hotkeys: %s: the card's copy has no Thimsy players; they are set again", path.c_str());
++    close(lock);   // releases the lock
++    return ok;
++}
++
 +void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& state) {
 +    // Fail closed before anything is made or recorded (padmerge56 review):
 +    // a rule Nano does not understand creates no folder, no template file
@@ -47033,7 +47119,8 @@ index 0000000..11145b5
 +    // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
 +    // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
 +    // card can be out, so "missing" would re-force the setting over the user's pick): after a Clear Data or a
-+    // reinstall the app keeps its own default.
++    // reinstall the app keeps its own default. The microSD settings sync putting an old copy in the file's
++    // place is the one exception (restoreSettings).
 +    if (onceRule && onceSettled(state, path, rule)) return;
 +    if (!requirementMet(rule)) return;
 +    Target t;
@@ -47097,10 +47184,10 @@ index 0000000..11145b5
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 0000000..6fcc65f
+index 0000000..f467e3e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,180 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -47221,12 +47308,12 @@ index 0000000..6fcc65f
 +
 +// Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 +// launches RetroArch with corePath (".../fbneo_libretro_android.so") and romPath: under the RetroArch
-+// config lock (not waited for: a busy lock leaves it to the next launch), never while RetroArch runs,
++// config lock (waited for up to a second; one still busy leaves it to the next launch), never while RetroArch runs,
 +// never over the player's own remap files. Any other core does nothing.
 +void arcadeRemap(const std::string& corePath, const std::string& romPath);
 +
 +// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h), just before Nano launches Dolphin: as
-+// provisioning runs them, under the config lock (not waited for); while Dolphin has a process only
++// provisioning runs them, under the config lock (waited for up to a second); while Dolphin has a process only
 +// the profiles and game files. romPath and systemId (the ROM folder) name the game, whose disc id
 +// the Wii Remote 1 leak repair watches for at the next run; "" when the launch is no game's.
 +void dolphinWiiBeforeLaunch(const std::string& romPath = std::string(), const std::string& systemId = std::string());
@@ -47267,6 +47354,17 @@ index 0000000..6fcc65f
 +// understand (unknown mode/format/variable, malformed values/defaults/
 +// players/slots) is refused whole: no folder, template or record is made.
 +void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& st = ProvisionState());
++
++// The microSD settings sync (NanoMenu::emuSettingsSync) putting the card's copy `text` in the place of the
++// app's settings file `path`; `write` does it and says whether it went through. The player bindings are
++// recorded as done for a path, whatever the file then holds, so a copy from before the player slots (it
++// names none of them) would leave players 2 and up unbound for good: their records on that file are dropped
++// with it, and the next provisioning run or launch fills them in again, only where the copy has none or the
++// app's default. A copy that names a slot is newer: what it leaves unbound is the user's choice, and its
++// records stay, as do all plain "once" ones. False, with nothing written or dropped, when the provisioning
++// lock stayed busy for waitMs (tried again at the next sync), or when `write` failed.
++bool restoreSettings(const std::string& path, const std::string& text, const std::function<bool()>& write,
++                     const ProvisionState& st, int waitMs = 1000);
 +
 +}  // namespace nanohotkeys
 +}  // namespace android
@@ -52485,7 +52583,7 @@ index dcd7bba..f160ffd 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae..df901fd 100644
+index 88e7cae..cb72acb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -53496,13 +53594,18 @@ index 88e7cae..df901fd 100644
      struct Ps3Item {
          std::string label;
          std::string desc;
-@@ -1511,8 +2030,12 @@ private:
-                                  // lets a game's option menu there offer Remove from Collection.
-         int playlistIdx = -1;    // >=0 only for a music/video playlist's contents (set by buildMusic/VideoPlaylistSubmenu);
-                                  // lets a track/file's option menu there offer Remove from Playlist + Reorder.
+@@ -1493,6 +2012,9 @@ private:
+         // stays valid. nullptr for any item whose label is not a bound setting
+         // (ROM / app / recent / Game-Systems-editor rows never match).
+         const Ps3SettingBinding* binding = nullptr;
 +        int padId = -1;             // External Controllers: the member id this row lights for (-2 = a picker number row, -1 = never lit)
 +        bool padRow = false;        // External Controllers row: reserve the light-dot column before the label
 +        bool padValue = false;      // draw value inline in the DSi/Minima lists (player number / Waiting)
+     };
+     struct Ps3Cat {
+         std::string name;
+@@ -1513,6 +2035,7 @@ private:
+                                  // lets a track/file's option menu there offer Remove from Playlist + Reorder.
          std::string itemHideCatId;  // the category id an ITEM_HIDE editor level is editing (set by
                                      // buildCatItemVisibilityList); lets itemHideToggle rebuild it in place.
 +        std::string emuPlatform;    // an emulator picker level showing one catalog platform's emulators
@@ -68677,7 +68780,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb..438e807 100644
+index afbd4bb..6ef8147 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -39,11 +39,29 @@
@@ -71197,7 +71300,7 @@ index afbd4bb..438e807 100644
 +        // Thimsy's arcade remap (NanoArcadeRemap.h) now that the game under the overlay is closed:
 +        // RetroArch writes its remaps when it closes, so the writer stands down while it runs. Run
 +        // before overlayCloseRunningApp, a switch from one RetroArch game to an arcade game always
-+        // found RetroArch running. The config lock is not waited for (nanohotkeys::arcadeRemap).
++        // found RetroArch running. The config lock is waited for up to a second (nanohotkeys::arcadeRemap).
 +        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);
 +        // review X1 (sections 7.8, 7.9): gammapad's session for this app before it is started, so its
 +        // limit and standby slots (Joey64) are in place before it reads its pads; waited for up to 300 ms
@@ -104554,10 +104657,10 @@ index 00000000000..abbc3c71759
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 0000000..a5f7229
+index 0000000..d8cb8b9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,1094 @@
+@@ -0,0 +1,1102 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -105541,7 +105644,15 @@ index 0000000..a5f7229
 +    std::string firstSkipped;
 +    int fatalErr = 0;
 +    std::string fatalPath;
-+    bool more = false;   // stopped at m.maxFiles with rows left
++    bool more = false;   // stopped at m.maxFiles or m.maxMs with rows left
++    struct timespec begun = {};
++    clock_gettime(CLOCK_MONOTONIC, &begun);
++    // Asked only once a file was written, so every call gets further.
++    auto timeUp = [&]() {
++        struct timespec now = {};
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        return (now.tv_sec - begun.tv_sec) * 1000LL + (now.tv_nsec - begun.tv_nsec) / 1000000 >= m.maxMs;
++    };
 +    std::map<std::string, RowFate> badFolders;   // a folder that cannot be made: its rows are skipped, not tried one by one
 +    for (const auto& g : games->arr) {
 +        if (!g.isObject()) { unsafe++; continue; }
@@ -105558,7 +105669,7 @@ index 0000000..a5f7229
 +            const std::string rel = (kind ? "cfg/" : "remap/") + core + "/" + game +
 +                                    (kind ? ".opt" : ".rmp");
 +            if (earlier.count(rel)) continue;   // written once; deleted stays deleted
-+            if (m.maxFiles > 0 && made >= m.maxFiles) { more = true; break; }
++            if ((m.maxFiles > 0 && made >= m.maxFiles) || (m.maxMs > 0 && made > 0 && timeUp())) { more = true; break; }
 +            const std::string folder = raRawPath((kind ? cfgDir : remapDir) + "/" + core);
 +            const std::string parent = raRawPath(kind ? cfgDir : remapDir);
 +            const std::string path = folder + "/" + game + (kind ? ".opt" : ".rmp");
@@ -105654,10 +105765,10 @@ index 0000000..a5f7229
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 0000000..0a5648f
+index 0000000..2972ab2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,220 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -105749,6 +105860,9 @@ index 0000000..0a5648f
 +// NanoHotkeys.cpp), across the home and overlay processes. Not held when the lock file cannot be
 +// opened (host tests).
 +inline constexpr const char* kRaConfigLock = "/data/system/gammaos-hotkeys.lock";
++// Held by the one provisioning run, of the home and overlay processes', that writes the multitap table,
++// from its first pass to its last: kRaConfigLock is let go between the passes (nanohotkeys::provision).
++inline constexpr const char* kMultitapLock = "/data/system/gammaos-multitap.lock";
 +// kRaConfigLock's open file `fd` locked, waited for up to waitMs (polled); false when it stayed busy.
 +bool raLockWithin(int fd, int waitMs);
 +class RaConfigLock {
@@ -105849,6 +105963,8 @@ index 0000000..0a5648f
 +    std::string sidecar;                  // the ownership sidecar (NanoOwnedFiles.h kOwnedFile)
 +    bool retroarchRunning = false;        // it writes its settings when it closes
 +    int maxFiles = 0;                     // files one call may write (kPart when more are left); 0 = all
++    int maxMs = 0;                        // and for how long it writes: at least one file, then none is begun
++                                          // past it (kPart too; the flush comes on top); 0 = no limit
 +    // The memo of "recorded as of these files' state" (NanoRaConfig.cpp) trusts only files not changed
 +    // for this many seconds; a test sets 0 (it cannot age a file's ctime).
 +    int memoQuietSeconds = 2;
@@ -105862,7 +105978,7 @@ index 0000000..0a5648f
 +    kNoTable,     // no readable table: nothing to do
 +    kFailed,      // a file could not be written, or the sidecar cannot be read (nothing is written
 +                  // then): tried again (existing files are skipped)
-+    kPart,        // maxFiles written and recorded, more are left: call again (it reads everything
++    kPart,        // maxFiles (or maxMs' worth) written and recorded, more are left: call again (it reads everything
 +                  // afresh, so the lock may be let go in between)
 +};
 +// The caller holds kRaConfigLock.
@@ -113078,10 +113194,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..68155ffd4f9
+index 0000000..65803d7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4477 @@
+@@ -0,0 +1,4480 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -116161,7 +116277,10 @@ index 00000000000..68155ffd4f9
 +                    // Labelled as the app's at once (a launch may end this process before the sync ends).
 +                    ok = sdAppMkdirs(appRoot, f.a.substr(0, f.a.find_last_of('/')), &made);
 +                    if (!made.empty()) runArgv({"/system/bin/restorecon", "-R", made}, nullptr, 60000);
-+                    ok = ok && sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && nanobios::appFileWrite(f.a, t, run);
++                    // Through provisioning: a copy from before the player slots gets its players again.
++                    ok = ok && nanohotkeys::restoreSettings(f.a, t, [&]() {
++                        return sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && nanobios::appFileWrite(f.a, t, run);
++                    }, nanohotkeys::provisionState());
 +                    if (ok) {
 +                        restoredFiles++;
 +                        sdGrantsFrom(it.pkg, t, cardId, &grants);
@@ -282909,7 +283028,7 @@ index 45bf473db69..608dc506d94 100644
  
      @NonNull
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 0d7e69d..e90051e 100644
+index 0d7e69d..15ec4ce 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 @@ -252,6 +252,7 @@ import com.android.server.wallpaper.WallpaperManagerInternal;
@@ -284338,7 +284457,21 @@ index 0d7e69d..e90051e 100644
              }
          }
  
-@@ -5401,27 +6484,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +5785,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         }
+ 
+         // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
++        // Player 1's keys only, like every chord: player 2's button would put Select down on player
++        // 2's pad and use up player 1's combo. Tested last, so only while BACK is held in RetroArch.
+         if (SystemProperties.getInt("persist.gammaos.retroarchoverride.backbutton", 0) == 1) {
+             String fgApp = getForegroundAppPackageName();
+             if (fgApp != null && fgApp.toLowerCase().contains("retroarch")) {
+-                if (keyCode != KeyEvent.KEYCODE_BACK && mBackPressed) {
++                if (keyCode != KeyEvent.KEYCODE_BACK && mBackPressed && nanoPlayerOneKey(event)) {
+                     // With BACK physically down, synthesize a single SELECT-down once per combo
+                     if (!mRetroarchSelectDown) {
+                     if (event.getDeviceId() != mBackDeviceId) {
+@@ -5401,27 +6486,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -284372,7 +284505,7 @@ index 0d7e69d..e90051e 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +6641,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +6643,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -284400,7 +284533,7 @@ index 0d7e69d..e90051e 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +6807,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +6809,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -284492,7 +284625,7 @@ index 0d7e69d..e90051e 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6413,15 +7585,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +7587,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -284508,7 +284641,7 @@ index 0d7e69d..e90051e 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6740,6 +7903,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6740,6 +7905,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
@@ -284544,7 +284677,7 @@ index 0d7e69d..e90051e 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +7945,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +7947,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -284556,7 +284689,7 @@ index 0d7e69d..e90051e 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +7957,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +7959,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -284567,7 +284700,7 @@ index 0d7e69d..e90051e 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +7969,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +7971,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -284604,7 +284737,7 @@ index 0d7e69d..e90051e 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +7990,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +7992,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -284612,7 +284745,7 @@ index 0d7e69d..e90051e 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6868,9 +8034,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8036,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -284988,7 +285121,7 @@ index 0d7e69d..e90051e 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8586,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8588,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -285003,7 +285136,7 @@ index 0d7e69d..e90051e 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7085,18 +8607,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7085,18 +8609,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      final boolean drmOwnsPanel = android.os.SystemProperties
                              .getBoolean("sys.gammaos.nano.drm_active", false);
                      if (down && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -285029,7 +285162,7 @@ index 0d7e69d..e90051e 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8821,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8823,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -285037,7 +285170,7 @@ index 0d7e69d..e90051e 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9062,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9064,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -285051,7 +285184,7 @@ index 0d7e69d..e90051e 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9432,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9434,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -285066,7 +285199,7 @@ index 0d7e69d..e90051e 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8797,6 +10330,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10332,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -285075,7 +285208,7 @@ index 0d7e69d..e90051e 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -9913,6 +11448,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11450,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -303377,7 +303510,7 @@ index 22c715c..c0f0e75 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b..3613c2b 100644
+index 77d0b8b..89ad65e 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -303756,7 +303889,7 @@ index 77d0b8b..3613c2b 100644
 +                                                 : dev.bus == BUS_BLUETOOTH ? "bluetooth" : "other") ||
 +                      (!hasAbs && android::padslots::isBuiltInKeyNode(
 +                              nameStr, dev.bus == BUS_USB || dev.bus == BUS_BLUETOOTH));
-+    if (!dev.slotBuiltIn && dev.uniq.empty()) {
++    if (!dev.slotBuiltIn && (dev.uniq.empty() || dev.bus == BUS_USB)) {
 +        dev.usbInterface = android::padslots::usbInterfaceNumber(path.substr(path.rfind('/') + 1));
 +    }
  
@@ -304356,7 +304489,7 @@ index 77d0b8b..3613c2b 100644
  
      // Restore hidden device node before closing
      restoreDeviceNode(it->second);
-@@ -996,7 +1249,37 @@ void GamepadManager::releaseDevice(int fd) {
+@@ -996,7 +1249,40 @@ void GamepadManager::releaseDevice(int fd) {
  
      LOG(INFO) << "Released device: " << it->second.path
                << " (" << it->second.name << ")";
@@ -304386,6 +304519,9 @@ index 77d0b8b..3613c2b 100644
 +        mBrowserMode->inputLost();
 +        drainBrowserPadEvents();
 +    }
++    // What the mouse and the screen mapper took never reached slotWrite, so SlotOutput cannot let go of it.
++    if (mMouseMode) mMouseMode->inputLost();
++    if (mScreenMapMode) mScreenMapMode->inputLost();
 +    // Held buttons and the chord are forgotten; the triggers keep what the virtual pad has, but no policy
 +    // key stays down for a pad that is gone (review53). Only a pad that can drive a trigger may have left
 +    // one down; another node going away leaves the built-in pad's held trigger alone.
@@ -304394,7 +304530,7 @@ index 77d0b8b..3613c2b 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1012,21 +1295,84 @@ void GamepadManager::releaseAllDevices() {
+@@ -1012,21 +1298,84 @@ void GamepadManager::releaseAllDevices() {
  void GamepadManager::handleInputEvent(int fd) {
      struct input_event ev;
  
@@ -304487,7 +304623,7 @@ index 77d0b8b..3613c2b 100644
  
      while (true) {
          ssize_t n = read(fd, &ev, sizeof(ev));
-@@ -1037,8 +1383,8 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1037,8 +1386,8 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Save path for deferred rescan — a replacement device may
                  // already exist but its inotify IN_CREATE was discarded
                  // because this fd was still in mDevices at the time.
@@ -304498,7 +304634,7 @@ index 77d0b8b..3613c2b 100644
                  releaseDevice(fd);
                  mPendingRescanPaths.push_back(std::move(path));
                  return;
-@@ -1047,63 +1393,129 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,63 +1396,129 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -304648,7 +304784,7 @@ index 77d0b8b..3613c2b 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1128,11 +1540,17 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1128,11 +1543,17 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -304667,7 +304803,7 @@ index 77d0b8b..3613c2b 100644
                      }
                  } else if (trackedHidden) {
                      // We hid this path (unlinked the source node) yet a fresh
-@@ -1154,8 +1572,10 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1154,8 +1575,10 @@ void GamepadManager::handleInotifyEvent() {
                  // ignore.
              } else if (event->mask & IN_DELETE) {
                  // Find and release by path, but skip if we intentionally hid this node
@@ -304678,7 +304814,7 @@ index 77d0b8b..3613c2b 100644
                          if (!dev.nodeHidden) {
                              releaseDevice(fd);
                              needRebuild = true;
-@@ -1163,6 +1583,7 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1163,6 +1586,7 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -304686,7 +304822,7 @@ index 77d0b8b..3613c2b 100644
              }
          }
  
-@@ -1189,6 +1610,9 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1189,6 +1613,9 @@ void GamepadManager::handleInotifyEvent() {
  void GamepadManager::handleUinputEvent() {
      struct input_event ev;
  
@@ -304696,7 +304832,7 @@ index 77d0b8b..3613c2b 100644
      while (true) {
          ssize_t n = read(mVirtualGamepad->fd(), &ev, sizeof(ev));
          if (n < 0) {
-@@ -1199,14 +1623,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1626,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -304713,7 +304849,7 @@ index 77d0b8b..3613c2b 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1230,9 +1654,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1230,9 +1657,22 @@ void GamepadManager::checkConfigChange() {
  
          if (needFullReload) {
              LOG(INFO) << "Full config reload (devices + virtual pad)";
@@ -304736,7 +304872,7 @@ index 77d0b8b..3613c2b 100644
  
              if (!mDevices.empty()) {
                  rebuildGlobalMaps();
-@@ -1244,13 +1681,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1244,13 +1684,22 @@ void GamepadManager::checkConfigChange() {
                      LOG(INFO) << "Code change detected, recreating virtual device";
                      recreateVirtualGamepad(reqButtons, reqAxes);
                  }
@@ -304759,7 +304895,7 @@ index 77d0b8b..3613c2b 100644
          }
  
          // Add/recreate/tear-down the companion keyboard to match the (possibly
-@@ -1277,6 +1723,7 @@ void GamepadManager::checkForegroundApp() {
+@@ -1277,6 +1726,7 @@ void GamepadManager::checkForegroundApp() {
      // profile for the new foreground package on top of the global config.
      loadPerAppProfiles();
      applyPerAppProfile(fgPkg);
@@ -304767,7 +304903,7 @@ index 77d0b8b..3613c2b 100644
  
      // A per-app key-emit action target may need advertising on the keyboard.
      refreshVirtualKeyboard();
-@@ -1295,6 +1742,7 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1295,6 +1745,7 @@ void GamepadManager::loadPerAppProfiles() {
      mPerAppComboCodes.clear();
      mPerAppActionKeyCodes.clear();
      mPerAppActionKbCodes.clear();
@@ -304775,7 +304911,7 @@ index 77d0b8b..3613c2b 100644
  
      int paCount = GetIntProperty("persist.gammaos.gamepad.pa_count", 0);
      for (int i = 0; i < paCount && i < 20; i++) {
-@@ -1334,6 +1782,20 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1334,6 +1785,20 @@ void GamepadManager::loadPerAppProfiles() {
  
          mPerAppProfiles[pkg] = profile;
  
@@ -304796,7 +304932,7 @@ index 77d0b8b..3613c2b 100644
          // Collect combo emit codes for virtual device creation
          if (!profile.comboMap.empty()) {
              std::istringstream ss(profile.comboMap);
-@@ -1428,11 +1890,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +1893,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -304815,7 +304951,7 @@ index 77d0b8b..3613c2b 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1522,45 +1986,26 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1522,45 +1989,26 @@ void GamepadManager::refreshVirtualKeyboard() {
      }
  }
  
@@ -304837,7 +304973,9 @@ index 77d0b8b..3613c2b 100644
 -    for (const auto& [from, to] : mTransformer->getAxisRemaps()) {
 -        axes.insert(to);
 -    }
--
++    return {slot1ButtonSet(), identityAxes(kIdentityPid)};
++}
+ 
 -    // Add combo emit target buttons
 -    for (int btn : mTransformer->getComboEmitCodes()) {
 -        buttons.insert(btn);
@@ -304852,9 +304990,7 @@ index 77d0b8b..3613c2b 100644
 -        if (isGamepadButton(c)) buttons.insert(c);
 -    }
 -    buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
-+    return {slot1ButtonSet(), identityAxes(kIdentityPid)};
-+}
- 
+-
 -    // Add discovered axis final codes
 -    for (const auto& [sc, finalCode] : mAbsMap) {
 -        if (finalCode >= 0 && finalCode <= ABS_MAX) {
@@ -304877,7 +305013,7 @@ index 77d0b8b..3613c2b 100644
  }
  
  bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
-@@ -1572,10 +2017,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1572,10 +2020,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
      mVirtualGamepad->destroy();
  
      // Create new virtual device with updated codes
@@ -304891,7 +305027,7 @@ index 77d0b8b..3613c2b 100644
  
      // Re-add to epoll
      struct epoll_event ev = {};
-@@ -1588,6 +2036,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2039,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -304899,7 +305035,7 @@ index 77d0b8b..3613c2b 100644
      return true;
  }
  
-@@ -1715,4 +2164,1266 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2167,1286 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -305241,8 +305377,8 @@ index 77d0b8b..3613c2b 100644
 +}
 +
 +// A grabbed node joins its member: the built-in nodes are one member, an external pad's nodes group by
-+// controller key (§5.4), and pads that share one because they share a USB device (a wireless receiver) are a
-+// member each (placeNode). Planning is deferred to planPendingMembers so a batch is numbered together.
++// controller key (§5.4), and pads that share one because they share a USB device (a wireless receiver) or
++// carry the same USB serial are a member each (placeNode). Planning is deferred to planPendingMembers so a batch is numbered together.
 +void GamepadManager::registerMemberNode(int fd) {
 +    auto dit = mDevices.find(fd);
 +    if (dit == mDevices.end() || dit->second.motor) return;
@@ -305256,19 +305392,22 @@ index 77d0b8b..3613c2b 100644
 +        android::padslots::MemberNodes nodes{id, member.key};
 +        for (int nodeFd : member.nodeFds) {
 +            const auto nit = mDevices.find(nodeFd);
-+            if (nit == mDevices.end() ||
-+                !android::padslots::isFullPadNode(nit->second.pad, nit->second.discoveredAxes)) {
-+                continue;
-+            }
++            if (nit == mDevices.end()) continue;
++            if (android::padslots::samePath(nit->second.phys, dev.phys)) nodes.samePath = true;
++            if (!android::padslots::isFullPadNode(nit->second.pad, nit->second.discoveredAxes)) continue;
 +            nodes.fullPad = true;
-+            if (nodeConnected(nodeFd)) nodes.livePad = true;
++            // One uniq on two buses is one pad, on its cable and on Bluetooth.
++            if ((dev.uniq.empty() || nit->second.bus == dev.bus) && nodeConnected(nodeFd)) nodes.livePad = true;
 +        }
 +        sameKey.push_back(std::move(nodes));
 +    }
-+    const bool ownPlayer = !dev.slotBuiltIn && dev.uniq.empty() &&
++    // A Bluetooth uniq is the pad's own address; a USB one is whatever serial its maker put in, which two
++    // pads may share.
++    const bool ownPlayer = !dev.slotBuiltIn && (dev.uniq.empty() || dev.bus == BUS_USB) &&
 +                           android::padslots::isFullPadNode(dev.pad, dev.discoveredAxes);
 +    const android::padslots::NodePlace place =
-+            android::padslots::placeNode(sameKey, baseKey, dev.usbInterface, ownPlayer);
++            android::padslots::placeNode(sameKey, baseKey, dev.usbInterface, ownPlayer,
++                                         /*byUniq=*/!dev.uniq.empty());
 +    const std::string& key = place.key;
 +    int memberId = place.id;
 +    if (memberId == 0) {
@@ -305313,7 +305452,17 @@ index 77d0b8b..3613c2b 100644
 +    SlotMember& member = mit->second;
 +    member.nodeFds.erase(std::remove(member.nodeFds.begin(), member.nodeFds.end(), fd),
 +                         member.nodeFds.end());
-+    if (!member.nodeFds.empty()) return;  // the controller still has nodes here
++    if (!member.nodeFds.empty()) {
++        // The controller still has nodes here: it keeps its player. Held buttons and axes are kept per
++        // member, so those of a lost pad node (one that re-enumerated, its new node already here) are let
++        // go now; its release will never come. A key-only node leaves the pad's holds alone.
++        if (member.slot >= 1 &&
++            android::padslots::isFullPadNode(dit->second.pad, dit->second.discoveredAxes)) {
++            releaseMemberSlot(member.slot, memberId);
++            member.source->resetHeldState(true);
++        }
++        return;
++    }
 +    for (auto& companion : member.companions) closeCompanion(companion);
 +    const bool wasPlanned = member.planned;
 +    mMembers.erase(mit);
@@ -305895,19 +306044,26 @@ index 77d0b8b..3613c2b 100644
 +    const std::string uniq = ioctlString(fd, EVIOCGUNIQ(256));
 +    close(fd);
 +    if (padNode) return false;
-+    // Several pads of one USB device match alike: the companion is the one's on its own interface (HID puts
-+    // the interface in the phys), else the first's; never two pads'.
++    // Several pads of one USB device, or with one USB serial, match alike: the companion is the one's on its
++    // own interface (HID puts the interface in the phys), else on its own USB device, else the first's;
++    // never two pads'.
 +    SlotMember* owner = nullptr;
++    int best = 0;
 +    for (auto& [memberId, member] : mMembers) {
 +        if (member.builtIn) continue;
 +        if (!companionMatches(member, id.vendor, id.product, uniq, phys)) continue;
-+        bool samePhys = false;
++        int rank = 1;
 +        for (int nodeFd : member.nodeFds) {
 +            const auto dit = mDevices.find(nodeFd);
-+            if (dit != mDevices.end() && dit->second.phys == phys) samePhys = true;
++            if (dit == mDevices.end()) continue;
++            if (android::padslots::samePath(dit->second.phys, phys)) {
++                rank = std::max(rank, dit->second.phys == phys ? 3 : 2);
++            }
 +        }
-+        if (!owner || samePhys) owner = &member;
-+        if (samePhys) break;
++        if (rank > best) {
++            owner = &member;
++            best = rank;
++        }
 +    }
 +    if (!owner) return false;
 +    SlotMember::Companion companion;
@@ -306167,7 +306323,7 @@ index 77d0b8b..3613c2b 100644
 +
  } // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/GamepadManager.h b/frameworks/native/services/gammapad/GamepadManager.h
-index 2e09a08..2b1ca21 100644
+index 2e09a08..55f6b60 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.h
 +++ b/frameworks/native/services/gammapad/GamepadManager.h
 @@ -1,12 +1,26 @@
@@ -306230,7 +306386,7 @@ index 2e09a08..2b1ca21 100644
 +    int memberId = 0;
 +    std::string uniq;
 +    std::string phys;
-+    int usbInterface = -1;   // with no uniq: the USB interface, which tells one receiver's pads apart (§5.9)
++    int usbInterface = -1;   // the USB interface, which tells one receiver's pads apart (§5.9); -1 off USB
 +    int bus = 0;
 +    bool companion = false;  // a grabbed companion node, read and discarded
      // major/minor saved before unlink for mknod restore
@@ -307219,10 +307375,36 @@ index d9fc14e1f1b..3a1f0084068 100644
      // Apply heuristic axis remapping for controllers without a .kl file.
      // Detects non-standard layouts where ABS_Z/ABS_RZ are bipolar sticks
 diff --git a/frameworks/native/services/gammapad/MouseMode.cpp b/frameworks/native/services/gammapad/MouseMode.cpp
-index 601a4783998..36a71583dbd 100644
+index 601a478..5980ca6 100644
 --- a/frameworks/native/services/gammapad/MouseMode.cpp
 +++ b/frameworks/native/services/gammapad/MouseMode.cpp
-@@ -445,9 +445,17 @@ bool MouseMode::checkExternalToggle() {
+@@ -325,11 +325,7 @@ void MouseMode::stopTimer() {
+     LOG(INFO) << "MouseMode timer stopped";
+ }
+ 
+-void MouseMode::setActive(bool active) {
+-    if (mActive == active) return;
+-    mActive = active;
+-
+-    // Reset input state
++void MouseMode::resetInput() {
+     mStickX = 0;
+     mStickY = 0;
+     mDpadX = 0;
+@@ -341,6 +337,12 @@ void MouseMode::setActive(bool active) {
+     mAccumY = 0.0f;
+     mScrollAccumX = 0.0f;
+     mScrollAccumY = 0.0f;
++}
++
++void MouseMode::setActive(bool active) {
++    if (mActive == active) return;
++    mActive = active;
++    resetInput();
+ 
+     if (mActive) {
+         // Re-detect screen size and orientation in case they changed
+@@ -445,9 +447,29 @@ bool MouseMode::checkExternalToggle() {
      return false;
  }
  
@@ -307234,6 +307416,18 @@ index 601a4783998..36a71583dbd 100644
 +    if (mActive) setActive(false);
 +}
 +
++void MouseMode::inputLost() {
++    // The combo first: checkComboTimeout() would toggle the mode with nobody holding it.
++    mComboBtn1Held = mComboBtn2Held = mComboBothHeld = false;
++    if (!mActive) return;
++    if (mTouchscreen) mTouchscreen->touchUp();   // does nothing when no touch is down
++    if (mMouse) {
++        mMouse->buttonUp(KEY_BACK);
++        mMouse->buttonUp(BTN_RIGHT);
++    }
++    resetInput();
++}
++
  bool MouseMode::processEvent(const struct input_event& ev) {
      // --- Combo detection (always runs, in both modes) ---
 -    if (ev.type == EV_KEY) {
@@ -307242,10 +307436,10 @@ index 601a4783998..36a71583dbd 100644
          bool pressed = (ev.value != 0);
  
 diff --git a/frameworks/native/services/gammapad/MouseMode.h b/frameworks/native/services/gammapad/MouseMode.h
-index 05dd74f923f..637d977f278 100644
+index 05dd74f..60b95a6 100644
 --- a/frameworks/native/services/gammapad/MouseMode.h
 +++ b/frameworks/native/services/gammapad/MouseMode.h
-@@ -24,6 +24,10 @@ public:
+@@ -24,6 +24,14 @@ public:
  
      bool isActive() const { return mActive; }
  
@@ -307253,10 +307447,22 @@ index 05dd74f923f..637d977f278 100644
 +    // and the toggle combo does nothing (the QS tile still works).
 +    void setAllowed(bool allowed);
 +
++    // A node stopped being player 1's: let go of everything held through it (the touch, Back, the right
++    // click, sticks, D-pad, boost, a half-held combo). The mode itself stays on or off.
++    void inputLost();
++
      // Initialize: create timerfd. Returns timerfd for caller to add to epoll,
      // or -1 on failure. VirtualMouse is created on-demand when mode activates.
      int init();
-@@ -79,6 +83,7 @@ private:
+@@ -58,6 +66,7 @@ public:
+ 
+ private:
+     void setActive(bool active);
++    void resetInput();   // sticks, D-pad, boost and what they had accumulated
+     void showToast(const std::string& message);
+     void startTimer();
+     void stopTimer();
+@@ -79,6 +88,7 @@ private:
      bool mComboBtn2Held;
      std::chrono::steady_clock::time_point mComboBothHeldSince;
      bool mComboBothHeld;
@@ -307553,7 +307759,7 @@ index 00000000000..d1c6c8efb48
 +
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f..b08fa7c 100644
+index fff4b1f..64e0612 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -307566,7 +307772,7 @@ index fff4b1f..b08fa7c 100644
 +
 +- **One virtual pad per player.** Slot N is a uinput device named `Thimsy Player N`, phys `gammapad-virtual:pN`, always the same identity: Microsoft Xbox Wireless Controller, 045e:0b13 on `BUS_BLUETOOTH` (section 6.1). The old `device_name`, `device_vid` and `device_pid` settings are retired and never read: nothing can make a slot look like another controller, and a stored `device_pid` of `0x02fd` (the Xbox 360 layout) no longer lays anything out. EventHub (inputflinger) numbers the 16 devices from their phys (`thimsySlotFromPhys`, section 6.4), so slot N is Android controller number N and an ordinary gamepad gets a number from 17 up while Controller Enable is on.
 +- **Who is player 1.** The built-in controls are always player 1 (owner rule). With **Merge Controllers** on (the default), the first external controller joins the built-in controls as player 1 and every later one takes the lowest free number from 2; with it off, the first external controller is player 2. A hand-set number (Quick Menu > Controller > External Controllers, `assign`) overlaps freely; a disconnect renumbers nobody; a reconnect gets its number back (sections 5.2 to 5.5). The planner is the one shared header `frameworks/base/cmds/gammaos-nano/NanoPadMerge.h` (`padmerge::PlayerPlan`), which Nano and the Linux daemon run too.
-+- **Members, not nodes.** A member is one controller (the built-in controls, or one external pad with all its nodes). Each member has its own source stage (its own `InputTransformer`), so held buttons, chords, hats and axis-to-button state never cross between players. Pads that share one USB device and have no `uniq` (the pads of an Xbox 360 wireless receiver, a two-pad adapter) are a member each: their controller keys carry the USB interface (`:if2`; interface 0 adds nothing), and an ordinal (`#2`) only where two share an interface (`padslots::placeNode`, section 5.9). Slot 1's members are merged into slot 1's pad (buttons OR-ed, axes by last mover); slots 2..16 take their members the same way.
++- **Members, not nodes.** A member is one controller (the built-in controls, or one external pad with all its nodes). Each member has its own source stage (its own `InputTransformer`), so held buttons, chords, hats and axis-to-button state never cross between players. Pads that share one USB device and have no `uniq` (the pads of an Xbox 360 wireless receiver, a two-pad adapter) are a member each: their controller keys carry the USB interface (`:if2`; interface 0 adds nothing), and an ordinal (`#2`) only where two share an interface (`padslots::placeNode`, section 5.9). Two USB pads whose makers gave them the same serial (`uniq`) are a member each too: the first keeps the plain `uniq` as its key, the next gets its interface or an ordinal; one pad on USB and Bluetooth at once stays one member. Slot 1's members are merged into slot 1's pad (buttons OR-ed, axes by last mover); slots 2..16 take their members the same way.
 +- **Slots exist while they have a member.** Slot 1 always exists. Slots 2..16 are created when a controller takes them and destroyed when the last one leaves, except during a game session (an idle slot stays until the session ends) and for an app with `standby=N` in `players.txt` (section 7.9). **Hotplug re-creates no slot**: the capability set is one fixed set on every slot, slot 1 included (section 6.1; `slotButtonSet()` and the identity's axes at their default ranges, whatever is plugged in or in front), so a slot is re-created only on a trigger-mode change, a change of the user's stored remaps, combos, actions or blacklist that alters the set, a gammapad restart or `gammapad_restore`. Init, discovery and a reload compute slot 1's capability signature from the same function, so player 1's device is made once.
 +- **Only player 1 reaches the system.** System and function keys (Back, Home, Menu, Guide/Mode, F9/F10, volume, power, record) and keyboard-routed remap targets go out only from slot 1; on the other slots View-as-Back becomes Select. Chords, press actions, Trigger Keys and the modes (mouse, browser, screen map) are slot 1's only. ABXY Swap applies to player 1 only (section 7.3). While a menu is in front, or above an app's player limit (`players.txt`), slots 2..16 send nothing (section 7.5).
 +- **Which node is the built-in pad.** The legacy `retrogame_joypad` (484b:1101), the pad that the device's profile (`/system/etc/gammaos/device_keys.json`, `built_in_pad`: name, vid:pid, bus, and `phys_contains` where an external pad could carry the same identity) names, and the handheld's own key-only nodes (`gpio-keys`, `adc-keys`, ...). A profile without `phys_contains` (AYANEO Pocket Micro, GameMT E6 Max) cannot tell a wired pad with the same name, vid:pid and bus from the built-in one: that pad joins the built-in controls as player 1, which is chosen over ever locking the handheld's own controls out of the menus. If no node matches the profile gammapad logs `no built-in pad for profile` and the first external pad takes player 1 (section 5.10).
@@ -308065,7 +308271,7 @@ index 00000000000..33f26b3efef
 +
 +} // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/ScreenMapMode.cpp b/frameworks/native/services/gammapad/ScreenMapMode.cpp
-index dd0e5528712..5fdf0517445 100644
+index dd0e552..f560fa1 100644
 --- a/frameworks/native/services/gammapad/ScreenMapMode.cpp
 +++ b/frameworks/native/services/gammapad/ScreenMapMode.cpp
 @@ -2,6 +2,8 @@
@@ -308098,6 +308304,21 @@ index dd0e5528712..5fdf0517445 100644
                      for (auto it = range.first; it != range.second; ++it) {
                          const ScreenMapPoint& point = mMappings[it->second];
                          int rawX, rawY;
+@@ -479,6 +484,14 @@ bool ScreenMapMode::processEvent(const struct input_event& ev) {
+     return false;
+ }
+ 
++void ScreenMapMode::inputLost() {
++    if (!mActive || !mTouchscreen) return;
++    for (const ScreenMapPoint& point : mMappings) mTouchscreen->touchUp(point.slot);   // only those down
++    mLeftStickX = mLeftStickY = 0;
++    mRightStickX = mRightStickY = 0;
++    mDpadX = mDpadY = 0;
++}
++
+ // --- Tick (60Hz) ---
+ 
+ void ScreenMapMode::tick() {
 diff --git a/frameworks/native/services/gammapad/TriggerGate.h b/frameworks/native/services/gammapad/TriggerGate.h
 new file mode 100644
 index 0000000..722d7b9
@@ -331282,10 +331503,10 @@ index 0000000..56fce3c
 +}
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
-index 0000000..abb7e74
+index 0000000..99c34db
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,1415 @@
+@@ -0,0 +1,1435 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -331891,6 +332112,10 @@ index 0000000..abb7e74
 +    const size_t pos = phys.rfind("/input");
 +    return pos == std::string::npos ? phys : phys.substr(0, pos);
 +}
++// Two nodes of one USB device (or, off USB, with the same phys).
++inline bool samePath(const std::string& a, const std::string& b) {
++    return !a.empty() && usbPathPrefix(a) == usbPathPrefix(b);
++}
 +inline std::string controllerKey(const std::string& uniq, uint16_t vid, uint16_t pid,
 +                                 const std::string& name, const std::string& phys) {
 +    if (!uniq.empty()) return uniq;
@@ -331901,7 +332126,9 @@ index 0000000..abb7e74
 +
 +// Several pads behind one USB device (an Xbox 360 wireless receiver, a two-pad adapter) are controllers of
 +// their own, but with no uniq their controller keys are all equal: the same vid:pid, name and USB path (xpad
-+// even writes "/input0" on every interface). So a full pad node with no uniq adds its place to the key.
++// even writes "/input0" on every interface). So a full pad node with no uniq adds its place to the key. A USB
++// uniq is the serial the maker put in, and two pads may carry the same one: there the place is added only
++// while another pad has the plain uniq, so a pad keeps its key on its cable, on Bluetooth and in any port.
 +
 +// A node a player can hold on its own: gamepad buttons and a stick or a hat. Anything less (a user-selected
 +// key-only node) belongs to the pad with the same controller key.
@@ -331929,19 +332156,22 @@ index 0000000..abb7e74
 +    int id = 0;
 +    std::string key;       // the member's own key: the controller key, with the pad's place when it has one
 +    bool fullPad = false;  // it has a full pad node
-+    bool livePad = false;  // ... that is still connected (a pad that re-enumerates leaves a dead one for a moment)
++    bool livePad = false;  // ... that is still connected (a pad that re-enumerates leaves a dead one for a moment);
++                           // for a node with a uniq: connected on the node's own bus
++    bool samePath = false; // a node of it is on the USB device of the node to place
 +};
 +struct NodePlace {
 +    int id = 0;        // the member the node joins; 0: a new one
 +    std::string key;   // the key of a new member, or of a joined one that had no pad yet
 +};
 +// Which member a node joins. BASE is its controller key, MEMBERS those with the same one. A full pad (FULL_PAD:
-+// isFullPadNode, external and with no uniq) never joins another live one: it is told apart by its USB
++// isFullPadNode, external, and on USB or with no uniq) never joins another live one: it is told apart by its USB
 +// interface, which is the same at every connect, so its number is remembered for the same pad, and by its order
-+// ("#2") only among pads of one interface. Interface 0, which an ordinary pad is on, adds nothing. Any other
-+// node joins the pad on its interface, else the first member there is.
++// ("#2") only among pads of one interface. Interface 0, which an ordinary pad is on, adds nothing. BY_UNIQ: BASE
++// is a uniq, and the first pad with it has it as its key whatever its interface. Any other node joins the pad on
++// its interface, else one on its USB device, else the first member there is.
 +inline NodePlace placeNode(const std::vector<MemberNodes>& members, const std::string& base, int usbInterface,
-+                           bool fullPad) {
++                           bool fullPad, bool byUniq = false) {
 +    auto byKey = [&members](const std::string& key) -> const MemberNodes* {
 +        for (const MemberNodes& m : members)
 +            if (m.key == key) return &m;
@@ -331950,11 +332180,22 @@ index 0000000..abb7e74
 +    const std::string own = usbInterface > 0 ? base + ":if" + std::to_string(usbInterface) : base;
 +    if (!fullPad) {
 +        const MemberNodes* m = byKey(own);
++        if (!m || !m->samePath) {
++            for (const MemberNodes& on : members) {
++                if (!on.samePath) continue;
++                m = &on;
++                break;
++            }
++        }
 +        if (!m && !members.empty()) m = &members.front();
 +        return m ? NodePlace{m->id, m->key} : NodePlace{0, base};
 +    }
-+    std::string key = own;
++    std::string key = byUniq ? base : own;
 +    const MemberNodes* same = byKey(key);
++    if (byUniq && same && same->livePad) {
++        key = own;
++        same = byKey(key);
++    }
 +    for (int n = 2; same && same->livePad; ++n) {
 +        key = own + "#" + std::to_string(n);
 +        same = byKey(key);
@@ -332703,10 +332944,10 @@ index 0000000..abb7e74
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
-index 0000000..59864f2
+index 0000000..c12c0f7
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,871 @@
+@@ -0,0 +1,879 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -333577,6 +333818,14 @@ index 0000000..59864f2
 +    p = placeNode({{7, "k", false, false}}, "k", 2, true);
 +    EXPECT_EQ(7, p.id);
 +    EXPECT_EQ("k:if2", p.key);
++    // A USB serial: its first pad has the plain key on any interface, another live one is a controller of
++    // its own, and the same pad on another bus (not live on this one) joins.
++    EXPECT_EQ("s", placeNode({}, "s", 3, true, true).key);
++    EXPECT_EQ("s:if3", placeNode({{8, "s", true, true}}, "s", 3, true, true).key);
++    EXPECT_EQ("s#2", placeNode({{8, "s", true, true}}, "s", 0, true, true).key);
++    EXPECT_EQ(8, placeNode({{8, "s", true, false}}, "s", 3, true, true).id);
++    // A key-only node joins the pad on its own USB device.
++    EXPECT_EQ(9, placeNode({{8, "s", true, true, false}, {9, "s#2", true, true, true}}, "s", 0, false, true).id);
 +}
 diff --git a/system/sepolicy/private/gammapad.te b/system/sepolicy/private/gammapad.te
 index 6255a82..ff208c4 100644
@@ -334568,10 +334817,10 @@ index 61c2262..4f4e399 100644
  struct SettingListOption {
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
 new file mode 100644
-index 0000000..beeeb0f
+index 0000000..bca60ab
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
-@@ -0,0 +1,888 @@
+@@ -0,0 +1,915 @@
 +// Per-game RetroArch multitap files (padmerge56, player_slots_plan.md section 15.1.3, Q12;
 +// T-N19): writeMultitapOnce writes a game's .rmp / .opt once, only where none exists, holding the
 +// adapter keys over the user's core-level keys (RetroArch reads only the most specific file, so a
@@ -335419,6 +335668,33 @@ index 0000000..beeeb0f
 +  EXPECT_EQ(MultitapRan::kAlreadyDone, writeMultitapOnce(m, &written, &why));
 +}
 +
++TEST(RaMultitap, APassEndsWhenItsTimeIsUp) {
++  // maxMs, for a slow card: a call stops beginning files then, records what it wrote and says kPart; it
++  // always writes one at least, so the passes end.
++  Ra ra;
++  const int kRows = 400;
++  std::vector<std::string> rows;
++  for (int i = 0; i < kRows; i++)
++    rows.push_back(row("Core", "G" + std::to_string(i), "", "\"adapter_opt\":\"on\""));
++  const std::string tbl = ra.t / "games.json";
++  writeFile(tbl, table(rows));
++  Multitap m = ra.multitap(tbl);
++  m.maxFiles = 0;
++  m.maxMs = 1;
++  int total = 0, calls = 0;
++  std::string why;
++  MultitapRan ran = MultitapRan::kPart;
++  while (ran == MultitapRan::kPart && calls++ <= kRows) {
++    int written = 0;
++    ran = writeMultitapOnce(m, &written, &why);
++    if (ran == MultitapRan::kPart) EXPECT_GE(written, 1);
++    total += written;
++  }
++  EXPECT_EQ(MultitapRan::kDone, ran) << why;
++  EXPECT_EQ(kRows, total);
++  EXPECT_GT(calls, 1);
++}
++
 +TEST(RaMultitap, ThePassesOfTheShippedTableEnd) {
 +  const char* shipped = getenv("THIMSY_MULTITAP_TABLE");
 +  if (!shipped || !*shipped) GTEST_SKIP();
@@ -335460,6 +335736,21 @@ index 0000000..beeeb0f
 +  RaConfigLock nowhere(0, (t / "no/such/lock").c_str());   // no lock file: not held, not busy (as before)
 +  EXPECT_FALSE(nowhere.busy());
 +}
+diff --git a/frameworks/native/services/gammapad/ScreenMapMode.h b/frameworks/native/services/gammapad/ScreenMapMode.h
+index 5bd4a55..0786fb3 100644
+--- a/frameworks/native/services/gammapad/ScreenMapMode.h
++++ b/frameworks/native/services/gammapad/ScreenMapMode.h
+@@ -45,6 +45,10 @@ public:
+     // (button/axis is mapped and screen map mode is active).
+     bool processEvent(const struct input_event& ev);
+ 
++    // A node stopped being player 1's: lift every mapped touch and centre the sticks and the D-pad.
++    // The mapping stays on.
++    void inputLost();
++
+     // Called when the timerfd fires (60Hz). Updates stick/DPAD touch positions.
+     void tick();
+ 
 diff --git a/frameworks/native/services/gammapad/gammapad.rc b/frameworks/native/services/gammapad/gammapad.rc
 index bdbbe4b..65a7c99 100644
 --- a/frameworks/native/services/gammapad/gammapad.rc

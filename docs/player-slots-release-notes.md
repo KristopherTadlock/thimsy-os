@@ -76,6 +76,14 @@ on Back or Guide opens only for player 1, since those are system keys.
   front, other players have no input, so two-player web games get player
   1 only, even with Controller Bindings off.
 
+- **Going back to test 56 (private test):** an older build installed
+  over this one with its data kept has no "Thimsy Player" controllers, but
+  the emulators still name them. There, choose the controller again in
+  Dolphin (GameCube and Wii Remote 1) and in any other emulator that sees
+  none (Flycast, ARMSX2, M64Plus FZ, Joey64, hakuX, YabaSanshiro 2). After
+  you update again, choose "Thimsy Player 1" in the same places: Thimsy
+  sets this up only once.
+
 ## Per-emulator notes
 
 - **RetroArch multitap games** (SNES, NES, Genesis, 32X, PlayStation and

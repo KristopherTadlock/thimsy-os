@@ -965,6 +965,7 @@ class HostTests(util.TestCase):
                      "RaMultitap.TheMemoNeverSkipsAWriteAChangedInputNeeds",
                      # PROV-1: the batch in passes, and the lock with a bounded wait
                      "RaMultitap.PassesWriteTheWholeTableAndRecordEachOne",
+                     "RaMultitap.APassEndsWhenItsTimeIsUp",
                      "RaMultitap.ThePassesOfTheShippedTableEnd",
                      "RaMultitap.ALockWaitedForIsBounded"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)

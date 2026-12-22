@@ -128,7 +128,7 @@ class NanoStep(util.TestCase):
             self.assertIn(want, fn)
         launch = re.search(r"\nvoid dolphinWiiBeforeLaunch\(const std::string& romPath, const std::string& systemId\) \{\n"
                            r".*?\n\}\n", src, re.S).group(0)
-        self.assertIn("LOCK_EX | LOCK_NB", launch)
+        self.assertIn("raLockWithin(lock, kLaunchLockWaitMs)", launch)   # bounded (LaunchStep, test_padmerge56_fix_r6_repo)
         self.assertIn("bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId)", launch)
         self.assertIn("dolphinWiiLocked(runningPackages(), id3);", launch)
         self.assertIn("p.launchId3 = launchId3;", fn)

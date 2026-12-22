@@ -22,6 +22,7 @@ namespace android {
 namespace nanora {
 inline char kRaDefCfgDir[512] = "/storage/emulated/0/Android/data/com.retroarch.aarch64/files";
 inline char kRaConfigLock[512] = "/data/system/gammaos-hotkeys.lock";
+inline char kMultitapLock[512] = "/data/system/gammaos-multitap.lock";
 inline constexpr const char* kRaDirProp = "persist.gammaos.retroarch.dir";
 inline constexpr const char* kRaDefSd = "/storage/emulated/0/RetroArch";
 inline constexpr const char* kRaDefCfgRaw = "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
@@ -68,7 +69,7 @@ inline bool raLockWithin(int fd, int waitMs) {
 struct Multitap {
     std::string raConfig, sidecar;
     bool retroarchRunning = false;
-    int maxFiles = 0;
+    int maxFiles = 0, maxMs = 0;
 };
 enum class MultitapRan : uint8_t { kDone, kFailed, kNoTable, kPart };
 inline std::function<MultitapRan(const Multitap&)>& testMultitap() {

@@ -84,6 +84,11 @@ for _pkg, _lim in [
 EXPECTED_PLAYERS["com.joeysretro.joey64"] = (4, 4, False)
 for _pkg in ["org.es_de.frontend", "org.es_de.frontend.galaxy",
              "com.android.launcher3", "com.android.settings",
+             # The other home apps: the TV product's three, the second screen's, and Daijisho (GammaOS's
+             # frontend before Thimsy). test_padmerge56_fix_r5_native.py checks them against the products.
+             "com.example.sampleleanbacklauncher",
+             "com.google.android.tvlauncher", "com.android.tv.provision",
+             "com.gammaos.secondaryhome", "com.magneticchen.daijishou",
              "com.android.tv.settings", "org.lineageos.lineageparts",
              "org.lineageos.setupwizard", "com.android.systemui", "android",
              "com.android.permissioncontroller",

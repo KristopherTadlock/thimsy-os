@@ -5,7 +5,7 @@
               nobody. The shipped rules run through NanoHotkeys.cpp (M64PlayerMap in
               tests/fixtures/nano_hotkeys/r5_provision_test.cpp): a new map has it, a map an earlier build
               wrote gets it once, a user's map is kept.
-- PROV-1      the multitap table is written in passes with the config lock let go between them
+- PROV-1      the multitap table is written in passes, by one run at a time, with the config lock let go between them
               (ProvisionRun, and the RaMultitap cases of NanoRaMultitap_test.cpp), and the disc index
               file's writer, on the render thread, waits for that lock for a bounded time.
 - PROV-2      the Dolphin step is told Controller Enable (ProvisionRun; its behaviour: DolphinWiiRun.*).
@@ -73,7 +73,8 @@ class Provisioning(util.TestCase):
         self.assertOk(proc)
         for name in ("M64PlayerMap.ANewMapHasThimsysHotkeys", "M64PlayerMap.AnEarlierBuildsMapGetsThem",
                      "M64PlayerMap.AUsersMapIsKept", "M64PlayerMap.ControllerEnableOffWaits",
-                     "ProvisionRun.TheLockIsLetGoBetweenMultitapPasses", "ProvisionRun.AFailedPassEndsTheRun",
+                     "ProvisionRun.TheLockIsLetGoBetweenMultitapPasses", "ProvisionRun.AWaiterGetsTheLockWithTwoRunsAtOnce",
+                     "ProvisionRun.RunsDoNotPileUpDuringTheBatch", "ProvisionRun.AFailedPassEndsTheRun",
                      "ProvisionRun.TheDolphinStepKnowsControllerEnable"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 

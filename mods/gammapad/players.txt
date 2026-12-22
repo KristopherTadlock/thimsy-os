@@ -29,6 +29,11 @@ runner:drastic                               1                 # DrasticRunner, 
 org.es_de.frontend                           1      menu
 org.es_de.frontend.galaxy                    1      menu       # mods/37-esde.sh:47 accepts it
 com.android.launcher3                        1      menu
+com.example.sampleleanbacklauncher           1      menu       # TvSampleLeanbackLauncher, a home of the TV product
+com.google.android.tvlauncher                1      menu       # TVLauncherNoGMS (LineageOS), the TV product's other home
+com.android.tv.provision                     1      menu       # TvProvision, the TV product's first-boot home
+com.gammaos.secondaryhome                    1      menu       # SecondaryHome, the second screen's home in normal Android
+com.magneticchen.daijishou                   1      menu       # not shipped; GammaOS's earlier frontend, for a user who kept it
 com.android.settings                         1      menu
 com.android.tv.settings                      1      menu       # TvSettings (section 13 changes it, so it ships)
 org.lineageos.lineageparts                   1      menu

@@ -262,7 +262,7 @@ int main(int, char** argv) {
         ran = subprocess.run([str(exe), str(ROOT / "mods/gammapad/players.txt")],
                              capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-        self.assertIn("ROWS 54 BAD 0", ran.stdout)   # 37 + the 17 non-game apps (review 3, X6)
+        self.assertIn("ROWS 59 BAD 0", ran.stdout)   # 37 + the 17 non-game apps (review 3, X6) + 5 home apps
         self.assertIn("ROW com.joeysretro.joey64 4 4 0", ran.stdout)
         self.assertIn("ROW runner:libretro 8 0 0", ran.stdout)
 
@@ -563,6 +563,9 @@ int main(int, char** argv) {
                   "com.google.android.permissioncontroller", "org.es_de.frontend",
                   "org.es_de.frontend.galaxy", "org.lineageos.lineageparts",
                   "org.lineageos.setupwizard", "org.thimsy.androidgames",
+                  # the home apps (test_padmerge56_fix_r5_native.py ProductHomes)
+                  "com.example.sampleleanbacklauncher", "com.google.android.tvlauncher",
+                  "com.android.tv.provision", "com.gammaos.secondaryhome", "com.magneticchen.daijishou",
                   # review 3, X6: non-game apps the image ships (mods/15-update-apps.sh, base.mk,
                   # vendor/lineage; scripts/check_player_provisioning.py names the sources)
                   "com.brave.browser", "net.slions.fulguris.full.fdroid", "com.aurora.store",

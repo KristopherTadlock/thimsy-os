@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <sstream>
@@ -54,6 +55,10 @@ std::string workFolder(const char* name) {
     std::string tmpl = std::string(work && *work ? work : "/tmp") + "/" + name + "-XXXXXX";
     const char* d = mkdtemp(&tmpl[0]);
     return d ? d : "";
+}
+void locksIn(const std::string& work) {
+    snprintf(nanora::kRaConfigLock, sizeof(nanora::kRaConfigLock), "%s/lock", work.c_str());
+    snprintf(nanora::kMultitapLock, sizeof(nanora::kMultitapLock), "%s/table", work.c_str());
 }
 std::string appFolder() {
     const std::string app = workFolder("m64r5");
@@ -181,7 +186,7 @@ TEST(M64PlayerMap, ControllerEnableOffWaits) {
 TEST(ProvisionRun, TheLockIsLetGoBetweenMultitapPasses) {
     const std::string work = workFolder("lock");
     ASSERT_FALSE(work.empty());
-    snprintf(nanora::kRaConfigLock, sizeof(nanora::kRaConfigLock), "%s/lock", work.c_str());
+    locksIn(work);
     const int kPasses = 6;
     std::atomic<int> passes{0};
     std::atomic<bool> unbounded{false};
@@ -214,11 +219,87 @@ TEST(ProvisionRun, TheLockIsLetGoBetweenMultitapPasses) {
     EXPECT_EQ(kPasses, passes.load());   // and the batch still ends
 }
 
-// A pass that fails ends the run (it is tried again at the next one), and the lock is let go.
+// The same with two runs at once (the Quick Menu opened, or a setting changed, during the batch): the
+// second does its own steps in a gap and ends, one run writes the whole table, and a waiter that polls
+// still gets the lock in time and well before the end. Two runs in their passes would hand the lock to
+// each other in every gap.
+TEST(ProvisionRun, AWaiterGetsTheLockWithTwoRunsAtOnce) {
+    const std::string work = workFolder("lock");
+    ASSERT_FALSE(work.empty());
+    locksIn(work);
+    const int kPasses = 20;
+    std::atomic<int> begun{0}, passes{0}, dolphin{0};
+    nanora::testMultitap() = [&](const nanora::Multitap&) {
+        ++begun;
+        usleep(100000);   // longer than the gap: with two runs in their passes one always has the lock
+        return ++passes < kPasses ? nanora::MultitapRan::kPart : nanora::MultitapRan::kDone;
+    };
+    dolwii::testDolphinRun() = [&](const dolwii::Places&) { ++dolphin; };   // a step of every run
+    std::thread first([] { nanohotkeys::provision(""); });
+    while (begun == 0) usleep(1000);   // it holds the lock, in its first pass
+    std::atomic<int> secondEnded{-1};
+    std::thread second([&] {
+        nanohotkeys::provision("");
+        secondEnded = passes.load();
+    });
+    usleep(20000);   // the second run is in line for the lock now, before the first gap
+    const int fd = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    ASSERT_GE(fd, 0);
+    const bool got = nanora::raLockWithin(fd, 1500);   // the render thread's bound (NanoMenu::kDiscLockWaitMs)
+    const int at = passes;
+    usleep(150000);
+    const int after = passes;
+    close(fd);
+    second.join();
+    first.join();
+    nanora::testMultitap() = nullptr;
+    dolwii::testDolphinRun() = nullptr;
+    EXPECT_TRUE(got);
+    EXPECT_LT(at, kPasses);
+    EXPECT_TRUE(!got || at == after);        // nobody wrote while the waiter had it
+    EXPECT_EQ(2, dolphin.load());            // the second run did its own steps
+    EXPECT_LT(secondEnded.load(), kPasses);  // and did not stay for the table
+    EXPECT_EQ(kPasses, passes.load());       // which the first run finished, alone
+}
+
+// Runs that keep coming during the batch do not pile up: the one that writes the table, one that runs and
+// one that waits.
+TEST(ProvisionRun, RunsDoNotPileUpDuringTheBatch) {
+    const std::string work = workFolder("lock");
+    ASSERT_FALSE(work.empty());
+    locksIn(work);
+    const int kPasses = 12;
+    std::atomic<int> begun{0}, passes{0}, inside{0};
+    nanora::testMultitap() = [&](const nanora::Multitap&) {
+        ++begun;
+        usleep(50000);
+        return ++passes < kPasses ? nanora::MultitapRan::kPart : nanora::MultitapRan::kDone;
+    };
+    auto one = [&] {
+        ++inside;
+        nanohotkeys::provision("");
+        --inside;
+    };
+    std::vector<std::thread> runs;
+    runs.emplace_back(one);
+    while (begun == 0) usleep(1000);
+    int most = 0;
+    for (int i = 0; i < 20; i++) {
+        runs.emplace_back(one);
+        usleep(40000);   // one that finds another waiting has returned by now
+        most = std::max(most, inside.load());
+    }
+    for (auto& t : runs) t.join();
+    nanora::testMultitap() = nullptr;
+    EXPECT_GE(most, 2);
+    EXPECT_LT(most, 4);
+}
+
+// A pass that fails ends the run (it is tried again at the next one), and both locks are let go.
 TEST(ProvisionRun, AFailedPassEndsTheRun) {
     const std::string work = workFolder("lock");
     ASSERT_FALSE(work.empty());
-    snprintf(nanora::kRaConfigLock, sizeof(nanora::kRaConfigLock), "%s/lock", work.c_str());
+    locksIn(work);
     int passes = 0;
     nanora::testMultitap() = [&](const nanora::Multitap&) {
         return ++passes < 2 ? nanora::MultitapRan::kPart : nanora::MultitapRan::kFailed;
@@ -226,10 +307,12 @@ TEST(ProvisionRun, AFailedPassEndsTheRun) {
     nanohotkeys::provision("");
     nanora::testMultitap() = nullptr;
     EXPECT_EQ(2, passes);
-    const int fd = open(nanora::kRaConfigLock, O_RDWR | O_CLOEXEC);
-    ASSERT_GE(fd, 0);
-    EXPECT_EQ(0, flock(fd, LOCK_EX | LOCK_NB));
-    close(fd);
+    for (const char* path : {nanora::kRaConfigLock, nanora::kMultitapLock}) {
+        const int fd = open(path, O_RDWR | O_CLOEXEC);
+        ASSERT_GE(fd, 0);
+        EXPECT_EQ(0, flock(fd, LOCK_EX | LOCK_NB));
+        close(fd);
+    }
 }
 
 // PROV-2: both ways to the Dolphin step (a provisioning run, a launch) say whether Controller Enable is
@@ -237,7 +320,7 @@ TEST(ProvisionRun, AFailedPassEndsTheRun) {
 TEST(ProvisionRun, TheDolphinStepKnowsControllerEnable) {
     const std::string work = workFolder("lock");
     ASSERT_FALSE(work.empty());
-    snprintf(nanora::kRaConfigLock, sizeof(nanora::kRaConfigLock), "%s/lock", work.c_str());
+    locksIn(work);
     std::vector<int> seen;
     dolwii::testDolphinRun() = [&](const dolwii::Places& p) {
         EXPECT_EQ("Thimsy Player 1", p.padName);
