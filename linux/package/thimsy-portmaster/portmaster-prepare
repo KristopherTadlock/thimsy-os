@@ -69,8 +69,13 @@ prepare() {
 		esac
 		# The files are on the card before the mark goes, so a power cut
 		# after this leaves no file cut short behind a copy that counts.
-		"$PM_SYNC" || pm_log "sync failed: the copy is not known to be on the card yet"
-		rm -f "$PM_CONTROL/.thimsy-copying" || return 1
+		# A failed sync keeps the mark: the files serve this start, and the next
+		# one copies them again.
+		if "$PM_SYNC"; then
+			rm -f "$PM_CONTROL/.thimsy-copying" || return 1
+		else
+			pm_log "sync failed: the copy is not known to be on the card yet"
+		fi
 	fi
 	local pair link target
 	for pair in \

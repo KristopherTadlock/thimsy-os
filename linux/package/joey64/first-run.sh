@@ -117,11 +117,13 @@ joey64_linux_first_run() {
 			joey64_pb_put data_folder_linux str "$data"
 			joey64_pb_put data_asked bool
 		fi
-	} | joey64_write "$ds" || return 1
+	} | joey64_write "$ds.answers" || return 1
 	if [ -n "$data" ] && [ ! -e "$prefs/data_folder.xml" ]; then
 		joey64_mkdir "$prefs" || return 1
 		printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree_linux\">%s</string>\n</map>\n" \
 			"$data" | joey64_write "$prefs/data_folder.xml" || return 1
 	fi
-	return 0
+	# Under its own name last: once it is there the profile counts as used and
+	# nothing here runs again, so a run cut short leaves the questions to Joey64.
+	mv -f "$ds.answers" "$ds"
 }
