@@ -1,3 +1,17 @@
+diff --git a/build/make/target/board/gsi_system_ext.prop b/build/make/target/board/gsi_system_ext.prop
+index 780aadc0aec..217bd012adb 100644
+--- a/build/make/target/board/gsi_system_ext.prop
++++ b/build/make/target/board/gsi_system_ext.prop
+@@ -1,9 +1,6 @@
+ # GSI always generate dex pre-opt in system image
+ ro.cp_system_other_odex=0
+ 
+-# GSI always disables adb authentication
+-ro.adb.secure=0
+-
+ # GSI disables non-AOSP nnapi extensions on product partition
+ ro.nnapi.extensions.deny_on_product=true
+ 
 diff --git a/build/make/target/product/base_system.mk b/build/make/target/product/base_system.mk
 index 7a97719b41b..4c8a24ee3d4 100644
 --- a/build/make/target/product/base_system.mk
@@ -34,7 +48,7 @@ index e511e55f2d5..40e6b61eab6 100644
 -    <allow-in-power-save package="com.gammaos.displayloading"/>
  </config>
 diff --git a/device/phh/treble/base.mk b/device/phh/treble/base.mk
-index a2f3c64..7e2135f 100644
+index a2f3c647c72..70ad1851522 100644
 --- a/device/phh/treble/base.mk
 +++ b/device/phh/treble/base.mk
 @@ -17,7 +17,6 @@ PRODUCT_PACKAGES += \
@@ -45,7 +59,15 @@ index a2f3c64..7e2135f 100644
      LaunchGuardControl \
      SecondaryDisplayControl \
      gammapad \
-@@ -150,15 +149,8 @@ PRODUCT_COPY_FILES += \
+@@ -57,7 +56,6 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+ 	ro.build.version.all_codenames=$(PLATFORM_VERSION_ALL_CODENAMES) \
+ 	ro.build.version.release=$(PLATFORM_VERSION) \
+ 	ro.build.version.security_patch=$(PLATFORM_SECURITY_PATCH) \
+-	ro.adb.secure=0 \
+ 	ro.surface_flinger.supports_background_blur=1 \
+ 
+ PRODUCT_VENDOR_PROPERTIES += \
+@@ -150,15 +148,8 @@ PRODUCT_COPY_FILES += \
      gammaos/setup.sh:system/bin/setup.sh \
      gammaos/nano_cache.sh:system/bin/nano_cache.sh \
      gammaos/gammaos-swap.sh:system/bin/gammaos-swap.sh \
@@ -61,7 +83,7 @@ index a2f3c64..7e2135f 100644
      gammaos/emulators/mupen64plusae.tar.zst:system/etc/mupen64plusae.tar.zst \
      gammaos/emulators/mupen64plusae_3.0.335.apk:system/etc/mupen64plusae_3.0.335.apk \
      gammaos/emulators/ppsspp.tar.zst:system/etc/ppsspp.tar.zst \
-@@ -166,17 +158,6 @@ PRODUCT_COPY_FILES += \
+@@ -166,17 +157,6 @@ PRODUCT_COPY_FILES += \
      gammaos/emulators/flycast.tar.zst:system/etc/flycast.tar.zst \
      gammaos/emulators/flycast-release.apk:system/etc/flycast-release.apk
  
@@ -79,7 +101,7 @@ index a2f3c64..7e2135f 100644
  # GammaOS first-boot setup: data-driven app list for setup.sh, pre-installed helper apps
  # (dex-preopted at build time), the zstd decompressor for the setup payloads, and the
  # build-time replacements for setup.sh's per-app grant/allowlist commands.
-@@ -186,8 +167,6 @@ PRODUCT_COPY_FILES += \
+@@ -186,8 +166,6 @@ PRODUCT_COPY_FILES += \
      device/gammaos/default-permissions/gammaos_permissions.xml:system/etc/default-permissions/gammaos_permissions.xml
  
  PRODUCT_PACKAGES += \
@@ -88,7 +110,7 @@ index a2f3c64..7e2135f 100644
      zstd
  
  # Settings defaults shared by every GammaOS product (see the overlay's defaults.xml).
-@@ -244,17 +223,13 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+@@ -244,17 +222,16 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
  	persist.sys.fflag.override.settings_provider_model=false \
  	ro.setupwizard.mode=OPTIONAL \
  
@@ -96,6 +118,8 @@ index a2f3c64..7e2135f 100644
 +# (system/core/init/property_service.cpp: /system, system_ext, vendor, odm, then product), so this default also
 +# replaces a value a vendor or odm build.prop ships; only a stored persist value (the user's choice) wins.
 +# Move the line to PRODUCT_SYSTEM_DEFAULT_PROPERTIES if a vendor image's own 0 should be kept instead.
++# adb asks for each new computer once (ro.adb.secure). Here as a product property too, so that no
++# other partition's build.prop can switch it off.
  PRODUCT_PRODUCT_PROPERTIES += \
  	ro.setupwizard.mode=OPTIONAL \
 -
@@ -108,10 +132,11 @@ index a2f3c64..7e2135f 100644
 -    persist.gammaos.drastic_nano.layout_preset=2 \
 -    persist.gammaos.drastic_nano.pip_alpha=80
 +	persist.gammaos.gamepad.enable=1 \
++	ro.adb.secure=1 \
  
  # AOSP overlays
  PRODUCT_PACKAGES += \
-@@ -379,6 +354,11 @@ PRODUCT_REMOVE_PACKAGES += \
+@@ -379,6 +356,11 @@ PRODUCT_REMOVE_PACKAGES += \
      DeviceLockController \
      HealthConnectController
  
@@ -202,7 +227,7 @@ index f02820f12bd..6afb49da0ef 100644
  # added in the ATV product, so the non-TV images shipped without it). The framework secondary-home
  # resolver (ActivityTaskManagerService.getSecondaryHomeIntent) launches this component on a
 diff --git a/device/phh/treble/lineage_tv_arm64_bvN.mk b/device/phh/treble/lineage_tv_arm64_bvN.mk
-index 54b6f0a..bffbf74 100644
+index 54b6f0aca13..33f61853adf 100644
 --- a/device/phh/treble/lineage_tv_arm64_bvN.mk
 +++ b/device/phh/treble/lineage_tv_arm64_bvN.mk
 @@ -28,11 +28,9 @@ PRODUCT_PACKAGES += \
@@ -217,7 +242,15 @@ index 54b6f0a..bffbf74 100644
      LaunchGuardControl \
      SecondaryDisplayControl \
      SecondaryHome \
-@@ -123,15 +121,8 @@ PRODUCT_COPY_FILES += \
+@@ -67,7 +65,6 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+     ro.build.version.all_codenames=$(PLATFORM_VERSION_ALL_CODENAMES) \
+     ro.build.version.release=$(PLATFORM_VERSION) \
+     ro.build.version.security_patch=$(PLATFORM_SECURITY_PATCH) \
+-    ro.adb.secure=0 \
+     ro.surface_flinger.supports_background_blur=1 \
+     ro.control_privapp_permissions=log
+ 
+@@ -123,15 +120,8 @@ PRODUCT_COPY_FILES += \
      gammaos/setup.sh:system/bin/setup.sh \
      gammaos/nano_cache.sh:system/bin/nano_cache.sh \
      gammaos/gammaos-swap.sh:system/bin/gammaos-swap.sh \
@@ -233,7 +266,7 @@ index 54b6f0a..bffbf74 100644
      gammaos/emulators/mupen64plusae.tar.zst:system/etc/mupen64plusae.tar.zst \
      gammaos/emulators/mupen64plusae_3.0.335.apk:system/etc/mupen64plusae_3.0.335.apk \
      gammaos/emulators/ppsspp.tar.zst:system/etc/ppsspp.tar.zst \
-@@ -139,17 +130,6 @@ PRODUCT_COPY_FILES += \
+@@ -139,17 +129,6 @@ PRODUCT_COPY_FILES += \
      gammaos/emulators/flycast.tar.zst:system/etc/flycast.tar.zst \
      gammaos/emulators/flycast-release.apk:system/etc/flycast-release.apk
  
@@ -251,7 +284,7 @@ index 54b6f0a..bffbf74 100644
  # GammaOS first-boot setup: data-driven app list for setup.sh, pre-installed helper apps
  # (dex-preopted at build time), the zstd decompressor for the setup payloads, and the
  # build-time replacements for setup.sh's per-app grant/allowlist commands.
-@@ -159,8 +139,6 @@ PRODUCT_COPY_FILES += \
+@@ -159,8 +138,6 @@ PRODUCT_COPY_FILES += \
      device/gammaos/default-permissions/gammaos_permissions.xml:system/etc/default-permissions/gammaos_permissions.xml
  
  PRODUCT_PACKAGES += \
@@ -260,7 +293,7 @@ index 54b6f0a..bffbf74 100644
      zstd
  
  # Settings defaults shared by every GammaOS product (see the overlay's defaults.xml).
-@@ -218,8 +196,11 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+@@ -218,8 +195,12 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
  # ~3s crash-loop (churns tombstones + starves the little cores). Skipping just the
  # extended-features read avoids poking the broken vendor command; base scan filtering
  # still works. See packages/modules/Bluetooth/.../le_scanning_manager.cc:223.
@@ -269,6 +302,7 @@ index 54b6f0a..bffbf74 100644
  PRODUCT_PRODUCT_PROPERTIES += \
      ro.setupwizard.mode=OPTIONAL \
 +    persist.gammaos.gamepad.enable=1 \
++    ro.adb.secure=1 \
      ro.control_privapp_permissions=log \
      bluetooth.le.disable_apcf_extended_features=1
  
@@ -370,6 +404,15 @@ index e1874662bb8..41c31416cb7 100644
 +    fi
      exit
  fi
+diff --git a/device/phh/treble/system.prop b/device/phh/treble/system.prop
+index e67ffc5273d..1ae97614da5 100644
+--- a/device/phh/treble/system.prop
++++ b/device/phh/treble/system.prop
+@@ -1,4 +1,3 @@
+-ro.adb.secure=0
+ #Some devices have sdcardfs kernel panicing on 8.0
+ #Disable for everyone for the moment
+ ro.sys.sdcardfs=0
 diff --git a/device/phh/treble/vndk.rc b/device/phh/treble/vndk.rc
 index 896be0acc9d..b3b9fac17b9 100644
 --- a/device/phh/treble/vndk.rc
@@ -270650,6 +270693,25 @@ index 88dc364a157..5a84e31d133 100644
      }
  
      /**
+diff --git a/frameworks/base/core/java/android/provider/Settings.java b/frameworks/base/core/java/android/provider/Settings.java
+index ee358327503..4a87eb4aead 100644
+--- a/frameworks/base/core/java/android/provider/Settings.java
++++ b/frameworks/base/core/java/android/provider/Settings.java
+@@ -16065,11 +16065,12 @@ public final class Settings {
+ 
+         /**
+          * The default time in ms within which a subsequent connection from an always allowed system
+-         * is allowed to reconnect without user interaction.
++         * is allowed to reconnect without user interaction. Thimsy: 0, a computer that was always
++         * allowed stays allowed until its approval is revoked (stock Android: 604800000, 7 days).
+          *
+          * @hide
+          */
+-        public static final long DEFAULT_ADB_ALLOWED_CONNECTION_TIME = 604800000;
++        public static final long DEFAULT_ADB_ALLOWED_CONNECTION_TIME = 0;
+ 
+         /**
+          * When the user first connects their device to a system a prompt is displayed to allow
 diff --git a/frameworks/base/data/keyboards/Vendor_045e_Product_02fd.kl b/frameworks/base/data/keyboards/Vendor_045e_Product_02fd.kl
 index 370c4aa2c06..264342f5186 100644
 --- a/frameworks/base/data/keyboards/Vendor_045e_Product_02fd.kl
@@ -322293,6 +322355,39 @@ index bb1108c56d8..77be7261bf7 100644
              // leave it 'false' and disable the UI; there's no backup manager
              //  mBackup.setEnabled(false);
              data.setBackupGray(true);
+diff --git a/packages/apps/Settings/src/com/android/settings/development/AdbAuthorizationTimeoutPreferenceController.java b/packages/apps/Settings/src/com/android/settings/development/AdbAuthorizationTimeoutPreferenceController.java
+index c2ae189bd8f..2dc7fb4edb7 100644
+--- a/packages/apps/Settings/src/com/android/settings/development/AdbAuthorizationTimeoutPreferenceController.java
++++ b/packages/apps/Settings/src/com/android/settings/development/AdbAuthorizationTimeoutPreferenceController.java
+@@ -31,6 +31,8 @@ import com.android.settingslib.development.DeveloperOptionsPreferenceController;
+ public class AdbAuthorizationTimeoutPreferenceController extends
+         DeveloperOptionsPreferenceController implements Preference.OnPreferenceChangeListener {
+     private static final String ADB_AUTHORIZATION_TIMEOUT_KEY = "adb_authorization_timeout";
++    /** With the switch off an approval ends 7 days after its last use, as in stock Android. */
++    private static final long REVOKE_AFTER_MS = 604800000;
+ 
+     private final Context mContext;
+ 
+@@ -63,14 +65,16 @@ public class AdbAuthorizationTimeoutPreferenceController extends
+     @Override
+     public void onDeveloperOptionsSwitchDisabled() {
+         super.onDeveloperOptionsSwitchDisabled();
+-        writeSetting(false);
+-        ((TwoStatePreference) mPreference).setChecked(false);
++        // Back to the default, which is to keep the approvals (0).
++        final boolean keep = Settings.Global.DEFAULT_ADB_ALLOWED_CONNECTION_TIME == 0;
++        writeSetting(keep);
++        ((TwoStatePreference) mPreference).setChecked(keep);
+     }
+ 
+     private void writeSetting(boolean isEnabled) {
+         long authTimeout = 0;
+         if (!isEnabled) {
+-            authTimeout = Settings.Global.DEFAULT_ADB_ALLOWED_CONNECTION_TIME;
++            authTimeout = REVOKE_AFTER_MS;
+         }
+         Settings.Global.putLong(mContext.getContentResolver(),
+                 Settings.Global.ADB_ALLOWED_CONNECTION_TIME,
 diff --git a/packages/apps/Settings/src/com/android/settings/handheld/GammaOSToolboxFragment.java b/packages/apps/Settings/src/com/android/settings/handheld/GammaOSToolboxFragment.java
 index db0aebe..d983465 100644
 --- a/packages/apps/Settings/src/com/android/settings/handheld/GammaOSToolboxFragment.java
@@ -325403,6 +325498,548 @@ index bd714284560..79530be7d9d 100644
          // GammaOS Nano: when a pair is driven by the gammaos-net helper
          // (which sets sys.gammaos.bt_autopair=1 for the duration of a
          // createBond call), auto-confirm the common just-works/consent
+diff --git a/packages/modules/adb/Android.bp b/packages/modules/adb/Android.bp
+index 2b37c025bbf..9420a4d3980 100644
+--- a/packages/modules/adb/Android.bp
++++ b/packages/modules/adb/Android.bp
+@@ -512,6 +512,7 @@ cc_library_static {
+         "daemon/auth.cpp",
+         "daemon/jdwp_service.cpp",
+         "daemon/logging.cpp",
++        "daemon/own_device.cpp",
+         "daemon/transport_local.cpp",
+     ],
+ 
+@@ -883,6 +884,7 @@ cc_test {
+ 
+     recovery_available: false,
+     srcs: libadb_test_srcs + [
++        "daemon/own_device_test.cpp",
+         "daemon/restart_service.cpp",
+         "daemon/restart_service_test.cpp",
+         "daemon/services.cpp",
+diff --git a/packages/modules/adb/daemon/adb_wifi.cpp b/packages/modules/adb/daemon/adb_wifi.cpp
+index 8c93aebb785..a440977ac7e 100644
+--- a/packages/modules/adb/daemon/adb_wifi.cpp
++++ b/packages/modules/adb/daemon/adb_wifi.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "adb.h"
+ #include "daemon/mdns.h"
++#include "daemon/own_device.h"
+ #include "sysdeps.h"
+ #include "transport.h"
+ 
+@@ -133,8 +134,15 @@ void TlsServer::OnFdEvent(int fd, unsigned ev) {
+         return;
+     }
+ 
+-    unique_fd new_fd(adb_socket_accept(fd, nullptr, nullptr));
++    sockaddr_storage peer = {};
++    socklen_t peer_len = sizeof(peer);
++    unique_fd new_fd(adb_socket_accept(fd, reinterpret_cast<sockaddr*>(&peer), &peer_len));
+     if (new_fd >= 0) {
++        // The addresses are read again for each connection: they change with the network.
++        if (IsOwnDevice(reinterpret_cast<sockaddr*>(&peer), peer_len, ReadOwnAddresses())) {
++            LOG(WARNING) << "adbd: closed a TLS connection from the device itself";
++            return;
++        }
+         LOG(INFO) << "New TLS connection [fd=" << new_fd.get() << "]";
+         close_on_exec(new_fd.get());
+         disable_tcp_nagle(new_fd.get());
+diff --git a/packages/modules/adb/daemon/main.cpp b/packages/modules/adb/daemon/main.cpp
+index 322c57cef36..b925bc31c51 100644
+--- a/packages/modules/adb/daemon/main.cpp
++++ b/packages/modules/adb/daemon/main.cpp
+@@ -28,6 +28,7 @@
+ #include <sys/prctl.h>
+ 
+ #include <memory>
++#include <optional>
+ #include <vector>
+ 
+ #include <android-base/logging.h>
+@@ -55,6 +56,7 @@
+ 
+ #include "daemon/jdwp_service.h"
+ #include "daemon/mdns.h"
++#include "daemon/own_device.h"
+ #include "daemon/watchdog.h"
+ 
+ #if defined(__ANDROID__)
+@@ -205,46 +207,31 @@ int adbd_main(int server_port) {
+     // adbd_auth_init will spawn a thread, so we need to defer it until after selinux transitions.
+     adbd_auth_init();
+ 
+-    bool is_usb = false;
+-
+ #if defined(__ANDROID__)
+     if (access(USB_FFS_ADB_EP0, F_OK) == 0) {
+         // Listen on USB.
+         usb_init();
+-        is_usb = true;
+     }
+ #endif
+ 
+-    // If one of these properties is set, also listen on that port.
+-    // If one of the properties isn't set and we couldn't listen on usb, listen
+-    // on the default port.
++    // A network listener only when one of these properties asks for it. Stock adbd also listens on
++    // the default port when it finds no USB controller; here it does not.
+     std::vector<std::string> addrs;
+     std::string prop_addr = android::base::GetProperty("service.adb.listen_addrs", "");
+     if (prop_addr.empty()) {
+-        std::string prop_port = android::base::GetProperty("service.adb.tcp.port", "");
+-        if (prop_port.empty()) {
+-            prop_port = android::base::GetProperty("persist.adb.tcp.port", "");
+-        }
+-
++        std::string service_port = android::base::GetProperty("service.adb.tcp.port", "");
++        std::string persist_port = android::base::GetProperty("persist.adb.tcp.port", "");
+ #if !defined(__ANDROID__)
+-        if (prop_port.empty() && getenv("ADBD_PORT")) {
+-            prop_port = getenv("ADBD_PORT");
++        if (service_port.empty() && persist_port.empty() && getenv("ADBD_PORT")) {
++            service_port = getenv("ADBD_PORT");
+         }
+ #endif
+ 
+-        int port;
+-        if (sscanf(prop_port.c_str(), "%d", &port) == 1 && port > 0) {
+-            D("using tcp port=%d", port);
++        if (const std::optional<int> port = TcpPortFromProperties(service_port, persist_port)) {
++            D("using tcp port=%d", *port);
+             // Listen on TCP and VSOCK port specified by service.adb.tcp.port property.
+-            addrs.push_back(android::base::StringPrintf("tcp:%d", port));
+-            addrs.push_back(android::base::StringPrintf("vsock:%d", port));
+-            setup_adb(addrs);
+-        } else if (!is_usb) {
+-            // Listen on default port.
+-            addrs.push_back(
+-                    android::base::StringPrintf("tcp:%d", DEFAULT_ADB_LOCAL_TRANSPORT_PORT));
+-            addrs.push_back(
+-                    android::base::StringPrintf("vsock:%d", DEFAULT_ADB_LOCAL_TRANSPORT_PORT));
++            addrs.push_back(android::base::StringPrintf("tcp:%d", *port));
++            addrs.push_back(android::base::StringPrintf("vsock:%d", *port));
+             setup_adb(addrs);
+         }
+     } else {
+diff --git a/packages/modules/adb/daemon/own_device.cpp b/packages/modules/adb/daemon/own_device.cpp
+new file mode 100644
+index 00000000000..7245d060ca3
+--- /dev/null
++++ b/packages/modules/adb/daemon/own_device.cpp
+@@ -0,0 +1,135 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "daemon/own_device.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <ifaddrs.h>
++#include <linux/vm_sockets.h>
++#include <netinet/in.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++#include <array>
++
++namespace {
++
++using V6 = std::array<uint8_t, 16>;
++
++// ADDRESS as 16 bytes, v4 as ::ffff:a.b.c.d, so both spellings compare equal. Without the port and
++// the link-local scope.
++std::optional<V6> AsV6(const sockaddr* address, socklen_t len) {
++    V6 out = {};
++    if (address->sa_family == AF_INET && len >= static_cast<socklen_t>(sizeof(sockaddr_in))) {
++        sockaddr_in in;
++        memcpy(&in, address, sizeof(in));
++        out[10] = out[11] = 0xff;
++        memcpy(&out[12], &in.sin_addr, 4);
++        return out;
++    }
++    if (address->sa_family == AF_INET6 && len >= static_cast<socklen_t>(sizeof(sockaddr_in6))) {
++        sockaddr_in6 in6;
++        memcpy(&in6, address, sizeof(in6));
++        memcpy(out.data(), &in6.sin6_addr, 16);
++        return out;
++    }
++    return std::nullopt;
++}
++
++bool IsMapped(const V6& a) {
++    for (size_t i = 0; i < 10; i++) {
++        if (a[i] != 0) return false;
++    }
++    return a[10] == 0xff && a[11] == 0xff;
++}
++
++// 127.0.0.0/8, ::1, and the unspecified addresses, which are the local host as a destination.
++bool IsLoopback(const V6& a) {
++    if (IsMapped(a)) return a[12] == 127 || (a[12] | a[13] | a[14] | a[15]) == 0;
++    for (size_t i = 0; i < 15; i++) {
++        if (a[i] != 0) return false;
++    }
++    return a[15] <= 1;
++}
++
++}  // namespace
++
++bool IsOwnDevice(const sockaddr* peer, socklen_t len, const OwnAddresses& own) {
++    if (!peer || len < static_cast<socklen_t>(sizeof(sa_family_t))) return true;
++
++    if (peer->sa_family == AF_VSOCK) {
++        if (len < static_cast<socklen_t>(sizeof(sockaddr_vm)) || !own.vsock_cid) return true;
++        sockaddr_vm vm;
++        memcpy(&vm, peer, sizeof(vm));
++        // As the host, every peer is itself or a virtual machine that runs on it.
++        return *own.vsock_cid == VMADDR_CID_HOST || vm.svm_cid == *own.vsock_cid ||
++               vm.svm_cid == VMADDR_CID_LOCAL || vm.svm_cid == VMADDR_CID_ANY;
++    }
++
++    const std::optional<V6> from = AsV6(peer, len);
++    if (!from || IsLoopback(*from)) return true;
++    if (!own.inet || own.inet->empty()) return true;
++    for (const sockaddr_storage& address : *own.inet) {
++        const std::optional<V6> mine =
++                AsV6(reinterpret_cast<const sockaddr*>(&address), sizeof(address));
++        if (mine && *mine == *from) return true;
++    }
++    return false;
++}
++
++OwnAddresses ReadOwnAddresses() {
++    OwnAddresses own;
++    ifaddrs* list = nullptr;
++    if (getifaddrs(&list) == 0) {
++        own.inet.emplace();
++        for (const ifaddrs* i = list; i; i = i->ifa_next) {
++            if (!i->ifa_addr) continue;
++            size_t size;
++            if (i->ifa_addr->sa_family == AF_INET) {
++                size = sizeof(sockaddr_in);
++            } else if (i->ifa_addr->sa_family == AF_INET6) {
++                size = sizeof(sockaddr_in6);
++            } else {
++                continue;
++            }
++            sockaddr_storage address = {};
++            memcpy(&address, i->ifa_addr, size);
++            own.inet->push_back(address);
++        }
++        freeifaddrs(list);
++    }
++    const int fd = open("/dev/vsock", O_RDONLY | O_CLOEXEC);
++    if (fd >= 0) {
++        unsigned int cid = 0;
++        if (ioctl(fd, IOCTL_VM_SOCKETS_GET_LOCAL_CID, &cid) == 0) own.vsock_cid = cid;
++        close(fd);
++    }
++    return own;
++}
++
++std::optional<int> TcpPortFromProperties(const std::string& service_port,
++                                         const std::string& persist_port) {
++    const std::string& text = service_port.empty() ? persist_port : service_port;
++    if (text.empty()) return std::nullopt;
++    char* end = nullptr;
++    errno = 0;
++    const long port = strtol(text.c_str(), &end, 10);
++    if (errno != 0 || *end != '\0' || port <= 0 || port > 65535) return std::nullopt;
++    return static_cast<int>(port);
++}
+diff --git a/packages/modules/adb/daemon/own_device.h b/packages/modules/adb/daemon/own_device.h
+new file mode 100644
+index 00000000000..8795b462a39
+--- /dev/null
++++ b/packages/modules/adb/daemon/own_device.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <stdint.h>
++#include <sys/socket.h>
++
++#include <optional>
++#include <string>
++#include <vector>
++
++// Whether a network connection to adbd comes from the device itself. adbd runs as root here, and an
++// app on the device can open a TCP connection as well as a computer can, so those are closed before
++// a transport is made. A computer connects over USB or from another machine, never from here.
++
++// The device's own addresses for one connection.
++struct OwnAddresses {
++    // Every address of every interface (getifaddrs); empty optional: they could not be read.
++    std::optional<std::vector<sockaddr_storage>> inet;
++    // The device's vsock cid; empty: it has none, or it could not be read.
++    std::optional<unsigned int> vsock_cid;
++};
++
++// Whether PEER, as accept() gave it, is this device: a loopback address (v4, v6, or v4 written as
++// v6), one of the device's own addresses (link-local ones without their interface), its own or the
++// local vsock cid, or a virtual machine it runs. True as well for anything that can't be told: an
++// address list that could not be read, a unix socket, an unknown family, a short address.
++bool IsOwnDevice(const sockaddr* peer, socklen_t len, const OwnAddresses& own);
++
++// The device's addresses now.
++OwnAddresses ReadOwnAddresses();
++
++// The port adbd listens on: SERVICE_PORT (service.adb.tcp.port), else PERSIST_PORT
++// (persist.adb.tcp.port), when it is a port number. Nullopt: no network listener. Without a USB
++// controller stock adbd listens on 5555 as well; here it does only when one of them asks for it.
++std::optional<int> TcpPortFromProperties(const std::string& service_port,
++                                         const std::string& persist_port);
+diff --git a/packages/modules/adb/daemon/own_device_test.cpp b/packages/modules/adb/daemon/own_device_test.cpp
+new file mode 100644
+index 00000000000..ea26c891d35
+--- /dev/null
++++ b/packages/modules/adb/daemon/own_device_test.cpp
+@@ -0,0 +1,177 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A network connection from the device itself is refused, one from a computer is not (own_device.h).
++
++#include "daemon/own_device.h"
++
++#include <arpa/inet.h>
++#include <linux/vm_sockets.h>
++#include <netinet/in.h>
++#include <string.h>
++#include <sys/un.h>
++
++#include <gtest/gtest.h>
++
++namespace {
++
++sockaddr_storage V4(const char* text, uint16_t port = 40000) {
++    sockaddr_storage out = {};
++    sockaddr_in in = {};
++    in.sin_family = AF_INET;
++    in.sin_port = htons(port);
++    EXPECT_EQ(inet_pton(AF_INET, text, &in.sin_addr), 1) << text;
++    memcpy(&out, &in, sizeof(in));
++    return out;
++}
++
++sockaddr_storage V6(const char* text, uint32_t scope = 0, uint16_t port = 40000) {
++    sockaddr_storage out = {};
++    sockaddr_in6 in6 = {};
++    in6.sin6_family = AF_INET6;
++    in6.sin6_port = htons(port);
++    in6.sin6_scope_id = scope;
++    EXPECT_EQ(inet_pton(AF_INET6, text, &in6.sin6_addr), 1) << text;
++    memcpy(&out, &in6, sizeof(in6));
++    return out;
++}
++
++sockaddr_storage Vsock(unsigned int cid) {
++    sockaddr_storage out = {};
++    sockaddr_vm vm = {};
++    vm.svm_family = AF_VSOCK;
++    vm.svm_cid = cid;
++    vm.svm_port = 5555;
++    memcpy(&out, &vm, sizeof(vm));
++    return out;
++}
++
++// The device: Wi-Fi with v4, a global and a link-local v6 address, and a USB network's v4.
++OwnAddresses Device() {
++    OwnAddresses own;
++    own.inet = {V4("127.0.0.1", 0),        V6("::1", 0, 0),
++                V4("192.168.1.20", 0),     V6("2001:db8::20", 0, 0),
++                V6("fe80::1234:5678", 11, 0), V4("10.42.0.1", 0)};
++    return own;
++}
++
++bool Refused(const sockaddr_storage& peer, const OwnAddresses& own = Device()) {
++    return IsOwnDevice(reinterpret_cast<const sockaddr*>(&peer), sizeof(peer), own);
++}
++
++}  // namespace
++
++TEST(OwnDevice, AComputerOnTheNetworkMayConnect) {
++    EXPECT_FALSE(Refused(V4("192.168.1.5")));
++    EXPECT_FALSE(Refused(V4("10.42.0.2")));
++    EXPECT_FALSE(Refused(V6("::ffff:192.168.1.5")));
++    EXPECT_FALSE(Refused(V6("2001:db8::5")));
++    EXPECT_FALSE(Refused(V6("fe80::1", 11)));
++}
++
++TEST(OwnDevice, LoopbackIsTheDevice) {
++    EXPECT_TRUE(Refused(V4("127.0.0.1")));
++    EXPECT_TRUE(Refused(V4("127.8.9.10")));
++    EXPECT_TRUE(Refused(V6("::1")));
++    EXPECT_TRUE(Refused(V6("::ffff:127.0.0.1")));
++    EXPECT_TRUE(Refused(V4("0.0.0.0")));
++    EXPECT_TRUE(Refused(V6("::")));
++}
++
++TEST(OwnDevice, ItsOwnV4AddressIsTheDevice) {
++    EXPECT_TRUE(Refused(V4("192.168.1.20")));
++    EXPECT_TRUE(Refused(V6("::ffff:192.168.1.20")));
++}
++
++TEST(OwnDevice, ASecondInterfacesAddressIsTheDevice) {
++    // From one of its addresses to another: the two differ, both are the device's.
++    EXPECT_TRUE(Refused(V4("10.42.0.1")));
++    EXPECT_TRUE(Refused(V6("::ffff:10.42.0.1")));
++}
++
++TEST(OwnDevice, ItsOwnV6AddressIsTheDevice) {
++    EXPECT_TRUE(Refused(V6("2001:db8::20")));
++}
++
++TEST(OwnDevice, ALinkLocalAddressIsComparedWithoutItsInterface) {
++    EXPECT_TRUE(Refused(V6("fe80::1234:5678", 11)));
++    EXPECT_TRUE(Refused(V6("fe80::1234:5678", 3)));
++    EXPECT_TRUE(Refused(V6("fe80::1234:5678", 0)));
++}
++
++TEST(OwnDevice, AnAddressListThatCannotBeReadRefusesEveryone) {
++    OwnAddresses own;
++    EXPECT_TRUE(Refused(V4("192.168.1.5"), own));
++    own.inet.emplace();
++    EXPECT_TRUE(Refused(V4("192.168.1.5"), own));
++}
++
++TEST(OwnDevice, ItsOwnVsockCidIsTheDevice) {
++    OwnAddresses guest = Device();
++    guest.vsock_cid = 3;
++    EXPECT_TRUE(Refused(Vsock(3), guest));
++    EXPECT_TRUE(Refused(Vsock(VMADDR_CID_LOCAL), guest));
++    EXPECT_FALSE(Refused(Vsock(VMADDR_CID_HOST), guest));
++}
++
++TEST(OwnDevice, AVirtualMachineOnTheDeviceIsTheDevice) {
++    OwnAddresses host = Device();
++    host.vsock_cid = VMADDR_CID_HOST;
++    EXPECT_TRUE(Refused(Vsock(12), host));
++}
++
++TEST(OwnDevice, AVsockPeerWithoutAnOwnCidIsRefused) {
++    EXPECT_TRUE(Refused(Vsock(VMADDR_CID_HOST)));
++}
++
++TEST(OwnDevice, AnythingElseIsRefused) {
++    sockaddr_un un = {};
++    un.sun_family = AF_UNIX;
++    EXPECT_TRUE(IsOwnDevice(reinterpret_cast<const sockaddr*>(&un), sizeof(un), Device()));
++    sockaddr_storage none = {};
++    EXPECT_TRUE(Refused(none));
++    EXPECT_TRUE(IsOwnDevice(nullptr, 0, Device()));
++    const sockaddr_storage peer = V4("192.168.1.5");
++    EXPECT_TRUE(IsOwnDevice(reinterpret_cast<const sockaddr*>(&peer), 4, Device()));
++}
++
++TEST(OwnDevice, TheDevicesAddressesCanBeRead) {
++    const OwnAddresses own = ReadOwnAddresses();
++    ASSERT_TRUE(own.inet.has_value());
++    EXPECT_TRUE(Refused(V4("127.0.0.1"), own));
++}
++
++TEST(TcpPort, NoPropertyIsNoListener) {
++    EXPECT_FALSE(TcpPortFromProperties("", "").has_value());
++}
++
++TEST(TcpPort, EitherPropertyOpensOne) {
++    EXPECT_TRUE(TcpPortFromProperties("5555", "") == 5555);
++    EXPECT_TRUE(TcpPortFromProperties("", "5556") == 5556);
++    EXPECT_TRUE(TcpPortFromProperties("5555", "5556") == 5555);
++}
++
++TEST(TcpPort, UsbOnlyIsNoListener) {
++    // "adb usb" sets 0; the property wins over the persistent one, as in stock adbd.
++    EXPECT_FALSE(TcpPortFromProperties("0", "5555").has_value());
++    EXPECT_FALSE(TcpPortFromProperties("-1", "").has_value());
++}
++
++TEST(TcpPort, NoNumberIsNoListener) {
++    for (const char* text : {"abc", "5555x", "70000", " "}) {
++        EXPECT_FALSE(TcpPortFromProperties(text, "").has_value()) << text;
++    }
++}
+diff --git a/packages/modules/adb/daemon/transport_local.cpp b/packages/modules/adb/daemon/transport_local.cpp
+index 1b459e4ec25..46b41cb93a9 100644
+--- a/packages/modules/adb/daemon/transport_local.cpp
++++ b/packages/modules/adb/daemon/transport_local.cpp
+@@ -46,6 +46,9 @@
+ #include "adb_io.h"
+ #include "adb_unique_fd.h"
+ #include "adb_utils.h"
++#if defined(__ANDROID__)
++#include "daemon/own_device.h"
++#endif
+ #include "socket_spec.h"
+ #include "sysdeps/chrono.h"
+ 
+@@ -72,10 +75,19 @@ void server_socket_thread(std::function<unique_fd(std::string_view, std::string*
+ 
+     while (true) {
+         D("server: trying to get new connection from fd %d", serverfd.get());
+-        unique_fd fd(adb_socket_accept(serverfd, nullptr, nullptr));
++        sockaddr_storage peer = {};
++        socklen_t peer_len = sizeof(peer);
++        unique_fd fd(adb_socket_accept(serverfd, reinterpret_cast<sockaddr*>(&peer), &peer_len));
+         if (fd >= 0) {
+             D("server: new connection on fd %d", fd.get());
+             close_on_exec(fd.get());
++#if defined(__ANDROID__)
++            // The addresses are read again for each connection: they change with the network.
++            if (IsOwnDevice(reinterpret_cast<sockaddr*>(&peer), peer_len, ReadOwnAddresses())) {
++                LOG(WARNING) << "adbd: closed a connection from the device itself";
++                continue;
++            }
++#endif
+             disable_tcp_nagle(fd.get());
+             std::string serial = android::base::StringPrintf("host-%d", fd.get());
+             // We don't care about port value in "register_socket_transport" as it is used
 diff --git a/packages/providers/DownloadProvider/Android.bp b/packages/providers/DownloadProvider/Android.bp
 index 710f0388dfd..3a4789cf47a 100644
 --- a/packages/providers/DownloadProvider/Android.bp
