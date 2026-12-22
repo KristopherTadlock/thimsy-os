@@ -994,6 +994,36 @@ TEST(PlayerSlots, APadWithNoGamepadButtonsAndAPadWithAnalogTriggersOnly) {
     EXPECT_TRUE(b.host.down[3].empty());
 }
 
+// A HID pad's sticks go from 0 to 255 and read 0 until its first report, which some send only when touched.
+TEST(PlayerSlots, APadThatHasNotReportedYetHasItsSticksAtRest) {
+    Bench b;
+    b.app("retro");
+    Pad x = xpad("1"), y = btPad("aa"), z = btPad("bb");
+    for (Pad* p : {&y, &z}) {
+        for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY}) {
+            p->caps.abs[a] = axis(0, 255);
+            p->abs[a] = 0;
+        }
+        p->abs[ABS_Z] = p->abs[ABS_RZ] = 0;
+    }
+    z.abs[ABS_X] = 255;  // this one's stick is held as it comes
+    b.plug(&x);
+    b.plug(&y);
+    b.plug(&z);
+    ASSERT_EQ(b.router->playerOf(y.id), 2);
+    for (const auto& a : b.host.axes[2]) EXPECT_EQ(a.second, 0) << a.first;
+    EXPECT_EQ(b.host.axes[3][ABS_X], 32767);
+    EXPECT_EQ(b.host.axes[3][ABS_Y], 0);
+    // Its first report, and from then on 0 is where the stick is, on another player's device too.
+    b.event(&y, EV_ABS, ABS_X, 255);
+    EXPECT_EQ(b.host.axes[2][ABS_X], 32767);
+    b.event(&y, EV_ABS, ABS_X, 0);
+    EXPECT_EQ(b.host.axes[2][ABS_X], -32768);
+    b.assign(&y, 4);
+    EXPECT_EQ(b.host.axes[2][ABS_X], 0);
+    EXPECT_EQ(b.host.axes[4][ABS_X], -32768);
+}
+
 // ---- everything at once ----
 
 // A long random run of pads coming, going, moving and being pressed while apps start, end and open menus:

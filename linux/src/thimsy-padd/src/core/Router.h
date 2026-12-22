@@ -394,6 +394,7 @@ class Router {
         int player = -1;   // the player it feeds; 0 while it waits, -1 before it was placed
         int source = -1;   // its place in that player's Merger; -1 when it is in none (the device is not there)
         PressWatch press;
+        bool heard = false;  // it has sent something (attachPadTo)
     };
     // One controller: a member of the plan, with its nodes.
     struct MemberRec {
