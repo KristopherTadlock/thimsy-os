@@ -232,6 +232,11 @@ def event_items(items: Any) -> List[Tuple[int, int, int]]:
     return out
 
 
+def _is_int(x: Any) -> bool:
+    """A JSON integer: Python's bool is an int too, and true ms is a typing mistake."""
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
 def _check_prop_cond(c: Any, where: str) -> None:
     if not isinstance(c, dict) or not isinstance(c.get("key"), str):
         raise ScenarioError("%s: needs {\"key\": ..., and one of equals, contains, endswith, nonempty}" % where)
@@ -302,7 +307,7 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     v = step[kind]
     if first != (kind == "boot"):
         raise ScenarioError("%s: the first step, and only it, is \"boot\"" % where)
-    if "within_ms" in step and (not isinstance(step["within_ms"], int) or step["within_ms"] <= 0):
+    if "within_ms" in step and (not _is_int(step["within_ms"]) or step["within_ms"] <= 0):
         raise ScenarioError("%s: within_ms is a positive integer" % where)
     if kind == "boot":
         if not isinstance(v, dict) or set(v) - set(BOOT_FIELDS):
@@ -389,7 +394,7 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
                 set(v) - {"path", "contains", "equals", "exists"}:
             raise ScenarioError("%s: expect_file takes path and contains, equals or exists" % where)
     elif kind == "expect_launch":
-        if not isinstance(v, dict) or set(v) - {"kind", "core", "rom_endswith", "package"} or \
+        if not isinstance(v, dict) or not v or set(v) - {"kind", "core", "rom_endswith", "package"} or \
                 v.get("kind", "Core") not in ("Core", "Package"):
             raise ScenarioError("%s: expect_launch takes kind (Core|Package), core, rom_endswith, package" % where)
     elif kind == "expect_no_shell":
@@ -407,7 +412,7 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: expect_no_launch is true" % where)
     elif kind == "press":
         key_code(v)
-        if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):
+        if "hold_ms" in step and (not _is_int(step["hold_ms"]) or step["hold_ms"] < 0):
             raise ScenarioError("%s: hold_ms is a non-negative integer" % where)
     elif kind == "events":
         event_items(v)
@@ -433,6 +438,8 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     elif kind == "child_exit":
         if not isinstance(v, dict) or set(v) - {"status", "after_ms"}:
             raise ScenarioError("%s: child_exit takes status and after_ms" % where)
+        if not _is_int(v.get("after_ms", 0)) or v.get("after_ms", 0) < 0:
+            raise ScenarioError("%s: child_exit's after_ms is a non-negative integer" % where)
     elif kind == "quit":
         if v not in (True, {}):
             raise ScenarioError("%s: quit is true" % where)
@@ -897,6 +904,8 @@ class HeadlessRun:
                 self.events.poll()
                 if cond():
                     return
+                # Only Nano's own process changes what a step waits for: it will not come any more.
+                raise ScenarioFailure("nano-headless ended (status %s) before %s" % (self.proc.poll(), what))
             time.sleep(0.02)
 
     def presents(self) -> int:
@@ -1090,7 +1099,7 @@ class HeadlessRun:
     def press(self, code: int, hold_ms: int, device: Optional[str]) -> None:
         node = device or self.layout.devices[0]
         self.fifos.write(node, input_events(code, 1))
-        time.sleep(hold_ms / 1000.0)
+        time.sleep(hold_ms * self.time_scale / 1000.0)   # as a feed press's and wait_ms
         self.fifos.write(node, input_events(code, 0))
 
     def child_exit(self, v: Dict[str, Any], step: Dict[str, Any]) -> None:
