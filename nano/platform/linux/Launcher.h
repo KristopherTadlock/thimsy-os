@@ -461,7 +461,8 @@ std::string definitionId(const android::nanoemudefs::Definition* def);
 // runningEmulators() over the /proc at procRoot: gamePid is sys.thimsy.game.pid's value, definition
 // sys.thimsy.game.definition's. Empty when gamePid names no process there ("", not a number, the
 // process gone or a zombie with no executable left); else the definition's id when the options'
-// definitions have it, else the executable's (emulatorIdFor), else nothing.
+// definitions have it (and, for a definition with no package, the package of the one that starts the
+// same program: Joey64's own library is Joey64 running), else the executable's (emulatorIdFor), else nothing.
 std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
                                          const Options& options, const std::string& definition = std::string());
 

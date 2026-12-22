@@ -545,7 +545,7 @@ struct Launch {
         profiles = profilesUnder(root);
         for (const auto& pkg : installed) mkdir((root + "/" + pkg).c_str(), 0751);
         in.lockPath = root + "/provision.lock";
-        in.appRoot = root + "/";
+        in.appRoots = {root + "/"};
         in.waitMs = 100;
         in.nowMs = 5000000;
         in.running = [this]() { listed++; return procs; };
@@ -567,6 +567,21 @@ TEST(FirstGame, LaunchRunsTheAppsRules) {
     EXPECT_EQ(1, l.listed);
     EXPECT_NE(std::string::npos, slurp(l.root + "/com.seedlessds.app/shared_prefs/keymap.xml").find("\"s_2\" value=\"132\""));
     EXPECT_EQ("com.seedlessds.app 5000000", testProperties()[nanohotkeys::kLaunchMarkProp]);
+}
+
+TEST(FirstGame, LaunchRunsTheRulesUnderEveryRoot) {
+    // Linux keeps its emulators' settings in two places (hotkeyLaunchRoots): an app whose files are in
+    // the second gets its rules as one in the first does, and an app in neither gets none.
+    Launch l({"com.seedlessds.app"});
+    ASSERT_TRUE(!l.root.empty());
+    l.in.appRoots = {l.root + "/elsewhere/", l.root + "/"};
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("com.seedlessds.app"));
+    EXPECT_TRUE(exists(l.root + "/com.seedlessds.app/shared_prefs/keymap.xml"));
+    Launch other({"com.seedlessds.app"});
+    ASSERT_TRUE(!other.root.empty());
+    other.in.appRoots = {other.root + "/elsewhere/", other.root + "/another/"};
+    EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, other.run("com.seedlessds.app"));
+    EXPECT_FALSE(exists(other.root + "/com.seedlessds.app/shared_prefs"));
 }
 
 TEST(FirstGame, LaunchWaitsForABusyLockThenRuns) {

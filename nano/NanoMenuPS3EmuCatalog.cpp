@@ -241,25 +241,18 @@ int NanoMenu::emuAutoAddPick(const std::string& uid, const std::vector<int>& rea
     if (!nanoplat::get().emulators->autoAddTakesImageDefault())
         return ready.empty() ? fallback : ready[0];
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
-    // The defaults are keyed by the definitions' system names ("wonderswan"),
-    // the catalog by its platform ids ("ws"): the same mapping emuPlatformFor uses.
-    auto it = mEmuDefaults.find(uid);
-    if (it == mEmuDefaults.end())
-        it = std::find_if(mEmuDefaults.begin(), mEmuDefaults.end(), [&uid](const auto& d) {
-            return esdesys::emuCatalogPlatformOf(d.first, uid);
-        });
-    if (it != mEmuDefaults.end()) {
-        for (int ci : ready) {
-            XmbSystem launch;
-            applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
-            const bool match = it->second.coreSo.empty()
-                                   ? launch.launchType != XLT_LIBRETRO_CORE &&
-                                         launch.packageName == it->second.package
-                                   : launch.launchType == XLT_LIBRETRO_CORE &&
-                                         launch.coreSo == it->second.coreSo;
-            if (match) return ci;
-        }
+    std::vector<nanosys::Player> players;
+    for (int ci : ready) {
+        XmbSystem launch;
+        applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
+        nanosys::Player p;
+        p.libretro = launch.launchType == XLT_LIBRETRO_CORE;
+        p.coreSo = launch.coreSo;
+        p.package = launch.packageName;
+        players.push_back(std::move(p));
     }
+    const int pick = nanosys::imageDefaultPlayer(mEmuDefaults, uid, players);
+    if (pick >= 0) return ready[pick];
     return ready.empty() ? fallback : ready[0];
 }
 
@@ -984,9 +977,10 @@ bool NanoMenu::emuApplyDefault(XmbSystem& s) {
     return true;
 }
 
-// OA-38 (W8-EMU-20): a system the emulator catalog made has no image default, so a launch whose
-// emulator cannot run here starts the first of its platform's catalog emulators that can, in the
-// emulator picker's order, as the systems heal picked one before store mode shared the systems.
+// OA-38 (W8-EMU-20): a system the emulator catalog made may have no image default (or one that
+// cannot run here either; emuApplyDefault is asked first), so a launch whose emulator cannot run here
+// starts the first of its platform's catalog emulators that can, in the emulator picker's order, as
+// the systems heal picked one before store mode shared the systems.
 // Apps count as the platform counts catalog readiness (Android: the package list names
 // them, none when it cannot be read; Linux: a runnable definition).
 bool NanoMenu::emuApplyCatalogFirst(XmbSystem& s, const XmbSystem& sys) {

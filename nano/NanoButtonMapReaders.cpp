@@ -3362,7 +3362,9 @@ ReadResult readDrasticCfg(const ReaderEnv& env, const Context&) {
     res.emulatorName = "DraStic";
     res.console = "nds";
     std::string text;
-    const bool have = !env.paths.drasticCfg.empty() && readAppFile(env, env.paths.drasticCfg, &text, 1u << 20);
+    const bool have = !env.paths.drasticCfg.empty()
+        && readAppFile(env, env.paths.drasticCfg, &text, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, env.paths.drasticCfg)) return settingsUnreadResult(res, "DraStic");
     res.source = have ? Source::kConfig : Source::kDefaults;
     for (const auto& s : kDrasticSlots)
         if (s.anchor) bindFor(&res.binds, s.anchor);
@@ -3739,7 +3741,8 @@ ReadResult readMupen64plusLinux(const ReaderEnv& env, const Context&) {
     res.emulatorName = "Mupen64Plus";
     res.console = "n64";
     std::string cfgText;
-    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, 1u << 20);
+    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, appdef::kMaxSettingsFile);
+    if (!haveCfg && settingsUnread(env, env.paths.m64Cfg)) return settingsUnreadResult(res, "Mupen64Plus");
     const std::vector<IniSection> cfg = haveCfg ? parseIniOrdered(cfgText) : std::vector<IniSection>();
     const IniSection* control = nullptr;
     const IniSection* coreEvents = nullptr;
@@ -4560,8 +4563,10 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
         // Linux (CU-YABA2-LINUX-1): the frontend's keymap_v2.json, the app's keys
         // with SDL game-controller names for values. The frontend writes it once
         // with its defaults and drives its pad from the same file at each start
-        // (yabaParseKeymap), so the map shown is the map in use; a missing or
-        // unreadable file shows those defaults. The Linux frontend has no
+        // (yabaParseKeymap), so the map shown is the map in use: a slot keeps its
+        // default for a value that is no SDL name (yabaPadName's list), and a
+        // missing file, or one that is not a JSON object, shows the defaults. One
+        // that is there but unread says so. The Linux frontend has no
         // in-game menu, so no MENU key and no Start+X+Y+Z chord are shown: the
         // game is left by the universal hotkeys (F8, the shared profile).
         static const struct { const char* name; Sdl sdl; } kSdlNames[] = {
@@ -4573,6 +4578,17 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
             {"dpleft", Sdl::DLeft}, {"dpright", Sdl::DRight},
             {"lefttrigger", Sdl::LTrigger}, {"righttrigger", Sdl::RTrigger},
         };
+        // A stick axis on a button's slot presses it on the positive side (the frontend's padDown).
+        static const struct { const char* name; bool right, vertical; } kSdlSticks[] = {
+            {"leftx", false, false}, {"lefty", false, true}, {"rightx", true, false}, {"righty", true, true}};
+        // Names SDL knows that Thimsy Gamepad has no input for: taken, and shown with no input.
+        static const char* const kSdlOthers[] = {"misc1", "paddle1", "paddle2", "paddle3", "paddle4", "touchpad"};
+        auto sdlName = [&](const std::string& s) {
+            for (const auto& n : kSdlNames) if (s == n.name) return true;
+            for (const auto& n : kSdlSticks) if (s == n.name) return true;
+            for (const char* n : kSdlOthers) if (s == n) return true;
+            return false;
+        };
         static const char* const kDefault[kYSlots] = {
             "dpup", "dpdown", "dpleft", "dpright", "lefttrigger", "righttrigger",
             "start", "a", "b", "rightshoulder", "x", "y", "leftshoulder",
@@ -4581,13 +4597,16 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
         for (int s = 0; s < kYSlots; s++) names[s] = kDefault[s];
         std::string text;
         res.source = Source::kDefaults;
-        if (readAppFile(env, env.paths.yabasanshiro2Keymap, &text, 1u << 20)) {
+        if (!readAppFile(env, env.paths.yabasanshiro2Keymap, &text, appdef::kMaxSettingsFile)) {
+            if (settingsUnread(env, env.paths.yabasanshiro2Keymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
+        } else {
             njson::Value v;
             if (njson::parse(text, &v) && v.isObject()) {
                 res.source = Source::kConfig;
                 for (int s = 0; s < kYSlots; s++)
                     for (const auto& kv : v.obj)
-                        if (kv.first == kYabaKeys[s] && kv.second.isString()) names[s] = kv.second.str;
+                        if (kv.first == kYabaKeys[s] && kv.second.isString() && sdlName(kv.second.str))
+                            names[s] = kv.second.str;   // a repeated key's last value that is a name
             } else {
                 res.notes.push_back("Settings file not readable by YabaSanshiro 2, defaults shown");
             }
@@ -4604,6 +4623,9 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
                     addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
                 break;
             }
+            for (const auto& n : kSdlSticks)
+                if (names[s] == n.name)
+                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, sdlStick(n.right, n.vertical, 1));
         }
         return res;
     }
