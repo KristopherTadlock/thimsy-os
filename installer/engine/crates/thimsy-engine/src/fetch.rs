@@ -454,6 +454,12 @@ impl Cache {
         Ok(())
     }
 
+    /// Forgets that `a` was checked: the next [`Cache::get`] hashes the
+    /// file again, and replaces it when it's damaged.
+    pub fn recheck(&self, a: &Artifact) {
+        let _ = fs::remove_file(self.marker_for(&a.file));
+    }
+
     /// Returns the path of a verified copy of `a`, fetching it if needed.
     pub fn get(&self, a: &Artifact, rep: &Reporter) -> Result<PathBuf> {
         let dest = self.dir.join(&a.file);

@@ -2,7 +2,7 @@
 //! journaled so an interrupted build resumes from the last finished stage.
 
 use crate::archive::Span;
-use crate::catalog::{Artifact, Catalog, Device};
+use crate::catalog::{Artifact, Catalog, Device, Source};
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
 use crate::fetch::Cache;
@@ -482,6 +482,60 @@ pub fn output_name(d: &Device, profile: &str) -> String {
     format!("{}-thimsy-{profile}.pac", d.id)
 }
 
+/// Writes the official firmware to `tmp`, from the user's unpacked copy or
+/// from its download `parts`, and checks it against the catalog.
+fn unpack_source(
+    src: &Source,
+    unpacked: Option<&Path>,
+    parts: &[PathBuf],
+    tmp: &Path,
+    rep: &Reporter,
+) -> Result<()> {
+    match (unpacked, src.kind.as_str()) {
+        (Some(from), _) => {
+            rep.info(format!("Using {}", from.display()));
+            let mut i = File::open(from)?;
+            let mut o = File::create(tmp)?;
+            let n = src.container.size;
+            util::copy_exact(&mut i, &mut o, n, &mut |d| {
+                rep.progress("Copying the firmware", d, n)
+            })?;
+        }
+        (None, "archive7z") => {
+            archive::extract_one(
+                parts,
+                src.password.as_deref(),
+                &src.contains,
+                tmp,
+                &mut |d, t| rep.progress_for("Unpacking {file}", &src.contains, d, t),
+            )?;
+        }
+        (None, "file") => {
+            let mut i = File::open(&parts[0])?;
+            let mut o = File::create(tmp)?;
+            let n = i.metadata()?.len();
+            util::copy_exact(&mut i, &mut o, n, &mut |d| {
+                rep.progress("Copying the firmware", d, n)
+            })?;
+        }
+        (None, k) => bail!("unknown source kind {k}"),
+    }
+    let got = util::sha256_file(tmp, |d, t| {
+        rep.progress("Checking the unpacked firmware", d, t)
+    })?;
+    if got != src.container.sha256 {
+        return Err(EngineError::new(
+            Code::HashMismatch,
+            format!(
+                "the unpacked {} has sha256 {got}, expected {}",
+                src.contains, src.container.sha256
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRecord> {
     rep.stage("plan", "Checking the plan");
     // One run at a time per workspace, for the whole build.
@@ -629,53 +683,13 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     if !state.extracted {
         rep.stage("extract", "Unpacking the firmware");
         let tmp = working.with_extension("partial");
-        let kind = if unpacked.is_some() {
-            "unpacked"
-        } else {
-            src.kind.as_str()
-        };
-        match kind {
-            "unpacked" => {
-                let from = unpacked.as_ref().expect("checked above");
-                rep.info(format!("Using {}", from.display()));
-                let mut i = File::open(from)?;
-                let mut o = File::create(&tmp)?;
-                let n = src.container.size;
-                util::copy_exact(&mut i, &mut o, n, &mut |d| {
-                    rep.progress("Copying the firmware", d, n)
-                })?;
+        if let Err(e) = unpack_source(src, unpacked.as_deref(), &parts, &tmp, rep) {
+            // A download may have been damaged since it was checked: the
+            // next try checks them all again and replaces what is bad.
+            for a in &src.parts {
+                cache.recheck(a);
             }
-            "archive7z" => {
-                archive::extract_one(
-                    &parts,
-                    src.password.as_deref(),
-                    &src.contains,
-                    &tmp,
-                    &mut |d, t| rep.progress_for("Unpacking {file}", &src.contains, d, t),
-                )?;
-            }
-            "file" => {
-                let mut i = File::open(&parts[0])?;
-                let mut o = File::create(&tmp)?;
-                let n = i.metadata()?.len();
-                util::copy_exact(&mut i, &mut o, n, &mut |d| {
-                    rep.progress("Copying the firmware", d, n)
-                })?;
-            }
-            k => bail!("unknown source kind {k}"),
-        }
-        let got = util::sha256_file(&tmp, |d, t| {
-            rep.progress("Checking the unpacked firmware", d, t)
-        })?;
-        if got != src.container.sha256 {
-            return Err(EngineError::new(
-                Code::HashMismatch,
-                format!(
-                    "the unpacked {} has sha256 {got}, expected {}",
-                    src.contains, src.container.sha256
-                ),
-            )
-            .into());
+            return Err(e);
         }
         fs::rename(&tmp, &working)?;
         state = State {

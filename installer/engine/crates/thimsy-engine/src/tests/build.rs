@@ -502,6 +502,24 @@ fn tampered_inputs_are_rejected() {
     assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
 }
 
+/// A cached part damaged after its check must not fail every later build:
+/// the failed one drops its mark, and the next replaces the file.
+#[test]
+fn a_download_damaged_after_its_check_is_replaced() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    // Same size, and still marked as checked. (The archive's signature.)
+    let part = ws.join("cache").join("fw.7z.001");
+    let mut b = std::fs::read(&part).unwrap();
+    b[0] ^= 0xFF;
+    std::fs::write(&part, &b).unwrap();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap_err();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+}
+
 #[test]
 fn not_enough_space_is_reported_before_anything_is_written() {
     let fx = good_fixture();
