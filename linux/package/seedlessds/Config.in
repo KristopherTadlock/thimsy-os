@@ -6,15 +6,20 @@ config BR2_PACKAGE_SEEDLESSDS
 	depends on BR2_PACKAGE_HAS_LIBEGL
 	depends on BR2_PACKAGE_HAS_LIBGLES
 	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43)
+	select BR2_PACKAGE_LIBCURL # RetroAchievements; TLS: userland.fragment
 	select BR2_PACKAGE_ZLIB
+	select BR2_PACKAGE_CA_CERTIFICATES # runtime: RetroAchievements
+	select BR2_PACKAGE_THIMSY_FONTS # runtime: Chinese and Japanese text
 	help
 	  SeedlessDS, the Nintendo DS emulator Android's image ships
 	  as an app, as its Linux SDL2 frontend: the owner's app
 	  fork's linux/ folder on the core fork's Linux platform
 	  layer (parity-17, DECISIONS.md CU-SEEDLESS-LINUX), with
-	  OpenGL ES 2 through EGL. It follows SeedlessDS 1.0.1's
-	  settings model, so Nano's DS layout, hotkeys and Button
-	  Map apply as on Android. Started from
+	  OpenGL ES 2 through EGL, and the app's own menus,
+	  settings, touch controls and RetroAchievements
+	  (parity-21, CU-SEEDLESS-SCREENS). It follows SeedlessDS
+	  1.0.1's settings model, so Nano's DS layout, hotkeys and
+	  Button Map apply as on Android. Started from
 	  mods/emulators/seedlessds.json. GPL-3.0-or-later.
 
 	  https://github.com/KristopherTadlock/SeedlessDS
