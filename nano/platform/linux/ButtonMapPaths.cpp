@@ -232,6 +232,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
         }
     }
     p.seedlessData = kSeedlessData;
+    p.seedlessBoundTriggerIsNoShoulder = true;
     p.joey64Files = kJoey64Files;
     p.portsSystem = kPortsSystem;
     return p;
