@@ -1116,8 +1116,10 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     }
 
     // The joypad driver whose numbers the binds are in: Android's key codes, or udev's button numbers.
-    std::string driver = get(cfg, "input_joypad_driver");
-    if (driver.empty()) driver = paths.raJoypadDriver.empty() ? std::string("android") : paths.raJoypadDriver;
+    // The platform's wins, as its launches set it (a retroarch.cfg copied from Android says "android").
+    std::string driver = paths.raJoypadDriver;
+    if (driver.empty()) driver = get(cfg, "input_joypad_driver", "android");
+    if (driver.empty()) driver = "android";
     // The platform's folder wins over retroarch.cfg's: its launches pass it in an append config.
     std::string acDir = paths.raAutoconfigDir;
     if (acDir.empty()) acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
@@ -1125,7 +1127,9 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     std::string acName;
     // The pad RetroArch reads: on Android the one in hand; on Linux Thimsy Gamepad (padDev).
     const bool padDevKnown = paths.padDev.vendor || paths.padDev.product || !paths.padDev.name.empty();
-    const Cfg ac = raAutoconfig(env, acDir, driver, padDevKnown ? paths.padDev : env.dev, &acName);
+    // With autoconfig off RetroArch reads no profile; the platform's launches turn it on.
+    const bool autoconfig = !paths.raAutoconfigDir.empty() || cfgOn(cfg, "input_autodetect_enable", true);
+    const Cfg ac = autoconfig ? raAutoconfig(env, acDir, driver, padDevKnown ? paths.padDev : env.dev, &acName) : Cfg();
 
     // Each RetroPad id: the player's bind unless it is nul or absent, then the pad's profile.
     std::vector<Input> phys[24];
@@ -1191,7 +1195,10 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
             bool got = (perGame && safeName(romBase) && overlay(env, base + romBase + ".opt", &opts)) ||
                        (perGame && safeName(contentDir) && overlay(env, base + contentDir + ".opt", &opts));
             if (!got && get(cfg, "global_core_options", "false") != "true") got = overlay(env, base + lib + ".opt", &opts);
-            if (!got) overlay(env, cfgDir + "/retroarch-core-options.cfg", &opts);
+            // RetroArch's one file for every core, by NanoRaConfig's coreOptFor: core_options_path, else
+            // beside the config RetroArch was started with.
+            const std::string global = get(cfg, "core_options_path");
+            if (!got) overlay(env, global.empty() ? dirOf(raCfg) + "/retroarch-core-options.cfg" : raRawOf(env, global), &opts);
         }
         for (const auto& v : cm->variants) {
             bool on = true;
@@ -1819,6 +1826,8 @@ void dolphinExpression(const std::string& expr, EmuBind* b) {
     std::vector<DTok> toks;
     DNode root;
     std::vector<DAlt> alts;
+    // b may hold another key's inputs already (a trigger's button and axis): only this one's are undone.
+    const size_t in0 = b->in.size(), combos0 = b->combos.size();
     DParser parser{toks};
     if (!dolphinTokens(expr, &toks) || toks.empty() || !parser.orExpr(&root) || parser.at != toks.size() ||
         !dolphinAlts(root, &alts)) {
@@ -1835,6 +1844,8 @@ void dolphinExpression(const std::string& expr, EmuBind* b) {
         } else if (a.plain.empty() && a.toggles.empty()) {
             // !x alone (a pointer hidden unless x is held): shown as "Shown while x held".
             if (alts.size() != 1 || !a.guardsSimple || a.guards.size() != 1) {
+                b->in.erase(b->in.begin() + (ptrdiff_t)std::min(in0, b->in.size()), b->in.end());
+                b->combos.erase(b->combos.begin() + (ptrdiff_t)combos0, b->combos.end());
                 b->in.push_back(Input::other(expr));
                 b->note = "advanced";
                 return;
@@ -2286,7 +2297,8 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
         const std::string base = dir.substr(0, dir.rfind('/'));   // safePath refuses ".."
         for (const auto& name : dolphinGameInis(disc)) {
             std::string gs;
-            if (!readMovedAppFile(env, base + "/GameSettings/" + name, &gs, 256u << 10)) continue;
+            // Cheat codes are kept in these too, and take more than any settings do.
+            if (!readMovedAppFile(env, base + "/GameSettings/" + name, &gs, appdef::kMaxSettingsFile)) continue;
             const Ini gi = parseIni(gs);
             if (auto c = gi.find("Controls"); c != gi.end())
                 for (const auto& kv : c->second) controls[kv.first] = kv.second;
@@ -2468,6 +2480,12 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
         v.console = "gc";
         if (gcBinds(gcSection, &v.binds)) {
             v.headerNotes.push_back("GameCube pad");
+            // Its own Device: binds made for another pad are named so, as the Wii Remote's are.
+            ReadResult gc;
+            gc.binds.swap(v.binds);
+            dolphinDevice(env, gcSection, &gc);
+            v.binds.swap(gc.binds);
+            v.headerNotes.insert(v.headerNotes.end(), gc.notes.begin(), gc.notes.end());
             res.views.push_back(v);
         }
     }
@@ -2779,7 +2797,8 @@ ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
         if (!mp.empty() && mp[0] == '/') mapDir = mp;
     }
     const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
-    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "atomiswave";
+    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "naomi2" || ctx.systemId == "naomigd" ||
+                        ctx.systemId == "atomiswave";
     const std::string name = "SDL_" + flycastSanitize(pad) + (arcade ? "_arcade" : "") + ".cfg";
     std::string text, used;
     if (!pad.empty() && safeName(name)) {
@@ -3098,7 +3117,7 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
         }
     if (!ok) {
         res.source = Source::kDefaults;
-        if (parsed) res.notes.push_back("Settings file not readable by WatermelonDS, defaults shown");
+        if (gotFile) res.notes.push_back("Settings file not readable by WatermelonDS, defaults shown");
         melonDefaults(&res);
         return res;
     }
@@ -3435,6 +3454,7 @@ const GptkPad kGptkPads[] = {
 // What a .gptk value does in the port, as a row's name: a key ("Keyboard Esc"), a mouse button or
 // the pointer; "" for no action (`"`) or a value that is not one.
 std::string gptkAction(const std::string& v) {
+    if (v.size() > 32) return std::string();   // no key's name is that long, and the row shows it whole
     if (v.empty() || v == "\"" || v == "\"\"") return std::string();
     if (v == "mouse_left") return "Left click";
     if (v == "mouse_right") return "Right click";
@@ -3454,7 +3474,6 @@ std::string gptkAction(const std::string& v) {
     std::string name = v;
     name[0] = (char)toupper((unsigned char)name[0]);
     return "Keyboard " + name;
-    if (v.size() > 32) return std::string();   // no key's name is that long, and the row shows it whole
 }
 
 // A shell word's value with its quotes taken off.
@@ -3620,6 +3639,7 @@ std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
     ssize_t n;
     while ((n = read(fd, buf, sizeof(buf))) > 0) c.update(buf, (size_t)n);
     close(fd);
+    if (n < 0) return std::string();   // part of the game: another game's settings
     return nanodigest::toHex(c.finish());
 }
 

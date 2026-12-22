@@ -452,7 +452,9 @@ struct ReaderPaths {
     // folder). Set, it wins over retroarch.cfg's joypad_autoconfig_dir: the platform's launches pass
     // it in an append config (Linux: padd's /run/thimsy/input/autoconfig, CU-BMAP-2).
     std::string raAutoconfigDir;
-    std::string raJoypadDriver;   // input_joypad_driver when retroarch.cfg leaves it out ("": "android")
+    // The joypad driver the platform's launches set ("": retroarch.cfg's input_joypad_driver, else
+    // "android"). Set, it wins over retroarch.cfg's, as raAutoconfigDir does.
+    std::string raJoypadDriver;
     std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
     std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
     std::string raSavesDir;       // savefile_directory "default" ("": Android's RetroArch/saves)

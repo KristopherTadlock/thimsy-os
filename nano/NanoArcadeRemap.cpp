@@ -450,8 +450,9 @@ bool ownsRemap(const std::string& sidecar, const std::string& file, const std::s
 namespace {
 
 // libretro MAME's button profiles as RetroArch reads its options for the game: the game's .opt, the
-// content folder's, else MAME.opt (or retroarch-core-options.cfg with global_core_options).
-bool mameProfilesOn(const Cfg& cfg, const std::string& cfgDir, const std::string& stem, const std::string& contentDir,
+// content folder's, else MAME.opt, or with global_core_options RetroArch's one file (NanoRaConfig's
+// coreOptFor: core_options_path, else retroarch-core-options.cfg beside cfgPath, retroarch.cfg).
+bool mameProfilesOn(const Cfg& cfg, const std::string& cfgPath, const std::string& cfgDir, const std::string& stem, const std::string& contentDir,
                     const std::function<std::string(const std::string&)>& raw) {
     std::string text;
     const std::string base = cfgDir + "/MAME/";
@@ -460,7 +461,10 @@ bool mameProfilesOn(const Cfg& cfg, const std::string& cfgDir, const std::string
                (perGame && safeName(contentDir) && readSmall(raw(base + contentDir + ".opt"), &text, kMaxRaSettings));
     if (!got && value(cfg, "global_core_options", "false") != "true")
         got = readSmall(raw(base + "MAME.opt"), &text, kMaxRaSettings);
-    if (!got) got = readSmall(raw(cfgDir + "/retroarch-core-options.cfg"), &text, kMaxRaSettings);
+    if (!got) {
+        const std::string global = value(cfg, "core_options_path");
+        got = readSmall(raw(global.empty() ? dirOf(cfgPath) + "/retroarch-core-options.cfg" : global), &text, kMaxRaSettings);
+    }
     return got && value(parseCfg(text), "mame_buttons_profiles") == "enabled";
 }
 
@@ -476,7 +480,8 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
     }
     auto raw = [&](const std::string& p) { return l.raw ? l.raw(p) : p; };
     std::string cfgText;
-    readSmall(raw(l.raConfig.empty() ? l.defaultCfg : l.raConfig), &cfgText, kMaxRaSettings);
+    const std::string cfgPath = l.raConfig.empty() ? l.defaultCfg : l.raConfig;
+    readSmall(raw(cfgPath), &cfgText, kMaxRaSettings);
     const Cfg cfg = parseCfg(cfgText);
     if (value(cfg, "auto_remaps_enable", "true") == "false") {
         say("RetroArch's remap files are off");
@@ -502,7 +507,7 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
                 for (const auto& kv : parseCfg(text)) inForce[kv.first] = kv.second;
         }
     }
-    const bool profiles = l.core == "mamearcade" && mameProfilesOn(cfg, cfgDir, stem, contentDir, raw);
+    const bool profiles = l.core == "mamearcade" && mameProfilesOn(cfg, cfgPath, cfgDir, stem, contentDir, raw);
     Wanted w = wantedRemap(gameFacts(l.arcadeDir, l.core, l.romPath), l.neo, l.choice, profiles);
     // An Auto device type gives way to one the player set (retroarch.cfg, a core, folder or game
     // override): RetroArch applies the game remap after the overrides, so Thimsy's would replace it.

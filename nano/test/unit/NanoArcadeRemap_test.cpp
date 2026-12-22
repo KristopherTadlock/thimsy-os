@@ -614,3 +614,22 @@ TEST(ArcadeRemap, WrittenOnceRetroArchHasClosed) {
     EXPECT_EQ(Ran::kWrote, beforeLaunch(l, &why));
     EXPECT_EQ(0u, why.find("wrote ")) << why;
 }
+
+// With global_core_options MAME's profiles option is in RetroArch's one file: beside retroarch.cfg, or
+// where core_options_path says; never in the config folder.
+TEST(ArcadeRemap, GlobalCoreOptionsFile) {
+    const std::string samRom = "/storage/emulated/0/ROMs/arcade/samsho2.zip";
+    const std::string on = "mame_buttons_profiles = \"enabled\"\n";
+    const struct { const char* file; const char* path; Ran want; } kCases[] = {
+        {"retroarch-core-options.cfg", "", Ran::kWrote},
+        {"config/retroarch-core-options.cfg", "", Ran::kNothing},
+        {"all.cfg", "all.cfg", Ran::kWrote}};
+    for (const auto& c : kCases) {
+        Folder f;
+        std::string cfg = slurp(f.t / "retroarch.cfg") + "global_core_options = \"true\"\n";
+        if (*c.path) cfg += "core_options_path = \"" + (f.t / c.path) + "\"\n";
+        put(f.t / "retroarch.cfg", cfg);
+        put(f.t / c.file, on);
+        EXPECT_EQ(c.want, beforeLaunch(f.launch("mamearcade", samRom))) << c.file;
+    }
+}
