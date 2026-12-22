@@ -173,9 +173,10 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_show_touches.jsonl` | parity-13: Show Touches on before the `--overlay` instance starts, parked from the start: the parked loop reads the setting itself; a finger on the touchscreen (read without a grab) gives a parked frame and the whole layer shown, the lift a hide after the fade; a toast with Show Touches on shares that frame (uncropped), and so does the volume bar |
 | `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
 | `overlay_touch_viz_firmware.jsonl` | parity-13: with the firmware's TouchViz answer (`touch_viz_nano_draws` false) a finger gives no parked frame and no layer |
+| `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `first_boot_setup`, `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu`, `quick_resume_cap_off` and the three parity-13 overlay scenarios are first guesses at the XMB's layout,
+The key sequences of `first_boot_setup`, `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu`, `overlay_emu_menu`, `quick_resume_cap_off` and the three parity-13 overlay scenarios are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events. `overlay_parked_banner`
 has no key sequence, but its waits are likewise first guesses until its first run.
 

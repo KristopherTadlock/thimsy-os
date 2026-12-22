@@ -21,6 +21,8 @@
 
 #include "Capabilities.h"
 
+#include "NanoLowMem.h"
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,6 +94,7 @@ constexpr Condition deviceCount(const char* name) { return Condition{Source::Dev
 constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
 constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
 constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
+constexpr Condition memAbove(long kb) { return Condition{Source::MemAbove, "", false, kb}; }
 
 // The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
 // key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
@@ -145,6 +148,7 @@ constexpr Rule kRules[] = {
     {Cap::SpeakerEq, marker("speaker-eq"), kNone, "EQ: the ALSA plugin"},
     {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), kNone, "SEAM-SYS: persist.thimsy.airplane"},
     {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
+    {Cap::BrowserTabs, marker("web-browser"), memAbove(android::lowmem::kLowMemKb), "BROWSER"},
     {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP"},
     {Cap::MouseMode, marker("mouse-mode"), kNone, "PADD-MOUSE"},
     {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE"},
@@ -164,7 +168,9 @@ constexpr Rule kRules[] = {
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
     {Cap::QuickResume, marker("quick-resume"), kNone, "QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7)"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
-    {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
+    // Parity item 19: thimsy-session's marker (BR2_PACKAGE_THIMSY_SESSION_KEEPRUN, off until device
+    // checks 1-2 pass) and the low-memory rule (NanoLowMem.h): never at or below Android's cutoff.
+    {Cap::KeepRunning, marker("keep-running"), memAbove(android::lowmem::kLowMemKb), "KEEPRUN: thimsy-session's park and resume"},
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
     // The owner's Linux settings split (W40-C9): Linux's power is the Performance Mode profiles.
     {Cap::BatterySaver, never(), kNone, "no battery saver of its own (Performance Mode's profiles instead)"},
@@ -242,6 +248,17 @@ bool evalFixed(const Condition& c) {
         return familyHookOffers(c.name);
     case Source::Shaders:
         return globalShadersShipped();
+    case Source::MemAbove: {
+        const char* path = getenv("THIMSY_MEMINFO");
+        FILE* file = fopen(path && *path ? path : "/proc/meminfo", "re");
+        if (file == nullptr) return false;
+        std::string text;
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, file)) > 0) text.append(buf, n);
+        fclose(file);
+        return android::lowmem::memTotalKb(text) > c.threshold;
+    }
     case Source::RuntimeKey:
         return false;   // never fixed: kept by an observer
     }
@@ -320,6 +337,7 @@ const char* sourceName(Source source) {
     case Source::RuntimeKey: return "runtime key";
     case Source::HookAction: return "hook action";
     case Source::Shaders: return "shaders shipped";
+    case Source::MemAbove: return "memory above the low-memory cutoff";
     }
     return "?";
 }

@@ -69,8 +69,10 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "doublecherrygb", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
-            "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation",
+            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "joey64-app", "mednafen-psx-hw",
+            "mednafen-saturn", "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
+            "seedlessds",
+            "swanstation",
             "yabasanshiro2"])
 
     def test_each_matches_the_schema(self):
@@ -158,10 +160,34 @@ class RulesTest(unittest.TestCase):
                     texts = list(e["argv"]) + list(e.get("env", {}).values()) + [e.get("cwd", "")]
                     for t in texts:
                         for m in PLACEHOLDER.finditer(t):
-                            self.assertIn(m.group(1), PLACEHOLDERS, t)
+                            # {url}: a browser definition's argv, as a whole item (CU-BROWSER).
+                            if m.group(1) == "url":
+                                self.assertTrue(d.get("browser") and d["kind"] == "app" and t == "{url}"
+                                                and t in e["argv"], t)
+                            else:
+                                self.assertIn(m.group(1), PLACEHOLDERS, t)
                         self.assertEqual(t.count("{"), t.count("}"), t)
                     if e.get("cwd"):
                         self.assertTrue(good_path(e["cwd"]), e["cwd"])
+
+    def test_app_entries_start_without_content(self):
+        # Keep Running's Applications entries (parity item 19, Q6): an "app" entry starts the program
+        # with no content (Nano's Launcher takes it for a start with no ROM), so it names no {file.*}.
+        with_app = set()
+        for name, d in self.defs.items():
+            for e in d.get("launch", {}).get("linux", []):
+                if e["id"] != "app":
+                    continue
+                with_app.add(name)
+                with self.subTest(definition=name):
+                    self.assertEqual(d["kind"], "standalone")
+                    texts = list(e["argv"]) + list(e.get("env", {}).values()) + [e.get("cwd", "")]
+                    self.assertFalse(any("{file." in t for t in texts), texts)
+                    first = d["launch"]["linux"][0]
+                    self.assertNotEqual(first["id"], "app")   # the content entry stays the first
+                    self.assertEqual(e["argv"][0], first["argv"][0])
+        self.assertEqual(with_app, {"ppsspp", "flycast", "scummvm"})   # Mupen64Plus has no screen of its own
+        self.assertIn("--config={config}", self.defs["scummvm"]["launch"]["linux"][1]["argv"])
 
     def test_paths(self):
         for name, d in self.defs.items():
@@ -260,7 +286,7 @@ def core_hidden(defs, core, family, ram):
 
 
 # Cores no tier ships (parity-03): their retroarch.json defaults are skipped as not
-# installed, and the standalone defaults (mupen64plus, flycast) are the effective ones.
+# installed, and the standalone default (flycast) is the effective one.
 # yabasanshiro likewise: Saturn on the weak families waits for #119's standalone.
 NOT_SHIPPED_CORES = {"mupen64plus_next", "flycast", "yabasanshiro"}
 
@@ -311,7 +337,8 @@ class DefaultsTest(unittest.TestCase):
     # OA-67's light defaults, plus the image's other systems' cores (CU-CORES-2).
     LIGHT = {
         "nes": "core:fceumm", "fds": "core:mesen", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
-        "gba": "core:mgba", "n64": "org.mupen64plusae.v3.fzurita", "nds": "core:melondsds",
+        "gba": "core:mgba", "n64": "com.joeysretro.joey64", "n64dd": "com.joeysretro.joey64",
+        "nds": "com.seedlessds.app",
         "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx",
         "mastersystem": "core:genesis_plus_gx", "gamegear": "core:genesis_plus_gx",
         "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive", "psx": "core:pcsx_rearmed",
@@ -357,8 +384,9 @@ class DefaultsTest(unittest.TestCase):
 
     def test_one_plain_default_per_system(self):
         """Two plain defaults for one system would make the files' name order decide, except
-        parity-03's ordered fallbacks: RetroArch's core default (not shipped) and the
-        standalone that is the effective default."""
+        the ordered fallbacks: RetroArch's core default (not shipped) and the standalone that is
+        the effective default (parity-03), and N64's Joey64 before Mupen64Plus, the default of an
+        image without Joey64 (CU-JOEY64-LINUX-2)."""
         seen = {}
         fallbacks = {"n64", "dreamcast", "naomi", "atomiswave"}
         for name, d in self.defs.items():
@@ -370,7 +398,7 @@ class DefaultsTest(unittest.TestCase):
             names = [name for name, d in self.defs.items()
                      for e in d.get("defaults", [])
                      if e["system"] == system and "devices" not in e]
-            want = ["mupen64plus", "retroarch"] if system == "n64" else ["flycast", "retroarch"]
+            want = ["joey64", "mupen64plus"] if system == "n64" else ["flycast", "retroarch"]
             self.assertEqual(sorted(names), want, system)
 
     def test_a_default_names_its_core_only_in_retroarchs_definitions(self):
@@ -471,6 +499,39 @@ class StandalonesTest(unittest.TestCase):
         self.assertEqual(d["config"]["main"], d["config"]["home"] + "/emu.cfg")
         self.assertNotIn("devices", d)   # Dreamcast is in the light package (OA-67)
 
+    def test_seedlessds(self):
+        """parity-17 (DECISIONS.md CU-SEEDLESS-LINUX): SeedlessDS's Linux frontend is the only nds
+        default, under Android's package so Nano's SeedlessDS code (Button Map, DS layout, hotkeys,
+        BIOS) names it; its settings in /storage/.config/seedlessds; built against thimsy-sdl2, so the
+        plane hook is linked; SIGTERM with 5 s, the frontend saving backup memory before it exits."""
+        d = self.defs["seedlessds"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual(d["packages"], ["com.seedlessds.app"])
+        self.assertEqual(d["systems"], ["nds"])
+        self.assertEqual(d["defaults"], [{"system": "nds"}])
+        nds = [n for n, x in self.defs.items() for e in x.get("defaults", []) if e["system"] == "nds"]
+        self.assertEqual(nds, ["seedlessds"])
+        self.assertNotIn("melondsds", [e.get("core") for e in self.defs["retroarch"].get("defaults", [])
+                                       if e["system"] == "nds"])
+        self.assertEqual(d["config"], {"home": "/storage/.config/seedlessds",
+                                       "main": "/storage/.config/seedlessds/shared_prefs/seedless_config.xml"})
+        self.assertEqual(d["bios"], [{"slot": "seedlessds", "dir": "{home}/system"}])
+        e, = d["launch"]["linux"]
+        self.assertEqual(e["argv"], ["/usr/bin/seedlessds", "{file.path}"])
+        self.assertEqual(e["env"], {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"})
+        self.assertEqual(e["hook"], "linked")
+        self.assertEqual(e["display"], "kms")
+        self.assertTrue(e["sdl"])
+        self.assertEqual(e["rotation"], {"mode": "sdl"})
+        self.assertEqual(e["close"], {"step": "sigterm", "grace_ms": 5000})
+        self.assertEqual(e["exit_key"], "hotkey+start")
+        self.assertNotIn("devices", d)   # every Linux family runs it (GLES2)
+        # The BIOS slot is the installer's (NanoBiosCatalog's SLOT_SEEDLESSDS) and NanoEmuDefs takes it.
+        schema = load(SCHEMA)
+        self.assertIn("seedlessds", schema["properties"]["bios"]["items"]["properties"]["slot"]["enum"])
+        emudefs = (REPO / "nano" / "NanoEmuDefs.cpp").read_text(encoding="utf-8")
+        self.assertRegex(emudefs, r'kSlots = \{[^}]*"seedlessds"')
+
     def test_mupen64plus(self):
         d = self.defs["mupen64plus"]
         self.assertEqual(d["kind"], "standalone")
@@ -554,6 +615,87 @@ class StandalonesTest(unittest.TestCase):
             self.assertNotIn("select BR2_PACKAGE_SDL2", config, pkg)
             mk = (PACKAGES / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertRegex(mk, r"(?m)^%s_DEPENDENCIES = .*\bthimsy-sdl2\b" % pkg.upper(), pkg)
+
+
+class Joey64Test(unittest.TestCase):
+    """Joey64 (CU-JOEY64-LINUX-2): the N64 and 64DD default on every device, and its library in Applications."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = definitions()
+
+    def test_the_game_definition(self):
+        d = self.defs["joey64"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual(d["packages"], ["com.joeysretro.joey64"])
+        self.assertEqual(d["systems"], ["n64", "n64dd"])
+        for ext in (".z64", ".n64", ".v64", ".ndd", ".d64", ".zip", ".7z"):   # Android's N64 line (joey64def-1)
+            self.assertIn(ext, d["extensions"])
+        self.assertEqual(d["config"]["home"], "/storage/.local/share/joey64")
+        self.assertNotIn("main", d["config"])
+        self.assertEqual(d["bios"], [{"slot": "joey64", "dir": "{card}/emulator_config/joey64/bios",
+                                      "no_card_dir": "{home}/files/bios"}])
+        self.assertEqual(d["defaults"], [{"system": "n64"}, {"system": "n64dd"}])
+        self.assertNotIn("devices", d)   # the light profile's 1 GB devices too: open question 1, decided (b)
+        (e,) = d["launch"]["linux"]
+        self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"])
+        self.assertEqual(e["env"], {"HOME": "/storage", "JOEY64_HOME": d["config"]["home"]})
+        self.assertEqual((e["hook"], e["display"], e["sdl"], e["rotation"]), ("linked", "kms", True, {"mode": "sdl"}))
+        self.assertEqual(e["first_frame_timeout_s"], 60)
+        self.assertEqual(e["close"], {"step": "sigterm", "grace_ms": 15000})
+        self.assertEqual(e["exit_key"], "hotkey+start")
+
+    def test_the_app_definition(self):
+        a = self.defs["joey64-app"]
+        self.assertEqual(a["kind"], "app")
+        for key in ("packages", "systems", "defaults", "bios"):
+            self.assertNotIn(key, a)
+        (e,) = a["launch"]["linux"]
+        g = self.defs["joey64"]["launch"]["linux"][0]
+        self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run"])
+        for key in ("env", "hook", "display", "sdl", "rotation", "close", "first_frame_timeout_s", "exit_key"):
+            self.assertEqual(e[key], g[key], key)
+
+    def test_only_joey64_names_its_package(self):
+        named = [n for n, d in self.defs.items() if "com.joeysretro.joey64" in d.get("packages", [])]
+        self.assertEqual(named, ["joey64"])
+
+    def test_n64_is_joey64s_then_mupen64plus_and_mupen64plus_next_stays_a_pick(self):
+        # The files' order decides between two plain standalones (Emulators.cpp imageDefaultsFor), each
+        # counted only while its program is installed: Mupen64Plus is N64's fallback without Joey64.
+        defaults = [(n, e) for n, d in sorted(self.defs.items()) for e in d.get("defaults", [])
+                    if e["system"] == "n64"]
+        self.assertEqual(defaults, [("joey64", {"system": "n64"}), ("mupen64plus", {"system": "n64"})])
+        without = {n: d for n, d in self.defs.items() if n != "joey64"}
+        picks = image_defaults(without, "rk3566", 1024)
+        self.assertEqual(picks["n64"], "org.mupen64plusae.v3.fzurita")
+        self.assertNotIn("n64dd", picks)
+        self.assertIn("n64", self.defs["retroarch"]["systems"])
+        self.assertEqual(self.defs["mupen64plus"]["systems"], ["n64"])
+
+    def test_the_seed_and_the_definition_name_the_same_root(self):
+        run = (LINUX / "package" / "joey64" / "joey64-run").read_text(encoding="utf-8")
+        first = (LINUX / "package" / "joey64" / "first-run.sh").read_text(encoding="utf-8")
+        home = self.defs["joey64"]["config"]["home"]
+        self.assertIn("JOEY64_HOME=${JOEY64_HOME:-%s}" % home, run)
+        self.assertIn("home=${JOEY64_HOME:-%s}" % home, first)
+
+    def test_only_joey64_opts_into_vulkan(self):
+        # D11's amendment (CU-JOEY64-LINUX-9): PanVK's opt-in is joey64-run's, on RK3566; no definition,
+        # RetroArch preset or other launch names Vulkan.
+        for name, d in self.defs.items():
+            text = json.dumps(d)
+            with self.subTest(definition=name):
+                self.assertNotIn("PAN_I_WANT", text)
+                for e in d.get("launch", {}).get("linux", []):
+                    for k, v in e.get("env", {}).items():
+                        self.assertNotIn("VK_", k)
+                        self.assertNotIn("vulkan", v.lower())
+        for p in (REPO / "mods").rglob("*"):
+            if p.is_file() and p.suffix in (".cfg", ".glslp", ".slangp", ".json", ".opt"):
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                self.assertNotIn("PAN_I_WANT", txt, p)
+                self.assertNotRegex(txt, r'video_driver\s*=\s*"vulkan"', p)
 
 
 class PackagingTest(unittest.TestCase):

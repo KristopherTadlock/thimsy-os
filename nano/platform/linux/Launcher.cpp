@@ -54,9 +54,11 @@
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
+#include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
+#include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "ShellGate.h"        // platformExecve
 #include "display/Display.h"  // the docked keys (DISP-OUT)
 
@@ -74,6 +76,7 @@ const char kAppLaunchedKey[] = "sys.gammaos.nano.app_launched";
 const char kForkSwitchEnv[] = "THIMSY_LAUNCH_FORK";
 const char kLaunchVerb[] = "launch";
 const char kLaunchJsonFile[] = "launch.json";
+const char kParkedJsonFile[] = "parked.json";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
@@ -186,6 +189,18 @@ bool makeDirs(const std::string& path, std::string* error) {
     return true;
 }
 
+// A small file's text (parked.json: a handful of entries), at most 64 KiB; false when it cannot be read.
+bool readSmallFile(const std::string& path, std::string* out) {
+    out->clear();
+    FILE* f = fopen(path.c_str(), "re");
+    if (f == nullptr) return false;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out->size() < (64u << 10)) out->append(buf, n);
+    fclose(f);
+    return true;
+}
+
 // text to path through a temporary file renamed over it, so a reader never sees half a file.
 bool writeFileAtomic(const std::string& path, const std::string& text, std::string* error) {
     if (!makeDirs(dirName(path), error)) return false;
@@ -266,7 +281,9 @@ bool solePlaceholder(const std::string& t, std::string* name) {
 }
 
 // The placeholders left out with no game, or no core (Launcher.h planFor).
-bool droppable(const std::string& name) { return startsWith(name, "file.") || name == "core.path"; }
+bool droppable(const std::string& name) {
+    return startsWith(name, "file.") || name == "core.path" || name == "url";   // {url}: no page
+}
 
 bool usesPlaceholder(const emudefs::LinuxLaunch& e, const char* token) {
     for (const std::string& a : e.argv)
@@ -285,17 +302,29 @@ const char* hookName(emudefs::Hook h) {
     return "preload";
 }
 
-// A package's entry: the one for the request's system, else the first with no systems of its own,
-// else the first.
-const emudefs::LinuxLaunch* pickEntry(const emudefs::Definition& def, const std::string& system) {
+// A standalone's entry for a start with no content (Applications, parity item 19 Q6): "id": "app".
+constexpr const char kAppEntryId[] = "app";
+
+// A package's entry: with no content, its "app" entry when it has one (Applications' start of a
+// standalone); else the one for the request's system, else the first with no systems of its own,
+// else the first. An "app" entry is never taken for content: it has no {file.*} item.
+const emudefs::LinuxLaunch* pickEntry(const emudefs::Definition& def, const std::string& system,
+                                      const std::string& rom) {
     if (def.launch.empty()) return nullptr;
+    if (rom.empty()) {
+        for (const emudefs::LinuxLaunch& e : def.launch)
+            if (e.id == kAppEntryId) return &e;
+    }
     if (!system.empty()) {
         const std::string sys = lower(system);
         for (const emudefs::LinuxLaunch& e : def.launch)
-            if (std::find(e.systems.begin(), e.systems.end(), sys) != e.systems.end()) return &e;
+            if (e.id != kAppEntryId && std::find(e.systems.begin(), e.systems.end(), sys) != e.systems.end())
+                return &e;
     }
     for (const emudefs::LinuxLaunch& e : def.launch)
-        if (e.systems.empty()) return &e;
+        if (e.id != kAppEntryId && e.systems.empty()) return &e;
+    for (const emudefs::LinuxLaunch& e : def.launch)
+        if (e.id != kAppEntryId) return &e;
     return &def.launch[0];
 }
 
@@ -557,7 +586,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return end;
     }
 
-    bool switchFromHandshake(std::string* error) override {
+    bool switchFromHandshake(std::string* error, bool parkOld) override {
         // Build the request from committed keys, recovering full values commit() wrote.
         controlkeys::LaunchRequest handshake;
         handshake.trigger = "overlay-switch";
@@ -568,7 +597,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         const nanoplat::LaunchRequest request = requestFor(handshake);
         std::string why;
         if (!launch(request, &why)) {
-            stageClose();
+            if (!parkOld) stageClose();
             return fail(error, why);
         }
         std::unique_ptr<Queued> q;
@@ -579,19 +608,20 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         GameFacts facts;
         if (!q || !prepareRun(*q, &facts, &why)) {
-            stageClose();
+            if (!parkOld) stageClose();
             return fail(error, why.empty() ? "no launch queued" : why);
         }
         const std::string path = options_.runDir + "/" + kLaunchJsonFile;
         if (!writeFileAtomic(path, launchJson(q->plan, facts, gameVariables(facts, sdlMappingPath())), &why)) {
-            stageClose();
+            if (!parkOld) stageClose();
             return fail(error, why);
         }
-        if (!requestNextAndWait(&why)) {
-            stageClose();
+        if (!requestNextAndWait(parkOld ? "next:park" : "next", &why)) {
+            if (!parkOld) stageClose();
             return fail(error, why);
         }
-        ALOGI("switch: %s (%s) started as the next game", q->plan.definition.c_str(), q->plan.kind.c_str());
+        ALOGI("switch: %s (%s) %s", q->plan.definition.c_str(), q->plan.kind.c_str(),
+              parkOld ? "starts once the kept app is parked" : "started as the next game");
         return true;
     }
 
@@ -672,6 +702,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         c.resumeLoad = getProp(kLaunchResumeKey) == "1";
         if (c.resumeLoad) property_set(kLaunchResumeKey, "");
         property_set(kQrClosedKey, "");
+        c.searchEngine = getProp("persist.gammaos.nano.search_engine");
         return c;
     }
 
@@ -683,6 +714,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         *facts = gameFactsNow();
         // parity-07: whether this launch auto-saves, for the session's Quick Resume record.
         property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
+        facts->orientToken = orientTokenFor(q.plan.package, q.plan.kind == "app" || q.plan.rom.empty());
         if (q.plan.rotationMode == "config") {
             std::string why;
             const std::string lock = options_.provisionLock.empty() ? std::string(android::nanora::kRaConfigLock)
@@ -707,11 +739,20 @@ class LinuxLauncherImpl : public LinuxLauncher {
         const std::string path = options_.runDir + "/" + kLaunchJsonFile;
         if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
             return false;
+        // KEEPRUN (parity item 19): a parked launch of this package is resumed or replaced; launch.json
+        // is written first either way, so a replace starts this plan once the parked one has closed.
+        std::string parked;
+        readSmallFile(options_.runDir + "/" + kParkedJsonFile, &parked);
+        const ParkedChoice choice = parkedChoice(parked, q.plan.package, q.plan.rom);
+        const std::string verb = parkedVerb(choice);
         if (options_.sessionRequest) {
-            options_.sessionRequest(kLaunchVerb);
+            options_.sessionRequest(verb);
         } else {
-            controlkeys::sessionRequest(kLaunchVerb);
+            controlkeys::sessionRequest(verb);
         }
+        if (choice.kind != ParkedChoice::Kind::Launch)
+            ALOGI("launch of %s: its parked launch %d is %s", q.plan.package.c_str(), choice.n,
+                  choice.kind == ParkedChoice::Kind::Resume ? "resumed" : "closed by its ladder, then replaced");
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
@@ -726,10 +767,11 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
     }
 
-    bool requestNextAndWait(std::string* error) {
-        if (options_.sessionRequestAndWait) return options_.sessionRequestAndWait("next", error);
+    // verb: "next", or "next:park" (Keep Running). True on "<seq>:ok".
+    bool requestNextAndWait(const std::string& verb, std::string* error) {
+        if (options_.sessionRequestAndWait) return options_.sessionRequestAndWait(verb, error);
         if (options_.sessionRequest) {
-            options_.sessionRequest("next");
+            options_.sessionRequest(verb);
             return true;  // test hook: no answer channel
         }
         // Watch request (this thread's write gives the seq) and done (every answer while waiting).
@@ -744,16 +786,16 @@ class LinuxLauncherImpl : public LinuxLauncher {
                 seen->answers.emplace_back(v);
             });
         const int reqId = nanocompat::addPropertyObserver(
-            "sys.thimsy.session.request", [seen, me](std::string_view, std::string_view v) {
+            "sys.thimsy.session.request", [seen, me, verb](std::string_view, std::string_view v) {
                 if (std::this_thread::get_id() != me) return;
-                const std::string suffix = ":next";
+                const std::string suffix = ":" + verb;
                 if (v.size() <= suffix.size() ||
                     v.compare(v.size() - suffix.size(), suffix.size(), suffix) != 0)
                     return;
                 std::lock_guard<std::mutex> lock(seen->mu);
                 if (seen->value.empty()) seen->value = std::string(v);
             });
-        controlkeys::sessionRequest("next");
+        controlkeys::sessionRequest(verb);
         nanocompat::removePropertyObserver(reqId);
         std::string written;
         {
@@ -761,7 +803,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             written = seen->value;
         }
         const std::string seq =
-            written.size() > 5 ? written.substr(0, written.size() - 5) : std::string();
+            written.size() > verb.size() + 1 ? written.substr(0, written.size() - verb.size() - 1) : std::string();
         bool digits = !seq.empty();
         for (char c : seq) digits = digits && c >= '0' && c <= '9';
         if (!digits) {
@@ -787,7 +829,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             }
             if (waited >= 5000) {
                 nanocompat::removePropertyObserver(doneId);
-                return fail(error, "no answer to next in 5 s");
+                return fail(error, "no answer to " + verb + " in 5 s");
             }
             usleep(100000);
         }
@@ -905,6 +947,7 @@ GameFacts gameFactsNow() {
     }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
+    f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
@@ -1025,6 +1068,44 @@ std::string coreName(const std::string& corePath) {
 
 // ---- The launch, from the definitions ----
 
+// The page a browser launch opens (CU-BROWSER): the intent file's -d value, split as
+// parseAmIntent splits it (tabs when present, else spaces), checked: http, https or about, at
+// most 8 KB, no control characters. "" with *error when the file or the URL will not do; the URL
+// is one argv argument, never a shell's.
+std::string browserUrl(const std::string& intentFile, std::string* error) {
+    FILE* f = fopen(intentFile.c_str(), "rb");
+    if (!f) { *error = "the browser launch has no intent file (" + intentFile + ")"; return std::string(); }
+    std::string text;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+        text.append(buf, n);
+        if (text.size() > 16384) break;
+    }
+    fclose(f);
+    std::vector<std::string> tokens;
+    const char sep = text.find('\t') != std::string::npos ? '\t' : ' ';
+    for (size_t i = 0; i <= text.size();) {
+        const size_t j = text.find(sep, i);
+        tokens.push_back(text.substr(i, j == std::string::npos ? j : j - i));
+        if (j == std::string::npos) break;
+        i = j + 1;
+    }
+    std::string url;
+    for (size_t i = 0; i + 1 < tokens.size(); i++)
+        if (tokens[i] == "-d") url = tokens[i + 1];
+    while (!url.empty() && (url.back() == '\n' || url.back() == '\r')) url.pop_back();
+    const bool scheme = startsWith(url, "http://") || startsWith(url, "https://") ||
+                        startsWith(url, "about:");
+    bool control = false;
+    for (unsigned char c : url) control = control || c < 0x20 || c == 0x7f;
+    if (!scheme || url.size() > 8192 || control) {
+        *error = "the browser launch's URL is refused (http, https or about, at most 8 KB, no controls)";
+        return std::string();
+    }
+    return url;
+}
+
 bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::Definition>& defs,
              const PlanContext& context, LaunchPlan* plan, std::string* error) {
     *plan = LaunchPlan();
@@ -1062,7 +1143,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
             return fail(error, "no Linux emulator for package \"" + request.package + "\"");
         if (!emudefs::visibleOn(*def, context.facts))
             return fail(error, def->name + " is not shown on this device (" + request.package + ")");
-        entry = pickEntry(*def, request.system);
+        entry = pickEntry(*def, request.system, request.rom);
     }
     if (!entry) return fail(error, "the definition " + def->id + " has no launch.linux entry for this launch");
 
@@ -1077,6 +1158,12 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
             return fail(error, "the definition " + def->id + " names no core file for " + core);
         plan->corePath = def->coreDir + "/" + file;
         vars["core.path"] = plan->corePath;
+    }
+    if (def->browser && request.intent == "file") {
+        std::string why;
+        const std::string url = browserUrl(context.intentFile, &why);
+        if (url.empty()) return fail(error, def->id + ": " + why);
+        vars["url"] = url;
     }
     const std::string& rom = request.rom;
     if (!rom.empty()) {
@@ -1167,6 +1254,15 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->exitKey = entry->exitKey;
     plan->rotationMode = rotationMode;
     plan->sdl = entry->sdl;
+    plan->browser = def->browser;
+    if (def->browser) {
+        // The address bar searches Nano's engine and a new tab opens its home (CU-BROWSER).
+        // cog-start turns Cog's output by THIMSY_PANEL_ROTATION, which the session passes every
+        // game with the hook from launch.json's rotation (launchRotation: 0 on a monitor).
+        const android::nanosearch::Engine& engine = android::nanosearch::engineFor(context.searchEngine.c_str());
+        plan->env.emplace_back("THIMSY_SEARCH_URL", engine.query);
+        plan->env.emplace_back("THIMSY_HOME_URL", engine.home);
+    }
     plan->retroarch = isRetroarch;
     plan->quickResume = context.quickResume;
     plan->resumeLoad = context.resumeLoad;
@@ -1184,6 +1280,9 @@ bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std
     context.appendPath = options.runDir + "/" + kAppendFile;
     if (options.cardRoot) context.cardRoot = options.cardRoot();
     context.facts = options.facts ? *options.facts : deviceFacts();
+    char engine[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.search_engine", engine, "");
+    context.searchEngine = engine;
     LaunchPlan plan;
     if (!planFor(request, definitionsOf(options), context, &plan, error)) return false;
     *argv = plan.argv;
@@ -1280,7 +1379,33 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 int launchRotation(const GameFacts& facts) {
     if (onMonitor(facts)) return 0;   // a monitor is never turned
     const int r = facts.panelRotation;
-    return r == 90 || r == 180 || r == 270 ? r : 0;
+    const int panel = r == 90 || r == 180 || r == 270 ? r : 0;
+    // Parity item 20: the token's turn on top of the panel's. A turn of 90 or 270 in the token
+    // shows a landscape screen on the portrait panel; 0 or 180 its own portrait shape.
+    return (panel + android::orienttoken::turnFor(facts.orientToken, facts.accelTurn)) % 360;
+}
+
+std::string orientTokenFor(const std::string& package, bool appLaunch) {
+    android::orienttoken::Inputs in;
+    in.nanoInFront = false;
+    in.orientMode = getProp("persist.gammaos.nano.orient_mode");
+    in.nanoSetting = getProp("persist.gammaos.nano.orientation");
+    in.appLaunched = true;
+    if (appLaunch) in.launchedPkg = package;
+    else in.launchApp = package;
+    const char* path = getenv("THIMSY_APP_ORIENT_FILE");
+    std::string content;
+    if (FILE* f = fopen(path && *path ? path : "/data/system/nano_app_orient.json", "re")) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);
+        fclose(f);
+    }
+    const std::map<std::string, std::string> apps = android::orienttoken::parseApps(content);
+    return android::orienttoken::resolve(in, [&apps](const std::string& pkg) {
+        auto it = apps.find(pkg);
+        return it == apps.end() ? std::string() : it->second;
+    });
 }
 
 std::vector<njson::Value> rotationRules(const LaunchPlan& plan, int rotation) {
@@ -1344,6 +1469,31 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
     return true;
 }
 
+ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom) {
+    ParkedChoice out;
+    if (parkedJson.empty() || package.empty()) return out;
+    njson::Value list;
+    if (!njson::parse(parkedJson, &list) || !list.isArray()) return out;
+    for (const njson::Value& e : list.arr) {   // oldest first: the newest match wins
+        if (!e.isObject() || e.getString("package") != package) continue;
+        const njson::Value* n = e.find("n");
+        if (n == nullptr || !n->isNumber() || n->asInt() <= 0) continue;
+        const std::string parkedRom = e.getString("rom");
+        out.n = n->asInt();
+        out.kind = rom.empty() || rom == parkedRom ? ParkedChoice::Kind::Resume : ParkedChoice::Kind::Replace;
+    }
+    return out;
+}
+
+std::string parkedVerb(const ParkedChoice& choice) {
+    switch (choice.kind) {
+        case ParkedChoice::Kind::Resume: return std::string(kLaunchVerb) + ":resume:" + std::to_string(choice.n);
+        case ParkedChoice::Kind::Replace: return std::string(kLaunchVerb) + ":replace:" + std::to_string(choice.n);
+        case ParkedChoice::Kind::Launch: break;
+    }
+    return kLaunchVerb;
+}
+
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables) {
     njson::Value v = njson::Value::makeObject();
     v.set("version") = njson::Value::makeNumber(1);
@@ -1372,6 +1522,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     if (!plan.core.empty()) v.set("core") = njson::Value::makeString(plan.core);
     if (!plan.package.empty()) v.set("package") = njson::Value::makeString(plan.package);
     v.set("entry") = njson::Value::makeString(plan.entry);
+    if (plan.browser) v.set("browser") = njson::Value::makeString("1");   // CU-BROWSER
     // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): the session leases such a game both panels.
     if (!facts.docked && !plan.package.empty() &&
         std::find(facts.dualStack.begin(), facts.dualStack.end(), plan.package) != facts.dualStack.end())
@@ -1504,10 +1655,10 @@ void launchFromHandshake(const controlkeys::LaunchRequest& handshake) {
     if (getProp(kAppLaunchedKey) != "1") property_set(kAppLaunchedKey, "1");
 }
 
-bool switchFromHandshake(std::string* error) {
+bool switchFromHandshake(std::string* error, bool parkOld) {
     LinuxLauncher* launcher = linuxLauncher();
     if (!launcher) return fail(error, "the platform's launcher is not Linux's");
-    return launcher->switchFromHandshake(error);
+    return launcher->switchFromHandshake(error, parkOld);
 }
 
 std::optional<nanoplat::ChildExit> waitForChild(nanoplat::Launcher& launcher, int pollMs) {

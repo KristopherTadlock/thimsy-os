@@ -24,7 +24,7 @@ void Respawner::started(Ms now, int pid) {
         return;
     }
     pid_ = 0;
-    if (!stopped_) crashed(now, -1);
+    if (!stopped_ && !parked_) crashed(now, -1);
 }
 
 int Respawner::crashesInWindow(Ms now) const {
@@ -57,6 +57,10 @@ bool Respawner::crashed(Ms now, Ms delayOverride) {
 bool Respawner::exited(Ms now, bool deliberate) {
     pid_ = 0;
     starting_ = false;
+    if (parked_) {   // stopped for a park: no crash, started again at the unpark
+        restartAt_ = kNever;
+        return false;
+    }
     if (stopped_ || gaveUp_) {
         restartAt_ = kNever;
         return false;
@@ -70,7 +74,8 @@ void Respawner::stop() {
 }
 
 bool Respawner::due(Ms now) const {
-    return !held_ && !stopped_ && !gaveUp_ && !starting_ && pid_ == 0 && restartAt_ != kNever && now >= restartAt_;
+    return !held_ && !parked_ && !stopped_ && !gaveUp_ && !starting_ && pid_ == 0 && restartAt_ != kNever &&
+           now >= restartAt_;
 }
 
 }  // namespace stage

@@ -180,3 +180,52 @@ int tp_turn_mode_name(const char* in, char* out, unsigned cap) {
     snprintf(out, cap, "%s", in ? in : "");
     return 0;
 }
+
+int tp_turn_clockwise(int session_degrees) {
+    switch (session_degrees) {
+        case 90: return 270;
+        case 180: return 180;
+        case 270: return 90;
+        default: return 0;
+    }
+}
+
+tp_turn_box tp_turn_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h) {
+    tp_turn_box box = {0, 0, (int64_t)out_w, (int64_t)out_h};
+    const uint32_t tw = tp_turn_swaps(degrees) ? src_h : src_w;
+    const uint32_t th = tp_turn_swaps(degrees) ? src_w : src_h;
+    double scale;
+    if (tw == 0 || th == 0 || out_w == 0 || out_h == 0) return box;
+    scale = (double)out_w / (double)tw;
+    if ((double)out_h / (double)th < scale) scale = (double)out_h / (double)th;
+    box.w = (int64_t)((double)tw * scale + 0.5);
+    box.h = (int64_t)((double)th * scale + 0.5);
+    if (box.w < 1) box.w = 1;
+    if (box.h < 1) box.h = 1;
+    if (box.w > (int64_t)out_w) box.w = (int64_t)out_w;
+    if (box.h > (int64_t)out_h) box.h = (int64_t)out_h;
+    box.x = ((int64_t)out_w - box.w) / 2;
+    box.y = ((int64_t)out_h - box.h) / 2;
+    return box;
+}
+
+void tp_turn_uv_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h,
+                    float m[9]) {
+    const uint32_t tw = tp_turn_swaps(degrees) ? src_h : src_w;
+    const uint32_t th = tp_turn_swaps(degrees) ? src_w : src_h;
+    const tp_turn_box box = tp_turn_fit(degrees, src_w, src_h, out_w, out_h);
+    float base[9];
+    const float sx = box.w ? (float)tw / (float)box.w : 1.0f;
+    const float sy = box.h ? (float)th / (float)box.h : 1.0f;
+    tp_turn_uv(degrees, tw, th, base);
+    /* uv = base * ((X-box.x)*sx, (Y-box.y)*sy): scale base's columns, shift its offset. */
+    m[0] = base[0] * sx;
+    m[1] = base[1] * sx;
+    m[2] = 0.0f;
+    m[3] = base[3] * sy;
+    m[4] = base[4] * sy;
+    m[5] = 0.0f;
+    m[6] = base[6] - base[0] * (float)box.x * sx - base[3] * (float)box.y * sy;
+    m[7] = base[7] - base[1] * (float)box.x * sx - base[4] * (float)box.y * sy;
+    m[8] = 1.0f;
+}

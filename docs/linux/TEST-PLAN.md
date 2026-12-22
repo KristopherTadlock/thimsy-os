@@ -145,7 +145,7 @@ What the review of the linux-next stack fixed was built and tested on the host o
 - [ ] File transfer as nano device check (Phase 0, on the ARC-D; CU-REVIEW-6, after M0's check of `usb.gadget`): plug the device into a PC. `sys.thimsy.usb.state` reads `connected` and `sys.thimsy.usb.responder` a pid; `ps` shows that `umtprd` as user nano (uid 1000) and `/proc/<pid>/status` has `NoNewPrivs: 1`. The PC lists the storages and a copy works both ways (a ROM to the card, a save back). While a large file is written, Nano can read the transfer's counters (`cat /proc/<pid>/task/*/io` as nano gives numbers, and `nano.log` has no line that the counts are refused), and the idle sleep waits until the copy ends (OA-81). Unplug and plug in again: a fresh `umtprd`, again as nano. `mount` shows the FunctionFS with `uid=1000,gid=1000`. Also note, for the conformance check, whether ROCKNIX's RK3566 config already sets `TASK_IO_ACCOUNTING`, `TASK_XACCT` and `TASKSTATS`.
 - [ ] File Transfer supported late device check (Phase 0, a board whose USB port can change role; CU-SESSION-ROWS-4): boot with the port in host role (`sys.thimsy.usb.supported` `0`, no File Transfer row), switch it to device role without restarting the session: within a few seconds `supported` reads `1`, the row appears, and a computer gets a connection.
 - [ ] No privileges for games and the stage device check (Phase 0, any device; CU-REVIEW-5): with a game running, `/proc/<pid>/status` of the game and of `thimsy-stage` shows `Uid: 1000` and `NoNewPrivs: 1`; a set-uid program started from a game's shell (a port's script that runs `su` or `ping`, where the image has one) does not become root. `overlay.log` and `rescue.log` have no warning that the priority or `mlockall` was refused.
-- [ ] First-boot tree device check (Phase 0, a fresh card and a card from an older image; CU-REVIEW-3): after the first boot `/storage/.config/thimsy/.tree-v2` is there (no `.tree-v1` beside it) and `.owner` reads 3; `/storage/.config/ppsspp`, `scummvm`, `drastic`, `flycast` and `mupen64plus`, `/storage/.local/share`, `/storage/.cache` and `/storage/ports` are there and nano's, while `/storage` and `/storage/.config` are root's (0755). PPSSPP, ScummVM, Flycast, Mupen64Plus and DraStic each save a setting and a game, and `/storage/.cache/thimsy/shaders` is made by a shader compile. On the older card the same holds after one boot, with nothing of the user's moved.
+- [ ] First-boot tree device check (Phase 0, a fresh card and a card from an older image; CU-REVIEW-3): after the first boot `/storage/.config/thimsy/.tree-v3` is there (no `.tree-v1` or `.tree-v2` beside it) and `.owner` reads 4; `/storage/.config/ppsspp`, `scummvm`, `drastic`, `flycast`, `mupen64plus` and `seedlessds` (parity-17), `/storage/.local/share`, `/storage/.cache` and `/storage/ports` are there and nano's, while `/storage` and `/storage/.config` are root's (0755). PPSSPP, ScummVM, Flycast, Mupen64Plus and DraStic each save a setting and a game, and `/storage/.cache/thimsy/shaders` is made by a shader compile. On the older card the same holds after one boot, with nothing of the user's moved.
 - [ ] RetroArch turned once device check (Phase 0, on a portrait panel; CU-REVIEW-10): launch a RetroArch game. The picture is upright and fills the panel as before W40-D4d (not turned twice, not a quarter turn off); the game's `/proc/<pid>/environ` has no `THIMSY_TURN_COPY`, and Nano's log says nothing of a rotation mode ignored for the shipped definitions. A port with rotation mode `hook` is still turned by the hook.
 - [ ] The pad back with the game device check (Phase 0, any device; CU-REVIEW-18 part 5): in a game open the Quick Menu, move in it, close it with Back and with the menu button: the game takes the pad at once each time, with no button stuck down. Repeat ten times, and once with a summon whose menu does not open (press the button as a launch ends).
 - [ ] Resume from the CPU Quick Menu device check (Phase 0, any device; CU-REVIEW-18 parts 1 to 3): with a game running, `thimsy-prop get init.svc.nano-rescue` reads `running` (and `stopped` after `thimsy-rescue` is killed, until the stage starts it again). Hang the overlay (`kill -STOP` its pid) and raise the menu: the CPU Quick Menu comes up and the game is paused. Choose Resume: the game runs, and the menu does not open again by itself (the summon keys `qs_summon` and `show_overlay` read 0). With the CPU menu up, kill the stopped overlay: the game stays paused under the CPU menu until Resume.
@@ -550,6 +550,12 @@ Round 2 (2026-12-14):
 
 ## Android and Linux parity (OA-72)
 
+### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
+
+- [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.
+- [ ] **Host scenario** `overlay_emu_menu.jsonl` where nano-headless builds (G10): its two Down presses and waits are first guesses.
+- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device"), once plan item 17 and the fork's 21a and 21b are in the image. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
+
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
 
 ### parity-12: charging sounds, no lock sounds, monitor modes (device, RG ARC-D / ARC-S)
@@ -602,3 +608,48 @@ Round 2 (2026-12-14):
 - [ ] 13. Dev image with neither switch set: SSH on the LAN works as before parity-14, and the Wireless Debugging question is not asked.
 - [ ] 14. A computer on a Wi-Fi network that takes 10.73.0.2 cannot log in with only USB Debugging on (ssh-gate's local-address rule), and `persist.thimsy.ssh.any_network=1` with only USB Debugging on refuses a non-cable peer.
 - [ ] 15. A USB Ethernet adapter in the ARC's host socket: the debug link lands on the NCM device the kernel named (`functions/ncm.usb0/ifname`), not on the adapter.
+
+## Black Frame Insertion (parity item 15)
+
+- [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
+- [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
+- [ ] Live toggle/mode/black-floor mid-game.
+- [ ] Menu up stops BFI, close resumes.
+- [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
+- [ ] Shader on: shader once per shown frame, black replaces shaded copy.
+- [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
+
+## Keep Running in Background (parity item 19, KEEPRUN): written, uncompiled; the marker ships off
+
+Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
+protocol, stage_core, launch, router_lease, libthimsy config). Device checks, from
+`docs/linux/design/parity-19-keep-running.md` (build with `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN=y`):
+
+- [ ] **1. ARC-D, PortMaster's GUI with Keep Running on: Quick Menu > Home.** The home shows; the
+  launch's `game/cgroup.events` reads `frozen 1`; `sys.thimsy.launch.parked` lists it.
+- [ ] **2. Start it again from Applications.** It is where it was, with sound and input, within 2 s;
+  the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
+  they fail, the option stays off and PARITY records the gap.)
+- [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
+  disk), then B starts.
+- [ ] **4. Park an app, play and quit a RetroArch game.** The app is still parked; resume it.
+- [ ] **5. Back held 3 s over the kept app; Close App over a resumed kept app.** Home, the app kept; the
+  close ends it at once.
+- [ ] **6. ARC-D: park two apps, start a heavy PSP game.** Record PSI and whether the oldest is evicted
+  before the home stalls (sets the PSI threshold and kEvictAvailableKb, both guesses).
+- [ ] **7. Power off with one active and one parked launch.** Both close within 8 s.
+- [ ] **8. Sleep and wake with a parked app.** It stays frozen.
+- [ ] **9. The home's menu sounds play while an app with sound is parked.**
+- [ ] **10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.**
+
+### Per-app Screen Orientation (parity item 20, ORIENT-APP): written, uncompiled, device checks owed
+
+- [ ] 1. PortMaster's GUI, options > Screen Orientation > Portrait: it opens on the panel unturned; `THIMSY_PANEL_ROTATION=0` in its environment.
+- [ ] 2. Over a running SNES game, Quick Menu > Display > Screen Orientation > Portrait: the game turns when the menu closes, without restarting; the next SNES game starts portrait; Default returns it to Nano's setting.
+- [ ] 3. Nano's Screen Orientation Portrait, then a SNES game with no entry: the game is portrait; the Quick Menu over it is upright.
+- [ ] 4. Force Orientation > Force Landscape with the app set to Portrait: landscape.
+- [ ] 5. Over ScummVM, Quick Menu > Screen Orientation > Portrait: it turns at once, letterboxed; the next launch is full-screen portrait with no copy.
+- [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
+- [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
+- [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
+- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).

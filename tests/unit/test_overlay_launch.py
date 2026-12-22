@@ -35,7 +35,7 @@ class SharedSequence(util.TestCase):
         close = w.index("switch (nanoseam::overlaylaunch::closeForSwitch(&closeWhy)) {")
         shared = w.index("case nanoseam::overlaylaunch::Closed::Shared:\n"
                          "                    overlayCloseRunningApp(old, pkg, oldFromProps, held);\n", close)
-        start = w.index("if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)) {")
+        start = w.index("if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)) {")
         self.assertLess(close, shared)
         self.assertLess(shared, start)
         # The shared steps between them keep Android's order: the disc settle, the remap, the sync.
@@ -110,7 +110,7 @@ class Platforms(util.TestCase):
 
     def test_linux_never_starts_through_a_shell(self):
         s = read("nano", "platform", "linux", "OverlayLaunch.cpp")
-        self.assertIn("nanolinux::launcher::switchFromHandshake(why)", body(s, "bool start("))
+        self.assertIn("nanolinux::launcher::switchFromHandshake(why, parkOld)", body(s, "bool start("))
         self.assertIn('"close now"', body(s, "void giveUp("))
         for shell in ("am start", "system(", "popen(", "cmd package"):
             self.assertNotIn(shell, s)

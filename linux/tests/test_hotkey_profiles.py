@@ -27,6 +27,9 @@ import hotkey_profiles as hp  # noqa: E402
 BASE = REPO / "mods" / "hotkeys"
 OVERLAY = BASE / "linux"
 DEFS = REPO / "mods" / "emulators"
+# Thimsy's shaders as the retroarch package installs them (SYNC56, owner54-6; test_retroarch.py).
+SHIPPED_SHADERS = "/usr/share/retroarch/shaders/shaders_glsl/thimsy/"
+SHIPPED_PRESET = SHIPPED_SHADERS + "sharp-bilinear-simple.glslp"
 
 
 def _write(d: Path, name: str, obj) -> None:
@@ -56,7 +59,9 @@ class ShippedProfiles(unittest.TestCase):
         for name, p in self.profiles.items():
             for rule in p.get("provision", []):
                 with self.subTest(profile=name, file=rule.get("file")):
-                    self.assertTrue(rule.get("file", "").startswith("/storage/.config/"), rule.get("file"))
+                    # Joey64's one root is outside /storage/.config (CU-JOEY64-LINUX-2).
+                    root = "/storage/.local/share/joey64/" if name == "joey64.json" else "/storage/.config/"
+                    self.assertTrue(rule.get("file", "").startswith(root), rule.get("file"))
 
     def test_no_shared_provision_state_leaks(self):
         # SYNC54 slices 3-4: the shared rules' Android state must not reach Linux through an
@@ -64,24 +69,87 @@ class ShippedProfiles(unittest.TestCase):
         # ExternalDisplay is Android's Dual Screen default; Linux routing is the session's),
         # and no stickClicks/freeKey binds (the DS/3DS apps have no Linux profile; padd's
         # L3 + R3 combo is Chords', and nothing on Linux binds the stick clicks in an emulator).
+        # SYNC56 (owner54-6): "always" and "requires" only on a rule set once ("mode": "once" or
+        # "onceFile"), the sharp bilinear defaults, and a "requires" only on a file the image installs
+        # (the retroarch package's Thimsy shaders), never on a user's or Android's file.
         for name, p in self.profiles.items():
             blob = json.dumps(p)
             for bad in ("${sdcard}", "${azahar}", "ExternalDisplay", "stickClicks", "freeKey",
-                        "/data/data/", "/storage/emulated/"):
+                        "/data/data/", "/storage/emulated/", "GammaShader"):
                 with self.subTest(profile=name, bad=bad):
                     self.assertNotIn(bad, blob)
             for rule in p.get("provision", []):
                 with self.subTest(profile=name, file=rule.get("file")):
-                    self.assertNotIn("always", rule)
-                    self.assertNotIn("requires", rule)
+                    once = rule.get("mode") == "once" or rule.get("onceFile") is True
+                    if not once:
+                        # SeedlessDS's _AnalogTriggers is the one repeated "always" rule Linux keeps
+                        # (parity-17): a trigger setting both builds read, not a Dual Screen default.
+                        if name != "seedlessds.json" or rule.get("values") != {"_AnalogTriggers": "true"}:
+                            self.assertNotIn("always", rule)
+                        self.assertNotIn("requires", rule)
+                    if "requires" in rule:
+                        self.assertTrue(rule["requires"]["file"].startswith(SHIPPED_SHADERS), rule["requires"])
 
-    def test_ppsspp_provision_is_controls_only(self):
+    def test_ppsspp_provision_is_controls_and_shader(self):
         # Slice 4's non-leak pin: Linux PPSSPP gets the F-key binds in its own controls.ini,
-        # never the shared ppsspp.ini ExternalDisplay rule.
+        # never the shared ppsspp.ini ExternalDisplay rule. SYNC56 (owner54-6): the Sharp Bilinear
+        # upscaler as the first post-shader, once, as on Android.
         rules = self.profiles["ppsspp.json"]["provision"]
         self.assertEqual([r["file"] for r in rules],
-                         ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini"])
+                         ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
+                          "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"])
         self.assertNotIn("template", rules[0])   # PPSSPP's own defaults until it writes the file
+        shader = rules[1]
+        self.assertEqual(shader["format"], "ini")
+        self.assertEqual(shader["section"], "PostShaderList")
+        self.assertEqual(shader["mode"], "once")
+        self.assertIs(shader["always"], True)
+        self.assertEqual(shader["values"], {"PostShader1": "UpscaleSharpBilinear"})
+        self.assertNotIn("template", shader)   # as Android's: PPSSPP makes ppsspp.ini itself
+        self.assertNotIn("ExternalDisplay", json.dumps(rules))
+        # The same rule as Android's, on Linux's file.
+        android = [r for r in json.loads((BASE / "ppsspp.json").read_text(encoding="utf-8"))["provision"]
+                   if r.get("mode") == "once"]
+        self.assertEqual(len(android), 1)
+        self.assertEqual({k: v for k, v in android[0].items() if k != "file"},
+                         {k: v for k, v in shader.items() if k != "file"})
+
+    def _once_rule(self, name):
+        """The Linux profile's only rule and Android's sharp bilinear one."""
+        rule, = self.profiles[name]["provision"]
+        android, = [r for r in json.loads((BASE / name).read_text(encoding="utf-8"))["provision"]
+                    if r.get("mode") == "once"]
+        self.assertEqual(rule["mode"], "once")
+        self.assertIs(rule["always"], True)
+        return rule, android
+
+    def test_yabasanshiro2_sharp_bilinear_once(self):
+        # CU-SYNC56-9: Android's filter (7, a custom shader) and preset, under the Linux frontend's own
+        # keys. The template makes the ini before the first game: the frontend writes its defaults only
+        # when there is none (tools/yabasanshiro2/linux/main.cpp writeFileIfAbsent).
+        rule, android = self._once_rule("yabasanshiro2.json")
+        home = json.loads((DEFS / "yabasanshiro2.json").read_text(encoding="utf-8"))["config"]
+        self.assertEqual(rule["file"], home["main"])
+        self.assertEqual((rule["format"], rule["assign"]), ("ini", "="))
+        self.assertNotIn("section", rule)
+        self.assertTrue(rule["template"].startswith("#"))
+        self.assertNotIn("mkdir", rule)   # S00base makes the folder (CU-REVIEW-3)
+        self.assertEqual(rule["requires"], {"file": SHIPPED_PRESET, "contains": "shader0"})
+        self.assertEqual(rule["values"], {"filter": android["values"]["pref_filter"], "custom_shader": SHIPPED_PRESET})
+        config = (REPO / "tools" / "yabasanshiro2" / "linux" / "yaba_linux_config.h").read_text(encoding="utf-8")
+        for key in rule["values"]:
+            self.assertIn('key == "%s"' % key, config)
+
+    def test_joey64_sharp_bilinear_once(self):
+        # Android's rule on the same relative path under Joey64's root. mkdir 3: on the first game's
+        # launch joey64, files and video are not there yet (joey64-run seeds after Nano's rules).
+        rule, android = self._once_rule("joey64.json")
+        home = json.loads((DEFS / "joey64.json").read_text(encoding="utf-8"))["config"]["home"]
+        self.assertEqual(rule["file"],
+                         home + android["file"][len("/data/data/com.joeysretro.joey64"):])
+        self.assertEqual(rule["mkdir"], 3)
+        self.assertEqual({k: v for k, v in rule.items() if k not in ("file", "mkdir")},
+                         {k: v for k, v in android.items() if k not in ("file", "mkdir")})
 
     def test_scummvm_quick_slot_9_reaches_linux(self):
         # m64hk53's ScummVM half: Alt+9 saves, Ctrl+9 loads (quick slot 9), with the note.
@@ -97,9 +165,48 @@ class ShippedProfiles(unittest.TestCase):
         # Slice 3: the launch-time run (hotkeyLaunchRoot) can make retroarch.cfg with the
         # binds; a partial cfg is RetroArch's normal override form. Flycast's and PPSSPP's
         # files are deliberately not made (the shipped /etc mapping, PPSSPP's defaults).
-        rule, = self.profiles["retroarch.json"]["provision"]
+        rule, = [r for r in self.profiles["retroarch.json"]["provision"] if r.get("mode") == "add"]
+        self.assertEqual(rule["file"], "/storage/.config/retroarch/retroarch.cfg")
         self.assertIs(rule["mkdir"], True)
         self.assertTrue(rule["template"].startswith("#"))
+
+    def test_retroarch_sharp_bilinear_once(self):
+        # SYNC56 (owner54-6): shaders on once in retroarch.cfg (after the hotkey rule that makes the
+        # file), and the global GLSL preset made once in RetroArch's config folder, naming Thimsy's
+        # preset the retroarch package installs. No .slangp: Linux RetroArch runs the gl driver.
+        add, once, glslp = self.profiles["retroarch.json"]["provision"]
+        self.assertEqual(add["mode"], "add")
+        self.assertEqual(once["file"], "/storage/.config/retroarch/retroarch.cfg")
+        self.assertEqual((once["format"], once["mode"]), ("retroarch_cfg", "once"))
+        self.assertEqual(once["values"], {"video_shader_enable": "true"})
+        self.assertEqual(glslp["file"], "/storage/.config/retroarch/config/global.glslp")
+        self.assertIs(glslp["onceFile"], True)
+        self.assertIs(glslp["mkdir"], True)
+        for rule in (once, glslp):
+            self.assertIs(rule["always"], True)
+            self.assertEqual(rule["requires"], {"file": SHIPPED_PRESET, "contains": "shader0"})
+        self.assertEqual(glslp["template"], '#reference "%s"\n' % SHIPPED_PRESET)
+        blob = json.dumps(self.profiles["retroarch.json"])
+        self.assertNotIn(".slangp", blob)
+        # The preset is one the image ships: Android's own file (mods/shaders/thimsy), which the
+        # retroarch package installs at SHIPPED_PRESET (test_retroarch.py ThimsyShaders), and it has a
+        # shader0 for "requires" to find.
+        self.assertIn("shader0", (REPO / "mods" / "shaders" / "thimsy" / "sharp-bilinear-simple.glslp")
+                      .read_text(encoding="utf-8"))
+
+    def test_no_shared_profile_has_menu_row(self):
+        # Android's Quick Menu has no "<Emulator> Menu" row: Back opens an app's menu there. Only a
+        # Linux file may ask for it (NanoQuickEmuMenu.h reads it from the merged profile).
+        for f in sorted(BASE.glob("*.json")):
+            with self.subTest(profile=f.name):
+                self.assertNotIn("menu_row", json.loads(f.read_text(encoding="utf-8")))
+
+    def test_every_menu_row_has_a_menu_action(self):
+        for name, p in self.profiles.items():
+            if "menu_row" in p:
+                with self.subTest(profile=name):
+                    self.assertIs(p["menu_row"], True)
+                    self.assertIsInstance(p["actions"].get("menu"), dict)
 
     def test_every_action_has_a_driver(self):
         for name, p in self.profiles.items():
@@ -107,8 +214,41 @@ class ShippedProfiles(unittest.TestCase):
                 with self.subTest(profile=name, action=action):
                     self.assertIn("driver", a)
 
+    def test_seedlessds_keeps_the_shared_rules_in_its_config_home(self):
+        # parity-17 (CU-SEEDLESS-LINUX): the Linux frontend reads SeedlessDS 1.0.1's files, so the
+        # shared rules ship as they are, each moved from the app's folder to the definition's
+        # config.home; nothing but the path differs.
+        shared = json.loads((BASE / "seedlessds.json").read_text(encoding="utf-8"))["provision"]
+        linux = hp.build(str(BASE), str(OVERLAY), str(DEFS))["seedlessds.json"]
+        self.assertEqual(linux["definitions"], ["seedlessds"])
+        self.assertEqual(len(linux["provision"]), len(shared))
+        for a, b in zip(shared, linux["provision"]):
+            self.assertTrue(a["file"].startswith("/data/data/com.seedlessds.app/shared_prefs/"))
+            self.assertEqual(b["file"], "/storage/.config/seedlessds/" + a["file"][len("/data/data/com.seedlessds.app/"):])
+            self.assertEqual({k: v for k, v in a.items() if k != "file"}, {k: v for k, v in b.items() if k != "file"})
+        self.assertNotIn("provision_paths", linux)
+        home = json.loads((DEFS / "seedlessds.json").read_text(encoding="utf-8"))["config"]["home"]
+        for rule in linux["provision"]:
+            self.assertTrue(rule["file"].startswith(home + "/"), rule["file"])
+        own = json.loads((OVERLAY / "seedlessds.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(own), ["actions", "definitions", "id", "menu_row", "provision_paths"])   # no copied rule
+
+    def test_seedlessds_offers_its_menu_in_the_quick_menu(self):
+        # parity-21 (CU-SEEDLESS-SCREENS-2): the Quick Menu's "SeedlessDS Menu" row runs the menu
+        # action, Escape, which the frontend reads as Android's Back; the shared actions stay.
+        linux = hp.build(str(BASE), str(OVERLAY), str(DEFS))["seedlessds.json"]
+        self.assertIs(linux["menu_row"], True)
+        self.assertEqual(linux["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
+        self.assertEqual(linux["name"], "SeedlessDS")
+        shared = json.loads((BASE / "seedlessds.json").read_text(encoding="utf-8"))["actions"]
+        self.assertNotIn("menu", shared)
+        for action, a in shared.items():
+            self.assertEqual(linux["actions"][action], a)
+
     def test_the_tool_checks_the_shipped_files(self):
         self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--check"]), 0)
+        self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--emulators", str(DEFS),
+                                  "--check"]), 0)
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--out", out]), 0)
             self.assertEqual(sorted(os.listdir(out)), sorted(self.profiles))
@@ -161,6 +301,93 @@ class MergeRules(unittest.TestCase):
                 _write(self.linux, "emu.json", bad)
                 with self.assertRaises(hp.Error):
                     hp.build(str(self.base), str(self.linux))
+
+    def test_provision_paths_move_the_shared_rules(self):
+        _write(self.base, "app.json", {
+            "id": "app", "name": "App", "packages": ["com.app"], "actions": {},
+            "provision": [{"file": "/data/data/com.app/shared_prefs/a.xml", "format": "xml_prefs", "always": True},
+                          {"file": "/data/data/com.app/files/b.ini", "format": "ini"}]})
+        move = {"/data/data/com.app/": "/storage/.config/app/"}
+        _write(self.linux, "app.json", {"id": "app", "definitions": ["app"], "provision_paths": move})
+        rules = hp.build(str(self.base), str(self.linux))["app.json"]["provision"]
+        self.assertEqual([r["file"] for r in rules],
+                         ["/storage/.config/app/shared_prefs/a.xml", "/storage/.config/app/files/b.ini"])
+        self.assertIs(rules[0]["always"], True)   # everything else as shared
+        # With the definitions: the folder must be under the served definition's config.home.
+        emus = Path(self.tmp.name) / "emulators"
+        emus.mkdir()
+        _write(emus, "app.json", {"id": "app", "config": {"home": "/storage/.config/app"}})
+        self.assertIn("app.json", hp.build(str(self.base), str(self.linux), str(emus)))
+        _write(emus, "app.json", {"id": "app", "config": {"home": "/storage/.config/other"}})
+        with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux), str(emus))
+
+    def test_provision_paths_refusals(self):
+        _write(self.base, "app.json", {
+            "id": "app", "name": "App", "packages": ["com.app"], "actions": {},
+            "provision": [{"file": "/data/data/com.app/a.xml", "format": "xml_prefs"},
+                          {"file": "/data/media/0/stray.ini", "format": "ini"}]})
+        for bad in ({"/data/data/com.app/": "/storage/.config/app/"},     # a rule matches no folder
+                    {"/data/data/com.app/": "/etc/app/"},                  # outside /storage/.config/
+                    {"/data/data/com.app/": "/storage/.config/app/../x/"},  # not a clean folder
+                    {"/data/data/com.app": "/storage/.config/app/"},       # not a folder ('/')
+                    {}):
+            with self.subTest(bad=bad):
+                _write(self.linux, "app.json", {"id": "app", "provision_paths": bad})
+                with self.assertRaises(hp.Error):
+                    hp.build(str(self.base), str(self.linux))
+        # Both members, or paths with no shared rules to move.
+        _write(self.linux, "app.json", {"id": "app", "provision": [],
+                                        "provision_paths": {"/data/": "/storage/.config/app/"}})
+        with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux))
+        _write(self.linux, "solo.json", {"id": "solo", "name": "Solo",
+                                         "provision_paths": {"/data/": "/storage/.config/solo/"}})
+        (self.linux / "app.json").unlink()
+        with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux))
+
+    # The Quick Menu's "<Emulator> Menu" row (parity item 21, nano/NanoQuickEmuMenu.h): menu_row is
+    # Linux's, a boolean, and needs a menu action to run.
+    def test_menu_row_with_a_menu_action_is_kept(self):
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True,
+                                        "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        p = hp.build(str(self.base), str(self.linux))["emu.json"]
+        self.assertIs(p["menu_row"], True)
+        self.assertEqual(p["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
+
+    def test_menu_row_may_use_the_shared_menu_action(self):
+        _write(self.base, "emu.json", {"id": "emu", "name": "Emu", "packages": ["com.emu"],
+                                       "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True})
+        self.assertIs(hp.build(str(self.base), str(self.linux))["emu.json"]["menu_row"], True)
+
+    def test_menu_row_false_is_left_out(self):
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": False})
+        self.assertNotIn("menu_row", hp.build(str(self.base), str(self.linux))["emu.json"])
+
+    def test_menu_row_without_a_menu_action_is_refused(self):
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True})
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
+            hp.build(str(self.base), str(self.linux))
+        _write(self.linux, "emu.json", {"id": "emu", "menu_row": True, "actions": {"quit": {"driver": "exit"}}})
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
+            hp.build(str(self.base), str(self.linux))
+
+    def test_menu_row_that_is_not_a_boolean_is_refused(self):
+        for bad in ("true", 1, 0, [], {}):
+            with self.subTest(bad=bad):
+                _write(self.linux, "emu.json", {"id": "emu", "menu_row": bad,
+                                                "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+                with self.assertRaisesRegex(hp.Error, "menu_row"):
+                    hp.build(str(self.base), str(self.linux))
+
+    def test_menu_row_in_a_shared_profile_is_refused(self):
+        _write(self.base, "emu.json", {"id": "emu", "name": "Emu", "packages": ["com.emu"], "menu_row": True,
+                                       "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        _write(self.linux, "emu.json", {"id": "emu"})
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
+            hp.build(str(self.base), str(self.linux))
 
     def test_a_definition_is_served_once(self):
         _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"]})
@@ -217,6 +444,20 @@ class Standalones(unittest.TestCase):
         self.assertEqual(a["save_state"], {"driver": "key", "key": "F5"})
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F7"})
         self.assertEqual(a["fast_forward"], {"driver": "key_hold", "key": "F"})
+
+    def test_joey64_serves_both_definitions_with_the_shared_keys(self):
+        # CU-JOEY64-LINUX-3: the shared profile's F2, F4, F6 and F8 as they are (Joey64 matches Android key
+        # codes on both builds), for a game from Nano and one from Joey64's own library; the quit timeout is
+        # the shared 10 s on both builds, so Linux changes no action.
+        p = self.profiles["joey64.json"]
+        self.assertEqual(p["definitions"], ["joey64", "joey64-app"])
+        a = p["actions"]
+        self.assertEqual(a["save_state"], {"driver": "key", "key": "F2"})
+        self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})
+        self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
+        self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
+        self.assertNotIn("actions", json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8")))
+        self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
 
 
 class Packaging(unittest.TestCase):

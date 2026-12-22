@@ -3594,6 +3594,7 @@
  "Key map profile %s": "פרופיל מיפוי מקשים %s",
  "Macros not shown": "פקודות מאקרו אינן מוצגות",
  "Joey64's controls file could not be read": "לא ניתן לקרוא את קובץ הפקדים של Joey64",
+ "%s's settings file could not be read": "לא ניתן לקרוא את קובץ ההגדרות של %s",
  "Mapping read from DraStic profile 1 (assumed)": "המיפוי נקרא מפרופיל 1 של DraStic (משוער)",
  "Mapping: %s": "מיפוי: %s",
  "No reader for %s": "לא ניתן לקרוא את ההגדרות של %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "מגדיר את הסיסמה...",
  "File transfer restarts: the copy in progress stops": "העברת הקבצים מופעלת מחדש: ההעתקה הנוכחית נעצרת",
  "Log in over SSH with the password or key you set, through the USB cable.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך כבל ה-USB.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך Wi-Fi ברשת שאתה מאשר."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך Wi-Fi ברשת שאתה מאשר.",
+ "%s Menu": "תפריט %s"
 }

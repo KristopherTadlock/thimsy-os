@@ -55,6 +55,13 @@ RETROARCH_EXTRA_DOWNLOADS = \
 # other repository tarballs (CU-RA-PATCH-7).
 RETROARCH_PRESETS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/retroarch-presets-$(THIMSY_GIT_SHA).tar.gz
 
+# Thimsy's shaders for the emulators (owner54-6; mods/shaders/thimsy, public
+# domain): RetroArch's sharp-bilinear-simple as Android ships it
+# (mods/54-shaders.sh), packed by linux/build.sh as emulator-shaders-<sha>.tar.gz.
+# The hotkey profiles' Linux rules select the GLSL preset once
+# (mods/hotkeys/linux/retroarch.json; CU-SYNC56-7).
+RETROARCH_SHADERS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/emulator-shaders-$(THIMSY_GIT_SHA).tar.gz
+
 # RetroArch's configure is its own (qb/), not autoconf. KMS/DRM with EGL and
 # OpenGL ES 3.x, ALSA and libudev; no X11, Wayland, Qt, PulseAudio, SDL or
 # Vulkan (no Vulkan on Mali, decision D11). The option names are
@@ -189,6 +196,32 @@ define RETROARCH_INSTALL_THIMSY_PRESETS
 	done
 endef
 
+# Thimsy's shaders for the emulators in their own folder, thimsy/, under each
+# shader set (as GammaShader/thimsy on Android), so RetroArch's shader menu lists
+# them and the provisioning rules name one fixed path:
+# /usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp.
+define RETROARCH_INSTALL_THIMSY_SHADERS
+	@test -n "$(THIMSY_GIT_SHA)" || { \
+		echo "retroarch: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
+			"which writes the emulator shaders tarball"; exit 1; }
+	rm -rf $(@D)/thimsy-shaders
+	mkdir -p $(@D)/thimsy-shaders
+	$(TAR) -xzf $(RETROARCH_SHADERS_TARBALL) -C $(@D)/thimsy-shaders --strip-components=1
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/sharp-bilinear-simple.glslp \
+		$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/sharp-bilinear-simple.glslp
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/shaders/sharp-bilinear-simple.glsl \
+		$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/shaders/sharp-bilinear-simple.glsl
+endef
+
+ifeq ($(BR2_PACKAGE_RETROARCH_SLANG),y)
+define RETROARCH_INSTALL_THIMSY_SLANG_SHADERS
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/sharp-bilinear-simple.slangp \
+		$(RETROARCH_SHADER_DIR)/shaders_slang/thimsy/sharp-bilinear-simple.slangp
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/shaders/sharp-bilinear-simple.slang \
+		$(RETROARCH_SHADER_DIR)/shaders_slang/thimsy/shaders/sharp-bilinear-simple.slang
+endef
+endif
+
 ifeq ($(BR2_PACKAGE_RETROARCH_SLANG),y)
 define RETROARCH_INSTALL_THIMSY_SLANG_PRESETS
 	for f in thimsy_4_3_cropped.slangp thimsy_8_7_cropped.slangp \
@@ -218,6 +251,8 @@ define RETROARCH_INSTALL_TARGET_CMDS
 	# RetroArch never primes or resumes (nano/platform/linux/Capabilities.cpp).
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
 	touch $(TARGET_DIR)/usr/share/thimsy/features/quick-resume
+	$(RETROARCH_INSTALL_THIMSY_SHADERS)
+	$(RETROARCH_INSTALL_THIMSY_SLANG_SHADERS)
 endef
 
 $(eval $(generic-package))

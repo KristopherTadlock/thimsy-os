@@ -105,6 +105,17 @@ static void test_proto(void) {
     CHECK(parse("shader ok ", &m) && m.kind == TP_MSG_SHADER && strcmp(m.text, "ok") == 0, "shader: '%s'", m.text);
     tp_proto_verb("shader passes:12 too big\n", line, sizeof(line));
     CHECK(strcmp(line, "shader") == 0, "verb");
+    /* Parity item 20's live turn lines. */
+    tp_proto_turn(line, sizeof(line), 270);
+    CHECK(strcmp(line, "turn 270\n") == 0 && parse(line, &m) && m.kind == TP_MSG_TURN && m.degrees == 270,
+          "turn");
+    tp_proto_rotation(line, sizeof(line), 90);
+    CHECK(strcmp(line, "rotation 90\n") == 0 && parse(line, &m) && m.kind == TP_MSG_ROTATION &&
+              m.degrees == 90,
+          "rotation");
+    tp_proto_turn(line, sizeof(line), 45);
+    CHECK(strcmp(line, "turn 0\n") == 0, "turn's default");
+    CHECK(!parse("turn 45", &m) && !parse("rotation 360", &m) && !parse("turn", &m), "bad turns");
 }
 
 /* `shot` and its answers (the Screenshot tile, parity-09). */

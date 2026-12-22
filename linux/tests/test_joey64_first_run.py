@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: MIT
+"""Joey64's first start on Linux (DECISIONS.md CU-JOEY64-LINUX-4): linux/package/joey64/first-run.sh with
+mods/joey64/seed.sh (the writers Android's setup hook uses), run under a POSIX shell on a temporary root
+(THIMSY_ROOT, as the init scripts' tests): a fresh profile gets Android's controls bytes and a DataStore with
+the games drive's plain paths under Joey64's Linux keys; a used profile, a link or a FIFO gets nothing; no
+games drive gives internal storage's ROMs folder and no data folder; a second run changes nothing; every file
+is the caller's own with Android's modes; and root never seeds.
+
+Standard library only; runs the scripts with the shell check_rcs.find_shells() finds (skipped without one).
+
+    python3 -B -I -m unittest discover -s tests -t . -p test_joey64_first_run.py   (from linux/)
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LINUX = HERE.parent
+REPO = LINUX.parent
+sys.path.insert(0, str(LINUX / "tools"))
+
+import check_rcs  # noqa: E402
+
+SEED = REPO / "mods" / "joey64" / "seed.sh"
+FIRST_RUN = LINUX / "package" / "joey64" / "first-run.sh"
+RUN = LINUX / "package" / "joey64" / "joey64-run"
+HOOK = REPO / "mods" / "joey64-first-run.hook"
+SHELLS = check_rcs.find_shells()
+SH = SHELLS[0] if SHELLS else None
+HOME = "/storage/.local/share/joey64"
+DRIVE = "/storage/9602-C755"
+
+
+def decode_preferences(data: bytes) -> dict:
+    """An androidx DataStore Preferences file: {key: bool | str | set of str} (as tests/unit/test_joey64.py)."""
+    def varint(buf, i):
+        n = shift = 0
+        while True:
+            b = buf[i]
+            i += 1
+            n |= (b & 127) << shift
+            shift += 7
+            if not b & 128:
+                return n, i
+
+    def fields(buf):
+        i = 0
+        while i < len(buf):
+            tag, i = varint(buf, i)
+            if tag & 7 == 0:
+                value, i = varint(buf, i)
+            elif tag & 7 == 2:
+                n, i = varint(buf, i)
+                value = buf[i:i + n]
+                i += n
+            else:
+                raise AssertionError("wire type %d" % (tag & 7))
+            yield tag >> 3, value
+
+    out = {}
+    for field, entry in fields(data):
+        assert field == 1
+        parts = dict(fields(entry))
+        key = parts[1].decode()
+        (vfield, v), = list(fields(parts[2]))
+        if vfield == 1:
+            out[key] = bool(v)
+        elif vfield == 5:
+            out[key] = v.decode()
+        elif vfield == 6:
+            out[key] = {s.decode() for f, s in fields(v) if f == 1}
+        else:
+            raise AssertionError("value field %d" % vfield)
+    return out
+
+
+@unittest.skipIf(SH is None, "no POSIX shell")
+class FirstRun(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="thimsy-joey64-"))
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+        (self.root / "run/thimsy").mkdir(parents=True)
+        (self.root / "proc").mkdir()
+        (self.root / "storage/emulated/0").mkdir(parents=True)
+        (self.root / "storage/.config").mkdir(parents=True)
+        (self.root / "proc/mounts").write_text("/dev/root / erofs ro 0 0\n", encoding="utf-8", newline="\n")
+        self.home = self.root / HOME.lstrip("/")
+        self.files = self.home / "files"
+        self.ds = self.files / "datastore/launcher_settings.preferences_pb"
+
+    def boot_card(self, drive=DRIVE, disk="mmcblk1", part="mmcblk1p6", opts="rw,nosuid,nodev"):
+        (self.root / "run/thimsy/bootdisk").write_text(
+            "BOOT_DISK=%s\nROOT_PART=%sp3\nDATA_PART=%sp4\nBOOT_HOW=sd\nBOOT_EMMC=0\n" % (disk, disk, disk),
+            encoding="utf-8", newline="\n")
+        (self.root / drive.lstrip("/")).mkdir(parents=True, exist_ok=True)
+        with open(self.root / "proc/mounts", "a", encoding="utf-8", newline="\n") as f:
+            f.write("/dev/%s %s exfat %s 0 0\n" % (part, drive, opts))
+
+    def run_seed(self, uid=None):
+        script = "".join([
+            # id: the caller's uid (a test stand-in for root), as the shell's own id would answer.
+            ("id() { echo %d; }\n" % uid) if uid is not None else "",
+            ". '%s'\n. '%s'\n" % (SEED.as_posix(), FIRST_RUN.as_posix()),
+            "joey64_linux_first_run\n",
+        ])
+        env = dict(os.environ, THIMSY_ROOT=str(self.root), JOEY64_HOME=HOME)
+        if os.name == "nt":   # the shell's own tools (sort, head) before Windows' namesakes
+            env["PATH"] = str(Path(SH[0]).parent.parent / "usr" / "bin") + os.pathsep + env.get("PATH", "")
+        return subprocess.run(SH + ["-c", script], capture_output=True, text=True, env=env)
+
+    def tree(self):
+        out = {}
+        for top, dirs, names in os.walk(self.root):
+            for n in dirs + names:
+                p = Path(top) / n
+                st = os.lstat(p)
+                out[str(p.relative_to(self.root))] = (st.st_mode, p.read_bytes() if stat.S_ISREG(st.st_mode) else b"")
+        return out
+
+    def settings(self):
+        return decode_preferences(self.ds.read_bytes())
+
+    def test_a_fresh_profile_on_a_boot_card(self):
+        self.boot_card()
+        proc = self.run_seed()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.settings(), {
+            "rom_folders_linux": {DRIVE + "/ROMs/n64"},
+            "import_asked": True,
+            "data_folder_linux": DRIVE + "/emulator_config/joey64",
+            "data_asked": True,
+        })
+        self.assertNotIn("setup_done", self.settings())   # RetroAchievements' sign-in is still offered
+        self.assertTrue((self.root / "storage/9602-C755/ROMs/n64").is_dir())
+        self.assertTrue((self.root / "storage/9602-C755/emulator_config/joey64").is_dir())
+        xml = (self.home / "shared_prefs/data_folder.xml").read_text(encoding="utf-8")
+        self.assertEqual(xml, "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+                              '    <string name="tree_linux">%s/emulator_config/joey64</string>\n</map>\n' % DRIVE)
+
+    def test_the_controls_are_androids_bytes(self):
+        """The same writer as Android's hook: all.json, hotkeys.json and toggleface.done byte for byte."""
+        self.boot_card()
+        self.assertEqual(self.run_seed().returncode, 0)
+        ref = self.root / "ref"
+        ref.mkdir()
+        proc = subprocess.run(SH + ["-c", ". '%s'\njoey64_controls '%s'\n" % (SEED.as_posix(), ref.as_posix())],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for name in ("all.json", "hotkeys.json", "toggleface.done"):
+            self.assertEqual((self.files / "controls" / name).read_bytes(), (ref / name).read_bytes(), name)
+        hk = json.loads((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"))
+        self.assertEqual((hk["keys"]["Save"], hk["keys"]["Load"], hk["keys"]["FastForward"], hk["keys"]["Quit"]),
+                         (132, 134, 136, 138))   # F2, F4, F6, F8: Android key codes on both builds
+        self.assertEqual(json.loads((self.files / "controls/all.json").read_text(encoding="utf-8"))
+                         ["players"][0]["buttons"]["A"], "k96")   # the bottom button
+
+    @unittest.skipIf(os.name == "nt", "modes and owners need a POSIX file system")
+    def test_files_are_the_callers_with_androids_modes(self):
+        self.boot_card()
+        self.assertEqual(self.run_seed().returncode, 0)
+        me = (os.getuid(), os.getgid()) if hasattr(os, "getuid") else None
+        for f in ("files/controls/all.json", "files/controls/hotkeys.json", "files/controls/toggleface.done",
+                  "files/datastore/launcher_settings.preferences_pb", "shared_prefs/data_folder.xml"):
+            st = os.stat(self.home / f)
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o660, f)
+            if me:
+                self.assertEqual((st.st_uid, st.st_gid), me, f)
+        for d in ("files", "files/controls", "files/datastore", "shared_prefs"):
+            self.assertEqual(stat.S_IMODE(os.stat(self.home / d).st_mode), 0o771, d)
+        self.assertEqual(stat.S_IMODE(os.stat(self.home).st_mode), 0o700)   # Joey64's own root rule
+        self.assertEqual([p.name for p in self.files.glob("datastore/*.thimsy-seed.*")], [])   # no temp left
+
+    def test_nanos_video_file_does_not_stop_the_seed(self):
+        # The sharp bilinear rule (mods/hotkeys/linux/joey64.json, owner54-6) runs before the first game,
+        # so files/video/all.json is there before Joey64's DataStore: still a fresh profile, seeded whole.
+        self.boot_card()
+        (self.files / "video").mkdir(parents=True)
+        (self.files / "video/all.json").write_text('{"shader": "sharp"}\n', encoding="utf-8", newline="\n")
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual((self.files / "video/all.json").read_bytes(), b'{"shader": "sharp"}\n')
+        self.assertEqual(self.settings()["rom_folders_linux"], {DRIVE + "/ROMs/n64"})
+        self.assertTrue((self.files / "controls/hotkeys.json").is_file())
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(self.home).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(self.files).st_mode), 0o771)
+
+    def test_no_games_drive_gives_internal_roms_and_no_data_folder(self):
+        # An eMMC boot: no boot card drive. Joey64 asks for its data folder itself, as Android without a card.
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.settings(), {"rom_folders_linux": {"/storage/emulated/0/ROMs/n64"}, "import_asked": True})
+        self.assertTrue((self.root / "storage/emulated/0/ROMs/n64").is_dir())
+        self.assertFalse((self.home / "shared_prefs").exists())
+        self.assertTrue((self.files / "controls/all.json").is_file())
+
+    def test_a_drive_that_is_not_the_boot_cards_is_not_the_games_drive(self):
+        self.boot_card()
+        # A USB stick (sda1) and a read-only second partition of the boot disk are never taken.
+        with open(self.root / "proc/mounts", "a", encoding="utf-8", newline="\n") as f:
+            f.write("/dev/sda1 /storage/0000-0001 vfat rw 0 0\n/dev/mmcblk1p7 /storage/0000-0000 exfat ro 0 0\n"
+                    "/dev/mmcblk10p1 /storage/0000-0002 exfat rw 0 0\n")
+        for d in ("0000-0001", "0000-0000", "0000-0002"):
+            (self.root / "storage" / d).mkdir()
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.settings()["rom_folders_linux"], {DRIVE + "/ROMs/n64"})
+        # With two drives on the boot disk, the first by path (CU-ESDE-STORE-2).
+        shutil.rmtree(str(self.home))
+        self.boot_card(drive="/storage/1111-2222", part="mmcblk1p8")
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.settings()["data_folder_linux"], "/storage/1111-2222/emulator_config/joey64")
+
+    def test_a_used_profile_is_never_touched(self):
+        self.boot_card()
+        (self.files / "datastore").mkdir(parents=True)
+        self.ds.write_bytes(b"\x0a\x00")
+        (self.files / "controls").mkdir()
+        (self.files / "controls/hotkeys.json").write_text('{"version": 5}', encoding="utf-8")
+        before = self.tree()
+        proc = self.run_seed()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.tree(), before)
+
+    def test_used_hotkeys_or_controls_alone_are_kept(self):
+        self.boot_card()
+        (self.files / "controls").mkdir(parents=True)
+        (self.files / "controls/all.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual((self.files / "controls/all.json").read_text(encoding="utf-8"), "{}")
+        self.assertFalse((self.files / "controls/hotkeys.json").exists())
+        self.assertIn("import_asked", self.settings())
+
+    @unittest.skipIf(os.name == "nt", "links and FIFOs need a POSIX file system")
+    def test_a_planted_link_or_fifo_is_never_followed(self):
+        names = ["files", "files/controls", "files/controls/all.json", "files/controls/hotkeys.json",
+                 "files/controls/toggleface.done", "files/datastore", "shared_prefs", "shared_prefs/data_folder.xml"]
+        for kind in ("link", "fifo"):
+            for name in names:
+                with self.subTest(kind=kind, name=name):
+                    shutil.rmtree(str(self.home), True)
+                    outside = self.root / "outside"
+                    shutil.rmtree(str(outside), True)
+                    outside.mkdir()
+                    self.boot_card()
+                    p = self.home / name
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    if kind == "link":
+                        os.symlink(str(outside), str(p))
+                    else:
+                        os.mkfifo(str(p))
+                    proc = self.run_seed()
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertEqual(os.listdir(str(outside)), [])
+                    self.assertFalse(self.ds.exists())
+                    self.assertIn("first run is left to it", proc.stderr)
+
+    def test_root_never_seeds(self):
+        self.boot_card()
+        proc = self.run_seed(uid=0)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("not seeding as root", proc.stderr)
+        self.assertFalse(self.home.exists())
+
+    def test_a_second_run_changes_nothing(self):
+        self.boot_card()
+        self.assertEqual(self.run_seed().returncode, 0)
+        before = self.tree()
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.tree(), before)
+
+
+class Scripts(unittest.TestCase):
+    def test_they_parse(self):
+        if SH is None:
+            self.skipTest("no POSIX shell")
+        for path in (SEED, FIRST_RUN, RUN):
+            proc = subprocess.run(SH + ["-n", str(path)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, (path, proc.stderr))
+
+    def test_licences_and_the_shared_writers(self):
+        self.assertIn("SPDX-License-Identifier: MIT", FIRST_RUN.read_text(encoding="utf-8"))
+        self.assertIn("SPDX-License-Identifier: MIT", RUN.read_text(encoding="utf-8"))
+        first = FIRST_RUN.read_text(encoding="utf-8")
+        # The Linux side copies no writer: it calls seed.sh's (I5: the MIT files carry none of them).
+        for fn in ("joey64_pb_put() {", "joey64_controls() {", "joey64_seed_guard() {", "joey64_byte() {"):
+            self.assertNotIn(fn, first)
+            self.assertIn(fn, SEED.read_text(encoding="utf-8"))
+        for call in ("joey64_seed_guard ", "joey64_controls ", "joey64_pb_put rom_folders_linux set",
+                     "joey64_pb_put data_folder_linux str"):
+            self.assertIn(call, first)
+        run = RUN.read_text(encoding="utf-8")
+        self.assertIn('. "$SHARE/seed.sh"', run)
+        self.assertIn('. "$SHARE/first-run.sh"', run)
+        self.assertLess(run.index("joey64_linux_first_run"), run.index('exec /usr/bin/joey64 "$@"'))
+        self.assertIn("JOEY64_ROMS=n64", first)
+        self.assertIn("\nJOEY64_ROMS=n64\n", HOOK.read_text(encoding="utf-8"))   # the same system's folder
+
+
+if __name__ == "__main__":
+    unittest.main()

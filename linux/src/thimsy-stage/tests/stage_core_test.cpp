@@ -922,3 +922,123 @@ TEST(StageCore, CloseKeepSendsQuitAndHoldsNoReasonForTheGate) {
     EXPECT_EQ(r.reply(150, "status").find("reasons=menu"), std::string::npos);
     EXPECT_EQ(r.reply(160, "close keep"), "error no game");   // a second one while the ladder runs
 }
+
+// ---- Keep Running (parity item 19): the park --------------------------------------------------------
+
+namespace {
+
+// A stage with the overlay (pid 50), thimsy-rescue (pid 70) and the game (pid 100) running.
+struct Parkable {
+    Parkable() : r(false, withRescue(), true) { r.core.rescueStarted(0, 70); }
+    StageCore::Answer park(Ms now) { return r.core.verb(now, parseVerb("park"), false); }
+    Acts unpark(Ms now) { return r.channel(now, "unpark"); }
+    Running r;
+};
+
+}  // namespace
+
+TEST(StageCore, AParkIsAnsweredOnlyOnceTheGameIsFrozen) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    StageCore::Answer a = p.park(10);
+    EXPECT_TRUE(a.deferred);   // the overlay waits for the freezer
+    EXPECT_EQ(count(a.acts, ActKind::CgroupFreeze, 1), 1);
+    EXPECT_EQ(count(a.acts, ActKind::CheckCgroup), 1);
+    EXPECT_EQ(count(a.acts, ActKind::Reply), 0);
+    EXPECT_EQ(count(a.acts, ActKind::SignalOverlay), 0);
+    EXPECT_TRUE(c.parkPending());
+    EXPECT_EQ(c.nextDeadline(), 10 + kParkPollMs);
+    EXPECT_EQ(count(c.onTick(10 + kParkPollMs), ActKind::CheckCgroup), 1);
+    EXPECT_TRUE(c.cgroupFrozen(70, false).empty());   // not yet
+    Acts f = c.cgroupFrozen(80, true);
+    ASSERT_EQ(count(f, ActKind::Reply, "ok"), 1);
+    // Answered first, then the children stopped, stage.sock given up, the keys cleared, the session told.
+    EXPECT_LT(indexOf(f, ActKind::Reply), indexOf(f, ActKind::SignalOverlay));
+    EXPECT_EQ(count(f, ActKind::SignalOverlay, SIGTERM), 1);
+    EXPECT_EQ(count(f, ActKind::SignalRescue, SIGTERM), 1);
+    EXPECT_EQ(count(f, ActKind::ServeSock, 0), 1);
+    EXPECT_EQ(count(f, ActKind::SetKey, kKeyStageDisplay), 1);
+    EXPECT_EQ(count(f, ActKind::ChannelSend, "parked"), 1);
+    EXPECT_TRUE(c.parked());
+    EXPECT_FALSE(c.parkPending());
+    EXPECT_EQ(p.r.reply(90, "park"), "error already parked");
+    // The children exit: no crash, nothing restarted, the watchdog silent while parked.
+    c.overlayExited(100);
+    c.rescueExited(100);
+    EXPECT_EQ(c.overlay().crashesInWindow(100), 0);
+    Acts t = c.onTick(80 + StageConfig().overlayStopMs);
+    EXPECT_EQ(count(t, ActKind::SignalOverlay), 0);   // gone already: nothing to kill
+    EXPECT_EQ(c.nextDeadline(), kNever);
+    t = c.onTick(60000);
+    EXPECT_EQ(count(t, ActKind::StartOverlay), 0);
+    EXPECT_EQ(count(t, ActKind::StartRescue), 0);
+    EXPECT_EQ(count(t, ActKind::SignalOverlay), 0);
+    EXPECT_EQ(p.r.reply(60000, "lease"), "error no lease");
+    // A sleep and a wake leave it frozen.
+    EXPECT_EQ(count(p.r.channel(61000, "freeze sleep"), ActKind::CgroupFreeze), 0);
+    EXPECT_EQ(count(p.r.channel(62000, "thaw sleep"), ActKind::CgroupFreeze), 0);
+    EXPECT_TRUE(c.runState().frozen());
+
+    // The unpark: stage.sock first, then the thaw, the children started again, the session told.
+    c.setHasLease(true);
+    Acts u = p.unpark(70000);
+    ASSERT_EQ(count(u, ActKind::ServeSock, 1), 1);
+    EXPECT_LT(indexOf(u, ActKind::ServeSock), indexOf(u, ActKind::CgroupFreeze));
+    EXPECT_EQ(count(u, ActKind::CgroupFreeze, 0), 1);
+    EXPECT_EQ(count(u, ActKind::StartOverlay), 1);
+    EXPECT_EQ(count(u, ActKind::StartRescue), 1);
+    EXPECT_EQ(count(u, ActKind::ChannelSend, "unparked"), 1);
+    EXPECT_FALSE(c.parked());
+    StageCore::Answer l = c.verb(70010, parseVerb("lease"), false);
+    EXPECT_EQ(l.reply, "lease");
+    EXPECT_TRUE(l.withLease);
+    EXPECT_EQ(count(p.unpark(70020), ActKind::ChannelSend, "unpark-failed not parked"), 1);
+}
+
+TEST(StageCore, AParkThatDoesNotFreezeIn500MsIsRefusedAndTheGameRunsOn) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.park(10);
+    Acts t = c.onTick(10 + kParkFreezeMs);
+    EXPECT_EQ(count(t, ActKind::Reply, "error frozen"), 1);
+    EXPECT_EQ(count(t, ActKind::CgroupFreeze, 0), 1);
+    EXPECT_EQ(count(t, ActKind::ChannelSend, "parked"), 0);
+    EXPECT_EQ(count(t, ActKind::SignalOverlay), 0);   // the overlay stays: the way home closes the game
+    EXPECT_FALSE(c.parkPending());
+    EXPECT_FALSE(c.parked());
+    EXPECT_FALSE(c.runState().frozen());
+}
+
+TEST(StageCore, AChildThatIgnoresTheParksSigtermIsKilledAfterASecond) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.park(0);
+    c.cgroupFrozen(20, true);
+    EXPECT_EQ(c.nextDeadline(), 20 + StageConfig().overlayStopMs);
+    Acts t = c.onTick(20 + StageConfig().overlayStopMs);
+    EXPECT_EQ(count(t, ActKind::SignalOverlay, SIGKILL), 1);
+    EXPECT_EQ(count(t, ActKind::SignalRescue, SIGKILL), 1);
+}
+
+TEST(StageCore, AParkIsRefusedWithoutARunningGameOrACgroup) {
+    StageCore starting(StageConfig(), setupFor(false));
+    starting.start(0);
+    EXPECT_EQ(starting.verb(5, parseVerb("park"), false).reply, "error no game");
+    StageSetup noCg = setupFor(false);
+    noCg.haveCgroup = false;
+    Running r(false, noCg, true);
+    StageCore::Answer a = r.core.verb(5, parseVerb("park"), false);
+    EXPECT_EQ(a.reply, "error no cgroup");
+    EXPECT_FALSE(a.deferred);
+}
+
+TEST(StageCore, AParkedLaunchClosesThawedThroughItsLadder) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.park(0);
+    c.cgroupFrozen(10, true);
+    Acts a = p.r.channel(100, "close");
+    EXPECT_EQ(count(a, ActKind::CgroupFreeze, 0), 1);   // thawed so QUIT or SIGTERM reaches it
+    EXPECT_FALSE(c.parked());
+    EXPECT_NE(c.ladder().step(), Ladder::Step::Idle);
+}

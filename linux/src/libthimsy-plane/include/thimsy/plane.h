@@ -36,6 +36,20 @@ unsigned thimsy_plane_settings_generation(void);
  * thread. SDL looks it up with dlsym, so an older hook without it only leaves the audio running. */
 void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user);
 
+/* Per-app Screen Orientation's live turn for Thimsy's SDL (parity item 20): the new launch
+ * rotation (0, 90, 180, 270) the overlay sent on overlay.sock (`rotation <deg>`), in the session's
+ * convention, as THIMSY_PANEL_ROTATION holds it (counter-clockwise), or -1 when it sent none this
+ * launch. SDL reads it at each swap and, when it changed, turns itself and tells the window its new
+ * size (SDL2's SDL_WINDOWEVENT_RESIZED, then SIZE_CHANGED; SDL3's SDL_EVENT_WINDOW_RESIZED). Any
+ * thread; look it up with dlsym, so an older hook without it leaves SDL at its launch rotation. */
+int thimsy_plane_rotation(void);
+
+/* For a window SDL cannot turn while it runs (an SDL_Renderer window that turns its own projection
+ * by the rotation it read when it was made): the hook's copy turns SDL's panel-sized frames by
+ * `clockwise` (0, 90, 180, 270; anything else is 0, the copy off), fitted to the panel with black
+ * bars, until the next launch passes the new rotation at start. Any thread. */
+void thimsy_plane_turn_copy(int clockwise);
+
 /* Nano's keyboard over the game (KEYBOARD; docs/linux/DECISIONS.md CU-KEYBOARD): Thimsy's SDL calls
  * these for a game's SDL_StartTextInput, as SDL on Android shows Nano Keyboard. The hook asks Nano
  * through nano-144's keyboard bridge (the store's sys.gammaos.nano.osk_* keys and two files in
@@ -48,6 +62,11 @@ void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user);
 /* Asks for the keyboard: 1 when asked (or already asked or up), 0 when the store or the folder
  * could not be written. */
 int thimsy_plane_osk_open(int type);
+/* The same with the field's text for the keyboard to open on (Android's bridge prefills it the same
+ * way: nano_osk_in.txt): Cog's text fields and its address prompt (CU-BROWSER). NULL or "" opens
+ * it empty; text past 8 KB is cut on a UTF-8 character. A request already asked or up keeps the
+ * text it was asked with. */
+int thimsy_plane_osk_open_text(int type, const char* text);
 
 #define THIMSY_PLANE_OSK_NONE (-1)  /* nothing asked */
 #define THIMSY_PLANE_OSK_SHOWN 0    /* asked or up: poll again */

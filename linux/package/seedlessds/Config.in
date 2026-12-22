@@ -1,0 +1,30 @@
+config BR2_PACKAGE_SEEDLESSDS
+	bool "seedlessds"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_9
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43)
+	select BR2_PACKAGE_ZLIB
+	help
+	  SeedlessDS, the Nintendo DS emulator Android's image ships
+	  as an app, as its Linux SDL2 frontend: the owner's app
+	  fork's linux/ folder on the core fork's Linux platform
+	  layer (parity-17, DECISIONS.md CU-SEEDLESS-LINUX), with
+	  OpenGL ES 2 through EGL. It follows SeedlessDS 1.0.1's
+	  settings model, so Nano's DS layout, hotkeys and Button
+	  Map apply as on Android. Started from
+	  mods/emulators/seedlessds.json. GPL-3.0-or-later.
+
+	  https://github.com/KristopherTadlock/SeedlessDS
+
+comment "seedlessds needs a toolchain w/ C++, threads, gcc >= 9"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_9
+
+comment "seedlessds needs EGL and OpenGL ES"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES
+
+comment "seedlessds needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2

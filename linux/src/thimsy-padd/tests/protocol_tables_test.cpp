@@ -75,6 +75,8 @@ TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_STREQ(tp::kTapLeaseOn, "intercept on");
     EXPECT_STREQ(tp::kTapLeaseOff, "intercept off");
     EXPECT_EQ(std::strlen(tp::kTapKeyRequest), 4u);  // "key " then the code
+    EXPECT_STREQ(tp::kTapActionRequest, "action ");  // then the action's name ("menu")
+    EXPECT_FALSE(tp::isWatched(tp::kTapActionRequest));
     EXPECT_FALSE(tp::isWatched(tp::kTapLeaseOn));
 }
 

@@ -48,6 +48,7 @@
 #include <thread>
 #include <vector>
 
+#include "NanoLowMem.h"   // the low-memory rule (CU-BROWSER)
 #include "NanoPadLights.h"
 #include "core/Chords.h"
 #include "core/HotkeyRouter.h"
@@ -215,7 +216,19 @@ struct MirrorSlot : UinputSink::FfPassHandler {
 class Daemon : public UinputSink::FfHandler, public RouterHost {
  public:
     Daemon(const Options& o, PadSpec spec)
-        : opt_(o), spec_(std::move(spec)), open_(spec_.sources.size()), router_(spec_, this) {}
+        : opt_(o), spec_(std::move(spec)), open_(spec_.sources.size()), router_(spec_, this) {
+        // CU-BROWSER: the tab outputs are silent on a low-memory device. Read once, here;
+        // THIMSY_MEMINFO overrides the file for tests, as the capabilities read it.
+        const char* meminfo = getenv("THIMSY_MEMINFO");
+        std::string text;
+        if (FILE* f = fopen(meminfo && *meminfo ? meminfo : "/proc/meminfo", "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+            fclose(f);
+        }
+        router_.setBrowserLowMemory(android::lowmem::lowMemory(android::lowmem::memTotalKb(text)));
+    }
     ~Daemon() override { stopShaderWorker(); }
     int run();
 

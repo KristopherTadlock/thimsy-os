@@ -54,9 +54,11 @@ TEST(Replay, GoldensMatch) {
     // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad
     // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord, Merge
     // Controllers (controls.md 4.11), the drivers' code families (controls.md 5.1, OA-76 Q10) and the
-    // hotkey router with intercept as a lease (overlay.md 5.2 and section 8, PADD-ROUTER).
+    // hotkey router with intercept as a lease (overlay.md 5.2 and section 8, PADD-ROUTER), and the
+    // overlay's action request (the Quick Menu's "<Emulator> Menu" row, parity item 21).
     for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug",
-                             "merge", "xbox-faces", "chords-back", "chords-fallback", "chords-nostage", "router"}) {
+                             "merge", "xbox-faces", "chords-back", "chords-fallback", "chords-nostage", "router",
+                             "action-menu"}) {
         EXPECT_TRUE(std::find(names.begin(), names.end(), want) != names.end()) << want;
     }
     for (const std::string& n : names) {

@@ -152,7 +152,14 @@ class FakePause : public nanoplat::GamePause {
     bool closeAsksFirst() const override { return true; }
     void closeGame(const std::string&, int) override { note("closeGame"); }
     void recover() override {}
+    bool parks() const override { return true; }
+    bool park() override {
+        note("park");
+        return parkOk;
+    }
+    static std::atomic<bool> parkOk;
 };
+std::atomic<bool> FakePause::parkOk{true};
 
 // The platform's launcher: its switch answers as the session does once the stage spawned the next
 // game (the definition and the game's pid written, then ok), or fails.
@@ -177,8 +184,9 @@ class FakeLinuxLauncher : public nanolinux::launcher::LinuxLauncher {
         return Leave::NoLaunch;
     }
     nanolinux::launcher::Start start() const override { return nanolinux::launcher::Start::HandOff; }
-    bool switchFromHandshake(std::string* error) override {
-        note("switch");
+    bool switchFromHandshake(std::string* error, bool parkOld) override {
+        note(parkOld ? "switch over a park" : "switch");
+        if (parkOld && switchOk) return true;   // the session starts it once the old app is parked
         if (!switchOk) {
             if (error) *error = "the session refused next";
             return false;
@@ -311,6 +319,34 @@ TEST_F(OverlayLaunchTest, StartIsTheLaunchersSwitchAndNeverAShellCommand) {
     gLauncher->switchOk = false;
     EXPECT_FALSE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start -n x/y", &why));
     EXPECT_EQ(why, "the session refused next");
+}
+
+// Keep Running (parity item 19): a kept app is not closed for the next launch. The session has the launch
+// before the app is parked; a park that failed is a close; a refused launch parks nothing.
+TEST_F(OverlayLaunchTest, AKeptAppIsParkedOnceTheSessionHasTheNextLaunch) {
+    FakeStage stage(path_);
+    ASSERT_TRUE(stage.ok());
+    running("ppsspp", true);
+    property_set("sys.gammaos.nano.killing", "1");
+    std::string why;
+    ASSERT_TRUE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start", &why, true)) << why;
+    EXPECT_EQ(logged(), (std::vector<std::string>{"switch over a park", "park"}));
+    EXPECT_FALSE(property_get_bool("sys.gammaos.nano.killing", 0));
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("com.retroarch.aarch64", ""));
+
+    FakePause::parkOk = false;
+    ASSERT_TRUE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start", &why, true)) << why;
+    FakePause::parkOk = true;
+    // The stage notes the verb after it keeps it, so once it is noted the order below is settled.
+    EXPECT_TRUE(compat_test::eventually([] { return indexIn(logged(), "stage close") >= 0; }));
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"close"}));
+
+    gLauncher->switchOk = false;
+    const size_t before = logged().size();
+    EXPECT_FALSE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start", &why, true));
+    const std::vector<std::string> after = logged();
+    EXPECT_EQ(std::vector<std::string>(after.begin() + static_cast<long>(before), after.end()),
+              (std::vector<std::string>{"switch over a park"}));
 }
 
 TEST_F(OverlayLaunchTest, NoShellCommandReachesTheGateFromTheSwitch) {

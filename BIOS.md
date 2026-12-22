@@ -669,11 +669,11 @@ Emulators: Azahar. Optional (not listed in setup). From your own 3DS. Not needed
 
 ### Nintendo 64
 
-Emulators: M64Plus FZ, Mupen64Plus, Joey64. Required for 64DD disks (not listed in setup). Cartridges need no BIOS. Joey64 is not given the IPL by setup: pick the folder that holds it once in Joey64 (Settings > Library > BIOS > 64DD BIOS); it recognises the file by its MD5 below, and also accepts the optional USA prototype (`37c36e4286d36892a9fc70eafe4104be`) and development (`aad37b1492886b892f1821f37fd3ae34`) IPLs.
+Emulators: M64Plus FZ, Mupen64Plus, Joey64. Required for 64DD disks (not listed in setup). Cartridges need no BIOS. Joey64 is not given the IPL by setup on Android: pick the folder that holds it once in Joey64 (Settings > Library > BIOS > 64DD BIOS). On Linux, the installer puts it in Joey64's data folder (`emulator_config/joey64/bios/IPL_JPN.n64` on the games drive, the name Joey64's own import gives it), where Joey64 finds it with no pick; it recognises the file by its MD5 below, and also accepts the optional USA prototype (`37c36e4286d36892a9fc70eafe4104be`) and development (`aad37b1492886b892f1821f37fd3ae34`) IPLs.
 
 | File | Size | SHA-1 / check | MD5 | Listed | How | Installed to |
 |---|---|---|---|---|---|---|
-| `64DD_IPL.bin` 64DD IPL (Japan) | 4 MB | `bf861922dcb78c316360e3e742f4f70ff63c9bc3` | `8d3d9f294b6e174bc7b1d2fd1c727530` | no | Put it anywhere in the folder you pick (any name) | RetroArch `system/Mupen64plus/IPL.n64`; M64Plus FZ `files/64DD_IPL.bin`; M64Plus FZ's 64DD IPL setting points at it if unset |
+| `64DD_IPL.bin` 64DD IPL (Japan) | 4 MB | `bf861922dcb78c316360e3e742f4f70ff63c9bc3` | `8d3d9f294b6e174bc7b1d2fd1c727530` | no | Put it anywhere in the folder you pick (any name) | RetroArch `system/Mupen64plus/IPL.n64`; M64Plus FZ `files/64DD_IPL.bin`; M64Plus FZ's 64DD IPL setting points at it if unset; on Linux also Joey64 `emulator_config/joey64/bios/IPL_JPN.n64` |
 
 ### Nintendo DS
 
@@ -1110,14 +1110,14 @@ hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads t
 | Flycast | Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data) | microSD card/emulator_config/flycast/data |
 | DraStic | DraStic's system folder (by default its app folder, files/DraStic/system) | microSD card/emulator_config/drastic/system |
 | M64Plus FZ | Internal storage/Android/data/org.mupen64plusae.v3.fzurita/files (and its 64DD IPL setting) | unchanged |
-| Joey64 | Not touched by setup; its 64DD BIOS folder is set in Joey64 itself | unchanged |
+| Joey64 | Android: not touched by setup, its 64DD BIOS folder is set in Joey64 itself. Linux: its data folder's bios (emulator_config/joey64/bios on the card) | unchanged |
 | PPSSPP | PPSSPP's memory stick/PSP/flash0/font | microSD card/emulator_config/ppsspp/PSP/flash0/font |
 | ScummVM | ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path) | unchanged |
 | Azahar | Azahar's folder (only when one has been chosen in Azahar) | unchanged (Azahar's folder stays on internal storage) |
 | hakuX | hakuX's app folder, files/console | unchanged |
 | hakuX | hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive) | unchanged (the hard disk stays on internal storage) |
 | Vita3K | installed by Vita3K itself into its memory card folder (pref-path) | unchanged (Vita3K's folder stays on internal storage) |
-| SeedlessDS | SeedlessDS's app folder, files/SeedlessDS/system | unchanged |
+| SeedlessDS | SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system) | unchanged |
 | MAME4droid 2024 | Internal storage/Android/data/com.seleuco.mame4d2024/files/roms | unchanged |
 
 Arcade BIOS zips go to RetroArch's `system/fbneo/` (FBNeo) and `system/mame/bios/` (MAME). MAME 2003-Plus only reads BIOS zips from the folder of the game itself, so copy `neogeo.zip` / `pgm.zip` / `stvbios.zip` next to those games for it.

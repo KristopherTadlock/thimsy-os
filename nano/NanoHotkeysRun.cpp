@@ -23,6 +23,9 @@
 // RetroArch paths), so Android behaves as it did.
 
 #include "NanoHotkeys.h"
+
+#include <tuple>
+
 #include "NanoPlatform.h"
 #include "platform/seams/HotkeyPaths.h"
 
@@ -36,6 +39,7 @@ Host platformHost() {
     h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
     h.launchRoot = nanoseam::hotkeyLaunchRoot();
     h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };
+    std::tie(h.shaderImage, h.shaderFolder) = nanoseam::hotkeyShaderCopy();   // owner54-6
     h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
     h.files = [] {
         const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();

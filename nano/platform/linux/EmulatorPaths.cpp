@@ -24,6 +24,13 @@
 
 #include "platform/seams/EmulatorPaths.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <map>
 #include <memory>
 #include <mutex>
@@ -96,20 +103,31 @@ bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emu
     return runnableDefinition(defs, package, facts, root) != nullptr;
 }
 
+namespace {
+
+// Joey64's Android package; its Linux build keeps Android's relative paths under its root (JOEY64_HOME).
+constexpr const char* kJoey64Package = "com.joeysretro.joey64";
+constexpr const char* kJoey64DataStoreRel = "/files/datastore/launcher_settings.preferences_pb";
+
+}  // namespace
+
 std::string romSeedSettingsFileFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
     // The writers whose settings format the Linux build shares (SYNC54 slice 2, the owner
     // writer-list question in DECISIONS.md CU-SYNC54-7): Flycast's emu.cfg and PPSSPP's
-    // ppsspp.ini, both plain-path writers with no grant. Every other writer's file is an
-    // Android app's (a library, a DataStore, shared_prefs), so it answers "" and is inert.
+    // ppsspp.ini, both plain-path writers with no grant, and Joey64's launcher DataStore, whose
+    // Linux key takes plain paths (CU-JOEY64-LINUX-5, amending CU-SYNC54-7). Every other
+    // writer's file is an Android app's (a library, shared_prefs), so it answers "" and is inert.
     const char* want = nullptr;
+    const bool joey64 = package == kJoey64Package;
     if (package == "com.flycast.emulator") want = "emu.cfg";
     else if (package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold") want = "ppsspp.ini";
+    else if (joey64) want = "launcher_settings.preferences_pb";
     else return std::string();
     const emudefs::Definition* d = emudefs::byPackage(defs, package);
-    if (!d || d->configMain.empty() || d->configHome.empty()) return std::string();
-    const std::string& file = d->configMain;
+    if (!d || d->configHome.empty() || (!joey64 && d->configMain.empty())) return std::string();
     std::string home = d->configHome;
     while (home.size() > 1 && home.back() == '/') home.pop_back();
+    const std::string file = joey64 ? home + kJoey64DataStoreRel : d->configMain;
     // Under /storage and under the definition's own config home, the writer's file name,
     // and no ".." or empty part: the seeding edits exactly the file the definition names
     // for this emulator, never a path a definition points elsewhere.
@@ -124,6 +142,151 @@ std::string romSeedSettingsFileFor(const std::vector<emudefs::Definition>& defs,
         at = next;
     }
     return file;
+}
+
+std::string seedlessDataDirFor(const std::vector<emudefs::Definition>& defs, const emudefs::DeviceFacts& facts,
+                               const std::string& root) {
+    const emudefs::Definition* d = runnableDefinition(defs, kSeedlessPackage, facts, root);
+    if (!d) return std::string();
+    std::string home = d->configHome;
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    // Under /storage, as every Linux config home (LIBRARY-FORMAT.md 4.15): never a path a user
+    // definition points elsewhere, which Nano would then write into.
+    if (home.compare(0, 9, "/storage/") != 0 || home.find("/../") != std::string::npos
+        || home.size() < 4 || home.compare(home.size() - 3, 3, "/..") == 0)
+        return std::string();
+    return home;
+}
+
+long long seedlessPrefsVersion(const std::string& text) {
+    size_t a = 0, b = text.size();
+    while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
+    while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\n' || text[b - 1] == '\r')) b--;
+    if (a == b || b - a > 18) return -1;
+    long long v = 0;
+    for (size_t i = a; i < b; i++) {
+        if (text[i] < '0' || text[i] > '9') return -1;
+        v = v * 10 + (text[i] - '0');
+    }
+    return v;
+}
+
+void dsLayoutPlacesFor(const std::string& pkg, const std::vector<emudefs::Definition>& defs,
+                       const emudefs::DeviceFacts& facts, const std::string& root,
+                       const android::nanodsl::Screens& screens, const std::string& prefsVersion,
+                       const std::set<std::string>& running, android::nanodsl::Places* p) {
+    if (pkg != kSeedlessPackage) return;   // WatermelonDS and Azahar have no Linux definition
+    const std::string data = seedlessDataDirFor(defs, facts, root);
+    if (data.empty()) return;
+    p->screens = screens;
+    if (p->screens.mode == android::nanodsl::Mode::kDual) {   // never: one output per game on Linux
+        p->screens.mode = android::nanodsl::Mode::kDocked;
+        p->screens.second = android::nanodsl::Size{};
+    }
+    p->running = running;
+    p->seedlessData = data;
+    p->seedlessVersion = seedlessPrefsVersion(prefsVersion);
+    p->seedlessDual = false;
+    p->melonVersion = -1;
+    p->melonShader = false;
+    p->azaharShader = false;
+    p->io = plainFileIo(root);
+}
+
+namespace {
+
+bool readPlain(const std::string& full, std::string* out) {
+    const int fd = open(full.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
+        close(fd);
+        return false;
+    }
+    out->clear();
+    char buf[16384];
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
+    close(fd);
+    return n == 0;
+}
+
+// The file replaced through a temporary beside it: written, synced, renamed over. errno, 0 when done.
+int replacePlain(const std::string& full, const std::string& text, bool mustExist) {
+    struct stat st;
+    mode_t mode = 0644;
+    if (lstat(full.c_str(), &st) == 0) {
+        if (!S_ISREG(st.st_mode)) return EINVAL;   // a link or a folder is never written through
+        mode = st.st_mode & 07777;
+    } else if (mustExist) {
+        return errno;
+    }
+    const std::string tmp = full + ".thimsy-tmp";
+    unlink(tmp.c_str());
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+    if (fd < 0) return errno;
+    size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n <= 0) {
+            const int err = n < 0 ? errno : EIO;
+            close(fd);
+            unlink(tmp.c_str());
+            return err;
+        }
+        done += (size_t)n;
+    }
+    if (fchmod(fd, mode) != 0 || fsync(fd) != 0) {
+        const int err = errno;
+        close(fd);
+        unlink(tmp.c_str());
+        return err;
+    }
+    close(fd);
+    if (rename(tmp.c_str(), full.c_str()) != 0) {
+        const int err = errno;
+        unlink(tmp.c_str());
+        return err;
+    }
+    return 0;
+}
+
+}  // namespace
+
+android::nanodsl::Io plainFileIo(const std::string& root) {
+    android::nanodsl::Io io;
+    io.read = [root](const std::string& path, std::string* out) { return readPlain(root + path, out); };
+    io.write = [root](const std::string& path, const std::string& text) {
+        std::string old;
+        if (readPlain(root + path, &old) && old == text) return 0;
+        return replacePlain(root + path, text, true);
+    };
+    io.create = [root](const std::string& path, const std::string& text) {
+        return replacePlain(root + path, text, false);
+    };
+    io.isDir = [root](const std::string& path) {
+        struct stat st;
+        return stat((root + path).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    };
+    io.mkdirs = [root](const std::string& path) {
+        const std::string full = root + path;
+        for (size_t i = root.size() + 1; i <= full.size(); i++) {
+            if (i != full.size() && full[i] != '/') continue;
+            const std::string part = full.substr(0, i);
+            struct stat st;
+            if (stat(part.c_str(), &st) == 0) {
+                if (!S_ISDIR(st.st_mode)) return ENOTDIR;
+                continue;
+            }
+            if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return errno;
+        }
+        return 0;
+    };
+    return io;
+}
+
+bool romSeedPlainFoldersFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
+    return package == kJoey64Package && !romSeedSettingsFileFor(defs, package).empty();
 }
 
 std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs, bool state) {
@@ -253,6 +416,7 @@ bool romSeedWriterOnPlatform(const std::string& package) {
 std::string romSeedSettingsFile(const std::string& package) {
     return nanolinux::romSeedSettingsFileFor(defs(), package);
 }
+bool romSeedPlainFolders(const std::string& package) { return nanolinux::romSeedPlainFoldersFor(defs(), package); }
 std::string romSeedVersionNoteFile(const std::string& /*package*/) { return std::string(); }
 // Ready for seeding on Linux (review fix for #53; the firmware's test reads Android's storage and
 // bridge keys, which nothing on Linux writes, so the seeding never ran): Nano's first frame is out
@@ -273,5 +437,9 @@ bool romSeedReady() {
 // are where Nano looks when a user turns that off and leaves the folder "default".
 std::string retroarchDefaultSaveDir() { return nanolinux::retroarchDefaultDirFor(defs(), false); }
 std::string retroarchDefaultStateDir() { return nanolinux::retroarchDefaultDirFor(defs(), true); }
+
+// SeedlessDS's folder (parity-17): its definition's config.home, "" with no runnable definition.
+// dsLayoutPlaces is in DsLayoutPlaces.cpp: it measures the output, which this file does not link.
+std::string seedlessDataDir() { return nanolinux::seedlessDataDirFor(defs(), nanolinux::deviceFacts(), std::string()); }
 
 }  // namespace nanoseam

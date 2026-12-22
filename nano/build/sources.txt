@@ -214,6 +214,8 @@ platform/firmware/ExternalPads.cpp
 platform/firmware/FactoryReset.cpp
 # platform/firmware/FileOps.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/FileOps.cpp
+# platform/firmware/GameMenu.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/GameMenu.cpp
 # platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/GamePause.cpp
 # platform/firmware/HotkeyPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -294,6 +296,10 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: a workaround for Android's Bluetooth stack (its services and settings)
 NanoBtStable.cpp
+# NanoAppRefresh.cpp: owner54-7's logic (pure: apps.list, `pm path`, `pm install -r` through its Env), reached only by NanoMenuAppRefresh.cpp; host-tested in [test-unit], so its /system/bin/pm literals stay out of Linux's [core]
+NanoAppRefresh.cpp
+# NanoMenuAppRefresh.cpp: owner54-7's runner: `pm install -r` of the image's apps.list builds at the home (the firmware's Apps seam calls it); Linux updates every program with the A/B image
+NanoMenuAppRefresh.cpp
 # NanoAppSuspendClient.cpp: thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)
 NanoAppSuspendClient.cpp
 # LibretroRunner.cpp: the in-process libretro runner, until plan Phase 5
@@ -511,6 +517,7 @@ test/unit/NanoPadStandard_test.cpp
 test/unit/NanoPowerHold_test.cpp
 test/unit/NanoPrompt_test.cpp
 test/unit/NanoProvisionFile_test.cpp
+test/unit/NanoQuickEmuMenu_test.cpp
 test/unit/NanoRaConfig_test.cpp
 test/unit/NanoRescueInput_test.cpp
 test/unit/NanoRescueMenu_test.cpp

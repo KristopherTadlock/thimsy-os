@@ -914,6 +914,15 @@ bool pbReadField(const std::string& s, size_t* pos, size_t end, char tag, std::s
 }  // namespace
 
 Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why) {
+    return mergeJoey64Key(text, values, "rom_folders", why);
+}
+
+Result mergeJoey64Linux(std::string* text, const std::vector<std::string>& values, std::string* why) {
+    return mergeJoey64Key(text, values, "rom_folders_linux", why);
+}
+
+Result mergeJoey64Key(std::string* text, const std::vector<std::string>& values, const std::string& setting,
+                      std::string* why) {
     const std::string& t = *text;
     std::string out;
     bool found = false, changed = false;
@@ -931,26 +940,26 @@ Result mergeJoey64(std::string* text, const std::vector<std::string>& values, st
             *why = "a setting is not as Joey64 writes it";
             return Result::kSkip;
         }
-        if (key != "rom_folders") {
+        if (key != setting) {
             out.append(t, entryStart, pos - entryStart);   // copied byte for byte
             continue;
         }
         if (found) {
-            *why = "rom_folders is there twice";
+            *why = setting + " is there twice";
             return Result::kSkip;
         }
         found = true;
         size_t v = 0;
         std::string set;
         if (!pbReadField(value, &v, value.size(), 0x32, &set) || v != value.size()) {
-            *why = "rom_folders is not a set of folders";
+            *why = setting + " is not a set of folders";
             return Result::kSkip;
         }
         std::set<std::string> keys;
         for (size_t i = 0; i < set.size();) {
             std::string one;
             if (!pbReadField(set, &i, set.size(), 0x0a, &one)) {
-                *why = "rom_folders is not a set of folders";
+                *why = setting + " is not a set of folders";
                 return Result::kSkip;
             }
             keys.insert(sameFolderKey(one));
@@ -974,7 +983,7 @@ Result mergeJoey64(std::string* text, const std::vector<std::string>& values, st
         std::string set, value, entry;
         for (const auto& a : add) pbPutField(&set, 0x0a, a);
         pbPutField(&value, 0x32, set);
-        pbPutField(&entry, 0x0a, "rom_folders");
+        pbPutField(&entry, 0x0a, setting);
         pbPutField(&entry, 0x12, value);
         pbPutField(&out, 0x0a, entry);
         changed = true;
@@ -994,7 +1003,9 @@ const std::vector<Writer>& writers() {
         // romseed53-7: made when SeedlessDS has none (never opened, or its data cleared): it reads a missing file as an
         // empty library.
         {"com.seedlessds.app", true, false, true, mergeSeedless, nullptr, false, false, true},
-        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr},
+        // CU-JOEY64-LINUX-5: on Linux (plain folders) its DataStore's rom_folders_linux, absolute paths, no grant.
+        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr, false, false, false, false, 0,
+         mergeJoey64Linux},
         // Flycast's emu.cfg is in its home folder, which the device finds (fileOf); plain paths, no grant.
         {kFlycastPkg, false, true, false, mergeFlycast, nullptr, true},
         // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt), which the device finds (fileOf); plain
@@ -1019,6 +1030,22 @@ std::string retroarchSeedFile(bool ready, const std::string& defaultConfig, cons
     const std::string& cfg = launchConfig.empty() ? defaultConfig : launchConfig;
     if (cfg.empty()) return std::string();
     return raw ? raw(cfg) : cfg;
+}
+
+const Writer* writerFor(const std::string& pkg, const std::function<bool(const std::string&)>& plainFolders,
+                        Writer* scratch) {
+    const Writer* w = nullptr;
+    for (const auto& x : writers())
+        if (pkg == x.pkg) w = &x;
+    if (!w || !w->mergePlain || !plainFolders || !plainFolders(pkg)) return w;
+    *scratch = *w;
+    scratch->needsGrant = false;   // the platform's own files: nothing to grant
+    scratch->uri = false;          // absolute paths
+    scratch->shared = true;        // edited in place, its owner and mode kept (as Flycast's emu.cfg on Linux)
+    scratch->merge = w->mergePlain;
+    scratch->mergeAt = nullptr;
+    scratch->create = false;       // its first-run seed (or the emulator) makes it
+    return scratch;
 }
 
 bool hasWriter(const std::string& pkg) {
@@ -1371,9 +1398,8 @@ std::vector<Report> sync(const Env& env, const std::vector<Seed>& seeds) {
         }
     for (const Seed* sp : order) {
         const Seed& seed = *sp;
-        const Writer* w = nullptr;
-        for (const auto& x : writers())
-            if (seed.pkg == x.pkg) w = &x;
+        Writer plain;
+        const Writer* w = writerFor(seed.pkg, env.plainFolders, &plain);
         if (!w || seed.folders.empty()) continue;
         if (!env.installed(seed.pkg)) {
             Report r;

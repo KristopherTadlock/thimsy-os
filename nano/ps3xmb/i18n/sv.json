@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Tangentprofil %s",
  "Macros not shown": "Makron visas inte",
  "Joey64's controls file could not be read": "Joey64:s kontrollfil kunde inte läsas",
+ "%s's settings file could not be read": "Inställningsfilen för %s kunde inte läsas",
  "Mapping read from DraStic profile 1 (assumed)": "Tilldelning läst från DraStic-profil 1 (antaget)",
  "Mapping: %s": "Tilldelning: %s",
  "No reader for %s": "Ingen läsare för %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "Anger lösenordet...",
  "File transfer restarts: the copy in progress stops": "Filöverföringen startar om: den pågående kopieringen avbryts",
  "Log in over SSH with the password or key you set, through the USB cable.": "Logga in via SSH med lösenordet eller nyckeln du angav, genom USB-kabeln.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter.",
+ "%s Menu": "%s-meny"
 }

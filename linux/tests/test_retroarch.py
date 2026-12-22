@@ -50,6 +50,7 @@ EXPECTED_PATCHES = {
     "0005-drm-open-the-card-through-the-Dual-Screen-lease.patch": (
         ("gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers/drm_gfx.c",
          "gfx/drivers_context/drm_ctx.c"), "CU-DUAL-8"),
+    "0006-command-THIMSY_ROTATION.patch": ("command.c", "ORIENT-APP-3"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -134,6 +135,19 @@ class Patches(unittest.TestCase):
     def added(self, name: str) -> str:
         return "\n".join(ln[1:] for _, hunks in parse_patch(read(PATCHES / name))
                          for *_, body in hunks for ln in body if ln.startswith("+"))
+
+    def test_live_rotation_command(self):
+        # Parity item 20 (ORIENT-APP-3): THIMSY_ROTATION <0-3> sets video_rotation and re-applies
+        # it composed with the core's rotation, as patch 0002 does; Nano's turnLive sends it.
+        added = self.added("0006-command-THIMSY_ROTATION.patch")
+        self.assertIn('strncmp(tok, "THIMSY_ROTATION", 15) == 0', added)
+        self.assertIn("rotation >= 0 && rotation <= 3", added)
+        self.assertIn("settings->uints.video_rotation = (unsigned)rotation;", added)
+        self.assertIn("video_driver_set_rotation(retroarch_get_rotation());", added)
+        ((_, hunks),) = parse_patch(read(PATCHES / "0006-command-THIMSY_ROTATION.patch"))
+        self.assertEqual(hunks[0][4][0], " static void command_parse_sub_msg(command_t *handle, const char *tok)")
+        # The verb the stage passes on (thimsy-stage's validRaCommand: upper-case name, ASCII args).
+        self.assertRegex("THIMSY_ROTATION 3", r"^[A-Z0-9_]+ [ -~]*$")
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")
@@ -251,6 +265,69 @@ class Recipe(unittest.TestCase):
             self.assertTrue((PRESETS / name).is_file(), name)
         # mods/retroarch-shaders keeps only Thimsy's two presets (RA-PATCH's brief).
         self.assertEqual(names, {p.name for p in PRESETS.iterdir()})
+
+
+class ThimsyShaders(unittest.TestCase):
+    """SYNC56 (owner54-6, CU-SYNC56-7): Thimsy's sharp-bilinear-simple, the files Android ships
+    (mods/shaders/thimsy, mods/54-shaders.sh), packed by build.sh and installed by the recipe in
+    shaders_glsl/thimsy (shaders_slang/thimsy with the slang half), where the hotkey profiles' Linux
+    rules name them."""
+
+    SRC = REPO / "mods" / "shaders" / "thimsy"
+    GLSLP = "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp"
+
+    def setUp(self):
+        self.mk = read(RECIPE / "retroarch.mk")
+
+    def test_build_packs_the_androids_files(self):
+        build = read(BUILD_SH)
+        self.assertRegex(build, r"(?m)^archive - emulator-shaders mods/shaders/thimsy$")
+        m = re.search(r"(?m)^RETROARCH_SHADERS_TARBALL = (.*)$", self.mk)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1),
+                         "$(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/emulator-shaders-$(THIMSY_GIT_SHA).tar.gz")
+        # Android installs the same four files from the same folder.
+        android = read(REPO / "mods" / "54-shaders.sh")
+        self.assertIn('SRC="$MODS/shaders/thimsy"', android)
+        for f in ("sharp-bilinear-simple.glslp", "sharp-bilinear-simple.slangp",
+                  "shaders/sharp-bilinear-simple.glsl", "shaders/sharp-bilinear-simple.slang"):
+            self.assertTrue((self.SRC / f).is_file(), f)
+            self.assertIn(f, android)
+
+    def test_recipe_installs_both_halves(self):
+        glsl = re.search(r"(?ms)^define RETROARCH_INSTALL_THIMSY_SHADERS\n(.*?)^endef", self.mk).group(1)
+        self.assertIn("$(RETROARCH_SHADERS_TARBALL)", glsl)
+        self.assertIn("$(@D)/thimsy-shaders/sharp-bilinear-simple.glslp \\\n"
+                      "\t\t$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", glsl)
+        self.assertIn("$(@D)/thimsy-shaders/shaders/sharp-bilinear-simple.glsl \\\n"
+                      "\t\t$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/shaders/sharp-bilinear-simple.glsl", glsl)
+        slang = re.search(r"(?ms)^ifeq \(\$\(BR2_PACKAGE_RETROARCH_SLANG\),y\)\n"
+                          r"define RETROARCH_INSTALL_THIMSY_SLANG_SHADERS\n(.*?)^endef", self.mk).group(1)
+        self.assertIn("shaders_slang/thimsy/sharp-bilinear-simple.slangp", slang)
+        self.assertIn("shaders_slang/thimsy/shaders/sharp-bilinear-simple.slang", slang)
+        install = re.search(r"(?ms)^define RETROARCH_INSTALL_TARGET_CMDS\n(.*?)^endef", self.mk).group(1)
+        # After the shader sets (which empty their folders first).
+        self.assertLess(install.index("RETROARCH_INSTALL_SHADER_SET,$(RETROARCH_GLSL_SHADERS)"),
+                        install.index("$(RETROARCH_INSTALL_THIMSY_SHADERS)"))
+        self.assertIn("$(RETROARCH_INSTALL_THIMSY_SLANG_SHADERS)", install)
+
+    def test_the_preset_names_the_shader_beside_it(self):
+        p = preset(self.SRC / "sharp-bilinear-simple.glslp")
+        self.assertEqual(p["shaders"], "1")
+        self.assertEqual(p["shader0"], "shaders/sharp-bilinear-simple.glsl")
+        self.assertTrue((self.SRC / p["shader0"]).is_file())
+        self.assertEqual(p["filter_linear0"], "true")
+
+    def test_the_overlay_rules_name_the_installed_preset(self):
+        overlay = json.loads(read(REPO / "mods" / "hotkeys" / "linux" / "retroarch.json"))
+        named = [r for r in overlay["provision"] if "requires" in r]
+        self.assertEqual(len(named), 2)
+        for r in named:
+            self.assertEqual(r["requires"]["file"], self.GLSLP)
+        glslp, = [r for r in overlay["provision"] if r.get("onceFile")]
+        self.assertEqual(glslp["template"], '#reference "%s"\n' % self.GLSLP)
+        # The installed path is the recipe's: RETROARCH_SHADER_DIR is /usr/share/retroarch/shaders.
+        self.assertIn("RETROARCH_SHADER_DIR = $(TARGET_DIR)/usr/share/retroarch/shaders", self.mk)
 
 
 class Assets(unittest.TestCase):

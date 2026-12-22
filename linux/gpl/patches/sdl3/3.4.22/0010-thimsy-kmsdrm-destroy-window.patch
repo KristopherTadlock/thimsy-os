@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
 Thimsy-Provenance: written for Thimsy (Linux GPU drivers, 2026-12-22; docs/linux/DECISIONS.md CU-GPU-LINUX-6); run on vkms on GitHub Actions, not yet on a device
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 9/9] kmsdrm: destroy a window without touching freed memory
+Subject: [PATCH 10/10] kmsdrm: destroy a window without touching freed memory
 
 A page flip's event carries a pointer into the window's data, and
 KMSDRM_DestroySurfaces has its wait for the last flip commented out

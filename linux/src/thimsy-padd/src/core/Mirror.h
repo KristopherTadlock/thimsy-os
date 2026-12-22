@@ -80,6 +80,8 @@ class Mirror {
 
     void setIntercept(bool on, std::vector<OutEvent>* out);
     bool intercept() const { return intercept_; }
+    // A parked game coming back (Keep Running): as Merger::releaseHeld.
+    void releaseHeld(std::vector<OutEvent>* out);
     void setSwap(bool on, std::vector<OutEvent>* out);
     // A hotkey chord that takes the triggers started or ended (core/Chords.h's triggerChord,
     // through the Router): a trigger axis it takes goes to rest, or comes back, in one batch.

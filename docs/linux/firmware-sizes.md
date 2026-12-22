@@ -522,3 +522,12 @@ and 8.
 - The FAT rule: the installer's `installer/engine/crates/thimsy-engine/src/fatpack.rs`
   (branch `step/linux-cfw`) and `linux/tools/catalog.py` `fat_geometry`.
 - The decisions: DECISIONS.md, OA-61, OA-62 and OA-63.
+
+## Browser (parity item 18, 2026-12-20)
+
+WPE WebKit, Cog and their GStreamer subset join every tier's root
+(`linux/configs/fragments/features/web-browser.fragment`, CU-BROWSER). No
+Buildroot build has run yet, so the root size against the 1 GiB EROFS slot
+is **not yet measured**; the first build records it here, and if the root
+does not fit, the fallback is the Buildroot recipes with multimedia off,
+recorded as a parity gap.

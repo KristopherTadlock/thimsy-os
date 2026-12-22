@@ -57,7 +57,7 @@ const std::vector<Row> kRows = {
      "Recognised by its contents. MAME 2003-Plus reads it from the game's folder."},
     {"pgm", SEC_SOME_GAMES, true, "PGM", "FBNeo, MAME, MAME 2003-Plus", "PGM games", "Recognised by its contents."},
     {"qsound", SEC_SOME_GAMES, true, "CPS-2", "MAME", "CPS-2 games in MAME", "Recognised by its contents."},
-    {"64dd", SEC_SOME_GAMES, false, "Nintendo 64", "M64Plus FZ, Mupen64Plus", "64DD disks", ""},
+    {"64dd", SEC_SOME_GAMES, false, "Nintendo 64", "Joey64, M64Plus FZ, Mupen64Plus", "64DD disks", ""},
     {"3dokanji", SEC_SOME_GAMES, false, "3DO", "Opera", "Japanese games that use Kanji fonts", ""},
     // Optional
     {"psx", SEC_OPTIONAL, true, "PlayStation", "Beetle PSX HW, SwanStation, PCSX ReARMed", "", "Much better compatibility; recommended."},
@@ -175,7 +175,11 @@ const std::vector<File> kFiles = {
     File{"qsound", "qsound.zip", "QSound sound chip", MATCH_ZIPSET, 0, 0, "", "", REC_ALL, {RA("mame/bios/qsound.zip")}},
 
     F("64dd", "64DD_IPL.bin", "64DD IPL (Japan)", 4194304, "bf861922dcb78c316360e3e742f4f70ff63c9bc3", "8d3d9f294b6e174bc7b1d2fd1c727530", REC_ALL,
-      RA("Mupen64plus/IPL.n64"), S(SLOT_MUPEN, "", SLOTF_PREF_64DD)),
+      RA("Mupen64plus/IPL.n64"), S(SLOT_MUPEN, "", SLOTF_PREF_64DD),
+      // Joey64: the name its own import gives the Japan IPL (BiosImport.kt), in its data folder's bios/, which it
+      // copies to the core's system folder before a disk starts. Only where the layout fixes that folder (Linux's
+      // definition); on Android Joey64 asks for the file itself (joey64-4), so nothing is said there.
+      S(SLOT_JOEY64, "IPL_JPN.n64", SLOTF_LAYOUT_ONLY)),
 
     F("3dokanji", "panafz1-kanji.bin", "Panasonic FZ-1 Kanji ROM", 933636, "acd39a8fee1b9d2950d5ab447846c11fb31af63e", "b8dc97f778a6245c58e064b0312e8281", REC_ALL, RA("")),
     F("3dokanji", "panafz1j-kanji.bin", "Panasonic FZ-1J Kanji ROM", 1048576, "884515605ee243577ab20767ef8c1a7368e4e407", "c23fb5d5e6bb1c240d02cf968972be37", REC_ALL, RA("")),
@@ -874,6 +878,7 @@ const char* slotPackage(int kind) {
         case SLOT_MAME4DROID: return "com.seleuco.mame4d2024";
         case SLOT_HAKUX_C: return "com.rfandango.haku_x";
         case SLOT_YABA2: return "org.devmiyax.yabasanshioro2";
+        case SLOT_JOEY64: return "com.joeysretro.joey64";
         default: return "";
     }
 }
@@ -896,6 +901,7 @@ const char* slotAppName(int kind) {
         case SLOT_MAME4DROID: return "MAME4droid 2024";
         case SLOT_HAKUX_C: return "hakuX";
         case SLOT_YABA2: return "YabaSanshiro 2";
+        case SLOT_JOEY64: return "Joey64";
         default: return "";
     }
 }
@@ -915,10 +921,11 @@ const char* slotWhere(int kind) {
         case SLOT_AZAHAR: return "Azahar's folder (only when one has been chosen in Azahar)";
         case SLOT_HAKUX: return "hakuX's app folder, files/console";
         case SLOT_VITA3K: return "installed by Vita3K itself into its memory card folder (pref-path)";
-        case SLOT_SEEDLESSDS: return "SeedlessDS's app folder, files/SeedlessDS/system";
+        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
         case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
         case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
         case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";
+        case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
         default: return "";
     }
 }
@@ -941,6 +948,19 @@ const char* slotWhereMoved(int kind) {
         case SLOT_MAME4DROID: return "unchanged";
         case SLOT_HAKUX_C: return "unchanged";   // hakuX's hard disk stays on internal storage (hakuxhdd-1)
         case SLOT_YABA2: return "unchanged";
+        case SLOT_JOEY64: return "unchanged";
+        default: return "";
+    }
+}
+
+const char* slotLayoutName(int kind) {
+    switch (kind) {
+        case SLOT_RA: case SLOT_RA_FOLDER: return "retroarch";
+        case SLOT_PPSSPP_FONT: return "ppsspp_font";
+        case SLOT_DRASTIC: return "drastic";
+        case SLOT_SCUMMVM: return "scummvm";
+        case SLOT_FLYCAST: return "flycast";
+        case SLOT_JOEY64: return "joey64";
         default: return "";
     }
 }

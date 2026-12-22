@@ -24,12 +24,25 @@
         "first_frame_timeout_s": 30,
         "close": {"step": "sigterm", "grace_ms": 4000},
         "exit_key": "hotkey+start"
+      },
+      {
+        "id": "app",
+        "argv": ["/usr/bin/ppsspp", "--fullscreen"],
+        "env": {"HOME": "/storage"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 30,
+        "close": {"step": "sigterm", "grace_ms": 4000},
+        "exit_key": "hotkey+start"
       }
     ]
   },
   "notes": [
     "linux/package/ppsspp installs PPSSPPSDL as /usr/share/ppsspp/PPSSPPSDL with /usr/bin/ppsspp linking to it.",
     "With HOME=/storage, PPSSPP's SDL build keeps its memory stick in /storage/.config/ppsspp (LIBRARY-FORMAT.md 4.18, verify the path at the first run).",
-    "--fullscreen is PPSSPP's SDL flag as remembered (verify at the first run)."
+    "--fullscreen is PPSSPP's SDL flag as remembered (verify at the first run).",
+    "The \"app\" entry starts PPSSPP with no game, its own game browser, for its Applications entry (parity item 19, Q6): the Keep Running row there and on its games share the package key."
   ]
 }

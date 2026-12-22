@@ -30,6 +30,20 @@
 //      launch, waits for the cgroup to empty (the game's DRM fd closes with it), removes the
 //      cgroups, clears the keys and lets Nano come back.
 //
+// Keep Running in Background (parity item 19, docs/linux/design/parity-19-keep-running.md; session.md
+// "Parked launches"): a launch whose package is on persist.gammaos.nano.background_pkgs, on an image
+// with the keep-running marker and MemTotal above the low-memory cutoff (NanoLowMem.h), and with
+// display leases working, gets its own lease of the panel (the module is master, the lessor). When its
+// stage reports `parked` (the overlay's way home, the game frozen) the lease is revoked, master dropped
+// and Nano comes back while the launch stays: parked, frozen, its cgroups and processes kept, its
+// game at oom_score_adj 900. `launch:resume:<n>` brings it back with a new lease (passed with `unpark`);
+// `launch:replace:<n>` closes it by its ladder, waits for it to end, then starts launch.json. Any number
+// may be parked beside the active launch. A launch from the Quick Menu over a kept app (`next:park`)
+// starts when that app has parked, and one of a parked app (`next`) brings it back once the game in
+// front has closed, both without Nano in between. Memory pressure (PSI, or MemAvailable without it)
+// ends the oldest, at most one a second; a power-off closes them all with the active one; a sleep
+// leaves them frozen. Parked launches are listed in sys.thimsy.launch.parked and /run/thimsy/parked.json.
+//
 // Without thimsy-stage the module forks the game itself (step 3 with no stage: /dev/null and the
 // game log for its stdio, no overlay socket) and freezes its cgroup itself at a sleep: the old
 // direct path, for images built without the stage. Nano's own fork (LAUNCH-NANO's test switch: it
@@ -52,11 +66,20 @@
 #include "core/Accounts.h"
 #include "core/Module.h"
 #include "thimsy/json.h"
+#include "thimsy/kms.h"
 
 namespace thimsy {
 namespace session {
 
 std::unique_ptr<Module> makeLaunchModule();
+
+// The card for Keep Running's leases (the DualScreen module's own is DualScreenIo): injectable, so the
+// tests drive the module on testing/fake_kms.h.
+struct LaunchIo {
+    std::function<int(const std::string& path)> open;   // read-write, close-on-exec; -1 with errno
+    kms::IoctlFn ioctl;
+};
+std::unique_ptr<Module> makeLaunchModuleWith(LaunchIo io);
 
 namespace launch {
 
@@ -88,6 +111,8 @@ constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
 constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
+// "1" while the launch is a browser (CU-BROWSER), from the definition's "browser": true.
+constexpr const char* kKeyGameBrowser = "sys.thimsy.game.browser";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
 // Quick Resume (parity-07): Nano's prime, and the record that its state was saved at the close.
 constexpr const char* kKeyQrPrepared = "persist.gammaos.nano.qr_prepared";
@@ -96,6 +121,27 @@ constexpr const char* kKeyQrClosed = "persist.thimsy.qr.closed";
 // launch; nano/platform/linux/Launcher.cpp), "0" otherwise; only then can a graceful close save.
 constexpr const char* kKeyLaunchAutosave = "sys.thimsy.launch.autosave";
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN).
+constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
+// Keep Running (parity item 19): the parked launches, "<n>:<package>" comma-separated, oldest first,
+// and the same with their definitions and content in parked.json (Nano's Launcher reads it).
+constexpr const char* kKeyParked = "sys.thimsy.launch.parked";
+// Nano's guard while its overlay switches apps ("1"); the overlay ends with its stage before it could
+// clear it when the switch goes through a park.
+constexpr const char* kKeyKilling = "sys.gammaos.nano.killing";
+constexpr const char* kParkedJson = "/run/thimsy/parked.json";
+// "1" while this image keeps apps behind the home (the marker, and MemTotal above the cutoff), for
+// padd's Back hold; the session publishes it at start.
+constexpr const char* kKeyKeepRunning = "sys.thimsy.keep_running";
+// thimsy-session's keep-running marker (BR2_PACKAGE_THIMSY_SESSION_KEEPRUN; Cap::KeepRunning's).
+constexpr const char* kKeepRunningMarker = "/usr/share/thimsy/features/keep-running";
+// The DualScreen module's probe: "1" when display leases work on the card.
+constexpr const char* kKeyLeasesWork = "sys.thimsy.display.leases";
+constexpr const char* kMeminfo = "/proc/meminfo";
+constexpr const char* kPressureMemory = "/proc/pressure/memory";
+// The stage's socket, which a kept game's plane hook asks for its new lease after a resume.
+constexpr const char* kStageSock = "/run/thimsy/stage.sock";
+constexpr const char* kStageSockEnv = "THIMSY_STAGE_SOCK";
 
 // ---- Users, limits and times -------------------------------------------------------------------
 
@@ -124,6 +170,14 @@ constexpr int kReapPollMs = 100;         // while a launch's processes die
 constexpr int kReapSlowPollMs = 1000;    // after kReapWarnMs
 constexpr int kReapWarnMs = 10000;       // overlay.md 8: an unkillable game
 constexpr int kLeftoverWaitMs = 800;     // at start: a leftover launch's processes die (start stays < 1 s)
+// Keep Running (parity item 19).
+constexpr int kParkedOomAdj = 900;             // Android's lowest cached-app adj
+constexpr int kEvictGapMs = 1000;              // at most one eviction a second
+constexpr int kMemPollMs = 1000;               // MemAvailable's poll without CONFIG_PSI
+// MemAvailable under which the oldest parked launch is ended, without PSI. A guess (device check 6).
+constexpr long kEvictAvailableKb = 102400;
+// AOSP lmkd's partial-stall default: 200 ms of some-stall in a 1 s window. A guess (device check 6).
+constexpr const char* kPsiTrigger = "some 200000 1000000";
 
 // ---- launch.json -------------------------------------------------------------------------------
 
@@ -142,7 +196,9 @@ struct Spec {
     int rotation = 0;              // 0, 90, 180 or 270
     std::string cwd;               // the game's working directory; "" leaves the session's
     std::string rom;
+    bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
     std::map<std::string, std::string> extra;   // every top-level string field
+    std::string text;                           // launch.json itself (writeSpecBack)
 };
 
 // Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
@@ -164,7 +220,7 @@ std::vector<std::string> definitionDirs(bool safeMode);
 // Fills the spec's kind from the definition and checks it: a launch.json kind that the definition
 // contradicts is refused, a port needs a definition that says "port" (OA-45), safe mode starts no
 // port, and the kind must be known. Defaults hook by kind (retroarch: linked; others: preload).
-bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool safeMode, std::string* err);
+bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool defBrowser, bool safeMode, std::string* err);
 
 // The GameInfo the game-environment contributions see (core/Module.h).
 GameInfo gameInfoOf(const Spec& spec);
@@ -209,11 +265,21 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
 //                      thaw-failed sleep <why> | closed graceful | closed term | closed killed
 //                      (how the session's `close` ended; `close now` sends none)
+//                      parked (Keep Running: the game is frozen, the overlay and rescue stopped) |
+//                      unparked | unpark-failed <why>
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
 //                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep |
-//                      close | close now (the session's power-off or reboot, Module::closeGame)
+//                      close | close now (the session's power-off or reboot, Module::closeGame) |
+//                      unpark (with the game's new display lease, or none)
 
 constexpr int kChannelVersion = 1;
+// Keep Running: a replace waits this long for the parked launch's ladder (the stage's 3 s + 3 s and
+// cgroup.kill, kStageCloseWaitMs) and a margin, then kills what is left and starts the new launch.
+constexpr Ms kReplaceWaitMs = 10000;
+// `next:park`: the running launch's park comes within the stage's 500 ms, its close (when the freeze
+// failed) within the ladder's kStageCloseWaitMs; past this the launch that waited is dropped.
+constexpr Ms kThenWaitMs = 10000;
+
 // The session closes the game (STAGE-2, W40-D1): the stage's ladder, or Close Game's kill at once.
 constexpr const char* kCloseVerb = "close";
 constexpr const char* kCloseNowVerb = "close now";
@@ -223,17 +289,36 @@ constexpr const char* kCloseNowVerb = "close now";
 constexpr Ms kStageCloseWaitMs = 7000;
 constexpr Ms kStageCloseNowWaitMs = 1000;
 
-enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Invalid };
+enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Parked, Unparked, UnparkFailed, Invalid };
 
 struct ChanIn {
     ChanKind kind = ChanKind::Invalid;
     int version = 0;   // Hello
     // Spawn: the names in order ("stdin", "stdout", "stderr"; each at most once).
     std::vector<std::string> names;
-    std::string why;   // FreezeFailed, ThawFailed, NextFailed; Invalid: what was wrong; Closed: graceful|term|killed
+    std::string why;   // FreezeFailed, ThawFailed, NextFailed, UnparkFailed; Invalid: what was wrong; Closed: graceful|term|killed
 };
 
 ChanIn parseChannel(std::string_view packet);
+
+// ---- Keep Running (parity item 19) -------------------------------------------------------------
+
+// Whether this image keeps apps behind the home: the marker, and /proc/meminfo's MemTotal above
+// Android's cutoff (NanoLowMem.h: an unreadable MemTotal counts as low memory).
+bool keepRunningHere(bool marker, const std::string& meminfo);
+
+struct ParkedEntry {
+    int n = 0;
+    std::string definition;
+    std::string package;   // launch.json's "package", else the definition's id
+    std::string rom;
+    Ms parkedAt = 0;
+};
+// sys.thimsy.launch.parked's value and parked.json's text (a JSON array, oldest first).
+std::string parkedKey(const std::vector<ParkedEntry>& entries);
+std::string parkedJson(const std::vector<ParkedEntry>& entries);
+// "resume:<n>" or "replace:<n>": the parked launch's number; 0 for anything else.
+int parkedArg(const std::string& arg, const char* verb);
 // "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.
 std::string exitedMessage(pid_t pid, int waitStatus);
 

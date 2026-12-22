@@ -219,6 +219,14 @@ struct GameFacts {
     // Dual-Stack Display's packages (persist.gammaos.dualstack.pkgs, NanoPkgList.h): a game whose
     // package is here spans both panels of a two-panel device (DUAL-PANEL-c, CU-DUAL-PANEL-8).
     std::vector<std::string> dualStack;
+    // Per-app Screen Orientation's resolved token for this launch (parity item 20,
+    // NanoOrientToken.h): set by prepareRun from the plan's package, since gameFactsNow does not
+    // know it. "" (not resolved, as in a bare gameFactsNow) turns nothing beyond the panel.
+    std::string orientToken;
+    // The accelerometer's turn now (display::kAccelTurnKey, the session's Accel module, IIO-ACCEL):
+    // what a token of "auto" turns by (orienttoken::turnFor). Anything but 90, 180 or 270 (no
+    // sensor, nothing published) is Landscape, as the home's Auto reads then.
+    int accelTurn = 0;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -284,6 +292,7 @@ struct LaunchPlan {
     std::string rotationFile;
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
+    bool browser = false;             // a browser definition (CU-BROWSER): launch.json says so
     bool retroarch = false;           // RetroArch: the append config is written
     bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
     bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
@@ -301,6 +310,11 @@ struct PlanContext {
     android::nanoemudefs::DeviceFacts facts;
     bool quickResume = false;         // parity-07: mQuickResumeEnabled, as the Launcher read it
     bool resumeLoad = false;          // parity-07: sys.thimsy.launch.resume was 1 (one-shot)
+    // A browser launch (CU-BROWSER): the intent file nanoWriteUrlLaunch wrote, read when the
+    // request's intent is "file"; the chosen search engine's key
+    // (persist.gammaos.nano.search_engine).
+    std::string intentFile = "/data/system/nano_launch_intent.txt";
+    std::string searchEngine;
 };
 
 // The launch for `request`:
@@ -317,7 +331,11 @@ struct PlanContext {
 // definition's), {append}, {card}. With no ROM, a token that is only a {file.*} placeholder is left
 // out; with no core, a token that is only {core.path} is left out with the option token before it
 // ("-L"). Any other placeholder with no value refuses the launch. False with *error: no definition,
-// not shown here, a core path that names no core, a placeholder with no value. Reads no keys; reads
+// not shown here, a core path that names no core, a placeholder with no value. A browser
+// definition with intent "file" reads the intent file's -d URL into {url} (http, https and about
+// only, at most 8 KB, no control characters; anything else refuses the launch), and its env gains
+// THIMSY_SEARCH_URL and THIMSY_HOME_URL (the rotation is the session's THIMSY_PANEL_ROTATION,
+// from launch.json). Reads no keys; reads
 // the ROM's first 4 KB only when the template uses {file.content}.
 bool planFor(const nanoplat::LaunchRequest& request, const std::vector<android::nanoemudefs::Definition>& defs,
              const PlanContext& context, LaunchPlan* plan, std::string* error);
@@ -370,6 +388,26 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
                        std::string* error);
 
+// Keep Running in Background (KEEPRUN, parity item 19): what a start does when thimsy-session has a
+// launch of the same package parked behind the home (/run/thimsy/parked.json, linux/docs/session.md
+// "Parked launches": an array of {n, definition, package, rom, parked_at}). Resume: the same package
+// with the same content, or a start with no content (an app, or a standalone from Applications), as
+// Android's warm start. Replace: the same package with other content; Android hands the running app
+// the new intent, which no Linux program can take, so the session closes the parked one by its
+// definition's ladder (it saves as at any quit), then launches. Launch: nothing of the package is
+// parked (another package's parked launch stays parked). The newest matching entry wins.
+struct ParkedChoice {
+    enum class Kind { Launch, Resume, Replace };
+    Kind kind = Kind::Launch;
+    int n = 0;   // the parked launch's number (Resume, Replace)
+};
+ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom);
+// The session request for a choice: kLaunchVerb, or kLaunchVerb + ":resume:<n>" / ":replace:<n>" (the
+// Launch module owns the "launch" prefix, so its argument is "resume:<n>").
+std::string parkedVerb(const ParkedChoice& choice);
+// The session's list of parked launches, under Options::runDir.
+extern const char kParkedJsonFile[];
+
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
 // first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,
@@ -380,9 +418,15 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 // in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),
 // else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
-// launch.json's rotation: 0 on a monitor (onMonitor), else the panel's (90, 180 or 270; anything else
-// is 0).
+// launch.json's rotation: 0 on a monitor (onMonitor, never turned), else the panel's rotation plus
+// the orient token's turn (parity item 20; "auto" takes facts.accelTurn, read at the launch, not
+// followed after it), normalized to 0, 90, 180 or 270.
 int launchRotation(const GameFacts& facts);
+// The token for a launch of `package` (launch.json's package): an app launch (kind "app") resolves
+// rule 3, a ROM launch rule 4 (its emulator package's entry, else Nano's setting), Force
+// Orientation above both. Reads persist.gammaos.nano.orientation/.orient_mode and
+// /data/system/nano_app_orient.json (THIMSY_APP_ORIENT_FILE overrides the path, for tests).
+std::string orientTokenFor(const std::string& package, bool appLaunch);
 
 // A config rotation's settings (W40-D2e, DECISIONS.md CU-W40-D2-7): the plan's values for
 // `rotation` (launchRotation's degrees) as provision rules, one ini set rule a section in the
@@ -456,8 +500,10 @@ class LinuxLauncher : public nanoplat::Launcher {
     virtual Start start() const = 0;
     // Parity item 4: start the committed launch as the running launch's next game (the overlay
     // worker, after close keep). launch() + prepareRun + launch.json as handOff, but "next" and
-    // wait for its answer; any failure sends stage "close" and returns false.
-    virtual bool switchFromHandshake(std::string* error) = 0;
+    // wait for its answer; any failure sends stage "close" and returns false. parkOld (Keep Running):
+    // the running app is kept, so "next:park" is sent, answered at once: the session starts the launch
+    // once the caller has parked that app. A failure then leaves the app alone.
+    virtual bool switchFromHandshake(std::string* error, bool parkOld = false) = 0;
 };
 
 // `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
@@ -471,7 +517,7 @@ LinuxLauncher* linuxLauncher();
 // Either way kAppLaunchedKey is then "1" (Nano's launch site ends the menu, and Nano exits).
 void launchFromHandshake(const controlkeys::LaunchRequest& handshake);
 // The installed launcher's switchFromHandshake; false when it is not Linux's.
-bool switchFromHandshake(std::string* error);
+bool switchFromHandshake(std::string* error, bool parkOld = false);
 
 // Polls `launcher` every pollMs until its child has ended; the child's end, or nullopt when there
 // was no child.

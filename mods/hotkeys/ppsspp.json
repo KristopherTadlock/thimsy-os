@@ -35,6 +35,16 @@
         "Fast-forward": "1-136,0-136",
         "Rewind": "1-137,0-137"
       }
+    },
+    {
+      "file": "${sdcard}/PSP/SYSTEM/ppsspp.ini",
+      "format": "ini",
+      "section": "PostShaderList",
+      "mode": "once",
+      "always": true,
+      "values": {
+        "PostShader1": "UpscaleSharpBilinear"
+      }
     }
   ]
 }

@@ -55,6 +55,12 @@ class FakeGamePause : public nanoplat::GamePause {
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
     }
     void stopping() override { event("pause", "\"op\":\"stopping\""); }
+    // Keep Running (KEEPRUN): recorded, and answered as the firmware answers (no stage to freeze the
+    // app), so the host's keep paths stay Android's (the restart over the live app).
+    bool park() override {
+        event("pause", "\"op\":\"park\"");
+        return false;
+    }
     void resumeKept() override {
         held_ = false;
         event("pause", "\"op\":\"resume_kept\"");
@@ -69,6 +75,10 @@ class FakeGamePause : public nanoplat::GamePause {
     }
     // Close asks first, as on both builds (DECISIONS.md OA-80).
     bool closeAsksFirst() const override { return true; }
+    bool turnLive(const std::string& token) override {
+        event("pause", "\"op\":\"turn_live\",\"token\":" + jsonQuote(token));
+        return true;
+    }
     void closeGame(const std::string& package, int pid) override {
         event("pause", "\"op\":\"close_game\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
                                std::to_string(pid));

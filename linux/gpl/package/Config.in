@@ -4,4 +4,7 @@
 
 menu "Thimsy (ported from GPL sources)"
 	source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/thimsy-ffmpeg/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/thimsy-wpewebkit/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/thimsy-gst1-libav/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/thimsy-cog/Config.in"
 endmenu

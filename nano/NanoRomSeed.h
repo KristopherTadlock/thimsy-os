@@ -181,6 +181,12 @@ Result mergeVersionNote(std::string* text, int code, std::string* why);
 // Joey64's launcher_settings.preferences_pb (an androidx DataStore, a protobuf): the string set rom_folders, one
 // tree URI each. Every other setting is copied as it was; a file that is not a settings file is left alone.
 Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why);
+// The same file's string set `key`: mergeJoey64 is key "rom_folders" (Android's tree URIs); Linux's Joey64 reads
+// its own key, "rom_folders_linux", absolute paths (the fork's per-platform value rule, item 4 section 7: a
+// folder reference is written only by its platform and kept by the other). CU-JOEY64-LINUX-5.
+Result mergeJoey64Key(std::string* text, const std::vector<std::string>& values, const std::string& key,
+                      std::string* why);
+Result mergeJoey64Linux(std::string* text, const std::vector<std::string>& values, std::string* why);
 
 // Where each writer's file is, is the platform's (Env::fileOf): the Android paths are the firmware's
 // EmulatorPaths (romSeedSettingsFile, CU-W40-C1), RetroArch's config the menu's.
@@ -208,8 +214,18 @@ struct Writer {
     // Where it is, is the platform's (Env::versionNoteOf; SYNC54 slice 2).
     bool versionNote = false;
     int versionCode = 0;
+    // CU-JOEY64-LINUX-5: the writer's form where the platform gives the emulator plain folders
+    // (Env::plainFolders; the EmulatorPaths seam's romSeedPlainFolders): no grant, plain paths, the file
+    // edited in place (as a shared file is) and this merge. Joey64 on Linux: its DataStore's
+    // rom_folders_linux. nullptr: the writer has one form.
+    Result (*mergePlain)(std::string*, const std::vector<std::string>&, std::string*) = nullptr;
 };
 const std::vector<Writer>& writers();
+// The writer for pkg as this platform uses it: its plain form (Writer::mergePlain) when plainFolders says the
+// platform hands pkg plain folders, else the table's row. nullptr when pkg has no writer. *scratch holds a
+// plain form.
+const Writer* writerFor(const std::string& pkg, const std::function<bool(const std::string&)>& plainFolders,
+                        Writer* scratch);
 inline constexpr size_t kMaxFileSize = 16u << 20;
 
 // RetroArch's settings file that its writer edits, from the platform's RetroArch files
@@ -278,6 +294,10 @@ struct Env {
     // romseed53-3: a library writer's run (M64Plus FZ's romInfoCache.cfg, nanom64::syncLibrary) over the
     // seed's folders, granted to it first. Optional: without it such a writer is left alone (kSkipped).
     std::function<Report(const Seed& seed)> library;
+    // CU-JOEY64-LINUX-5: true when this platform gives pkg plain folders (no grant, paths) and a writer with
+    // a plain form uses it (Writer::mergePlain; the EmulatorPaths seam's romSeedPlainFolders). Optional:
+    // without it every writer is the table's row (the firmware).
+    std::function<bool(const std::string& pkg)> plainFolders;
 };
 
 // romseed53 (review): the folders pkg holds a persisted read grant for, as system_server keeps them in

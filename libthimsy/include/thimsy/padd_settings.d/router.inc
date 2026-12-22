@@ -12,6 +12,15 @@
 THIMSY_PADD_KEY(kGameDefinitionKey, "sys.thimsy.game.definition")
 THIMSY_PADD_WATCH(kGameDefinitionKey)
 
+// Keep Running in Background (parity item 19): the running launch's package (the session's, from
+// launch.json), "1" while this image keeps apps behind the home (the session's: the keep-running
+// marker and MemTotal above the low-memory cutoff, as Cap::KeepRunning), and Keep Running's list
+// (Nano's, base and continuations: thimsy/pkg_list.h). Back held 3 s skips the quit for a kept
+// package, never for RetroArch or the DS player (Android's nanoBackHoldKeeps). Read at the hold.
+THIMSY_PADD_KEY(kGamePackageKey, "sys.thimsy.game.package")
+THIMSY_PADD_KEY(kKeepRunningKey, "sys.thimsy.keep_running")
+THIMSY_PADD_KEY(kKeepRunningPkgsKey, "persist.gammaos.nano.background_pkgs")
+
 // "sleeping" just before the device sleeps, "awake" after (the session's). Asleep, a held key is let
 // go and the rest of a key sequence waits, as on Android when the screen goes off.
 THIMSY_PADD_KEY(kPowerStateKey, "sys.thimsy.power.state")
@@ -26,7 +35,17 @@ THIMSY_PADD_KEY(kSafeModeKey, "sys.thimsy.safe_mode")
 //   "intercept on"   this connection holds an intercept lease (intercept stays on while any does)
 //   "intercept off"  it gives its lease back; the last lease given back turns intercept off
 //   "key <code>"     a key on Thimsy Keys for the game: press, 100 ms, release (overlay.md 5.5)
-// A connection that closes gives its lease back at once.
+//   "action <name>"  the running game's profile action <name>; only "menu" is accepted (the Quick
+//                    Menu's "<Emulator> Menu" row, parity item 21, overlay.md 5.5). It runs once
+//                    intercept is off and the game has had kThawNs to thaw, so Nano sends it right
+//                    after its "intercept off" on the same connection
+// A connection that closes gives its lease back at once (its requests sent before are still read).
 THIMSY_PADD_KEY(kTapLeaseOn, "intercept on")
 THIMSY_PADD_KEY(kTapLeaseOff, "intercept off")
 THIMSY_PADD_KEY(kTapKeyRequest, "key ")
+
+// "1" while the launch in front is a browser (CU-BROWSER: the session's Launch module, from the
+// definition's "browser": true, never launch.json's word alone). padd's BrowserMode drives it.
+THIMSY_PADD_KEY(kGameBrowserKey, "sys.thimsy.game.browser")
+THIMSY_PADD_WATCH(kGameBrowserKey)
+THIMSY_PADD_KEY(kTapActionRequest, "action ")

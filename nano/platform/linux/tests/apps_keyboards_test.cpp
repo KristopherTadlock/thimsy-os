@@ -19,6 +19,7 @@
 // nothing and answers what Nano's callers take as "done": the stop finished (0), the keyboard was
 // known (true), no current or enabled input method (empty).
 
+#include <chrono>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -34,6 +35,17 @@ TEST(LinuxApps, ForceStopsAndGrantsChangeNothing) {
     nanoseam::apps::launchReplacing("com.old.app", "com.new.app");
     nanoseam::apps::launchOnDisplay("com.old.app", "com.new.app", 2);
     EXPECT_FALSE(nanoseam::apps::appPresent("com.new.app"));
+}
+
+// owner54-7 (CU-SYNC56-5): Linux has no package installer; the A/B image updates every program. The home's
+// refresh does nothing and a launch never waits for one: both return at once.
+TEST(LinuxApps, ImageAppsAreNotRefreshedAndLaunchesNeverWait) {
+    const auto t0 = std::chrono::steady_clock::now();
+    nanoseam::apps::refreshImageApps();
+    nanoseam::apps::refreshImageApps();   // a second home start too
+    nanoseam::apps::waitWhileAppRefreshes("org.devmiyax.yabasanshioro2");
+    nanoseam::apps::waitWhileAppRefreshes("");
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(500));
 }
 
 TEST(LinuxKeyboards, NoAndroidInputMethods) {

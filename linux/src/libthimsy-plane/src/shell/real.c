@@ -73,6 +73,7 @@ static void resolve(void) {
     LOAD(drmModeAddFB2WithModifiers);
     LOAD(drmModeRmFB);
     LOAD(drmModeCloseFB); /* libdrm 2.4.117 and later; else NULL */
+    LOAD(drmHandleEvent);
     LOAD(gbm_create_device);
     LOAD(gbm_device_destroy);
     LOAD(eglSwapBuffers);
@@ -148,6 +149,7 @@ int drmModeAddFB2WithModifiers(int, uint32_t, uint32_t, uint32_t, const uint32_t
                                const uint32_t[4], const uint64_t[4], uint32_t*, uint32_t);
 int drmModeRmFB(int, uint32_t);
 int drmModeCloseFB(int, uint32_t);
+int drmHandleEvent(int, drmEventContextPtr);
 struct gbm_device* gbm_create_device(int);
 void gbm_device_destroy(struct gbm_device*);
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
@@ -174,6 +176,7 @@ void* tp_interposer_for(const char* name) {
         {"drmModeAddFB2WithModifiers", (void*)drmModeAddFB2WithModifiers},
         {"drmModeRmFB", (void*)drmModeRmFB},
         {"drmModeCloseFB", (void*)drmModeCloseFB},
+        {"drmHandleEvent", (void*)drmHandleEvent},
         {"gbm_create_device", (void*)gbm_create_device},
         {"gbm_device_destroy", (void*)gbm_device_destroy},
         {"eglSwapBuffers", (void*)eglSwapBuffers},

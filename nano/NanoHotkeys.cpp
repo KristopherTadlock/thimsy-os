@@ -42,7 +42,7 @@ namespace {
 
 const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
 
-// Nano's own files (the profiles).
+// Nano's own files (profiles, /proc, the shaders it ships). An app's file: readSettingsFile.
 bool readFile(const std::string& path, std::string* out) {
     FILE* f = fopen(path.c_str(), "re");
     if (!f) return false;
@@ -54,13 +54,28 @@ bool readFile(const std::string& path, std::string* out) {
     return true;
 }
 
-// The settings-file layer is shared with Linux's per-launch settings (NanoProvisionFile.h).
+// The settings-file layer is shared with Linux's per-launch settings (NanoProvisionFile.h). Its size limit is
+// Nano's for every app's settings file (bmapsize56).
+static_assert(nanoprovision::kMaxSettingsFile == (off_t)appdef::kMaxSettingsFile,
+              "provisioning reads an app's settings file up to appdef::kMaxSettingsFile");
 using nanoprovision::Target;
 using nanoprovision::openTarget;
 using nanoprovision::readTarget;
 using nanoprovision::writeLines;
 using nanoprovision::toLines;
 using nanoprovision::trim;
+
+}  // namespace
+
+// An app's settings file read as provisioning reads one (bmapsize56; NanoHotkeys.h).
+bool readSettingsFile(const std::string& path, std::string* out) {
+    Target t;
+    out->clear();
+    if (!openTarget(path, &t) || !readTarget(t, out)) { out->clear(); return false; }
+    return true;
+}
+
+namespace {
 
 // ${sdcard} is /storage/emulated/0. ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a folder
 // picked through Android, where 2127.0 on keeps config/config.ini with its button and hotkey binds);
@@ -73,7 +88,7 @@ std::string expandPath(std::string p) {
     at = p.find(az);
     if (at != std::string::npos) {
         std::string prefs, uri;
-        const std::string dir = readFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
+        const std::string dir = readSettingsFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
         if (dir.empty()) return std::string();
         p.replace(at, az.size(), dir);
     }
@@ -174,6 +189,58 @@ void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, 
     // A value that could not be put back keeps the marker, for the next run.
     const bool next = pass.marked || (marked && failed);
     if (next != marked) property_set(hkcombo::kRaComboMovedProp, next ? "1" : "0");
+}
+
+// owner54-6: Thimsy's shaders (sharp-bilinear-simple, mods/54-shaders.sh) from the image into the shader folder
+// the apps that take RetroArch shaders read, GammaShader on internal storage (YabaSanshiro 2's custom shader
+// list and RetroArch's global presets point there; Nano's Global Shaders lists it too). Only files that
+// are not there: a copy the user changed or replaced stays. Owned like the folder above (shared storage).
+// The caller holds kRaConfigLock. Not a hotkey: with hotkeys off too. The two folders are the platform's
+// (Host::shaderImage, Host::shaderFolder; the HotkeyPaths seam's hotkeyShaderCopy): Linux has none, its rules
+// name the files its RetroArch package installs (CU-SYNC56-4).
+
+void shadersInPlace(const std::string& from, const std::string& to, int depth) {
+    DIR* d = opendir(from.c_str());
+    if (!d) return;
+    std::vector<std::string> names;
+    while (dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n != "." && n != "..") names.push_back(n);
+    }
+    closedir(d);
+    if (const int err = nanora::raMakeDirLike(to)) {
+        ALOGW("hotkeys: shaders: %s not made (%s)", to.c_str(), strerror(err));
+        return;
+    }
+    // Folders first: a preset is never there before the shader it names (the rules wait for the preset).
+    std::stable_partition(names.begin(), names.end(), [&](const std::string& n) {
+        struct stat st;
+        return lstat((from + "/" + n).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    });
+    for (const auto& n : names) {
+        const std::string src = from + "/" + n, dst = to + "/" + n;
+        struct stat st;
+        if (lstat(src.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (depth < 4) shadersInPlace(src, dst, depth + 1);
+            continue;
+        }
+        if (!S_ISREG(st.st_mode) || st.st_size > (1 << 20)) continue;
+        struct stat have;
+        if (lstat(dst.c_str(), &have) == 0 || errno != ENOENT) continue;
+        std::string text;
+        if (!readFile(src, &text)) continue;
+        const int err = nanora::raReplaceFile(dst, text, [](bool exists, const std::string&) { return !exists; });
+        if (err) ALOGW("hotkeys: shaders: %s not written (%s)", dst.c_str(), strerror(err));
+        else ALOGI("hotkeys: shaders: wrote %s", dst.c_str());
+    }
+}
+
+void shadersInPlace(const Host& host) {
+    if (host.shaderImage.empty() || host.shaderFolder.empty()) return;   // none on this platform (Linux)
+    struct stat st;
+    if (stat(host.shaderImage.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    shadersInPlace(host.shaderImage, host.shaderFolder, 0);
 }
 
 // D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once, in
@@ -285,7 +352,7 @@ void triggerPinsLocked(const std::set<std::string>& skip, const std::string& raC
     p.azaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
     {   // 2127.0 on: config/config.ini (and config/custom/*.ini) in its user folder, when one is set
         std::string prefs, uri;
-        const std::string dir = readFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
+        const std::string dir = readSettingsFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
         if (!dir.empty()) p.azaharConfigDir = nanora::raRawPath(dir + "/config");
     }
     char pad[PROPERTY_VALUE_MAX] = {};
@@ -476,10 +543,12 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
         if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
     }
+    shadersInPlace(host);                          // owner54-6, before the rules that select them
     // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
     // as PPSSPP's External Display for Dual Screen) are provisioned.
     const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     ProvisionState state = host.state ? host.state() : provisionState();
+    if (!host.androidSteps) state.rawRequires = false;
     if (!host.sidecar.empty()) state.sidecar = host.sidecar;
     const MovedFolders moved = movedFolders();
     // Looked at again before the steps that write into emulators' own files: one started since this
@@ -581,6 +650,12 @@ void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool ke
         return out;
     };
     in.state = provisionState;
+    if (!host.androidSteps)
+        in.state = [] {
+            ProvisionState s = provisionState();
+            s.rawRequires = false;
+            return s;
+        };
     in.nowMs = bootMs();
     const LaunchRun r = provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in);
     if (r == LaunchRun::kNoRules) return;
@@ -770,7 +845,11 @@ void provisionFile(const std::string& path, const njson::Value& rule, const Prov
     nanoprovision::RuleState st;
     st.comboOnSticks = state.comboOnSticks;
     st.sidecar = state.sidecar;
-    st.expandPath = [](const std::string& p) { return expandPath(p); };
+    const bool raw = state.rawRequires;
+    st.expandPath = [raw](const std::string& p) {
+        const std::string e = expandPath(p);
+        return raw ? nanora::raRawPath(e) : e;
+    };
     nanoprovision::provisionFile(path, rule, st);
 }
 

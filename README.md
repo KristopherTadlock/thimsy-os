@@ -97,7 +97,14 @@ Joey64 asks where to keep its data once. Nano also keeps Joey64's small settings
 the card (`emulator_config/joey64/app`, Keep Emulator Files on microSD). A Joey64 already
 used keeps everything it has, and an updated Cube keeps its saved N64 emulator
 (M64Plus FZ) and the old RetroArch core file. Decisions and unproven points:
-`OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. Android only: not on the Linux build.
+`OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. On the Linux build Joey64 is the N64 and 64DD
+default on every device, the 1 GB ones included: the image carries the Linux build of Kristopher's
+Joey64 fork (a release tarball pinned by SHA-256; not an official Joey64 release). Its first start
+gives it the same controls and hotkeys, the games drive's `ROMs/n64` and, on a boot card, its data
+folder in `emulator_config/joey64` on the games drive, so saves and states travel with the card
+between Android and Linux; Joey64's own library is in Applications; Install Your Own BIOS Files
+puts the 64DD IPL in its data folder; and on the RK3566 ARC it can use Vulkan (PanVK) for
+parallel-RDP (`docs/linux/DECISIONS.md` CU-JOEY64-LINUX).
 
 Aurora Store comes from IzzyOnDroid, which only keeps recent versions, so its
 link in `mods/15-update-apps.sh` will need updating for later builds.
@@ -310,6 +317,11 @@ content URI) are unchanged. Nano starts a game by file path (the app's own
 `FileNameEx`), and the app is on the All files access lists. Setup's BIOS
 installer copies the Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
 without it the app runs a built-in BIOS that cannot start most games.
+An install updated from an earlier build gets the image's build by itself: Nano
+replaces an older Thimsy build in place at the home (its data kept, never while
+it runs; a launch through Nano during the install waits for it), as Android
+does not take a build of the same version as newer (OWNER_DECISIONS_45.md
+owner54-7).
 
 YabaSanshiro 2 has **custom shaders** (since Thimsy build 6, patch
 `0010-custom-shader.sh`). In its Settings (and per game in the game's own
@@ -392,10 +404,19 @@ keeps one custom driver: importing PanVK there replaces MaliSX2 (import
 GPUs only.
 
 Azahar 2127.0 and later can load a custom Vulkan driver on non-Adreno GPUs
-too (upstream #2767; its GPU driver manager shows a warning first). Thimsy
-does not pre-install one for Azahar: it starts on the system's Mali driver.
-MaliSX2 or PanVK from `/sdcard/GPU Drivers/` can be imported there by hand;
-whether either helps Azahar on the RG Cube is not checked yet.
+too (upstream #2767; its GPU driver manager shows a warning first). Azahar
+starts on MaliSX2 on a Mali GPU (owner's choice, 2026-12-18): setup unpacks
+it where Azahar's GPU driver screen puts the driver in use
+(`mods/45-azahar-malisx2.sh`, Azahar's post-install hook), only while Azahar
+has no driver of its own, and only once, so a driver you pick there, or the
+System driver, stays. It is used with Azahar's default Vulkan renderer (Nano's
+DS sharp-bilinear option switches Azahar to OpenGL, which uses the system
+driver). An Azahar already installed by an earlier build gets it the next
+time setup runs (a switch between Nano and Android mode; after a Clear Data
+too, at the next setup run). The zip is put in Azahar's driver list
+(`/sdcard/azahar/gpu_drivers`, and Nano lists it in another user folder you
+picked before each Azahar launch), because Azahar's driver screen closes
+Azahar when the driver in use is not in its list. Not checked on a Cube yet.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
@@ -608,11 +629,24 @@ Screen until a device test confirms it picks the right display
 (`persist.gammaos.ds.seedless_dual`, off).
 
 **Sharp pixels.** SeedlessDS uses its built-in sharp bilinear filter (even
-pixels without blur, no extra cost). WatermelonDS can use Thimsy's own
-sharp-bilinear shader (`persist.gammaos.ds.melon_sharp=1`) and Azahar Thimsy's
-post-processing shader, which needs OpenGL (`persist.gammaos.ds.azahar_sharp=1`;
-Azahar normally runs on Vulkan). Both are off until their speed is measured on
-the Cube.
+pixels without blur, no extra cost). WatermelonDS uses Thimsy's own
+sharp-bilinear shader (on unless `persist.gammaos.ds.melon_sharp=0`; its speed
+on the Cube is not measured yet). Azahar can use Thimsy's post-processing
+shader, which needs OpenGL (`persist.gammaos.ds.azahar_sharp=1`, off: Azahar
+starts on Vulkan with MaliSX2).
+
+**Sharp bilinear in the other emulators** (owner's choice, 2026-12-18). Nano
+copies RetroArch's sharp-bilinear-simple shader (public domain) into
+`/storage/emulated/0/GammaShader/thimsy` and sets it, once, where an emulator
+takes it: YabaSanshiro 2 (Filter: Custom shader, the `.glslp`) and RetroArch
+(global presets in `RetroArch/config`, shaders on). Dolphin (Output Resampling:
+Sharp Bilinear), PPSSPP (Sharp Bilinear Upscaler) and Joey64 (Shader: Sharp
+pixels) get their own built-in sharp bilinear, as they don't load RetroArch
+shaders. Each is set once: a choice you make in the emulator afterwards stays.
+Not set: Azahar (OpenGL only, see above), ARMSX2 (pick Bilinear (Sharp) in its
+settings), ScummVM, and the emulators without such a filter (Flycast, M64Plus
+FZ, hakuX, Vita3K). With Nano's Global Shaders on as well, the picture is
+filtered twice; use one or the other (OWNER_DECISIONS_45.md owner54-6).
 
 Limits: SeedlessDS's in-game "Swap screens" and layout buttons misplace the
 screens with these layouts (use Swap Top and Bottom in Nano instead). WatermelonDS layouts

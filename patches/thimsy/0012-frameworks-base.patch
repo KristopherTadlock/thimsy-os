@@ -3554,7 +3554,7 @@ index dae7c7e0c77..37c5f7bfd2b 100644
          // Instant Apps cannot use FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS
          if (callerInstantApp) {
 diff --git a/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java b/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java
-index 150f406321f..706d2227397 100644
+index 150f406321f..b24f51f4bc1 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java
 +++ b/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java
 @@ -1579,6 +1579,113 @@ public final class CachedAppOptimizer {
@@ -3685,6 +3685,23 @@ index 150f406321f..706d2227397 100644
              Slog.d(TAG_AM, "quick sync unfreeze " + pid + " for " +  reason);
              try {
                  freezeBinder(pid, false, FREEZE_BINDER_TIMEOUT_MS);
+@@ -2577,6 +2691,16 @@ public final class CachedAppOptimizer {
+                     ProcessRecord proc = mFrozenProcesses.get(pid);
+                     // The process might have been killed or unfrozen by others
+                     if (proc != null && proc.getThread() != null && !proc.isKilledByAm()) {
++                        // Thimsy (PLAN.md D6): an app Nano suspended for its overlay is resumed when
++                        // the overlay closes, never killed, for a binder call it got while frozen
++                        // (thimsyResumeLSP); the caller already had its error. Killing it here (the
++                        // freezer's binder-error check runs over every frozen process) restarted the
++                        // game behind the menu: hakuX, whose core is a second process, owner test 54.
++                        if (proc.mOptRecord.isFreezeSticky()) {
++                            Slog.i(TAG_AM, "Thimsy: " + pid + " " + proc.processName
++                                    + " is suspended for Nano: not killed (" + reason + ")");
++                            return;
++                        }
+                         proc.killLocked(reason, reasonCode, subReason, true);
+                     }
+                 }
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java b/frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
 index 12bdc19672b..3727e4d4508 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
@@ -13209,6 +13226,47 @@ index 559798a3466..d6790b5a638 100644
          // If it's null, show() would have returned false
          checkNotNull(mStatusBar, "Cannot hide toast that wasn't shown");
  
+diff --git a/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java b/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
+index 45bf473db69..608dc506d94 100644
+--- a/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
++++ b/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
+@@ -628,9 +628,34 @@ public class ComputerEngine implements Computer {
+                     list, false, originalIntent, resolvedType, filterCallingUid);
+         }
+ 
+-        return skipPostResolution ? list : applyPostResolutionFilter(
++        // Thimsy: after the visibility filter, so a caller that cannot see the installer keeps what it sees.
++        return skipPostResolution ? list : thimsyApkToInstallerOnly(applyPostResolutionFilter(
+                 list, instantAppPkgName, allowDynamicSplits, filterCallingUid,
+-                resolveForStart, userId, intent);
++                resolveForStart, userId, intent), resolvedType);
++    }
++
++    /**
++     * Thimsy (owner, test 54: "apks should always install with the package manager"): an APK opened from a file
++     * manager or a download (an implicit intent typed as an APK) goes to the package installer alone when it is
++     * among the answers. An app that takes every file (hakuX's VIEW filter is any type) is not offered beside it, so
++     * there is no chooser. Without the installer among them (none yet, early in boot) the answers stay as they are.
++     */
++    private List<ResolveInfo> thimsyApkToInstallerOnly(List<ResolveInfo> list, String resolvedType) {
++        if (list == null || list.size() < 2
++                || !"application/vnd.android.package-archive".equals(resolvedType)) {
++            return list;
++        }
++        final String installer = mService != null ? mService.mRequiredInstallerPackage : null;
++        if (installer == null) return list;
++        List<ResolveInfo> only = null;
++        for (int i = 0; i < list.size(); i++) {
++            final ResolveInfo ri = list.get(i);
++            if (ri.activityInfo != null && installer.equals(ri.activityInfo.packageName)) {
++                if (only == null) only = new ArrayList<>(1);
++                only.add(ri);
++            }
++        }
++        return only != null ? only : list;
+     }
+ 
+     @NonNull
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 index 0d7e69d0a6b..148680ab3be 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java

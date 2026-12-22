@@ -43,5 +43,10 @@ bool appPresent(const std::string& /*package*/) { return false; }
 
 const char* plainAppIntentFile() { return ""; }
 
+// owner54-7 (CU-SYNC56-5): no package installer; every program updates with the A/B image.
+void refreshImageApps() {}
+
+void waitWhileAppRefreshes(const std::string& /*package*/) {}
+
 }  // namespace apps
 }  // namespace nanoseam

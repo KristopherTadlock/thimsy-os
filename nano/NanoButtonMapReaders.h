@@ -22,8 +22,10 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "NanoAppFiles.h"
 #include "NanoButtonMap.h"
 
 namespace android {
@@ -108,18 +110,19 @@ ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog&
 
 // ---- shared pieces, exposed for the tests ----
 
-// A device path read under root: bounded (maxBytes), regular file, no link followed in the app's
+// A device path read under root: bounded (maxBytes; by default an app's settings file, which may
+// hold the app's library: appdef::kMaxSettingsFile), regular file, no link followed in the app's
 // folder. /sdcard and /storage/emulated/0 are read at /data/media/0, /data/user/0 at /data/data;
 // with env.paths.plainPaths (Linux) every absolute path is read as it is named.
 bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
-                 size_t maxBytes = 1u << 20);
+                 size_t maxBytes = appdef::kMaxSettingsFile);
 // devicePath with the links Move Emulator Files to microSD leaves on its way (Dolphin's folders)
 // replaced by the card folders they point to; "" when a link points anywhere but
 // <card>/emulator_config.
 std::string throughMoveLinks(const ReaderEnv& env, const std::string& devicePath);
 // readAppFile at throughMoveLinks(devicePath).
 bool readMovedAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
-                      size_t maxBytes = 1u << 20);
+                      size_t maxBytes = appdef::kMaxSettingsFile);
 // RetroArch-style "key = \"value\"" text: the value of the last line naming key ("" absent).
 std::string cfgValue(const std::string& text, const std::string& key, bool* found = nullptr);
 // An INI section's key ("" absent); section "" is before the first header.
@@ -145,6 +148,13 @@ std::vector<std::string> dolphinGameInis(const DolphinDisc& d);
 // @(a+b) hotkeys, ! guards (left out) and !x alone ("Shown while x held"); any other form is shown as
 // written, with the note "advanced".
 void dolphinExpression(const std::string& expr, EmuBind* b);
+// SeedlessDS's Linux key table (parity-17, DECISIONS.md CU-SEEDLESS-LINUX-3): each SDL game
+// controller element, by SDL's name ("a", "x", "dpup", "lefttrigger"), and the Android key code the
+// Linux frontend sends for it: the code Android's built-in pad gives at the same position
+// (docs/linux/controls.md C-5A: a bottom 96, b right 97, x left 99, y top 100), so keymap.xml's codes
+// mean the same buttons on both builds. The fork's linux/src/input.c holds the same table; the
+// reader maps a code back through it (env.paths.sdlPads).
+std::vector<std::pair<std::string, int>> seedlessSdlKeyTable();
 
 }  // namespace bmap
 }  // namespace android

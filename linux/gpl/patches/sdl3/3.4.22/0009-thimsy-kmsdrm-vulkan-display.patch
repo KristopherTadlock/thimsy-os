@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
 Thimsy-Provenance: written for Thimsy (Linux GPU drivers, 2026-12-21; docs/linux/DECISIONS.md CU-GPU-LINUX-2); compiled on GitHub Actions, not yet run on a device
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 7/7] kmsdrm: hand SDL's output to the Vulkan driver
+Subject: [PATCH 9/10] kmsdrm: hand SDL's output to the Vulkan driver
 
 Mesa's PanVK draws on the GPU's render node and opens no display device,
 so it lists no VK_KHR_display display and KMSDRM_Vulkan_CreateSurface
@@ -35,7 +35,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c b/src/video/kmsdrm/SDL_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,439 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -57,10 +57,10 @@ new file mode 100644
 +  3. This notice may not be removed or altered from any source distribution.
 +*/
 +
-+/* Thimsy OS's Vulkan surface on KMSDRM for SDL2; see SDL_kmsdrm_thimsy_vulkan.h. Everything below the
-+   "Common" line is the same in Thimsy's SDL3 series; above it are SDL2's names for what differs. */
++/* Thimsy OS's Vulkan surface on KMSDRM for SDL3; see SDL_kmsdrm_thimsy_vulkan.h. Everything below the
++   "Common" line is the same in Thimsy's SDL2 series; above it are SDL3's names for what differs. */
 +
-+#include "../../SDL_internal.h"
++#include "SDL_internal.h"
 +
 +#if defined(SDL_VIDEO_DRIVER_KMSDRM) && defined(SDL_VIDEO_VULKAN) && defined(SDL_THIMSY)
 +
@@ -69,7 +69,6 @@ new file mode 100644
 +#include <string.h>
 +#include <unistd.h>
 +
-+#include "SDL_log.h"
 +#include "../SDL_sysvideo.h"
 +#include "../../events/SDL_events_c.h"
 +#include "SDL_kmsdrmvideo.h"
@@ -77,9 +76,9 @@ new file mode 100644
 +#include "SDL_kmsdrm_thimsy.h"
 +#include "SDL_kmsdrm_thimsy_vulkan.h"
 +
-+#define THIMSY_DISPDATA(window) ((SDL_DisplayData *)SDL_GetDisplayForWindow(window)->driverdata)
-+#define THIMSY_CONNECTOR_ID(dd) ((dd)->connector->connector_id)
-+#define THIMSY_SEND_RESIZED(window, w, h) SDL_SendWindowEvent((window), SDL_WINDOWEVENT_RESIZED, (w), (h))
++#define THIMSY_DISPDATA(window) SDL_GetDisplayDriverDataForWindow(window)
++#define THIMSY_CONNECTOR_ID(dd) ((dd)->connector.connector->connector_id)
++#define THIMSY_SEND_RESIZED(window, w, h) SDL_SendWindowEvent((window), SDL_EVENT_WINDOW_RESIZED, (w), (h))
 +
 +/* ---- Common to Thimsy's SDL2 and SDL3 series from here on (the compatibility names above) ---- */
 +
@@ -563,7 +562,7 @@ new file mode 100644
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-@@ -51,6 +51,9 @@
+@@ -53,6 +53,9 @@
  #ifdef SDL_THIMSY
  #include "SDL_kmsdrm_thimsy_osk.h"
  #endif
@@ -573,8 +572,8 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  #ifdef SDL_THIMSY
  #include <dlfcn.h>
  #include <fcntl.h>
-@@ -593,6 +596,79 @@ static SDL_bool KMSDRM_DropMaster(_THIS)
-     return KMSDRM_drmDropMaster(viddata->drm_fd) < 0 ? SDL_FALSE : SDL_TRUE;
+@@ -999,6 +1002,79 @@ static bool KMSDRM_DropMaster(SDL_VideoDevice *_this)
+     return KMSDRM_drmDropMaster(viddata->drm_fd) == 0;
  }
  
 +#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
@@ -613,7 +612,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +
 +int KMSDRM_Thimsy_OpenVulkanCard(SDL_VideoDevice *_this)
 +{
-+    SDL_VideoData *viddata = (SDL_VideoData *)_this->driverdata;
++    SDL_VideoData *viddata = _this->internal;
 +    int fd;
 +
 +    if (viddata->drm_fd >= 0) {
@@ -650,10 +649,10 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +}
 +#endif
 +
- /* Deinitializes the driverdata of the SDL Displays in the SDL display list. */
- static void KMSDRM_DeinitDisplays(_THIS)
+ // Deinitializes the internal of the SDL Displays in the SDL display list.
+ static void KMSDRM_DeinitDisplays(SDL_VideoDevice *_this)
  {
-@@ -1454,6 +1530,9 @@ void KMSDRM_VideoQuit(_THIS)
+@@ -2090,6 +2166,9 @@ void KMSDRM_VideoQuit(SDL_VideoDevice *_this)
  #ifdef SDL_THIMSY
      KMSDRM_Thimsy_OskQuit(_this);
  #endif
@@ -663,7 +662,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  
      KMSDRM_DeinitDisplays(_this);
  
-@@ -1603,6 +1682,9 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
+@@ -2241,6 +2320,9 @@ void KMSDRM_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
  #ifdef SDL_THIMSY
      KMSDRM_Thimsy_WindowGone(window);
  #endif
@@ -672,33 +671,33 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +#endif
  
      /*********************************************************************/
-     /* Free the window driverdata. Bye bye, surface and buffer pointers! */
+     // Free the window internal. Bye bye, surface and buffer pointers!
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvulkan.c b/src/video/kmsdrm/SDL_kmsdrmvulkan.c
 --- a/src/video/kmsdrm/SDL_kmsdrmvulkan.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvulkan.c
-@@ -34,6 +34,9 @@
- 
- #include "SDL_loadso.h"
+@@ -33,6 +33,9 @@
+ #include "SDL_kmsdrmvideo.h"
+ #include "SDL_kmsdrmdyn.h"
  #include "SDL_kmsdrmvulkan.h"
 +#ifdef SDL_THIMSY
 +#include "SDL_kmsdrm_thimsy_vulkan.h"
 +#endif
- #include "SDL_syswm.h"
- #include "sys/ioctl.h"
  
-@@ -54,6 +57,11 @@ int KMSDRM_Vulkan_LoadLibrary(_THIS, const char *path)
+ #include <sys/ioctl.h>
+ 
+@@ -60,6 +63,11 @@ bool KMSDRM_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
      if (_this->vulkan_config.loader_handle) {
          return SDL_SetError("Vulkan already loaded");
      }
 +#ifdef SDL_THIMSY
 +    if (KMSDRM_Thimsy_VulkanRefused()) {
-+        return -1;
++        return false;
 +    }
 +#endif
  
-     /* Load the Vulkan library */
+     // Load the Vulkan library
      if (!path) {
-@@ -105,6 +113,9 @@ int KMSDRM_Vulkan_LoadLibrary(_THIS, const char *path)
+@@ -111,6 +119,9 @@ bool KMSDRM_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
          }
      }
  
@@ -708,35 +707,38 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvulkan.c b/src/video/kmsdrm/SDL_kmsdrmvu
      SDL_free(extensions);
  
      if (!hasSurfaceExtension) {
-@@ -153,6 +164,15 @@ SDL_bool KMSDRM_Vulkan_GetInstanceExtensions(_THIS,
-         SDL_SetError("Vulkan is not loaded");
-         return SDL_FALSE;
-     }
+@@ -152,6 +163,18 @@ char const * const *KMSDRM_Vulkan_GetInstanceExtensions(SDL_VideoDevice *_this,
+     static const char *const extensionsForKMSDRM[] = {
+         VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME
+     };
 +#ifdef SDL_THIMSY
 +    {
 +        Uint32 n = 0;
-+        const char *const *ours = KMSDRM_Thimsy_VulkanExtensions(&n);
-+        if (ours) {
-+            return SDL_Vulkan_GetInstanceExtensions_Helper(count, names, n, ours);
++        const char *const *names = KMSDRM_Thimsy_VulkanExtensions(&n);
++        if (names) {
++            if (count) {
++                *count = n;
++            }
++            return names;
 +        }
 +    }
 +#endif
-     return SDL_Vulkan_GetInstanceExtensions_Helper(
-         count, names, SDL_arraysize(extensionsForKMSDRM),
-         extensionsForKMSDRM);
-@@ -262,6 +282,15 @@ SDL_bool KMSDRM_Vulkan_CreateSurface(_THIS,
+     if (count) {
+         *count = SDL_arraysize(extensionsForKMSDRM);
+     }
+@@ -265,6 +288,15 @@ bool KMSDRM_Vulkan_CreateSurface(SDL_VideoDevice *_this,
          goto clean;
      }
  
 +#ifdef SDL_THIMSY
 +    {
-+        const int ours = KMSDRM_Thimsy_VulkanCreateSurface(_this, window, instance, NULL, surface);
++        const int ours = KMSDRM_Thimsy_VulkanCreateSurface(_this, window, instance, allocator, surface);
 +        if (ours >= 0) {
-+            return ours == 1 ? SDL_TRUE : SDL_FALSE;
++            return ours == 1;
 +        }
 +    }
 +#endif
 +
      /*************************************/
-     /* Block for vulkan surface creation */
+     // Block for vulkan surface creation
      /*************************************/

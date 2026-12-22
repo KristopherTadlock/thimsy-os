@@ -246,6 +246,75 @@ void stickRecord(const RuleState& st, const std::string& path, const std::map<st
     if (!nanoowned::recordFile(st.sidecar, r)) ALOGW("hotkeys: %s: the L3/R3 binds could not be recorded", path.c_str());
 }
 
+// ---- "once" rules (owner54-6, nano-144 8a0ad128 and its review rounds 2 and 3): a setting Nano gives an
+// app once, such as a shader. Set whatever the key holds, then recorded in the sidecar under "<file>#once"
+// (owner "settings-once") and never set again: a value the user picks later, or a key the app removes when
+// its option is turned off (PPSSPP, Dolphin), stays. No sidecar (the host runs without one): nothing is set.
+static constexpr const char* kOnceOwner = "settings-once";
+static std::string onceRecordKey(const std::string& path) { return path + "#once"; }
+
+static std::set<std::string> onceDone(const RuleState& st, const std::string& path) {
+    std::set<std::string> out;
+    nanoowned::FileRecord r;
+    if (!st.sidecar.empty() && nanoowned::fileRecord(st.sidecar, onceRecordKey(path), &r) && r.owner == kOnceOwner)
+        out.insert(r.keys.begin(), r.keys.end());
+    return out;
+}
+
+static bool onceRecord(const RuleState& st, const std::string& path, const std::set<std::string>& keys) {
+    if (st.sidecar.empty() || keys.empty()) return false;
+    nanoowned::FileRecord r;
+    r.file = onceRecordKey(path);
+    r.owner = kOnceOwner;
+    std::string text;
+    for (const auto& k : keys) {
+        r.keys.push_back(k);
+        text += k + "\n";
+    }
+    r.sha256 = nanoowned::sha256Hex(text);
+    if (nanoowned::recordFile(st.sidecar, r)) return true;
+    ALOGW("provision: %s: the settings set once could not be recorded", path.c_str());
+    return false;
+}
+
+// The decision for one key of a "once" rule: false to leave it (set once before, or no sidecar to record it
+// in); else *out is the value, and the key joins *newly (recorded once written, or when it holds it already).
+static bool onceValue(const RuleState& st, const std::set<std::string>& done, const std::string& key, bool present,
+                      const std::string& cur, const std::string& want, std::set<std::string>* newly, std::string* out) {
+    if (st.sidecar.empty() || done.count(key)) return false;
+    newly->insert(key);
+    if (present && cur == want) return false;
+    *out = want;
+    return true;
+}
+
+// done and newly recorded together, before anything is written; false: not recorded, write nothing.
+static bool onceRecordAll(const RuleState& st, const std::string& path, const std::set<std::string>& done,
+                          const std::set<std::string>& newly) {
+    std::set<std::string> all = done;
+    all.insert(newly.begin(), newly.end());
+    return onceRecord(st, path, all);
+}
+
+// A write that failed after its record (the app changed the file meanwhile, an I/O error): the record as it
+// was, so the next run tries again.
+static void onceRestore(const RuleState& st, const std::string& path, const std::set<std::string>& done) {
+    if (done.empty()) nanoowned::forgetFile(st.sidecar, onceRecordKey(path));
+    else onceRecord(st, path, done);
+}
+
+// Every key of a "once" rule (or the file of an "onceFile" one) set once already: the rule has nothing left to do.
+static bool onceSettled(const RuleState& st, const std::string& path, const njson::Value& rule) {
+    if (st.sidecar.empty()) return false;
+    const std::set<std::string> done = onceDone(st, path);
+    if (rule.getBool("onceFile")) return done.count("@file") > 0;
+    const njson::Value* values = rule.find("values");
+    if (!values || !values->isObject() || values->obj.empty()) return false;
+    for (const auto& kv : values->obj)
+        if (!done.count(rule.getString("format") == "xml_prefs" ? xmlEscape(kv.first) : kv.first)) return false;
+    return true;
+}
+
 std::string bindCode(const std::string& v) {
     for (const auto& part : split(v, ","))
         if (part.compare(0, 5, "code:") == 0) return trim(part.substr(5));
@@ -285,6 +354,9 @@ static bool applyLines(Target& t, const njson::Value& rule, const RuleState& st)
     if (!values || !values->isObject()) return false;
     const bool sticks = rule.getBool("stickClicks");
     const bool freeKey = rule.getBool("freeKey");
+    const bool once = mode == "once";
+    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
+    std::set<std::string> newly;
     std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
     const std::map<std::string, std::string> ownedBefore = owned;
 
@@ -365,7 +437,9 @@ static bool applyLines(Target& t, const njson::Value& rule, const RuleState& st)
             }
         }
         std::string v;
-        if (!wantValue(mode, sep, present, cur, want, &v)) continue;
+        if (once ? !onceValue(st, done, kv.first, present, cur, want, &newly, &v)
+                 : !wantValue(mode, sep, present, cur, want, &v))
+            continue;
         if (sticks) owned[kv.first] = v;
         const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
         if (present) {
@@ -379,11 +453,15 @@ static bool applyLines(Target& t, const njson::Value& rule, const RuleState& st)
         }
         changed = true;
     }
+    // A "once" setting is recorded before it is written: one that cannot be recorded is not written, so it
+    // is never forced again run after run over the user's later pick (review: an unreadable or full sidecar).
+    if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
     bool ok = true;
     if (changed) {
         if (bom) { if (lines.empty()) lines.push_back(""); lines[0] = kBom + lines[0]; }
         ok = writeLines(t, lines);
     }
+    if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
     if (sticks && ok && owned != ownedBefore) stickRecord(st, t.path, owned);
     return ok;
 }
@@ -432,11 +510,14 @@ static bool applyFlycast(Target& t, const njson::Value& rule) {
 
 // Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
 // or <string name="k">v</string>.
-static bool applyXmlPrefs(Target& t, const njson::Value& rule) {
+static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& st) {
     std::string text;
     if (!readTarget(t, &text)) return false;
     const std::string type = rule.getString("type", "string");
     const std::string mode = rule.getString("mode", "add");
+    const bool once = mode == "once" && type != "set";
+    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
+    std::set<std::string> newly;
     const njson::Value* values = rule.find("values");
     const njson::Value* unique = rule.find("unique");
     if (!values || !values->isObject()) return false;
@@ -467,7 +548,8 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule) {
         if (type == "set") {
             if (present) continue;
             v = want;
-        } else if (!wantValue(mode, ",", present, cur, want, &v)) {
+        } else if (once ? !onceValue(st, done, xmlEscape(kv.first), present, cur, want, &newly, &v)
+                        : !wantValue(mode, ",", present, cur, want, &v)) {
             continue;
         }
         if (valueTakenElsewhere(lines, unique, xmlEscape(kv.first), v)) {
@@ -488,7 +570,37 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule) {
         }
         changed = true;
     }
-    return !changed || writeLines(t, lines);
+    if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
+    const bool ok = !changed || writeLines(t, lines);
+    if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
+    return ok;
+}
+
+// owner54-6: a JSON object's top-level string keys ("format": "json_keys"), only as "once" (Joey64's
+// files/video/all.json "shader"). A file that is not a JSON object is left alone; the rest of it is kept.
+static bool applyJsonKeys(Target& t, const njson::Value& rule, const RuleState& st) {
+    std::string text;
+    njson::Value root;
+    if (rule.getString("mode") != "once") return false;
+    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
+    const njson::Value* values = rule.find("values");
+    if (!values || !values->isObject()) return false;
+    const std::set<std::string> done = onceDone(st, t.path);
+    std::set<std::string> newly;
+    bool changed = false;
+    for (const auto& kv : values->obj) {
+        const std::string want = valueText(kv.second);
+        const njson::Value* cur = root.find(kv.first);
+        const bool present = cur && cur->isString();
+        std::string v;
+        if (!onceValue(st, done, kv.first, present, present ? cur->str : std::string(), want, &newly, &v)) continue;
+        root.set(kv.first) = njson::Value::makeString(v);
+        changed = true;
+    }
+    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
+    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
+    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
+    return ok;
 }
 
 
@@ -669,6 +781,12 @@ bool requirementMet(const njson::Value& rule, const RuleState& st) {
 }
 
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st) {
+    const bool onceRule = rule.getString("mode") == "once" || rule.getBool("onceFile");
+    // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
+    // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
+    // card can be out, so "missing" would re-force the setting over the user's pick): after a Clear Data or a
+    // reinstall the app keeps its own default.
+    if (onceRule && onceSettled(st, path, rule)) return true;
     if (!requirementMet(rule, st)) return true;   // not yet: a later run applies it
     Target t;
     if (!openTarget(path, &t)) {
@@ -678,16 +796,37 @@ bool provisionFile(const std::string& path, const njson::Value& rule, const Rule
         if (slash == std::string::npos || !makeFolders(path.substr(0, slash), levels) || !openTarget(path, &t))
             return false;
     }
+    // A missing file is the emulator's to create, unless the rule brings a starting file (the emulator's
+    // folder exists, so it has been set up). "onceFile" (owner54-6: RetroArch's global shader presets): the
+    // starting file is made once, recorded as "@file" under "<file>#once", also when the file was there
+    // already, so one the user deletes (RetroArch's way to remove a preset) stays gone.
+    const bool onceFile = rule.getBool("onceFile");
+    std::set<std::string> doneBefore;
+    if (onceFile) {
+        // Recorded first (also when the file is there already): a file that cannot be recorded is not made.
+        if (st.sidecar.empty()) return true;   // no record, nothing made (by design)
+        doneBefore = onceDone(st, path);
+        if (doneBefore.count("@file")) return true;
+        std::set<std::string> all = doneBefore;
+        all.insert("@file");
+        if (!onceRecord(st, path, all)) return false;
+    }
     struct stat stt;
     if (fstatat(t.dfd, t.name.c_str(), &stt, AT_SYMLINK_NOFOLLOW) != 0) {
         const std::string tmpl = rule.getString("template");
-        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return false;
+        const bool missing = errno == ENOENT;
+        if (tmpl.empty() || !missing || !writeLines(t, toLines(tmpl), true)) {
+            if (onceFile) onceRestore(st, path, doneBefore);   // not made: tried again next run
+            return false;
+        }
     }
+    if (onceFile) return true;
     const std::string format = rule.getString("format", "ini");
     if (format == "ini" || format == "retroarch_cfg") return applyLines(t, rule, st);
     if (format == "flycast_mapping") return applyFlycast(t, rule);
-    if (format == "xml_prefs") return applyXmlPrefs(t, rule);
+    if (format == "xml_prefs") return applyXmlPrefs(t, rule, st);
     if (format == "melonds_mapper") return applyMelonds(t, rule, st);
+    if (format == "json_keys") return applyJsonKeys(t, rule, st);
     ALOGW("provision: %s: unknown provision format %s", path.c_str(), format.c_str());
     return false;
 }

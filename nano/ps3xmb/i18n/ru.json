@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Профиль раскладки %s",
  "Macros not shown": "Макросы не показаны",
  "Joey64's controls file could not be read": "Не удалось прочитать файл управления Joey64",
+ "%s's settings file could not be read": "Не удалось прочитать файл параметров %s",
  "Mapping read from DraStic profile 1 (assumed)": "Раскладка прочитана из профиля 1 DraStic (предположительно)",
  "Mapping: %s": "Раскладка: %s",
  "No reader for %s": "Нет модуля чтения для %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "Установка пароля...",
  "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
  "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети.",
+ "%s Menu": "Меню %s"
 }

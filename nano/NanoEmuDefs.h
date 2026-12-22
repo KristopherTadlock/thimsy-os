@@ -141,6 +141,8 @@ struct Definition {
     std::map<std::string, std::string> folders;   // named folders ("data", "cheats") with their defaults
     std::vector<BiosTarget> bios;
     Devices devices;
+    bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
+                           // and its argv may hold {url} as a whole item (CU-BROWSER)
     std::vector<LinuxLaunch> launch;
 };
 
@@ -193,7 +195,9 @@ bool argvFor(const LinuxLaunch& entry, const std::map<std::string, std::string>&
              std::string* error);
 // The placeholders an argv or env value may use: the game's (file.path, file.dir, file.name,
 // file.stem, file.content), the core's (core.path), the definition's (home, config, append) and the
-// card's (card).
+// card's (card). A browser definition's argv may also hold {url} as a whole item: the page to open,
+// one argument, dropped by argvFor when the launch has no URL (CU-BROWSER). knownPlaceholder does
+// not name it: everywhere else {url} is refused.
 bool knownPlaceholder(const std::string& name);
 
 // A core's file name from an entry's template ("{core}_libretro.so" + "snes9x").

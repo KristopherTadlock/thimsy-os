@@ -1,0 +1,9 @@
+{
+  "id": "seedlessds",
+  "definitions": ["seedlessds"],
+  "menu_row": true,
+  "actions": {
+    "menu": {"driver": "key", "key": "ESCAPE"}
+  },
+  "provision_paths": {"/data/data/com.seedlessds.app/": "/storage/.config/seedlessds/"}
+}

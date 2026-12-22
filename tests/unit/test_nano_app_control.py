@@ -150,6 +150,22 @@ class Wiring(util.TestCase):
         self.assertNotIn("killLocked", resume)
         self.assertIn("setFreezeSticky(false)", resume)
 
+    def test_the_freezers_binder_error_kill_spares_a_suspended_app(self):
+        """Android 14's binder-error check kills every frozen process that got a sync call (killProcess). A
+        process Nano suspended is skipped there, as thimsyResumeLSP resumes it (D6): killing hakuX's core behind
+        the Quick Menu restarted its game (owner, test 54)."""
+        text = added(self.patch, OPTIMIZER)
+        self.assertIn("if (proc.mOptRecord.isFreezeSticky()) {", text)
+        self.assertIn("is suspended for Nano: not killed (", text)
+        src = os.path.join(util.AOSP, OPTIMIZER)
+        if not os.path.isfile(src):
+            return
+        src = util.slurp(src, text=True)
+        kill = src[src.index("public void killProcess(int pid"):src.index("public void binderError(")]
+        guard = kill.index("if (proc.mOptRecord.isFreezeSticky()) {")
+        self.assertLess(guard, kill.index("proc.killLocked("))
+        self.assertIn("return;", kill[guard:kill.index("proc.killLocked(")])
+
     def test_the_service_is_registered_in_nano_mode_only(self):
         text = added(self.patch, SYSSERVER)
         i = text.index("ThimsyAppControlService.SERVICE")
