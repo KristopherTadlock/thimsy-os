@@ -665,7 +665,7 @@ static GLuint fb_texture(int fd, tp_fb* fb) {
     for (p = 0; p < 4 && fb->handles[p] != 0; p++) {
         for (q = 0; q < p; q++) /* planes of one buffer share its fd */
             if (fb->handles[q] == fb->handles[p]) fds[p] = dup(fds[q]);
-        if (fds[p] < 0 && drmPrimeHandleToFD(fd, fb->handles[p], DRM_CLOEXEC, &fds[p]) != 0) fds[p] = -1;
+        if (fds[p] < 0 && drmPrimeHandleToFD(fd, fb->handles[p], DRM_CLOEXEC | DRM_RDWR, &fds[p]) != 0) fds[p] = -1;
         if (fds[p] < 0) break;
     }
     if (fds[0] < 0) return 0;
