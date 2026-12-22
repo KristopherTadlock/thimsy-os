@@ -46215,10 +46215,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..2aee81bfedd
+index 00000000000..83a97ccd0fc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,982 @@
+@@ -0,0 +1,984 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -46540,6 +46540,8 @@ index 00000000000..2aee81bfedd
 +                ALOGW("hotkeys: %s: the core options' folder cannot be made", opt.c_str());
 +                continue;
 +            }
++            rule.set("file").type = njson::Type::String;   // validRule: a rule names its file
++            rule.set("file").str = opt;
 +            provisionFile(opt, rule);
 +        }
 +    }

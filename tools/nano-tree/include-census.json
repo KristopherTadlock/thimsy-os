@@ -1485,6 +1485,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",

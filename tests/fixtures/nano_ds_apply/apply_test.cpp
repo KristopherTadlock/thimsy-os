@@ -18,6 +18,7 @@
 #include "NanoDsLayout.h"
 #include "NanoDsLayoutApply.h"
 #include "NanoRaConfig.h"
+#include "platform/seams/EmulatorPaths.h"
 
 namespace {
 int gRuns = 0;
@@ -49,7 +50,6 @@ long launchMs(const std::string& pkg) {
 }  // namespace
 
 namespace android {
-int runArgv(const std::vector<std::string>&, std::string*, int) { return 0; }
 namespace nanodsl {
 Console consoleOf(const std::string& pkg, bool* known) {
     *known = pkg == kMelonPkg || pkg == kSeedlessPkg || pkg == kAzaharPkg;
@@ -66,6 +66,11 @@ const char* ranName(Ran) { return "written"; }
 const char* profileId(Profile) { return "single"; }
 }  // namespace nanodsl
 }  // namespace android
+
+// The platform's places: it has an Io, so the step runs (none would mean "not on this platform").
+void nanoseam::dsLayoutPlaces(const std::string&, android::nanodsl::Places* p) {
+    p->io.read = [](const std::string&, std::string*) { return false; };
+}
 
 // A pass of the multitap table with its flush, longer than the 200 ms the step used to wait.
 TEST(DsApply, WaitsForAMultitapPass) {

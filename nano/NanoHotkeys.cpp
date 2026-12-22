@@ -319,6 +319,8 @@ void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
                 ALOGW("hotkeys: %s: the core options' folder cannot be made", opt.c_str());
                 continue;
             }
+            rule.set("file").type = njson::Type::String;   // validRule: a rule names its file
+            rule.set("file").str = opt;
             provisionFile(opt, rule);
         }
     }

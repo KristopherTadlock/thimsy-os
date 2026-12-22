@@ -41,7 +41,6 @@ static const prop_info* __system_property_find(const char* k) {
     static const prop_info found;
     return props.count(k) ? &found : nullptr;
 }
-static int property_set(const char* k, const char* v) { props[k] = v; return 0; }
 static int fakeSleep(unsigned us) { now += us / 1000; return 0; }
 #define usleep fakeSleep
 struct Worker {   // std::thread's stand-in: runs at once, so the clock tells what the launch waited

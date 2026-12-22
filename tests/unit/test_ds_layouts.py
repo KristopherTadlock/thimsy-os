@@ -375,18 +375,18 @@ class ScreenProfiles(util.TestCase):
         that never lets go holds the launch up for a bounded time and nothing is written."""
         if not shutil.which("g++"):
             self.skipTest("g++ isn't on PATH")
-        rels = ("NanoDsLayoutApply.h", "NanoDsLayoutApply.cpp", "NanoDsLayout.h", "NanoHotkeys.h", "NanoSdMove.h",
-                "NanoJson.h")
+        rels = ("NanoDsLayoutApply.h", "NanoDsLayoutApply.cpp", "NanoDsLayout.h", "NanoHotkeys.h", "NanoJson.h",
+                "platform/seams/EmulatorPaths.h")
         texts = units.sources_or_skip(self, rels, util.thimsy_patch(text=True))
         work = self.path("dsapply")
-        os.makedirs(work)
+        os.makedirs(os.path.join(work, "platform", "seams"))
         for rel, text in zip(rels, texts):
             with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                 f.write(text)
         exe = os.path.join(work, "dsapply")
         apply = os.path.join(util.TESTS, "fixtures", "nano_ds_apply")
         self.assertOk(util.run(["g++", "-std=c++17", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror",
-                                "-pthread", "-I", os.path.join(apply, "stubs"), "-I", os.path.join(FIXTURE, "stubs"),
+                                "-pthread", "-I", os.path.join(FIXTURE, "stubs"),
                                 "-I", units.GTEST, "-I", work, os.path.join(apply, "apply_test.cpp"),
                                 os.path.join(work, "NanoDsLayoutApply.cpp"), "-o", exe], timeout=300))
         proc = self.assertOk(util.run([exe], env=dict(os.environ, THIMSY_WORK=os.path.realpath(work)), timeout=120))

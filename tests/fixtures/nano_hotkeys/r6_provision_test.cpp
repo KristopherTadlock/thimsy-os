@@ -164,7 +164,9 @@ TEST(CardCopy, FromBeforeTheSlotsGetsItsPlayersAgain) {
         c.app.provision();
         const std::string now = slurp(c.app.path);
         for (int i = 0; i < 4; i++) EXPECT_TRUE(has(now, slots()[i])) << i;
-        if (c.old == xml) EXPECT_TRUE(has(now, "<string name=\"mine\">kept</string>"));
+        if (c.old == xml) {
+            EXPECT_TRUE(has(now, "<string name=\"mine\">kept</string>"));
+        }
         // And recorded again: what the user changes from here on stays.
         ASSERT_TRUE(spit(c.app.path, c.old));
         c.app.provision();
