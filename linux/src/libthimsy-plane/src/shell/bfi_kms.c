@@ -57,6 +57,7 @@ static tp_bfi_settings s_published; /* tp_g.settings_lock: the keys the watch th
 static int s_ticking;               /* the thread's last answer was not 0: a hold need not wake it */
 static unsigned s_own_events;       /* held frames that kept their own event, for the log */
 static char s_cookie;               /* the wake-up vblank events' user data */
+static int s_passed;                /* a flip of the game's went to the kernel since BFI last stopped */
 
 /* ---- Settings and state -------------------------------------------------------------------------- */
 
@@ -159,10 +160,17 @@ static int refresh_locked(void) {
     tp_bfi_set_menu_up(&tp_g.bfi, menu_up_locked());
     active = tp_bfi_active(&tp_g.bfi) && tp_g.thread_started && tp_g.drm_fd >= 0 && !tp_stack_active_locked();
     tp_g.bfi_active = active;
+    if (!active) s_passed = 0;
     return active;
 }
 
 int tp_bfi_active_locked(void) { return tp_g.bfi_active; }
+
+/* Keep Running (parity item 19): a kept game's lease is revoked while it is parked, and only a call of
+ * the game's own that fails has it moved onto the new one (retarget.c). A held flip always answers 0, and
+ * its event could then never come, so for such a game the first flip after BFI starts, or starts again
+ * under a menu that closed (it is parked from the menu), goes to the kernel as asked. */
+static int must_pass_locked(void) { return !s_passed && tp_retarget_possible(); }
 
 /* ---- Events ------------------------------------------------------------------------------------- */
 
@@ -802,7 +810,7 @@ static int hold_locked(tp_bfi_frame* f) {
 int tp_bfi_hold_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
     tp_bfi_frame f;
     if (flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC)) return 0; /* a target flip: as asked */
-    if (!refresh_locked()) return 0;
+    if (!refresh_locked() || must_pass_locked()) return 0;
     memset(&f, 0, sizeof(f));
     f.kind = 1;
     f.fd = fd;
@@ -818,7 +826,7 @@ int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     tp_bfi_frame f;
     uint32_t crtc;
     if (flags & (DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET)) return 0;
-    if (!refresh_locked()) return 0;
+    if (!refresh_locked() || must_pass_locked()) return 0;
     if (scan->fence) {
         /* A fence the game sets is for this commit as it makes it: an IN_FENCE_FD it may close once
          * the call returns, an OUT_FENCE_PTR the kernel writes into the game's memory at the
@@ -862,6 +870,7 @@ void tp_bfi_wait_after_hold(int fd) {
 void tp_bfi_passed_locked(int modeset) {
     if (modeset) tp_g.bfi_crtc = 0; /* the mode, its size and refresh are read again */
     if (!tp_g.bfi_active) return;
+    s_passed = 1;
     tp_bfi_content_shown(&tp_g.bfi, tp_now_ns());
     if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER) tp_g.bfi_black_on = 0;
     if (tp_g.bfi_pending.kind != 0) drop_pending_locked(); /* older than the frame that went through */
@@ -973,6 +982,8 @@ void tp_bfi_teardown_locked(void) {
     tp_g.bfi_last_flip_ns = 0;
     tp_bfi_init(&tp_g.bfi, tp_g.bfi_refresh_ns);
     tp_g.bfi_started = 0;
+    tp_g.bfi_vbl_failed = 0; /* a revoked lease's waits fail; the next device's need not */
+    s_passed = 0;
 }
 
 /* ---- drmHandleEvent --------------------------------------------------------------------------------- */

@@ -168,7 +168,9 @@ constexpr Rule kRules[] = {
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
     {Cap::QuickResume, marker("quick-resume"), kNone, "QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7)"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
-    {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
+    // Parity item 19: thimsy-session's marker (BR2_PACKAGE_THIMSY_SESSION_KEEPRUN, off until device
+    // checks 1-2 pass) and the low-memory rule (NanoLowMem.h): never at or below Android's cutoff.
+    {Cap::KeepRunning, marker("keep-running"), memAbove(android::lowmem::kLowMemKb), "KEEPRUN: thimsy-session's park and resume"},
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
     // The owner's Linux settings split (W40-C9): Linux's power is the Performance Mode profiles.
     {Cap::BatterySaver, never(), kNone, "no battery saver of its own (Performance Mode's profiles instead)"},

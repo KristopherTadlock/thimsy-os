@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <drm_fourcc.h>
@@ -105,6 +106,10 @@ typedef struct {
 } fb_t;
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+/* fk_revoke_file: the revoked lease's file (s_revoked: one is set). */
+static int s_revoked;
+static dev_t s_revoked_dev;
+static ino_t s_revoked_ino;
 static char s_driver[32] = "fake";
 static plane_t s_planes[MAX_PLANES];
 static int s_nplanes;
@@ -251,6 +256,7 @@ int fk_log_count(const char* op) {
 /* ---- The device ------------------------------------------------------------------------------- */
 
 void fk_reset(const char* driver) {
+    s_revoked = 0;
     pthread_mutex_lock(&s_lock);
     s_check_viewport = 0;
     snprintf(s_driver, sizeof(s_driver), "%s", driver ? driver : "fake");
@@ -397,6 +403,24 @@ int fk_events_queued(void) {
     n = s_nevents;
     pthread_mutex_unlock(&s_lock);
     return n;
+}
+
+void fk_revoke_file(int fd) {
+    struct stat st;
+    s_revoked = 0;
+    if (fd < 0 || fstat(fd, &st) != 0) return;
+    s_revoked_dev = st.st_dev;
+    s_revoked_ino = st.st_ino;
+    s_revoked = 1;
+}
+
+/* fd names the revoked lease's file: the call fails as a revoked lessee's does. */
+static int revoked(int fd, const char* op) {
+    struct stat st;
+    if (!s_revoked || fd < 0 || fstat(fd, &st) != 0) return 0;
+    if (st.st_dev != s_revoked_dev || st.st_ino != s_revoked_ino) return 0;
+    fk_logf("revoked %s", op);
+    return 1;
 }
 
 void fk_check_viewport(int on) {
@@ -1575,7 +1599,7 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
     char text[2048];
     size_t len = 0;
     const int test = (flags & DRM_MODE_ATOMIC_TEST_ONLY) != 0;
-    (void)fd;
+    if (revoked(fd, "commit")) return -ENOENT;
     if (req == NULL) return -EINVAL;
     items = (item_t*)malloc(sizeof(item_t) * (size_t)(req->count ? req->count : 1));
     if (items == NULL) return -ENOMEM;
@@ -1655,7 +1679,7 @@ int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, vo
     plane_t* p;
     crtc_t* c;
     int ok, busy = 0;
-    (void)fd;
+    if (revoked(fd, "flip")) return -ENOENT;
     fk_logf("flip crtc=%u fb=%u flags=0x%x ud=%p", crtc_id, fb_id, flags, user_data);
     pthread_mutex_lock(&s_lock);
     p = primary_of(crtc_id);
@@ -1687,9 +1711,9 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     plane_t* p;
     crtc_t* c;
     int ok;
-    (void)fd;
     (void)connectors;
     (void)count;
+    if (revoked(fd, "setcrtc")) return -ENOENT;
     if (y)
         fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u y=%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
                 mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0, y);

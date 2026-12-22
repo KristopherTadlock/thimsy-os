@@ -205,7 +205,8 @@ class Services {
     virtual void cancelLaunch() {}
     // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
     virtual void launchEnded() {}
-    // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
+    // Adds fd to the session's epoll loop (readable, priority data such as a PSI trigger's event,
+    // hang-up, error); ModuleHost::fdReady follows.
     virtual bool watchFd(int /*fd*/) { return false; }
     virtual void unwatchFd(int /*fd*/) {}
     // The eMMC jail (core/NanoJail.h, decision I40) for a launch's stage and game, as Nano gets it:
@@ -284,6 +285,9 @@ class Context {
     std::string holdNanoForLaunch();
     void cancelLaunch();
     void launchEnded();
+    // The launch has ended (or parked) and this module starts another at once: what the modules gave it
+    // goes back (Module::onLaunchEnded), but Nano stays held. Then launchFds for the next one.
+    void launchFollows();
     // For the module that holds Nano, once onLaunchReady came: what the modules give this launch's
     // children (Module::launchFds), in module order.
     LaunchFds launchFds(const GameInfo& game);
@@ -341,8 +345,8 @@ class Module {
     // the card is free and before it starts any child. The module keeps them open until
     // onLaunchEnded. At most one per child kind across the modules: a second is not passed on.
     virtual void launchFds(Context&, const GameInfo&, LaunchFds&) {}
-    // The launch that held Nano has ended (Context::launchEnded, or its module stopped while it
-    // held Nano), on every running module, before Nano is started again: what a module took for
+    // The launch that held Nano has ended (Context::launchEnded, Context::launchFollows, or its module
+    // stopped while it held Nano), on every running module, before Nano or the next launch starts: what a module took for
     // the launch goes back (DUAL-1: the leases are revoked and the card's master dropped).
     virtual void onLaunchEnded(Context&) {}
     // The session closes the running game before a power-off or reboot (Session::power, OA-17). When
@@ -452,6 +456,7 @@ class ModuleHost {
 
     // Module::onLaunchEnded on each running module, then the session's launchEnded (Nano back).
     void endLaunch();
+    void giveBackLaunch();   // the first half alone (Context::launchFollows)
     // Runs f() for a running module, logging what it throws. False when it is not running or threw.
     template <class F>
     bool call(size_t i, const char* what, F&& f);

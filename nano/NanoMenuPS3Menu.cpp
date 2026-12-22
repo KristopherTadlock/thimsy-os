@@ -14111,10 +14111,9 @@ void NanoMenu::screenChoiceSet(const std::string& pkg, int which) {
 // DualStackPropertyUtils.isPackageInList(persist.gammaos.nano.background_pkgs). Explicit Kill All /
 // Kill Background still stop it.
 bool NanoMenu::backgroundHas(const std::string& pkg) {
-    // Only where the platform can keep a game running behind the home (Cap::KeepRunning; Linux:
-    // the keep-running marker, parity plan item 19). A stale list from a card that came from
-    // Android must not leave a game running on an image that cannot keep one, so every reader
-    // (the overlay's close paths) sees false here until the backend is in the image.
+    // Only where the platform can keep an app behind the home (Cap::KeepRunning; Linux: the
+    // keep-running marker and MemTotal above the low-memory cutoff, parity items 6 and 19). A list
+    // restored from another device is ignored elsewhere, so every way home closes the app there.
     return menurows::backgroundKept(nanoPkgListHas(kBackgroundProp, pkg), mRowCaps);
 }
 void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListSet(kBackgroundProp, pkg, enable); }

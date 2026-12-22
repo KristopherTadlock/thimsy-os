@@ -169,6 +169,25 @@ class RulesTest(unittest.TestCase):
                     if e.get("cwd"):
                         self.assertTrue(good_path(e["cwd"]), e["cwd"])
 
+    def test_app_entries_start_without_content(self):
+        # Keep Running's Applications entries (parity item 19, Q6): an "app" entry starts the program
+        # with no content (Nano's Launcher takes it for a start with no ROM), so it names no {file.*}.
+        with_app = set()
+        for name, d in self.defs.items():
+            for e in d.get("launch", {}).get("linux", []):
+                if e["id"] != "app":
+                    continue
+                with_app.add(name)
+                with self.subTest(definition=name):
+                    self.assertEqual(d["kind"], "standalone")
+                    texts = list(e["argv"]) + list(e.get("env", {}).values()) + [e.get("cwd", "")]
+                    self.assertFalse(any("{file." in t for t in texts), texts)
+                    first = d["launch"]["linux"][0]
+                    self.assertNotEqual(first["id"], "app")   # the content entry stays the first
+                    self.assertEqual(e["argv"][0], first["argv"][0])
+        self.assertEqual(with_app, {"ppsspp", "flycast", "scummvm"})   # Mupen64Plus has no screen of its own
+        self.assertIn("--config={config}", self.defs["scummvm"]["launch"]["linux"][1]["argv"])
+
     def test_paths(self):
         for name, d in self.defs.items():
             paths = list(d.get("config", {}).values()) + list(d.get("cores", {}).values())

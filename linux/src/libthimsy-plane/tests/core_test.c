@@ -7,6 +7,7 @@
  * call) come with phase O2's fake KMS (overlay.md 12, global-shaders.md 12).
  */
 #define _GNU_SOURCE /* O_CLOEXEC and O_PATH, for the lease test */
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include "core/bfi.h"
 #include "core/fbtable.h"
 #include "core/lease.h"
+#include "core/retarget.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
 #include "core/stack.h"
@@ -568,7 +570,51 @@ static void test_bfi(void) {
           "disabled shows nothing and holds nothing");
 }
 
+/* Keep Running's re-target (parity item 19): the id maps, the errors a revoked lease's call fails
+ * with, and the stage's answer. */
+static void test_retarget(void) {
+    tp_idmap m;
+    int i;
+    tp_idmap_clear(&m);
+    CHECK(tp_idmap_get(&m, 7) == 7 && tp_idmap_get(&m, 0) == 0, "unmapped ids are themselves");
+    CHECK(tp_idmap_put(&m, 7, 70) && tp_idmap_put(&m, 8, 80) && tp_idmap_get(&m, 7) == 70, "mapped");
+    CHECK(tp_idmap_put(&m, 7, 71) && tp_idmap_get(&m, 7) == 71 && m.n == 2, "a put replaces");
+    for (i = 0; i < TP_IDMAP_MAX; i++) tp_idmap_put(&m, 100 + (uint64_t)i, 200 + (uint64_t)i);
+    CHECK(m.n == TP_IDMAP_MAX && !tp_idmap_put(&m, 9999, 1) && tp_idmap_get(&m, 9999) == 9999, "full");
+    CHECK(tp_idmap_get(&m, 8) == 80, "earlier entries stay");
+    {
+        /* Kept running twice: the game's id follows the object through both leases; an object made in
+         * between is known by its own id. */
+        tp_idmap one, two;
+        uint32_t own = 0, a, b;
+        tp_idmap_clear(&one);
+        tp_idmap_put(&one, 50, 61);
+        tp_idmap_clear(&two);
+        tp_idmap_moved(&two, &one, 61, 72);
+        tp_idmap_moved(&two, &one, 63, 74);
+        CHECK(two.n == 2 && tp_idmap_get(&two, 50) == 72 && tp_idmap_get(&two, 63) == 74 && !tp_idmap_has(&two, 61),
+              "a second re-target keeps the game's ids");
+        /* The new lease hands out 50 again while the game still holds its old 50. */
+        a = tp_idmap_give(&two, 50, &own);
+        b = tp_idmap_give(&two, 51, &own);
+        CHECK(a == TP_IDMAP_OWN && tp_idmap_get(&two, a) == 50 && tp_idmap_get(&two, 50) == 72 && b == 51,
+              "a number the game holds is not given twice (%u, %u)", (unsigned)a, (unsigned)b);
+        tp_idmap_drop(&two, 50);
+        CHECK(!tp_idmap_has(&two, 50) && tp_idmap_get(&two, a) == 50 && tp_idmap_give(&two, 50, &own) == 50,
+              "a removed id is the kernel's again");
+        CHECK(tp_idmap_give(&two, 0, &own) == 0, "0 is no object");
+    }
+    CHECK(tp_retarget_lost(EACCES) && tp_retarget_lost(ENOENT) && tp_retarget_lost(EINVAL) && tp_retarget_lost(EPERM),
+          "a revoked lease's errors");
+    CHECK(!tp_retarget_lost(EBUSY) && !tp_retarget_lost(EINTR) && !tp_retarget_lost(0), "other errors are not");
+    CHECK(tp_retarget_answer_ok("lease", 5) && tp_retarget_answer_ok("lease\n", 6), "the lease");
+    CHECK(!tp_retarget_answer_ok("error no lease", 14) && !tp_retarget_answer_ok("leases", 6) &&
+              !tp_retarget_answer_ok(NULL, 0) && !tp_retarget_answer_ok("", 0),
+          "anything else");
+}
+
 int main(void) {
+    test_retarget();
     test_lease();
     test_fbtable();
     test_actions();

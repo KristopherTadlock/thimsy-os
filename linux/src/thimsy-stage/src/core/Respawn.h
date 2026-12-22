@@ -13,6 +13,8 @@
 //   gives up too.
 //   An exit while stopping (the game has gone) is not restarted.
 //   hold(true) (thimsy-rescue's rescue_active, RESCUE) keeps a due restart waiting until hold(false).
+//   park(true) (Keep Running, parity item 19): the stage stops the child for a parked launch; its
+//   exit is no crash and nothing is restarted until park(false), when the stage starts it again.
 #pragma once
 
 #include <deque>
@@ -43,10 +45,15 @@ class Respawner {
     // The game has gone: nothing is restarted from now on.
     void stop();
     void hold(bool on) { held_ = on; }
+    void park(bool on) {
+        parked_ = on;
+        if (on) restartAt_ = kNever;
+    }
+    bool parked() const { return parked_; }
 
     // A restart is due at now (and not held).
     bool due(Ms now) const;
-    Ms nextDeadline() const { return held_ ? kNever : restartAt_; }
+    Ms nextDeadline() const { return held_ || parked_ ? kNever : restartAt_; }
 
     int pid() const { return pid_; }
     bool running() const { return pid_ > 0; }
@@ -67,6 +74,7 @@ class Respawner {
     bool gaveUp_ = false;
     bool stopped_ = false;
     bool held_ = false;
+    bool parked_ = false;
     Ms restartAt_ = kNever;
 };
 

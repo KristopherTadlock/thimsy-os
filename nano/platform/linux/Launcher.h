@@ -380,6 +380,26 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
                        std::string* error);
 
+// Keep Running in Background (KEEPRUN, parity item 19): what a start does when thimsy-session has a
+// launch of the same package parked behind the home (/run/thimsy/parked.json, linux/docs/session.md
+// "Parked launches": an array of {n, definition, package, rom, parked_at}). Resume: the same package
+// with the same content, or a start with no content (an app, or a standalone from Applications), as
+// Android's warm start. Replace: the same package with other content; Android hands the running app
+// the new intent, which no Linux program can take, so the session closes the parked one by its
+// definition's ladder (it saves as at any quit), then launches. Launch: nothing of the package is
+// parked (another package's parked launch stays parked). The newest matching entry wins.
+struct ParkedChoice {
+    enum class Kind { Launch, Resume, Replace };
+    Kind kind = Kind::Launch;
+    int n = 0;   // the parked launch's number (Resume, Replace)
+};
+ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom);
+// The session request for a choice: kLaunchVerb, or kLaunchVerb + ":resume:<n>" / ":replace:<n>" (the
+// Launch module owns the "launch" prefix, so its argument is "resume:<n>").
+std::string parkedVerb(const ParkedChoice& choice);
+// The session's list of parked launches, under Options::runDir.
+extern const char kParkedJsonFile[];
+
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
 // first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,
@@ -466,8 +486,10 @@ class LinuxLauncher : public nanoplat::Launcher {
     virtual Start start() const = 0;
     // Parity item 4: start the committed launch as the running launch's next game (the overlay
     // worker, after close keep). launch() + prepareRun + launch.json as handOff, but "next" and
-    // wait for its answer; any failure sends stage "close" and returns false.
-    virtual bool switchFromHandshake(std::string* error) = 0;
+    // wait for its answer; any failure sends stage "close" and returns false. parkOld (Keep Running):
+    // the running app is kept, so "next:park" is sent, answered at once: the session starts the launch
+    // once the caller has parked that app. A failure then leaves the app alone.
+    virtual bool switchFromHandshake(std::string* error, bool parkOld = false) = 0;
 };
 
 // `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
@@ -481,7 +503,7 @@ LinuxLauncher* linuxLauncher();
 // Either way kAppLaunchedKey is then "1" (Nano's launch site ends the menu, and Nano exits).
 void launchFromHandshake(const controlkeys::LaunchRequest& handshake);
 // The installed launcher's switchFromHandshake; false when it is not Linux's.
-bool switchFromHandshake(std::string* error);
+bool switchFromHandshake(std::string* error, bool parkOld = false);
 
 // Polls `launcher` every pollMs until its child has ended; the child's end, or nullopt when there
 // was no child.

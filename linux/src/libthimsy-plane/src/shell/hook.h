@@ -90,6 +90,29 @@ drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
 int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value);
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
 
+/* ---- Keep Running's re-target (retarget.c, core/retarget.h; DECISIONS KEEPRUN-3) ---------------- */
+
+/* 1 once a re-target happened: the game's old ids are mapped. */
+int tp_retarget_active(void);
+/* The game's framebuffer and mode-blob ids on its new lease (the ids themselves before a re-target). */
+uint32_t tp_retarget_fb(uint32_t id);
+uint64_t tp_retarget_blob(uint64_t id);
+/* The id to hand the game for a framebuffer or a mode blob it just made: the kernel's own, but for a
+ * number the game still holds for an object from before a re-target (tp_idmap_give). */
+uint32_t tp_retarget_give_fb(uint32_t real);
+uint32_t tp_retarget_give_blob(uint32_t real);
+/* The game removes the framebuffer it calls id: the kernel's id, and the map forgets it. */
+uint32_t tp_retarget_take_fb(uint32_t id);
+/* A mode blob the game made, as the kernel got it, by the id the game has: made again at a re-target. */
+void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* 1 for a kept game on its display lease (THIMSY_DRM_LEASE_FD and THIMSY_STAGE_SOCK), whose lease can go
+ * while it is parked. Read once. */
+int tp_retarget_possible(void);
+/* The game's KMS call on fd failed with err. For a kept game (THIMSY_DRM_LEASE_FD and
+ * THIMSY_STAGE_SOCK set) whose lease is gone, fetches the new one from the stage and moves the game
+ * onto it; 1 when the call should be made again. Takes tp_g.lock (recursive). Never per frame. */
+int tp_retarget(int fd, int err);
+
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
 void* tp_interposer_for(const char* name);
 
@@ -712,6 +735,11 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
  * file does not set), from a plan kept until the file changes. 0 when added. */
 int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc);
 void tp_colour_bfi_forget_locked(void);
+/* With tp_g.lock held: the hook's own state on the game's CRTC goes with its device or its lease (Refresh
+ * Rate Lock's blob, the colour's, the fd still open), and after a re-target lit the screen, the colour
+ * file's colour on the new lease (interpose.c). */
+void tp_display_forget_locked(void);
+void tp_display_lit_locked(int fd, uint32_t crtc);
 /* 1 while Dual-Stack Display's stacked view is on (no BFI then). */
 int tp_stack_active_locked(void);
 

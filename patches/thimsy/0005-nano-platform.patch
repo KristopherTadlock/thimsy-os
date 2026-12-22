@@ -14960,7 +14960,7 @@ index 00000000000..8e83c66bb65
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
 new file mode 100644
-index 00000000000..a72aaf3c889
+index 00000000000..5d56265107e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
 @@ -0,0 +1,55 @@
@@ -14998,7 +14998,7 @@ index 00000000000..a72aaf3c889
 +
 +Closed closeForSwitch(std::string* /*why*/) { return Closed::Shared; }
 +
-+bool start(const std::string& /*pkg*/, const std::string& amCmd, std::string* /*why*/) {
++bool start(const std::string& /*pkg*/, const std::string& amCmd, std::string* /*why*/, bool /*parkOld*/) {
 +    system(amCmd.c_str());
 +    return true;
 +}
@@ -19017,10 +19017,10 @@ index 00000000000..fa479754596
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
 new file mode 100644
-index 00000000000..0291f02ed1b
+index 00000000000..b63ae65d038
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,77 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19057,6 +19057,10 @@ index 00000000000..0291f02ed1b
 +//     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
 +//     game pid set (the stage clears drawn between games), in front when a game pid is set for the
 +//     definition the switch started.
++//     A kept app (GamePause::parks, its package on Keep Running's list) is not closed at all, as
++//     Android leaves it running: start with parkOld hands the next launch to the session first
++//     (`next:park`), then has the stage park the old app; the session starts the next one instead
++//     of the home. The stage ends this overlay with the park.
 +//   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
 +//     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
 +//     and records each call; startedDrawn and startedInFront answer as the firmware's, from the
@@ -19081,7 +19085,9 @@ index 00000000000..0291f02ed1b
 +};
 +
 +Closed closeForSwitch(std::string* why);
-+bool start(const std::string& pkg, const std::string& amCmd, std::string* why);
++// parkOld (Linux only; Keep Running, KEEPRUN): the app under the overlay stays, so closeForSwitch was
++// not called: the platform parks it and starts `pkg` over it. False: nothing was started or parked.
++bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool parkOld = false);
 +void giveUp(const std::string& pkg);
 +
 +// The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's

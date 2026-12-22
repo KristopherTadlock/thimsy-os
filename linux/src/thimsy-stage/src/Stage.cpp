@@ -93,6 +93,9 @@ class Stage {
     void onNext();
     void resetGamePipes();
     void closeConn(int fd);
+    // Keep Running (parity item 19): stage.sock given up while the launch is parked, served again at
+    // its unpark (another launch's stage binds the same path meanwhile).
+    void serveSock(bool on);
     void gameLog(const char* data, size_t len);
     void handleRaLine(const std::string& line);
     void takeContentless();
@@ -116,6 +119,9 @@ class Stage {
     int ueventFd_ = -1;
     int gameLogFd_ = -1;
     int leaseFd_ = -1;   // DUAL-1: the second screen's lease, for every overlay this launch starts
+    int gameLeaseFd_ = -1;   // Keep Running: the game's lease since its last unpark, for its hook's `lease`
+    int parkConn_ = -1;      // the stage.sock connection waiting for `park`'s answer
+    ino_t sockIno_ = 0;      // the socket file this stage bound (unlinked only while it is still ours)
     bool ownSocketFile_ = false;
     pid_t gamePid_ = 0;
     pid_t overlayPid_ = 0;
@@ -134,9 +140,12 @@ Stage::~Stage() {
     }
     if (raIn_ >= 0) ::close(raIn_);
     if (leaseFd_ >= 0) ::close(leaseFd_);
+    if (gameLeaseFd_ >= 0) ::close(gameLeaseFd_);
     if (gameLogFd_ >= 0) ::close(gameLogFd_);
     if (epfd_ >= 0) ::close(epfd_);
-    if (ownSocketFile_ && !sockPath_.empty()) unlink(sockPath_.c_str());
+    struct stat st;
+    if (ownSocketFile_ && !sockPath_.empty() && lstat(sockPath_.c_str(), &st) == 0 && st.st_ino == sockIno_)
+        unlink(sockPath_.c_str());   // not another launch's (a parked launch's stage gave the path up)
 }
 
 void Stage::log(const std::string& line) {
@@ -243,6 +252,8 @@ bool Stage::setUp() {
             log("stage.sock not served: " + lerr);
         } else {
             ownSocketFile_ = true;
+            struct stat st;
+            if (lstat(sockPath_.c_str(), &st) == 0) sockIno_ = st.st_ino;
         }
     }
     addFd(listenFd_, FdKind::Listen);
@@ -466,7 +477,44 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
             exit_ = true;
             exitStatus_ = a.num;
             break;
+        case ActKind::Reply:
+            if (parkConn_ >= 0) {
+                sendPacket(parkConn_, a.text);   // the overlay may have gone: nothing is lost
+                parkConn_ = -1;                   // its own close (onConn) closes it
+            }
+            break;
+        case ActKind::CheckCgroup:
+            checkCgroup();
+            break;
+        case ActKind::ServeSock:
+            serveSock(a.num != 0);
+            break;
     }
+}
+
+void Stage::serveSock(bool on) {
+    if (!ownSocketFile_) return;   // a socket the session bound for us: not ours to give up
+    if (!on) {
+        if (listenFd_ < 0) return;
+        delFd(listenFd_);
+        ::close(listenFd_);
+        listenFd_ = -1;
+        struct stat st;
+        if (lstat(sockPath_.c_str(), &st) == 0 && st.st_ino == sockIno_) unlink(sockPath_.c_str());
+        log("parked: stage.sock is left to the next launch's stage");
+        return;
+    }
+    if (listenFd_ >= 0) return;
+    std::string err;
+    listenFd_ = listenSeqpacket(sockPath_, &err);
+    if (listenFd_ < 0) {
+        log("stage.sock not served again: " + err);
+        return;
+    }
+    struct stat st;
+    if (lstat(sockPath_.c_str(), &st) == 0) sockIno_ = st.st_ino;
+    addFd(listenFd_, FdKind::Listen);
+    log("unparked: stage.sock is served again");
 }
 
 void Stage::resetGamePipes() {
@@ -616,6 +664,17 @@ void Stage::onChannel() {
                 checkCgroup();
                 break;
             case ChanKind::Verb:
+                if (m.verb.kind == VerbKind::Unpark) {
+                    // The game's new display lease (Keep Running), for its plane hook's `lease`.
+                    if (gameLeaseFd_ >= 0) ::close(gameLeaseFd_);
+                    gameLeaseFd_ = -1;
+                    if (!fds.empty()) {
+                        gameLeaseFd_ = fds[0];
+                        fcntl(gameLeaseFd_, F_SETFD, FD_CLOEXEC);
+                        used = 1;
+                    }
+                    core_->setHasLease(gameLeaseFd_ >= 0);
+                }
                 if (m.verb.kind == VerbKind::Next) {
                     onNext();
                 } else {
@@ -656,6 +715,7 @@ void Stage::onListen() {
 }
 
 void Stage::closeConn(int fd) {
+    if (fd == parkConn_) parkConn_ = -1;
     delFd(fd);
     ::close(fd);
 }
@@ -672,7 +732,13 @@ void Stage::onConn(int fd, uint32_t events) {
         Verb v = parseVerb(text);
         StageCore::Answer a = core_->verb(monotonicMs(), v, false);
         if (opts_.verbose || v.kind == VerbKind::Invalid) log("stage.sock: " + text + " -> " + a.reply);
-        sendPacket(fd, a.reply);   // the client may have gone already: nothing is lost
+        if (a.deferred) {
+            parkConn_ = fd;   // answered by Act Reply once the game is frozen (or the wait ends)
+        } else if (a.withLease && gameLeaseFd_ >= 0) {
+            sendPacket(fd, a.reply, std::vector<int>{gameLeaseFd_});
+        } else {
+            sendPacket(fd, a.reply);   // the client may have gone already: nothing is lost
+        }
         execute(std::move(a.acts));
         if (exit_) return;
     }
@@ -726,7 +792,8 @@ void Stage::checkCgroup() {
     if (exit_ || !cgroup_ || !cgroup_->present()) return;
     bool populated = true, frozen = false;
     if (!cgroup_->events(&populated, &frozen)) return;
-    if (!populated) execute(core_->cgroupEmptied(monotonicMs()));
+    if (frozen) execute(core_->cgroupFrozen(monotonicMs(), true));   // a park's wait
+    if (!exit_ && !populated) execute(core_->cgroupEmptied(monotonicMs()));
 }
 
 void Stage::gameLog(const char* data, size_t len) {

@@ -61,6 +61,11 @@ void fk_flip_busy(uint32_t crtc_id, int count);
 /* SetCrtc refuses (EINVAL) a mode whose viewport at x, y runs off its framebuffer, as the kernel
  * does; off by default (older scenarios set a larger mode over the game's last buffers). */
 void fk_check_viewport(int on);
+/* Keep Running's revoked lease (DECISIONS KEEPRUN-3): while set, a page flip, SetCrtc or atomic
+ * commit on a descriptor that names the same open file as fd (fstat's device and inode) fails with
+ * ENOENT, as a lessee's call fails once its lease is revoked, and is logged "revoked <op>". A new
+ * file put at that descriptor's number works. fd -1 clears it; fk_reset does too. */
+void fk_revoke_file(int fd);
 
 /* The vblank clock: vblank n of a CRTC is n refresh periods after fk_reset. Its refresh is the
  * mode's (vrefresh Hz) unless set here in millihertz (59960 for the ARC's panel). drmWaitVBlank

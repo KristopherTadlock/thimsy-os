@@ -1,11 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright (C) 2026 The Thimsy OS Project
+//
 // The low-memory rule (parity item 18, BROWSER; docs/linux/DECISIONS.md CU-BROWSER): a device whose
 // MemTotal is at or below Android's cutoff is a low-memory device. Android's setup installs Fulguris
 // there instead of Brave (mods/15-update-apps.sh LOW_MEM_KB); Linux's browser shows one page there
 // (no tabs) and Keep Running does not keep apps there (parity item 19). MemTotal is read at run
 // time from /proc/meminfo, never taken from device.json's ram_mb, which is a catalogue figure (the
 // ARC-S's is marked a guess). Header only and plain C++, so Nano, thimsy-padd and the host tests
-// share one copy; Cog's patch 0001 (cog-browser.h) carries the same number in C, held to this one
-// and to mods/15-update-apps.sh by linux/tests/test_cog_patches.py (test_lowmem_constant_agrees).
+// share one copy; Cog's patch 0001 (cog-browser.h) carries the same number in C, held to this one and
+// to mods/15-update-apps.sh by linux/tests/test_cog_patches.py (test_lowmem_constant_agrees).
+// thimsy-session (Keep Running, parity item 19) reads it too, so it is Apache-2.0 OR MIT (decision I5).
 #pragma once
 
 #include <stdlib.h>

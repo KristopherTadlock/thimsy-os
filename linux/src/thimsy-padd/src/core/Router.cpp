@@ -17,6 +17,7 @@
 #include "core/PadClass.h"
 #include "core/Xform.h"
 #include "thimsy/padd_protocol.h"
+#include "thimsy/pkg_list.h"
 
 namespace padd {
 
@@ -598,6 +599,17 @@ void Router::goHome(bool quitSent) {
     s.gameRunning = chords_.gameRunning();
     s.overlay = chords_.config().overlay;
     s.quitSent = quitSent;
+    // Keep Running in Background (parity item 19): a kept package goes home without its quit, as
+    // Android's nanoBackHoldKeeps, and the overlay parks it (overlayGoHomeStep). Only where the image
+    // keeps apps (the session's kKeepRunningKey), for a package on the list (its continuations too)
+    // that is not RetroArch or the DS player, and with a Nano menu to park it: without the overlay
+    // nothing could, so the quit is what brings Nano back.
+    if (s.overlay) {
+        const std::string pkg = host_->get(pp::kGamePackageKey);
+        const thimsy::PkgListGet get = [this](const std::string& k) { return host_->get(k); };
+        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !thimsy::neverKept(pkg) &&
+                        thimsy::pkgListHas(get, pp::kKeepRunningPkgsKey, pkg);
+    }
     const backhold::Plan p = backhold::plan(s);
     if (p.raise) {
         // RAISE_NANO: the overlay up and holding the pad, then the request; the overlay closes every
@@ -723,6 +735,21 @@ void Router::followGame() {
     const std::string gamePid = host_->get(pp::kGamePidKey);
     const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
+    if (launch != hot_.launch()) {
+        // Keep Running (parity item 19): a launch that goes away where the image keeps apps may be
+        // parked behind the home or another launch; the same launch back (its stage's pid again) was resumed, and the
+        // game gets every held key let go, the press that resumed it among them.
+        const std::string was = hot_.launch();
+        if (!was.empty() && host_->get(pp::kKeepRunningKey) == "1") {
+            goneLaunches_.push_back(was);
+            if (goneLaunches_.size() > kGoneLaunchesKept) goneLaunches_.erase(goneLaunches_.begin());
+        }
+        const auto back = std::find(goneLaunches_.begin(), goneLaunches_.end(), launch);
+        if (!launch.empty() && back != goneLaunches_.end()) {
+            goneLaunches_.erase(back);
+            releaseIntoGame();
+        }
+    }
     bool read = !launch.empty() && launch != hot_.launch();
     if (read) {
         profilesGame_ = gamePid;
@@ -753,6 +780,21 @@ void Router::followGame() {
                            : "dock wake off");
         dockWake_.setArmed(armed);
     }
+}
+
+void Router::releaseIntoGame() {
+    if (merger_) {
+        std::vector<OutEvent> out;
+        merger_->releaseHeld(&out);
+        if (!out.empty()) emitPad(out);
+    }
+    for (auto& p : pads_) {
+        if (!p.second.core) continue;
+        std::vector<OutEvent> out;
+        p.second.core->releaseHeld(&out);
+        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
+    }
+    host_->route("a parked launch is back: every held key let go into it");
 }
 
 void Router::flushHotkeys() {

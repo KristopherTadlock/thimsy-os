@@ -3337,3 +3337,116 @@ Design: `docs/linux/design/parity-17-seedlessds-linux.md` (#138). Supersedes CU-
 
 - **CU-BROWSER, a web browser: WPE WebKit with Cog, tabs in the first release (parity item 18, the owner's decisions of 2026-12-20; design `docs/linux/design/parity-18-web-browser.md`).** (1) **Packages.** Buildroot 2026.08.2's recipes ported into `linux/gpl/package/` as `thimsy-wpewebkit` 2.50.5 (multimedia and GStreamer GL on; media stream, WebRTC, WebDriver, speech, AVIF, JPEG XL, libbacktrace, sysprof off; WOFF2 and the bubblewrap sandbox on), `thimsy-gst1-libav` 1.24.13 linked against `thimsy-ffmpeg` (Buildroot's `gst1-libav` would pull its `ffmpeg`, which `thimsy-ffmpeg` cannot sit beside; `thimsy-ffmpeg` already builds the h264/vp8/vp9/aac/opus/vorbis decoders), and `thimsy-cog` 0.18.5 (`platforms=drm,headless`, no libmanette, user-bus control), with Buildroot's `libwpe`/`wpebackend-fdo` as they are. `features/web-browser.fragment` selects the browser in every tier; `thimsy-cog` installs `/usr/libexec/thimsy/cog-start` and the `/usr/share/thimsy/features/web-browser` marker. *Deviation:* no `BR2_PACKAGE_DBUS` select, unlike Buildroot's cog, because dbus belongs to the Bluetooth pack and a features fragment may not select it; `cog-start` runs under `dbus-run-session` when present and directly when not. (2) **Low memory.** One rule, `nano/NanoLowMem.h`: MemTotal at or below 1300000 kB (Android's `LOW_MEM_KB`, held equal by `test_cog_patches.py`) is low-memory: one page, no tabs, tab outputs silent, no page cache. `Cap::BrowserTabs` is the marker plus memory above the cutoff (`THIMSY_MEMINFO` overrides for tests); the browser rows follow `Cap::WebBrowser`. (3) **Launch.** `mods/emulators/cog.json` is a `browser: true` app definition; `{url}` is a whole-argv placeholder only there, filled as one argument, never a shell, dropped with no URL. Linux publishes `/data/system/nano_browsers.txt` from runnable browser definitions and bumps the browsers generation; shared `launchUrl` is unchanged except skipping Android's resolution where the platform lists browsers itself. The launcher validates the intent file's `-d` URL (http/https/about, at most 8 KB, no control characters) and passes the search engine as `THIMSY_SEARCH_URL`/`THIMSY_HOME_URL`; the rotation is the session's `THIMSY_PANEL_ROTATION` from launch.json (0 on a monitor; review of 2026-12-21); `persist.gammaos.nano.browser_pkg` is a supported Linux setting. A URL launch from the overlay writes the same intent file for item 4's `start` seam, which is not in this base. (4) **The pad.** padd's BrowserMode (gammapad's rules): A Enter, B back, X reload, Start address, d-pad arrows, triggers click, sticks scroll/cursor, L1/R1 and L3/R3 and Select+L1/R1 for tabs, Select+d-pad scroll and Select+A cursor mode for stickless pads, Select held peeks the tab bar (`KEY_F13`); Y and a Select tap send nothing. It runs only while the launch in front is the definition-verified browser (`sys.thimsy.game.browser`, never launch.json's word alone) and Controller Bindings are on, and steps aside under Nano's overlay. (5) **Cog's patches** (`linux/gpl/patches/thimsy-cog/0.18.5/`, MIT): keys (back closes a tab, then quits; Ctrl+R/L/T/W/Tab; the address rule host-like-https else search), Nano's keyboard as the input-method context (masked passwords; the field's text and, for Ctrl+L, the current address prefill it through libthimsy-plane's `thimsy_plane_osk_open_text`, the bridge's in-file, as Android's apps prefill it; review of 2026-12-21), process/memory (`LD_PRELOAD` unset for WebKit's helpers, pressure limits 300/450 MB as first guesses, downloads refused with a message), and tabs (8 open, 3 loaded, LRU discard keeping address/title/scroll, MemAvailable under 200 MB discards background tabs, restore from `/storage/.local/share/cog/tabs.json`, the tab bar drawn by the GLES renderer for 2 s and while Select is held; the modeset renderer paints only the active tab and has no tab bar). *Not done:* no Buildroot build (root size unmeasured, `firmware-sizes.md`), no device run (the design's checks 1-10, rotation/touch, sandbox and memory tuning all owed), bookmarks/history/downloads UI out of scope as designed. *Tests:* NanoLowMem, capabilities, EmuDefs, launcher URL, emulators browser list, ButtonMap greyed rows, padd BrowserMode, the Cog patches' host test, emulator/hotkey/defconfig/package Python tests.
 - **CU-BROWSER-R1, the browser's review fixes (parity item 18, 2026-12-21; by Claude, for owner audit).** (1) padd's BrowserMode follows the hotkey combo as gammapad's `BrowserMode::onButton` does: Start's Ctrl+L on its release; a stick click not in the combo acts on its press, one in it on its release unless the other was pressed meanwhile; both of the combo's buttons down is the chord, which drops what was pending, lets every output go and ignores the pad until both are up (`BrowserMode::setCombo`, from Chords' config). (2) Thimsy Virtual Mouse is shared: Mouse Mode turning off under Browser Mode no longer destroys it. (3) Thimsy Keys declares every key Browser Mode sends (`BrowserMode::outputKeys`, `KEY_F13` among them). (4) `features/web-browser.fragment` sets `BR2_PACKAGE_THIMSY_WPEWEBKIT` (Cog depends on it) and names thimsy-gst1-libav; `test_defconfig.py` checks every tier. (5) The Button Map's default browsers and their names come from `Emulators::browsers()` (the platform's list), not a hard-coded `emu:cog`. (6) Over a game the URL launch goes through item 4's start seam (`platform/seams/OverlayLaunch.h`, #125, landed before this) with the page in the intent file and the game's ROM and core cleared; the guard that kept the game while the seam was missing went when this landed (batch parity-3). (7) Text fields: Cog's input-method context records the field's text (`notify_surrounding`), opens Nano's keyboard on it, and replaces it on a commit with WebKit's `delete-surrounding` and `committed` signals; the context drops its poll when it goes. (8) `NanoLowMem.h` is the one low-memory header and `Source::MemAbove` the one condition; parity item 19 (Keep Running) takes them. (9) Default Browser's `persist.gammaos.nano.browser_pkg` is a gated row, `settings.d/browser.inc` behind `Cap::WebBrowser`, not one of `kNanoPreferences`, which may not hold a key the audit counts as acted on by another Android process (`test_nano_ratchets.py`); the URL hand-off file is written by one helper, `NanoMenu::writeUrlIntent`, for the home's and the overlay's launches, so shared code names its path once. *Assumed:* WPE WebKit's input-method API as its reference documents it for 2.50.5 (thimsy-wpewebkit's version) (`notify_surrounding` with byte offsets; the signals by those names), to be checked at the first Buildroot build *(review report)*.
+
+## KEEPRUN (parity item 19, 2026-12-20): Keep Running in Background on Linux
+
+Design: `docs/linux/design/parity-19-keep-running.md` (the owner's answers Q4 to Q7 and the low-memory
+rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
+
+- **KEEPRUN-1, who keeps apps, and how (the owner's rules of 2026-12-20).** `Cap::KeepRunning` is
+  thimsy-session's marker (`/usr/share/thimsy/features/keep-running`, installed only with
+  `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN`, off until device checks 1 and 2 pass on the ARC-D) and
+  `memAbove(kLowMemKb)`, the condition and the header `nano/NanoLowMem.h` item 18 (#139) adds, taken
+  verbatim (an Apache-2.0 OR MIT SPDX line added so thimsy-session may read it, I5): MemTotal at or
+  below Android's 1300000 kB is a low-memory device, an unreadable one too. There the row is not
+  offered (`addKeepAlive`), `backgroundHas` is false, `LinuxGamePause::park()` asks nothing, padd's Back
+  hold quits (the session's `sys.thimsy.keep_running`, published at its start from the same marker and
+  header) and the session refuses a park. Above the cutoff every parked app is frozen (Q5); the same
+  package with another game closes the parked one by its definition's ladder, then launches (Q4,
+  `launch:replace:<n>`); there is no second hand-over method (Q7). RetroArch and the DS player are
+  never kept (shared `isGame`; `thimsy::neverKept` for the MIT programs). *Tests:* capabilities_test
+  `KeepRunningNeedsMemory`; launch_test `KeepRunning.TheImagesRuleAndTheParkedList`,
+  `NotKeptOnALowMemoryDeviceAndItsParkIsAClose`, `NotKeptWithoutTheMarkerOrTheList`; gamepause_test
+  `ParkNeedsKeepRunningAndTheStagesOk`; router_lease_test `AKeptAppGoesHomeWithoutItsQuit`. Not compiled
+  here (CI compiles); not run on a device.
+- **KEEPRUN-2, the park (stage and Nano).** The overlay's way home (`overlayQuitToHome`'s keep branch,
+  after `overlayGameRelease`; a launch over it, KEEPRUN-8) calls `GamePause::park()`; Linux sends
+  the stage `park` and waits at most 600 ms. The stage adds reason `park` (the cgroup freezer, like
+  `sleep`; `thaw sleep` leaves it, `close` thaws it for the ladder) and answers `ok` only when
+  `cgroup.events` reads `frozen 1`, else `error frozen` after 500 ms (the game runs on, and the way home
+  closes it as before). Then it stops the overlay and thimsy-rescue (SIGTERM, SIGKILL after 1 s; their
+  exits are no crash, `Respawner::park`), gives stage.sock up (the next launch's stage binds the same
+  path), clears its launch keys and tells the session `parked`. The firmware's `park()` is false, so
+  Android is unchanged. `GamePause::parks()` (Linux: `Cap::KeepRunning`; firmware and host false) says
+  the platform keeps apps only by parking them: there a kept app `park()` could not freeze is closed as
+  at any quit (no home comes up over a live app on Linux), an app that moved screens (`keepApp`) is
+  never parked, and Back held 3 s over a kept app (`overlayGoHomeStep`; padd sends no quit for it, and
+  only with a Nano menu over the game, which is what parks it) takes the same way home instead of
+  staying as the launcher over the held game. *Tests:* stage_core_test (the five park cases),
+  run_state_test, protocol_test; router_lease_test `AKeptAppIsQuitWhereNoMenuCanParkIt`. The overlay's
+  keep branches have no host case: the host has no `--overlay` instance (KEEPRUN-7).
+- **KEEPRUN-3, the display hand-over by lease (section 4).** A kept launch (listed package, Cap rule,
+  KMS with the plane hook under the stage, no Dual Screen lease, `sys.thimsy.display.leases` = 1) gets
+  the Launch module's own lease of its output (`kms::planLeases` with one screen), as descriptor 9 for
+  the hook's `open()`, and `THIMSY_STAGE_SOCK`. At `parked` the module revokes it, drops master and
+  closes the card before Nano starts, so Nano is master. At `launch:resume:<n>` (Nano gone) it takes
+  master, makes a new lease and sends it with `unpark` (SCM_RIGHTS); the stage keeps it and serves it to
+  the game's plane hook on stage.sock (`lease`), whose re-target moves the game onto it. A launch that
+  is not kept runs as before; its `parked` is answered with `close`, so going home ends it, and the log
+  says why (section 9). The hook's re-target (`libthimsy-plane` `shell/retarget.c`): at the game's first
+  flip, mode set or commit that fails as a revoked lease's call does, it fetches the lease, exports the
+  framebuffers it recorded while the old file holds them, `dup3`s the lease over the old descriptor's
+  number, imports them, makes the framebuffers and mode blobs again (the game's old ids mapped from then
+  on), lights the screen once with the game's last mode, and repeats the call. Buffers the game never
+  put in a framebuffer before the park keep stale handles: that, and whether a game waits forever on a
+  flip event the revoked lease never sends, is what device checks 1 and 2 decide (Q7). Dual Screen's kept
+  launch is a later follow-up. At the resume padd lets go of every held key into the game (the same
+  launch's stage pid back after it went while `sys.thimsy.keep_running` is 1: `Merger::releaseHeld`
+  and `Mirror::releaseHeld`, as at an intercept switch), so the game's evdev backlog from the home ends
+  released and the press that resumed it never reaches it. *Tests:* launch_test
+  `AKeptLaunchParksBehindTheHomeAndResumes` (on `testing/fake_kms.h`); core_test `test_retarget` (the id
+  maps, the errors, the answer); shell_test `retarget` (`make check-shell`: the fake libdrm's revoked
+  lease, `fk_revoke_file`; the failing flip, `lease` from a fake stage.sock, the new lease at the game's
+  descriptor, the framebuffers imported again, the screen lit, the flip made again on the new id);
+  router_lease_test `AResumedLaunchGetsEveryHeldKeyLetGo`, `ANewLaunchOrAnImageThatKeepsNoneLetsNothingGo`.
+- **KEEPRUN-4, parked launches in the session, resume and replace.** The Launch module keeps any number
+  of parked launches beside the active one, handled by their channel and pids: a parked stage or game
+  that exits is reaped, its cgroups removed and `parked.json` updated, without starting Nano. At a park
+  each game process's `oom_score_adj` becomes 900 (Android's lowest cached-app adj), put back at the
+  resume. `sys.thimsy.launch.parked` (`<n>:<package>`, oldest first) and `/run/thimsy/parked.json`
+  (`n`, `definition`, `package`, `rom`, `parked_at`; the session's JSON writer, an atomic write) list
+  them; Nano's Launcher reads `parked.json` with njson per entry and asks `launch:resume:<n>` (the same
+  package and content, or no content) or `launch:replace:<n>` (other content), launch.json always
+  written first. A replace checks launch.json, sends the parked launch `close` only, holds Nano and
+  starts the new launch when the parked one's stage has exited (10 s at most, then what is left is
+  killed). The keys a running launch sets (game and stage pids, definition, package) are cleared at a
+  park and set again at a resume, so padd never sees a game at the home. *Tests:* launch_test
+  `AReplaceRunsTheLadderToItsEndThenLaunches`, `AReplaceWhoseLadderHangsIsKilledAfterItsWait`,
+  `AParkedLaunchWhoseStageEndsIsReaped`, `ASecondLaunchBesideAParkedOneAndThePowerOff`; launcher_test
+  `TheChoiceFromParkedJson`, `LauncherParkedTest` (resumed, replaced, another package left alone).
+- **KEEPRUN-5, memory, power and sleep (sections 6 and 7).** While a launch is parked the session
+  watches memory pressure: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`, AOSP lmkd's
+  partial stall; the session's epoll takes EPOLLPRI for module descriptors), else MemAvailable once a
+  second (under 100 MB); either ends the oldest parked launch with cgroup.kill, one a second at most.
+  Both thresholds are guesses for device check 6. `memory.reclaim` at a park is not written (the design
+  keeps it off unless check 6 shows it helps). A power-off sends every parked launch `close` (or `close
+  now`) with the active one, so the wait stays one ladder's; a sleep freezes and thaws only the active
+  launch. *Tests:* launch_test `MemoryPressureEvictsTheOldestFirst`, `WithoutPsiMemAvailableIsPolled`,
+  `ASecondLaunchBesideAParkedOneAndThePowerOff`.
+- **KEEPRUN-6, Applications and the "app" entry (Q6).** `applicationsFor` lists a standalone whose
+  definition has a launch entry `"id": "app"` (PPSSPP, Flycast, ScummVM; Mupen64Plus has no screen of its
+  own) under its first package, the key `background_pkgs` holds on Android. The Launcher's `pickEntry`
+  takes that entry only for a start with no content, and never for content. *Tests:* emulators_test
+  `ApplicationsListsStandalonesThatStartWithoutAGame`, launcher_test `AnApplicationsStartTakesTheAppEntry`,
+  test_emulator_defs.py `test_app_entries_start_without_content`.
+- **KEEPRUN-7, what is left (2026-12-21, updated with the second review round).** A host
+  E2E case for the park (the host has no `--overlay` instance yet, FakeGamePause.h). Done since: the
+  re-target's `check-shell` case and padd's key release at a resume (KEEPRUN-3), Back held parking
+  (KEEPRUN-2), and plan item 4's hand-offs (KEEPRUN-8). Device checks 1 to 10 are in TEST-PLAN.md.
+- **KEEPRUN-8, a launch from the Quick Menu over a kept app, or of a parked one (batch parity-3, where
+  items 4 and 19 meet).** Over an app on Keep Running's list the overlay closes nothing (Android's
+  `LeaveRunning`): `overlaylaunch::start` with `parkOld` writes launch.json and asks the session
+  `next:park`, answered at once, then has the stage park the app (or `close` it when the freeze
+  failed). At the park, or at the launch's end, the session starts launch.json's launch with Nano still
+  down (`startThen`; the other modules get their launch things back first, `Context::launchFollows`). The
+  same package with another game is still a switch in one stage (`close keep`, `next`). `next` between
+  games for a package that is parked starts no second copy: the launch in front ends and the parked one
+  is resumed, or replaced when the content differs, by KEEPRUN-4's rule. Every power-off drops the
+  launch that waits. The re-target hook (KEEPRUN-3) works any number of times: the game's first ids
+  follow its framebuffers through each lease, and a number the new lease gives out again is handed to the
+  game as one of the hook's own (`tp_idmap_moved`, `tp_idmap_give`). With Black Frame Insertion, which
+  answers a held flip itself, the first flip after BFI starts again goes to the kernel as asked, so a lost
+  lease is found. *Tests:* launch_test `ASwitchFromAKeptAppParksItAndASwitchToItBringsItBack`,
+  `ASwitchWhoseParkFailedStartsAtTheClose`, `ASwitchWithNoParkIsDropped`; overlay_launch_test
+  `AKeptAppIsParkedOnceTheSessionHasTheNextLaunch`; launcher_test `SwitchFromHandshakeSendsNext`;
+  core_test `test_retarget`; shell_test `retarget`, `retarget_bfi`.

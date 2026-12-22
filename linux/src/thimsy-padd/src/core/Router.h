@@ -383,6 +383,9 @@ class Router {
     void setIntercept(bool on);
     // The hotkey router follows the launch, its definition, the stage and sleep (applySettings).
     void followGame();
+    // Keep Running (parity item 19): a parked launch is back (its stage's pid again): every device
+    // lets go of what it holds into the game, as after a sleep's thaw (Merger::releaseHeld).
+    void releaseIntoGame();
     // The router's output to the host: keys on Thimsy Keys, stage verbs (quit-game when no stage
     // takes a close), the session's quit-game, notes.
     void flushHotkeys();
@@ -472,6 +475,10 @@ class Router {
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;
+    // Keep Running: the launches that went away while the image keeps apps (maybe parked), newest
+    // last, at most kGoneLaunchesKept; one that comes back was resumed.
+    static constexpr size_t kGoneLaunchesKept = 16;
+    std::vector<std::string> goneLaunches_;
     // Back held 3 s: the last go_home number sent, when its answer is checked (-1: none due), and how
     // many checks found none.
     long long goHomeSeq_ = 0;

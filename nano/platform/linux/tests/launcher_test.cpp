@@ -110,6 +110,11 @@ std::string ppssppDef(const std::string& bin = "/usr/bin/ppsspp") {
     "first_frame_timeout_s": 30, "close": {"step": "sigterm", "grace_ms": 4000}, "exit_key": "hotkey+start"}]}})";
 }
 
+// Two parked launches of one package (a.b), the newer last, as the session lists them.
+std::string parkedJsonOfTwo() {
+    return R"([{"n": 7, "package": "a.b", "rom": "/old"}, {"n": 9, "package": "a.b", "rom": "/x"}])";
+}
+
 std::string scummvmDef() {
     return R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
   "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm", ".svm"],
@@ -189,7 +194,7 @@ class ForwardingLauncher : public LinuxLauncher {
     bool startQueued(std::string* error) override { return to->startQueued(error); }
     Leave startAndLeave(int* pid, std::string* error) override { return to->startAndLeave(pid, error); }
     nanolinux::launcher::Start start() const override { return to->start(); }
-    bool switchFromHandshake(std::string* error) override { return to->switchFromHandshake(error); }
+    bool switchFromHandshake(std::string* error, bool parkOld) override { return to->switchFromHandshake(error, parkOld); }
     LinuxLauncher* to = nullptr;
 };
 
@@ -1088,6 +1093,32 @@ TEST(LauncherPlan, SeedlessDsFromItsDefinition) {
     EXPECT_TRUE(plan.corePath.empty());
 }
 
+// Parity item 19 (Q6): a start with no content (Applications) takes a standalone's "app" entry; content
+// never does, so the "app" entry's own argv and options run only for the program alone.
+TEST(LauncherPlan, AnApplicationsStartTakesTheAppEntry) {
+    std::string text = ppssppDef();
+    const std::string app = R"(, {"id": "app", "argv": ["/usr/bin/ppsspp", "--fullscreen", "--app"],
+    "env": {"HOME": "/storage"}, "hook": "preload", "sdl": true, "rotation": {"mode": "sdl"},
+    "first_frame_timeout_s": 30, "close": {"step": "sigterm", "grace_ms": 4000}, "exit_key": "hotkey+start"})";
+    const size_t entriesEnd = text.rfind("]}}");
+    ASSERT_NE(entriesEnd, std::string::npos);
+    text.insert(entriesEnd, app);
+    const std::vector<emudefs::Definition> defs = {parseDef(text)};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen", "--app"}));
+    const std::string rom = "/storage/1234-ABCD/ROMs/PSP/a.iso";
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom, "psp"), defs, context(), &plan,
+                                             &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen", rom}));
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom), defs, context(), &plan, &err))
+            << err;   // no system named: still the content entry, never "app"
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen", rom}));
+}
+
 // ScummVM's {file.content}: the game's ID on its file's first line (nanolaunch::readLaunchFileId).
 TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     compat_test::ScratchDir d;
@@ -1871,6 +1902,93 @@ TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
     EXPECT_EQ(requests.size(), 1u);
 }
 
+// KEEPRUN (parity item 19): the hand-off with a launch of the same package parked behind the home.
+// launch.json is written whatever the choice (a replace starts it once the parked one has closed),
+// and the request names the parked launch for the Launch module ("launch" prefix, then its argument).
+// One hand-off per test: Nano exits after it, so the launcher takes no second one.
+class LauncherParkedTest : public LauncherTest {
+ protected:
+    const std::string rom = "/storage/1234-ABCD/ROMs/snes/a.sfc";
+
+    // RetroArch's launch of rom handed off with parked.json holding PARKED.
+    void handOff(const std::string& parked) {
+        using Leave = LinuxLauncher::Leave;
+        script("exit 0\n");
+        options.start = nanolinux::launcher::Start::HandOff;
+        LinuxLauncher* launcher = installPlatform();
+        ASSERT_TRUE(launcher != nullptr);
+        ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+        FILE* f = fopen((options.runDir + "/parked.json").c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fputs(parked.c_str(), f);
+        fclose(f);
+        android::commitLaunch(LaunchTuple()
+                                      .romPath(rom)
+                                      .game("snes", rom, "/c/snes9x_libretro_android.so")
+                                      .core("/c/snes9x_libretro_android.so")
+                                      .app("com.retroarch.aarch64")
+                                      .doLaunch("1"));
+        ASSERT_TRUE(launcher->queued());
+        int pid = 0;
+        ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
+        EXPECT_EQ(access((options.runDir + "/launch.json").c_str(), F_OK), 0);   // written first, always
+    }
+};
+
+// The same package and content: resumed.
+TEST_F(LauncherParkedTest, TheSamePackageAndContentIsResumed) {
+    handOff(R"([{"n": 4, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": ")" + rom +
+            R"(", "parked_at": 1}])");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:resume:4"}));
+}
+
+// The same package with another game: replaced (closed by its ladder, then this launch).
+TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsReplaced) {
+    handOff(R"([{"n": 5, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc"}])");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:replace:5"}));
+}
+
+// Another package's parked launch stays parked: a plain launch.
+TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
+    handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+}
+
+TEST(LauncherParked, TheChoiceFromParkedJson) {
+    using nanolinux::launcher::ParkedChoice;
+    using nanolinux::launcher::parkedChoice;
+    using nanolinux::launcher::parkedVerb;
+    const std::string list = R"([
+      {"n": 2, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso", "parked_at": 10},
+      {"n": 3, "definition": "portmaster-gui", "package": "emu:portmaster-gui", "rom": "", "parked_at": 20}])";
+    // The same package and content, or a start with no content: Android's warm start.
+    ParkedChoice c = parkedChoice(list, "org.ppsspp.ppsspp", "/r/a.iso");
+    EXPECT_EQ(c.kind, ParkedChoice::Kind::Resume);
+    EXPECT_EQ(c.n, 2);
+    EXPECT_EQ(parkedVerb(c), "launch:resume:2");
+    EXPECT_EQ(parkedChoice(list, "org.ppsspp.ppsspp", "").kind, ParkedChoice::Kind::Resume);   // Applications
+    EXPECT_EQ(parkedChoice(list, "emu:portmaster-gui", "").kind, ParkedChoice::Kind::Resume);
+    // The same package, another game: the parked one closes by its ladder first (Q4).
+    c = parkedChoice(list, "org.ppsspp.ppsspp", "/r/b.iso");
+    EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
+    EXPECT_EQ(parkedVerb(c), "launch:replace:2");
+    EXPECT_EQ(parkedChoice(list, "emu:portmaster-gui", "/x.sh").kind, ParkedChoice::Kind::Replace);
+    // Another package, nothing parked, a list that does not parse, entries without a number.
+    for (const std::string& l : {list, std::string(), std::string("["), std::string("{}"),
+                                 std::string(R"([{"package": "org.ppsspp.ppsspp"}])"),
+                                 std::string(R"([{"n": "2", "package": "org.ppsspp.ppsspp"}])")}) {
+        c = parkedChoice(l, l == list ? "com.flycast.emulator" : "org.ppsspp.ppsspp", "/r/a.iso");
+        EXPECT_EQ(c.kind, ParkedChoice::Kind::Launch) << l;
+        EXPECT_EQ(parkedVerb(c), "launch") << l;
+    }
+    // Each entry is read as a whole: a package from one and a ROM from the next are never paired.
+    const std::string two = R"([{"n": 7, "package": "a.b", "rom": "/x"}, {"n": 8, "package": "c.d", "rom": "/y"}])";
+    c = parkedChoice(two, "a.b", "/y");
+    EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
+    EXPECT_EQ(c.n, 7);
+    EXPECT_EQ(parkedChoice(parkedJsonOfTwo(), "a.b", "/x").n, 9);   // the newest of one package wins
+}
+
 // A refused launch is not handed over: no launch.json, no request.
 TEST_F(LauncherTest, ARefusedLaunchIsNotHandedOver) {
     using Leave = LinuxLauncher::Leave;
@@ -2093,4 +2211,11 @@ TEST_F(LauncherTest, SwitchFromHandshakeSendsNext) {
     EXPECT_FALSE(l->switchFromHandshake(&err));
     EXPECT_TRUE(requests.empty());
     EXPECT_EQ(stageVerbs, (std::vector<std::string>{"close"}));
+    // Over a kept app (Keep Running): the session is asked to start it after the park; a refusal leaves
+    // the app alone.
+    EXPECT_FALSE(l->switchFromHandshake(&err, true));
+    EXPECT_EQ(stageVerbs, (std::vector<std::string>{"close"}));
+    l->commit(LaunchTuple().romPath("/r/a.iso").core("").app("org.ppsspp.ppsspp"));
+    ASSERT_TRUE(l->switchFromHandshake(&err, true)) << err;
+    EXPECT_EQ(requests, (std::vector<std::string>{"next:park"}));
 }

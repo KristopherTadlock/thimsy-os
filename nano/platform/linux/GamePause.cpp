@@ -21,6 +21,7 @@
 #include "GamePause.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -43,7 +44,9 @@ std::string stagePath(const std::string& configured) {
 }
 
 LinuxGamePause::LinuxGamePause(Options options)
-    : stagePath_(stagePath(options.stagePath)), gate_(std::move(options.gate)) {}
+    : stagePath_(stagePath(options.stagePath)),
+      keepRunning_(std::move(options.keepRunning)),
+      gate_(std::move(options.gate)) {}
 
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
     struct sockaddr_un addr;
@@ -73,6 +76,46 @@ bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
             ALOGI("game pause: `%s` not sent to %s (%s); the game keeps running", verb, path.c_str(), strerror(e));
     }
     return ok;
+}
+
+bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply) {
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (verb == nullptr || path.empty() || path.size() >= sizeof addr.sun_path) {
+        ALOGW("game pause: stage socket path too long or empty: %s", path.c_str());
+        return false;
+    }
+    memcpy(addr.sun_path, path.data(), path.size());
+    const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    bool ok = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) == 0;
+    if (ok) {
+        const size_t len = strlen(verb);
+        ok = ::send(fd, verb, len, MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(len);
+    }
+    if (!ok) {
+        ALOGI("game pause: `%s` not sent to %s (%s)", verb, path.c_str(), strerror(errno));
+        close(fd);
+        return false;
+    }
+    struct pollfd p;
+    p.fd = fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    int r;
+    do {
+        r = poll(&p, 1, timeoutMs);
+    } while (r < 0 && errno == EINTR);
+    char buf[128];
+    const ssize_t n = r > 0 ? recv(fd, buf, sizeof buf, MSG_DONTWAIT) : -1;
+    close(fd);
+    if (n <= 0) {
+        ALOGW("game pause: the stage did not answer `%s` within %d ms", verb, timeoutMs);
+        return false;
+    }
+    if (reply) reply->assign(buf, static_cast<size_t>(n));
+    return true;
 }
 
 void LinuxGamePause::gate(bool on) {
@@ -160,6 +203,21 @@ void LinuxGamePause::closeGame(const std::string& package, int pid) {
         package_.clear();
         pid_ = 0;
     }
+}
+
+bool LinuxGamePause::park() {
+    // Only where the image keeps apps (the marker, and not a low-memory device): elsewhere every way
+    // home closes the app, as before (parity item 19, section 1).
+    if (!keepRunning_ || !keepRunning_()) return false;
+    std::string reply;
+    if (!requestStageVerb(stagePath_, "park", kParkAnswerMs, &reply)) return false;
+    while (!reply.empty() && (reply.back() == '\n' || reply.back() == '\r')) reply.pop_back();
+    if (reply != "ok") {
+        ALOGW("game pause: the stage did not park the game (%s); going home closes it", reply.c_str());
+        return false;
+    }
+    ALOGI("game pause: the game is frozen behind the home (park)");
+    return true;
 }
 
 bool LinuxGamePause::paused() const {

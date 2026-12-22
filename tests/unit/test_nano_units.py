@@ -2025,7 +2025,7 @@ class ArcadeRemapWiring(util.TestCase):
         write = worker.index("        if (!discIndex.path.empty()) {\n"
                              "            const int err = discSettle(discIndex, true);   // its resume point too (discSettle)\n")
         # Parity item 4: the start is the platform's (OverlayLaunch.h; Android's runs the am start).
-        start = worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)")
+        start = worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)")
         self.assertLess(close, write)
         self.assertLess(write, start)
         added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
@@ -2448,10 +2448,10 @@ class LaunchHangWiring(util.TestCase):
         self.assertLess(close, check)
         self.assertLess(check, worker.index("discSettle(discIndex, true)"))
         # Parity item 4: the start is the platform's (OverlayLaunch.h; Android's is the am start).
-        self.assertLess(check, worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)"))
+        self.assertLess(check, worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)"))
         self.assertIn('property_set("sys.gammaos.nano.killing", "0");\n            return;', worker[check:check + 1600])
         # Once more right before the start, and the launch is marked for the Back hold's 4 s repeat.
-        start = worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)")
+        start = worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)")
         self.assertGreater(worker.rindex("if (mGoHomeCount.load() != goHomeAtStart) {", 0, start), check)
         self.assertIn('property_set("sys.gammaos.nano.launch_begun", ', o)
         # A launch begun after the cancelled one owns the shared signals and killing: never cleared under it.

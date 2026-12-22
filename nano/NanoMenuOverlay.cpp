@@ -2149,9 +2149,21 @@ void NanoMenu::overlayGoToLauncher() {
 // the missing answer.
 void NanoMenu::overlayGoHomeStep() {
     if (mOverlayShown) {
-        overlayGoToLauncher();
+        // KEEPRUN (parity item 19): Back held 3 s over a kept app (padd sent no quit for it) parks it
+        // where the platform parks (Linux with Cap::KeepRunning), as the Quick Menu's way home does,
+        // and the session's home comes back (Android: the home over the live app). One it cannot park
+        // is closed there. The firmware never parks: the launcher below, as before.
+        const std::string kept = mOverlayPausedPkg;
+        const bool park = !kept.empty() && nanoplat::get().pause->parks() && backgroundHas(kept);
+        if (park) {
+            ALOGI("overlay: go home (%s): %s is kept running, parked behind the home", mGoHomeSeq.c_str(),
+                  kept.c_str());
+        } else {
+            overlayGoToLauncher();
+        }
         property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
         mGoHomePending = false;
+        if (park) overlayQuitToHome();
     } else if (uptimeMillis() - mGoHomeStartMs > 5000) {
         ALOGW("overlay: go home %s: the layer did not come up, dropped", mGoHomeSeq.c_str());
         mGoHomePending = false;
@@ -2384,6 +2396,23 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     // and let go around the exit below, each exit's call from overlaypause::releaseCall. An app left
     // running gets a plain resume, not resumeKept: nothing is started over it (NanoOverlayPause.h).
     const bool held = overlayGameRelease();
+    // KEEPRUN (parity item 19): where the platform parks (Linux with Cap::KeepRunning), the kept app
+    // is frozen behind the home by its stage and this overlay ends with the park; the home comes back
+    // from the session. Its pause is let go as any kept app's is (a plain resume), so it comes back
+    // ungated at its resume. RetroArch and the DS player are never kept (isGame), as Android's
+    // nanoKeepAppAlive. An app that moved screens (keepApp) is not parked. An app the platform could
+    // not park is closed below as at any quit: no home there comes up over a live app. The firmware
+    // never parks (parks() false): Android's restart over the live app below.
+    if (keepAlive && !keepApp && nanoplat::get().pause->parks()) {
+        if (!isGame && nanoplat::get().pause->park()) {
+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
+            ALOGI("overlay: quit -> %s parked behind the home", pkg.c_str());
+            overlayHide();
+            return;
+        }
+        ALOGW("overlay: quit -> %s could not be parked: it is closed", pkg.c_str());
+        keepAlive = false;
+    }
 
     if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
         // Overlay-home: quit == return to the overlay launcher. Keep the overlay
@@ -2994,7 +3023,12 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // uses. Cleared only once the new app is actually the resumed activity.
         property_set("sys.gammaos.nano.killing", "1");
 
-        {
+        // KEEPRUN (parity item 19): where the platform parks (Linux with Cap::KeepRunning), an app set to
+        // keep running is not closed for another app's launch, as Android leaves it running: the start
+        // below parks it. The firmware never parks, and overlayCloseRunningApp leaves it running there.
+        const bool parkOld = !old.empty() && old != pkg && nanoplat::get().pause->parks() && backgroundHas(old) &&
+                             !nanolaunchguard::isEscApp(old);
+        if (!parkOld) {
             std::string closeWhy;
             switch (nanoseam::overlaylaunch::closeForSwitch(&closeWhy)) {
                 case nanoseam::overlaylaunch::Closed::Shared:
@@ -3142,7 +3176,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             mOverlayLaunchWatch = cold;   // before the time, so a poll that sees the time sees the watch
             mOverlayLaunchStartedMs = uptimeMillis();
             std::string startWhy;
-            if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)) {
+            if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)) {
                 ALOGW("overlay: launch of %s did not start: %s", pkg.c_str(), startWhy.c_str());
                 if (mLaunchGen.load() == launchGen) {
                     property_set("sys.gammaos.nano.app_launched", "0");
@@ -3153,9 +3187,12 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     setLaunchRomPath("");
                     property_set("sys.gammaos.nano.killing", "0");
                 }
+                if (parkOld) overlaySwitchRefused(game, held, old);   // nothing was parked: it is still held
                 return;
             }
         }
+        // The kept app is parked (or closing): its pause is let go, as a kept app's is on the way home.
+        if (parkOld) overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
         ALOGI("overlay: launched %s", pkg.c_str());
 
         // Release the guard only once the new app is the resumed activity (or a

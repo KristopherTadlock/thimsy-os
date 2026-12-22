@@ -584,7 +584,7 @@ bool Session::watchFd(int fd) {
     if (epfd_ < 0 || fd < 0) return false;
     struct epoll_event e;
     memset(&e, 0, sizeof e);
-    e.events = EPOLLIN;
+    e.events = EPOLLIN | EPOLLPRI;   // EPOLLPRI: a PSI trigger's event (the Launch module's)
     e.data.u64 = tag(kTagModuleFd, fd);
     if (epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0) return true;
     log("cannot watch a module's descriptor " + std::to_string(fd) + ": " + strerror(errno));

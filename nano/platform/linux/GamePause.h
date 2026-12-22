@@ -80,13 +80,26 @@ std::string stagePath(const std::string& configured = std::string());
 // and `path` this way (OVERLAY-NANO, CU-OVERLAY-NANO-6).
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure = true);
 
+// Sends one verb to the stage and waits, at most timeoutMs, for its one-packet answer (KEEPRUN's
+// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`). true with *reply when an
+// answer came; false (logged) when the stage is absent or did not answer in time. Blocks: never on
+// the render thread's per-frame path (a park is a one-off way home).
+bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply);
+// The wait for `park`'s answer: the stage's own wait for the freeze (500 ms) and a margin.
+constexpr int kParkAnswerMs = 600;
+
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.
 // Called with the class's lock held, so it must not wait and must not call back into the class.
 using Gate = std::function<bool(bool on)>;
 
+// Whether the image can keep an app running behind the home (Cap::KeepRunning: thimsy-session's
+// keep-running marker and MemTotal above the low-memory cutoff). Asked at each park.
+using KeepRunning = std::function<bool()>;
+
 struct Options {
     std::string stagePath;   // "" = $THIMSY_STAGE_SOCK, else kDefaultStagePath
     Gate gate;               // none until the overlay layer sets one (setGate)
+    KeepRunning keepRunning; // none: never (no park); LinuxPlatform.cpp passes Cap::KeepRunning
 };
 
 class LinuxGamePause : public nanoplat::GamePause {
@@ -104,6 +117,11 @@ class LinuxGamePause : public nanoplat::GamePause {
     bool waitSent(int) override { return true; }   // pause sends at once (no worker queue)
     bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
     void closeGame(const std::string& package, int pid) override;
+    // KEEPRUN (parity item 19): the stage's `park`, only with Cap::KeepRunning; true when it
+    // answered `ok` (the game's cgroup is frozen) within kParkAnswerMs.
+    bool park() override;
+    // Parking is how this image keeps an app (Cap::KeepRunning); asked at each way home.
+    bool parks() const override { return keepRunning_ && keepRunning_(); }
     void recover() override {}
 
     // The overlay layer's connection to the hook (O5); an empty Gate takes it away.
@@ -119,6 +137,7 @@ class LinuxGamePause : public nanoplat::GamePause {
                                    // resumeTarget's check and the resume are one lock
 
     const std::string stagePath_;
+    const KeepRunning keepRunning_;
     mutable std::mutex mu_;
     Gate gate_;             // guarded by mu_
     bool paused_ = false;   // guarded by mu_

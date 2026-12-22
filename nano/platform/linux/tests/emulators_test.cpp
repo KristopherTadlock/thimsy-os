@@ -258,6 +258,35 @@ TEST_F(DefinitionsTest, ApplicationsListsTheAppDefinitionsThatRunHere) {
     EXPECT_EQ(got, (std::vector<std::string>{"org.example.tool=a Tool", "emu:portmaster-gui=PortMaster"}));
 }
 
+// Parity item 19 (Q6): a standalone with an "app" launch entry (one that starts it with no content) is
+// in Applications under its first package, the key Android's background_pkgs holds; one without such an
+// entry (Mupen64Plus, which has no screen of its own) is not.
+TEST_F(DefinitionsTest, ApplicationsListsStandalonesThatStartWithoutAGame) {
+    define(emudefs::kImageDir, "ppsspp", R"({"schema": 1, "id": "ppsspp", "name": "PPSSPP", "kind": "standalone",
+  "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"], "systems": ["psp"], "extensions": [".iso"],
+  "launch": {"linux": [{"id": "ppsspp", "argv": ["/usr/bin/ppsspp", "--fullscreen", "{file.path}"]},
+                       {"id": "app", "argv": ["/usr/bin/ppsspp", "--fullscreen"]}]}})");
+    define(emudefs::kImageDir, "flycast", R"({"schema": 1, "id": "flycast", "name": "Flycast", "kind": "standalone",
+  "packages": ["com.flycast.emulator"], "systems": ["dreamcast"], "extensions": [".chd"],
+  "launch": {"linux": [{"id": "flycast", "argv": ["/usr/bin/flycast", "{file.path}"]},
+                       {"id": "app", "argv": ["/usr/bin/flycast"]}]}})");
+    define(emudefs::kImageDir, "scummvm", R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
+  "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm"],
+  "launch": {"linux": [{"id": "scummvm", "argv": ["/usr/bin/scummvm", "{file.content}"]},
+                       {"id": "app", "argv": ["/usr/bin/scummvm", "--fullscreen", "--config={config}"]}]}})");
+    define(emudefs::kImageDir, "mupen64plus", R"({"schema": 1, "id": "mupen64plus", "name": "Mupen64Plus",
+  "kind": "standalone", "packages": ["org.mupen64plusae.v3.fzurita"], "systems": ["n64"], "extensions": [".z64"],
+  "launch": {"linux": [{"id": "mupen64plus", "argv": ["/usr/bin/mupen64plus", "{file.path}"]}]}})");
+    for (const char* bin : {"/usr/bin/ppsspp", "/usr/bin/flycast", "/usr/bin/scummvm", "/usr/bin/mupen64plus"})
+        install(bin);
+    std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", 2048})->applications();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
+    EXPECT_EQ(got, (std::vector<std::string>{"com.flycast.emulator=Flycast", "org.ppsspp.ppsspp=PPSSPP",
+                                             "org.scummvm.scummvm=ScummVM"}));
+}
+
 TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     define(emudefs::kImageDir, "portmaster", kPortsDef);
     EXPECT_TRUE(make({"rk3566", 1024})->platformSystems().empty());   // run-port is not installed

@@ -31,6 +31,15 @@
 //                 the overlay is killed and started again at once. The game keeps running.
 //   path          the hook's path, kept for `status`; `path none` emits the miss record (Act Miss).
 //   unplug        Output.h: an external output gone for 2 s runs `close`.
+//   park          Keep Running (parity item 19): the overlay's `park` adds the run-state reason park
+//                 (the cgroup freezer) and is answered `ok` once cgroup.events reads frozen 1, or
+//                 `error frozen` after kParkFreezeMs (the reason is dropped, the game thaws). Parked:
+//                 the overlay and thimsy-rescue are stopped (SIGTERM, SIGKILL after overlayStopMs),
+//                 the watchdog is off, stage.sock is not served (another launch's stage serves it),
+//                 the session is told `parked`. `thaw sleep` leaves the game frozen; `close` thaws
+//                 it for its ladder. The session's `unpark` (with the game's new lease) serves
+//                 stage.sock again, thaws the game, restarts both children and answers `unparked`;
+//                 the game's plane hook asks `lease` for the lease and moves the game onto it.
 //   SIGTERM       the stage's own: `close`; a second one: `close now`.
 #pragma once
 
@@ -69,6 +78,11 @@ constexpr const char* kKeyGameDrawn = "sys.thimsy.game.drawn";
 // The overlay's own `path none no-hook`: no hook connected by first_frame_timeout_s, so no frame.
 // Any other `path` comes from the hook, which connects at the game's first flip.
 constexpr const char* kNoHookWhy = "no-hook";
+
+// The park's wait for cgroup.events to read frozen 1 (the design's 500 ms).
+constexpr Ms kParkFreezeMs = 500;
+// How often the freeze is read while it is awaited, beside cgroup.events' inotify.
+constexpr Ms kParkPollMs = 50;
 
 constexpr int kExitDone = 0;
 constexpr int kExitSpawnFailed = 1;
@@ -113,6 +127,8 @@ class StageCore {
     Acts nextGame(Ms now, const LaunchInfo& info, long long bootMs);
     bool between() const { return state_ == GameState::Between; }
     const LaunchInfo& launch() const { return setup_.launch; }
+    // cgroup.events' frozen value, each time the shell reads it (a park waits for 1).
+    Acts cgroupFrozen(Ms now, bool frozen);
     // The overlay's fork: pid > 0, or a failure (pid <= 0).
     Acts overlayStarted(Ms now, int pid);
     Acts overlayExited(Ms now);
@@ -122,7 +138,9 @@ class StageCore {
 
     struct Answer {
         Acts acts;
-        std::string reply;   // stage.sock's answer packet (verbs from the channel answer with acts)
+        std::string reply;       // stage.sock's answer packet (verbs from the channel answer with acts)
+        bool deferred = false;   // park: no answer now; the shell keeps the connection for Act Reply
+        bool withLease = false;  // lease: the reply carries the game's lease (the shell's descriptor)
     };
     Answer verb(Ms now, const Verb& v, bool fromChannel);
 
@@ -148,6 +166,10 @@ class StageCore {
     bool drawn() const { return drawn_; }
     const Watchdog& watchdog() const { return watchdog_; }
     const std::string& path() const { return path_; }
+    bool parked() const { return parked_; }
+    bool parkPending() const { return parkPending_; }
+    // The game's display lease the session passed with `unpark` (Keep Running): the shell holds it.
+    void setHasLease(bool on) { hasLease_ = on; }
 
  private:
     enum class Pending { None, Close, CloseNow };
@@ -195,6 +217,15 @@ class StageCore {
     // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
     // kill), else when the cgroup emptied (finish).
     Ladder::Step closedStep_ = Ladder::Step::Idle;
+    // Keep Running (parity item 19).
+    Acts parkDone(Ms now);
+    Acts parkFailed(Ms now, const std::string& why);
+    bool parked_ = false;        // frozen behind the home, the children stopped
+    bool parkPending_ = false;   // `park` asked, waiting for frozen 1
+    Ms parkDeadline_ = kNever;   // `error frozen` then
+    Ms parkPollAt_ = kNever;     // the next read of cgroup.events while the freeze is awaited
+    Ms parkKillAt_ = kNever;     // SIGKILL to a child that ignored the park's SIGTERM
+    bool hasLease_ = false;
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
     Ms exitAt_ = kNever;            // exit even if a child's exit never shows
