@@ -7095,6 +7095,8 @@ private:
     int   mTouchPanelFd = -1;
     TouchPanel& touchPanel(int fd);
     void  touchPanelsMirror();              // the gesture panel's contacts into mTouchId/SX/SY
+    int   mTouchLead = 0;                   // the slot the single-finger path follows: the finger that landed first
+    bool  touchLeadNext();                  // two thumbs on the keyboard: the followed one lifted, on to the other
     // A panel's contacts as the device holds them now (fd -1: every panel), run at the report ending a
     // drop or once that fd was read to EAGAIN; discarded: its events were dropped unread, so a slotless
     // panel's contact is let go.

@@ -2051,13 +2051,36 @@ void NanoMenu::touchPanelsMirror() {
         return;
     }
     const TouchPanel& p = it->second;
+    const bool landing = touchContacts() == 0;   // none was down at the last look
     std::copy(p.id, p.id + kTouchSlots, mTouchId);
     std::copy(p.sx, p.sx + kTouchSlots, mTouchSX);
     std::copy(p.sy, p.sy + kTouchSlots, mTouchSY);
     if (!mTouchFromPointer) {
-        mTouchDown = isDown(p);
-        mTouchRawX = p.sx[0]; mTouchRawY = p.sy[0];   // slot 0 = primary finger
+        // The primary finger: the lowest slot down as it lands (slot 0; a slotless panel's only one).
+        if (!p.mt) mTouchLead = 0;
+        else if (landing)
+            for (int i = kTouchSlots - 1; i >= 0; i--) if (p.id[i] >= 0) mTouchLead = i;
+        // Two thumbs on the keyboard: the one followed lifted, so its key is let go though the other is
+        // still down (touchLeadNext follows that one next). No handler sees any other two-finger gesture.
+        const bool leadLifted = mTouchGestureOsk && p.mt && p.id[mTouchLead] < 0 && p.contacts() > 0;
+        mTouchDown = isDown(p) && !leadLifted;
+        mTouchRawX = p.sx[mTouchLead]; mTouchRawY = p.sy[mTouchLead];
     }
+}
+
+bool NanoMenu::touchLeadNext() {
+    auto it = mTouchPanels.find(mTouchPanelFd);
+    if (!mTouchGestureOsk || mTouchFromPointer || it == mTouchPanels.end() || !it->second.mt) return false;
+    const TouchPanel& p = it->second;
+    if (p.id[mTouchLead] >= 0) return false;   // still down
+    for (int i = 0; i < kTouchSlots; i++) {
+        if (p.id[i] < 0) continue;
+        mTouchLead = i;
+        mTouchDown = true;
+        mTouchRawX = p.sx[i]; mTouchRawY = p.sy[i];
+        return true;
+    }
+    return false;
 }
 
 // What is down after a resync or a removal: when it changed, the gesture under way is let go without
@@ -3941,7 +3964,13 @@ void NanoMenu::pollInput() {
                                      { pspClockTouchDrag(); touchZonesFrame(); }
                 // The keyboard on the secondary (bottom) panel keeps its own hit-test; on the primary its
                 // keys are zones.
-                else if (mOskActive) { if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame(); }
+                else if (mOskActive) {
+                    if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame();
+                    // The first of two thumbs lifted: the other, still down, presses its key now.
+                    if (mOskActive && !mOsk.closing && touchLeadNext()) {
+                        if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame();
+                    }
+                }
                 // The Game Settings BIOS dialog: its zones (on the RG DS it is on the top panel, button-driven).
                 else if (mBiosDlgActive) { if (!hasSecondaryDisplay()) touchZonesFrame(); }
                 else if (mPdfActive) { pdfTouchPan(); touchZonesFrame(); }   // a game's manual: drag pans, the rest are zones
