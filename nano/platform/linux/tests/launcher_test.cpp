@@ -1601,8 +1601,11 @@ TEST(LauncherPads, PortsFromPaddsPlayers) {
             "",
             "/dev/input/event12 054c:0ce6 DualSense Wireless Controller",
     };
-    EXPECT_EQ(nanolinux::launcher::joypadIndexes(players), (std::vector<int>{1, 0, 3, 2, 4, 5, 6, 7}));
-    EXPECT_EQ(nanolinux::launcher::joypadIndexes({}), (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}));
+    // padd publishes sixteen players (OA-85), as many as RetroArch has ports.
+    EXPECT_EQ(nanolinux::launcher::joypadIndexes(players),
+              (std::vector<int>{1, 0, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}));
+    EXPECT_EQ(nanolinux::launcher::joypadIndexes({}),
+              (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}));
     using nanolinux::launcher::reservedDevice;
     EXPECT_EQ(reservedDevice(players[1]), "045e:028e Xbox 360 Controller");
     EXPECT_EQ(reservedDevice("- 057E:2009 Pro \"Controller\""), "057e:2009 Pro Controller");
