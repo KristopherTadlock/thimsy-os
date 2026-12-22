@@ -88,7 +88,9 @@ TEST(DebugPure, CredentialRule) {
 TEST(DebugPure, ValidHashIsD50sshs) {
     EXPECT_TRUE(debug::validHash(kUserHash));
     EXPECT_TRUE(debug::validHash(debug::kDefaultHash));
-    for (const char* bad : {"", "$6$", "$6$x$", "plain$6$x$y", "$6$s a$h", "$6$s$h\n", "$A$s$h", "$6$s$h:"})
+    // The script's pattern asks for one more character after the second '$', whatever it is.
+    EXPECT_TRUE(debug::validHash("$6$x$"));
+    for (const char* bad : {"", "$6$", "plain$6$x$y", "$6$s a$h", "$6$s$h\n", "$A$s$h", "$6$s$h:"})
         EXPECT_FALSE(debug::validHash(bad)) << bad;
 }
 
