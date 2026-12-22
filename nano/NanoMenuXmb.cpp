@@ -2634,240 +2634,6 @@ static bool romM3uGroupEnabled() {
     return (buf[0] != '0' && strcasecmp(buf, "false") != 0);
 }
 
-void NanoMenu::scanRomPaths() {
-    ALOGD("NanoMenu: scanning ROM paths");
-    for (auto& sys : mXmbSystems) {
-        if (!sys.enabled) continue;   // disabled systems are never scanned
-        if (sys.scanned) continue;
-
-        syncScummvmList(sys);
-        std::vector<std::string> scanPaths = buildScanCandidates(sys);
-        const std::map<std::string, int> folderDepths = folderScanDepths(sys);
-
-        // Build extension set from comma-separated list
-        std::set<std::string> exts;
-        {
-            const std::string& extStr = sys.acceptExts;
-            size_t pos = 0;
-            while (pos < extStr.size()) {
-                size_t comma = extStr.find(',', pos);
-                if (comma == std::string::npos) comma = extStr.size();
-                std::string ext = extStr.substr(pos, comma - pos);
-                while (!ext.empty() && ext[0] == ' ') ext.erase(0, 1);
-                if (!ext.empty()) exts.insert(ext);
-                pos = comma + 1;
-            }
-        }
-        exts.insert(".zip");
-        exts.insert(".7z");
-
-        // Clear any cached data -- fresh scan replaces it
-        sys.roms.clear();
-        sys.displayNames.clear();
-        sys.activePaths.clear();
-
-        // Track filenames already seen (case-insensitive) for deduplication
-        std::set<std::string> seenFilenames;
-        // Per-path ROM count for determining activePath (largest collection)
-        std::string bestPath;
-        int bestCount = 0;
-        bool anyPath = false;
-        // Recursive-scan depth + .m3u grouping toggles (default ON).
-        int maxDepth = romScanMaxDepth();
-        bool groupM3u = romM3uGroupEnabled();
-        std::vector<std::string> m3uPaths;
-
-        // Scan ALL candidate paths and merge results
-        for (const auto& candidatePath : scanPaths) {
-            int pathRomCount = 0;
-            const auto fd = folderDepths.find(candidatePath);
-            const int depth = fd != folderDepths.end() ? fd->second : maxDepth;
-            scanSystemDir(candidatePath, 0, depth, exts, seenFilenames,
-                          sys.roms, m3uPaths, pathRomCount);
-
-            if (pathRomCount > 0) {
-                sys.activePaths.push_back(candidatePath);
-                anyPath = true;
-                if (pathRomCount > bestCount) {
-                    bestCount = pathRomCount;
-                    bestPath = candidatePath;
-                }
-            }
-        }
-
-        // Fold multi-disc discs under their .m3u playlist (once, before the sort).
-        if (groupM3u) applyM3uGrouping(sys.roms, m3uPaths);
-
-        if (!anyPath) {
-            sys.pathExists = false;
-            ALOGD("NanoMenu: %s: no accessible path found (will retry)", sys.name.c_str());
-            continue;
-        }
-
-        sys.scanned = true;
-        sys.pathExists = true;
-        sys.activePath = bestPath;
-        sys.lastScanTime = elapsedRealtime();
-
-        buildRomDisplayNames(sys.roms, sys.displayNames);
-        applyRomNameOverrides(sys);   // patch in any per-game title overrides
-
-        ALOGD("NanoMenu: %s: %zu ROMs across %zu paths (primary: %s)",
-              sys.name.c_str(), sys.roms.size(), sys.activePaths.size(),
-              bestPath.c_str());
-
-        // Save cache to DE storage -- each line is a full ROM path
-        {
-            std::string cacheDir = "/data/system/nano_xmb_cache";
-            mkdir(cacheDir.c_str(), 0755);
-            std::string cachePath = cacheDir + "/" + sys.id + ".list";
-            int cfd = open(cachePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (cfd >= 0) {
-                for (const auto& rom : sys.roms) {
-                    std::string line = rom + "\n";
-                    write(cfd, line.c_str(), line.size());
-                }
-                close(cfd);
-            }
-        }
-    }
-    // Only mark scan complete if all systems were scanned
-    bool allScanned = true;
-    for (const auto& s : mXmbSystems) {
-        if (!s.scanned) { allScanned = false; break; }
-    }
-    mXmbRomScanDone = allScanned;
-}
-
-// Scan a single system's ROM paths into temp buffers. Only updates
-// the system's rom/displayNames/activePath if the result differs from
-// the current data. Returns true if the system was updated.
-bool NanoMenu::scanOneSystemAsync(int sysIdx) {
-    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
-    auto& sys = mXmbSystems[sysIdx];
-    if (!sys.enabled) return false;   // disabled systems are never scanned
-
-    syncScummvmList(sys);
-    std::vector<std::string> scanPaths = buildScanCandidates(sys);
-    const std::map<std::string, int> folderDepths = folderScanDepths(sys);
-
-    // Build extension set
-    std::set<std::string> exts;
-    {
-        const std::string& extStr = sys.acceptExts;
-        size_t pos = 0;
-        while (pos < extStr.size()) {
-            size_t comma = extStr.find(',', pos);
-            if (comma == std::string::npos) comma = extStr.size();
-            std::string ext = extStr.substr(pos, comma - pos);
-            while (!ext.empty() && ext[0] == ' ') ext.erase(0, 1);
-            if (!ext.empty()) exts.insert(ext);
-            pos = comma + 1;
-        }
-    }
-    exts.insert(".zip");
-    exts.insert(".7z");
-
-    // Scan into TEMP buffers (don't touch sys.roms yet)
-    std::vector<std::string> newRoms;
-    std::vector<std::string> newActivePaths;
-    std::set<std::string> seenFilenames;
-    std::string newBestPath;
-    int bestCount = 0;
-    // Recursive-scan depth + .m3u grouping toggles (default ON).
-    int maxDepth = romScanMaxDepth();
-    bool groupM3u = romM3uGroupEnabled();
-    std::vector<std::string> m3uPaths;
-
-    for (const auto& candidatePath : scanPaths) {
-        int pathRomCount = 0;
-        const auto fd = folderDepths.find(candidatePath);
-        const int depth = fd != folderDepths.end() ? fd->second : maxDepth;
-        scanSystemDir(candidatePath, 0, depth, exts, seenFilenames,
-                      newRoms, m3uPaths, pathRomCount);
-
-        if (pathRomCount > 0) {
-            newActivePaths.push_back(candidatePath);
-            if (pathRomCount > bestCount) {
-                bestCount = pathRomCount;
-                newBestPath = candidatePath;
-            }
-        }
-    }
-
-    // Fold multi-disc discs under their .m3u playlist (once, before the sort).
-    if (groupM3u) applyM3uGrouping(newRoms, m3uPaths);
-
-    std::vector<std::string> newDisplayNames;
-    buildRomDisplayNames(newRoms, newDisplayNames);
-    {   // DSi theme: queue this DS system's banners (async, dedup) so the titles land shortly after
-        std::string dir = sys.romDir; for (auto& c : dir) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-        if (dir == "nds" || sys.shortname == "NDS") ndsBannerPrefetch(newRoms);
-    }
-    applyRomNameOverrides(newRoms, newDisplayNames);
-
-    ALOGD("NanoMenu: %s: scan found %zu ROMs across %zu paths (current: %zu ROMs)",
-          sys.name.c_str(), newRoms.size(), newActivePaths.size(), sys.roms.size());
-
-    // Check if result differs from current data
-    bool changed = (newRoms != sys.roms);
-
-    // Guard against downgrading cached data when storage is partially
-    // mounted (e.g., SD card not yet available after reboot). Only
-    // replace with fewer ROMs if the new scan found at least as many
-    // source directories. Otherwise storage likely isn't fully mounted.
-    if (changed && !newRoms.empty() && newRoms.size() < sys.roms.size()
-        && sys.scanned) {
-        size_t curPathCount = sys.activePaths.size();
-        if (curPathCount == 0 && !sys.roms.empty()) {
-            std::set<std::string> dirs;
-            for (const auto& r : sys.roms) {
-                size_t sl = r.rfind('/');
-                if (sl != std::string::npos) dirs.insert(r.substr(0, sl));
-            }
-            curPathCount = dirs.size();
-        }
-        if (newActivePaths.size() < curPathCount) {
-            sys.lastScanTime = elapsedRealtime();
-            return false;
-        }
-    }
-
-    if (changed || !sys.scanned) {
-        // Swap in new data atomically (fast -- just pointer swaps)
-        sys.roms = std::move(newRoms);
-        sys.activePaths = std::move(newActivePaths);
-        sys.activePath = newBestPath;
-        sys.pathExists = !sys.roms.empty();
-
-        sys.displayNames = std::move(newDisplayNames);
-
-        // Update cache file (xmbCachePath keys on the stable id, matching the
-        // loader and the bg-scan writer; romDir is NOT the cache key)
-        mkdir("/data/system/nano_xmb_cache", 0755);
-        std::string cachePath = xmbCachePath(sys);
-        int cfd = open(cachePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (cfd >= 0) {
-            for (const auto& rom : sys.roms) {
-                std::string line = rom + "\n";
-                write(cfd, line.c_str(), line.size());
-            }
-            close(cfd);
-        }
-
-        if (changed) {
-            ALOGD("NanoMenu: %s: %zu ROMs across %zu paths (primary: %s)",
-                  sys.name.c_str(), sys.roms.size(), sys.activePaths.size(),
-                  sys.activePath.c_str());
-            mDisplayDirty = true;
-        }
-    }
-
-    sys.scanned = true;
-    sys.lastScanTime = elapsedRealtime();
-    return changed;
-}
-
 // A system's folders or extensions changed: a scan already running read the old ones, so its
 // result for this system is dropped when it lands (it would mark the system scanned and leave
 // the follow-up scan to the partial-mount guard). The caller then calls forceRescanAllSystems.
@@ -2884,7 +2650,25 @@ void NanoMenu::forceRescanAllSystems() {
     mBgScanAgain = false;
     mBgScanThreadRunning = true;
     ALOGI("NanoMenu: launching background scan thread");
-    std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
+    // What the scan reads of each system, copied here: the menu may add, remove or edit one while the
+    // thread runs. The game lists stay behind (a library is thousands of paths).
+    std::vector<XmbSystem> inputs;
+    inputs.reserve(mXmbSystems.size());
+    for (const auto& sys : mXmbSystems) {
+        XmbSystem in;
+        in.id = sys.id;
+        in.enabled = sys.enabled;
+        in.name = sys.name;
+        in.romDir = sys.romDir;
+        in.launchPkg = sys.launchPkg;
+        in.scanSources = sys.scanSources;
+        in.deviceSources = sys.deviceSources;
+        in.disabledDefaultFolders = sys.disabledDefaultFolders;
+        in.acceptExts = sys.acceptExts;
+        in.scanInputsGen = sys.scanInputsGen;
+        inputs.push_back(std::move(in));
+    }
+    std::thread(&NanoMenu::bgScanThreadFunc, this, std::move(inputs)).detach();
 }
 
 // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
@@ -2902,12 +2686,12 @@ void NanoMenu::romRescanFromSettings() {
 // Background thread: scans all systems and stores results for the render
 // thread to pick up. Never touches sys.roms/displayNames directly -- only
 // writes to mBgScanResults behind a mutex.
-void NanoMenu::bgScanThreadFunc() {
-    int numSys = (int)mXmbSystems.size();
+void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
+    int numSys = (int)systems.size();
     std::vector<BgScanResult> results(numSys);
 
     for (int si = 0; si < numSys; si++) {
-        const auto& sys = mXmbSystems[si];
+        const auto& sys = systems[si];
         auto& res = results[si];
         res.valid = false;
         res.scanInputsGen = sys.scanInputsGen;

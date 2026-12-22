@@ -307,7 +307,6 @@ public:
         std::vector<std::string> displayNames; // Pre-stripped display names (parallel to roms)
         bool scanned = false;
         bool pathExists = false;
-        int64_t lastScanTime = 0; // elapsedRealtime() of last scan - for periodic rescan
         uint32_t scanInputsGen = 0; // bumped when its folders or extensions change
         // Boxart/cover scraper per-system overrides (empty = inherit the global
         // Settings). scraperOverride: ""=default, "screenscraper", "thegamesdb",
@@ -410,7 +409,7 @@ private:
 
     virtual bool        threadLoop();
     virtual status_t    readyToRun();
-    status_t readyToRunSetup();   // readyToRun's work; a failure there ends the process once the USB-C thread runs
+    status_t readyToRunSetup();   // readyToRun's work; a failure there ends the process
     virtual void        onFirstRef();
     virtual void        binderDied(const wp<IBinder>& who);
 
@@ -583,7 +582,7 @@ private:
     // 0 = top level only (toggle off = the legacy one-level behavior).
     // (kRomScanMaxDepth is a file-static const in NanoMenuXmb.cpp - only the scanners need it.)
     // Consolidated ROM scan candidate-path builder (replaces the duplicated
-    // logic in scanRomPaths / scanOneSystemAsync / bgScanThreadFunc). Honors
+    // logic in the scan thread, bgScanThreadFunc). Honors
     // scanSources when present, else reproduces the legacy default candidates.
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
@@ -596,13 +595,11 @@ private:
     std::string xmbCachePath(const XmbSystem& sys) const {
         return "/data/system/nano_xmb_cache/" + sys.id + ".list";
     }
-    void scanRomPaths();
     void forceRescanAllSystems();
     // Drop the ROM caches + scanned flags and kick a fresh library rescan. Called
     // when the Scan ROM Subfolders / Group Multi-Disc (.m3u) toggles change so the
     // grouping baked into the cache is re-derived with the new setting.
     void romRescanFromSettings();
-    bool scanOneSystemAsync(int sysIdx);
     void renderXmb();
     void launchXmbGame();
     void launchInstalledApp(const std::string& pkg, bool returnToApps);
@@ -1061,9 +1058,6 @@ private:
     // post-HWC render loop can drive wallpaper-only rendering on those panels.
     // Idempotent — first call wires the surfaces, subsequent calls are no-ops.
     void setupSecondaryEglSurfaces();
-    // Deferred SF init: create SurfaceComposerClient + SF surface when
-    // transitioning from DRM boot path to app launch.
-    void initSurfaceFlingerPath();
 
     // ---- Overlay XMB (NanoMenuOverlay.cpp) ----------------------------------
     // The power-hold in-game overlay: the same PS3 XMB renderer presented on a
@@ -6816,10 +6810,11 @@ private:
     };
     std::mutex mBgScanMutex;
     std::vector<BgScanResult> mBgScanResults; // one per system, guarded by mutex
-    bool mBgScanResultReady;                  // set by thread, cleared by render loop
-    bool mBgScanThreadRunning;                // true while thread is active
+    std::atomic<bool> mBgScanResultReady;     // set by thread, cleared by render loop
+    std::atomic<bool> mBgScanThreadRunning;   // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
-    void bgScanThreadFunc();                  // the thread entry point
+    int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
+    void bgScanThreadFunc(std::vector<XmbSystem> systems);   // the thread entry point, on copies of the systems
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
     // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.

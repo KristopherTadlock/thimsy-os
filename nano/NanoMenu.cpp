@@ -253,91 +253,6 @@ NanoMenu::NanoMenu()
     mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
 }
 
-void NanoMenu::initSurfaceFlingerPath() {
-    if (!mDrmBootPath) return;
-
-    {
-        sp<IServiceManager> sm = defaultServiceManager();
-        const String16 name("SurfaceFlinger");
-        while (sm->checkService(name) == nullptr) {
-            usleep(10000);
-        }
-    }
-
-    mSession = new SurfaceComposerClient();
-    mSession->linkToComposerDeath(this);
-
-    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-    if (ids.empty()) {
-        ALOGE("initSurfaceFlingerPath: no displays");
-        return;
-    }
-
-    const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-    const PhysicalDisplayId chosenId = ids[choice.target];
-    mTargetMonitor = choice.monitor;
-
-    mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-    if (mDisplayToken == nullptr) {
-        ALOGE("initSurfaceFlingerPath: no display token");
-        return;
-    }
-
-    ui::DisplayState chosenDisplayState;
-    ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
-        chosenLayerStack = chosenDisplayState.layerStack;
-    }
-    mAppliedLayerStack = chosenLayerStack.id;
-
-    DisplayMode displayMode;
-    if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR) {
-        ALOGE("initSurfaceFlingerPath: getActiveDisplayMode failed");
-        return;
-    }
-
-    ui::Size resolution = displayMode.resolution;
-    sp<SurfaceControl> control = session()->createSurface(
-        String8("GammaOSNano"), resolution.getWidth(), resolution.getHeight(),
-        PIXEL_FORMAT_RGBX_8888, ISurfaceComposerClient::eOpaque);
-
-    SurfaceComposerClient::Transaction t;
-    Rect forcedRes(0, 0, resolution.width, resolution.height);
-    Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
-    // A monitor's projection is WindowManager's (it is display 0).
-    if (!mTargetMonitor) t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
-    t.setLayer(control, 0x40000001);
-    t.setLayerStack(control, chosenLayerStack);
-    t.apply();
-
-    sp<Surface> s = control->getSurface();
-    // Overlay: extra buffer depth - see the twin call in readyToRun's SF block
-    // for the full rationale (phase-bistable dequeue pacing under the SF client
-    // composite).
-    if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
-    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);   // the context's (readyToRun)
-    EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-    eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-    // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
-    // its own vsync regardless (no tearing); the clock-based top-up sleep in
-    // threadLoop paces submission. With interval 1 a frame that took a hair
-    // over 16.7ms stalled to the NEXT vsync (33ms) - the scroll judder.
-    // overlayShow switches to interval 1 in wallpaper mode.
-    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-    eglDestroySurface(mDisplay, mSurface);
-    mSurface = sfSurface;
-    mFlingerSurfaceControl = control;
-    mFlingerSurface = s;
-
-    EGLint w, h;
-    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
-    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
-    mWidth = w; mHeight = h;
-
-    mDrmBootPath = false;
-    ALOGD("NanoMenu: deferred SF init done, display %dx%d", mWidth, mHeight);
-}
-
 NanoMenu::~NanoMenu() {
     // Shutdown: the render loop has stopped bumping the watchdog heartbeat, and this
     // destructor makes several blocking teardown joins (net/photo/scraper workers and, the
@@ -500,13 +415,13 @@ void NanoMenu::monitorOutputTick() {
 }
 
 // A start that fails (no EGL, no display from SurfaceFlinger) leaves the process up with no render loop:
-// main() sits in joinThreadPool. The USB-C thread readyToRunSetup started early would keep the USB-C
-// lock in a Nano that shows nothing, and the other Nano could not take the USB port, MTP and the dock
-// over. Such a start ends the process instead (init starts it again).
+// main() sits in joinThreadPool: a black screen until a reboot. The USB-C thread readyToRunSetup may have
+// started would also keep the USB-C lock, and the other Nano could not take the USB port, MTP and the
+// dock over. Such a start ends the process instead (init starts it again).
 status_t NanoMenu::readyToRun() {
     const status_t r = readyToRunSetup();
-    if (r != NO_ERROR && mTypecThreadStarted) {
-        ALOGE("NanoMenu: start failed (%d) with the USB-C thread running; exiting to free the USB-C lock", (int)r);
+    if (r != NO_ERROR) {
+        ALOGE("NanoMenu: start failed (%d); exiting so init starts Nano again", (int)r);
         _exit(1);
     }
     return r;
@@ -1175,6 +1090,10 @@ status_t NanoMenu::readyToRunSetup() {
                 resolution.getWidth(), resolution.getHeight(),
                 PIXEL_FORMAT_RGBX_8888,
                 ISurfaceComposerClient::eOpaque);
+            if (control == nullptr || !control->isValid()) {   // SurfaceFlinger went away meanwhile
+                ALOGE("NanoMenu: SurfaceFlinger gave no layer");
+                return NO_INIT;
+            }
 
             SurfaceComposerClient::Transaction t;
             Rect forcedRes(0, 0, resolution.width, resolution.height);
@@ -1209,8 +1128,12 @@ status_t NanoMenu::readyToRunSetup() {
             s = control->getSurface();
         }
         EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
-        EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-        eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
+        EGLSurface sfSurface = s == nullptr ? EGL_NO_SURFACE
+                                            : eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
+        if (sfSurface == EGL_NO_SURFACE || eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext) != EGL_TRUE) {
+            ALOGE("NanoMenu: no EGL surface on the SurfaceFlinger layer (0x%x)", eglGetError());
+            return NO_INIT;
+        }
         // Overlay: swap interval 0 + the threadLoop top-up sleep paces frames;
         // a vsync-blocking swap turned any frame a hair over 16.7ms into a
         // 33ms one (see the pacing comment in threadLoop). overlayShow switches
@@ -1687,7 +1610,7 @@ bool NanoMenu::threadLoop() {
     {
         std::string retSys = android::base::GetProperty(
                 "sys.gammaos.nano.xmb_return_sys", "");
-        if (mXmbMode && !retSys.empty()) {
+        if (mXmbMode && !mOverlayMode && !retSys.empty()) {   // the home's, never the resident overlay's
             int returnSysIdx = atoi(retSys.c_str());
             int returnGameIdx = atoi(android::base::GetProperty(
                     "sys.gammaos.nano.xmb_return_game", "0").c_str());
@@ -3390,7 +3313,16 @@ if (sRingPrimedCount >= 2) {
                     // Find cached ROM and core (match core from QR property). No preview where
                     // the platform has none (parity-07, Linux): romFile/coreFile stay empty and
                     // the fallback splash below launches RetroArch.
-                    if (nanoplat::get().boot->quickResumePreview()) {
+                    // The marker is there while a preview runs. One left at this start means the core
+                    // took Nano down with it: the same preview would do it again at every start, so
+                    // this one goes to the splash and RetroArch.
+                    const std::string previewMark = cacheDir + "/preview_running";
+                    bool preview = nanoplat::get().boot->quickResumePreview();
+                    if (preview && unlink(previewMark.c_str()) == 0) {
+                        ALOGW("Quick Resume: the last preview did not end; starting RetroArch without one");
+                        preview = false;
+                    }
+                    if (preview) {
                         // Extract expected ROM basename from qrRom so we
                         // don't accidentally load a stale ROM left by a
                         // previous session (e.g. drastic nano caching an
@@ -3470,7 +3402,8 @@ if (sRingPrimedCount >= 2) {
                                 }
                             }
                         }
-                        // Match core from QR property (basename), not blindly first .so
+                        // The core of the QR property (basename) only: another core that happens to be
+                        // cached would run the game wrong and write its state over the user's.
                         std::string qrCoreBase = qrCore;
                         size_t lastSlash = qrCoreBase.rfind('/');
                         if (lastSlash != std::string::npos)
@@ -3480,19 +3413,7 @@ if (sRingPrimedCount >= 2) {
                         if (!qrCoreBase.empty() && stat(candidateCore.c_str(), &cst) == 0) {
                             coreFile = candidateCore;
                         } else {
-                            // Fallback: first .so in cache
-                            d = opendir((cacheDir + "/cores").c_str());
-                            if (d) {
-                                struct dirent* e;
-                                while ((e = readdir(d)) != nullptr) {
-                                    std::string name(e->d_name);
-                                    if (name.find(".so") != std::string::npos) {
-                                        coreFile = cacheDir + "/cores/" + name;
-                                        break;
-                                    }
-                                }
-                                closedir(d);
-                            }
+                            ALOGW("Quick Resume: core %s is not cached, no preview", qrCoreBase.c_str());
                         }
                     }
 
@@ -3529,6 +3450,8 @@ if (sRingPrimedCount >= 2) {
                         ALOGI("  rom=%s", romFile.c_str());
                         ALOGI("  state=%s", statePath.c_str());
                         ALOGI("  sram=%s", sramPath.c_str());
+                        const int markFd = open(previewMark.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+                        if (markFd >= 0) close(markFd);
 
                         LibretroRunner runner;
                         if (sDrmGlRotation) {
@@ -3557,7 +3480,9 @@ if (sRingPrimedCount >= 2) {
 
                             // Set properties for RetroArch handoff
                             commitLaunch(LaunchTuple()
-                                    .rom(qrRom)
+                                    .romPath(qrRom)   // with its file: a long card path does not fit the property
+                                    .game(returnSysIdx >= 0 ? mXmbSystems[returnSysIdx].romDir : std::string(),
+                                          qrRom, qrCore)
                                     .core(qrCore));
                             property_set("sys.gammaos.nano.cache_ready", "0");
                             property_set("sys.gammaos.nano.cache_op", "populate");
@@ -3814,7 +3739,7 @@ if (sRingPrimedCount >= 2) {
                                             commitLaunch(LaunchTuple()
                                                     .returnRecent("0")
                                                     .dropInput("1"));
-                                            emuSettingsSyncLaunch(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
+                                            emuSettingsSyncLaunch("com.retroarch.aarch64");   // Quick Resume runs RetroArch, and names no app
                                             // Direct: trigger the relaunch monitor immediately.
                                             commitLaunch(LaunchTuple().doLaunch("1"));
                                             nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
@@ -3828,6 +3753,7 @@ if (sRingPrimedCount >= 2) {
                                             runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
                                             handoffFired = true;
                                             handoffFiredAtMs = elapsedRealtime();
+                                            unlink(previewMark.c_str());   // RetroArch is starting: no loop from here
                                         }
                                     }
                                     if (handoffFade) {
@@ -3946,13 +3872,16 @@ if (sRingPrimedCount >= 2) {
                             ALOGW("Quick Resume: native libretro init failed, "
                                   "falling back to RetroArch APK");
                         }
+                        unlink(previewMark.c_str());   // it ended, whatever way
                     }
 
                     // Fallback: normal RetroArch APK launch (only if native
                     // didn't launch and user didn't cancel)
                     if (!nativeLaunch && !qrCancelled) {
                         commitLaunch(LaunchTuple()
-                                .rom(qrRom)
+                                .romPath(qrRom)   // with its file: a long card path does not fit the property
+                                .game(returnSysIdx >= 0 ? mXmbSystems[returnSysIdx].romDir : std::string(),
+                                      qrRom, qrCore)
                                 .core(qrCore));
                         property_set("sys.gammaos.nano.cache_ready", "0");
                         property_set("sys.gammaos.nano.cache_op", "populate");
@@ -4028,15 +3957,27 @@ if (sRingPrimedCount >= 2) {
                                             && nanoplat::get().boot->quickResumeReady(qrRom))
                                         break;
                                 }
-                                // Drain input; the splash is inert.
+                                // Drain input; the splash takes only Back held for 3 s,
+                                // which goes to the menu as everywhere else.
                                 struct input_event iev;
                                 for (int fd : mInputFds) {
                                     if (fd < 0) continue;
                                     while (read(fd, &iev, sizeof(iev)) ==
-                                           (ssize_t)sizeof(iev)) nanotrig::observe(fd, iev);
+                                           (ssize_t)sizeof(iev)) {
+                                        nanotrig::observe(fd, iev);
+                                        if (iev.type != EV_KEY || iev.value == 2 ||
+                                            (iev.code != KEY_BACK && !devkeys::current().isBack(iev.code)))
+                                            continue;
+                                        backPressStartMs = iev.value ? elapsedRealtime() : 0;
+                                    }
                                     nanoabxy::forget(fd);
                                 }
                                 touchResync(-1, true);
+                                if (backPressStartMs > 0
+                                        && elapsedRealtime() - backPressStartMs >= kBackHoldMs) {
+                                    qrCancelled = true;
+                                    break;
+                                }
                                 drmFrameBegin();
                                 // Dark-blue loading backdrop (matches the exit
                                 // "Loading..." splash) instead of pure black, so a
@@ -4075,6 +4016,13 @@ if (sRingPrimedCount >= 2) {
                                 usleep(16666);
                             }
                         }
+                        if (qrCancelled) {
+                            ALOGI("Quick Resume: cancelled by BACK hold, "
+                                  "returning to menu");
+                            property_set("persist.gammaos.nano.qr_prepared", "0");
+                        }
+                    }
+                    if (!nativeLaunch && !qrCancelled) {
 
                         // parity-07 one-shot: the Linux Launcher reads and clears this, adding
                         // savestate_auto_load to this launch only. Not handoff_fired, which
@@ -4095,7 +4043,7 @@ if (sRingPrimedCount >= 2) {
                                 .handoffFired("1")
                                 .pendingExit("0")
                                 .dropInput("1"));
-                        emuSettingsSyncLaunch(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
+                        emuSettingsSyncLaunch("com.retroarch.aarch64");   // Quick Resume runs RetroArch, and names no app
                         commitLaunch(LaunchTuple().doLaunch("1"));
                         nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                         commitLaunch(LaunchTuple().retroarch("1"));
@@ -4254,7 +4202,11 @@ if (sRingPrimedCount >= 2) {
                 // the running app when dismissed (a dual-stack app or a grid-launched bottom app both want touch).
                 if (ccPollAllAppsKey()) {
                     mCcForceVisible = !mCcForceVisible;
-                    if (mCcForceVisible) {
+                    // Where the Control Center cannot show (off, no second panel, the overlay up), the key
+                    // does nothing: taking the touch input for it would leave the app without any.
+                    if (mCcForceVisible && !controlCenterActive()) {
+                        mCcForceVisible = false;
+                    } else if (mCcForceVisible) {
                         property_set("sys.gammaos.nano.drop_input", "1");   // CC grabs the bottom digitizer
                         mCcActiveSeeded = false;   // re-seed the idle timer so the summoned CC does not auto-sleep at once
                     } else {
@@ -5677,10 +5629,15 @@ if (sRingPrimedCount >= 2) {
                     // must not inherit FIFO 80 / nice -20 either), at most once every 2 s until confirmed.
                     static std::atomic<int> sBrtConfirm{INT_MIN};   // INT_MIN idle, -1 running, -2 no value, else value
                     static int64_t sBrtConfirmLastMs = 0;
+                    static int sBrtConfirmTries = 0, sBrtReasserts = 0;
                     {
                         const int got = sBrtConfirm.load();
                         if (got >= 0 || got == -2) {
                             if (got == mBrightness) sBootBrightnessAsserted = true;
+                            // The settings are up with another level: the first write came too early.
+                            else if (got >= 0 && sBrtReasserts < 3) { sBrtReasserts++; sBootAssertedValue = -1; }
+                            // Two minutes without the level: each look starts a process, so no more of them.
+                            if (++sBrtConfirmTries >= 60) sBootBrightnessAsserted = true;
                             sBrtConfirm.store(INT_MIN);
                         }
                     }
@@ -5947,6 +5904,7 @@ if (sRingPrimedCount >= 2) {
                 if (mBgScanResultReady) {
                     std::lock_guard<std::mutex> lock(mBgScanMutex);
                     if (mBgScanResultReady) {
+                        mBgScanLastMs = elapsedRealtime();   // the 30 s to the next one (below) count from here
                         for (int i = 0; i < (int)mXmbSystems.size()
                                  && i < (int)mBgScanResults.size(); i++) {
                             auto& sys = mXmbSystems[i];
@@ -6010,7 +5968,7 @@ if (sRingPrimedCount >= 2) {
                                 sys.activePaths = std::move(res.activePaths);
                                 sys.activePath = std::move(res.activePath);
                                 sys.pathExists = !sys.roms.empty();
-                                mDisplayDirty = romsChanged || !wasScanned;
+                                if (romsChanged || !wasScanned) mDisplayDirty = true;   // never cleared here: it may be set already
                                 // Game tiles show per-system ROM counts (and
                                 // appear/disappear with them): refresh the PS3
                                 // cats once the user is at the settled root.
@@ -6041,7 +5999,6 @@ if (sRingPrimedCount >= 2) {
                                 if (romsChanged) pendingCacheWrites.emplace_back(sys.id, sys.roms);
                             }
                             sys.scanned = true;
-                            sys.lastScanTime = elapsedRealtime();
                         }
                         mBgScanResultReady = false;
                         mXmbRomScanDone = true;
@@ -6062,16 +6019,22 @@ if (sRingPrimedCount >= 2) {
                 // results that passed the accept guards above.
                 if (!pendingCacheWrites.empty()) {
                     std::thread([writes = std::move(pendingCacheWrites)]() {
+                        static std::mutex sWriting;   // one batch at a time: a later one lands last
+                        std::lock_guard<std::mutex> lk(sWriting);
                         for (const auto& wr : writes) {
                             mkdir("/data/system/nano_xmb_cache", 0755);
-                            std::string cp = "/data/system/nano_xmb_cache/" + wr.first + ".list";
-                            int cfd = open(cp.c_str(), O_WRONLY|O_CREAT|O_TRUNC, 0644);
-                            if (cfd < 0) continue;
-                            for (const auto& r : wr.second) {
-                                std::string l = r + "\n";
-                                write(cfd, l.c_str(), l.size());
-                            }
-                            close(cfd);
+                            // Written whole, then renamed over the old list: a stop midway leaves that one,
+                            // never a list cut short. The dot keeps it out of the lists' own upkeep.
+                            const std::string dir = "/data/system/nano_xmb_cache/";
+                            const std::string cp = dir + wr.first + ".list";
+                            const std::string tmp = dir + "." + wr.first + "." + std::to_string(getpid());
+                            FILE* f = fopen(tmp.c_str(), "we");
+                            if (!f) continue;
+                            bool ok = true;
+                            for (const auto& r : wr.second)
+                                ok = ok && fwrite(r.data(), 1, r.size(), f) == r.size() && fputc('\n', f) != EOF;
+                            if (fclose(f) != 0) ok = false;
+                            if (!ok || rename(tmp.c_str(), cp.c_str()) != 0) unlink(tmp.c_str());
                         }
                     }).detach();
                     pendingCacheWrites.clear();
@@ -6117,8 +6080,7 @@ if (sRingPrimedCount >= 2) {
                     // reads the same card, and a slow card's copy stalled under it (owner bug, build
                     // 43). The timer stays due and the scan runs once the copy ends.
                     int64_t now = elapsedRealtime();
-                    if ((mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
-                        (now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {
+                    if ((mBgScanAgain || (mBgScanLastMs > 0 && (now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {
                         forceRescanAllSystems();
                     }
                 }
