@@ -50,12 +50,6 @@ struct FontDirs {
 // drawn from the first face that has it.
 std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs);
 
-// persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code:
-// nano-rescue's reading of nanoInitLocaleFromSystem's rule (the language, iw/no spelled the
-// new way, Chinese split by script and region). Empty, and anything that is not a plain
-// language code, is English: the code names a translation file.
-std::string localeCode(const std::string& persistSysLocale);
-
 // Either FreeType or the bitmap font, swapped on a locale change.
 class Text : public nanoraster::TextRasterizer {
 public:

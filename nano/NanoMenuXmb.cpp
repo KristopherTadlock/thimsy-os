@@ -3901,15 +3901,8 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
 NanoMenu::XmbRecentEntry NanoMenu::recentEntryFor(int sysIdx, int gameIdx) {
     const auto& sys = mXmbSystems[sysIdx];
     XmbRecentEntry e;
-    // roms[] contains full paths -- use directly, convert for app access
-    e.romPath = sys.roms[gameIdx];
-    if (e.romPath.find("/data/media/0/") == 0) {
-        e.romPath = "/sdcard/" + e.romPath.substr(14);
-    }
-    if (e.romPath.find("/mnt/media_rw/") == 0) {
-        // Convert raw SD path to FUSE path for app access
-        e.romPath = "/storage/" + e.romPath.substr(14);
-    }
+    // roms[] contains full paths -- use directly, as apps open them (a raw path to its FUSE one)
+    e.romPath = nanolaunch::appVisiblePath(sys.roms[gameIdx]);
     e.coreSo = sys.coreSo;
     e.launchPkg = sys.launchPkg;
     e.launchIntent = sys.launchIntent;
@@ -3931,6 +3924,7 @@ NanoMenu::XmbRecentEntry NanoMenu::recentEntryFor(int sysIdx, int gameIdx) {
 // ---------------------------------------------------------------------------
 
 void NanoMenu::handleLeft() {
+    if (extPadStepNav(-1)) return;  // External Controllers Left/Right settle (10.5)
     if (biosDlgShown()) { if (!mSetupTransitioning || !mBiosDlgSetup) biosDlgHoriz(-1); return; }   // BIOS dialog: its buttons
     if (esdeOverlayNav(NavDir::Left)) return;   // ES-DE media viewer / game information
     if (mScrapeProgActive) return;   // modal swallows navigation
@@ -3980,6 +3974,7 @@ void NanoMenu::handleLeft() {
 }
 
 void NanoMenu::handleRight() {
+    if (extPadStepNav(1)) return;  // External Controllers Left/Right settle (10.5)
     if (biosDlgShown()) { if (!mSetupTransitioning || !mBiosDlgSetup) biosDlgHoriz(1); return; }   // BIOS dialog: its buttons
     if (esdeOverlayNav(NavDir::Right)) return;   // ES-DE media viewer / game information
     if (mScrapeProgActive) return;   // modal swallows navigation
@@ -4410,10 +4405,13 @@ void NanoMenu::discChosen(int sel) {
 }
 
 // Writes RetroArch's disc index file for w.disc (in the spelling RetroArch's own file from an earlier
-// game uses), under the RetroArch config lock. 0, or the errno.
-int NanoMenu::discWriteIndex(const DiscIndexWrite& w) {
+// game uses), under the RetroArch config lock. 0, or the errno: EWOULDBLOCK when the lock stayed busy for
+// lockWaitMs (a launch from the home runs here on the render thread, which must not hang on a
+// provisioning run; discLaunchFile then starts the disc on its own).
+int NanoMenu::discWriteIndex(const DiscIndexWrite& w, int lockWaitMs) {
     if (w.path.empty() || w.disc < 0 || w.disc >= (int)w.discs.size()) return EINVAL;
-    nanora::RaConfigLock lock;
+    nanora::RaConfigLock lock(lockWaitMs);
+    if (lock.busy()) return EWOULDBLOCK;
     const std::string image = nanodiscs::ldciImagePath(discReadText(w.path, 1u << 20), w.discs, w.disc);
     return nanora::raReplaceFile(w.path, nanodiscs::ldciText(w.disc, image),
                                  [](bool, const std::string&) { return true; });
@@ -4445,7 +4443,7 @@ int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
                                                : w.writtenTime > 0 && t > w.writtenTime;
         if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;
     }
-    const int err = discWriteIndex(w);
+    const int err = discWriteIndex(w, afterClose ? kDiscLockWaitWorkerMs : kDiscLockWaitMs);
     if (err) return err;   // the disc is launched on its own: the playlist's state is not involved
     int after = stateDisc, result = 0;
     if (!w.statePath.empty()) {
@@ -4795,13 +4793,7 @@ void NanoMenu::launchXmbGame() {
     }
     const auto& sys = *sysp;
 
-    std::string romPath = sys.roms[gameIdx];
-    if (romPath.find("/data/media/0/") == 0) {
-        romPath = "/sdcard/" + romPath.substr(14);
-    }
-    if (romPath.find("/mnt/media_rw/") == 0) {
-        romPath = "/storage/" + romPath.substr(14);
-    }
+    std::string romPath = nanolaunch::appVisiblePath(sys.roms[gameIdx]);
     // The library can be out of date (game deleted, or its card is not mounted). Check before
     // handing the path to an emulator, which would otherwise start and die on the missing file.
     if (!romLaunchExists(romPath)) {

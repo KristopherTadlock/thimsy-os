@@ -12,6 +12,7 @@
   "devices": [
     {
       "id": "anbernic-rgcube",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG Cube",
       "soc": "Unisoc T820 (ums9620)",
       "match": [
@@ -28,6 +29,7 @@
     },
     {
       "id": "anbernic-t820",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG556, RG406H, RG406V, RG476H, RG Slide",
       "soc": "Unisoc T820 (ums9620)",
       "match": [
@@ -44,6 +46,7 @@
     },
     {
       "id": "anbernic-mtk",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG477M, RG477V, RG557",
       "soc": "MediaTek Dimensity 8300 (mt6897)",
       "match": [
@@ -63,6 +66,7 @@
     },
     {
       "id": "anbernic-rgrotate",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG Rotate",
       "soc": "Unisoc T618 (ums512)",
       "match": [
@@ -78,6 +82,7 @@
     },
     {
       "id": "anbernic-rgvita",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG Vita",
       "soc": "Unisoc T618 (ums512)",
       "match": [
@@ -94,6 +99,7 @@
     },
     {
       "id": "anbernic-rg405v",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG405V",
       "soc": "Unisoc T618 (ums512)",
       "match": [
@@ -108,6 +114,7 @@
     },
     {
       "id": "anbernic-t618",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG405M, RG505",
       "soc": "Unisoc T618 (ums512)",
       "match": [
@@ -128,6 +135,7 @@
     },
     {
       "id": "anbernic-rgvitapro",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG Vita Pro",
       "soc": "Rockchip RK3576",
       "match": [
@@ -144,6 +152,7 @@
     },
     {
       "id": "anbernic-rgds",
+      "built_in_pad": {"name": "retrogame_joypad", "vid": 18507, "pid": 4353},
       "name": "Anbernic RG DS, RG DS Plus",
       "soc": "Rockchip RK3568",
       "match": [
@@ -164,6 +173,7 @@
     },
     {
       "id": "allwinner-a133p",
+      "built_in_pad": {"name": "Xbox Wireless Controller", "vid": 1118, "pid": 765, "bus": "other"},
       "name": "TrimUI Brick, MagicX Zero 40, MagicX Mini Zero 28, MagicX XURetro X20 V32",
       "soc": "Allwinner A133P",
       "match": [
@@ -179,6 +189,7 @@
     },
     {
       "id": "gkd-350h-ultra",
+      "built_in_pad": {"name": "gkd_atom_joypad", "vid": 1, "pid": 8451},
       "name": "GKD 350H Ultra",
       "soc": "Rockchip RK3576",
       "match": [
@@ -193,6 +204,7 @@
     },
     {
       "id": "ayaneo-pocketairmini",
+      "built_in_pad": {"name": "AYANEO Controller"},
       "name": "AYANEO Pocket Air Mini",
       "soc": "MediaTek Helio G90T (mt6785)",
       "match": [
@@ -212,6 +224,7 @@
     },
     {
       "id": "retroid-rp4pro",
+      "built_in_pad": {"name": "Retroid Pocket Controller", "vid": 1, "pid": 1},
       "name": "Retroid Pocket 4 Pro",
       "soc": "MediaTek Dimensity 1100 (mt6893)",
       "match": [
@@ -225,6 +238,7 @@
     },
     {
       "id": "retroid-rpclassic",
+      "built_in_pad": {"name": "Retroid Pocket Controller", "vid": 1, "pid": 1},
       "name": "Retroid Pocket Classic",
       "soc": "Qualcomm (parrot)",
       "match": [
@@ -237,6 +251,7 @@
     },
     {
       "id": "retroid-duo",
+      "built_in_pad": {"name": "Retroid Pocket Controller", "vid": 1, "pid": 1},
       "name": "Retroid Pocket Duo Lite, Retroid Pocket Duo",
       "soc": "Qualcomm (trinket, sun)",
       "match": [
@@ -255,6 +270,7 @@
     },
     {
       "id": "gamemt-e6max",
+      "built_in_pad": {"name": "Lenovo GamePad", "bus": "usb", "phys_contains": null},
       "name": "GameMT E6 Max",
       "soc": "Allwinner A527 (saturn)",
       "match": [
@@ -263,10 +279,11 @@
       "function": [
         {"label": "Home", "linux": 316, "android": "BUTTON_MODE"}
       ],
-      "verified": "partial: stock V2.1P dtb gpio-keys-polled 'btn mode' BTN_MODE, no Back key in the DT; GammaOS also drives a USB 'STMicroelectronics Lenovo GamePad' with unknown codes; Back from the default (unverified)"
+      "verified": "partial: stock V2.1P dtb gpio-keys-polled 'btn mode' BTN_MODE, no Back key in the DT; GammaOS also drives a USB 'STMicroelectronics Lenovo GamePad' with unknown codes; Back from the default (unverified); phys_contains unverified (null): record the internal pad's phys on the device before bring-up, until then an external pad of the same name on USB matches as the built-in pad (review thread 21)"
     },
     {
       "id": "mangmi-airx",
+      "built_in_pad": {"name": "AIR X Controller"},
       "name": "Mangmi Air X",
       "soc": "Qualcomm Snapdragon 680 (bengal)",
       "match": [
@@ -281,6 +298,7 @@
     },
     {
       "id": "ktpocket-ktr1",
+      "built_in_pad": {"name": "KT Controller"},
       "name": "KT Pocket KT-R1",
       "soc": "MediaTek (mt6789)",
       "match": [
@@ -290,6 +308,7 @@
     },
     {
       "id": "zpg-a1-unicorn",
+      "built_in_pad": {"name": "gpio-keys"},
       "name": "ZPG A1 Unicorn",
       "soc": "MediaTek (mt6789)",
       "match": [
@@ -299,12 +318,13 @@
     },
     {
       "id": "ayaneo-pocketmicro",
+      "built_in_pad": {"name": "Microsoft X-Box 360 pad", "vid": 1118, "pid": 654, "bus": "usb", "phys_contains": null},
       "name": "AYANEO Pocket Micro",
       "soc": "MediaTek (mt6789)",
       "match": [
         {"ro.product.vendor.model": "Pocket Micro", "ro.product.vendor.manufacturer": "AYANEO"}
       ],
-      "verified": "unverified: internal 'Microsoft X-Box 360 pad' plus gpio_keys, codes unknown; default list"
+      "verified": "unverified: internal 'Microsoft X-Box 360 pad' plus gpio_keys, codes unknown; default list; phys_contains unverified (null): record the internal pad's phys on the device before bring-up, until then an external Microsoft X-Box 360 pad 045e:028e on USB matches as the built-in pad and cannot be reassigned (review thread 21)"
     }
   ]
 }

@@ -1,0 +1,123 @@
+# Global Shaders > Parameters for a custom preset (docs/linux/slang-global-shaders.md 9 and test 12.8;
+# OA-74, OA-78): what the menu saves, where, and that nothing compiles and no preset file is written.
+# Two presets, a and b, with a parameter of the same id, are in the shader cache (boot.shader_bundles),
+# a is on, and the driver reuses its bundle, as Linux does. In the menu: Apply To > Whole Screen; a
+# slider's step (.shader_params alone) and its confirm (the override file, named by a's canonical
+# path); b picked and a picked again (each preset's own values, each at its own target); Whole Screen
+# again and Reset to Defaults. Which rows a target shows is read by where the keys land: a's Parameters
+# row is one further down with Whole Screen (Resolution Scale and Scanline Density for Shape). The host
+# has no compiler, so a preset that was not reused would end sys.thimsy.shader.compile at compile_fail.
+# Not here: the values of a preset with no override file kept as it is left (ShadeCompile_test).
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.shader.enable": "1", "persist.gammaos.shader.type": "custom-vk", "persist.gammaos.shader.custom.preset": "/data/media/0/GammaShader/a.slangp"}, "caps": {"GlobalShaders": true, "ShaderStatusEveryCustomType": true, "CustomShaders": true}, "files": {"/data/media/0/GammaShader/a.slangp": "shaders = 0\n# a\n", "/data/media/0/GammaShader/b.slangp": "shaders = 0\n# b\n"}, "shader_bundles": [{"preset": "/data/media/0/GammaShader/a.slangp", "key": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "params": ["CURV|Curvature|0.5|0|1|0.05"]}, {"preset": "/data/media/0/GammaShader/b.slangp", "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "params": ["CURV|Curvature|0.3|0|1|0.05"]}]}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"expect_prop": {"key": "sys.thimsy.shader.bundle", "equals": "surface:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}, "within_ms": 5000, "note": "a's bundle reused at boot, at its own target"}
+{"expect_prop": {"key": "sys.thimsy.shader.compile", "equals": "ok"}, "within_ms": 5000}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_param_meta", "equals": "CURV|Curvature|0.5|0|1|0.05\n"}, "within_ms": 5000}
+{"press": "MODE", "note": "the Quick Menu, on its release"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "to the Global Shaders row"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 900}
+# Custom (Vulkan) is starred and selected; below it Custom (GLSL), Custom Shader, Apply To, Shape,
+# Parameters, Reset to Defaults.
+{"press": "DPAD_DOWN", "note": "Custom (GLSL)"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Custom Shader"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Apply To"}
+{"wait_ms": 300}
+{"press": "A", "note": "Preset's Choice, Just Games, Whole Screen; the first is on"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 900}
+{"expect_persist": {"key": "persist.gammaos.shader.custom.target", "equals": "composition"}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.thimsy.shader.bundle", "equals": "composition:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}, "within_ms": 5000, "note": "the same bundle: nothing compiled"}
+{"expect_prop": {"key": "sys.thimsy.shader.compile", "equals": "ok"}, "within_ms": 5000}
+{"press": "DPAD_DOWN", "note": "Resolution Scale"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Scanline Density"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Parameters"}
+{"wait_ms": 300}
+{"press": "A", "note": "Parameters: Curvature, Reset to Defaults"}
+{"wait_ms": 500}
+{"press": "A", "note": "Curvature's slider"}
+{"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "one step of 0.05"}
+{"wait_ms": 300}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_params", "equals": "CURV=0.55\n"}, "within_ms": 5000, "note": "live, at each step"}
+{"expect_file": {"path": "/data/media/0/GammaShader/.params/2c144b9397bd20b8078b6051a7a70f75.ovr", "exists": false}, "within_ms": 5000, "note": "saved on the confirm only"}
+{"press": "A", "note": "keep the value"}
+{"wait_ms": 700}
+{"expect_file": {"path": "/data/media/0/GammaShader/.params/2c144b9397bd20b8078b6051a7a70f75.ovr", "equals": "thimsy-overrides 1\npreset /storage/emulated/0/GammaShader/a.slangp\nparam CURV 0.55\n"}, "within_ms": 5000}
+{"press": "B", "note": "back to Global Shaders, at Parameters"}
+{"wait_ms": 600}
+{"press": "DPAD_UP", "note": "Scanline Density"}
+{"wait_ms": 300}
+{"press": "DPAD_UP", "note": "Resolution Scale"}
+{"wait_ms": 300}
+{"press": "DPAD_UP", "note": "Apply To"}
+{"wait_ms": 300}
+{"press": "DPAD_UP", "note": "Custom Shader"}
+{"wait_ms": 300}
+{"press": "A", "note": "the browser's roots: Global Shaders (GammaShader) is the only folder there"}
+{"wait_ms": 600}
+{"press": "A", "note": "GammaShader: a.slangp, b.slangp"}
+{"wait_ms": 600}
+{"press": "DPAD_DOWN", "note": "b.slangp"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 900}
+{"expect_persist": {"key": "persist.gammaos.shader.custom.preset", "equals": "/data/media/0/GammaShader/b.slangp"}, "within_ms": 5000}
+{"expect_prop": {"key": "persist.gammaos.shader.custom.target", "equals": ""}, "within_ms": 5000, "note": "a new preset starts at its own target (OA-78)"}
+{"expect_prop": {"key": "sys.thimsy.shader.bundle", "equals": "surface:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"}, "within_ms": 5000}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_params", "equals": ""}, "within_ms": 5000, "note": "never a's value for b's parameter of the same id"}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_params.preset", "equals": "/storage/emulated/0/GammaShader/b.slangp\n"}, "within_ms": 5000}
+{"expect_file": {"path": "/data/media/0/GammaShader/.params/2c144b9397bd20b8078b6051a7a70f75.ovr", "equals": "thimsy-overrides 1\npreset /storage/emulated/0/GammaShader/a.slangp\nparam CURV 0.55\n"}, "within_ms": 5000}
+{"press": "DPAD_UP", "note": "a.slangp"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 900}
+{"expect_persist": {"key": "persist.gammaos.shader.custom.preset", "equals": "/data/media/0/GammaShader/a.slangp"}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.thimsy.shader.bundle", "equals": "surface:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}, "within_ms": 5000}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_params", "equals": "CURV=0.55\n"}, "within_ms": 5000, "note": "a's saved value is back"}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_params.preset", "equals": "/storage/emulated/0/GammaShader/a.slangp\n"}, "within_ms": 5000}
+{"press": "B", "note": "the roots"}
+{"wait_ms": 600}
+{"press": "B", "note": "Global Shaders, at Custom Shader"}
+{"wait_ms": 1200}
+{"press": "DPAD_DOWN", "note": "Apply To"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 900}
+{"expect_prop": {"key": "sys.thimsy.shader.bundle", "equals": "composition:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}, "within_ms": 5000}
+{"press": "DPAD_DOWN", "note": "Resolution Scale"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Scanline Density"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Parameters"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Reset to Defaults"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 600}
+{"expect_file": {"path": "/data/media/0/GammaShader/.params/2c144b9397bd20b8078b6051a7a70f75.ovr", "exists": false}, "within_ms": 5000}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_params", "equals": ""}, "within_ms": 5000}
+{"expect_prop": {"key": "persist.gammaos.shader.custom.target", "equals": ""}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.thimsy.shader.bundle", "equals": "surface:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.thimsy.shader.compile", "equals": "ok"}, "within_ms": 5000, "note": "no compile was asked for in any of it"}
+{"expect_file": {"path": "/data/media/0/GammaShader/.shader_error", "exists": false}, "within_ms": 5000}
+{"expect_file": {"path": "/data/media/0/GammaShader/a.slangp", "equals": "shaders = 0\n# a\n"}, "within_ms": 5000, "note": "nothing is written to a preset"}
+{"expect_file": {"path": "/data/media/0/GammaShader/b.slangp", "equals": "shaders = 0\n# b\n"}, "within_ms": 5000}
+{"quit": true, "within_ms": 10000}

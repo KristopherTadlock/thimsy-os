@@ -28,6 +28,7 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoExtPads.h"
 #include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
@@ -49,10 +50,18 @@ class LinuxExternalPads : public nanoplat::ExternalPads {
 
     std::vector<nanoplat::ExternalPad> list() override {
         std::vector<nanoplat::ExternalPad> out;
+        // The built-in controls: always player 1 and always there, whatever padd's list of external
+        // pads holds (Android's slots file has a line for them).
+        nanoplat::ExternalPad builtIn;
+        builtIn.id = kBuiltInPadId;
+        builtIn.player = 1;
+        builtIn.builtIn = true;
+        out.push_back(builtIn);
         for (const pp::PadPlace& p : pp::parsePads(prop(pp::kPadsKey))) {
             nanoplat::ExternalPad pad;
             pad.id = p.id;
             pad.player = p.player;
+            pad.order = p.id;   // padd's handles count up as pads connect
             if (p.player == 1) {
                 pad.name = pp::nameOfPlayerValue(prop(pp::kMergedKey));
             } else if (p.player <= pp::kMaxPublishedPlayers) {
@@ -63,7 +72,16 @@ class LinuxExternalPads : public nanoplat::ExternalPads {
         return out;
     }
 
+    bool read(std::vector<nanoplat::ExternalPad>* out) override {
+        *out = list();
+        return true;
+    }
+
+    // padd's Router still has the plan before the player slots (its core/PadPlanV1.h): no Automatic
+    // (0), no player past the ones it publishes, and a number another pad holds is swapped. What it
+    // cannot do is not asked for, so the screen does not show a number that would not come.
     bool assign(int id, int player) override {
+        if (player < 1 || player > pp::kMaxPublishedPlayers) return false;
         // One request after another, each with a new seq, so padd acts on every one (it acts on a
         // change of the key's value).
         std::lock_guard<std::mutex> lock(mutex_);
@@ -77,6 +95,16 @@ class LinuxExternalPads : public nanoplat::ExternalPads {
         }
         return true;
     }
+
+    // padd has no vibrate, identify or press-report key yet (CU-SYNC57-6). list() says no pad can
+    // vibrate, so the screen shows no Vibrate prompt; identify is answered so that it is not asked
+    // again every frame.
+    bool vibrate(int /*id*/) override { return false; }
+    int lastVibrateSeq() const override { return -1; }
+    bool identify(bool /*on*/) override { return true; }
+    const char* pressedKey() const override { return ""; }
+    const char* vibratedKey() const override { return ""; }
+    bool needsControllerEnable() const override { return false; }
 
  private:
     std::mutex mutex_;

@@ -426,6 +426,11 @@ class SessionCase(unittest.TestCase):
     def log(self) -> str:
         return self.r.read("/run/thimsy/log/session.log")
 
+    def logs(self, text: str) -> None:
+        """The session logs `text`. For a line about a key: the session writes the key first and the
+        line after it, so a test that has just seen the key may read the log between the two."""
+        wait_for(lambda: text in self.log(), what="the log line: " + text)
+
     def prop(self, key: str) -> str:
         return self.r.read("/run/thimsy/props/" + key)
 
@@ -1008,6 +1013,42 @@ exit 0
 """
 
 
+# A Nano that dies inside its own sleep loop on its first run: it has set screenoff, as enterDrmSleep
+# does, and nothing clears the key after it. Its second run stays.
+NANO_DIES_ASLEEP = TOOL + r"""R=$THIMSY_ROOT
+""" + NANO_SETS + r"""n=$(cat "$R/nano.runs" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$R/nano.runs"
+echo "$(cat "$R/run/thimsy/props/sys.gammaos.nano.screenoff" 2>/dev/null)" >> "$R/nano.screenoff"
+case $n in
+1)
+	set_prop sys.gammaos.nano.screenoff 1
+	kill -KILL $$ ;;
+esac
+exec sleep 1000
+"""
+
+
+class ScreenOffDoesNotOutliveNano(SessionCase):
+    """sys.gammaos.nano.screenoff is "1" only while Nano is in its own sleep loop at the home, where the
+    loop reads the buttons itself and padd stays out (DockWake.h). A Nano that died in it, now or under
+    an earlier session, has no loop: the session resets the key, so padd arms for the next docked sleep."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", NANO_DIES_ASLEEP)
+        r.write("/run/thimsy/props/sys.gammaos.nano.screenoff", "1")
+
+    def test_the_key_is_reset_when_nano_is_gone(self):
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano started again")
+        wait_for(lambda: len(self.r.read("/nano.screenoff").splitlines()) == 2, what="the second Nano's first look")
+        # Neither Nano starts with the key at "1": an earlier session's, then the killed Nano's own.
+        self.assertEqual(self.r.read("/nano.screenoff").splitlines(), ["0", "0"])
+        self.assertEqual(self.prop("sys.gammaos.nano.screenoff"), "0")
+        self.assertIn("sys.gammaos.nano.screenoff reset (before Nano starts)", self.log())
+        self.assertIn("sys.gammaos.nano.screenoff reset (Nano exited)", self.log())
+
+
 class ALaunchLoopBacksOff(SessionCase):
     """REV4-2 restarts Nano at once after a launch with no game; a launch that fails at Nano's start
     every time would then spin. After three quick launch cycles in a row the crash back-off applies."""
@@ -1137,8 +1178,8 @@ class AudioCardFollows(SessionCase):
         starts = self.nano_starts()
         self.set_prop("sys.thimsy.display.docked", "1")
         self.card_becomes("0", "the HDMI card once docked")
-        self.assertIn("AudioCard: card 0 (Audio Output is Monitor and Nano is docked on HDMI), after "
-                      "sys.thimsy.display.docked changed", self.log())
+        self.logs("AudioCard: card 0 (Audio Output is Monitor and Nano is docked on HDMI), after "
+                  "sys.thimsy.display.docked changed")
         self.set_persist("persist.gammaos.display.audio", "speakers")
         self.card_becomes("1", "the built-in card for Built-in Speakers")
         self.set_persist("persist.gammaos.display.audio", "monitor")
@@ -1147,8 +1188,7 @@ class AudioCardFollows(SessionCase):
         self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n")
         self.drm_uevent()
         self.card_becomes("1", "the built-in card after the unplug")
-        self.assertIn("AudioCard: card 1 (no HDMI connector is connected), after a drm or sound uevent",
-                      self.log())
+        self.logs("AudioCard: card 1 (no HDMI connector is connected), after a drm or sound uevent")
         self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
         self.drm_uevent()
         self.card_becomes("0", "the HDMI card after the plug-in")
@@ -1180,15 +1220,14 @@ class BluetoothCardFollows(SessionCase):
         self.card_becomes("1", "the built-in card at start")
         self.set_prop("sys.thimsy.audio.a2dp", "1")
         self.card_becomes("7", "the Bluetooth card once a sink is connected")
-        self.assertIn("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed",
-                      self.log())
+        self.logs("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed")
         # The forwarder dies; its key stays "1". The 5 s check's phase is wherever the
         # last publish armed it, so no lower bound on the wait can be asserted (the
         # death may land just before a check); the timeout is only a failure bound.
         os.remove(self.r.p("/proc/4343/comm"))
         self.card_becomes("1", "the built-in card after the forwarder check", timeout=30.0)
-        self.assertIn("Bluetooth sink not used (thimsy-btaudio is not running)", self.log())
-        self.assertIn("after the Bluetooth forwarder check", self.log())
+        self.logs("Bluetooth sink not used (thimsy-btaudio is not running)")
+        self.logs("after the Bluetooth forwarder check")
         # Started again (D35bluetooth): the check takes the sink again.
         self.r.write("/proc/4343/comm", "thimsy-btaudio\n")
         self.card_becomes("7", "the Bluetooth card after the forwarder's restart", timeout=30.0)

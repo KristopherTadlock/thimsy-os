@@ -34,7 +34,7 @@ index e511e55f2d5..40e6b61eab6 100644
 -    <allow-in-power-save package="com.gammaos.displayloading"/>
  </config>
 diff --git a/device/phh/treble/base.mk b/device/phh/treble/base.mk
-index a2f3c647c72..db38976e1bf 100644
+index a2f3c64..7e2135f 100644
 --- a/device/phh/treble/base.mk
 +++ b/device/phh/treble/base.mk
 @@ -17,7 +17,6 @@ PRODUCT_PACKAGES += \
@@ -88,10 +88,17 @@ index a2f3c647c72..db38976e1bf 100644
      zstd
  
  # Settings defaults shared by every GammaOS product (see the overlay's defaults.xml).
-@@ -247,15 +226,6 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
- PRODUCT_PRODUCT_PROPERTIES += \
+@@ -244,17 +223,13 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+ 	persist.sys.fflag.override.settings_provider_model=false \
  	ro.setupwizard.mode=OPTIONAL \
  
++# Controller Enable is on by default (owner decision Q1). A product property is read last by init
++# (system/core/init/property_service.cpp: /system, system_ext, vendor, odm, then product), so this default also
++# replaces a value a vendor or odm build.prop ships; only a stored persist value (the user's choice) wins.
++# Move the line to PRODUCT_SYSTEM_DEFAULT_PROPERTIES if a vendor image's own 0 should be kept instead.
+ PRODUCT_PRODUCT_PROPERTIES += \
+ 	ro.setupwizard.mode=OPTIONAL \
+-
 -# GammaOS: drastic-nano is the default DS emulator (no manual prop needed), with the
 -# single-screen view defaulting to PiP Small at 80% inset opacity. In base.mk so ALL
 -# variants get it (build.sh + buildtv.sh + buildtv_cc.sh); the user can still change
@@ -100,11 +107,11 @@ index a2f3c647c72..db38976e1bf 100644
 -    persist.gammaos.nano.drastic_nano=1 \
 -    persist.gammaos.drastic_nano.layout_preset=2 \
 -    persist.gammaos.drastic_nano.pip_alpha=80
--
++	persist.gammaos.gamepad.enable=1 \
+ 
  # AOSP overlays
  PRODUCT_PACKAGES += \
-     NavigationBarMode2ButtonOverlay
-@@ -379,6 +349,11 @@ PRODUCT_REMOVE_PACKAGES += \
+@@ -379,6 +354,11 @@ PRODUCT_REMOVE_PACKAGES += \
      DeviceLockController \
      HealthConnectController
  
@@ -195,7 +202,7 @@ index f02820f12bd..6afb49da0ef 100644
  # added in the ATV product, so the non-TV images shipped without it). The framework secondary-home
  # resolver (ActivityTaskManagerService.getSecondaryHomeIntent) launches this component on a
 diff --git a/device/phh/treble/lineage_tv_arm64_bvN.mk b/device/phh/treble/lineage_tv_arm64_bvN.mk
-index 54b6f0aca13..dff79c23f74 100644
+index 54b6f0a..bffbf74 100644
 --- a/device/phh/treble/lineage_tv_arm64_bvN.mk
 +++ b/device/phh/treble/lineage_tv_arm64_bvN.mk
 @@ -28,11 +28,9 @@ PRODUCT_PACKAGES += \
@@ -253,7 +260,19 @@ index 54b6f0aca13..dff79c23f74 100644
      zstd
  
  # Settings defaults shared by every GammaOS product (see the overlay's defaults.xml).
-@@ -306,6 +284,11 @@ PRODUCT_REMOVE_PACKAGES += \
+@@ -218,8 +196,11 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+ # ~3s crash-loop (churns tombstones + starves the little cores). Skipping just the
+ # extended-features read avoids poking the broken vendor command; base scan filtering
+ # still works. See packages/modules/Bluetooth/.../le_scanning_manager.cc:223.
++# Controller Enable (persist.gammaos.gamepad.enable) is on by default, as in base.mk, which this
++# product does not inherit: gammapad starts only on a stored or shipped 1.
+ PRODUCT_PRODUCT_PROPERTIES += \
+     ro.setupwizard.mode=OPTIONAL \
++    persist.gammaos.gamepad.enable=1 \
+     ro.control_privapp_permissions=log \
+     bluetooth.le.disable_apcf_extended_features=1
+ 
+@@ -306,6 +287,11 @@ PRODUCT_REMOVE_PACKAGES += \
      DeviceLockController \
      HealthConnectController
  
@@ -265,7 +284,7 @@ index 54b6f0aca13..dff79c23f74 100644
  PRODUCT_EXTRA_VNDK_VERSIONS += 28 29
  
  # ===== Lineage (minimal, ATV only) =====
-@@ -316,7 +299,7 @@ PRODUCT_NAME := lineage_tv_arm64_bvN
+@@ -316,7 +302,7 @@ PRODUCT_NAME := lineage_tv_arm64_bvN
  PRODUCT_DEVICE := tdgsi_arm64_ab
  PRODUCT_BRAND := google
  PRODUCT_SYSTEM_BRAND := google
@@ -3129,7 +3148,7 @@ index 191c2851488..23917f3c5f5 100644
 +
  } // namespace drastic_nano
 diff --git a/frameworks/base/cmds/drastic-nano/InputMap.cpp b/frameworks/base/cmds/drastic-nano/InputMap.cpp
-index 69bda59260d..e813134f949 100644
+index 69bda59..6919154 100644
 --- a/frameworks/base/cmds/drastic-nano/InputMap.cpp
 +++ b/frameworks/base/cmds/drastic-nano/InputMap.cpp
 @@ -15,6 +15,7 @@
@@ -3151,7 +3170,16 @@ index 69bda59260d..e813134f949 100644
  
  namespace android {
  namespace drastic_input {
-@@ -124,8 +129,13 @@ void scanInputDevices(InputState* st) {
+@@ -93,6 +98,8 @@ std::atomic<bool> sUserInputSeen{false};
+ void closeDeviceFds(InputState* st) {
+     for (int fd : st->fds) close(fd);
+     st->fds.clear();
++    st->fdPlayer.clear();   // classified again at the rescan (NR-10): a closed fd number may come back as another pad
++    st->anySlot = false;
+     for (int fd : st->touchFds) close(fd);
+     st->touchFds.clear();
+ }
+@@ -124,8 +131,13 @@ void scanInputDevices(InputState* st) {
          std::string p = std::string("/dev/input/") + e->d_name;
          int fd = open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
          if (fd < 0) continue;
@@ -3165,7 +3193,7 @@ index 69bda59260d..e813134f949 100644
  
          // Touch panel detection. The known DRM unit names its panel
          // "gt9xx-0", but an arbitrary device (the SurfaceFlinger handhelds)
-@@ -171,8 +181,10 @@ void scanInputDevices(InputState* st) {
+@@ -171,9 +183,12 @@ void scanInputDevices(InputState* st) {
              // foreground app and leaves power entirely to PhoneWindowManager, so
              // it clears admitPowerKey and a power-only node is not opened here.
              const bool powerAdmit = st->admitPowerKey && has(KEY_POWER);
@@ -3175,9 +3203,25 @@ index 69bda59260d..e813134f949 100644
 +                has(KEY_UP) || has(KEY_VOLUMEUP) || powerAdmit ||
 +                std::any_of(fnCodes.begin(), fnCodes.end(), has)) {
                  st->fds.push_back(fd);
++                st->fdPlayer[fd] = nanoabxy::playerOfFd(fd);   // padmerge56: player, at open
                  // Read axis calibration for any sticks / triggers on
                  // this device. Missing axes leave the struct at
-@@ -446,6 +458,48 @@ void updateTouchCursor(InputState* st) {
+                 // defaults (seen=false).
+@@ -196,6 +211,13 @@ void scanInputDevices(InputState* st) {
+         close(fd);
+     }
+     closedir(d);
++    // Whether a slot device (player 1..16) is among the fds: known now, once per scan, not walked per
++    // poll (NR-10). Controller Enable off: none, and every controller counts (Q18).
++    st->anySlot = false;
++    for (int fd : st->fds) {
++        const auto it = st->fdPlayer.find(fd);
++        if (it != st->fdPlayer.end() && it->second >= 1) { st->anySlot = true; break; }
++    }
+ }
+ 
+ void recalibrateAxes(InputState* st) {
+@@ -446,6 +468,48 @@ void updateTouchCursor(InputState* st) {
      if (st->cursorY > 191.0f) st->cursorY = 191.0f;
  }
  
@@ -3226,7 +3270,7 @@ index 69bda59260d..e813134f949 100644
  // Map digital press/release of an Android keycode into nav/action
  // flags for this frame. Returns true if handled so the caller can
  // skip the default DS-button path.
-@@ -468,6 +522,165 @@ bool dispatchNav(int androidKc, bool pressed, InputActions* out) {
+@@ -468,6 +532,169 @@ bool dispatchNav(int androidKc, bool pressed, InputActions* out) {
      }
  }
  
@@ -3247,8 +3291,10 @@ index 69bda59260d..e813134f949 100644
 +    return specs;
 +}
 +
-+// The pad on fd as drastic-nano reads it: the built-in pad's own codes, gammapad's virtual pad through
-+// ABXY Swap and remap_btn, another pad by the Linux convention (NanoButtonMap.h padModelFor).
++// The pad on fd as nanoabxy::modelCode names its buttons: the built-in pad's own codes, gammapad's virtual
++// pad as the built-in pad through ABXY Swap and remap_btn, another pad by the Linux convention
++// (NanoButtonMap.h padModelFor). Not a slot's external member's own model (padModelForSlot): the chords
++// and hotkeys here compare with modelCode, which has the built-in pad's codes for every member.
 +android::bmap::PadModel padOf(int fd) {
 +    android::bmap::DeviceId dev;
 +    struct input_id id {};
@@ -3256,6 +3302,8 @@ index 69bda59260d..e813134f949 100644
 +        dev.vendor = id.vendor;
 +        dev.product = id.product;
 +    }
++    char name[256] = {};
++    if (fd >= 0 && ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0) dev.name = name;
 +    return android::bmap::padModelFor(dev, padSpecs(), android::bmap::gamepadStateFrom(propOf));
 +}
 +
@@ -3392,7 +3440,7 @@ index 69bda59260d..e813134f949 100644
  } // anonymous namespace
  
  void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
-@@ -510,14 +723,25 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -510,14 +737,32 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
          st->hat0xPrev = 0;
          st->hat0yPrev = 0;
          st->btnL2 = st->btnR2 = st->btnL3 = st->btnR3 = false;
@@ -3411,15 +3459,22 @@ index 69bda59260d..e813134f949 100644
 +    // A pad with a trigger axis and no trigger key (gammapad's virtual pad: ABS_BRAKE/ABS_GAS only) gets
 +    // its BTN_TL2/BTN_TR2 press at half a pull and release below 37.5% here (NanoTriggerKeys.h), so swap
 +    // screens and fast forward (slots 16/17 = 104/105), the hotkeys and the cheats page take the trigger.
++    // padmerge56: player 1 only (above). Whether a slot device is open is st->anySlot, set once per scan
++    // (NR-10: it was a walk over every fd for each fd, a hash lookup each, every frame).
++    const bool anySlot = st->anySlot;
      for (int fd : st->fds) {
          struct input_event ev;
 -        while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
++        const auto pit = st->fdPlayer.find(fd);
++        const int player = pit == st->fdPlayer.end() ? nanoabxy::playerOfFd(fd) : pit->second;
++        const bool playerOne = nanoabxy::menuEventAllowed(player, anySlot);
 +        while (nanotrig::readEvent(fd, &ev)) {
++            if (!playerOne) continue;   // drained and dropped: no menu, chord or game input
 +            nanoabxy::unswap(fd, ev);   // by print, for the overlay; the game's code is gameCode below
              if ((ev.type == EV_KEY && ev.value == 1 && ev.code != KEY_POWER) ||
                  (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y) &&
                   ev.value != 0)) {
-@@ -552,18 +776,47 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -552,18 +797,47 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
              }
              if (ev.type == EV_KEY) {
                  const bool pressed = (ev.value != 0);
@@ -3474,7 +3529,7 @@ index 69bda59260d..e813134f949 100644
                      }
                      continue;
                  }
-@@ -591,6 +844,85 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -591,6 +865,85 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                      continue;
                  }
  
@@ -3560,7 +3615,7 @@ index 69bda59260d..e813134f949 100644
                  if (ev.code == KEY_BACK) {
                      // Short / long press state tracked via backPressStartMs.
                      if (pressed && !st->backWasDown) {
-@@ -630,7 +962,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -630,7 +983,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                  if (overlayOpen) {
                      // Route keys to overlay nav. Dispatch edge events
                      // only on press.
@@ -3578,7 +3633,7 @@ index 69bda59260d..e813134f949 100644
                      continue;
                  }
  
-@@ -644,40 +985,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -644,40 +1006,16 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                      // Legacy hardcoded mapping for pads that have no
                      // user remap set yet. Matches the pre-overlay
                      // behavior.
@@ -3624,7 +3679,7 @@ index 69bda59260d..e813134f949 100644
                      } else {
                          switch (action) {
                          // Fast-forward is a TOGGLE: flip ffToggled on the
-@@ -724,6 +1041,18 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -724,6 +1062,18 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                          // backPressStartMs/backWasDown state so the
                          // shared hold check below fires exitRequested.
                          case 20:
@@ -3643,7 +3698,7 @@ index 69bda59260d..e813134f949 100644
                              if (pressed && !st->backWasDown) {
                                  st->backPressStartMs =
                                          android::elapsedRealtime();
-@@ -731,7 +1060,9 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -731,7 +1081,9 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                              if (!pressed && st->backWasDown) {
                                  int64_t held = android::elapsedRealtime() -
                                                 st->backPressStartMs;
@@ -3654,7 +3709,7 @@ index 69bda59260d..e813134f949 100644
                                      out->menuToggle = true;
                                  }
                                  st->backPressStartMs = 0;
-@@ -745,6 +1076,12 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -745,6 +1097,12 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
              } else if (ev.type == EV_ABS) {
                  switch (ev.code) {
                  case ABS_HAT0X: {
@@ -3667,7 +3722,7 @@ index 69bda59260d..e813134f949 100644
                      // Clear both horizontal dpad bits, then set based
                      // on sign.
                      st->dsBtnMask &= ~(DrasticRunner::kDsBtnLeft |
-@@ -765,6 +1102,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -765,6 +1123,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                      break;
                  }
                  case ABS_HAT0Y: {
@@ -3679,7 +3734,7 @@ index 69bda59260d..e813134f949 100644
                      st->dsBtnMask &= ~(DrasticRunner::kDsBtnUp |
                                          DrasticRunner::kDsBtnDown);
                      if (ev.value < 0) st->dsBtnMask |= DrasticRunner::kDsBtnUp;
-@@ -783,12 +1125,26 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -783,12 +1146,26 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
                  case ABS_RY: st->axRY.raw = ev.value; st->axRY.seen = true; break;
                  case ABS_Z:  st->axLZ.raw = ev.value; st->axLZ.seen = true; break;
                  case ABS_RZ: st->axRZ.raw = ev.value; st->axRZ.seen = true; break;
@@ -3706,7 +3761,7 @@ index 69bda59260d..e813134f949 100644
      // Long-press exit detection. Fires when BACK has been held longer
      // than longBackMs; short-press was already handled on release.
      if (st->backPressStartMs > 0) {
-@@ -810,11 +1166,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
+@@ -810,11 +1187,11 @@ void pollInputMap(InputState* st, bool overlayOpen, bool captureKey,
              st->powerHoldFired = true;
          }
      }
@@ -3721,7 +3776,7 @@ index 69bda59260d..e813134f949 100644
          if (held >= powerOffHoldMs) {
              ALOGI("DrasticNano::input: KEY_POWER held %lldms -> power off",
 diff --git a/frameworks/base/cmds/drastic-nano/InputMap.h b/frameworks/base/cmds/drastic-nano/InputMap.h
-index b51c7347a1f..95f89e01677 100644
+index b51c734..ed4c3ee 100644
 --- a/frameworks/base/cmds/drastic-nano/InputMap.h
 +++ b/frameworks/base/cmds/drastic-nano/InputMap.h
 @@ -5,7 +5,8 @@
@@ -3746,7 +3801,7 @@ index b51c7347a1f..95f89e01677 100644
  
  namespace android {
  namespace drastic_input {
-@@ -109,6 +112,21 @@ struct InputState {
+@@ -109,6 +112,27 @@ struct InputState {
      // detects the press so one physical press = one toggle. (btnFastFwd is
      // kept only for any code that still reads the raw held state.)
      bool ffToggled = false;
@@ -3765,10 +3820,16 @@ index b51c7347a1f..95f89e01677 100644
 +    android::hkcombo::ChordState combo;
 +    // When the Anbernic button or the hotkey combo went down on its own (0 = no hold): 3 s exits.
 +    int64_t holdQuitStartMs = 0;
++    // padmerge56 (player_slots_plan.md section 8.2): fd -> player (nanoabxy::playerOfFd),
++    // classified at scan. drastic-nano is single-player (limit 1): its menu, chords and game
++    // input are player 1's; slots 2..16 and, while a slot exists, raw pads are drained and
++    // dropped. With no slot (Controller Enable off) every controller counts (Q18).
++    std::unordered_map<int, int> fdPlayer;
++    bool anySlot = false;   // a slot device is among fds (set by scanInputDevices, once per scan)
      bool ffWasDown = false;
      bool btnFastFwd = false;
  
-@@ -189,6 +207,11 @@ struct InputActions {
+@@ -189,6 +213,11 @@ struct InputActions {
      bool pageSkipNext = false; // R2 - overlay list page-skip down (cheats page)
      bool navX = false;       // X (BTN_NORTH) - OSK backspace
      bool navStart = false;   // Start - OSK submit
@@ -3780,7 +3841,7 @@ index b51c7347a1f..95f89e01677 100644
  
      // Held LEVEL of the dpad/stick directions (true the whole time the
      // direction is down, not just on the press edge). The overlay
-@@ -201,7 +224,7 @@ struct InputActions {
+@@ -201,7 +230,7 @@ struct InputActions {
      bool navRightHeld = false;
  
      // In-app volume / brightness adjust (from the volume keys: VOL alone =

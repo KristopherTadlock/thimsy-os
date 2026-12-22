@@ -27,6 +27,7 @@
 #include <cutils/properties.h>
 
 #include "compat_test_util.h"
+#include "NanoExtPads.h"
 #include "thimsy/padd_protocol.h"
 
 using compat_test::ScratchDir;
@@ -53,9 +54,35 @@ class LinuxExternalPadsTest : public ::testing::Test {
     std::unique_ptr<nanoplat::ExternalPads> pads;
 };
 
-TEST_F(LinuxExternalPadsTest, NothingPublishedIsNoPads) {
+// The built-in controls are always listed, as player 1, never assigned and never with a motor.
+TEST_F(LinuxExternalPadsTest, NothingPublishedIsTheBuiltInControlsAlone) {
     EXPECT_TRUE(pads->available());
-    EXPECT_TRUE(pads->list().empty());
+    const std::vector<nanoplat::ExternalPad> got = pads->list();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_TRUE(got[0].builtIn);
+    EXPECT_EQ(got[0].id, nanolinux::externalpads::kBuiltInPadId);
+    EXPECT_EQ(got[0].player, 1);
+    EXPECT_FALSE(got[0].canVibrate);
+    std::vector<nanoplat::ExternalPad> read;
+    EXPECT_TRUE(pads->read(&read));
+    EXPECT_EQ(read, got);
+}
+
+// What the shared screen shows of it: Merge, the built-in row, then each pad with its player.
+TEST_F(LinuxExternalPadsTest, TheScreensRows) {
+    ASSERT_EQ(property_set(pp::kPadsKey, "3:1 5:2"), 0);
+    ASSERT_EQ(property_set(pp::kMergedKey, "- 045e:028e Microsoft X-Box 360 pad"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.padd.player.2", "event21 2dc8:6006 8BitDo Pro 2"), 0);
+    EXPECT_FALSE(pads->needsControllerEnable());   // padd always runs
+    const auto rows = android::extpads::buildRows(pads->list(), true, true, android::extpads::identityTr);
+    ASSERT_EQ(rows.size(), 4u);
+    EXPECT_EQ(rows[0].kind, android::extpads::RowKind::Merge);
+    EXPECT_EQ(rows[1].kind, android::extpads::RowKind::BuiltIn);
+    EXPECT_EQ(rows[2].label, "Microsoft X-Box 360 pad");
+    EXPECT_EQ(rows[2].value, "Player 1");
+    EXPECT_EQ(rows[3].label, "8BitDo Pro 2");
+    EXPECT_EQ(rows[3].value, "Player 2");
+    EXPECT_FALSE(rows[3].canVibrate);   // no Vibrate prompt until padd can
 }
 
 // Player 1's name is the merged pad's key, the others their player keys; past the players padd
@@ -65,16 +92,31 @@ TEST_F(LinuxExternalPadsTest, TheListIsPaddsPadsWithTheirNames) {
     ASSERT_EQ(property_set(pp::kMergedKey, "- 045e:028e Microsoft X-Box 360 pad"), 0);
     ASSERT_EQ(property_set("sys.thimsy.padd.player.2", "event21 2dc8:6006 8BitDo Pro 2"), 0);
     const std::vector<nanoplat::ExternalPad> got = pads->list();
-    ASSERT_EQ(got.size(), 3u);
-    EXPECT_EQ(got[0].id, 3);
-    EXPECT_EQ(got[0].player, 1);
-    EXPECT_EQ(got[0].name, "Microsoft X-Box 360 pad");
-    EXPECT_EQ(got[1].id, 5);
-    EXPECT_EQ(got[1].player, 2);
-    EXPECT_EQ(got[1].name, "8BitDo Pro 2");
-    EXPECT_EQ(got[2].id, 9);
-    EXPECT_EQ(got[2].player, 9);
-    EXPECT_EQ(got[2].name, "");
+    ASSERT_EQ(got.size(), 4u);
+    EXPECT_TRUE(got[0].builtIn);
+    EXPECT_EQ(got[1].id, 3);
+    EXPECT_EQ(got[1].player, 1);
+    EXPECT_EQ(got[1].name, "Microsoft X-Box 360 pad");
+    EXPECT_EQ(got[2].id, 5);
+    EXPECT_EQ(got[2].player, 2);
+    EXPECT_EQ(got[2].name, "8BitDo Pro 2");
+    EXPECT_EQ(got[3].id, 9);
+    EXPECT_EQ(got[3].player, 9);
+    EXPECT_EQ(got[3].name, "");
+    EXPECT_LT(got[1].order, got[2].order);   // connection order, for names twice there
+}
+
+// padd's plan has no Automatic and publishes 8 players (CU-SYNC57-6): neither is asked for. Vibrate and
+// the reports are not there yet, and identify mode is taken without a write.
+TEST_F(LinuxExternalPadsTest, WhatPaddCannotDoYetIsNotAsked) {
+    EXPECT_FALSE(pads->assign(5, 0));
+    EXPECT_FALSE(pads->assign(5, pp::kMaxPublishedPlayers + 1));
+    EXPECT_EQ(prop(pp::kAssignKey), "");
+    EXPECT_TRUE(pads->assign(5, pp::kMaxPublishedPlayers));
+    EXPECT_FALSE(pads->vibrate(5));
+    EXPECT_TRUE(pads->identify(true));
+    EXPECT_STREQ(pads->pressedKey(), "");
+    EXPECT_STREQ(pads->vibratedKey(), "");
 }
 
 // Each request has a new seq, so padd acts on every one, even the same request twice; a request an

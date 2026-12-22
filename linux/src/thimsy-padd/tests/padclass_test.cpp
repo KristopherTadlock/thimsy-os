@@ -160,8 +160,8 @@ TEST(PadClass, MirrorPhys) {
     EXPECT_EQ(p.compare(0, 15, "thimsy-padd/p2/"), 0);
 }
 
-// Who has which number is nano/NanoPadMerge.h's PlayerPlan, which shared_cases_test holds the Router to
-// with nano/test/fixtures/players/cases.json.
+// Who has which number is core/PadPlanV1.h's PlayerPlan, which shared_cases_test holds the Router to
+// with tests/traces/players/plan_v1_cases.json.
 TEST(Players, BuiltInIsOne) { EXPECT_EQ(Players::kBuiltIn, 1); }
 
 TEST(Players, Value) {

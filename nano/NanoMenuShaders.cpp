@@ -776,25 +776,11 @@ void NanoMenu::initShaders() {
     // per-pixel rotation from the blit loop (25ms → <5ms copy).
     if (sDrmActive && sDrmRotationDeg != 0) {
         sDrmGlRotation = true;
-        // Column-major mat2 for glUniformMatrix2fv
         // Column-major mat2 for glUniformMatrix2fv.
         // Derived from: logical_ndc → 270°/90° CW rotation → panel_ndc
         // where panel_ndc accounts for both the rotation AND the GL y-up
-        // convention in the panel-native viewport.
-        switch (sDrmRotationDeg) {
-        case 90:  // 90° CW: panel_ndc = (y_ndc, -x_ndc)
-            sDrmRotMat[0] =  0.0f; sDrmRotMat[1] = -1.0f;
-            sDrmRotMat[2] =  1.0f; sDrmRotMat[3] =  0.0f;
-            break;
-        case 180: // 180°: panel_ndc = (-x_ndc, -y_ndc)
-            sDrmRotMat[0] = -1.0f; sDrmRotMat[1] =  0.0f;
-            sDrmRotMat[2] =  0.0f; sDrmRotMat[3] = -1.0f;
-            break;
-        case 270: // 270° CW: panel_ndc = (-y_ndc, x_ndc)
-            sDrmRotMat[0] =  0.0f; sDrmRotMat[1] =  1.0f;
-            sDrmRotMat[2] = -1.0f; sDrmRotMat[3] =  0.0f;
-            break;
-        }
+        // convention in the panel-native viewport. 90° CW: panel_ndc = (y_ndc, -x_ndc).
+        canvasturn::rotationMatrix(sDrmRotationDeg, sDrmRotMat);
         ALOGI("NanoMenu: GL rotation %d° active for DRM", sDrmRotationDeg);
     }
 

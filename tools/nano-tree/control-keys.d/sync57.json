@@ -1,0 +1,22 @@
+{
+  "comment": [
+    "SYNC57's rows (CU-SYNC57-3): keys padmerge56's framework code names."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.gamepad.enable=1 && sys.boot_completed=1",
+      "disposition": "not-reached",
+      "note": "gammapad.rc's start trigger, unchanged by padmerge56 (its folder's mode changed above it, so the section now shows it): thimsy-padd is a boot service on Linux and reads Controller Enable itself."
+    },
+    {
+      "match": "sys.gammaos.gamepad.session",
+      "disposition": "store-only",
+      "note": "Nano's app session for gammapad (nanoslots::kSessionProp, player_slots_plan.md 15.2), written at a launch and cleared after it: the store keeps it and nothing on Linux reads it until padd has the player slots (CU-SYNC57-6 item 5)."
+    },
+    {
+      "match": "sys.gammaos.gamepad.slots_gen",
+      "disposition": "not-reached",
+      "note": "gammapad's change count of its slots file: no writer on Linux yet, so no launch waits for an answer (CU-SYNC57-6 item 5)."
+    }
+  ]
+}

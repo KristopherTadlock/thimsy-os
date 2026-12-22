@@ -147,8 +147,8 @@ class FirmwareBoot : public nanoplat::Boot {
             // Persist props can race with our early start. gammaos-nano begins
             // around T+7 s on the Brick while persistent_properties loads at
             // ~T+9 to 10 s. Without a brief wait here, the qr_prepared read
-            // below comes back "0" on every cold boot and the Quick Resume check reads a stale "0" and resume is
-            // silently skipped). Wait up to 2 s, breaking out as soon as the
+            // below comes back "0" on every cold boot and the resume is silently
+            // skipped. Wait up to 2 s, breaking out as soon as the
             // property service publishes ro.persistent_properties.ready=true.
             {
                 char ready[PROPERTY_VALUE_MAX] = {};

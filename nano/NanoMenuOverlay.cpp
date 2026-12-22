@@ -400,10 +400,10 @@ std::string NanoMenu::overlayResolveForegroundPkg(bool* pauseActivity) {
     // Never target the system; require a real package name with a dot. Do NOT
     // filter the whole "gammaos" namespace: the overlay is a separate --overlay
     // instance of this cc_binary with no package identity, so it can never be a
-    // ResumedActivity, while com.gammaos.* apps are
-    // real foreground apps that MUST be recognized here (otherwise the launch
-    // handoff never sees them come to the front and the overlay only clears via
-    // its 12s backstop, leaving the app hidden behind the XMB). quickKillApps
+    // ResumedActivity, while com.gammaos.* apps are real foreground apps that
+    // MUST be recognized here (otherwise the launch handoff never sees them come
+    // to the front and the overlay only clears via its 12s backstop, leaving the
+    // app hidden behind the XMB). quickKillApps
     // keeps its own independent gammaos kill-protection, so nothing gammaos gets
     // force-stopped by dropping the substring here.
     if (pkg[0] == '\0' || strchr(pkg, '.') == nullptr ||
@@ -1392,6 +1392,9 @@ void NanoMenu::overlayBecameHome() {
     mCloseConfirm.cancel(nanoconfirm::Cancel::TargetGone);
     if (mPs3DlgActive && mPs3DlgThemeKey == kDlgCloseApp) mPs3DlgActive = false;
     quickMenuRebuildKeepCursor();
+    // review X1 (section 7.9): the home with no app left ends the session of an app Nano launched (not
+    // one a quit kept running behind the home: left_pkg, set before this call).
+    appSessionEndIfNoApp();
 }
 
 // Stays up as Nano's home instead of lowering onto nothing (the app behind it is gone).
@@ -1591,6 +1594,7 @@ void NanoMenu::overlayShow() {
                          (mRaiseFocus.any() && strcmp(wp, "1") != 0);
         mOverlayWallpaper = !appBehind;
         property_set("sys.gammaos.nano.overlay_wallpaper", "0");   // consume any hint
+        if (mOverlayWallpaper) appSessionEndIfNoApp();   // review X1: raised as the launcher: no app left
         ALOGI("overlay: show wallpaper=%d (app_launched=%d wp=%s paused=%s)",
               mOverlayWallpaper ? 1 : 0, appBehind ? 1 : 0, wp, mOverlayPausedPkg.c_str());
     }
@@ -1712,7 +1716,10 @@ void NanoMenu::overlayShow() {
         struct input_event ev;
         for (int fd : mInputFds) {
             if (fd < 0) continue;
-            while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) nanotrig::observe(fd, ev);   // discarded
+            while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {   // discarded
+                nanotrig::observe(fd, ev);
+                nanoabxy::observeTag(fd, ev);   // which of player 1's pads pressed the chord (bmapOpenOverApp)
+            }
             nanoabxy::forget(fd);
         }
         touchResync(-1, true);
@@ -2422,10 +2429,13 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         property_set("sys.gammaos.nano.app_launched", "0");
         esdeReturnHome();
         returnPlaceReadProp();   // review50: a search launch's place (Close Game's way home skips overlayPrepareXmb)
+        // A kept app is named before the home takes over (overlayBecameHome ends the session of an app
+        // that is not left running behind it).
+        if (keepAlive) property_set("sys.gammaos.nano.left_pkg", pkg.c_str());   // running behind the home: no focus
+        else if (!pkg.empty()) appSessionForgetLeft(pkg);   // closed: a kept app resumed without a launch
         overlayBecameHome();
         if (keepAlive) {
             overlayPauseRelease(overlaypause::releaseCall(held, true, false, false), overlayHoldTarget());
-            property_set("sys.gammaos.nano.left_pkg", pkg.c_str());   // running behind the home: no focus
             ALOGI("overlay: quit %s -> overlay launcher (kept alive in background)", pkg.c_str());
         } else if (!pkg.empty()) {
             std::string p = pkg;
@@ -2632,6 +2642,7 @@ void NanoMenu::overlayCloseFocusedApp() {
     mRaiseFocus = nanofocus::Focus();
     mRaiseFocusPid = 0;
     mRaiseFocusPidSeen = 0;
+    if (!pkg.empty()) appSessionForgetLeft(pkg);   // closed: its session ends at the home
     ALOGI("overlay: Close %s -> closing %s", f.game() ? "Game" : "App", pkg.empty() ? "native game" : pkg.c_str());
     const bool overlayHome = property_get_bool("persist.gammaos.nano.overlay_home", false);
     if (!pkg.empty() || pid > 0) {
@@ -2770,6 +2781,7 @@ void NanoMenu::overlayKillAll() {
     mOverlayPausedPkg.clear();
     unlink(kOverlayFrozenMarker);
     esdeReturnHome();
+    appSessionForgetLeft("");   // every app is closed, a kept one too
     overlayBecameHome();   // chosen in the Quick Menu: its Close row goes with the app
     // Force-stop ALL incl the game; app_launched=0 blocks the relaunch. Its pause is cleared after.
     quickKillApps(true, overlaypause::releaseCall(held, false, false, false));
@@ -3082,8 +3094,19 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // Thimsy's arcade remap (NanoArcadeRemap.h) now that the game under the overlay is closed:
         // RetroArch writes its remaps when it closes, so the writer stands down while it runs. Run
         // before overlayCloseRunningApp, a switch from one RetroArch game to an arcade game always
-        // found RetroArch running. The config lock is not waited for (nanohotkeys::arcadeRemap).
+        // found RetroArch running. The config lock is waited for up to a second (nanohotkeys::arcadeRemap).
         if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);
+        // review X1 (sections 7.8, 7.9): gammapad's session for this app before it is started, so its
+        // limit and standby slots (Joey64) are in place before it reads its pads; waited for up to 300 ms
+        // here, on the worker (nothing waits on the render or input thread), and not at all when no
+        // gammapad runs to answer (appSessionAnswered). The same package continues
+        // its session (a relaunch keeps the idle slots); another package ends the old one.
+        if (startsApp) {
+            const int seq = appSessionWrite(pkg);
+            if (seq > 0 && appSessionAnswered() && !appSessionWait(seq, nullptr))
+                ALOGW("overlay: gammapad did not acknowledge session seq %d in %d ms, launching anyway", seq,
+                      (int)nanoslots::kSessionAckMs);
+        }
         emuSettingsSyncLaunch(pkg);   // its settings as the card has them
         // Track for the framework: RootWindowContainer raises the overlay launcher
         // when this app exits, and PhoneWindowManager's back-long-press exit fires
@@ -3760,6 +3783,7 @@ void NanoMenu::overlayPoll() {
             while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
                 ssReleaseTaken(ev);
                 nanotrig::observe(fd, ev);
+                nanoabxy::observeTag(fd, ev);   // as in overlayShow
             }
             nanoabxy::forget(fd);
         }
@@ -3940,9 +3964,7 @@ void NanoMenu::overlayLaunchGame() {
         }
     } else {
         pkg = "com.retroarch.aarch64";
-        std::string rom = gameFile;                  // direct FUSE path for RetroArch
-        if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
-        else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
+        const std::string rom = nanolaunch::appVisiblePath(gameFile);   // direct FUSE path for RetroArch
         std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
         {   size_t pp = apk.find("package:");
             if (pp != std::string::npos) {

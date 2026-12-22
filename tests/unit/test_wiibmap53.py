@@ -65,12 +65,12 @@ class Wiring(dual.Sections):
         # raise (Dual Screen: the pad is the map's, the game is not paused). The map is built before the
         # Quick Menu goes: with nothing to map the Quick Menu stays.
         chord = dual.function(bmap, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
-        self.assertIn("bmapOpenForChord(code, dev, notAnbernic);", chord)
+        self.assertIn("bmapOpenForChord(fd, code, dev, notAnbernic);", chord)
         here = dual.function(bmap, "bool NanoMenu::bmapOpenHere(")
         self.assertIn("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;", here)
         self.assertNotIn("mBmapOverTouchOnly", bmap)
         fromQm = dual.function(bmap, "void NanoMenu::bmapOpenFromQuickMenu() {")
-        self.assertIn("bmapOpenHere(-1, dev, false, false)", fromQm)   # no game behind the layer: in place
+        self.assertIn("bmapOpenHere(mLastKeyDownFd, dev, false, false)", fromQm)   # no game behind the layer: in place
         opened = fromQm.index("bmapOpenOverApp(&dev);")
         nothing = fromQm.index("if (!bmapActive()) {", opened)
         self.assertLess(nothing, fromQm.index("mQsReturn = QsReturn();"))

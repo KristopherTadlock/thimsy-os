@@ -53,6 +53,7 @@
 #include "NanoJson.h"
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
+#include "NanoLocaleCode.h"   // System Language, read as the menu reads it (S-17)
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
 #include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
@@ -84,6 +85,7 @@ const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
 const char kLaunchResumeKey[] = "sys.thimsy.launch.resume";
 const char kQrClosedKey[] = "persist.thimsy.qr.closed";
 const char kLaunchAutosaveKey[] = "sys.thimsy.launch.autosave";
+const char kRetroarchTurnedKey[] = "persist.thimsy.retroarch.turned";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
 const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 
@@ -724,6 +726,12 @@ class LinuxLauncherImpl : public LinuxLauncher {
                       why.c_str());
         }
         if (!q.plan.retroarch) return true;
+        // A turned RetroArch may save the widget keys below as false (config_save_on_exit): from now on
+        // an unturned launch writes them true again (CU-GROUP-W40-8).
+        if (launchRotation(*facts) != 0 && !facts->raTurnedBefore &&
+            property_set(kRetroarchTurnedKey, "1") != 0)
+            ALOGW("%s could not be kept; RetroArch's widgets may stay off on an unturned picture",
+                  kRetroarchTurnedKey);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
@@ -948,6 +956,7 @@ GameFacts gameFactsNow() {
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
     f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
+    f.raTurnedBefore = trimmed(getProp(kRetroarchTurnedKey)) == "1";
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
@@ -968,25 +977,17 @@ const std::vector<std::string>& imageLocales() {
 std::string posixLocale(const std::string& androidLocale) {
     std::string value = trimmed(androidLocale);
     if (value.empty()) value = "en-US";   // Nano's default (nanoInitLocaleFromSystem)
-    std::vector<std::string> parts;
-    size_t pos = 0;
-    while (pos <= value.size()) {
-        size_t end = value.find_first_of("-_", pos);
-        if (end == std::string::npos) end = value.size();
-        parts.push_back(value.substr(pos, end - pos));
-        pos = end + 1;
-    }
-    std::string lang = lower(parts[0]);
-    std::string script, region;
-    for (size_t i = 1; i < parts.size(); i++) {
-        const std::string& p = parts[i];
-        if (p.size() == 4 && script.empty() && region.empty()) script = lower(p);
-        else if ((p.size() == 2 || p.size() == 3) && region.empty()) region = upper(p);
-    }
-    if (lang == "iw") lang = "he";   // Android's older spellings, as Nano reads them
-    if (lang == "no") lang = "nb";
-    if (lang == "zh") {
-        region = (script == "hant" || region == "TW" || region == "HK" || region == "MO") ? "TW" : "CN";
+    // The language Nano shows for it (NanoLocaleCode.h), so the game speaks the same one; its region is
+    // the first one written (after a script, "zh-Hant-TW").
+    std::string lang = android::nanolocale::i18nCodeForLocale(value);
+    std::string region;
+    if (lang == "zh-tw" || lang == "zh-cn") {
+        region = upper(lang.substr(3));
+        lang = "zh";
+    } else {
+        const std::vector<std::string> tags = android::nanolocale::subtags(value);
+        for (size_t i = 1; i < tags.size() && region.empty(); i++)
+            if (tags[i].size() == 2 || tags[i].size() == 3) region = upper(tags[i]);
     }
     const LocaleRow* own = nullptr;
     for (const LocaleRow& r : kLocales) {
@@ -1360,14 +1361,15 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     const int rotation = launchRotation(facts);
     cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
     // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3), so a turned
-    // picture turns them off. On a turned panel's unturned launch (docked, Dual Screen's monitor)
-    // they are written true (CU-W40-D2-8): where RetroArch's config_save_on_exit saved a turned
-    // run's false into retroarch.cfg, leaving them out would keep them off there. A landscape
-    // panel never had a turned run to undo, so its launches write none of the three and a user's
-    // own false stands.
+    // picture turns them off. An unturned launch where a turned run may have been (a turned panel's,
+    // docked or on Dual Screen's monitor; any panel's once a RetroArch launch was turned there, by the
+    // app's Screen Orientation or by Auto) writes them true (CU-W40-D2-8, CU-GROUP-W40-8): where
+    // RetroArch's config_save_on_exit saved the turned run's false into retroarch.cfg, leaving them
+    // out would keep them off there. A device that never turned RetroArch writes none of the three,
+    // and a user's own false stands.
     const bool panelTurned =
             facts.panelRotation == 90 || facts.panelRotation == 180 || facts.panelRotation == 270;
-    if (rotation != 0 || panelTurned) {
+    if (rotation != 0 || panelTurned || facts.raTurnedBefore) {
         const char* widgets = rotation != 0 ? "false" : "true";
         cfgLine(&out, "menu_enable_widgets", widgets);
         cfgLine(&out, "video_font_enable", widgets);

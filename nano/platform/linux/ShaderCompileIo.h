@@ -30,7 +30,7 @@
 #include <functional>
 #include <string>
 
-#include "ShaderCompileFiles.h"
+#include "shade/ShadeFileIo.h"
 
 namespace nanolinux {
 namespace shadercompile {
@@ -48,7 +48,7 @@ constexpr const char kBuiltinDir[] = "/usr/share/thimsy/shaders/builtin";
 // (nano/shaderc/CMakeLists.txt: what `thimsy-shaderc --version` prints).
 constexpr const char kCompilerFile[] = "/usr/share/thimsy/shaderc/compiler";
 
-class SessionShadeIo : public FileShadeIo {
+class SessionShadeIo : public thimsy::shade::FileShadeIo {
  public:
     using Request = std::function<void(const std::string& verb)>;
     using Clock = std::function<long long()>;   // CLOCK_MONOTONIC, in ms

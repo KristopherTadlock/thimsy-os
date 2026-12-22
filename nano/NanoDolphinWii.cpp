@@ -33,6 +33,7 @@
 #include <cctype>
 #include <cstring>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace android {
@@ -258,9 +259,38 @@ std::string profileText(const Profile& p, const std::string& padName) {
     return t;
 }
 
+std::string profileNameFor(const Profile& p, int player) {
+    return player <= 1 ? p.name : p.name + " P" + std::to_string(player);
+}
+
+std::string profileTextFor(const Profile& p, int player, const std::string& padName) {
+    if (player <= 1) return profileText(p, padName);
+    std::string t = p.text;
+    const std::string device = "Android/" + std::to_string(player) + "/Thimsy Player " +
+                               std::to_string(player);
+    for (size_t at = t.find("Android/1/" + std::string(kPadToken)); at != std::string::npos;
+         at = t.find("Android/1/" + std::string(kPadToken), at + device.size()))
+        t.replace(at, strlen("Android/1/") + strlen(kPadToken), device);
+    // The slot's own vibrator, unqualified; Device Sensors is player 1's motion device and a
+    // P2-P4 profile must not name it (no IMU lines either: none of the shipped profiles has any).
+    const std::string sensors = "`Android/0/Device Sensors:Motor 0`";
+    for (size_t at = t.find(sensors); at != std::string::npos; at = t.find(sensors, at + 9))
+        t.replace(at, sensors.size(), "`Motor 0`");
+    return t;
+}
+
 std::string gameText(const Game& g) {
-    std::string t = std::string(kGameMarker) + "\n[Controls]\nWiimoteProfile1 = " + g.profile + "\n";
-    if (g.sidevice0 >= 0) t += "[Core]\nSIDevice0 = " + std::to_string(g.sidevice0) + "\n";
+    // All four remotes named (the section 15.3 invariant): naming only WiimoteProfile1 would
+    // leave remotes 2-4 empty in Dolphin's IniFile::Load.
+    std::string t = std::string(kGameMarker) + "\n[Controls]\n";
+    for (int n = 1; n <= 4; n++)
+        t += "WiimoteProfile" + std::to_string(n) + " = " +
+             (n == 1 ? g.profile : g.profile + " P" + std::to_string(n)) + "\n";
+    if (g.sidevice0 >= 0) {
+        t += "[Core]\n";
+        for (int n = 0; n < 4; n++)
+            t += "SIDevice" + std::to_string(n) + " = " + std::to_string(g.sidevice0) + "\n";
+    }
     return t;
 }
 
@@ -453,12 +483,113 @@ bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice
         return any;
     };
     if (profile.empty() || !drop("Controls", "WiimoteProfile1", profile)) return false;
+    for (int n = 2; n <= 4; n++)
+        drop("Controls", "WiimoteProfile" + std::to_string(n), profile + " P" + std::to_string(n));
     if (sidevice0 >= 0) {
-        drop("Controls", "PadType0", std::to_string(sidevice0));
-        drop("Core", "SIDevice0", std::to_string(sidevice0));
+        for (int n = 0; n < 4; n++) {
+            drop("Controls", "PadType" + std::to_string(n), std::to_string(sidevice0));
+            drop("Core", "SIDevice" + std::to_string(n), std::to_string(sidevice0));
+        }
     }
     *text = fromLines(lines, eol);
     return true;
+}
+
+bool completeProfiles(std::string* text, const std::string& profile) {
+    if (profile.empty()) return false;
+    std::string eol;
+    std::vector<std::string> lines = toLines(*text, &eol);
+    Span s = findSection(lines, "Controls");
+    if (s.head == std::string::npos) return false;
+    bool has1 = false;
+    std::set<int> has;
+    for (size_t i = s.head + 1; i < s.end; i++) {
+        std::string k, v;
+        if (!keyValue(lines[i], &k, &v)) continue;
+        if (k == "WiimoteProfile1" && v == profile) has1 = true;
+        for (int n = 2; n <= 4; n++)
+            if (k == "WiimoteProfile" + std::to_string(n)) has.insert(n);
+    }
+    if (!has1) return false;
+    std::vector<std::string> add;
+    for (int n = 2; n <= 4; n++)
+        if (!has.count(n))
+            add.push_back("WiimoteProfile" + std::to_string(n) + " = " + profile + " P" +
+                          std::to_string(n));
+    if (add.empty()) return false;
+    lines.insert(lines.begin() + (long)s.end, add.begin(), add.end());
+    *text = fromLines(lines, eol);
+    return true;
+}
+
+std::string gameProfile1(const std::string& text) {
+    std::string eol;
+    const std::vector<std::string> lines = toLines(text, &eol);
+    const Span s = findSection(lines, "Controls");
+    if (s.head == std::string::npos) return std::string();
+    for (size_t i = s.head + 1; i < s.end; i++) {
+        std::string k, v;
+        if (keyValue(lines[i], &k, &v) && k == "WiimoteProfile1") return v;
+    }
+    return std::string();
+}
+
+std::string userProfileCopy(const std::string& text, int player) {
+    std::string eol;
+    std::vector<std::string> lines = toLines(text, &eol);
+    const std::string device = "Device = Android/" + std::to_string(player) + "/Thimsy Player " +
+                               std::to_string(player);
+    const Span s = findSection(lines, "Profile");
+    if (s.head == std::string::npos) {   // no [Profile]: not a profile file; as it is
+        return text;
+    }
+    for (size_t i = s.head + 1; i < s.end; i++) {
+        std::string k, v;
+        if (keyValue(lines[i], &k, &v) && k == "Device") {
+            lines[i] = device;
+            return fromLines(lines, eol);
+        }
+    }
+    lines.insert(lines.begin() + (long)s.head + 1, device);
+    return fromLines(lines, eol);
+}
+
+bool migrateDeviceLines(std::string* text, const std::string& oldName) {
+    if (oldName.empty() || oldName == "Thimsy Player 1") return false;
+    bool changed = false;
+    std::string out;
+    for (size_t pos = 0; pos < text->size();) {
+        const size_t at = text->find("Android/", pos);
+        if (at == std::string::npos) { out += text->substr(pos); break; }
+        size_t i = at + 8;
+        while (i < text->size() && isdigit((unsigned char)(*text)[i])) i++;
+        // Controller number 1 only (section 15.3): the old virtual pad was Android/1/<old name>.
+        // Android/2/<old name> and up are a real pad of that name the user bound to another port
+        // (an Xbox pad named like the old virtual one); moving it to player 1 would be wrong.
+        if (i == at + 9 && (*text)[at + 8] == '1' && i < text->size() && (*text)[i] == '/' &&
+            text->compare(i + 1, oldName.size(), oldName) == 0) {
+            const size_t after = i + 1 + oldName.size();
+            const char next = after < text->size() ? (*text)[after] : '\0';
+            // The whole name, or a qualified token `Android/1/<name>:...`.
+            bool ends = next == ':' || next == '`' || next == '\n' || next == '\r' || next == '\0';
+            if (!ends && (next == ' ' || next == '\t')) {
+                // Only trailing blanks to the line's end: a longer name is another device.
+                size_t j = after;
+                while (j < text->size() && ((*text)[j] == ' ' || (*text)[j] == '\t')) j++;
+                ends = j >= text->size() || (*text)[j] == '\n' || (*text)[j] == '\r';
+            }
+            if (ends) {
+                out += text->substr(pos, at - pos) + "Android/1/Thimsy Player 1";
+                pos = after;
+                changed = true;
+                continue;
+            }
+        }
+        out += text->substr(pos, at + 8 - pos);
+        pos = at + 8;
+    }
+    if (changed) *text = out;
+    return changed;
 }
 
 namespace {
@@ -473,6 +604,7 @@ enum class Had : uint8_t {
 struct Run {
     const Places& p;
     Result& r;
+    std::string pad;                                     // player 1's pad in this root (padFor)
     std::map<std::string, std::string> shipped;          // profile name -> its hash now (with the token)
     std::map<std::string, nanoowned::FileRecord> recs;   // the sidecar's records of kOwner, read once a run
 
@@ -513,10 +645,11 @@ struct Run {
     // A profile in one root: written, updated or left (the user's).
     // fresh: the folder was made now (Dolphin installed again, its data gone): earlier records of
     // files the user deleted do not count.
-    Had profile(const std::string& dir, const Profile& pr, bool fresh) {
-        const std::string path = dir + "/" + pr.name + ".ini";
-        const std::string want = profileText(pr, p.padName);
-        const std::string wantHash = shipped[pr.name];
+    Had profile(const std::string& dir, const Profile& pr, bool fresh, int player = 1) {
+        const std::string name = profileNameFor(pr, player);
+        const std::string path = dir + "/" + name + ".ini";
+        const std::string want = profileTextFor(pr, player, pad);
+        const std::string wantHash = shipped[name];
         nanoowned::FileRecord rec;
         const bool mine = own(path, &rec) && !fresh;
         const int kind = kindOf(path);
@@ -537,13 +670,13 @@ struct Run {
             return Had::kThere;
         }
         if (kind == 1) {
-            const std::string h = textHash(cur, p.padName);
+            const std::string h = textHash(cur, pad);
             if (h == wantHash && cur == want) {   // ours as shipped now (written before, or pushed by hand): adopted
                 if (!mine || rec.sha256 != h || stateOf(rec) != "written") record(path, "written", h);
                 return Had::kThere;
             }
             // Ours in another form (another pad's name, an earlier version): replaced.
-            const bool thimsys = h == wantHash || (mine && rec.sha256 == h) || shippedHash(p.data, pr.name + ".ini", h);
+            const bool thimsys = h == wantHash || (mine && rec.sha256 == h) || shippedHash(p.data, name + ".ini", h);
             if (!thimsys) return Had::kThere;   // the user's own: never touched, and still there for the game
         }
         const int err = nanora::raReplaceFile(path, want, [&](bool exists, const std::string& now) {
@@ -636,11 +769,28 @@ struct Run {
             if (!g || g->profile == "default") continue;
             auto h = had.find(g->profile);
             const bool gone = h != had.end() && h->second == Had::kGone;
-            if (p.gameLayouts && !gone) continue;
             const std::string path = dir + "/" + n;
             std::string cur;
             if (kindOf(path) != 1 || !readText(path, &cur)) continue;
             std::string t = cur;
+            if (p.gameLayouts && !gone) {
+                // The invariant in a user's own file too (section 15.3): a file naming only
+                // WiimoteProfile1 gets its P2-P4 lines added, nothing else touched, and only
+                // while those profile copies are there.
+                if (h == had.end() || h->second != Had::kThere) continue;
+                if (!completeProfiles(&t, g->profile)) continue;
+                const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
+                    return exists && now == cur;
+                });
+                if (err) {
+                    r.notes.push_back(path + ": could not be completed (" + std::to_string(err) + ")");
+                    continue;
+                }
+                r.written.push_back(path);
+                r.notes.push_back(path + ": WiimoteProfile2-4 added (" + g->profile +
+                                  " P2-P4); remotes 2-4 are not left empty");
+                continue;
+            }
             if (!dropCopiedLines(&t, g->profile, g->sidevice0)) continue;
             const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
                 return exists && now == cur;
@@ -683,6 +833,129 @@ struct Run {
         return out;
     }
 
+    // Player 1's pad name in one root: the slot device's, or, with Controller Enable off, the old name
+    // while slots56 has not renamed that root's files (Places::controllerEnable). A root renamed while
+    // the setting was on keeps the slot device's name: nothing is undone.
+    std::string padFor(const Root& root) const {
+        if (p.controllerEnable || p.oldPadName.empty() || p.oldPadName == p.padName) return p.padName;
+        bool usable = true;   // a sidecar that cannot be read says "done": the real pad's name then
+        const bool renamed = nanoowned::migrationDone(p.sidecar, std::string(kSlots56Id) + root.config, &usable);
+        return renamed && usable ? p.padName : p.oldPadName;
+    }
+
+    // slots56 (section 18): every Dolphin file naming the old pad, Android/1/<old name>, names
+    // Thimsy Player 1 instead. Once per Config folder, only while Dolphin is not running;
+    // Hotkeys.ini is never touched (req 10). A failure is retried at the next run. Not with Controller
+    // Enable off (Places::controllerEnable): that pad is a real one then, and no slot device exists.
+    void slots56(const Root& root) {
+        if (!p.controllerEnable) return;
+        if (p.oldPadName.empty() || p.oldPadName == "Thimsy Player 1") return;
+        const std::string id = std::string(kSlots56Id) + root.config;
+        if (nanoowned::migrationDone(p.sidecar, id)) return;
+        std::vector<std::string> files = {root.config + "/GCPadNew.ini",
+                                          root.config + "/WiimoteNew.ini"};
+        for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
+            const std::string dir = root.config + sub;
+            if (DIR* d = opendir(dir.c_str())) {
+                while (dirent* e = readdir(d)) {
+                    const std::string n = e->d_name;
+                    if (n.size() > 4 && n.compare(n.size() - 4, 4, ".ini") == 0)
+                        files.push_back(dir + "/" + n);
+                }
+                closedir(d);
+            }
+        }
+        if (!root.gameSettings.empty()) {
+            if (DIR* d = opendir(root.gameSettings.c_str())) {
+                while (dirent* e = readdir(d)) {
+                    const std::string n = e->d_name;
+                    if (n.size() > 4 && n.compare(n.size() - 4, 4, ".ini") == 0)
+                        files.push_back(root.gameSettings + "/" + n);
+                }
+                closedir(d);
+            }
+        }
+        std::sort(files.begin(), files.end());
+        bool failed = false;
+        std::vector<std::string> changed;
+        for (const auto& path : files) {
+            std::string cur;
+            if (kindOf(path) != 1 || !readText(path, &cur)) continue;
+            std::string t = cur;
+            if (!migrateDeviceLines(&t, p.oldPadName)) continue;
+            const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
+                return exists && now == cur;
+            });
+            if (err) {
+                failed = true;
+                r.notes.push_back(path + ": slots56 could not be written (" + std::to_string(err) + ")");
+                continue;
+            }
+            changed.push_back(path);
+            r.written.push_back(path);
+        }
+        // A user's own game file naming only WiimoteProfile1 (section 15.3, "a user profile -> a PN
+        // copy of it with the Device changed"): the profile's P2-P4 copies, then the three lines, so
+        // Dolphin's load of that profile does not leave remotes 2-4 empty (the section 15.3 invariant).
+        // Only profiles that are there: a Thimsy one has its copies from this run's profile step, a
+        // user's own is copied from its file. A copy that is already there is the user's, kept.
+        if (!root.gameSettings.empty()) {
+            const std::string profDir = root.config + "/Profiles/Wiimote";
+            for (const auto& path : files) {
+                if (path.compare(0, root.gameSettings.size() + 1, root.gameSettings + "/") != 0) continue;
+                std::string cur;
+                if (kindOf(path) != 1 || !readText(path, &cur)) continue;
+                const std::string prof = gameProfile1(cur);
+                if (prof.empty() || prof[0] == '.' || prof.find('/') != std::string::npos) continue;
+                std::string t = cur;
+                if (!completeProfiles(&t, prof)) continue;   // all four lines are there
+                std::string base;
+                const bool userOwn = p.data.profile(prof) == nullptr;
+                if (userOwn && (kindOf(profDir + "/" + prof + ".ini") != 1 ||
+                                !readText(profDir + "/" + prof + ".ini", &base)))
+                    continue;   // names no profile that is there: not completed
+                bool all = true;
+                std::vector<std::string> made;
+                for (int n = 2; n <= 4 && all; n++) {
+                    const std::string copy = profDir + "/" + prof + " P" + std::to_string(n) + ".ini";
+                    const int kind = kindOf(copy);
+                    if (kind == 1) continue;
+                    if (kind != 0 || !userOwn) { all = false; break; }
+                    const int err = nanora::raReplaceFile(copy, userProfileCopy(base, n),
+                                                          [](bool exists, const std::string&) { return !exists; });
+                    if (err) {
+                        failed = true;
+                        all = false;
+                        r.notes.push_back(copy + ": slots56 could not write the copy (" + std::to_string(err) + ")");
+                        break;
+                    }
+                    made.push_back(copy);
+                }
+                for (const auto& m : made) {
+                    changed.push_back(m);
+                    r.written.push_back(m);
+                }
+                if (!all) continue;
+                const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
+                    return exists && now == cur;
+                });
+                if (err) {
+                    failed = true;
+                    r.notes.push_back(path + ": slots56 could not complete it (" + std::to_string(err) + ")");
+                    continue;
+                }
+                changed.push_back(path);
+                r.written.push_back(path);
+                r.notes.push_back(path + ": slots56 added WiimoteProfile2-4 (" + prof + " P2-P4)");
+            }
+        }
+        if (!failed && !nanoowned::recordMigration(p.sidecar, id, changed)) failed = true;
+        if (!changed.empty())
+            r.notes.push_back(root.config + ": slots56 renamed Android/1/" + p.oldPadName +
+                              " to Android/1/Thimsy Player 1 in " +
+                              std::to_string(changed.size()) + " file(s)");
+    }
+
     // Wii Remote 1: the fill once; then, while it is Thimsy's, the leak repair, a later version of the
     // layout, and the launch's watch.
     void wiimote1(const std::string& config, bool fresh) {
@@ -691,7 +964,7 @@ struct Run {
         const std::string path = config + "/WiimoteNew.ini";
         const std::string key = path + "#Wiimote1";
         const std::string id = std::string(kFillId) + config;
-        const Lines body = profileLines(*nunchuk, p.padName);
+        const Lines body = profileLines(*nunchuk, pad);
         std::string text;
         const int kind = kindOf(path);
         if (kind >= 2 || (kind == 1 && !readText(path, &text))) return;
@@ -702,7 +975,7 @@ struct Run {
                 filled = true;   // Thimsy's layout already (put there by hand before this step existed): adopted
             } else {
                 Lines written;
-                if (fillWiimote1(&t, *nunchuk, p.padName, &written)) {
+                if (fillWiimote1(&t, *nunchuk, pad, &written)) {
                     const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
                         return exists ? now == text : kind == 0;
                     });
@@ -728,13 +1001,13 @@ struct Run {
         std::string why;
         if (sameBinds(now, body)) {
             // Thimsy's layout as it is now.
-        } else if (leaked && sameBinds(now, profileLines(*leaked, p.padName))) {
+        } else if (leaked && sameBinds(now, profileLines(*leaked, pad))) {
             // The leak: Dolphin's settings, opened during the game Nano launched, saved its profile here.
-            restoreWiimote1(&t, *nunchuk, p.padName);
+            restoreWiimote1(&t, *nunchuk, pad);
             why = "Wii Remote 1 had " + watched + "'s binds (saved by Dolphin during a game); Thimsy Nunchuk put back";
         } else if (sameBinds(now, recorded(rec))) {
             // As Thimsy wrote it, an earlier version of the layout: the current one.
-            restoreWiimote1(&t, *nunchuk, p.padName);
+            restoreWiimote1(&t, *nunchuk, pad);
             why = "Wii Remote 1 had Thimsy's earlier layout; the current Thimsy Nunchuk written";
         } else {
             // Changed in Dolphin's settings, or a layout chosen there on purpose (Thimsy Sideways too):
@@ -772,15 +1045,19 @@ Result run(const Places& p) {
     // profiles and the 3-letter game files.
     const bool running = p.running.count(kPackage) > 0;
     if (running) r.ran = Ran::kRunning;
-    Run run{p, r, {}, {}};
+    Run run{p, r, p.padName, {}, {}};
     run.load();
-    for (const auto& pr : p.data.profiles) run.shipped[pr.name] = nanoowned::sha256Hex(normalized(pr.text, std::string()));
+    for (const auto& pr : p.data.profiles)
+        for (int n = 1; n <= 4; n++)
+            run.shipped[profileNameFor(pr, n)] =
+                nanoowned::sha256Hex(normalized(profileTextFor(pr, n, p.padName), std::string()));
     std::vector<std::string> done;
     for (const auto& root : p.roots) {
         if (root.config.empty() || std::find(done.begin(), done.end(), root.config) != done.end()) continue;
         done.push_back(root.config);
         // A root whose Config is not there (Dolphin never ran, the card is out): nothing is made.
         if (kindOf(root.config) != 2) continue;
+        run.pad = run.padFor(root);
         const std::string profiles = root.config + "/Profiles/Wiimote";
         const bool fresh = kindOf(profiles) == 0;
         int err = makeDirLike(root.config + "/Profiles");
@@ -789,7 +1066,17 @@ Result run(const Places& p) {
         if (err) {
             r.notes.push_back(profiles + ": could not be made (" + std::to_string(err) + ")");
         } else {
-            for (const auto& pr : p.data.profiles) had[pr.name] = run.profile(profiles, pr, fresh);
+            for (const auto& pr : p.data.profiles) {
+                // Profiles before game files, all four players: a game file may name the profile
+                // only while every copy is there (worst of the four).
+                Had worst = Had::kThere;
+                for (int n = 1; n <= 4; n++) {
+                    const Had h = run.profile(profiles, pr, fresh, n);
+                    if (h == Had::kGone) worst = Had::kGone;
+                    else if (h == Had::kUnknown && worst == Had::kThere) worst = Had::kUnknown;
+                }
+                had[pr.name] = worst;
+            }
         }
         if (!root.gameSettings.empty()) {
             const bool gsThere = kindOf(root.gameSettings) == 2;
@@ -807,6 +1094,7 @@ Result run(const Places& p) {
                 if (!running) run.copies(root.gameSettings, had);
             }
         }
+        if (!running) run.slots56(root);
         if (!running) run.wiimote1(root.config, fresh);
     }
     return r;

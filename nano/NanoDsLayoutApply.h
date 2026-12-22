@@ -31,7 +31,7 @@ namespace nanodsl {
 
 // Writes the chosen screen profile into the app's settings when pkg is one of the three apps (the
 // game it starts: sys.gammaos.nano.launch_game). Under the RetroArch config lock (provisioning's),
-// waited for at most ~200 ms; never while the app has a process. Logs "ds layouts: N ms".
+// waited for at most nanohotkeys::kLaunchLockWaitMs; never while the app has a process. Logs "ds layouts: N ms".
 void beforeLaunch(const std::string& pkg);
 
 }  // namespace nanodsl

@@ -2599,6 +2599,26 @@ class TestD50Ssh(WorldCase):
         self.assertEqual(self.shadow().splitlines()[0], "root:*:19000:0:99999:7:::")
         self.assertIn("is a link", self.w.read("dev/kmsg"))
 
+    # The host key's folder is in the config folder too: a link nano planted there would take the key
+    # (and the chmod) where it leads, so SSH stays off and nothing is made.
+    @needs_links
+    def test_a_link_for_the_ssh_folder_keeps_ssh_off(self) -> None:
+        self.build("release")
+        self.props(enabled="1")
+        other = self.w.root / "storage/elsewhere"
+        other.mkdir(parents=True)
+        os.chmod(str(other), 0o755)
+        os.symlink(posix(other), str(self.w.root / "storage/.config/thimsy/ssh"))
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("/storage/.config/thimsy/ssh is not root's own folder: SSH is off", self.w.boot_log())
+        self.assertEqual(os.listdir(str(other)), [])
+        self.assertEqual(other.stat().st_mode & 0o777, 0o755)
+        self.assertEqual([c["tool"] for c in self.w.calls()
+                          if c["tool"] in ("dropbearkey", "tcpsvd", "mount")], [])
+        self.assertFalse((self.w.root / SHADOW_REL).exists())
+
     def test_a_shadow_without_root_gets_one(self) -> None:
         self.w.write("etc/shadow", "nobody:*:10933:0:99999:7:::")  # and no final newline
         self.start("dev", None)

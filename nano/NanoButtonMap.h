@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include "NanoSlots.h"
 #include <functional>
 #include <map>
 #include <string>
@@ -109,12 +110,15 @@ struct GamepadState {
     bool running = false;            // init.svc.gammapad == running
     bool swap = false;               // abxy_swap
     std::string remap;               // remap_btn: "from:to,..." Linux codes, after the swap
-    int vid = 0x045e, pid = 0x0b13;  // the virtual device (device_vid / device_pid)
-    std::string name = "Xbox Wireless Controller";
-    bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's key, OA-77)
+    // The slot identity, fixed (padmerge56 Q3): slot N is "Thimsy Player N"
+    // at 045e:0b13. The old device_vid/device_pid/device_name properties are
+    // not read any more.
+    int vid = 0x045e, pid = 0x0b13;
+    std::string name = "Thimsy Player 1";
+    bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's keys, OA-77)
     // The virtual device has the BTN_TL2 / BTN_TR2 key (virtualPadTriggerKeys: digital_triggers != 0, the
-    // old behaviour, or an identity other than the default; NanoMenuButtonMap probes the node's real
-    // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
+    // old behaviour; the identity is fixed now, so it never decides; NanoMenuButtonMap probes the
+    // node's real key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
     // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
     bool l2Key = false, r2Key = false;
     // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
@@ -124,7 +128,8 @@ struct GamepadState {
 
 // Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
 // persist.gammaos.gamepad.digital_triggers as GetIntProperty(..., 0) != 0 (so "2" is on and "true" is
-// off), and the identity (device_vid / device_pid): only the default 045e:0b13 drops them.
+// off), and the identity: only the default 045e:0b13 drops them. Every slot has that identity (the
+// old device_vid / device_pid properties are retired, padmerge56 Q3), so GamepadState always passes it.
 bool virtualPadTriggerKeys(const std::string& digitalTriggers, int vid, int pid);
 
 // One physical pad as its maker built it, from the device table (the other half of HOTKEYS.md,
@@ -167,7 +172,7 @@ struct PadModel {
     bool motionSensor = false;       // PadSpec.motionSensor
     bool viaGammapad = false;
     bool axisHotkeys = false;        // GamepadState.axisHotkeys
-    bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
+    bool swapped = false;            // gammapad swapped this pad's face buttons (Nano undoes the swap)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -180,9 +185,12 @@ struct PadModel {
 };
 // The pad in hand. source: the physical pad (with gammapad on, the pad merged into the virtual
 // one). With gammapad running, its face buttons are given by position (the built-in pad's are by
-// print, so they are swapped) and swapped again by ABXY Swap, then go through remap_btn and reach
-// apps through the virtual device's layout (Generic.kl); stopped, the swap does nothing.
-PadModel padModel(const PadSpec& source, const GamepadState& gp);
+// print, so they are swapped; builtIn false: another pad's already are, so they are not) and swapped
+// again by ABXY Swap, then go through remap_btn and reach apps through the virtual device's layout
+// (Generic.kl); stopped, the swap does nothing. The kEvKey codes are what Nano's menus read
+// (nanoabxy::unswap): the bottom and right buttons by the pad's own print, so an Xbox pad's bottom button
+// is BTN_A and the built-in pad's BTN_B; the top and left ones by position, BTN_NORTH and BTN_WEST.
+PadModel padModel(const PadSpec& source, const GamepadState& gp, bool builtIn = true);
 
 // The chord's button for the device: the Android keycode PhoneWindowManager sees, and the evdev
 // code Nano reads. 0 when the pad has no bottom button.
@@ -552,7 +560,33 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 // gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
 // other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
 // built-in pad as apps see it now.
+// The chords (Button Map, Switch Screen, drastic-nano's) take their wanted code from this model, not
+// from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
+// pad's codes, whichever of the slot's members pressed.
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
+
+// padmerge56 (section 12): "Thimsy Player N" -> N (1..16), else 0; and
+// whether dev is that slot device (the name at the fixed identity).
+int slotFromDeviceName(const std::string& name);
+bool isSlotDevice(const DeviceId& dev);
+
+// The pad model of a slot, from its members in the slots file: the member
+// whose id is lastMemberId when it is one of them (slot 1's two members are
+// told apart by the MSC_SERIAL tag of the last event, section 12:
+// slotMemberByTag), else an
+// external member (the pad in hand), else the built-in controls (specs[0]).
+// ABXY Swap applies to player 1 only. No member: padModelFor's fallback.
+PadModel padModelForSlot(int player, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId = -1);
+// The member of a slot a source tag stands for (nanoabxy::sourceTag): 2 an
+// external member (two of them on one number cannot be told apart: the
+// first), 1 or 0 (no face button yet) the built-in controls. -1: none.
+int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag);
+
+// Players with a member connected (standby/idle slots and waiting pads do
+// not count), from the slots file.
+int playersFromSlots(const nanoslots::Slots& slots);
 // How many players the connected pads make (ReaderEnv.players): with gammapad running and Merge
 // Controllers on they are its one virtual pad; otherwise each pad is a player, gammapad's virtual
 // device (its vid:pid) not counted beside the pads it stands for.

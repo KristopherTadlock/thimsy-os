@@ -101,6 +101,7 @@ persist.gammaos.gamepad.global_sensitivity
 persist.gammaos.gamepad.hide_source
 persist.gammaos.gamepad.invert_left
 persist.gammaos.gamepad.invert_right
+persist.gammaos.gamepad.merge
 persist.gammaos.gamepad.merge_external
 persist.gammaos.gamepad.mouse_boost
 persist.gammaos.gamepad.mouse_dpad_speed
@@ -602,6 +603,8 @@ sys.gammaos.gamepad.fg_live
 sys.gammaos.gamepad.fg_pkg
 sys.gammaos.gamepad.fg_prev_gone
 sys.gammaos.gamepad.mouse_active
+sys.gammaos.gamepad.session
+sys.gammaos.gamepad.slots_gen
 sys.gammaos.nano.activities_generation
 sys.gammaos.nano.adb_usb_pause
 sys.gammaos.nano.app_action

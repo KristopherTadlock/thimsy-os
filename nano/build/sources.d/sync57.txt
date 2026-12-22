@@ -1,0 +1,7 @@
+# CU-SYNC57-3: padmerge56's host tests of the shared player-slot code: the External Controllers screen's rules
+# (NanoExtPads.h), the slots file, players.txt and session rules (NanoSlots.h) and RetroArch's per-game multitap
+# files (NanoRaConfig.cpp). gammaos_nano_unit_tests takes them by its glob.
+[test-unit]
+test/unit/NanoExtPads_test.cpp
+test/unit/NanoRaMultitap_test.cpp
+test/unit/NanoSlots_test.cpp

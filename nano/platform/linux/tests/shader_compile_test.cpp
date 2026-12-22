@@ -22,6 +22,7 @@
 
 #include "ShaderCompileIo.h"
 
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -73,6 +74,17 @@ void writeText(const std::string& path, const std::string& text) {
     fclose(f);
 }
 
+// How many temporary files a write left in a folder.
+int temporaries(const std::string& dir) {
+    DIR* d = opendir(dir.c_str());
+    if (d == nullptr) return -1;
+    int n = 0;
+    while (const dirent* e = readdir(d))
+        if (std::string(e->d_name).find(".tmp.") != std::string::npos) n++;
+    closedir(d);
+    return n;
+}
+
 }  // namespace
 
 // The job file is the session's format with an id, written whole, then one request.
@@ -90,7 +102,7 @@ TEST_F(ShaderCompileTest, ASpawnWritesTheJobAndAsksTheSession) {
     EXPECT_EQ(back.preset, "/storage/emulated/0/GammaShader/crt.slangp");
     EXPECT_EQ(back.roots, std::vector<std::string>({"/storage/emulated/0/GammaShader"}));
     // No temporary file is left beside it.
-    EXPECT_EQ(access((paths_.jobFile + ".tmp." + std::to_string(getpid())).c_str(), F_OK), -1);
+    EXPECT_EQ(temporaries(run_), 0);
     // A second job in the same millisecond still gets a new id.
     ASSERT_TRUE(io.spawn(job("/storage/emulated/0/GammaShader/crt.slangp")));
     EXPECT_EQ(io.jobId(), 5001u);
@@ -222,7 +234,7 @@ TEST_F(ShaderCompileTest, OneDriverAtATime) {
 
 // The files and keys: an atomic write, a missing file, canonical paths, the store.
 TEST_F(ShaderCompileTest, TheFilesAndKeys) {
-    sc::FileShadeIo io;
+    ts::FileShadeIo io;
     const std::string f = dir_ / "meta";
     ASSERT_TRUE(io.writeFile(f, "CURV|Curvature|0.5|0|1|0.05\n"));
     std::string text;
@@ -244,6 +256,24 @@ TEST_F(ShaderCompileTest, TheFilesAndKeys) {
     io.setProperty(ts::kCompileKey, "compiling");
     EXPECT_EQ(io.getProperty(ts::kCompileKey), "compiling");
     EXPECT_FALSE(io.spawn(job("/p.slangp")));   // the host's: no compiler
+}
+
+// A write's temporary name is its own: one left by a killed process is not in the way, nothing is
+// left behind, and a file over the read limit is not read.
+TEST_F(ShaderCompileTest, AWriteLeavesOnlyItsFile) {
+    ts::FileShadeIo io(ts::kSharedFile);
+    const std::string f = dir_ / "values";
+    ASSERT_TRUE(io.writeFile(f, "CURV=0.5\n"));
+    ASSERT_TRUE(io.writeFile(f, "CURV=0.6\n"));
+    std::string text;
+    ASSERT_TRUE(io.readFile(f, &text));
+    EXPECT_EQ(text, "CURV=0.6\n");
+    struct stat st;
+    ASSERT_EQ(stat(f.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0666u);   // GammaShader is shared storage: over the umask
+    EXPECT_EQ(temporaries(dir_.path()), 0);
+    ASSERT_TRUE(io.writeFile(f, std::string(ts::kReadMax + 1, 'x')));
+    EXPECT_FALSE(io.readFile(f, &text));
 }
 
 // The installed compiler's line comes from the file thimsy-shaderc's build installs: its first line.

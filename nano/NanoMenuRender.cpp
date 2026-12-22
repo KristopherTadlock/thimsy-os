@@ -539,8 +539,7 @@ struct NanoMenu::StartupPreload {
     FT_Library ftLib = nullptr;
     FT_Face faces[MAX_FT_FACES] = {};
     int numFaces = 0, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
-    // The 21 menu icons decoded to RGBA (iconsOk); initIconTextures resizes and uploads them.
-    bool iconsOk = false;
+    // The 21 menu icons decoded to RGBA; initIconTextures resizes and uploads them.
     struct Icon {
         bool ok = false, fromFile = false;
         std::string path;
@@ -588,7 +587,6 @@ void NanoMenu::startupPreloadStart() {
             ic.ok = decodePngMemory(kEmbeddedIcons[i].data, kEmbeddedIcons[i].size, mono, &ic.w, &ic.h,
                                     &ic.px);
         }
-        p->iconsOk = true;
         p->workerMs = (int64_t)uptimeMillis() - p->startMs;
         ALOGI("startup preload: worker done in %lld ms (fonts %s, %d faces; icons decoded)",
               (long long)p->workerMs, p->fontsOk ? "opened" : "left to initFonts", p->numFaces);
@@ -616,7 +614,7 @@ void NanoMenu::startupPreloadStart() {
         }).detach();
     });
     mStartupPreload = pre;
-    ALOGI("startup preload: worker started (fonts=%d icons=%d)", fonts ? 1 : 0, icons ? 1 : 0);
+    ALOGI("startup preload: worker started (fonts=%d)", fonts ? 1 : 0);
 }
 
 // The render thread's first use of the startup work: wait for the worker once.
@@ -644,7 +642,7 @@ void NanoMenu::initIconTextures() {
     // them crisp on high-DPI screens (returns up to the full source there).
     const int iconCap = ps3::iconTexCap(mWidth, mHeight, ps3::ITEM_ICON_SIZE, 256);
     StartupPreload* pre = startupPreloadJoin();
-    if (pre && pre->iconsOk) {
+    if (pre) {
         for (int i = 0; i < 21; i++) {
             StartupPreload::Icon& ic = pre->icons[i];
             const bool mono = (i != 14);
@@ -1253,6 +1251,7 @@ bool NanoMenu::ndsCurLevelIsList() const {
             // The Syncthing screens hold PS3_ST_ROW rows (status, toggles, choosers, actions).
             case ST_ROOT: case ST_FOLDERS: case ST_FOLDER: case ST_DEVICES: case ST_DEVICE:
             case ST_PENDING: case ST_OPTIONS: case ST_LOG: case ST_SHARE: case ST_IGNORES:
+            case EXT_PADS: case EXT_PAD_PICK:  // External Controllers: lists in DSi/Minima too
                 return true;
             default: break;
         }
@@ -1533,6 +1532,19 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         if (rowY + bh < listTop - 1.0f || rowY > listBot + 1.0f) continue;   // clip to the list band
         drawNdsGlossyBtn(X(bx), Y(rowY), S(bw), S(bh), S(5.0f), i == sel);
         if (tz) mTouch.tap(TouchRect{X(bx), Y(rowY), S(bw), S(bh)}.clippedTo(listBox), [this, depth, i]() { ndsListTouchTap(depth, i); });
+        // External Controllers row light (req 12): half-strength tint over the
+        // glossy button plus the accent dot before the name (its column is
+        // reserved in the label); on the selected row the dot alone shows.
+        if (items[i].padRow) {
+            const float padLight = extPadLightAlpha(items[i]);
+            if (padLight > 0.0f) {
+                float lr = 0.09f, lg = 0.66f, lb = 0.66f; ndsRecolor(lr, lg, lb);
+                if (i != sel)
+                    drawRoundedRect(X(bx + 2.0f), Y(rowY + 2.0f), S(bw - 4.0f), S(bh - 4.0f),
+                                    S(4.0f), lr, lg, lb, 0.25f * padLight);
+                ps3FillCircle(X(bx + 26.0f), Y(rowY + bh * 0.5f), S(3.0f), lr, lg, lb, padLight);
+            }
+        }
         const std::string lbl = trDyn(items[i].label.c_str());
         // label: DSi banner font, cap ~12 DS px with baseline at rowTop+19 (measured off the
         // settings ref); nano drawText baseline is top+0.8*em, so S(16) at rowY+6 matches
@@ -1551,7 +1563,8 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         const bool hasIcon     = items[i].iconTex && !genericIcon;
         const bool showVal     = (items[i].kind == PS3_GS_SYSTEM_ROW || items[i].kind == PS3_GS_FIELD
                                   || items[i].kind == PS3_CATORDER_ROW || items[i].kind == PS3_ITEMHIDE_ROW
-                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind))
+                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind)
+                                  || items[i].padValue)
                                  && !items[i].value.empty();
         // Multi-select / toggle rows (Slide Up/Down actions, Devices to Capture, Passthrough
         // Blacklist) carry their membership in it.checkState (0 = unchecked, 1 = checked, -1 =
@@ -6316,7 +6329,7 @@ void NanoMenu::hudBarsOff() {
 }
 
 // The parked loop's tick, right after bannerParkedTick: the session's steps, then what mHudPark
-// answers. A draw waits, still pending, while the focus ring has the layer, the screens are off, a
+// answers. A draw waits, still pending, while the focus ring has the layer, the screens are off or
 // the layer cannot take a frame -- the banner's own gates.
 void NanoMenu::hudParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
@@ -7386,6 +7399,7 @@ void NanoMenu::render() {
         if (!oskOnSecondary) renderOsk();   // dual-screen: keyboard on the bottom (secondary pass)
     } else if (mPs3Xmb) {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
+        extPadsTick();           // External Controllers: lights, answers, list (same reason)
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7610,6 +7624,10 @@ void NanoMenu::render() {
         if (!oskOnSecondary) renderOsk();
     } else if (mXmbMode) {
         renderXmb();
+        // The Settings tree's Gamepad > External Controllers (the PS3 branch above ticks it for its
+        // own screens): lights, answers, the list, a settled step, and identify mode off again once
+        // the page is left, which renderSettingsTree alone would miss when the tree itself closes.
+        extPadsTick();
         if (mMenuState == MENU_WIFI) renderWifiScreen();
         else if (mMenuState == MENU_BT) renderBtScreen();
         else if (mMenuState == MENU_SETTINGS) renderSettingsTree();

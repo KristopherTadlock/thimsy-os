@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -60,8 +61,9 @@ std::string valueText(const njson::Value& v);
 
 // One provision rule on the settings file at `path`: "format" ini (the default; "section", then
 // key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs,
-// melonds_mapper or json_keys (a JSON object's top-level string keys, "once" only); "mode" add (the
-// default), append, ifUnset, set or once; "values". A missing file is the emulator's to create,
+// melonds_mapper, json_keys (a JSON object's top-level string keys, "once" and "onceIfDefault" only) or,
+// all three "onceIfDefault" only, ini_section, json_players and json_slots (the players' bindings);
+// "mode" add (the default), append, ifUnset, set, once or onceIfDefault; "values". A missing file is the emulator's to create,
 // unless the rule brings a "template" (made only when its folder exists). Nothing is done when the
 // folder is missing or reached through a link.
 // true when the file now holds what the rule asks (written, or it already did); false when nothing
@@ -73,6 +75,9 @@ bool provisionFile(const std::string& path, const njson::Value& rule);
 // What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
 struct RuleState {
     bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
+    // Controller Enable (persist.gammaos.gamepad.enable): off, the player-binding rules (playerRule)
+    // write and record nothing (nanohotkeys::ProvisionState has the reason).
+    bool controllerEnable = true;
     std::string sidecar;          // where "stickClicks" binds and "once" settings are recorded (NanoOwnedFiles.h)
     std::function<std::string(const std::string&)> expandPath;   // a "requires" file path
 };
@@ -91,8 +96,29 @@ struct RuleState {
 //     without a record, by design); "requires" not met yet;
 //   - false: the record could not be written (nothing is written then), or the write or the
 //     template failed (the record is put back as it was, so the next run tries again).
+//   - for a player rule also true, nothing done and nothing recorded: controllerEnable off.
 // A missing file never clears a record (at boot app data and storage may not be mounted yet).
+// "onceIfDefault" (player_slots_plan.md section 15): as "once", but written only where the key is
+// missing, empty or still one of the rule's "defaults" for it; the user's value is recorded and kept.
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
+
+// Whether every ${...} of a rule's path is one Nano knows (${sdcard}, ${azahar}, ${flycast},
+// ${ra_autoconfig}), closed.
+bool knownPathVars(const std::string& path);
+// Whether a hotkey profile's rule is one Nano understands whole (nanohotkeys::provisionFile refuses
+// any other before a folder, file or record is made). Not asked for a rule built in code (iniSetRule),
+// which names no "file".
+bool validRule(const njson::Value& rule);
+// A rule that binds an emulator's players to the Thimsy Player devices.
+bool playerRule(const njson::Value& rule);
+// Whether a settings file's text names a Thimsy Player device, by name or by Android's descriptor.
+bool namesSlot(const std::string& text);
+// The "<file>#once" record's keys, those keys without the player bindings' (withoutPlayerKeys), and the
+// record put back to `done` (nanohotkeys::restoreSettings, which re-opens the player bindings of a file the
+// microSD sync replaces with an older copy).
+std::set<std::string> onceDone(const RuleState& st, const std::string& path);
+std::set<std::string> withoutPlayerKeys(const std::set<std::string>& done);
+void onceRestore(const RuleState& st, const std::string& path, const std::set<std::string>& done);
 
 // An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
 // section's header when it is missing.

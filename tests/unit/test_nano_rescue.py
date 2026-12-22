@@ -349,10 +349,9 @@ class NoAppLeft(dual.Sections):
 
     def test_an_overlay_that_ends_leaves_no_home_behind(self):
         overlay = self.left(OVERLAY)
-        # The SIGTERM handler and the DRM hand-off to a native game clear the heartbeat before _exit.
+        # The SIGTERM handler clears the heartbeat before _exit.
         self.assertIn("if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) "
                       "nanorescue::writerGone(hb);", overlay)
-        self.assertIn("                if (mHb) nanorescue::writerGone(mHb);\n                _exit(0);", overlay)
         rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         # A dead overlay's heartbeat is not the home: the pid and init's service are checked.
         self.assertIn("bool overlayRunning(const nanorescue::Snapshot& hb) override {", rescue)

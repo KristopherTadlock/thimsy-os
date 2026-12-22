@@ -390,14 +390,23 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
 // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
 // DRM-direct. See the definition in NanoMenuDrm.cpp.
 void nanoSetOverlayRenderRotation(int rot);
-// A canvas Nano draws turned (NanoCanvasTurn.h; the Linux overlay over a portrait panel, ORIENT): its
-// turn (0, 90, 180, 270) and its size. A turn, or a panel flip with no turn, sets sDrmRotMat to the
-// home's install matrix for it (less the scanout y-flip, the flips included) and sDrmGlRotation; 0
-// with no flip leaves the matrix alone. No-op DRM-direct.
-void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
+// A canvas of Nano's own (NanoCanvasTurn.h; the Linux overlay over a game, ORIENT): the panel's
+// rotation, the Screen Orientation row's turn on top (0, 90, 180, 270 each) and its size. Either turn, or
+// a panel flip with none, sets sDrmRotMat to the home's matrix for the two (less the scanout y-flip, the
+// flips included: canvasturn::canvasMatrixFor) and sDrmGlRotation; no turn and no flip leaves the matrix
+// alone. No-op DRM-direct.
+void nanoSetCanvasTurn(int panelDeg, int homeTurnDeg, int canvasW, int canvasH);
+// Whether Nano draws into such a canvas, turned or not: no compositor turns it, so touch and the
+// effects follow its own turns as the DRM-direct home's do. False on the firmware.
+bool nanoCanvasOwn();
 // The turn of what Nano draws into: the DRM-direct home's (drmContentTurnDeg), else a turned canvas's
 // (0 when neither turns).
 int nanoTargetTurnDeg();
+// The Screen Orientation row's part of that turn: sDrmHomeTurnDeg, or the canvas's.
+int nanoTargetHomeTurnDeg();
+// Whether the full-screen effects sample that target with the half turn (canvasturn::
+// effectHalfTurnForHomeTurn on the DRM-direct home, effectHalfTurnForCanvas on a canvas).
+bool nanoTargetEffectHalfTurn();
 // Whether what Nano draws into is turned: the DRM-direct home's GL rotation, or a turned canvas.
 bool nanoTargetTurned();
 // The frame's viewport: the target's own size when it is turned (the DRM zero-copy AHB, a turned

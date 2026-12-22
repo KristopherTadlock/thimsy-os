@@ -13,9 +13,11 @@ Standard library only; Python 3.8 or later.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -91,7 +93,7 @@ STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expe
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
                "emulators", "caps", "http", "overlay", "quick_resume", "settings",
-               "touch_viz_nano_draws")
+               "touch_viz_nano_draws", "shader_bundles")
 # The jail's read-only folders: the image's files are mounted over anything written there before.
 IMAGE_ROOTS = ("/system/", "/usr/", "/etc/", "/opt/nano/", "/proc/", "/dev/")
 # boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
@@ -118,6 +120,14 @@ HTTP_FIELDS = ("files", "zips")
 HTTP_FIXTURE_ENV = "THIMSY_HTTP_FIXTURE"
 HTTP_FIXTURE_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                                "nano", "test", "host", "fixtures", "http", "http_fixture.py")
+# boot.shader_bundles: compiled bundles in the shader cache before Nano starts, for presets among
+# boot.files, as thimsy-shaderc leaves them (slang-global-shaders.md 4.9; the readers are
+# nano/shade/ShadeCompile.h's lookup and manifestTarget): the host has no compiler, so a custom
+# preset runs there only from the cache.
+BUNDLE_FIELDS = ("preset", "key", "target", "target_from", "params")
+SHADER_CACHE = "/storage/.cache/thimsy/shaders"   # ShadeCompile.h linuxsession::kCacheDir
+SHADER_TARGETS = ("surface", "composition")
+SHADER_TARGET_ORIGINS = ("default", "pragma", "preset")
 # NanoPlatform.h's Caps as a scenario sets them (HostConfig.h "caps", by their enumerator names): the
 # firmware's unless given (FakeCapabilities.h). The shader Caps (W26-shaders) are the ones a scenario
 # sets today.
@@ -348,6 +358,7 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         if not isinstance(v.get("touch_viz_nano_draws", True), bool):
             raise ScenarioError("%s: boot.touch_viz_nano_draws is true or false" % where)
         _check_settings(v.get("settings", {}), where)
+        _check_shader_bundles(v.get("shader_bundles", []), files, where)
         for d in v.get("devices", []):
             props = d.get("props", []) if isinstance(d, dict) else []
             if not isinstance(props, list) or not all(isinstance(x, int) and not isinstance(x, bool) and
@@ -496,6 +507,50 @@ def _check_http(http: Any, where: str) -> None:
         raise ScenarioError("%s: boot.http.zips maps \"<host>/<path>\" to {entry path: text}" % where)
     if set(files) & set(zips):
         raise ScenarioError("%s: boot.http names a path in both files and zips" % where)
+
+
+def _check_shader_bundles(bundles: Any, files: Dict[str, str], where: str) -> None:
+    if not isinstance(bundles, list) or not all(isinstance(b, dict) and not set(b) - set(BUNDLE_FIELDS)
+                                                for b in bundles):
+        raise ScenarioError("%s: boot.shader_bundles lists bundles of %s" % (where, ", ".join(BUNDLE_FIELDS)))
+    for b in bundles:
+        if b.get("preset") not in files:
+            raise ScenarioError("%s: a shader bundle's preset is one of boot.files" % where)
+        if not isinstance(b.get("key"), str) or not re.match(r"[0-9a-f]{32}\Z", b["key"]):
+            raise ScenarioError("%s: a shader bundle's key is 32 hex digits" % where)
+        if b.get("target", "surface") not in SHADER_TARGETS or \
+                b.get("target_from", "default") not in SHADER_TARGET_ORIGINS:
+            raise ScenarioError("%s: a shader bundle's target is %s, from %s" % (
+                where, " or ".join(SHADER_TARGETS), ", ".join(SHADER_TARGET_ORIGINS)))
+        params = b.get("params", [])
+        if not isinstance(params, list) or not all(isinstance(p, str) and p.count("|") == 5 for p in params):
+            raise ScenarioError("%s: a shader bundle's params are \"id|description|initial|min|max|step\"" % where)
+
+
+def write_shader_bundles(bundles: List[Dict[str, Any]], layout: JailLayout) -> None:
+    """Lays boot.shader_bundles out in the jail's cache, over the presets boot.files wrote: the index
+    by the preset's canonical path in the jail, the manifest's target, the parameter list, and a deps
+    line that proves the preset unchanged. A file written within two seconds of its deps is not
+    proven (FAT's time resolution, 4.9), so the preset is dated a minute back first."""
+    def put(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+    cache = layout.resolve(SHADER_CACHE)
+    for b in bundles:
+        preset = layout.resolve(b["preset"])
+        canonical = "/" + os.path.relpath(preset, layout.root).replace(os.sep, "/")
+        back = time.time() - 60
+        os.utime(preset, (back, back))
+        st = os.stat(preset)
+        folder = os.path.join(cache, b["key"])
+        put(os.path.join(folder, "manifest"), "thimsy-bundle 2\ntarget %s\ntarget-from %s\n" % (
+            b.get("target", "surface"), b.get("target_from", "default")))
+        put(os.path.join(folder, "param_meta"), "".join(p + "\n" for p in b.get("params", [])))
+        put(os.path.join(folder, "deps"), "%d %d %d %s\n" % (st.st_size, st.st_mtime_ns, st.st_ctime_ns, canonical))
+        name = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]   # ShadeBundle.h sb_path_name
+        put(os.path.join(cache, "index", name), b["key"] + "\n")
 
 
 def write_http_root(http: Dict[str, Any], root: str) -> None:
@@ -692,6 +747,7 @@ class HeadlessRun:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
+        write_shader_bundles(self.boot.get("shader_bundles", []), self.layout)
         with open(self.layout.path(HEADLESS_DIR + "/host.json"), "w", encoding="utf-8") as f:
             json.dump(host_config(self.boot), f, indent=1)
         self.fifos = Fifos(self.layout, control=self.layout.path(HEADLESS_DIR + "/ctl"))

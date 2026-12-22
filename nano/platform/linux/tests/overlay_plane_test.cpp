@@ -907,12 +907,16 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     spec.height = 1080;
     // ORIENT (W40-D4a): the buffers are at the portrait panel's mode; the home published its turn.
     property_set("sys.thimsy.display.rotation", "270");
+    // The Screen Orientation row on Landscape (reverse), Nano's own turn on top (parity item 20).
+    property_set("persist.gammaos.nano.orientation", "rev_landscape");
     ol::Created made;
     ASSERT_TRUE(ol::create(spec, &made));
+    property_set("persist.gammaos.nano.orientation", "");
     EXPECT_EQ(made.window, nullptr);   // Nano draws into the plane's canvas
     EXPECT_EQ(made.width, 480);
     EXPECT_EQ(made.height, 640);
-    EXPECT_EQ(made.turnDeg, 270);      // Nano lays out 640x480 and draws turned
+    EXPECT_EQ(made.turnDeg, 90);       // 270 + 180: Nano lays out 640x480 and draws turned
+    EXPECT_EQ(made.homeTurnDeg, 180);  // the row's part, which the canvas takes apart (CU-GROUP-W40-7)
     EXPECT_TRUE(ol::ready());
     EXPECT_EQ(gpu.count("import "), 3);
 

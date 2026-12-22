@@ -27,6 +27,7 @@
 #include "NanoMenu.h"
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
 #include "NanoQuickEmuMenu.h"   // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "NanoPadMerge.h"   // Merge Controllers key (External Controllers, player_slots_plan.md 10/14)
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
@@ -48,6 +49,7 @@
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
+#include "shade/ShadeFileIo.h" // the files a custom preset's values are kept in (9.6)
 #include "NanoShadeCompile.h" // custom presets: the compile driver's status and its start (W40-D6c)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
@@ -1486,6 +1488,7 @@ enum {
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
     QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
     QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
+    QA_EXT_PADS_MERGE,   // the Merge Controllers row in External Controllers: toggle it
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2297,7 +2300,11 @@ void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {
 }
 
 static const char* const kAbxySwapDesc =
-    "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.";
+    "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.";
+
+// Controller Enable's help text (plan section 14): what Off costs. One of NanoExtPads.h's kStrings.
+static const char* const kControllerEnableDesc =
+    "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them.";
 
 // Merge Controllers (NanoPadMerge.h), in External Controllers; NanoMenuPS3Data.h's Gamepad Settings
 // row says the same.
@@ -2315,8 +2322,8 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
             : fnText("Off until restart: browser controls and mouse mode stop. %s opens this menu.");
     quickLeafItem(out.items, "Controller Bindings", nullptr, 5, "bindings", bindingsDesc.c_str());
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
-    // The owner's External Controllers sub-section (OA-77), the same one Gamepad Settings >
-    // Controllers opens: Merge Controllers and each controller's player number.
+    // External Controllers (player_slots_plan.md section 10): Merge
+    // Controllers, the built-in row, and each controller's player.
     out.items.push_back(quickActionItem("External Controllers", QA_EXT_PADS_MENU, 5));
     quickLeafItem(out.items, "DPAD/Analog Swap",   nullptr, 5, "dpadAnalogToggle");
     quickLeafItem(out.items, "Global Sensitivity", nullptr, 5, "analogsensitivity");
@@ -2324,203 +2331,462 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     quickLeafItem(out.items, "Invert Right Stick", nullptr, 5, "rightanalogaxis");
 }
 
-// The External Controllers levels are known by their titles (as Notifications is).
-static const char* const kExtPadsTitle = "External Controllers";
-static const char* const kExtPadPickerTitle = "Player Number";
 
-static const char* const kExtPadDesc =
-    "Choose this controller's player number. A number another controller has is swapped: that one takes this controller's number. Kept until the controller is disconnected.";
+// ---- External Controllers (player_slots_plan.md section 10) -----------------
+// Quick Menu > Controller > External Controllers: Merge Controllers, the
+// built-in row (always player 1, information only, req 13), then every
+// connected controller with its player. Player 1 drives it alone (phase 4's
+// per-fd filter keeps players 2..16 out of Nano's menu input; until then
+// gammapad's gate is what silences them in menu context). Y (Vibrate)
+// buzzes the focused controller only; a button pressed on any controller
+// lights its row (req 12). The rows, picker, settle and lights are
+// NanoExtPads.h's shared rule; the list, assign, vibrate and the reports are
+// the platform's ExternalPads (NanoPlatform.h): on Android gammapad's slots
+// file and properties (section 7.8), on Linux thimsy-padd's keys.
+static extpads::Tr extTr() {
+    return [](const char* s) { return std::string(trDyn(s)); };
+}
 
-// Merge Controllers as the store has it (NanoPadMerge.h's one key; unset: on).
-static bool extPadsMergeOn() {
-    return padmerge::mergeOn([](const std::string& k) { return readSettingValue(SettingSource::kProp, k, ""); });
+bool NanoMenu::extPadsMergeOn() const {
+    // Through readSettingValue, as the Merge Controllers rows of Gamepad Settings and the Settings tree
+    // do: one reader of the two keys (the new one, else the older one while it is unset).
+    return readSettingValue(SettingSource::kProp, padmerge::kMergeKey,
+                            padmerge::kMergeDefault ? "1" : "0") == "1";
+}
+
+bool NanoMenu::extPadsEnableOn() const {
+    // Q1/Q2, section 14: on where unset, any stored value other than "1"
+    // is Off (the gammapad.rc/EventHub test), so this screen never lists
+    // controllers gammapad is not numbering. A service that always runs (Linux's) needs no switch.
+    if (!nanoplat::get().pads->needsControllerEnable()) return true;
+    const std::string v =
+        readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.enable", "");
+    return nanoslots::enableOn(v);
 }
 
 bool NanoMenu::extPadsRead() {
-    nanoplat::ExternalPads& pads = *nanoplat::get().pads;
-    const bool available = pads.available();
-    std::vector<ExtPadRow> now;
-    if (available) {
-        for (const nanoplat::ExternalPad& p : pads.list()) {
-            ExtPadRow r;
-            r.id = p.id;
-            r.name = p.name;
-            r.player = p.player;
-            now.push_back(r);
-        }
-    }
-    mExtPadsReadMs = (int64_t)uptimeMillis();
+    mExtPadsReadMs = (int64_t)android::uptimeMillis();
+    std::vector<extpads::Pad> now;
+    const bool available = nanoplat::get().pads->read(&now);   // one read of the service's list
     if (available == mExtPadsAvailable && now == mExtPads) return false;
     mExtPadsAvailable = available;
     mExtPads = std::move(now);
     return true;
 }
 
-// The list again once half a second has passed since it was last read or asked to change; true
-// when it changed. Both views' ticks poll through this, so both follow the service alike.
 bool NanoMenu::extPadsDue() {
-    if ((int64_t)uptimeMillis() - mExtPadsReadMs < 500) return false;
+    if ((int64_t)android::uptimeMillis() - mExtPadsReadMs < 500) return false;
     return extPadsRead();
 }
 
-// The rows after Merge Controllers, for both views (the PS3 menus' External Controllers and the
-// Settings tree's): each attached external controller by name with its player number, lowest player
-// first, or the one row that says why there are none.
-std::vector<NanoMenu::ExtPadsShownRow> NanoMenu::extPadsListRows() const {
-    std::vector<ExtPadsShownRow> out;
-    if (!mExtPadsAvailable || mExtPads.empty()) {
-        ExtPadsShownRow r;
-        // Android until the AOSP job: gammapad does not list its controllers yet (TODO.md).
-        r.label = !mExtPadsAvailable ? "Controller list not available yet" : "No external controllers connected";
-        out.push_back(r);
-        return out;
-    }
-    for (const ExtPadRow& p : mExtPads) {
-        ExtPadsShownRow r;
-        r.label = p.name.empty() ? std::string(trDyn("Controller")) : p.name;
-        r.value = ps3Fmt(trDyn("Player %d"), p.player);
-        r.arg = p.id;
-        r.desc = kExtPadDesc;
-        out.push_back(r);
-    }
-    return out;
-}
-
-// Player Number's rows, for both views: the numbers mExtPadId can take (1 with Merge Controllers on,
-// else 2, up to NanoPadMerge.h's kMaxPlayers), each with the controller that has it now.
-std::vector<NanoMenu::ExtPadsShownRow> NanoMenu::extPadPickerRows() const {
-    std::vector<ExtPadsShownRow> out;
-    const ExtPadRow* self = nullptr;
-    for (const ExtPadRow& p : mExtPads)
-        if (p.id == mExtPadId) self = &p;
-    if (!self) return out;
-    for (int n = padmerge::firstChoice(extPadsMergeOn()); n <= padmerge::kMaxPlayers; n++) {
-        ExtPadsShownRow r;
-        r.label = ps3Fmt(trDyn("Player %d"), n);
-        r.arg = n;
-        if (n == self->player) {
-            r.value = trDyn("This controller");
-            r.self = true;
-        } else {
-            for (const ExtPadRow& p : mExtPads)
-                if (p.player == n) r.value = p.name.empty() ? std::string(trDyn("Controller")) : p.name;
+void NanoMenu::buildExtPadsSubmenu(Ps3Level& out) {
+    const int keepSel = out.sel;
+    out.items.clear();
+    out.title = "External Controllers";
+    out.screenKind = EXT_PADS;
+    for (const extpads::Row& r :
+         extpads::buildRows(mExtPads, extPadsMergeOn(), extPadsEnableOn(), extTr())) {
+        Ps3Item it;
+        it.label = "    " + r.label;  // the light-dot column (10.2)
+        it.desc = r.desc;
+        it.value = r.value;
+        it.kind = PS3_QUICK;
+        it.iconTex = iconTexForIcon(5);
+        it.nmapTex = nmapForIcon(5);
+        it.iconR = it.iconG = it.iconB = 1.0f;
+        it.padRow = true;      // the light-dot column, empty when unlit
+        it.padValue = true;    // DSi/Minima draw the value inline
+        switch (r.kind) {
+            case extpads::RowKind::Merge:
+                it.a = QA_EXT_PADS_MERGE;
+                it.padId = -1;  // never lit, no Vibrate
+                break;
+            case extpads::RowKind::BuiltIn:
+                it.a = QA_EXT_PADS_NOTE;  // information only: no picker
+                it.b = r.id;
+                it.padId = r.id;  // lit by the handheld's own buttons
+                break;
+            case extpads::RowKind::Controller: {
+                it.a = QA_EXT_PAD;
+                it.b = r.id;
+                it.padId = r.id;
+                // A pending Left/Right step shows its number at once; the
+                // assign itself waits for the settle (section 10.5).
+                if (mExtPadStep.active && mExtPadStep.id == r.id)
+                    it.value = extpads::fmt1(trDyn("Player %d"), mExtPadStep.shown);
+                break;
+            }
+            case extpads::RowKind::Note:
+                it.a = QA_EXT_PADS_NOTE;
+                it.padId = -1;
+                break;
         }
-        if (n == padmerge::PlayerPlan::kBuiltIn) r.desc = "Plays together with the built-in controls.";
-        out.push_back(r);
+        out.items.push_back(it);
     }
-    return out;
+    out.sel = std::max(0, std::min(keepSel, (int)out.items.size() - 1));
 }
 
-// A controller's row was chosen: Player Number is for it, and for its name now (extPadListed).
+void NanoMenu::buildExtPadPicker(Ps3Level& out) {
+    const extpads::Picker pick = extpads::buildPicker(mExtPads, mExtPadId, extTr());
+    out.items.clear();
+    out.title = "Player Number";
+    out.screenKind = EXT_PAD_PICK;
+    for (const extpads::PickerRow& r : pick.rows) {
+        Ps3Item it;
+        it.label = "    " + r.label;  // the light-dot column (10.2)
+        it.desc = r.desc;
+        it.value = r.value;
+        it.kind = PS3_QUICK;
+        it.a = QA_EXT_PAD_SET;
+        it.b = r.player;
+        it.iconTex = iconTexForIcon(5);
+        it.nmapTex = nmapForIcon(5);
+        it.iconR = it.iconG = it.iconB = 1.0f;
+        it.padRow = true;
+        it.padValue = true;
+        it.padId = -2;  // a number row: lit by its holders' presses
+        out.items.push_back(it);
+    }
+    out.sel = pick.sel;
+}
+
 void NanoMenu::extPadOpen(int id) {
     mExtPadId = id;
     mExtPadName.clear();
-    for (const ExtPadRow& p : mExtPads)
-        if (p.id == mExtPadId) mExtPadName = p.name;
+    for (const extpads::Pad& p : mExtPads)
+        if (p.id == id) mExtPadName = p.name;
 }
 
-// Whether Player Number's controller is still attached. Its id with another name is another
-// controller (a service that reuses ids): not it.
 bool NanoMenu::extPadListed() const {
-    for (const ExtPadRow& p : mExtPads)
+    for (const extpads::Pad& p : mExtPads)
         if (p.id == mExtPadId && p.name == mExtPadName) return true;
     return false;
 }
 
-// The request goes to the platform's controller service, and the list shows the answer the shared
-// rule gives at once (the service's own follows half a second on, through extPadsDue).
-void NanoMenu::extPadRequest(int player) {
-    const int id = mExtPadId;
+// The request goes to the platform's controller service; the list shows the answer at once and the
+// service's own list confirms it half a second on. The numbers shown are the
+// shared planner's own answer (padmerge::reassigned over the listed
+// controllers in connection order: overlap, no swap, a waiting pad
+// promoted when a number frees up, section 5.5), never a second copy of the
+// rule.
+void NanoMenu::extPadRequest(int id, int player) {
+    for (const extpads::Pad& p : mExtPads)
+        if (p.id == id && p.builtIn) return;  // req 13: never assigned
     if (!nanoplat::get().pads->assign(id, player)) return;
-    std::map<int, int> numbers;
-    for (const ExtPadRow& p : mExtPads) numbers[p.id] = p.player;
-    std::optional<std::map<int, int>> next = padmerge::reassigned(numbers, id, player, extPadsMergeOn());
-    if (next) {
-        for (ExtPadRow& p : mExtPads) p.player = (*next)[p.id];
-        std::stable_sort(mExtPads.begin(), mExtPads.end(),
-                         [](const ExtPadRow& a, const ExtPadRow& b) { return a.player < b.player; });
+    std::vector<extpads::Pad> ordered = mExtPads;
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [](const extpads::Pad& a, const extpads::Pad& b) { return a.order < b.order; });
+    std::vector<padmerge::Member> members;
+    for (const extpads::Pad& p : ordered) {
+        padmerge::Member m;
+        m.id = p.id;
+        m.builtIn = p.builtIn;
+        m.player = p.player;
+        m.manual = p.manual;
+        members.push_back(m);
     }
-    mExtPadsReadMs = (int64_t)uptimeMillis();   // the service's answer, half a second on
+    const std::optional<std::map<int, int>> after =
+            padmerge::reassigned(members, id, player, extPadsMergeOn());
+    for (extpads::Pad& p : mExtPads) {
+        if (p.id == id) p.manual = player > 0;   // a hand-set number, or Automatic's dropped mark
+        if (!after) continue;
+        const auto it = after->find(p.id);
+        if (it == after->end() || it->second == p.player) continue;
+        p.player = it->second;
+        if (p.id != id) p.manual = false;        // a promoted waiting pad took an automatic number
+    }
+    mExtPadsReadMs = (int64_t)android::uptimeMillis();
 }
 
-// External Controllers (OA-77 F1, F3): the one Merge Controllers row, then extPadsListRows.
-void NanoMenu::buildExtPadsSubmenu(Ps3Level& out) {
-    out.items.clear(); out.sel = 0; out.title = kExtPadsTitle; out.screenKind = 0;
-    // "merge" is the spec persist.gammaos.qs.blacklist would name it by (no Quick Settings tile has it).
-    quickLeafItem(out.items, "Merge Controllers", nullptr, 5, "merge", kMergeControllersDesc);
-    for (const ExtPadsShownRow& r : extPadsListRows()) {
-        if (r.arg < 0) {
-            out.items.push_back(quickActionItem(r.label.c_str(), QA_EXT_PADS_NOTE, 5));
-            continue;
-        }
-        Ps3Item it = quickActionItem(r.label.c_str(), QA_EXT_PAD, 5);
-        it.b = r.arg;
-        it.value = r.value;
-        if (r.desc) it.desc = r.desc;
-        out.items.push_back(it);
-    }
-}
-
-// Player Number: extPadPickerRows, the cursor on the controller's own number.
-void NanoMenu::buildExtPadPicker(Ps3Level& out) {
-    out.items.clear(); out.sel = 0; out.title = kExtPadPickerTitle; out.screenKind = 0;
-    for (const ExtPadsShownRow& r : extPadPickerRows()) {
-        Ps3Item it = quickActionItem(r.label.c_str(), QA_EXT_PAD_SET, 5);
-        it.b = r.arg;
-        it.value = r.value;
-        if (r.desc) it.desc = r.desc;
-        if (r.self) out.sel = (int)out.items.size();
-        out.items.push_back(it);
-    }
-}
-
-// A Player Number row: the request (extPadRequest), and back to the list with the cursor on the
-// controller's row.
 void NanoMenu::extPadAssign(int player) {
     const int id = mExtPadId;
-    if (!mPs3Stack.empty() && mPs3Stack.back().title == kExtPadPickerTitle) mPs3Stack.pop_back();
-    extPadRequest(player);
-    if (!mPs3Stack.empty() && mPs3Stack.back().title == kExtPadsTitle) {
+    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PAD_PICK)
+        mPs3Stack.pop_back();
+    extPadRequest(id, player);
+    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PADS) {
         Ps3Level& lvl = mPs3Stack.back();
         buildExtPadsSubmenu(lvl);
         for (size_t i = 0; i < lvl.items.size(); i++)
-            if (lvl.items[i].kind == PS3_QUICK && lvl.items[i].a == QA_EXT_PAD && lvl.items[i].b == id) lvl.sel = (int)i;
+            if (lvl.items[i].kind == PS3_QUICK && lvl.items[i].a == QA_EXT_PAD &&
+                lvl.items[i].b == id)
+                lvl.sel = (int)i;
     }
     mDisplayDirty = true;
 }
 
-// While External Controllers (or a Player Number level over it) is shown: the list again every half
-// second, so a controller plugged in or out, or a request carried out, shows; the levels are rebuilt
-// with the cursor kept on its controller, and a Player Number level whose controller went (its id
-// gone, or listed with another name: extPadListed) closes.
-void NanoMenu::extPadsTick() {
-    if (mPs3Stack.empty() || mPs3DlgActive) return;
-    const bool picker = mPs3Stack.back().title == kExtPadPickerTitle;
-    if (!picker && mPs3Stack.back().title != kExtPadsTitle) return;
-    if (!extPadsDue()) return;
-    for (Ps3Level& l : mPs3Stack) {
-        if (l.title != kExtPadsTitle) continue;
-        const int keepSel = l.sel;
-        int keepId = -1;
-        if (keepSel >= 0 && keepSel < (int)l.items.size() && l.items[keepSel].kind == PS3_QUICK &&
-            l.items[keepSel].a == QA_EXT_PAD)
-            keepId = l.items[keepSel].b;
-        buildExtPadsSubmenu(l);
-        l.sel = std::max(0, std::min(keepSel, (int)l.items.size() - 1));
-        for (size_t i = 0; keepId >= 0 && i < l.items.size(); i++)
-            if (l.items[i].kind == PS3_QUICK && l.items[i].a == QA_EXT_PAD && l.items[i].b == keepId) l.sel = (int)i;
-    }
-    if (picker) {
-        if (!extPadListed()) {
-            mPs3Stack.pop_back();   // its controller went: back to the list
-        } else {
-            Ps3Level& l = mPs3Stack.back();
-            const int keep = l.sel;
-            buildExtPadPicker(l);
-            l.sel = std::max(0, std::min(keep, (int)l.items.size() - 1));
-        }
+void NanoMenu::extPadMergeToggle() {
+    // The one Merge key (section 14); readers fall back to the old key
+    // while this is unset, and a toggle writes only the new one.
+    writeSettingValue(SettingSource::kProp, padmerge::kMergeKey,
+                      extPadsMergeOn() ? "0" : "1");
+    // Gamepad Settings > Controllers (this screen's parent there) has the same switch as a bound
+    // row, read once into mPs3BindCache: drop that read so the parent shows the new value on Back.
+    mPs3BindCache.erase("Merge Controllers");
+    refreshBoundValuesInStack();
+    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PADS) {
+        const int keep = mPs3Stack.back().sel;
+        buildExtPadsSubmenu(mPs3Stack.back());
+        mPs3Stack.back().sel = keep;
     }
     mDisplayDirty = true;
+}
+
+// Left/Right on the list (section 10.5). True when the press was this
+// screen's (step, Merge toggle, or nothing on the built-in/note/picker
+// rows), so no theme falls through to back/drill/page moves.
+bool NanoMenu::extPadStepNav(int dir) {
+    if (mPs3Stack.empty() || ndsInModal()) return false;
+    const Ps3Level& lvl = mPs3Stack.back();
+    if (lvl.screenKind == EXT_PAD_PICK) return true;  // Left/Right: nothing
+    if (lvl.screenKind != EXT_PADS) return false;
+    if (lvl.sel < 0 || lvl.sel >= (int)lvl.items.size()) return true;
+    const Ps3Item& it = lvl.items[lvl.sel];
+    if (it.a == QA_EXT_PADS_MERGE) {
+        extPadMergeToggle();
+        return true;
+    }
+    if (it.a != QA_EXT_PAD) return true;  // built-in row and notes: nothing
+    extPadStepPress(it.b, dir);
+    Ps3Level& top = mPs3Stack.back();
+    const int keep = top.sel;
+    buildExtPadsSubmenu(top);
+    top.sel = keep;
+    mDisplayDirty = true;
+    return true;
+}
+
+// One Left (-1) / Right (+1) press on controller `id`: the shown number steps now, the assign waits
+// for the settle. The one rule for the PS3 list and the Settings tree's page (each shows the step
+// by laying its rows out again).
+void NanoMenu::extPadStepPress(int id, int dir) {
+    int player = 0;
+    for (const extpads::Pad& p : mExtPads)
+        if (p.id == id) player = p.player;
+    if (mExtPadStep.active && mExtPadStep.id != id) extPadFlushStep();
+    mExtPadStep.press(id, player, dir, (int64_t)android::uptimeMillis());
+}
+
+void NanoMenu::extPadFlushStep() {
+    int id = -1;
+    const int player = mExtPadStep.flush(&id);
+    if (player >= 1 && id >= 0) extPadRequest(id, player);
+}
+
+// Y (Vibrate), player 1 only (section 10.4): on the list, the focused
+// controller; in the picker, the picker's controller. A motorless row
+// answers with the banner and writes nothing; Merge/built-in/note: nothing.
+void NanoMenu::extPadVibrate() {
+    if (mPs3Stack.empty() || ndsInModal()) return;
+    const Ps3Level& lvl = mPs3Stack.back();
+    int id = -1;
+    if (lvl.screenKind == EXT_PADS) {
+        if (lvl.sel < 0 || lvl.sel >= (int)lvl.items.size()) return;
+        const Ps3Item& it = lvl.items[lvl.sel];
+        if (it.a != QA_EXT_PAD) return;
+        id = it.b;
+    } else if (lvl.screenKind == EXT_PAD_PICK) {
+        id = mExtPadId;
+    } else {
+        return;
+    }
+    extPadVibrateId(id);
+}
+
+// The buzz itself, for the PS3 screens and the Settings tree's page alike: the one rule (a built-in
+// or unknown id does nothing, a motorless controller answers with the notice, the request goes to
+// gammapad and its answer is read by extPadsTick).
+void NanoMenu::extPadVibrateId(int id) {
+    const extpads::Pad* pad = nullptr;
+    for (const extpads::Pad& p : mExtPads)
+        if (p.id == id) pad = &p;
+    if (!pad || pad->builtIn) return;
+    if (!pad->canVibrate) {
+        extPadNotice(trDyn("No vibration motor"));
+        return;
+    }
+    if (!nanoplat::get().pads->vibrate(id)) {
+        extPadNotice(trDyn("This controller didn't vibrate."));
+        return;
+    }
+    mExtPadVibrateSeq = nanoplat::get().pads->lastVibrateSeq();
+    mExtPadVibrateId = id;
+    mExtPadVibrateUntilMs = (int64_t)android::uptimeMillis() + 1000;
+    mDisplayDirty = true;
+}
+
+// The one-line answer of this screen (a motorless controller, a buzz that failed, a controller that
+// went): the banner on the PS3 themes, a line above the footer in the Settings tree (which draws no
+// banner).
+void NanoMenu::extPadNotice(const std::string& text) {
+    if (mMenuState == MENU_SETTINGS) {
+        mSettingsNotice = text;
+        mSettingsNoticeUntilMs = (int64_t)android::uptimeMillis() + 2500;
+        mDisplayDirty = true;
+    } else {
+        photoShowBanner(text);
+    }
+}
+
+bool NanoMenu::extPadsScreenOpen() const {
+    if (settingsExtPadsShown() != 0) return true;   // the Settings tree's External Controllers / Player Number
+    if (mPs3Stack.empty()) return false;
+    const int kind = mPs3Stack.back().screenKind;
+    return kind == EXT_PADS || kind == EXT_PAD_PICK;
+}
+
+float NanoMenu::extPadLightAlpha(const Ps3Item& it) const {
+    if (!it.padRow) return 0.0f;
+    return extPadLightAlphaFor(it.padId, it.b);
+}
+
+// padId >= 0: that controller's row; -2: a picker number row (b = its number), lit by the
+// controllers that hold that number; anything else (Merge, notes) is never lit. The Settings tree's
+// rows ask the same way.
+float NanoMenu::extPadLightAlphaFor(int padId, int b) const {
+    const int64_t now = (int64_t)android::uptimeMillis();
+    if (padId >= 0) return mExtPadLights.alpha(padId, now);
+    if (padId == -2) {  // a picker number row: the controllers that hold that number
+        float a = 0.0f;
+        for (const extpads::Pad& p : mExtPads) {
+            const float lit = mExtPadLights.alpha(p.id, now);   // a map lookup; only a lit pad is placed
+            if (lit > 0.0f && extpads::pickerLightRow(mExtPads, p.id) == b) a = std::max(a, lit);
+        }
+        return a;
+    }
+    return 0.0f;  // Merge and note rows are never lit
+}
+
+// While the screen (or its picker) is shown: identify mode on, the list
+// re-read every half second, pressed/vibrated answers checked each pass,
+// a settled Left/Right sent, and identify off + the step flushed when the
+// screen closes or the overlay hides (sections 10.4-10.6). Runs from
+// render (every theme) and from the idle loop's capped wait, so a still
+// screen over a game costs no redraws (T-N39).
+void NanoMenu::extPadsTick() {
+    const bool open = extPadsScreenOpen() && !(mOverlayMode && !mOverlayShown);
+    if (!open) {
+        // The screen closing, or the overlay hiding (also from the parked loop, NM-4), sends the step.
+        if (mExtPadStep.active) extPadFlushStep();
+        if (mExtPadsIdentifyOn) {
+            if (nanoplat::get().pads->identify(false)) mExtPadsIdentifyOn = false;
+        }
+        return;
+    }
+    if (!mExtPadsIdentifyOn) {
+        if (!nanoplat::get().pads->identify(true)) return;  // retry next pass
+        mExtPadsIdentifyOn = true;
+        // Seed the pressed seq: the value already there is an old report
+        // and must not light rows on open. "" where the service makes no press reports.
+        mExtPressedEdge.name = nanoplat::get().pads->pressedKey();
+        char seed[PROPERTY_VALUE_MAX] = {};
+        if (*mExtPressedEdge.name) {
+            property_get(mExtPressedEdge.name, seed, "");
+            propEdge(mExtPressedEdge);   // the serial the seed was read at: later ticks read only when it moves
+        }
+        int seedSeq = -1;
+        if (extpads::parsePressed(seed, -2, &seedSeq, nullptr))
+            mExtPressedSeq = seedSeq;
+        extPadsRead();
+    }
+    const int64_t now = (int64_t)android::uptimeMillis();
+    // What the pass found. A press or a buzz only lights a row, and the lights are read when a row is
+    // drawn (extPadLightAlpha), so they need a redraw and nothing else (NM-8): the rows are made again
+    // (a dozen string lookups and property reads each) only when the list, a step or Merge changed.
+    bool changed = false;     // the rows are made again
+    bool lightOnly = false;   // only a redraw
+    // Press reports from every controller (req 12): light, never navigate. The property is read
+    // only when its serial moved (a pointer compare per pass, section 10.4), never per frame.
+    char value[PROPERTY_VALUE_MAX] = {};
+    if (*mExtPressedEdge.name && propEdge(mExtPressedEdge)) {
+        property_get(mExtPressedEdge.name, value, "");
+        int seq = -1;
+        std::vector<int> ids;
+        if (extpads::parsePressed(value, mExtPressedSeq, &seq, &ids)) {
+            mExtPressedSeq = seq;
+            for (int id : ids) mExtPadLights.light(id, now);
+            lightOnly = true;
+        }
+    }
+    // The Vibrate answer, by seq (section 10.4 step 4); only while a request is out (1 s at most).
+    if (mExtPadVibrateSeq >= 0) {
+        property_get(nanoplat::get().pads->vibratedKey(), value, "");
+        const extpads::Vibrated answer =
+                extpads::parseVibrated(value, mExtPadVibrateSeq);
+        switch (answer) {
+            case extpads::Vibrated::Ok:
+                mExtPadLights.light(mExtPadVibrateId, now);
+                lightOnly = true;
+                break;
+            case extpads::Vibrated::Busy:
+                break;  // the first buzz is still going: nothing shown
+            case extpads::Vibrated::NoMotor:
+                extPadNotice(trDyn("No vibration motor"));
+                break;
+            case extpads::Vibrated::Gone:
+                extPadNotice(trDyn("This controller is no longer connected."));
+                extPadsRead();
+                changed = true;
+                break;
+            case extpads::Vibrated::Fail:
+                extPadNotice(trDyn("This controller didn't vibrate."));
+                break;
+            case extpads::Vibrated::Ignore:
+                break;
+        }
+        if (answer != extpads::Vibrated::Ignore || now >= mExtPadVibrateUntilMs) {
+            mExtPadVibrateSeq = -1;
+            mExtPadVibrateUntilMs = 0;
+        }
+    }
+    // A settled step, or the cursor leaving the stepped row, sends it.
+    if (mExtPadStep.active) {
+        bool onRow = false;
+        if (settingsExtPadsShown() != 0) {
+            onRow = settingsExtPadFocusedId() == mExtPadStep.id;
+        } else if (!mPs3Stack.empty()) {
+            const Ps3Level& lvl = mPs3Stack.back();
+            onRow = lvl.screenKind == EXT_PADS && lvl.sel >= 0 &&
+                    lvl.sel < (int)lvl.items.size() &&
+                    lvl.items[lvl.sel].a == QA_EXT_PAD &&
+                    lvl.items[lvl.sel].b == mExtPadStep.id;
+        }
+        if (!onRow || mExtPadStep.due(now)) {
+            extPadFlushStep();
+            changed = true;
+        }
+    }
+    if (extPadsDue()) changed = true;
+    if (changed && settingsExtPadsShown() != 0) {
+        settingsExtPadsRefresh();   // the Settings tree's page: its rows again from the list
+        mDisplayDirty = true;
+    } else if (changed) {
+        for (Ps3Level& l : mPs3Stack) {
+            if (l.screenKind != EXT_PADS) continue;
+            const int keepSel = l.sel;
+            int keepId = -1;
+            if (keepSel >= 0 && keepSel < (int)l.items.size() &&
+                l.items[keepSel].a == QA_EXT_PAD)
+                keepId = l.items[keepSel].b;
+            buildExtPadsSubmenu(l);
+            l.sel = std::max(0, std::min(keepSel, (int)l.items.size() - 1));
+            for (size_t i = 0; keepId >= 0 && i < l.items.size(); i++)
+                if (l.items[i].a == QA_EXT_PAD && l.items[i].b == keepId) l.sel = (int)i;
+        }
+        if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_PAD_PICK) {
+            if (!extPadListed()) {
+                mPs3Stack.pop_back();  // its controller went: back to the list
+            } else {
+                Ps3Level& l = mPs3Stack.back();
+                const int keep = l.sel;
+                buildExtPadPicker(l);
+                l.sel = std::max(0, std::min(keep, (int)l.items.size() - 1));
+            }
+        }
+        mDisplayDirty = true;
+    } else if (lightOnly) {
+        mDisplayDirty = true;
+    }
+    mExtPadLights.prune(now);
 }
 
 // Kiosk Mode changed: its row moves (first while on, last while off), wherever the Quick Menu is
@@ -3409,12 +3675,14 @@ void NanoMenu::buildGamepadSubmenu(Ps3Level& out) {
 void NanoMenu::buildGpControllers(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controllers"; out.screenKind = 0;
     gpLeaf(out, "Controller Enable", nullptr, 5);
-    // The External Controllers sub-section Quick Menu > Controller opens too (OA-77 F3): Merge
-    // Controllers and each controller's player number.
-    gpAct (out, "External Controllers", QA_EXT_PADS_MENU, 5, nullptr);
+    out.items.back().desc = kControllerEnableDesc;
+    gpLeaf(out, "Merge Controllers", nullptr, 5);
+    // The same screen as Quick Menu > Controller > External Controllers (section 10.1): the list
+    // with each controller's player. The virtual controller's identity is fixed, so there is no
+    // Virtual Device Name row any more (Q3, T-N36).
+    out.items.push_back(quickActionItem("External Controllers", QA_EXT_PADS_MENU, 5));
     gpLeaf(out, "Hide Source Device", nullptr, 5);
     gpAct (out, "Devices to Capture", QA_DEV_CAPTURE_MENU, 5, nullptr);
-    gpLeaf(out, "Virtual Device Name", nullptr, 5);
 }
 void NanoMenu::buildGpSticks(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Sticks & D-Pad"; out.screenKind = 0;
@@ -4095,11 +4363,9 @@ void NanoMenu::gamepadCalibOpen() {
     mGpCalTrigMax[0] = mGpCalTrigMax[1] = 0;
     mGpCalDead = nanopadaxes::kCalibDeadzoneDefault; mGpCalSens = 100;   // NanoPadAxes.h
     {
-        // The codes gammapad's virtual pad sends the right stick on (Z/RZ but on the 0x02fd layout):
-        // gammapad applies cal_axisN by those codes (NanoPadAxes.h, padaxes53).
-        char pid[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.gamepad.device_pid", pid, "");
-        const nanopadaxes::StickAxes rs = nanopadaxes::rightStickAxes(nanopadaxes::devicePid(pid));
+        // The codes a slot sends the right stick on (ABS_Z/ABS_RZ, the fixed
+        // identity): gammapad applies cal_axisN by those codes (NanoPadAxes.h).
+        const nanopadaxes::StickAxes rs = nanopadaxes::rightStickAxes();
         mGpCalRsx = rs.x; mGpCalRsy = rs.y;
     }
     mGpSelectDownMs = 0;
@@ -7422,7 +7688,8 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_EXT_PADS_MENU:   { extPadsRead(); Ps3Level lvl; buildExtPadsSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_EXT_PAD:         { extPadOpen(it.b); Ps3Level lvl; buildExtPadPicker(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_EXT_PAD_SET:     extPadAssign(it.b); return;
-                case QA_EXT_PADS_NOTE:   return;
+                case QA_EXT_PADS_MERGE:  extPadMergeToggle(); return;
+                case QA_EXT_PADS_NOTE:   return;  // built-in row and notes: information only
                 case QA_APP_ORIENT_MENU: { Ps3Level lvl; buildAppOrientSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_USB_MENU:        { Ps3Level lvl; buildUsbSubmenu(lvl);       mPs3Stack.push_back(lvl); break; }
                 case QA_GAME_OPT: {
@@ -8938,6 +9205,22 @@ void NanoMenu::renderPs3Xmb() {
                                       : ((float)mWidth - ps3::devS(ps3::ITEM_VALUE_RIGHT_PAD));
             float availW = labelRight - tx;
             if (availW < ps3::devS(20.0f)) availW = ps3::devS(20.0f);
+            // External Controllers row light (req 12): half-strength tint plus the
+            // accent dot in its reserved column; on the cursor row the dot alone
+            // shows over the full focus glow. Fades over the last 250 ms, and with
+            // the row (the list edges, the chrome reveal, the clock) as its text does.
+            if (it.padRow) {
+                const float padLight = extPadLightAlpha(it);
+                if (padLight > 0.0f) {
+                    if (!isActive)
+                        drawRoundedRect(tx - ps3::devS(6.0f), ty - ps3::devS(4.0f),
+                                        availW + ps3::devS(12.0f), ps3::devS(tSize * 1.6f),
+                                        ps3::devS(8.0f), 0.62f, 0.80f, 1.0f,
+                                        0.16f * padLight * (alpha / ps3::ALPHA_INACTIVE));
+                    ps3FillCircle(tx + ps3::devS(9.0f), (ty + ps3::devY(y)) * 0.5f,
+                                  ps3::devS(7.0f), 0.62f, 0.80f, 1.0f, padLight * alpha);
+                }
+            }
             // A label too long for its row wraps at a space onto a second line above it; the row's
             // own line keeps the value, and the description stays below.
             std::string wrapA, wrapB;
@@ -10600,7 +10883,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // "true"/"false" string fails GetIntProperty (falls back to the default) and never
     // matches the init =1 trigger, so the daemon would never start. (Matches the
     // transform toggles below, which were already fixed to 0/1.)
-    {"Controller Enable", SettingSource::kProp, "persist.gammaos.gamepad.enable", "0", "0:Off,1:On"},
+    {"Controller Enable", SettingSource::kProp, "persist.gammaos.gamepad.enable", "1", "0:Off,1:On"},
     // Merge Controllers (NanoPadMerge.h, OA-77 F3): one key, on unless set to 0, in every display mode.
     {"Merge Controllers", SettingSource::kProp, padmerge::kMergeKey, "1", "0:Off,1:On"},
     {"Hide Source Device", SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1", "0:Off,1:On"},
@@ -10684,7 +10967,6 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     //   remap_btn/remap_axis:   "SRC:DST,SRC:DST" (decimal or 0xNN codes)
     //   combo_map:              "b1+b2=emit,..."   axis_btn: "axis:btn:on%:off%[:h|b],..."
     {"Devices to Capture", SettingSource::kProp, "persist.gammaos.gamepad.devices", "", "@text"},
-    {"Virtual Device Name", SettingSource::kProp, "persist.gammaos.gamepad.device_name", "Xbox Wireless Controller", "@text"},
     {"Button Remap", SettingSource::kProp, "persist.gammaos.gamepad.remap_btn", "", "@text"},
     {"Axis Remap", SettingSource::kProp, "persist.gammaos.gamepad.remap_axis", "", "@text"},
     {"Button Combo Map", SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "", "@text"},
@@ -12326,15 +12608,8 @@ const std::string& gsDirString() {
         nanoseam::shadercompile::rootPath(nanoseam::shadercompile::Root::GammaShader);
     return dir;
 }
-const char* gsDir() { return gsDirString().c_str(); }
 const char* gsMetaPath() { static const std::string p = gsDirString() + "/" GS_PARAM_META_FILE; return p.c_str(); }
-const char* gsValsPath() { static const std::string p = gsDirString() + "/" GS_PARAM_VALUES_FILE; return p.c_str(); }
-const char* gsValsPresetPath() {
-    static const std::string p = gsDirString() + "/" GS_PARAM_VALUES_PRESET_FILE;
-    return p.c_str();
-}
 const char* gsTargetPath() { static const std::string p = gsDirString() + "/" GS_TARGET_FILE; return p.c_str(); }
-const char* gsParamsDir() { static const std::string p = gsDirString() + "/" GS_OVERRIDE_DIR; return p.c_str(); }
 // Roots the custom-preset browser starts from; each one's folder is the platform's
 // (platform/seams/ShaderCompile.h: Android's GammaShader, RetroArch's app-private shaders and
 // its internal-storage config, which nano reads as root and SurfaceFlinger loads in place; Linux's
@@ -12388,8 +12663,10 @@ std::string gsFormat(float v, int decimals) {
 // index's name too), holding only the values that differ from the preset's own. Nano writes it on
 // a slider's confirm and deletes it on Reset and when nothing differs; picking a preset writes
 // .shader_params from it, so the values return with the preset. The format and its strict reader
-// are the shared model's (gs_override_* in shade/GlobalShaderModel.h); where Nano launches the
-// compile, the launch policy reads it again before it publishes the bundle (ShadeCompile.h).
+// are the shared model's (gs_override_* in shade/GlobalShaderModel.h), and what is written when is
+// the launch policy's code (shade/ShadeCompile.h, "A preset's saved values"), which this menu calls
+// with its own files: where Nano launches the compile the policy reads the same ones again before
+// it publishes the bundle.
 //
 // The canonical path: internal storage's other names as its raw folder first (4.2), then
 // realpath, which on Linux resolves the path links: the same path the launcher canonicalises the
@@ -12399,130 +12676,18 @@ std::string shaderCanonicalPreset(const std::string& raw) {
     return realpath(nanolaunch::internalRawPath(raw).c_str(), buf) ? std::string(buf) : std::string();
 }
 
-std::string shaderOverridePath(const std::string& canonical) {
-    char name[SB_KEY_HEX + 1];
-    sb_path_name(canonical.c_str(), name);
-    return std::string(gsParamsDir()) + "/" + name + GS_OVERRIDE_EXT;
+// The menu's files: GammaShader's, shared storage. Apart from the compile driver's ShadeIo, which is
+// its thread's alone.
+thimsy::shade::ShadeIo& gsFiles() {
+    static thimsy::shade::FileShadeIo files(thimsy::shade::kSharedFile);
+    return files;
 }
 
-// A small file whole (the meta, the values, an override file): false when it is missing,
-// unreadable or over the limit, which the callers tell apart with stat where it matters.
-bool shaderReadSmallFile(const std::string& path, std::string* out) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return false;
-    out->clear();
-    char buf[8192];
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
-        out->append(buf, got);
-        if (out->size() > (4u << 20)) break;   // the launch policy's read limit (ShaderCompileFiles.h)
-    }
-    const bool ok = feof(f) != 0 && out->size() <= (4u << 20);
-    fclose(f);
-    return ok;
-}
-
-// By atomic rename, as .shader_params has always been written: a reader never sees half a file.
-// The temporary name is this process's and is not followed through a link, as the launch
-// policy's writer does (ShaderCompileFiles.h): GammaShader is shared storage, and a planted
-// link at a fixed ".tmp" name would have the write land on whatever it names.
-bool shaderWriteAtomic(const std::string& path, const std::string& text) {
-    const std::string tmp = path + ".tmp." + std::to_string((long)getpid());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0666);
-    if (fd < 0) return false;
-    size_t done = 0;
-    while (done < text.size()) {
-        const ssize_t n = write(fd, text.data() + done, text.size() - done);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        done += (size_t)n;
-    }
-    const bool wrote = done == text.size();
-    if (wrote) {
-        fchmod(fd, 0666);
-        fsync(fd);
-    }
-    close(fd);
-    if (!wrote) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return rename(tmp.c_str(), path.c_str()) == 0;
-}
-
-// Whose values .shader_params holds (GS_PARAM_VALUES_PRESET_FILE), named beside them so the
-// one-time migration can tell this preset's values from a previous preset's when the preset was
-// changed by another route (the Settings tree's row, a restored backup). Written only when it
-// changes, so a slider step does not rewrite it.
-void shaderNameValues(const std::string& canonical) {
-    if (canonical.empty()) return;
-    std::string owner;
-    if (shaderReadSmallFile(gsValsPresetPath(), &owner) &&
-        gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()))
-        return;
-    mkdir(gsDir(), 0775);
-    shaderWriteAtomic(gsValsPresetPath(), canonical + "\n");
-}
-
-void shaderWriteValues(const std::string& text, const std::string& canonical = "") {
-    mkdir(gsDir(), 0775);
-    shaderWriteAtomic(gsValsPath(), text);
-    shaderNameValues(canonical);   // after the values, as the launch policy writes them
-}
-
-// .shader_params from a preset's override file: its saved values, or empty (the preset's own)
-// when it has none, when the file is bad, or when the preset is gone. No meta is needed, so the
-// values are in place before the compile publishes one.
-void shaderApplyOverrides(const std::string& rawPreset) {
-    std::string values;
-    const std::string canonical = shaderCanonicalPreset(rawPreset);
-    std::string text;
-    if (!canonical.empty() && shaderReadSmallFile(shaderOverridePath(canonical), &text)) {
-        std::string buf(text.size() + 1, '\0');
-        const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &buf[0], buf.size());
-        if (n > 0) values.assign(buf.data(), (size_t)n);
-    }
-    shaderWriteValues(values, canonical);
-}
-
-// The one-time migration (9.6): with no override file for the preset, and .shader_params named
-// as this preset's (or not named at all, from before the override file existed), its values are
-// this preset's and the ones that differ from the preset's own (the meta on disk) are saved into
-// it. Named as another preset's, they are that preset's, however this one came to be current, and
-// nothing is migrated. Where the launch policy runs it does this itself with the meta the compile
-// just wrote (ShadeCompile.h); the menu runs it for the builds with no driver (Android, whose
-// SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values would
-// otherwise be overwritten by the next preset's. Both share overrideMigrateText, and both empty
-// .shader_params when nothing in it differs.
-void shaderMigrateOverrides(const std::string& rawPreset) {
-    const std::string canonical = shaderCanonicalPreset(rawPreset);
-    if (canonical.empty()) return;
-    std::string owner;
-    if (shaderReadSmallFile(gsValsPresetPath(), &owner)) {
-        if (!gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str())) return;
-    } else {
-        struct stat ost;
-        if (stat(gsValsPresetPath(), &ost) == 0) return;   // there but unreadable: whose is unknown
-    }
-    shaderNameValues(canonical);   // this preset's, from the first start on, meta or no meta yet
-    const std::string path = shaderOverridePath(canonical);
-    struct stat st;
-    if (stat(path.c_str(), &st) == 0) return;   // already saved (a bad file is not migrated over)
-    std::string meta, values;
-    if (!shaderReadSmallFile(gsMetaPath(), &meta) || !shaderReadSmallFile(gsValsPath(), &values) ||
-        values.empty())
-        return;
-    // The launch policy's own migration (ShadeCompile.h), with its rule for .shader_params: emptied
-    // when nothing in it differs, so it is not migrated again.
-    std::string out;
-    if (thimsy::shade::overrideMigrateText(meta, values, canonical, &out) == 0) {
-        shaderWriteValues("", canonical);
-        return;
-    }
-    if (out.empty()) return;
-    mkdir(gsDir(), 0775);
-    mkdir(gsParamsDir(), 0775);
-    shaderWriteAtomic(path, out);
+// The custom preset that is set, canonical ("" with none, or one that is gone).
+std::string shaderPresetNow() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(thimsy::shade::kPresetKey, v, "");
+    return v[0] ? shaderCanonicalPreset(v) : std::string();
 }
 } // namespace
 
@@ -12607,20 +12772,18 @@ void NanoMenu::shaderLoadParams() {
 // compile the launch policy removes it on any change of preset and before each compile.
 void NanoMenu::loadShaderParamMeta() {
     mShaderParams.clear();
-    const std::string canonical = shaderCanonicalPreset(
-        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    const std::string canonical = shaderPresetNow();
     mShaderParamsPreset = canonical;
     // A file as the shared rule needs it: read whole, absent, or there but not readable whole.
     auto readState = [](const std::string& path, std::string* text) {
-        if (shaderReadSmallFile(path, text)) return GS_ROWS_FILE_READ;
-        struct stat st;
-        return stat(path.c_str(), &st) == 0 ? GS_ROWS_FILE_BAD : GS_ROWS_FILE_ABSENT;
+        if (gsFiles().readFile(path, text)) return GS_ROWS_FILE_READ;
+        return gsFiles().exists(path) ? GS_ROWS_FILE_BAD : GS_ROWS_FILE_ABSENT;
     };
     std::string owner, values, ovr;
-    const gs_rows_file ownerState = readState(gsValsPresetPath(), &owner);
-    const gs_rows_file valuesState = readState(gsValsPath(), &values);
+    const gs_rows_file ownerState = readState(gsDirString() + "/" GS_PARAM_VALUES_PRESET_FILE, &owner);
+    const gs_rows_file valuesState = readState(gsDirString() + "/" GS_PARAM_VALUES_FILE, &values);
     const gs_rows_file ovrState = canonical.empty() ? GS_ROWS_FILE_ABSENT
-                                                    : readState(shaderOverridePath(canonical), &ovr);
+                                                    : readState(thimsy::shade::overridePath(gsDirString(), canonical), &ovr);
     const gs_rows_source source = gs_param_rows_source(canonical.c_str(), ownerState, owner.data(), owner.size(),
                                                        valuesState, ovrState, ovr.data(), ovr.size());
     if (source == GS_ROWS_HIDE) {
@@ -12661,8 +12824,7 @@ void NanoMenu::writeShaderParams() {
     // mShaderParams is the loaded meta's preset's; if the preset changed
     // under an open slider, writing it would name these values as the new
     // preset's. The next load offers that preset's own.
-    if (mShaderParamsPreset.empty() || mShaderParamsPreset != shaderCanonicalPreset(
-            readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "")))
+    if (mShaderParamsPreset.empty() || mShaderParamsPreset != shaderPresetNow())
         return;
     std::string text;
     for (const auto& p : mShaderParams) {
@@ -12671,15 +12833,14 @@ void NanoMenu::writeShaderParams() {
         gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
         text += line;
     }
-    shaderWriteValues(text, mShaderParamsPreset);   // the preset checked above, not a re-read
+    thimsy::shade::writeValues(gsFiles(), gsDirString(), mShaderParamsPreset, text);   // the preset checked above, not a re-read
 }
 
 // Save the custom preset's values in its override file (9.6), on a slider's confirm: only the
 // values that differ from the preset's own, and no file at all when none does. A parameter the
 // preset no longer declares is not in mShaderParams, so it is dropped here, as 9.6 says.
 void NanoMenu::shaderSaveOverrides() {
-    const std::string canonical = shaderCanonicalPreset(
-        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    const std::string canonical = shaderPresetNow();
     if (canonical.empty() || canonical != mShaderParamsPreset) return;   // not this meta's preset
     std::vector<gs_override_entry> entries;
     for (const auto& p : mShaderParams) {
@@ -12691,18 +12852,14 @@ void NanoMenu::shaderSaveOverrides() {
         entry.decimals = p.dec;
         entries.push_back(entry);
     }
-    const std::string path = shaderOverridePath(canonical);
     const int need = gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), nullptr, 0);
-    if (need <= 0) {
-        unlink(path.c_str());   // back at the preset's own values: nothing to save
-        return;
+    std::string out;   // "" (back at the preset's own values) removes the file
+    if (need > 0) {
+        out.assign((size_t)need + 1, '\0');
+        gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
+        out.resize((size_t)need);
     }
-    std::string out((size_t)need + 1, '\0');
-    gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
-    out.resize((size_t)need);
-    mkdir(gsDir(), 0775);
-    mkdir(gsParamsDir(), 0775);
-    shaderWriteAtomic(path, out);
+    thimsy::shade::writeOverrides(gsFiles(), gsDirString(), canonical, out);
 }
 
 void NanoMenu::shaderApplyParamLive(int idx) {
@@ -12755,10 +12912,9 @@ void NanoMenu::shaderResetActive() {
         // The preset's own values and target again (9.5): its override file deleted, .shader_params
         // emptied so native falls back to each param's initial value, Apply To at Preset's Choice
         // (the launch policy republishes the bundle with the preset's own target on the change).
-        const std::string canonical = shaderCanonicalPreset(
-            readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
-        if (!canonical.empty()) unlink(shaderOverridePath(canonical).c_str());
-        shaderWriteValues("", canonical);
+        const std::string canonical = shaderPresetNow();
+        if (!canonical.empty()) thimsy::shade::writeOverrides(gsFiles(), gsDirString(), canonical, "");
+        thimsy::shade::writeValues(gsFiles(), gsDirString(), canonical, "");
         property_set("persist.gammaos.shader.custom.target", "");
     }
     shaderLoadParams();
@@ -13134,13 +13290,35 @@ void NanoMenu::shaderCompileStart() {
     static bool sStarted = false;
     if (sStarted) return;
     sStarted = true;
+    // Values with no owner named are the current preset's; named before the driver runs, so a preset
+    // changed later by any route never takes them for its own (9.6). With no driver in this process
+    // (Android, where SurfaceFlinger compiles the preset itself), the whole start is the menu's: the
+    // one-time migration into the preset's override file, and its own saved values where the ones
+    // there are another preset's (a restored backup). Where the driver runs, the launch policy does
+    // both with the meta the compile just wrote, before it publishes the bundle.
+    if (nanoplat::get().has(nanoplat::Cap::CustomShaders)) {
+        const bool driver = nanoseam::shadercompile::io() != nullptr;
+        thimsy::shade::presetAtStart(gsFiles(), gsDirString(), shaderPresetNow(),
+                                     !driver && isCustomShaderType(shaderCurType()));
+    }
     nanoshade::start(shaderCompileRoots(retroarchDirRaw()));
-    // With no driver in this process (Android, where SurfaceFlinger compiles the preset itself),
-    // the one-time migration of .shader_params into the preset's override file is the menu's, at
-    // the first start (9.6). Where the driver runs, the launch policy does it with the meta the
-    // compile just wrote, before it publishes the bundle.
-    if (!nanoshade::running() && isCustomShaderType(shaderCurType()))
-        shaderMigrateOverrides(readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+}
+
+// Where no driver runs: a preset changed by any route but the menu's pick (the Settings tree's Custom
+// Preset row, a restored backup) takes its own saved values, as the launch policy gives it them on
+// Linux, instead of the previous preset's by matching id. The pick wrote them before it changed the
+// preset, so it finds nothing to do. One property read, with the loop's half-second checks.
+void NanoMenu::shaderPresetWatch() {
+    if (nanoshade::running() || !nanoplat::get().has(nanoplat::Cap::CustomShaders)) return;
+    static bool sSeenOnce = false;
+    static std::string sSeen;
+    const std::string raw = readSettingValue(SettingSource::kProp, thimsy::shade::kPresetKey, "");
+    if (sSeenOnce && raw == sSeen) return;
+    const bool changed = sSeenOnce;   // the first look is the start's (shaderCompileStart)
+    sSeenOnce = true;
+    sSeen = raw;
+    if (changed && !raw.empty())
+        thimsy::shade::presetChanged(gsFiles(), gsDirString(), shaderCanonicalPreset(raw));
 }
 
 // Open the custom-preset browser at the RetroArch subfolder that matches the active
@@ -13230,13 +13408,13 @@ void NanoMenu::shaderSelectPreset(const std::string& path) {
     // The preset being left keeps its values: with no override file yet, .shader_params still
     // holds them from before the override file existed, and the pick below overwrites it (9.6's
     // migration, at the last moment it can still be done for that preset).
-    shaderMigrateOverrides(readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    thimsy::shade::migrateOverrides(gsFiles(), gsDirString(), shaderPresetNow());
     // The new preset's own saved values, or none: .shader_params is written from its override
     // file before the preset property changes, so neither SurfaceFlinger nor the launch policy
     // ever runs it with the previous shader's values by matching id (e.g. a CURV/scanlines
     // override bleeding across CRT presets and suppressing its effect), and its saved values
     // return with it. Fresh preset -> native republishes meta and the target file.
-    shaderApplyOverrides(path);
+    thimsy::shade::loadSavedValues(gsFiles(), gsDirString(), shaderCanonicalPreset(path));
     unlink(gsMetaPath());
     unlink(gsTargetPath());
     // A new preset starts at its own target (Apply To: Preset's Choice).
@@ -14758,6 +14936,17 @@ bool NanoMenu::touchSpaceSize(float& w, float& h) const {
     return false;
 }
 
+// The user's osk_touch calibration and the platform's mounting of the touchscreen, read once: at the
+// first touch report (NanoMenuInput.cpp) or the first point mapped, whichever comes first.
+void NanoMenu::touchTuneLoad() {
+    if (mOskTouchTuneRead) return;
+    mOskTouchSwap  = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_swap", false);
+    mOskTouchFlipX = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipx", false);
+    mOskTouchFlipY = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipy", false);
+    mDigitizerMount = nanoplat::get().input->digitizerMount();
+    mOskTouchTuneRead = true;
+}
+
 bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // Mouse clicks arrive already in logical-pixel space (the cursor is accumulated from
     // EV_REL), so bypass the digitizer range/rotation mapping and hand back the cursor
@@ -14780,16 +14969,11 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // the platform's mounting of the touchscreen (InputPolicy::digitizerMount, W40-C10): the
     // firmware has none, so nano-144 is unchanged; Linux's comes from device.json's touch block or
     // the panel's rotation (nano/NanoTouchMount.h).
-    if (!mOskTouchTuneRead) {
-        mOskTouchSwap  = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_swap", false);
-        mOskTouchFlipX = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipx", false);
-        mOskTouchFlipY = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipy", false);
-        mDigitizerMount = nanoplat::get().input->digitizerMount();
-        mOskTouchTuneRead = true;
-    }
-    // A turned canvas (the Linux overlay over a portrait panel, ORIENT) is drawn as the DRM-direct
-    // home draws its panel, so its touch is the home's too: the platform's mounting at that turn.
-    if (!sDrmActive && nanoTargetTurnDeg() == 0) {
+    touchTuneLoad();
+    // A canvas of Nano's own (the Linux overlay over a game, ORIENT) is drawn as the DRM-direct home
+    // draws its panel, turned or not, so its touch is the home's too: the platform's mounting at its
+    // turns.
+    if (!sDrmActive && !nanoCanvasOwn()) {
         if (mTouchDevRot < 0) {
             char v[PROPERTY_VALUE_MAX] = {};
             int rot = 0;
@@ -14805,16 +14989,16 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         }
         nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
     } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
-        // The platform's mounting; the home's own turn (Screen Orientation, Linux) is told apart so
-        // a mounting given by flags still follows it. 0 on the firmware and for the overlay's canvas.
-        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
+        // The platform's mounting; the Screen Orientation row's own turn (Linux: the home's and its
+        // overlay's) is told apart so a mounting given by flags still follows it. 0 on the firmware.
+        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), nanoTargetHomeTurnDeg(), nx, ny);
     }
     // The user's osk_touch calibration, when any of its keys is on (the platform's mounting above
     // was skipped then): the keys state the digitizer against the picture with no home turn, so
-    // the home's Screen Orientation turn is turned back after them, as a mounting by flags is
-    // (CU-W40-D4-5; CU-REVIEW-12). 0 on the firmware and for the overlay's canvas, as above.
-    nanotouch::applyUserCalibration(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY,
-                                    sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
+    // the Screen Orientation turn is turned back after them, as a mounting by flags is
+    // (CU-W40-D4-5; CU-REVIEW-12). 0 on the firmware, as above.
+    nanotouch::applyUserCalibration(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nanoTargetHomeTurnDeg(),
+                                    nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a
     // landscape-native panel) in the SF-composited overlay: the digitizer keeps
     // reporting panel-native axes while mWidth/mHeight become the rotated logical

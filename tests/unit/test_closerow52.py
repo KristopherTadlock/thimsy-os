@@ -81,6 +81,7 @@ class CloseRow(dual.Sections):
         self.assertRegex(self.left(REL_OVERLAY),
                          r"    unlink\(kOverlayFrozenMarker\);\n"
                          r"    esdeReturnHome\(\);\n"
+                         r"    appSessionForgetLeft\(\"\"\);[^\n]*\n"   # padmerge56: nothing stays left running
                          r"    overlayBecameHome\(\);[^\n]*\n"
                          r"(?:    //[^\n]*\n)*"
                          r"    quickKillApps\(true[,)]")
@@ -99,6 +100,7 @@ class CloseRow(dual.Sections):
         ov = self.left(REL_OVERLAY)
         self.assertRegex(ov, r"        esdeReturnHome\(\);\n"
                              r"        returnPlaceReadProp\(\);[^\n]*Close Game's way home[^\n]*\n"
+                             r"(?:        (?://|if \(keepAlive\) property_set|else if)[^\n]*\n)*"   # padmerge56: left_pkg set first
                              r"        overlayBecameHome\(\);\n"
                              r"        if \(keepAlive\) \{")
 

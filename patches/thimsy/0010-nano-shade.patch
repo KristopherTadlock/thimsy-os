@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..23bad418e38
+index 00000000000..b287540c876
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,873 @@
+@@ -0,0 +1,892 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -649,6 +649,20 @@ index 00000000000..23bad418e38
 +
 +    bool isInotify(int fd) const { return fd == mInotify; }
 +
++    // padmerge56 (player_slots_plan.md section 8.2): the CPU Quick Menu is player 1's.
++    // Slots 2..16 are read and discarded; raw gamepad nodes too while a slot device exists.
++    // With no slot device (Controller Enable off) every controller drives it (Q18).
++    bool menuAllowed(int fd) {
++        auto it = mPlayer.find(fd);
++        const int player = it == mPlayer.end() ? nanoabxy::playerOfFd(fd) : it->second;
++        if (it == mPlayer.end()) mPlayer[fd] = player;
++        bool anySlot = false;   // only a raw pad's verdict depends on it
++        if (player == -1)
++            for (const auto& kv : mPlayer)
++                if (kv.second >= 1) { anySlot = true; break; }
++        return nanoabxy::menuEventAllowed(player, anySlot);
++    }
++
 +    void hotplug() {
 +        alignas(inotify_event) char buf[4096];
 +        for (;;) {
@@ -682,6 +696,8 @@ index 00000000000..23bad418e38
 +        if (fd < 0) return;
 +        nanoabxy::forget(fd);
 +        mDecoder.forget(fd);
++        mPlayer.erase(fd);
++        mPlayer[fd] = nanoabxy::playerOfFd(fd);   // classify at open (player 1 filter)
 +        // Event times on the monotonic clock, comparable with when the menu opened.
 +        int clk = CLOCK_MONOTONIC;
 +        ioctl(fd, EVIOCSCLOCKID, &clk);
@@ -703,6 +719,7 @@ index 00000000000..23bad418e38
 +        epoll_ctl(mEp, EPOLL_CTL_DEL, it->second, nullptr);
 +        mDecoder.forget(it->second);
 +        nanoabxy::forget(it->second);
++        mPlayer.erase(it->second);
 +        close(it->second);
 +        mByName.erase(it);
 +    }
@@ -711,6 +728,7 @@ index 00000000000..23bad418e38
 +    nanorescueinput::Decoder& mDecoder;
 +    int mInotify = -1;
 +    std::map<std::string, int> mByName;
++    std::map<int, int> mPlayer;   // fd -> player (nanoabxy::playerOfFd), at open
 +};
 +
 +// Wakes the loop when a watched property changes (show_overlay, qs_summon, the setting, locale): the
@@ -838,6 +856,7 @@ index 00000000000..23bad418e38
 +                devices.closeFd(fd);
 +                continue;
 +            }
++            if (!devices.menuAllowed(fd)) continue;   // player 2..16 / raw pad: read and discarded
 +            for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
 +                input_event e = ie[k];
 +                nanoabxy::unswap(fd, e);
@@ -8391,10 +8410,10 @@ index 00000000000..daf13f09880
 +#endif /* THIMSY_SHADE_CHAIN_PLAN_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
 new file mode 100644
-index 00000000000..c88c4772003
+index 00000000000..627eae6c329
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
-@@ -0,0 +1,1054 @@
+@@ -0,0 +1,1152 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -9008,6 +9027,165 @@ index 00000000000..c88c4772003
 +    return differing;
 +}
 +
++// ---- A preset's saved values (9.6) -------------------------------------------------------------
++//
++// The files, all in GammaShader (userDir):
++//
++//   .shader_params          the values the screen draws with (GS_PARAM_VALUES_FILE)
++//   .shader_params.preset   whose they are: a preset's canonical path (GS_PARAM_VALUES_PRESET_FILE)
++//   .params/<name>.ovr      what a preset saved: only the values that differ from its own; <name> is
++//                           the cache index's name for the preset's canonical path
++//
++// One copy for everything that writes them: the launch policy (ShadeLauncher, where Nano launches
++// the compile) and the menu on every build (NanoMenuPS3Menu.cpp: the pick, a slider's confirm,
++// Reset, and Android, where no launch policy runs). canonical is the preset's canonical path; the
++// menu passes "" for a preset that is gone.
++
++// The preset's override file.
++inline std::string overridePath(const std::string& userDir, const std::string& canonical) {
++    char name[SB_KEY_HEX + 1];
++    sb_path_name(canonical.c_str(), name);
++    return joinPath_(joinPath_(userDir, GS_OVERRIDE_DIR), name) + GS_OVERRIDE_EXT;
++}
++
++// Whose values .shader_params holds.
++enum class ValuesOwner {
++    NoName,      // no name file: from before the override file existed
++    Mine,        // this preset's
++    Other,       // another preset's
++    Unreadable,  // a name file that cannot be read: whose they are cannot be told
++};
++inline ValuesOwner valuesOwner(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
++    const std::string path = joinPath_(userDir, GS_PARAM_VALUES_PRESET_FILE);
++    std::string owner;
++    if (io.readFile(path, &owner))
++        return gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()) ? ValuesOwner::Mine
++                                                                                        : ValuesOwner::Other;
++    return io.exists(path) ? ValuesOwner::Unreadable : ValuesOwner::NoName;
++}
++
++// A file of GammaShader's, made with its folder when that is not there yet.
++inline bool writeUserFile(ShadeIo& io, const std::string& userDir, const char* name, const std::string& text) {
++    const std::string path = joinPath_(userDir, name);
++    if (io.writeFile(path, text)) return true;
++    io.makeDir(userDir);
++    return io.writeFile(path, text);
++}
++
++// Names .shader_params as the preset's. Written only when that changes, so a slider's step does not
++// rewrite it.
++inline void nameValues(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
++    if (canonical.empty() || valuesOwner(io, userDir, canonical) == ValuesOwner::Mine) return;
++    writeUserFile(io, userDir, GS_PARAM_VALUES_PRESET_FILE, canonical + "\n");
++}
++
++// .shader_params and whose they are: the values first, so a stop between the two leaves the old
++// name on new values, which the migration then refuses, rather than the new name on the old
++// preset's values.
++inline void writeValues(ShadeIo& io, const std::string& userDir, const std::string& canonical,
++                        const std::string& values) {
++    writeUserFile(io, userDir, GS_PARAM_VALUES_FILE, values);
++    nameValues(io, userDir, canonical);
++}
++
++// .shader_params from the preset's override file: its saved values, or none (the preset's own
++// stand) when it has no file, when the file is bad, or when the preset is gone. It needs no
++// parameter list and migrates nothing.
++inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
++    std::string text, values;
++    if (!canonical.empty() && io.readFile(overridePath(userDir, canonical), &text)) {
++        values.assign(text.size() + 1, '\0');
++        const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &values[0], values.size());
++        values.resize(n > 0 ? static_cast<size_t>(n) : 0);
++    }
++    writeValues(io, userDir, canonical, values);
++}
++
++// The preset's override file, whole; "" (nothing differs from the preset's own) removes it.
++inline bool writeOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical,
++                           const std::string& text) {
++    const std::string path = overridePath(userDir, canonical);
++    if (text.empty()) {
++        io.removeFile(path);
++        return true;
++    }
++    const std::string dir = joinPath_(userDir, GS_OVERRIDE_DIR);
++    io.makeDir(dir);
++    if (io.writeFile(path, text)) return true;
++    io.makeDir(userDir);   // no GammaShader folder yet
++    io.makeDir(dir);
++    return io.writeFile(path, text);
++}
++
++// The one-time migration (9.6), and what a preset being picked away from keeps: with no override
++// file for it, and .shader_params its own (or not named at all), the values there that differ from
++// the preset's own (.shader_param_meta) are saved into its file, so nothing the user set is lost.
++// .shader_params is left as it is then, and emptied when nothing in it differs, so it is not
++// migrated again. Another preset's values, or ones whose owner cannot be told, are never touched.
++inline void migrateOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
++    if (canonical.empty()) return;
++    const ValuesOwner owner = valuesOwner(io, userDir, canonical);
++    if (owner == ValuesOwner::Other || owner == ValuesOwner::Unreadable) return;
++    nameValues(io, userDir, canonical);   // this preset's from here on, parameter list or none yet
++    if (io.exists(overridePath(userDir, canonical))) return;   // saved already (a bad file is not migrated over)
++    std::string meta, values;
++    if (!io.readFile(joinPath_(userDir, GS_PARAM_VALUES_FILE), &values) || values.empty()) return;
++    if (!io.readFile(joinPath_(userDir, GS_PARAM_META_FILE), &meta)) return;   // cannot judge yet
++    std::string out;
++    if (overrideMigrateText(meta, values, canonical, &out) == 0) {
++        writeValues(io, userDir, canonical, "");
++        return;
++    }
++    if (!out.empty()) writeOverrides(io, userDir, canonical, out);   // else the values stay where they are
++}
++
++// The preset is about to draw, its parameter list just written: .shader_params holds its saved
++// values. A bad override file counts as none, so .shader_params is emptied. With no override file,
++// the migration, but only of values that are this preset's to migrate: a preset changed by a route
++// that wrote no values (the Settings tree's row, a restored backup) finds the previous preset's
++// name there, so it gets none, and the previous preset's are never saved into its file.
++inline void applyOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
++    const ValuesOwner owner = valuesOwner(io, userDir, canonical);
++    std::string values;
++    if (io.exists(overridePath(userDir, canonical)) || owner == ValuesOwner::Other ||
++        owner == ValuesOwner::Unreadable ||
++        !io.readFile(joinPath_(userDir, GS_PARAM_VALUES_FILE), &values) || values.empty()) {
++        loadSavedValues(io, userDir, canonical);
++        return;
++    }
++    migrateOverrides(io, userDir, canonical);
++}
++
++// Where no launch policy runs (Android: SurfaceFlinger compiles the preset itself), the menu keeps
++// .shader_params the current preset's by looking at the preset: once at its start, then whenever
++// the preset has changed since it last looked. The menu's own pick has written the values before
++// the preset changes, so it finds them named and nothing is written twice.
++//
++// At the start, values with no name are the current preset's (they are from before the name file).
++// customOn (a custom type is on): .shader_param_meta is this preset's, so they can be migrated.
++inline void presetAtStart(ShadeIo& io, const std::string& userDir, const std::string& canonical, bool customOn) {
++    if (canonical.empty()) return;
++    switch (valuesOwner(io, userDir, canonical)) {
++        case ValuesOwner::NoName: {
++            std::string values;
++            if (!io.readFile(joinPath_(userDir, GS_PARAM_VALUES_FILE), &values)) return;   // none yet
++            nameValues(io, userDir, canonical);
++            break;
++        }
++        case ValuesOwner::Mine: break;
++        case ValuesOwner::Other:
++        case ValuesOwner::Unreadable: loadSavedValues(io, userDir, canonical); return;
++    }
++    if (customOn) migrateOverrides(io, userDir, canonical);
++}
++
++// A change seen while running: values that are not named as the new preset's are the previous
++// one's, a missing name included, so its own saved ones are put in place. Never a migration.
++inline void presetChanged(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
++    if (canonical.empty() || valuesOwner(io, userDir, canonical) == ValuesOwner::Mine) return;
++    loadSavedValues(io, userDir, canonical);
++}
++
 +// ---- The launcher: the moments, one compile at a time ------------------------------------------
 +
 +enum class Moment {
@@ -9189,70 +9367,9 @@ index 00000000000..c88c4772003
 +        }
 +    }
 +
-+    // .shader_params and, beside it, whose values they are (GS_PARAM_VALUES_PRESET_FILE): the
-+    // values first, so a stop between the two leaves the old name on new values, which the
-+    // migration then refuses, rather than the new name on the old preset's values.
-+    void writeValues(const std::string& preset, const std::string& values) {
-+        io_.writeFile(userFile(GS_PARAM_VALUES_FILE), values);
-+        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");
-+    }
-+
 +    // The preset's saved values (9.6), put in .shader_params before its bundle is published, at
-+    // boot, on a pick and when a custom type is turned on: GammaShader/.params/<name>.ovr, <name>
-+    // the cache index's name for the canonical preset path. A bad file counts as no overrides, so
-+    // .shader_params is emptied and the preset's own values stand. With no override file, the
-+    // one-time migration, but only where .shader_params is this preset's to migrate: its name file
-+    // (GS_PARAM_VALUES_PRESET_FILE, written with the values by the menu and by here) is absent,
-+    // from before the override file existed, or names this preset. A preset changed by any other
-+    // route (the Settings tree's row, a restored backup) has the previous preset's name there, so
-+    // it gets no overrides and .shader_params is emptied, never the previous preset's values saved
-+    // into its file. The ones that differ from the preset's own (the meta shaderc or the reuse
-+    // just wrote) are saved into it, so nothing the user set is lost; .shader_params itself is
-+    // left as it is then, and emptied when nothing in it differs.
-+    void applyOverrides(const std::string& preset) {
-+        char name[SB_KEY_HEX + 1];
-+        sb_path_name(preset.c_str(), name);
-+        const std::string dir = joinPath_(cfg_.userDir, GS_OVERRIDE_DIR);
-+        const std::string path = joinPath_(dir, std::string(name) + GS_OVERRIDE_EXT);
-+        std::string text;
-+        if (io_.readFile(path, &text)) {
-+            std::string values(text.size() + 1, '\0');
-+            const int n = gs_override_values_text(text.data(), text.size(), preset.c_str(), &values[0], values.size());
-+            values.resize(n > 0 ? static_cast<size_t>(n) : 0);
-+            writeValues(preset, values);
-+            return;
-+        }
-+        if (io_.exists(path)) {  // there, but unreadable, too long or not a file: bad, no overrides
-+            writeValues(preset, "");
-+            return;
-+        }
-+        std::string owner;
-+        if (io_.readFile(userFile(GS_PARAM_VALUES_PRESET_FILE), &owner)) {
-+            if (!gs_param_values_preset_is(owner.data(), owner.size(), preset.c_str())) {
-+                writeValues(preset, "");  // another preset's values: not this one's to migrate
-+                return;
-+            }
-+        } else if (io_.exists(userFile(GS_PARAM_VALUES_PRESET_FILE))) {
-+            writeValues(preset, "");  // there but unreadable: whose they are cannot be told
-+            return;
-+        }
-+        std::string values;
-+        if (!io_.readFile(userFile(GS_PARAM_VALUES_FILE), &values) || values.empty()) {
-+            writeValues(preset, "");
-+            return;
-+        }
-+        std::string meta;
-+        if (!io_.readFile(userFile(GS_PARAM_META_FILE), &meta)) return;  // cannot judge yet; leave the values
-+        std::string out;
-+        if (overrideMigrateText(meta, values, preset, &out) == 0) {  // nothing to save or migrate again
-+            writeValues(preset, "");
-+            return;
-+        }
-+        if (out.empty()) return;  // nothing could be written: the values stay where they are
-+        io_.makeDir(dir);
-+        io_.writeFile(path, out);
-+        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");
-+    }
++    // boot, on a pick and when a custom type is turned on.
++    void applyOverrides(const std::string& preset) { shade::applyOverrides(io_, cfg_.userDir, preset); }
 +
 +    // <effective target>:<key> and target_now, from the bundle's own target. false when the
 +    // manifest cannot say it.
@@ -9449,6 +9566,163 @@ index 00000000000..c88c4772003
 +}  // namespace thimsy
 +
 +#endif  // THIMSY_SHADE_COMPILE_H
+diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeFileIo.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeFileIo.h
+new file mode 100644
+index 00000000000..70ca5b7eede
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeFileIo.h
+@@ -0,0 +1,151 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The files and keys of the shared launch policy (shade/ShadeCompile.h's ShadeIo) on a real file
++// system and the property store, without the spawn: Linux's seam file (platform/linux/ShaderCompile.cpp,
++// which adds the session's spawn), the host's (platform/host/ShaderCompile.cpp, which has no
++// compiler) and the menu on every build (NanoMenuPS3Menu.cpp, which only reads and writes a
++// preset's parameter files with it, 9.6) all use it. Header-only.
++#pragma once
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <atomic>
++#include <string>
++
++#include <cutils/properties.h>
++
++#include "shade/ShadeCompile.h"
++
++namespace thimsy {
++namespace shade {
++
++// No file the policy reads is this long (a status file and .shader_error are at most 4 KB, a deps
++// file a line per include).
++constexpr size_t kReadMax = 4u << 20;
++
++// How a file is written: the mode it is made with, and whether it is made the mode exactly (over
++// the umask) and is on the disk before it takes the name. The compile's own files are the default;
++// GammaShader's are kSharedFile where the menu writes them, as Android's menu always wrote them
++// (shared storage, read by SurfaceFlinger and the apps).
++struct FilePolicy {
++    mode_t mode;
++    bool exact;   // fchmod and fsync
++};
++constexpr FilePolicy kPrivateFile = {0664, false};
++constexpr FilePolicy kSharedFile = {0666, true};
++
++class FileShadeIo : public ShadeIo {
++ public:
++    explicit FileShadeIo(FilePolicy policy = kPrivateFile) : policy_(policy) {}
++
++    bool readFile(const std::string& path, std::string* out) override {
++        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
++        if (fd < 0) return false;
++        out->clear();
++        char buf[8192];
++        ssize_t n;
++        for (;;) {
++            n = read(fd, buf, sizeof buf);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) break;
++            out->append(buf, static_cast<size_t>(n));
++            if (out->size() > kReadMax) break;
++        }
++        close(fd);
++        return n == 0;
++    }
++
++    bool statFile(const std::string& path, FileStat* out) override {
++        struct stat st;
++        if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
++        out->size = static_cast<long long>(st.st_size);
++        out->mtimeNs = static_cast<long long>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
++        out->ctimeNs = static_cast<long long>(st.st_ctim.tv_sec) * 1000000000LL + st.st_ctim.tv_nsec;
++        return true;
++    }
++
++    // A temporary name beside it, then rename: a reader never sees half a file. The name is this
++    // write's alone (the menu and the compile driver are two threads of one process, the home and
++    // the overlay two processes) and is not followed through a link: GammaShader is shared
++    // storage, and a planted link would have the write land on whatever it names.
++    bool writeFile(const std::string& path, const std::string& data) override {
++        static std::atomic<unsigned> seq{0};
++        const std::string tmp = path + ".tmp." + std::to_string(static_cast<long>(getpid())) + "." +
++                                std::to_string(seq.fetch_add(1));
++        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, policy_.mode);
++        if (fd < 0) return false;
++        size_t done = 0;
++        while (done < data.size()) {
++            const ssize_t n = write(fd, data.data() + done, data.size() - done);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) break;
++            done += static_cast<size_t>(n);
++        }
++        const bool wrote = done == data.size();
++        if (wrote && policy_.exact) {
++            fchmod(fd, policy_.mode);
++            fsync(fd);
++        }
++        const bool closed = close(fd) == 0;
++        if (!wrote || !closed || rename(tmp.c_str(), path.c_str()) != 0) {
++            unlink(tmp.c_str());
++            return false;
++        }
++        return true;
++    }
++
++    bool exists(const std::string& path) override {
++        struct stat st;
++        return lstat(path.c_str(), &st) == 0;
++    }
++
++    void removeFile(const std::string& path) override { unlink(path.c_str()); }
++
++    void makeDir(const std::string& path) override { mkdir(path.c_str(), 0775); }
++
++    std::string canonical(const std::string& path) override {
++        if (path.empty()) return std::string();
++        char buf[PATH_MAX];
++        return realpath(path.c_str(), buf) ? std::string(buf) : std::string();
++    }
++
++    std::string getProperty(const char* key) override {
++        char v[PROPERTY_VALUE_MAX] = {};
++        property_get(key, v, "");
++        return v;
++    }
++
++    void setProperty(const char* key, const std::string& value) override { property_set(key, value.c_str()); }
++
++    // No compiler here: the launcher treats it as Ended::NotStarted.
++    bool spawn(const CompileJob& job) override {
++        (void)job;
++        return false;
++    }
++
++ private:
++    const FilePolicy policy_;
++};
++
++}  // namespace shade
++}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c b/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c
 new file mode 100644
 index 00000000000..cb6827769fc

@@ -73,9 +73,11 @@ bool raRepairOwner(const std::string& path);
 // A whole file Nano owns (arcade_controls_plan.md §6.2), written as raEditFile writes (no link
 // followed, replaced only once complete, a new file with its folder's owner): `may` is asked first
 // with whether the file is there and its text, and nothing is written when it says no (ECANCELED).
-// 0 or the errno. The caller holds kRaConfigLock.
+// 0 or the errno. The caller holds kRaConfigLock. `durable` false skips the file's own fsync: for a
+// batch the caller flushes once afterwards (writeMultitapOnce), where one fsync per file would hold the
+// lock for minutes on a card.
 int raReplaceFile(const std::string& path, const std::string& text,
-                  const std::function<bool(bool exists, const std::string& current)>& may);
+                  const std::function<bool(bool exists, const std::string& current)>& may, bool durable = true);
 // Deletes the file when `may` says yes to its text (ECANCELED otherwise); ENOENT when it is not there,
 // EINVAL for anything but a regular file. The caller holds kRaConfigLock.
 int raRemoveFileIf(const std::string& path, const std::function<bool(const std::string& current)>& may);
@@ -87,15 +89,24 @@ int raMakeDirLike(const std::string& path);
 // NanoHotkeys.cpp), across the home and overlay processes. Not held when the lock file cannot be
 // opened (host tests).
 inline constexpr const char* kRaConfigLock = "/data/system/gammaos-hotkeys.lock";
+// Held by the one provisioning run, of the home and overlay processes', that writes the multitap table,
+// from its first pass to its last: kRaConfigLock is let go between the passes (nanohotkeys::provision).
+inline constexpr const char* kMultitapLock = "/data/system/gammaos-multitap.lock";
+// kRaConfigLock's open file `fd` locked, waited for up to waitMs (polled); false when it stayed busy.
+bool raLockWithin(int fd, int waitMs);
 class RaConfigLock {
   public:
-    RaConfigLock();
+    RaConfigLock();   // waits as long as it takes: never on the render or input thread
+    // Waits up to waitMs; busy() when another run still held it then (the caller writes nothing).
+    explicit RaConfigLock(int waitMs, const char* path = kRaConfigLock);
+    bool busy() const { return mBusy; }
     ~RaConfigLock();
     RaConfigLock(const RaConfigLock&) = delete;
     RaConfigLock& operator=(const RaConfigLock&) = delete;
 
   private:
     int mFd = -1;
+    bool mBusy = false;
 };
 
 // Set by a move that put RetroArch's folder on the card, cleared once a RetroArch session after it
@@ -188,6 +199,55 @@ std::string coreOptFor(const std::string& cfgText, const std::string& cfgPath, c
 std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,
                                       const std::string& library,
                                       const std::function<std::string(const std::string&)>& raw);
+
+// ---- player_slots_plan.md section 15.1.3 (Q12): per-game multitap files, written once ----
+//
+// The shipped table (mods/retroarch-multitap/games.json, generated from libretro-database's users
+// field) names, per 3+ player game and core, the remap keys (input_libretro_device_pN) and/or core
+// options that plug in the adapter. Nano writes each game's file once and only where no file
+// exists yet: config/remaps/<core>/<game>.rmp and/or config/<core>/<game>.opt, holding those
+// keys merged over the user's core-level keys so the game file does not shadow them
+// (NanoRaConfig.cpp multitapText; a folder-level file is still shadowed, a known limit).
+// A user's own game file is never touched or merged into (a zero-length one counts as none: the
+// batch is flushed once at its end, so a power loss can leave one), and a file the user deletes
+// stays deleted: one migration per table hash and config folder records the run, so nothing is
+// written per launch or per connection, and a new table writes only its new games' files. The
+// files are written without a fsync each (a card would hold the config lock for minutes) and the
+// folders flushed once before the run is recorded. The whole table is some 1400 files, each a
+// synchronous folder write on a FAT or exFAT card, and a launch of a multi-disc game needs the
+// same lock: the caller has it written in passes of maxFiles and lets the lock go between them
+// (nanohotkeys::raMultitapInPasses).
+inline constexpr const char* kMultitapTable = "/system/etc/gammapad/retroarch-multitap.json";
+struct Multitap {
+    std::string table = kMultitapTable;   // the shipped table
+    std::string raConfig;                 // retroarch.cfg launches pass ("" = defaults); read as root reads it (raRawPath)
+    std::string defaultCfgDir = std::string(kRaDefSd) + "/config";
+    std::string sidecar;                  // the ownership sidecar (NanoOwnedFiles.h kOwnedFile)
+    bool retroarchRunning = false;        // it writes its settings when it closes
+    int maxFiles = 0;                     // files one call may write (kPart when more are left); 0 = all
+    int maxMs = 0;                        // and for how long it writes: at least one file, then none is begun
+                                          // past it (kPart too; the flush comes on top); 0 = no limit
+    // The memo of "recorded as of these files' state" (NanoRaConfig.cpp) trusts only files not changed
+    // for this many seconds; a test sets 0 (it cannot age a file's ctime).
+    int memoQuietSeconds = 2;
+};
+enum class MultitapRan : uint8_t {
+    kDone,        // ran now (written counts the files made); recorded
+    kAlreadyDone, // this table and folder recorded before: nothing written
+    kRunning,     // RetroArch is running: tried at the next provision
+    kRemapsOff,   // auto_remaps_enable=false or game_specific_options=false: the user's setting
+                  // wins; not recorded, so turning it back on gets the files
+    kNoTable,     // no readable table: nothing to do
+    kFailed,      // a file could not be written, or the sidecar cannot be read (nothing is written
+                  // then): tried again (existing files are skipped)
+    kPart,        // maxFiles (or maxMs' worth) written and recorded, more are left: call again (it reads everything
+                  // afresh, so the lock may be let go in between)
+};
+// The caller holds kRaConfigLock.
+MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why);
+// How many times writeMultitapOnce has read the table in full (and hashed it) in this process: what
+// the "already done" memo saves, observable by a test.
+uint64_t multitapTableReads();
 
 }  // namespace nanora
 }  // namespace android

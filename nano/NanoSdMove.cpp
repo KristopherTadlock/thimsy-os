@@ -2985,7 +2985,10 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                     // Labelled as the app's at once (a launch may end this process before the sync ends).
                     ok = sdAppMkdirs(appRoot, f.a.substr(0, f.a.find_last_of('/')), &made);
                     if (!made.empty()) sdRelabel(made, true, 60000);
-                    ok = ok && sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && nanobios::appFileWrite(f.a, t, run);
+                    // Through provisioning: a copy from before the player slots gets its players again.
+                    ok = ok && nanohotkeys::restoreSettings(f.a, t, [&]() {
+                        return sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && nanobios::appFileWrite(f.a, t, run);
+                    }, nanohotkeys::provisionState());
                     if (ok) {
                         restoredFiles++;
                         sdGrantsFrom(it.pkg, t, cardId, &grants);

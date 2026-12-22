@@ -71,6 +71,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 // DRM direct rendering subsystem (structs, variables, functions)
 #include "NanoBacklight.h"
 #include "NanoAbxy.h"
+
+#include "NanoSlots.h"   // padmerge56: runner ports/session (sections 7.8, 15.2)
 #include "NanoDeviceKeys.h"
 #include "NanoMenuDrm.h"
 #include "platform/seams/MonitorModes.h"
@@ -1015,7 +1017,8 @@ status_t NanoMenu::readyToRunSetup() {
                 // A turned layer (ORIENT): the Quick Menu is laid out on the turned size and drawn
                 // turned into the layer's targets, as the DRM-direct home draws its panel.
                 canvasturn::layoutSize(made.turnDeg, made.width, made.height, &mWidth, &mHeight);
-                nanoSetCanvasTurn(made.turnDeg, made.width, made.height);
+                nanoSetCanvasTurn(canvasturn::contentTurn(made.turnDeg, -made.homeTurnDeg),
+                                  made.homeTurnDeg, made.width, made.height);
                 ALOGD("NanoMenu: overlay layer with its own targets, %dx%d turned %d (laid out %dx%d, no SurfaceFlinger)",
                       made.width, made.height, made.turnDeg, mWidth, mHeight);
                 return NO_ERROR;
@@ -1303,6 +1306,16 @@ int parkedWakeFd(const prop_info* showPi, bool global) {
 bool NanoMenu::threadLoop() {
     ALOGD("NanoMenu: entering main loop");
     calibratingKeyClearStale();
+    {   // padmerge56 (section 7.8): a runner session an earlier Nano left (a crash) would keep
+        // gammapad treating the menus as a game; end it once, with the next seq.
+        char cur[PROPERTY_VALUE_MAX] = {};
+        property_get(nanoslots::kSessionProp, cur, "");
+        if (strstr(cur, ";runner:"))
+            property_set(nanoslots::kSessionProp, nanoslots::nextSessionValue(cur, "").c_str());
+    }
+    // review X1: the home (not the overlay beside a running app) with no app left ends the session of
+    // an app Nano launched; gammapad does not end one it did not start itself.
+    if (!mOverlayMode) appSessionEndIfNoApp();
 
     // GammaOS: Real-time boost for the render thread.
     //
@@ -1704,6 +1717,11 @@ bool NanoMenu::threadLoop() {
                 property_set("persist.gammaos.nano.qr_prepared", "0");
                 property_set("persist.gammaos.nano.qr_core", "");
             } else if (!qrRom.empty() && !qrCore.empty()) {
+                // padmerge56 (sections 7.8, 15.2): the runner session, so
+                // gammapad lets slots 2..8 through (not menu context). The
+                // device types come from RetroArch's remap chain, read by
+                // the runner itself (setDeviceTypeSource below).
+                runnerSessionStart("runner:libretro");
                 // GammaOS: Ensure rotation uniforms are set for the QR screens.
                 // The QR path runs before render(), which uploads the matrix
                 // every frame. Without this, the text shader's uRotation is
@@ -1912,6 +1930,11 @@ bool NanoMenu::threadLoop() {
                         if (sDrmGlRotation) {
                             runner.setRotationMatrix(sDrmRotMat);
                         }
+                        // The core's controller port devices from RetroArch's remap chain
+                        // (section 15.2): the runner finds the core's folders by the
+                        // library_name the core reports, and applies them after the game
+                        // loads, before the state does.
+                        runner.setDeviceTypeSource(retroarchConfigFile(), qrRom);
                         bool coreUp = runner.init(coreFile, romFile,
                                                   statePath, sramPath);
                         // Run the very first core frame under the sigsetjmp
@@ -1996,17 +2019,32 @@ bool NanoMenu::threadLoop() {
                                 // to the libretro core.
                                 for (int fd : mInputFds) {
                                     struct input_event ev;
+                                    // padmerge56 (section 15.2): slot N drains to port
+                                    // N-1; Back/chords are player 1's; a non-slot fd
+                                    // sends no game input while a slot exists, and
+                                    // with no slot every fd is port 0 (Q18).
+                                    const int player = fdPlayer(fd);
+                                    const bool anySlot = anySlotFd();
+                                    const int port = nanoslots::runnerPort(player, anySlot);
+                                    const bool backOk = nanoslots::runnerBackAllowed(player, anySlot);
+                                    runner.setCurrentPort(port);
                                     // A pad with only trigger axes (gammapad's virtual pad) gets its
                                     // L2/R2 presses from them (NanoTriggerKeys.h).
                                     while (nanotrig::readEvent(fd, &ev)) {
                                         nanoabxy::unswap(fd, ev);
                                         ssReleaseTaken(ev);
+                                        if (port < 0 &&
+                                            !(backOk && ev.type == EV_KEY &&
+                                              (ev.code == KEY_BACK ||
+                                               devkeys::current().isBack(ev.code))))
+                                            continue;   // drained and dropped
                                         if (ev.type == EV_KEY) {
                                             bool pressed = (ev.value != 0);
                                             // BACK: short-press toggles
                                             // overlay + handoff pause.
                                             // Long-press (3s) exits to XMB.
-                                            if (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) {
+                                            if (backOk &&
+                                                (ev.code == KEY_BACK || devkeys::current().isBack(ev.code))) {
                                                 if (pressed && !backWasDown) {
                                                     backPressStartMs =
                                                             elapsedRealtime();
@@ -2050,6 +2088,7 @@ bool NanoMenu::threadLoop() {
                                         } else if (ev.type == EV_ABS) {
                                             int trigSide = -1;
                                             int16_t trigPull = 0;
+                                            nanoslots::StickTarget stick;
                                             if (nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)) {
                                                 // The trigger's pull, for the cores that read L2/R2 as analog.
                                                 runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2
@@ -2060,23 +2099,17 @@ bool NanoMenu::threadLoop() {
                                             } else if (ev.code == ABS_HAT0Y) {
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_UP, ev.value < 0);
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_DOWN, ev.value > 0);
-                                            } else if (ev.code == ABS_X) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_LEFT,
-                                                    RETRO_DEVICE_ID_ANALOG_X, (int16_t)((ev.value - 128) * 256));
-                                            } else if (ev.code == ABS_Y) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_LEFT,
-                                                    RETRO_DEVICE_ID_ANALOG_Y, (int16_t)((ev.value - 128) * 256));
-                                            } else if (ev.code == ABS_RX) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
-                                                    RETRO_DEVICE_ID_ANALOG_X, (int16_t)((ev.value - 128) * 256));
-                                            } else if (ev.code == ABS_RY) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
-                                                    RETRO_DEVICE_ID_ANALOG_Y, (int16_t)((ev.value - 128) * 256));
+                                            } else if (nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)) {
+                                                // From the axis's own range, the right stick on ABS_Z/ABS_RZ
+                                                // where the pad's is bipolar (NR-5, nanoslots::stickEvent).
+                                                runner.setAnalog(0, stick.index, stick.id, stick.value);
                                             }
                                         }
                                     }
                                     if (qrCancelled) break;
                                 }
+                                runner.setCurrentPort(-1);   // onInputState reads ports directly
+                                qrSlotsRescan();   // slot fds that came or went (section 15.2)
                                 touchResync(-1, false);   // its touch events were consumed here: Nano's state from the devices
 
                                 // Long-press BACK (3s) exits to XMB -- but only before the
@@ -2232,6 +2265,9 @@ bool NanoMenu::threadLoop() {
                                                                   : "app_drawn timeout",
                                               (long long)postHandoff);
                                         runner.shutdown();
+                                        // NR-4: the runner session ends here, in the same write that starts
+                                        // the app's (the app is in front: its limit and idle slots from now).
+                                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
                                         mExitRequested = true;
                                         break;
                                     }
@@ -2473,6 +2509,7 @@ bool NanoMenu::threadLoop() {
                         commitLaunch(LaunchTuple().doLaunch("1"));
                         nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                         commitLaunch(LaunchTuple().retroarch("1"));
+                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));   // NR-4
                         mExitRequested = true;
                     }
             } else {
@@ -2486,6 +2523,7 @@ bool NanoMenu::threadLoop() {
     bool stockClocksApplied = false;
     int64_t bootCompletedDetectedMs = 0;
     while (!exitPending() && !mExitRequested) {
+        runnerSessionEnd();   // padmerge56: the runner is done (section 7.8); no-op when none ran
         mLoopIter++;   // an iteration that skips the draw decision (a park, screen-off) forces a frame after
         // Render-thread liveness for the watchdog. Bump the heartbeat once per loop
         // iteration (not only inside render()). EVERY intentional render-thread park
@@ -2582,6 +2620,11 @@ bool NanoMenu::threadLoop() {
                 // so a summon gives the overlay the pad at the chord itself, CU-W40-D3-1). In every
                 // parked case, the Control Center's included; Android has no feed, every call a no-op.
                 menuFeedPoll(true);
+                // A Left/Right step still pending (or identify still on) when the Quick Menu was closed
+                // under 700 ms after the press: nothing renders while parked, so extPadsTick (whose
+                // overlay-hidden branch sends the step and turns identify off) would not run again until
+                // the next raise (NM-4). Two flag tests while nothing is pending.
+                if (mExtPadStep.active || mExtPadsIdentifyOn) extPadsTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -3677,6 +3720,10 @@ bool NanoMenu::threadLoop() {
                     waitMs = std::min<int64_t>(waitMs, 1500);
                 }
                 if (ambiance) waitMs = std::min<int64_t>(waitMs, 50);
+                if (extPadsScreenOpen()) {  // pressed/vibrated checks, capped at 100 ms (10.5)
+                    extPadsTick();
+                    waitMs = std::min<int64_t>(waitMs, 100);
+                }
                 if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) {   // wake for mpAutoAdvance at the track's end
                     const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
                     if (dur > 0.0 && left > -1.0)
@@ -3825,7 +3872,12 @@ bool NanoMenu::threadLoop() {
             }
             // Custom global shaders: the compile driver's thread, once storage (GammaShader, the cache,
             // the browser's roots) is there (Linux; once per process; W40-D6c).
-            if (mStorageReady) shaderCompileStart();
+            // Where none runs (Android), a preset changed outside the menu's pick takes its own saved
+            // values here (one property read; 9.6).
+            if (mStorageReady) {
+                shaderCompileStart();
+                shaderPresetWatch();
+            }
 
             // GammaOS Nano: the Display Settings brightness row writes nano's own backlight level
             // (persist.gammaos.nano.brightness), because nano drives the panel itself and only
@@ -4578,6 +4630,8 @@ bool NanoMenu::threadLoop() {
         }
     }
 
+    fireHeldLaunchTrigger();   // review X1: an app start still waiting for gammapad's answer goes before the process does
+
     // The gamelist edits handed over above, written before the process goes. A card a computer is copying
     // to can hold one write for half a minute: after 10 s it is given up (the gamelist stays as it was, the
     // plays it carried stay claimed for the next Nano to count) rather than keep the exiting home around.
@@ -4753,6 +4807,11 @@ bool NanoMenu::frameTicksPending() {
     { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
     if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
+    // External Controllers: frames only while a row light fades or a Vibrate
+    // answer is awaited; a still screen idles (player_slots_plan.md 10.5).
+    if (extPadsScreenOpen() &&
+        extpads::frameTicks(true, mExtPadLights, mExtPadVibrateUntilMs,
+                            (int64_t)android::uptimeMillis())) return true;
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
     if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
     if (nanoseam::monitormodes::busy()) return true;                                     // monitorOutputTick

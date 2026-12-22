@@ -255,12 +255,29 @@ const char* NanoMenu::menuYAction() const {
         case MUSIC_FOLDER: return it.kind == PS3_MUSIC_FOLDER_ROW ? "Remove" : nullptr;
         case PHOTO_FOLDER: return it.kind == PS3_PHOTO_FOLDER_ROW ? "Remove" : nullptr;
         case VIDEO_FOLDER: return it.kind == PS3_VIDEO_FOLDER_ROW ? "Remove" : nullptr;
+        case EXT_PADS: {  // Vibrate, only on a controller row with a motor (10.4)
+            if (it.padId < 0) return nullptr;   // Merge Controllers and the note rows are no controller's
+            for (const extpads::Pad& p : mExtPads)
+                if (p.id == it.padId && !p.builtIn)
+                    return extpads::yActionLabel(EXT_PADS, extpads::RowKind::Controller,
+                                                 p.canVibrate, false);
+            return nullptr;  // Merge, built-in and note rows
+        }
+        case EXT_PAD_PICK: {
+            for (const extpads::Pad& p : mExtPads)
+                if (p.id == mExtPadId && !p.builtIn)
+                    return extpads::yActionLabel(EXT_PAD_PICK, extpads::RowKind::Note,
+                                                 false, p.canVibrate);
+            return nullptr;
+        }
         default: return nullptr;
     }
 }
 
 // The XMB theme's prompt for menuYAction: the Y glyph and its label on a dark pill, centred at the
-// foot of the visible frame, over the list rows there. Not a touch target: rows under it keep their
+// foot of the visible frame, over the list rows there. Not a touch target, except on External
+// Controllers and its picker, where a tap on the pill is Y (Vibrate) so touch alone can reach
+// it in Dual Screen (player_slots_plan.md 10.2/10.6): rows under it keep their
 // taps.
 void NanoMenu::drawXmbYPrompt() {
     const char* label = xmbHomeTouch() ? menuYAction() : nullptr;
@@ -282,6 +299,8 @@ void NanoMenu::drawXmbYPrompt() {
     refreshFaceButtonPrefs();
     drawFaceGlyph(2, left + glyphR, y, glyphR, lw, ap);
     drawText(label, left + glyphR * 2.0f + gap, y - 0.45f * textH, fs, 1.0f, 1.0f, 1.0f, 0.95f * ap);
+    if (extPadsScreenOpen())
+        touchButtonZone(BTN_WEST, {left - pad, y - h * 0.5f, groupW + pad * 2.0f, h});
 }
 
 // ---- Native folder picker ----

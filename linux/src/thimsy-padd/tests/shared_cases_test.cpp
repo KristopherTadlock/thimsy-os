@@ -19,7 +19,7 @@
 //   back_release      Back let go after held (devkeys::backRelease, nano/NanoDeviceKeysRules.h,
 //                     the one copy Android's Nano and padd compile): the rule, and Back through the layer
 // And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
-// nano/test/fixtures/players/cases.json through the Router;
+// tests/traces/players/plan_v1_cases.json through the Router (core/PadPlanV1.h);
 // and the drivers' code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json through the
 // hotkey layer and the mirror.
 // Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
@@ -462,9 +462,10 @@ TEST(SharedCases, BackRelease) {
     EXPECT_GE(longPress, 1);
 }
 
-// ---- players and Merge Controllers: nano/test/fixtures/players/cases.json ----
+// ---- players and Merge Controllers: tests/traces/players/plan_v1_cases.json ----
 //
-// The cases Nano's NanoPadMerge_test runs on nano/NanoPadMerge.h, here through the daemon's Router:
+// The cases of the plan before the player slots (core/PadPlanV1.h; the owner56-1 plan's are
+// nano/test/fixtures/players/cases.json, for the Router's move to it), through the daemon's Router:
 // the mirrors it asks the host to make and take away, the pads it merges into Thimsy Gamepad, the
 // numbers it gives and the keys it publishes (sys.thimsy.padd.pads among them). A case's "merge" step
 // is the player's row (persist.gammaos.gamepad.merge_external) and its "assign" step a request in
@@ -476,13 +477,19 @@ TEST(SharedCases, BackRelease) {
 
 namespace {
 
+// tests/traces/players/plan_v1_cases.json: the plan padd still follows (core/PadPlanV1.h).
+std::string playersFile() {
+    const char* d = getenv("THIMSY_PADD_TRACES");
+    return std::string(d ? d : "traces") + "/players/plan_v1_cases.json";
+}
+
 const Value& players() {
     static Value doc;
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
         std::string text, err;
-        if (!thimsy::readFile(fixturesDir() + "/players/cases.json", &text) || !thimsy::json::parse(text, &doc, &err)) {
+        if (!thimsy::readFile(playersFile(), &text) || !thimsy::json::parse(text, &doc, &err)) {
             doc = Value();
         }
     }
@@ -540,7 +547,7 @@ PadSpec arcSpec() {
 }  // namespace
 
 TEST(SharedCases, PlayersThroughTheRouter) {
-    ASSERT_TRUE(players().isObject()) << fixturesDir() << "/players/cases.json";
+    ASSERT_TRUE(players().isObject()) << playersFile();
     int steps = 0;
     // The display mode Nano's External Display row writes (persist.gammaos.display.mode); none of
     // them may change a step's answer.
@@ -641,20 +648,20 @@ TEST(SharedCases, PlayersThroughTheRouter) {
 }
 
 // The one Merge Controllers key and its default (on), as padd reads it before any pad is placed; the
-// retired persist.gammaos.gamepad.merge is never read. A request already in sys.thimsy.padd.assign
-// when padd starts is not acted on.
+// older persist.gammaos.gamepad.merge counts while it is unset (padmerge::mergeStored). A request
+// already in sys.thimsy.padd.assign when padd starts is not acted on.
 TEST(SharedCases, TheMergeKey) {
     int run = 0;
     for (const Value& c : players()["merge_on"].elements()) {
         PlanHost host;
         host.store[thimsy::padd::kMergeKey] = c["value"].asString();
-        host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();  // retired: never read
+        host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();
         Router router(arcSpec(), &host);
         router.begin(0);
         EXPECT_EQ(router.merging(), c["want"].asBool()) << c["value"].asString();
         ++run;
     }
-    EXPECT_GE(run, 7);
+    EXPECT_GE(run, 10);
     PlanHost host;
     host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, 0, 2);
     Router router(arcSpec(), &host);
