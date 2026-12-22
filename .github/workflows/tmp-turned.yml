@@ -62,3 +62,8 @@ jobs:
         run: |
           n=$(basename "$(ls -d /sys/class/drm/card*-Virtual-* | head -1)" | cut -d- -f1); n=${n#card}
           docker run --privileged -v /dev:/dev -v /sys:/sys -v "$GITHUB_WORKSPACE:/src:ro" -v ~/mesa:/opt/t -e CARD=$n gputest:1 bash /src/.github/tmp-turned/run.sh
+      - name: RetroArch
+        if: always()
+        run: |
+          n=$(basename "$(ls -d /sys/class/drm/card*-Virtual-* | head -1)" | cut -d- -f1); n=${n#card}
+          docker run --privileged -v /dev:/dev -v /sys:/sys -v "$GITHUB_WORKSPACE:/src:ro" -v ~/mesa:/opt/t -e CARD=$n gputest:1 bash /src/.github/tmp-turned/ra.sh

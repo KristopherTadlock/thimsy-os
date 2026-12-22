@@ -51,6 +51,9 @@ EXPECTED_PATCHES = {
         ("gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers/drm_gfx.c",
          "gfx/drivers_context/drm_ctx.c"), "CU-DUAL-8"),
     "0006-command-THIMSY_ROTATION.patch": ("command.c", "ORIENT-APP-3"),
+    "0007-drm-the-hook-turns-the-picture.patch": (
+        ("command.c", "gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers_context/drm_ctx.c",
+         "gfx/video_driver.c", "input/input_driver.c", "retroarch.c"), "CU-TURN-5"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -148,6 +151,36 @@ class Patches(unittest.TestCase):
         self.assertEqual(hunks[0][4][0], " static void command_parse_sub_msg(command_t *handle, const char *tok)")
         # The verb the stage passes on (thimsy-stage's validRaCommand: upper-case name, ASCII args).
         self.assertRegex("THIMSY_ROTATION 3", r"^[A-Z0-9_]+ [ -~]*$")
+
+    def test_the_hook_turns_the_picture(self):
+        # CU-TURN-5: the turn is asked for before the connector is read, only where video_rotation turns
+        # something, and taken back before the descriptor is closed; the values are the hook's.
+        name = "0007-drm-the-hook-turns-the-picture.patch"
+        added = self.added(name)
+        header = read(LINUX / "src" / "libthimsy-plane" / "include" / "thimsy" / "plane.h")
+        for value in re.findall(r"(?m)^#define THIMSY_TURN_\w+ +\d$", added):
+            self.assertIn(re.sub(" +", " ", value), header)
+        for symbol in re.findall(r'"(thimsy_plane_\w+)"', added):
+            self.assertRegex(header, r"\b%s\(" % symbol)
+        self.assertIn("thimsy_turned || thimsy_turn_failed || rotation == 0 || !panel", added)
+        files = dict(parse_patch(read(PATCHES / name)))
+        ctx = ["\n".join(ln[1:] for ln in body if ln[0] in " +") for *_, body in files["gfx/drivers_context/drm_ctx.c"]]
+        (init,) = [h for h in ctx if "drm_thimsy_turn_begin(fd);" in h]
+        self.assertLess(init.index("drm_thimsy_turn_begin(fd);"), init.index("drm_get_resources(fd)"))
+        (free,) = [h for h in ctx if "drm_thimsy_turn_end(drm->fd, false);" in h]
+        self.assertLess(free.index("drm_restore_crtc();"), free.index("drm_thimsy_turn_end(drm->fd, false);"))
+        # The way back: every failure of the mode set reads the output again and starts over, once.
+        self.assertIn("   if (gfx_ctx_drm_unturn(drm))\n      goto again;", added)
+        self.assertIn("drm_thimsy_turn_end(g_drm_fd, true);", added)
+
+    def test_what_lies_on_its_side_is_left_out(self):
+        # Where RetroArch turns the picture itself: widgets, messages and input overlays, by the rotation in
+        # force, so the launcher writes none of the user's three settings.
+        files = dict(parse_patch(read(PATCHES / "0007-drm-the-hook-turns-the-picture.patch")))
+        for path, want in (("retroarch.c", "+       && settings->uints.video_rotation == 0"),
+                           ("gfx/video_driver.c", "+         && settings->uints.video_rotation == 0;"),
+                           ("input/input_driver.c", "+         || settings->uints.video_rotation != 0")):
+            self.assertIn(want, [ln for *_, body in files[path] for ln in body], path)
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")

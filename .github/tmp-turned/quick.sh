@@ -64,7 +64,7 @@ for v in 2 3; do
 done
 PKG_CONFIG_PATH=/opt/t/lib/pkgconfig make -C $R/linux/src/libthimsy-plane -j4 O=/w/plane all
 cp /w/plane/rel/libthimsy-plane.so /opt/s/
-gcc -shared -fPIC -Wall -o /opt/s/panel.so $R/.github/tmp-turned/panel.c $(pkg-config --cflags libdrm)
+gcc -shared -fPIC -Wall -o /opt/s/panel.so $R/.github/tmp-turned/panel.c -I$R/.github/tmp-turned $(pkg-config --cflags libdrm)
 D="$(pkg-config --cflags libdrm)"
 gcc -g -Wall -o /opt/s/probe2 $R/.github/tmp-turned/probe.c $D -I/opt/s/include -L/opt/s/lib -lSDL2 -ldrm -ldl
 gcc -g -Wall -DUSE_SDL3 -o /opt/s/probe3 $R/.github/tmp-turned/probe.c $D -I/opt/s/include -L/opt/s/lib -lSDL3 -ldrm -ldl
