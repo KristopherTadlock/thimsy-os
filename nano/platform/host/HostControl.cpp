@@ -41,14 +41,17 @@ std::mutex gDisplayMu;
 DisplayConfig gDisplay;
 
 std::mutex gFrameMu;          // the barrier, grants, capture and quit state
-std::condition_variable gFrameCv;
+// Never destroyed, as every object below that has a destructor: the detached control thread reads
+// them until the process has ended, also after main has returned (a quit sent as Nano exits).
+std::condition_variable& gFrameCv = *new std::condition_variable;
 uint64_t gPresents = 0;
 bool gBarrier = false;
 uint64_t gGrants = 0;
 bool gQuitting = false;
-std::string gCapturePath;
-std::function<void()> gQuitHandler;
-std::function<bool(uint16_t, uint16_t, int32_t)> gFeedHandler;   // guarded by gFrameMu
+std::string& gCapturePath = *new std::string;
+std::function<void()>& gQuitHandler = *new std::function<void()>;
+std::function<bool(uint16_t, uint16_t, int32_t)>& gFeedHandler =   // guarded by gFrameMu
+        *new std::function<bool(uint16_t, uint16_t, int32_t)>;
 int64_t gNextVblankUs = 0;    // the pacer's next deadline (render thread only)
 
 int64_t monotonicUs() {

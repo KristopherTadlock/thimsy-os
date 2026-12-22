@@ -149,6 +149,18 @@ TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPictureWithFlips) {
     }
 }
 
+// nanoSetCanvasTurn leaves the identity only with neither a turn nor a flip.
+TEST(CanvasTurn, AFlipAloneTakesTheMatrix) {
+    EXPECT_FALSE(ct::takesCanvasMatrix(0, false, false));
+    EXPECT_FALSE(ct::takesCanvasMatrix(360, false, false));
+    EXPECT_FALSE(ct::takesCanvasMatrix(45, false, false));   // not a turn
+    EXPECT_TRUE(ct::takesCanvasMatrix(0, true, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(0, false, true));
+    EXPECT_TRUE(ct::takesCanvasMatrix(90, false, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(180, false, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(270, true, true));
+}
+
 // A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
 // itself, so nanoSetCanvasTurn takes it instead of leaving the identity.
 TEST(CanvasTurn, AFlipWithNoTurnIsTheMirror) {
