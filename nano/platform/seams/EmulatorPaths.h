@@ -130,9 +130,9 @@ bool romSeedWriterOnPlatform(const std::string& package);
 // Linux (SYNC54 slice 2): the definition's config.main for the writers whose file format the
 // Linux build shares -- Flycast's emu.cfg (Dreamcast.ContentPath) and PPSSPP's ppsspp.ini
 // (PinnedPaths/CurrentDirectory) -- and Joey64's launcher DataStore under its config.home
-// (CU-JOEY64-LINUX-5); "" for every other writer, so the Android-only writers (M64Plus FZ's
-// library, SeedlessDS, YabaSanshiro 2, ARMSX2, Dolphin, Azahar, WatermelonDS) are inert on
-// Linux until a package and a writer for it exist.
+// (CU-JOEY64-LINUX-5); "" for every other writer, so those are inert on
+// Linux: ARMSX2, Dolphin, Azahar and WatermelonDS have no Linux build, Mupen64Plus has no
+// library file like M64Plus FZ's, and the Linux SeedlessDS and YabaSanshiro 2 have no library.
 // RetroArch stays "" everywhere (the menu's, through Launcher::retroarchFiles). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
 // CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
@@ -143,7 +143,8 @@ bool romSeedPlainFolders(const std::string& package);
 // A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 // app_metadata.xml, set before its settings so its first start does not reset them);
 // "" when this platform has none. The firmware's: that Android file. Linux and the host:
-// "" (YabaSanshiro 2's Linux frontend keeps no app_metadata.xml: its settings are yaba.ini).
+// "" (YabaSanshiro 2's Linux frontend keeps no app_metadata.xml: its settings are
+// yabasanshiro2.ini).
 std::string romSeedVersionNoteFile(const std::string& package);
 // What the seeding waits for after a cold boot, where the home starts before storage is up: true
 // once the folders it reads and the settings files it writes can be trusted. One look, no wait: the
