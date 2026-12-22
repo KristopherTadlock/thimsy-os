@@ -112,6 +112,57 @@ void tp_turn_uv(int degrees, uint32_t out_w, uint32_t out_h, float m[9]) {
     m[8] = 1.0f;
 }
 
+int tp_turn_shot_box(int degrees, uint32_t mode_w, uint32_t mode_h, const uint64_t rect[8], tp_turn_box* out) {
+    tp_turn_box b;
+    int64_t x0 = (int64_t)rect[4], y0 = (int64_t)rect[5];
+    int64_t x1 = x0 + (int64_t)rect[6], y1 = y0 + (int64_t)rect[7];
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int64_t)mode_w) x1 = (int64_t)mode_w;
+    if (y1 > (int64_t)mode_h) y1 = (int64_t)mode_h;
+    if (x1 <= x0 || y1 <= y0) return 0;
+    b.x = x0;
+    b.y = y0;
+    b.w = x1 - x0;
+    b.h = y1 - y0;
+    *out = tp_turn_box_map(degrees, (int64_t)mode_w, (int64_t)mode_h, b);
+    return 1;
+}
+
+/* tp_turn_uv's map from the shot to the mode (as a fraction of it), then the plane's scale from
+ * the mode's pixels to the source's: a panel pixel px inside CRTC shows the source at
+ * SRC_X + (px - CRTC_X) * SRC_W / CRTC_W. */
+void tp_turn_shot_uv(int degrees, uint32_t mode_w, uint32_t mode_h, uint32_t src_w, uint32_t src_h,
+                     const uint64_t rect[8], float m[9]) {
+    const uint32_t out_w = tp_turn_swaps(degrees) ? mode_h : mode_w;
+    const uint32_t out_h = tp_turn_swaps(degrees) ? mode_w : mode_h;
+    const double sx = (double)(int64_t)rect[0] / 65536.0, sy = (double)(int64_t)rect[1] / 65536.0;
+    const double sw = (double)rect[2] / 65536.0, sh = (double)rect[3] / 65536.0;
+    const double dx = (double)(int64_t)rect[4], dy = (double)(int64_t)rect[5];
+    const double dw = (double)rect[6], dh = (double)rect[7];
+    double ku, ou, kv, ov;
+    float r[9];
+    tp_turn_uv(degrees, out_w, out_h, r);
+    if (src_w == 0 || src_h == 0 || dw <= 0.0 || dh <= 0.0) {
+        memcpy(m, r, sizeof(r));
+        return;
+    }
+    /* u_src = ku * u_mode + ou, v_src = kv * v_mode + ov, each as a fraction of the source. */
+    ku = (double)mode_w * sw / (dw * (double)src_w);
+    ou = (sx - dx * sw / dw) / (double)src_w;
+    kv = (double)mode_h * sh / (dh * (double)src_h);
+    ov = (sy - dy * sh / dh) / (double)src_h;
+    m[0] = (float)(ku * r[0]);
+    m[3] = (float)(ku * r[3]);
+    m[6] = (float)(ku * r[6] + ou);
+    m[1] = (float)(kv * r[1]);
+    m[4] = (float)(kv * r[4]);
+    m[7] = (float)(kv * r[7] + ov);
+    m[2] = 0.0f;
+    m[5] = 0.0f;
+    m[8] = 1.0f;
+}
+
 int tp_turn_mode_name(const char* in, char* out, unsigned cap) {
     unsigned w = 0, h = 0;
     int used = 0;

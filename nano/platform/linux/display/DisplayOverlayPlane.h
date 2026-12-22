@@ -36,7 +36,9 @@
 //     sys.gammaos.shader.status, sys.thimsy.shader.reason, sys.gammaos.renderengine.active,
 //     sys.gammaos.shader.crop.state, sys.gammaos.shader.custom.target_now) and passes `path` to the
 //     stage; with no hook by launch.json's first_frame_timeout_s it publishes `none` (overlay.md 4.5);
-//   - Follow Screen over the game (W40-D12b): asks the hook for samples of the game's frame (`sample`),
+//   - the Screenshot tile (parity-09): asks the hook for one picture of the game's panel (`shot`),
+//     hands its fd to the writer (Screenshot.cpp) on a worker thread, drops a shot unanswered in 3 s;
+//   Follow Screen over the game (W40-D12b): asks the hook for samples of the game's frame (`sample`),
 //     maps them (`samples` + a memfd) and turns them into the LEDs' colour (OverlayRgbFollow.h).
 //
 // The protocol is reimplemented here from overlay.md 2A.3 and the hook's documented lines (I5: Nano's
@@ -91,6 +93,7 @@ constexpr const char kRenderEngineKey[] = "sys.gammaos.renderengine.active";
 constexpr const char kCropStateKey[] = "sys.gammaos.shader.crop.state";
 constexpr const char kTargetNowKey[] = "sys.gammaos.shader.custom.target_now";
 
+constexpr int kShotTimeoutMs = 3000;          // parity-09: no `shot` answer in this long, it is dropped
 constexpr int kHeartbeatMs = 500;             // overlay.md section 8, guard 2
 constexpr int kStuckMs = 1500;                // a frame's fence pending this long stops the heartbeat
 constexpr int kDefaultFirstFrameTimeoutS = 10;  // overlay.md 4.5's first_frame_timeout_s default
@@ -115,7 +118,7 @@ enum class Alpha { Premult, Straight, Opaque };
 enum class Path { Unknown, A, B, C, D, None };
 
 // The lines Nano reads (hook -> overlay).
-enum class Kind { Unknown, Hello, Buffers, Alloc, Use, Release, Shown, Hidden, Path, Frozen, Shader, Grid, Target, Samples };
+enum class Kind { Unknown, Hello, Buffers, Alloc, Use, Release, Shown, Hidden, Path, Frozen, Shader, Grid, Target, Samples, Shot };
 
 struct Msg {
     Kind kind = Kind::Unknown;
@@ -130,6 +133,7 @@ struct Msg {
     Alpha alpha = Alpha::Premult;   // buffers, alloc
     std::vector<uint64_t> mods;     // alloc
     int version = 0, pid = 0;       // hello
+    int shotId = 0;                 // shot: the counter requestShot sent; text is the failure's why
     std::string text;        // path, shader, grid, target: the words after the verb
 };
 
@@ -146,6 +150,7 @@ Path pathOf(const std::string& text);   // the first word of a `path` line's tex
 std::string buffersLine(int first, int n, uint32_t format, uint64_t modifier, uint32_t w, uint32_t h,
                         uint32_t pitch, Alpha alpha);
 std::string frameLine(int idx);
+std::string shotLine(int id);   // `shot <n>` (parity-09)
 
 // The form Nano renders a frame in (2A.3, "As written in O2"): (a) and (b) the buffers' own form,
 // (c) premultiplied (the hook's quad blends ONE, ONE_MINUS_SRC_ALPHA), (d) opaque over the frozen
@@ -300,6 +305,11 @@ struct Options {
     // Follow Screen over the game (W40-D12b), or none: the link thread asks the hook for samples and
     // hands it the `samples` maps (main_linux: the Linux seam's; tests: fakes).
     std::shared_ptr<overlayfollow::GameFollow> follow;
+    // The Screenshot tile's picture (parity-09): takes ownership of fd (a sealed memfd of RGBA8888
+    // rows). Called on the link thread; it must not block (the default writes on a worker thread).
+    // Empty: the default writer (Screenshot.cpp) in the overlay process, nothing in tests that do
+    // not set it -- the fd is then closed and the shot logged.
+    std::function<void(int fd, uint32_t w, uint32_t h, uint32_t stride)> shotSink;
 };
 
 class PlaneLayer {
@@ -331,6 +341,11 @@ class PlaneLayer {
     // `show`, `hide`, `pause on`, `pause off`, in order with the frames; false with no hook connected.
     // `hide` drops every frame not yet sent.
     bool sendVerb(const std::string& verb);
+    // The Screenshot tile (parity-09): ask the hook for one picture of the game's panel. Any
+    // thread, never blocks. false (logged) with no hook, or while a shot is already pending: one
+    // at a time, as a second `screencap` would race on Android. The answer goes to Options::shotSink.
+    bool requestShot();
+    bool shotPending() const;
     // The layer's state after each change of the Book (OverlayLayer.cpp): the heartbeat runs while
     // either holds, and a new hook connection is told them again.
     void setActivity(bool shown, bool gated);
@@ -393,6 +408,9 @@ class PlaneLayer {
     bool relayout_ = false;       // the link thread restarts the overlay once neither shown nor gated
     Size carried_;                // carriedSize()
     bool stageFailLogged_ = false;
+    int shotNextId_ = 1;          // parity-09
+    int shotPendingId_ = 0;       // 0: none
+    int64_t shotDeadlineMs_ = 0;
 
     // Render thread only.
     std::unique_ptr<Gpu> gpu_;
@@ -408,6 +426,9 @@ bool overlayProcess();
 // The plane of this process, or null (OverlayLayer.cpp).
 PlaneLayer* processPlane();
 GpuFactory processGpuFactory();
+// The process plane's requestShot(), for the Control Center seam (ControlCenter.cpp): false with
+// no plane (no hook, single panel) or a shot already pending.
+bool requestShot();
 // Stops the process's plane (the socket file goes) and forgets it: the overlay is ending, or a test.
 void stopOverlayProcess();
 
