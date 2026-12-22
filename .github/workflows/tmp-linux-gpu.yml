@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Mesa (softpipe), the loader, both SDLs and the GPU pack
+      - name: Mesa (Panfrost, PanVK), the loader, both SDLs and the GPU pack
         run: |
           set -eux
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h / /mnt || true
@@ -26,21 +26,22 @@ jobs:
           git -C $GITHUB_WORKSPACE archive --format=tar.gz --prefix=nano-$GITHUB_SHA/ -o /dl/thimsy-src/nano-$GITHUB_SHA.tar.gz HEAD:nano
           printf 'sha256  %s  nano-%s.tar.gz\n' "$(sha256sum /dl/thimsy-src/nano-$GITHUB_SHA.tar.gz | cut -d' ' -f1)" "$GITHUB_SHA" > /dl/thimsy-src/hash/thimsy-nano/thimsy-nano.hash
           python3 $L/tools/defconfig.py --build thimsy_v8_0_release --out /build/d
-          # softpipe: no LLVM to build
-          sed -i '/PANFROST/d' /build/d; printf '%s\n' BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y BR2_PACKAGE_THIMSY_GPU_PACK=y BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y >> /build/d
           sed -i 's#^\(BR2_GLOBAL_PATCH_DIR=".*\)"$#\1 /dl/thimsy-src/hash"#' /build/d
-          make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; grep 'GPU_PACK\|VULKAN\|WAYLAND' $O/.config
+          make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; python3 $L/tools/defconfig.py --verify-config /build/d $O/.config; grep 'GPU_PACK\|VULKAN\|WAYLAND' $O/.config
           for i in $(seq 20); do make -C $O mesa3d-source > /build/src.log 2>&1 && break; tail -3 /build/src.log; sleep 60; done; ls -l $O/../dl/mesa3d $B/dl/mesa3d /dl 2>/dev/null || true
-          ( while sleep 300; do date; grep -h '>>>' /build/log | tail -1; done ) & W=$!
+          ( while sleep 300; do date; grep -h '>>>' /build/log | tail -1; df -h / | tail -1; done ) & W=$!
           rc=0; make -C $O mesa3d vulkan-loader thimsy-sdl2 thimsy-sdl3 thimsy-gpu-pack > /build/log 2>&1 || rc=$?; kill $W || true
           [ $rc = 0 ] || { tail -150 /build/log; exit $rc; }
           R=/build/root; mkdir -p $R; for p in mesa3d vulkan-loader thimsy-sdl2 thimsy-sdl3; do rsync -a $O/per-package/$p/target/ $R/; done
           H=$O/per-package/thimsy-gpu-pack/host; RE=$(ls $H/bin/aarch64-*-readelf | head -1)
           for v in 2 3; do echo "SDL$v"; $RE -Ws $R/usr/lib/libSDL$v*.so.0 | grep 'KMSDRM_Thimsy_VulkanLetGo\|Vulkan_CreateSurface'; done
           du -sh $R/usr/share/vulkan/* ; ls -lL $R/usr/lib/libgallium*
+          ls -lL $R/usr/lib/libvulkan*; cat $R/usr/share/vulkan/icd.d/*.json; $RE -d $R/usr/lib/libvulkan_panfrost.so | grep NEEDED
+          python3 $L/board/common/post-image.d/lib/gpu_check.py $R panfrost; echo "gpu_check: $?"
           # The recipe's own hook, on that root.
           make -s -C $O printvars VARS=THIMSY_GPU_PACK_FINALIZE TARGET_DIR=$R HOST_DIR=$H | tee /build/pv
           sed -n '/^THIMSY_GPU_PACK_FINALIZE=/,$p' /build/pv | sed 's/^THIMSY_GPU_PACK_FINALIZE=//' > /build/hook.sh; cat /build/hook.sh; grep -c gpu_pack.py /build/hook.sh
           export SOURCE_DATE_EPOCH=1700000000; mkdir -p $O/images; bash -eux /build/hook.sh
-          P=$O/build/thimsy-gpu-pack-work/gpu-swrast; find $P $R/usr/share/vulkan -type f 2>/dev/null | sort; ls -l $P/usr/lib/libgallium* $O/images/gpu-swrast.erofs
-          test ! -e $R/usr/share/vulkan; test -z "$($RE -S $P/usr/lib/libgallium*.so | grep '\.symtab\|\.debug_')"; $RE -Ws --dyn-syms $P/usr/lib/libEGL.so.1 | grep -c eglGetDisplay
+          P=$O/build/thimsy-gpu-pack-work/gpu-panfrost; find $P -type f | sort; ls -l $P/usr/lib/lib* $O/images/gpu-*.erofs; find $R/usr/share/vulkan || true
+          n=0; for f in $P/usr/lib/libgallium*.so $P/usr/lib/libvulkan_panfrost.so; do $RE -SW $f | grep '\.symtab\|\.debug_' && n=1; done; echo "unstripped: $n"
+          test $n = 0; test -z "$(find $R/usr/share/vulkan ! -type d 2>/dev/null)"; test ! -e $P/usr/share/vulkan/registry; echo ALL PASSED
