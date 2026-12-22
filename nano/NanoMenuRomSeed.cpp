@@ -243,50 +243,9 @@ std::set<std::string> grantedOf(const std::string& pkg) {
     return offeredOf(pkg);
 }
 
-// The settings file of a writer whose file the device finds (Flycast's emu.cfg, PPSSPP's ppsspp.ini, RetroArch's
-// default config): "" when there is none.
+// The settings file of a writer: RetroArch's default config, found through the platform's launcher; every other
+// writer's is the platform's (the EmulatorPaths seam). "" when there is none.
 std::string seedFileOf(const std::string& pkg) {
-    // Linux's Flycast/PPSSPP files are their definitions' (the EmulatorPaths seam, SYNC54
-    // slice 2); the firmware answers "" for both and the apps' own settings are read below.
-    if (pkg == nanoromseed::kFlycastPkg || pkg == nanoromseed::kPpssppPkg) {
-        const std::string seam = nanoseam::romSeedSettingsFile(pkg);
-        if (!seam.empty()) return seam;
-    }
-    if (pkg == nanoromseed::kFlycastPkg) {
-        // Flycast's emu.cfg is in its home folder (home_directory, on the card when the emulator
-        // files are kept there), reached through the raw mount as RetroArch's config is. A file
-        // that is not there yet is waited for, never made: Flycast writes it when it closes.
-        // home_directory is Flycast's word (its own prefs): its folder is resolved and used
-        // only on shared storage or a card's raw mount, so root edits no emu.cfg elsewhere
-        // and follows no link Flycast planted on the way (review 52).
-        std::string prefs;
-        const std::string home = flycastHomeAt(std::string(), &prefs);
-        if (home.empty()) return std::string();
-        char real[PATH_MAX];
-        if (realpath(nanora::raRawPath(home).c_str(), real) == nullptr) return std::string();
-        const std::string r = nanora::raRawPath(real);
-        // A volume's root itself (Flycast's home at the top of the storage) has no slash after it.
-        const std::string rs = r + "/";
-        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
-        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;   // a volume in it
-        if (!shared && !card) return std::string();
-        return r + "/" + nanoromseed::kFlycastCfgName;
-    }
-    if (pkg == nanoromseed::kPpssppPkg) {
-        // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt; "" for one picked through
-        // Android, a content:// address Nano does not edit), resolved and used only on shared
-        // storage or a card's raw mount, as Flycast's. Never made: PPSSPP writes it.
-        const std::string stick = ppssppMemstickAt(std::string());
-        if (stick.empty()) return std::string();
-        char real[PATH_MAX];
-        if (realpath(nanora::raRawPath(stick).c_str(), real) == nullptr) return std::string();
-        const std::string r = nanora::raRawPath(real);
-        const std::string rs = r + "/";
-        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
-        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;
-        if (!shared && !card) return std::string();
-        return r + nanoromseed::kPpssppIniRel;
-    }
     if (pkg == nanoromseed::kRetroarchPkg) {
         // RetroArch's default config; the one its launches pass when that is another (its folder
         // on the card) is seedMoreFilesOf's (romseed53: build 52 seeded only the config launches
@@ -297,8 +256,8 @@ std::string seedFileOf(const std::string& pkg) {
         if (!f.ready || f.defaultConfig.empty()) return std::string();
         return f.raw ? f.raw(f.defaultConfig) : f.defaultConfig;
     }
-    // A fixed settings file is the platform's (the EmulatorPaths seam): Android's /data/data/...
-    // paths live in the firmware's table, Linux answers "" for the Android-only writers.
+    // Android's files, Flycast's home and PPSSPP's memory stick are the firmware's; Linux's are its
+    // definitions', and "" for the Android-only writers.
     return nanoseam::romSeedSettingsFile(pkg);
 }
 

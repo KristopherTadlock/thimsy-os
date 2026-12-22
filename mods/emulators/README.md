@@ -35,6 +35,9 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   `/usr/share/thimsy/joey64/joey64-run`, which answers Joey64's first-run questions as the game's
   user (`mods/joey64/seed.sh`, shared with Android's setup) and execs `/usr/bin/joey64`
   (docs/linux/DECISIONS.md CU-JOEY64-LINUX).
+- `yabasanshiro2.json` is the YabaSanshiro 2 standalone (Thimsy's fork with an SDL2 frontend,
+  package `yabasanshiro2`), standing for Android's app and Saturn's default on every device
+  (docs/linux/DECISIONS.md CU-YABA2-LINUX-1); `seedlessds.json` is SeedlessDS's, the DS default.
 - `portmaster.json` runs a port from the PortMaster playlist, and `portmaster-gui.json`
   (kind `app`) is PortMaster's own browser, which Nano lists in Applications with every
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md
@@ -42,8 +45,8 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 
 ## DraStic is not shipped (parity-03)
 
-Thimsy has no grant to redistribute DraStic, so no `drastic.json` ships and
-the DS default is the melonDS DS core until SeedlessDS lands (plan item 17).
+Thimsy has no grant to redistribute DraStic, so no `drastic.json` ships. The DS
+default is SeedlessDS (`seedlessds.json`, plan item 17); the melonDS DS core is a pick.
 A user who owns DraStic can still run their own copy: put the aarch64 binary
 under `/storage/.config/thimsy/emulators/drastic/`, DraStic's `config/` and
 `system/` (BIOS) folders under `/storage/.config/drastic/` (DraStic reads

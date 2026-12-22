@@ -464,7 +464,7 @@ fn dispatch(
                 "root_id": r.root_id,
                 "folders_made": r.folders_made, "copied": r.copied,
                 "kept_identical": r.kept_identical, "kept_changed": r.kept_changed,
-                "unplaced": r.unplaced}));
+                "failed": r.failed, "unplaced": r.unplaced}));
         }
         Command::SdcardWrite {
             device,
@@ -559,12 +559,8 @@ fn dispatch(
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library
                 // re-adopted at its own extent, and the BL31 swap.
-                let mut disk = std::fs::File::open(&drive).map_err(|e| {
-                    crate::EngineError::new(
-                        crate::Code::DriveProtected,
-                        format!("opening the drive {}: {e}", drive.display()),
-                    )
-                })?;
+                let mut disk =
+                    std::fs::File::open(&drive).map_err(|e| sdcard::open_failed(&drive, &e))?;
                 // The handle must be the drive that was checked, as on
                 // the real write path.
                 #[cfg(unix)]
@@ -608,7 +604,7 @@ fn dispatch(
                 }
                 let mut disk = open
                     .open(&drive)
-                    .with_context(|| format!("opening the drive {}", drive.display()))?;
+                    .map_err(|e| sdcard::open_failed(&drive, &e))?;
                 // Re-check after opening, and that the handle is the
                 // drive that was checked (not a swapped path).
                 #[cfg(unix)]

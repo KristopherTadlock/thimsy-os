@@ -403,19 +403,26 @@ void dolphinWiiLocked(const std::set<std::string>& skip, const std::string& laun
         ALOGI("dolphin wii: %ld ms%s%s", ms, launchId3.empty() ? "" : ", launching ", launchId3.c_str());
 }
 
+// `file` is below one of `roots` (each ends in "/"). An empty list holds nothing back.
+bool underAny(const std::string& file, const std::vector<std::string>& roots) {
+    return roots.empty() || std::any_of(roots.begin(), roots.end(), [&](const std::string& root) {
+        return file.compare(0, root.size(), root) == 0;
+    });
+}
+
 // One profile's provision rules, in their order (a rule may need the file an earlier one made).
 // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
-// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below it
+// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below one of them
 // (the launch-time run: the app's private files). state: the L3/R3 screen keys' (ProvisionState),
 // for the "stickClicks" rules of both runs. The caller holds the lock.
 void provisionProfileRules(const Profile& p, bool hotkeysOn, const MovedFolders& moved, const std::string& raConfig,
-                           const ProvisionState& state, const std::string& onlyUnder = std::string(),
+                           const ProvisionState& state, const std::vector<std::string>& onlyUnder = {},
                            const std::string& raDefault = std::string()) {
     const njson::Value* rules = p.json.find("provision");
     if (!rules || !rules->isArray()) return;
     for (const auto& rule : rules->arr) {
         if (!hotkeysOn && !rule.getBool("always")) continue;
-        if (!onlyUnder.empty() && rule.getString("file").compare(0, onlyUnder.size(), onlyUnder) != 0) continue;
+        if (!underAny(rule.getString("file"), onlyUnder)) continue;
         const std::string file = expandPath(rule.getString("file"));
         if (file.empty()) continue;   // ${azahar} with no user folder yet
         for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig,
@@ -432,13 +439,12 @@ bool hasRules(const Profile& p) {
     return rules && rules->isArray() && !rules->arr.empty();
 }
 
-// A rule on a file below `root` (the launch-time run's rules).
-bool hasRulesUnder(const Profile& p, const std::string& root) {
+// A rule on a file below one of `roots` (the launch-time run's rules).
+bool hasRulesUnder(const Profile& p, const std::vector<std::string>& roots) {
     const njson::Value* rules = p.json.find("provision");
     if (!rules || !rules->isArray()) return false;
-    return std::any_of(rules->arr.begin(), rules->arr.end(), [&](const njson::Value& r) {
-        return r.getString("file").compare(0, root.size(), root) == 0;
-    });
+    return std::any_of(rules->arr.begin(), rules->arr.end(),
+                       [&](const njson::Value& r) { return underAny(r.getString("file"), roots); });
 }
 
 bool namesPackage(const Profile& p, const std::string& pkg) {
@@ -518,7 +524,7 @@ Host nanoHost() {
     h.sidecar = nanoowned::kOwnedFile;
     h.profileDirs = {kDirs[0], kDirs[1]};
     h.androidSteps = true;   // Nano's own files: the firmware's layout
-    h.launchRoot = kAppDataRoot;
+    h.launchRoots = {kAppDataRoot};
     return h;
 }
 
@@ -574,7 +580,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
             ALOGI("hotkeys: %s is being launched; left to its launch", p.id.c_str());
             continue;
         }
-        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);
+        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
     }
     close(lock);   // releases the lock
 }
@@ -589,11 +595,12 @@ bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs
 }
 
 std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
-                                           const std::set<std::string>& running, const std::string& appRoot) {
+                                           const std::set<std::string>& running,
+                                           const std::vector<std::string>& appRoots) {
     std::vector<const Profile*> out;
     if (pkg.empty() || pkg == "*") return out;
     for (const auto& p : profiles) {
-        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoot)) continue;
+        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoots)) continue;
         if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return running.count(pk) > 0; }))
             continue;
         out.push_back(&p);
@@ -609,7 +616,7 @@ LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::st
         return LaunchRun::kNoRules;
     property_set(kLaunchMarkProp, (pkg + " " + std::to_string(in.nowMs)).c_str());
     // An app without rules on its private files stops here, before the lock and the process list.
-    if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;
+    if (launchProfiles(profiles, pkg, {}, in.appRoots).empty()) return LaunchRun::kNoRules;
     if (in.kept) return LaunchRun::kKept;
     const int lock = open(in.lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return LaunchRun::kBusy;
@@ -618,12 +625,12 @@ LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::st
         return LaunchRun::kBusy;
     }
     const std::vector<const Profile*> todo =
-        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoot);
+        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoots);
     // Private files only: no moved folders (PPSSPP's, Flycast's) and no RetroArch config there. The
     // L3/R3 screen keys follow the hotkey combo as in the background run (WatermelonDS's are private).
     const ProvisionState state = !todo.empty() && in.state ? in.state() : ProvisionState();
     for (const Profile* p : todo)
-        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot);
+        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoots);
     close(lock);   // releases the lock
     return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
 }
@@ -636,7 +643,7 @@ void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool ke
     in.lockPath = host.lock;
     in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     in.kept = kept;
-    in.appRoot = host.launchRoot;   // SYNC54 slice 3: Linux's config homes, not /data/data/
+    in.appRoots = host.launchRoots;   // SYNC54 slice 3: Linux's config homes, not /data/data/
     // The /proc scan names Android packages; on Linux it can never match a profile's, so it
     // is not run there. The platform's running list names a Linux game by the same id, so it
     // is unioned in (on Android it says what the scan says). A kept app is also the caller's

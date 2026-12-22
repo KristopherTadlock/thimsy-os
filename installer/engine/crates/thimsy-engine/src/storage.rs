@@ -15,16 +15,23 @@
 //! ROMs and BIOS never overwrite a differing file, a file that was
 //! already there byte-identical is not adopted as the installer's, and
 //! two sources claiming one destination in a run do not overwrite each
-//! other. Nothing is deleted. Links on either side are never followed:
-//! the card contract is regular files and folders only
+//! other. Nothing is deleted but this job's own leftovers: a temporary
+//! named exactly `<destination>.tmp.<pid>` beside a file this run places,
+//! left by a run that was stopped. Links on either side are never
+//! followed: the card contract is regular files and folders only
 //! (LIBRARY-FORMAT.md 1.1).
+//!
+//! A run can end at any point (the app's Stop, a pulled card, a power
+//! cut), so the pack-ins about to be written are recorded first, as
+//! `pending`: the next run credits to the installer exactly those that
+//! landed, and they keep refreshing.
 
 use crate::catalog::Catalog;
 use crate::error::EngineError;
 use crate::{Code, Reporter};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The record of what this job wrote, at the card root.
@@ -47,6 +54,10 @@ enum RecordEntry {
     Full {
         sha256: String,
         origin: Origin,
+        /// Fields a newer writer added to this entry, kept
+        /// (LIBRARY-FORMAT.md 1.3, 4.28).
+        #[serde(flatten)]
+        extra: BTreeMap<String, serde_json::Value>,
     },
 }
 
@@ -71,6 +82,11 @@ struct Record {
     /// Card-relative path (`/` separated) -> what was written there.
     #[serde(default)]
     files: BTreeMap<String, RecordEntry>,
+    /// Pack-ins a run was about to write (path -> the source's sha256),
+    /// on the card only while its copies are under way or after it was
+    /// cut: [`resolve_pending`] settles them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending: BTreeMap<String, String>,
     /// Fields a newer writer added, kept (LIBRARY-FORMAT.md 1.3).
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
@@ -80,6 +96,7 @@ impl Default for Record {
         Record {
             version: 2,
             files: BTreeMap::new(),
+            pending: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -93,15 +110,34 @@ impl Record {
                 self.version
             );
         }
-        for (path, entry) in &self.files {
+        let files = self.files.iter().map(|(path, e)| (path, e.sha256()));
+        let pending = self.pending.iter().map(|(path, h)| (path, h.as_str()));
+        for (path, sha256) in files.chain(pending) {
             if !plain_rel(path)
-                || entry.sha256().len() != 64
-                || !entry.sha256().bytes().all(|b| b.is_ascii_hexdigit())
+                || sha256.len() != 64
+                || !sha256.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 bail!("{RECORD} has a bad entry for {path:?}; refusing to guess from it");
             }
         }
         Ok(())
+    }
+
+    /// Records what was written at `rel`, keeping the fields a newer
+    /// writer put in the entry it replaces.
+    fn credit(&mut self, rel: &str, sha256: String, origin: Origin) {
+        let extra = match self.files.remove(rel) {
+            Some(RecordEntry::Full { extra, .. }) => extra,
+            _ => BTreeMap::new(),
+        };
+        self.files.insert(
+            rel.to_string(),
+            RecordEntry::Full {
+                sha256,
+                origin,
+                extra,
+            },
+        );
     }
 }
 
@@ -118,8 +154,13 @@ pub struct StorageReport {
     /// There, but different from what the installer wrote (or never wrote):
     /// the user's file, kept.
     pub kept_changed: Vec<String>,
+    /// Not copied: the source could not be read, or writing it to the
+    /// card failed (full, faulty or fake-capacity card), with a `warn` that
+    /// says which. Whatever was at that path before is unchanged.
+    pub failed: Vec<String>,
     /// ROMs that could not be placed (unknown or shared extension), and
-    /// source files skipped (links, non-regular, unusable names).
+    /// what was skipped in the source folders (links, non-regular files,
+    /// unusable names, subfolders that cannot be read).
     pub unplaced: Vec<String>,
 }
 
@@ -237,7 +278,9 @@ fn unescape_mountinfo(field: &str) -> String {
 fn mount_device_for_path(mountinfo: &str, root: &Path) -> Option<(u64, u64)> {
     let mut best: Option<(usize, (u64, u64))> = None;
     for line in mountinfo.lines() {
-        let mut fields = line.split_whitespace();
+        // Single spaces only: the kernel escapes space, tab, newline and
+        // backslash, but not a label's U+3000 or U+00A0.
+        let mut fields = line.split(' ');
         let (Some(_id), Some(_parent), Some(dev), Some(_fsroot), Some(mountpoint)) = (
             fields.next(),
             fields.next(),
@@ -385,34 +428,54 @@ fn plain_rel(rel: &str) -> bool {
 /// relative names it skipped.
 type WalkedFiles = (Vec<(PathBuf, String)>, Vec<String>);
 
+/// Folders an operating system keeps at a drive's root: not the user's
+/// files, and usually not readable. Skipped like dot-names.
+const SYSTEM_FOLDERS: [&str; 3] = ["System Volume Information", "$RECYCLE.BIN", "lost+found"];
+
 /// Every regular file under `dir`, sorted, as (absolute, relative) pairs,
 /// plus what was skipped. Symlinks are not followed: a link on a card or
 /// in a user's folder must not pull the job outside it, and a skipped
 /// link is reported, not silently dropped. Non-UTF8 names are reported
-/// rather than mangled into a destination another file could claim.
-fn walk_files(dir: &Path) -> Result<WalkedFiles> {
+/// rather than mangled into a destination another file could claim. Only
+/// the chosen folder itself must be readable: a subfolder that is not is
+/// reported and the rest is still taken.
+fn walk_files(dir: &Path, rep: &Reporter) -> Result<WalkedFiles> {
+    // Relative path from components, never string surgery: a backslash in
+    // a Unix name is a name character (and one plain_name rejects), not a
+    // separator.
+    let rel_of = |p: &Path| {
+        p.strip_prefix(dir)
+            .map(|r| {
+                r.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .unwrap_or_default()
+    };
     let mut out = Vec::new();
     let mut skipped = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&d)
-            .with_context(|| format!("reading {}", d.display()))?
-            .collect::<std::io::Result<_>>()?;
+        let mut entries = Vec::new();
+        let listed = std::fs::read_dir(&d).and_then(|listing| {
+            for entry in listing {
+                entries.push(entry?);
+            }
+            Ok(())
+        });
+        if let Err(e) = listed {
+            if d == dir {
+                return Err(e).with_context(|| format!("reading {}", d.display()));
+            }
+            // What was listed before the error is still taken.
+            let rel = rel_of(&d);
+            rep.warn(format!("{rel}: this folder could not be read: {e}"));
+            skipped.push(rel);
+        }
         entries.sort_by_key(|e| e.path());
         for e in entries {
-            // Relative path from components, never string surgery: a
-            // backslash in a Unix name is a name character (and one
-            // plain_name rejects), not a separator.
-            let rel = e
-                .path()
-                .strip_prefix(dir)
-                .map(|r| {
-                    r.components()
-                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                        .collect::<Vec<_>>()
-                        .join("/")
-                })
-                .unwrap_or_default();
+            let rel = rel_of(&e.path());
             let name = e.file_name();
             let Some(name) = name.to_str() else {
                 skipped.push(rel);
@@ -423,9 +486,18 @@ fn walk_files(dir: &Path) -> Result<WalkedFiles> {
             if name.starts_with('.') || name == "Thumbs.db" {
                 continue;
             }
-            let ft = e.file_type()?;
+            let ft = match e.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    rep.warn(format!("{rel}: {e}"));
+                    skipped.push(rel);
+                    continue;
+                }
+            };
             if ft.is_dir() {
-                stack.push(e.path());
+                if !SYSTEM_FOLDERS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+                    stack.push(e.path());
+                }
             } else if ft.is_file() {
                 // Every component must survive as a card name.
                 if rel.split('/').all(|c| !c.is_empty()) && plain_rel(&rel) {
@@ -443,10 +515,9 @@ fn walk_files(dir: &Path) -> Result<WalkedFiles> {
     Ok((out, skipped))
 }
 
-/// Whether any existing ancestor of `root/rel` (or the destination
-/// itself) is a link or not a folder/file as expected: writing through
-/// it would leave the card.
-fn dest_blocked(root: &Path, rel: &str) -> bool {
+/// Whether any existing folder above `root/rel` is a link or no folder:
+/// writing through it would leave the card.
+fn parents_blocked(root: &Path, rel: &str) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut at = root.to_path_buf();
     for part in &parts[..parts.len() - 1] {
@@ -456,6 +527,14 @@ fn dest_blocked(root: &Path, rel: &str) -> bool {
             Ok(_) => return true,
             Err(_) => {} // missing: made later; deeper parts still checked
         }
+    }
+    false
+}
+
+/// [`parents_blocked`], or the destination itself is no regular file.
+fn dest_blocked(root: &Path, rel: &str) -> bool {
+    if parents_blocked(root, rel) {
+        return true;
     }
     match std::fs::symlink_metadata(root.join(rel)) {
         Ok(m) => !m.is_file(),
@@ -621,7 +700,118 @@ fn sha256_unbuffered(path: &Path, len: u64) -> std::io::Result<String> {
         .collect())
 }
 
-/// Copies one file onto the card under the record rules. `claims` is
+/// Removes the temporaries stopped runs left beside the files this run
+/// places (`planned`, card-relative) and beside the record: a game image
+/// cut part way is gigabytes, and the next run has another pid, so nothing
+/// else would ever free them. Only this job makes a file with a
+/// destination's own name plus `.tmp.<pid>`; anything else, a folder or
+/// link of that name, a planned destination and a recorded file stay. Each
+/// folder is listed once, before the first copy, so the space is free for
+/// it.
+fn sweep_stale_temps(root: &Path, planned: &[String], record: &Record, rep: &Reporter) {
+    let mut folders: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for rel in planned.iter().map(String::as_str).chain([RECORD]) {
+        let (folder, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        folders
+            .entry(folder)
+            .or_default()
+            .insert(name.to_lowercase());
+    }
+    let keep: BTreeSet<String> = planned
+        .iter()
+        .chain(record.files.keys())
+        .map(|rel| rel.to_lowercase())
+        .collect();
+    for (folder, names) in folders {
+        let in_folder = |name: &str| match folder {
+            "" => name.to_string(),
+            _ => format!("{folder}/{name}"),
+        };
+        if parents_blocked(root, &in_folder("x")) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(root.join(folder)) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let ours = crate::util::strip_pid_tmp(name)
+                .is_some_and(|base| names.contains(&base.to_lowercase()));
+            let rel = in_folder(name);
+            // The entry's own type: a link is not followed.
+            if !ours
+                || keep.contains(&rel.to_lowercase())
+                || !e.file_type().is_ok_and(|t| t.is_file())
+            {
+                continue;
+            }
+            if let Err(e) = std::fs::remove_file(e.path()) {
+                rep.warn(format!(
+                    "{rel}: a stopped run's leftover could not be removed: {e}"
+                ));
+            }
+        }
+    }
+}
+
+/// Whether a pack-in tree's file belongs on a card: only its `ROMs/` and
+/// `ES-DE/` trees do.
+fn in_packin_layout(rel: &str) -> bool {
+    rel.starts_with("ROMs/") || rel.starts_with("ES-DE/")
+}
+
+/// The pack-ins this run may write, for [`Record::pending`]: those whose
+/// destination is free, or holds an earlier pack-in of ours. A destination
+/// that holds a file we do not own is never listed, not even an identical
+/// one, so it is not adopted later either.
+fn pending_packins(
+    root: &Path,
+    files: &[(PathBuf, String)],
+    hashes: &[Option<String>],
+    record: &Record,
+) -> BTreeMap<String, String> {
+    let mut pending = BTreeMap::new();
+    for ((_, rel), hash) in files.iter().zip(hashes) {
+        let Some(hash) = hash else {
+            continue; // unreadable: reported when its copy is tried
+        };
+        if !in_packin_layout(rel) || dest_blocked(root, rel) {
+            continue;
+        }
+        let write = match record.files.get(rel) {
+            Some(e) if e.origin() == Origin::Packin => e.sha256() != hash,
+            _ => std::fs::symlink_metadata(root.join(rel)).is_err(),
+        };
+        if write {
+            pending.insert(rel.clone(), hash.clone());
+        }
+    }
+    pending
+}
+
+/// Settles what a cut run left in [`Record::pending`]: a path whose file
+/// on the card has the hash the run was writing did land, and is the
+/// installer's. Anything else keeps the entry it had. Judged by the card
+/// alone, so a pack-in that changed again since still refreshes.
+fn resolve_pending(root: &Path, record: &mut Record, rep: &Reporter) {
+    for (rel, sha256) in std::mem::take(&mut record.pending) {
+        let path = root.join(&rel);
+        if dest_blocked(root, &rel) || !path.is_file() {
+            continue;
+        }
+        match crate::util::sha256_file(&path, |_, _| {}) {
+            Ok(on_card) if on_card == sha256 => record.credit(&rel, sha256, Origin::Packin),
+            Ok(_) => {}
+            Err(e) => rep.warn(format!("{rel}: {e:#}")),
+        }
+    }
+}
+
+/// Copies one file onto the card under the record rules. `src_hash` is the
+/// source's sha256 when the caller already has it. `claims` is
 /// every destination already claimed in this run (case-folded: the card
 /// is case-insensitive), so flattening collisions keep the first file
 /// and report the rest instead of overwriting.
@@ -629,41 +819,58 @@ fn sha256_unbuffered(path: &Path, len: u64) -> std::io::Result<String> {
 fn copy_recorded(
     root: &Path,
     src: &Path,
+    src_hash: Option<String>,
     rel: &str,
     origin: Origin,
     record: &mut Record,
     claims: &mut BTreeMap<String, String>,
     dry_run: bool,
     rep: &Reporter,
-) -> Result<CopyOutcome> {
+) -> CopyOutcome {
     if rel == RECORD || !plain_rel(rel) || dest_blocked(root, rel) {
-        return Ok(CopyOutcome::KeptChanged);
+        return CopyOutcome::KeptChanged;
     }
     let dest = root.join(rel);
-    let src_hash = crate::util::sha256_file(src, |_, _| {})?;
+    // One file's failure (an unreadable source, a full card, a read-only
+    // file) is reported, not fatal to the rest of the job, and holds no
+    // claim: a later source for the same destination may still land.
+    let failed = |e: anyhow::Error| {
+        rep.warn(format!("{rel}: {e:#}"));
+        CopyOutcome::Failed
+    };
+    let src_hash = match src_hash {
+        Some(hash) => hash,
+        None => match crate::util::sha256_file(src, |_, _| {}) {
+            Ok(hash) => hash,
+            Err(e) => return failed(e),
+        },
+    };
     if let Some(claimed) = claims.get(&rel.to_lowercase()) {
-        return Ok(if *claimed == src_hash {
+        return if *claimed == src_hash {
             CopyOutcome::Identical
         } else {
             CopyOutcome::KeptChanged
-        });
+        };
     }
     claims.insert(rel.to_lowercase(), src_hash.clone());
     if dest.is_file() {
-        let cur = crate::util::sha256_file(&dest, |_, _| {})?;
+        let cur = match crate::util::sha256_file(&dest, |_, _| {}) {
+            Ok(cur) => cur,
+            Err(e) => {
+                claims.remove(&rel.to_lowercase());
+                return failed(e);
+            }
+        };
         if cur == src_hash {
             // Already there: not adopted. But when the record already
-            // credits this path to the pack-ins, heal its hash: a run
-            // cut between rename and record flush otherwise wedges
-            // every later refresh.
-            if origin == Origin::Packin {
-                if let Some(RecordEntry::Full { sha256, origin: o }) = record.files.get_mut(rel) {
-                    if *o == Origin::Packin {
-                        *sha256 = src_hash.clone();
-                    }
-                }
+            // credits this path to the pack-ins, heal its hash (the user
+            // put this version there by hand), or no later pack-in would
+            // refresh it.
+            let ours = record.files.get(rel).map(RecordEntry::origin) == Some(Origin::Packin);
+            if origin == Origin::Packin && ours {
+                record.credit(rel, src_hash, origin);
             }
-            return Ok(CopyOutcome::Identical);
+            return CopyOutcome::Identical;
         }
         // Refresh only our own unmodified pack-in.
         let ours = record
@@ -680,32 +887,24 @@ fn copy_recorded(
             if !dry_run {
                 claims.remove(&rel.to_lowercase());
             }
-            return Ok(CopyOutcome::KeptChanged);
+            return CopyOutcome::KeptChanged;
         }
     }
     if !dry_run {
-        // One file's failure (full card, read-only file) is reported,
-        // not fatal to the rest of the job.
         if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash) {
-            rep.warn(format!("{rel}: {e:#}"));
             claims.remove(&rel.to_lowercase());
-            return Ok(CopyOutcome::KeptChanged);
+            return failed(e);
         }
     }
-    record.files.insert(
-        rel.to_string(),
-        RecordEntry::Full {
-            sha256: src_hash,
-            origin,
-        },
-    );
-    Ok(CopyOutcome::Copied)
+    record.credit(rel, src_hash, origin);
+    CopyOutcome::Copied
 }
 
 enum CopyOutcome {
     Copied,
     Identical,
     KeptChanged,
+    Failed,
 }
 
 fn tally(report: &mut StorageReport, rel: String, outcome: CopyOutcome) {
@@ -713,6 +912,7 @@ fn tally(report: &mut StorageReport, rel: String, outcome: CopyOutcome) {
         CopyOutcome::Copied => report.copied.push(rel),
         CopyOutcome::Identical => report.kept_identical.push(rel),
         CopyOutcome::KeptChanged => report.kept_changed.push(rel),
+        CopyOutcome::Failed => report.failed.push(rel),
     }
 }
 
@@ -743,6 +943,11 @@ pub fn place_rom(cat: &Catalog, rel: &str) -> Option<String> {
 pub fn rom_dest(cat: &Catalog, rel: &str) -> Option<String> {
     let (system, below) = rom_place(cat, rel)?;
     Some(format!("ROMs/{system}/{below}"))
+}
+
+/// Where a BIOS file goes on the card: the flat `bios/` drop folder.
+fn bios_dest(rel: &str) -> String {
+    format!("bios/{}", rel.rsplit('/').next().unwrap_or(rel))
 }
 
 /// The system and the path below the folder that placed it.
@@ -838,6 +1043,9 @@ fn load_record(root: &Path) -> Result<Record> {
                 *sha256 = sha256.to_lowercase();
             }
         }
+    }
+    for sha256 in record.pending.values_mut() {
+        *sha256 = sha256.to_lowercase();
     }
     Ok(record)
 }
@@ -976,17 +1184,14 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                 )
                 .into());
             }
-            walked.push(Some(walk_files(dir)?));
+            walked.push(Some(walk_files(dir, rep)?));
         } else {
             walked.push(None);
         }
     }
     let [packins, roms, bios] = <[Option<_>; 3]>::try_from(walked).unwrap();
     if let Some((files, _)) = &packins {
-        if !files
-            .iter()
-            .any(|(_, rel)| rel.starts_with("ROMs/") || rel.starts_with("ES-DE/"))
-        {
+        if !files.iter().any(|(_, rel)| in_packin_layout(rel)) {
             return Err(EngineError::new(
                 Code::BadInput,
                 "that pack-in folder holds no ROMs/ or ES-DE/ tree; nothing was written",
@@ -1004,6 +1209,9 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
     };
     let mut claims: BTreeMap<String, String> = BTreeMap::new();
     let mut written = serde_json::to_string(&record).unwrap_or_default();
+    // What a cut run was writing, settled from the card (in memory only on
+    // a dry run, so the preview shows what the real run will do).
+    resolve_pending(&opts.root, &mut record, rep);
     let flush = |record: &Record, written: &mut String| -> Result<()> {
         if opts.dry_run {
             return Ok(());
@@ -1044,29 +1252,57 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             }
         }
 
+        if !opts.dry_run {
+            let packin_rels = packins.iter().flat_map(|(files, _)| files);
+            let rom_rels = roms.iter().flat_map(|(files, _)| files);
+            let bios_rels = bios.iter().flat_map(|(files, _)| files);
+            let planned: Vec<String> = packin_rels
+                .filter(|(_, rel)| in_packin_layout(rel))
+                .map(|(_, rel)| rel.clone())
+                .chain(rom_rels.filter_map(|(_, rel)| rom_dest(cat, rel)))
+                .chain(bios_rels.map(|(_, rel)| bios_dest(rel)))
+                .collect();
+            sweep_stale_temps(&opts.root, &planned, &record, rep);
+        }
+
         if let Some((files, skipped)) = &packins {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
-            for (i, (src, rel)) in files.iter().enumerate() {
+            // The intent first, in one record write for the whole phase:
+            // see Record::pending.
+            let mut hashes: Vec<Option<String>> = vec![None; files.len()];
+            if !opts.dry_run {
+                for ((src, rel), hash) in files.iter().zip(&mut hashes) {
+                    if in_packin_layout(rel) {
+                        *hash = crate::util::sha256_file(src, |_, _| {}).ok();
+                    }
+                }
+                record.pending = pending_packins(&opts.root, files, &hashes, &record);
+                flush(&record, &mut written)?;
+            }
+            for (i, ((src, rel), hash)) in files.iter().zip(hashes).enumerate() {
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
                 // Only the pack-in layout crosses: ROMs/ and ES-DE/.
                 // Anything else is reported, not silently dropped.
-                if !(rel.starts_with("ROMs/") || rel.starts_with("ES-DE/")) {
+                if !in_packin_layout(rel) {
                     report.unplaced.push(rel.clone());
                     continue;
                 }
                 let outcome = copy_recorded(
                     &opts.root,
                     src,
+                    hash,
                     rel,
                     Origin::Packin,
                     &mut record,
                     &mut claims,
                     opts.dry_run,
                     rep,
-                )?;
+                );
                 tally(&mut report, rel.clone(), outcome);
             }
+            // Every copy is in `files` now.
+            record.pending.clear();
             flush(&record, &mut written)?;
         }
 
@@ -1080,13 +1316,14 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                         let outcome = copy_recorded(
                             &opts.root,
                             src,
+                            None,
                             &dest_rel,
                             Origin::User,
                             &mut record,
                             &mut claims,
                             opts.dry_run,
                             rep,
-                        )?;
+                        );
                         tally(&mut report, dest_rel, outcome);
                     }
                     None => report.unplaced.push(rel.clone()),
@@ -1100,18 +1337,18 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             report.unplaced.extend(skipped.iter().cloned());
             for (i, (src, rel)) in files.iter().enumerate() {
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
-                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
-                let dest_rel = format!("bios/{name}");
+                let dest_rel = bios_dest(rel);
                 let outcome = copy_recorded(
                     &opts.root,
                     src,
+                    None,
                     &dest_rel,
                     Origin::User,
                     &mut record,
                     &mut claims,
                     opts.dry_run,
                     rep,
-                )?;
+                );
                 tally(&mut report, dest_rel, outcome);
             }
             flush(&record, &mut written)?;
@@ -1119,7 +1356,9 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         Ok(())
     })();
     // Whatever was copied before a failure is still recorded, so a
-    // refreshed pack-in is not wedged as "user changed" forever.
+    // refreshed pack-in is not wedged as "user changed" forever. (A run
+    // that is killed never gets here: Record::pending covers that.)
+    record.pending.clear();
     let flushed = flush(&record, &mut written);
     run?;
     flushed?;
@@ -1541,5 +1780,517 @@ mod tests {
             .unwrap();
         assert_eq!(last["done"], 3, "{last}");
         assert_eq!(last["total"], 3, "{last}");
+    }
+
+    fn write(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        crate::util::sha256_hex(bytes)
+    }
+
+    /// The card's record, as JSON.
+    fn record_of(root: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(root.join(RECORD)).unwrap()).unwrap()
+    }
+
+    fn put_record(root: &Path, record: &serde_json::Value) {
+        write(&root.join(RECORD), record.to_string().as_bytes());
+    }
+
+    const GAME: &str = "ROMs/gb/game.gb";
+
+    /// A card and a pack-in tree whose one game holds `packin`, and the
+    /// options that prepare the one from the other.
+    fn with_packin(d: &Path, packin: &[u8]) -> (PathBuf, PathBuf, StorageOptions) {
+        let (root, pack) = (d.join("card"), d.join("packins"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&pack.join(GAME), packin);
+        let mut o = opts(&root);
+        o.packins = Some(pack.clone());
+        (root, pack, o)
+    }
+
+    /// Keeps what the record on the card says at the first progress event
+    /// of the run: what a run cut there would leave.
+    struct RecordAtFirstCopy {
+        record: PathBuf,
+        text: std::sync::Mutex<Option<String>>,
+    }
+    impl crate::events::Sink for RecordAtFirstCopy {
+        fn emit(&self, event: &crate::events::Event) {
+            let mut text = self.text.lock().unwrap();
+            if text.is_none() && matches!(event, crate::events::Event::Progress { .. }) {
+                *text = Some(std::fs::read_to_string(&self.record).unwrap_or_default());
+            }
+        }
+    }
+
+    #[test]
+    fn the_packins_to_write_are_recorded_before_the_first_copy() {
+        let (d, cat) = fixture();
+        let (root, pack, o) = with_packin(d.path(), b"v1");
+        // The user's own file, identical to the pack-in: not to be written.
+        write(&root.join("ROMs/gb/own.gb"), b"same");
+        write(&pack.join("ROMs/gb/own.gb"), b"same");
+        write(&pack.join("README.txt"), b"about");
+        let sink = std::sync::Arc::new(RecordAtFirstCopy {
+            record: root.join(RECORD),
+            text: std::sync::Mutex::new(None),
+        });
+        prepare(&cat, &o, &Reporter::new(sink.clone())).unwrap();
+        let before = sink.text.lock().unwrap().clone().unwrap();
+        let before: serde_json::Value = serde_json::from_str(&before).unwrap();
+        assert_eq!(before["pending"], serde_json::json!({GAME: sha(b"v1")}));
+        assert_eq!(before["files"], serde_json::json!({}));
+        // Settled once the phase is over.
+        let after = record_of(&root);
+        assert!(after.get("pending").is_none(), "{after}");
+        assert_eq!(after["files"][GAME]["origin"], "packin");
+        assert!(after["files"].get("ROMs/gb/own.gb").is_none(), "{after}");
+    }
+
+    #[test]
+    fn a_packin_copied_by_a_cut_run_still_refreshes() {
+        // The run ended after the file reached its name and before its
+        // entry did: the same pack-in is there, then a newer one refreshes
+        // it; or the newer one is all the next run ever sees.
+        for same_first in [true, false] {
+            let (d, cat) = fixture();
+            let (root, pack, o) = with_packin(d.path(), b"v1");
+            write(&root.join(GAME), b"v1");
+            put_record(
+                &root,
+                &serde_json::json!({"version": 2, "files": {}, "pending": {GAME: sha(b"v1")}}),
+            );
+            if same_first {
+                let r = prepare(&cat, &o, &reporter()).unwrap();
+                assert_eq!(r.kept_identical, [GAME]);
+            }
+            write(&pack.join(GAME), b"v2");
+            let r = prepare(&cat, &o, &reporter()).unwrap();
+            assert_eq!(r.copied, [GAME]);
+            assert!(r.kept_changed.is_empty(), "{r:?}");
+            assert_eq!(std::fs::read(root.join(GAME)).unwrap(), b"v2");
+        }
+    }
+
+    #[test]
+    fn a_refresh_that_was_cut_still_refreshes() {
+        // Cut after the rename (v2 on the card, v1 recorded) and before it
+        // (v1 on the card): either way the next version lands.
+        for on_card in [b"v2", b"v1"] {
+            let (d, cat) = fixture();
+            let (root, _, o) = with_packin(d.path(), b"v3");
+            write(&root.join(GAME), on_card);
+            let entry = serde_json::json!({"sha256": sha(b"v1"), "origin": "packin"});
+            put_record(
+                &root,
+                &serde_json::json!({"version": 2, "files": {GAME: entry},
+                    "pending": {GAME: sha(b"v2").to_uppercase()}}),
+            );
+            let r = prepare(&cat, &o, &reporter()).unwrap();
+            assert_eq!(r.copied, [GAME]);
+            assert_eq!(std::fs::read(root.join(GAME)).unwrap(), b"v3");
+        }
+    }
+
+    #[test]
+    fn a_pending_path_with_other_contents_is_the_users() {
+        let (d, cat) = fixture();
+        let (root, _, mut o) = with_packin(d.path(), b"v2");
+        write(&root.join(GAME), b"mine");
+        let cut = serde_json::json!({"version": 2, "files": {}, "pending": {GAME: sha(b"v1")}});
+        put_record(&root, &cut);
+        // A dry run says the same and writes nothing.
+        o.dry_run = true;
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.kept_changed, [GAME]);
+        assert_eq!(record_of(&root), cut);
+        o.dry_run = false;
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.kept_changed, [GAME]);
+        assert_eq!(std::fs::read(root.join(GAME)).unwrap(), b"mine");
+        assert!(record_of(&root).get("pending").is_none());
+    }
+
+    #[test]
+    fn a_bad_pending_entry_is_refused() {
+        let good = sha(b"v1");
+        for (path, hash) in [("../out.gb", good.as_str()), (GAME, "abc")] {
+            let (d, cat) = fixture();
+            let (root, _, o) = with_packin(d.path(), b"v1");
+            let bad = serde_json::json!({"version": 2, "files": {}, "pending": {path: hash}});
+            put_record(&root, &bad);
+            let err = prepare(&cat, &o, &reporter()).unwrap_err();
+            assert!(err.to_string().contains("bad entry"), "{err}");
+            assert_eq!(record_of(&root), bad);
+            assert!(!root.join("ROMs").exists());
+        }
+    }
+
+    #[test]
+    fn unknown_record_fields_survive_a_rewrite() {
+        let (d, cat) = fixture();
+        let (root, pack, mut o) = with_packin(d.path(), b"v1");
+        write(&root.join(GAME), b"v1");
+        let entry = serde_json::json!({"sha256": sha(b"v1"), "origin": "packin", "note": [1, 2]});
+        put_record(
+            &root,
+            &serde_json::json!({"version": 2, "files": {GAME: entry}, "newer": {"a": true}}),
+        );
+        let kept = |root: &Path, contents: &[u8]| {
+            let r = record_of(root);
+            assert_eq!(r["newer"], serde_json::json!({"a": true}), "{r}");
+            assert_eq!(r["files"][GAME]["note"], serde_json::json!([1, 2]), "{r}");
+            assert_eq!(r["files"][GAME]["sha256"], sha(contents), "{r}");
+        };
+        // Rewritten for another file...
+        write(&d.path().join("roms/nes/a.nes"), b"rom");
+        o.roms = Some(d.path().join("roms"));
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, ["ROMs/nes/a.nes"]);
+        kept(&root, b"v1");
+        // ...for a refresh of the entry itself...
+        write(&pack.join(GAME), b"v2");
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, [GAME]);
+        kept(&root, b"v2");
+        // ...and for the user putting the new version there by hand.
+        write(&pack.join(GAME), b"v3");
+        write(&root.join(GAME), b"v3");
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert!(r.kept_identical.contains(&GAME.to_string()), "{r:?}");
+        kept(&root, b"v3");
+        // Healed, so the next version refreshes.
+        write(&pack.join(GAME), b"v4");
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, [GAME]);
+        kept(&root, b"v4");
+    }
+
+    #[test]
+    fn records_of_another_version_are_refused_and_kept() {
+        for record in [
+            r#"{"version":0,"files":{}}"#,
+            r#"{"version":3,"files":{}}"#,
+            r#"{"files":{}}"#,
+        ] {
+            let (d, cat) = fixture();
+            let (root, _, o) = with_packin(d.path(), b"v1");
+            write(&root.join(RECORD), record.as_bytes());
+            assert!(prepare(&cat, &o, &reporter()).is_err(), "{record}");
+            let kept = std::fs::read_to_string(root.join(RECORD)).unwrap();
+            assert_eq!(kept, record);
+            assert!(!root.join("ROMs").exists(), "{record}");
+        }
+    }
+
+    #[test]
+    fn only_a_version_2_record_can_claim_a_packin() {
+        // A version 1 record could not name an origin, so one that does is
+        // a hand edit: the file stays the user's. The same entry in a
+        // version 2 record refreshes.
+        for (version, refreshes) in [(1, false), (2, true)] {
+            let (d, cat) = fixture();
+            let (root, _, o) = with_packin(d.path(), b"v2");
+            write(&root.join(GAME), b"v1");
+            let entry = serde_json::json!({"sha256": sha(b"v1"), "origin": "packin"});
+            put_record(
+                &root,
+                &serde_json::json!({"version": version, "files": {GAME: entry}}),
+            );
+            let r = prepare(&cat, &o, &reporter()).unwrap();
+            assert_eq!(r.copied == [GAME], refreshes, "{r:?}");
+            assert_eq!(r.kept_changed == [GAME], !refreshes, "{r:?}");
+            let on_card = std::fs::read(root.join(GAME)).unwrap();
+            assert_eq!(on_card == b"v2", refreshes);
+        }
+    }
+
+    #[test]
+    fn bios_files_are_copied_flat_and_never_over_the_users() {
+        let (d, cat) = fixture();
+        let (root, bios) = (d.path().join("card"), d.path().join("bios"));
+        write(&root.join("bios/kept.bin"), b"mine");
+        write(&bios.join("kept.bin"), b"other");
+        write(&bios.join("a/scph.bin"), b"AAA");
+        write(&bios.join("b/scph.bin"), b"BBB");
+        let mut o = opts(&root);
+        o.bios = Some(bios);
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        // The first of two with one name wins; the other is reported.
+        assert_eq!(r.copied, ["bios/scph.bin"]);
+        assert_eq!(r.kept_changed, ["bios/scph.bin", "bios/kept.bin"]);
+        let on_card = |name: &str| std::fs::read(root.join("bios").join(name)).unwrap();
+        assert_eq!(on_card("scph.bin"), b"AAA");
+        assert_eq!(on_card("kept.bin"), b"mine");
+        assert!(!root.join("bios/a").exists());
+    }
+
+    #[test]
+    fn only_the_packin_layout_crosses() {
+        let (d, cat) = fixture();
+        let (root, pack, mut o) = with_packin(d.path(), b"v1");
+        write(&pack.join("README.txt"), b"about");
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, [GAME]);
+        assert_eq!(r.unplaced, ["README.txt"]);
+        assert!(!root.join("README.txt").exists());
+        // A folder with neither tree is the wrong folder.
+        let empty = d.path().join("empty card");
+        std::fs::create_dir_all(&empty).unwrap();
+        o.root = empty.clone();
+        o.packins = Some(pack.join("ROMs"));
+        let err = prepare(&cat, &o, &reporter()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+        assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_input_folder_that_overlaps_the_card_is_refused() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(root.join("mine")).unwrap();
+        for roms in [root.clone(), root.join("mine"), d.path().to_path_buf()] {
+            let mut o = opts(&root);
+            o.roms = Some(roms.clone());
+            let err = prepare(&cat, &o, &reporter()).unwrap_err();
+            let code = crate::error::code_of(&err).0;
+            assert_eq!(code, Code::BadInput, "{}", roms.display());
+            assert!(!root.join("ROMs").exists());
+        }
+    }
+
+    /// Folders at every temporary name `copy_via_temp` tries for `dest`:
+    /// its copy fails on every host, as root too, and they are no leftover
+    /// the sweep takes.
+    fn block_temps(dest: &Path) -> Vec<PathBuf> {
+        let name = dest.file_name().unwrap().to_str().unwrap();
+        let pid = std::process::id();
+        let names = (0..100).map(|n| match n {
+            0 => format!("{name}.tmp.{pid}"),
+            _ => format!("{name}.tmp.{pid}-{n}"),
+        });
+        let paths: Vec<PathBuf> = names.map(|n| dest.with_file_name(n)).collect();
+        for p in &paths {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        paths
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_is_failed_and_the_rest_copied() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("gb/game.gb"), b"rom");
+        write(&roms.join("nes/a.nes"), b"other");
+        let blocks = block_temps(&root.join(GAME));
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let r = prepare(&cat, &o, &Reporter::new(sink.clone())).unwrap();
+        assert_eq!(r.failed, [GAME]);
+        assert_eq!(r.copied, ["ROMs/nes/a.nes"]);
+        assert!(r.kept_changed.is_empty(), "{r:?}");
+        assert!(!root.join(GAME).exists());
+        assert!(record_of(&root)["files"].get(GAME).is_none());
+        // The log says why.
+        let events = sink.0.lock().unwrap();
+        assert!(events.iter().any(|e| match e {
+            crate::events::Event::Log { level, message } => {
+                level == "warn" && message.starts_with(GAME)
+            }
+            _ => false,
+        }));
+        // With room for it, the next run copies it.
+        for p in blocks {
+            std::fs::remove_dir(p).unwrap();
+        }
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, [GAME]);
+        assert!(r.failed.is_empty(), "{r:?}");
+    }
+
+    /// Takes away the right to read `path`; `false` when that has no
+    /// effect (root).
+    #[cfg(unix)]
+    fn make_unreadable(path: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::File::open(path).is_err()
+    }
+
+    #[cfg(unix)]
+    fn make_readable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_read_is_reported_and_the_rest_copied() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("gb/game.gb"), b"rom");
+        write(&roms.join("gb/locked.gb"), b"secret");
+        write(&roms.join("nes/a.nes"), b"other");
+        let (file, folder) = (roms.join("gb/locked.gb"), roms.join("nes"));
+        let locked = make_unreadable(&file) && make_unreadable(&folder);
+        let mut o = opts(&root);
+        o.roms = Some(roms.clone());
+        let r = prepare(&cat, &o, &reporter());
+        make_readable(&folder);
+        if !locked {
+            return; // root reads everything
+        }
+        let r = r.unwrap();
+        assert_eq!(r.copied, [GAME]);
+        assert_eq!(r.failed, ["ROMs/gb/locked.gb"]);
+        assert_eq!(r.unplaced, ["nes"]);
+        // The chosen folder itself must be readable, before anything on
+        // the card changes.
+        let other = d.path().join("other card");
+        std::fs::create_dir_all(&other).unwrap();
+        o.root = other.clone();
+        make_unreadable(&roms);
+        let r = prepare(&cat, &o, &reporter());
+        make_readable(&roms);
+        assert!(r.is_err());
+        assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_operating_systems_own_folders_are_not_the_users_files() {
+        let (d, cat) = fixture();
+        let (root, drive) = (d.path().join("card"), d.path().join("drive"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&drive.join("$RECYCLE.BIN/S-1-5-21/$R1.n64"), b"deleted");
+        write(&drive.join("$Recycle.Bin.old/kept.n64"), b"kept");
+        write(&drive.join("system volume information/x.n64"), b"system");
+        write(&drive.join("lost+found/y.n64"), b"found");
+        let mut o = opts(&root);
+        o.roms = Some(drive.clone());
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, ["ROMs/n64/kept.n64"]);
+        assert!(r.unplaced.is_empty(), "{r:?}");
+        o.roms = None;
+        o.bios = Some(drive);
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, ["bios/kept.n64"]);
+    }
+
+    #[test]
+    fn a_stopped_runs_leftovers_are_removed_and_nothing_else_is() {
+        let (d, cat) = fixture();
+        let (root, _, mut o) = with_packin(d.path(), b"v1");
+        write(&d.path().join("roms/gb/new.gb"), b"rom");
+        o.roms = Some(d.path().join("roms"));
+        let gb = root.join("ROMs/gb");
+        // Beside a file that is copied, one already there, and the record.
+        write(&gb.join("game.gb"), b"v1");
+        let stale = [
+            gb.join("new.gb.tmp.999999"),
+            gb.join("NEW.gb.tmp.999999-3"),
+            gb.join("game.gb.tmp.12"),
+            root.join(format!("{RECORD}.tmp.999999")),
+        ];
+        // No leftover's name, not a destination of this run, or no file.
+        let kept = [
+            gb.join("new.gb.tmp"),
+            gb.join("new.gb.tmp.abc"),
+            gb.join("new.gb.tmp.1-x"),
+            gb.join("other.gb.tmp.999999"),
+        ];
+        for p in stale.iter().chain(&kept) {
+            write(p, b"part");
+        }
+        let folder = gb.join("new.gb.tmp.5");
+        std::fs::create_dir_all(&folder).unwrap();
+        o.dry_run = true;
+        prepare(&cat, &o, &reporter()).unwrap();
+        assert!(stale.iter().all(|p| p.is_file()));
+        o.dry_run = false;
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, ["ROMs/gb/new.gb"]);
+        for p in &stale {
+            assert!(!p.exists(), "{}", p.display());
+        }
+        for p in &kept {
+            assert!(p.is_file(), "{}", p.display());
+        }
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn a_users_file_with_a_leftovers_name_is_kept_when_it_is_known() {
+        // A ROM really called `game.gb.tmp.7`, chosen in this run or
+        // recorded by an earlier one, is not a leftover of game.gb.
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("gb/game.gb"), b"rom");
+        write(&roms.join("gb/game.gb.tmp.7"), b"named so");
+        let mut o = opts(&root);
+        o.roms = Some(roms.clone());
+        prepare(&cat, &o, &reporter()).unwrap();
+        let named = root.join("ROMs/gb/game.gb.tmp.7");
+        assert!(named.is_file());
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.kept_identical.len(), 2, "{r:?}");
+        std::fs::remove_file(roms.join("gb/game.gb.tmp.7")).unwrap();
+        prepare(&cat, &o, &reporter()).unwrap();
+        assert!(named.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mountinfo_fields_unescape() {
+        assert_eq!(unescape_mountinfo(r"/media/My\040Card"), "/media/My Card");
+        assert_eq!(unescape_mountinfo(r"a\011b\012c\134d"), "a\tb\nc\\d");
+        // Not an escape the kernel writes: as it is.
+        for text in [r"end\04", r"end\", r"x\999y", r"x\09zy"] {
+            assert_eq!(unescape_mountinfo(text), text);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_card_is_found_by_its_own_mount() {
+        let at = |mounts: &[&str], root: &str| {
+            mount_device_for_path(&mounts.join("\n"), Path::new(root))
+        };
+        let system = "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw";
+        let card = r"90 22 8:17 / /media/u/My\040Card rw,nosuid shared:9 - exfat /dev/sdb1 rw";
+        // The deepest mountpoint, in either order; else the one above.
+        assert_eq!(at(&[system, card], "/media/u/My Card"), Some((8, 17)));
+        assert_eq!(at(&[card, system], "/media/u/My Card/x"), Some((8, 17)));
+        assert_eq!(at(&[system, card], "/media/u/Other"), Some((259, 2)));
+        // By components: /media/card is not /media/card2's.
+        let near = "91 22 8:33 / /media/card rw - vfat /dev/sdc1 rw";
+        assert_eq!(at(&[system, near], "/media/card2"), Some((259, 2)));
+        // The last of two on one mountpoint is on top.
+        let over = "92 91 8:49 / /media/card rw - vfat /dev/sdd1 rw";
+        assert_eq!(at(&[near, over], "/media/card"), Some((8, 49)));
+        // Spaces the kernel does not escape belong to the name.
+        for space in ['\u{3000}', '\u{a0}'] {
+            let root = format!("/media/u/My{space}Card");
+            let line = format!("93 22 8:65 / {root} rw - exfat /dev/sde1 rw");
+            assert_eq!(at(&[system, &line], &root), Some((8, 65)));
+        }
+        // Lines that are no mount are passed over.
+        let bad = [
+            "",
+            "1 2",
+            "1 2 8 / /media/card rw",
+            "1 2 a:b / /media/card rw",
+        ];
+        assert_eq!(at(&bad, "/media/card"), None);
+        assert_eq!(at(&[bad[2], bad[3], near], "/media/card"), Some((8, 33)));
+        assert_eq!(at(&[], "/media/card"), None);
     }
 }

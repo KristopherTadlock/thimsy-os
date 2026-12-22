@@ -81,6 +81,7 @@ TEST(FakeEmulators, AnswersFromTheLists) {
     EXPECT_FALSE(e->catalogAppReady("org.ppsspp.ppsspp", false));
     EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", true));
     EXPECT_FALSE(e->autoAddTakesImageDefault());
+    EXPECT_FALSE(e->choicesReady());
     ASSERT_EQ(e->imageDefaults().size(), 1u);
     EXPECT_EQ(e->imageDefaults()[0].system, "snes");
 }
@@ -101,18 +102,22 @@ TEST(FakeEmulators, CatalogAnswersScriptedAsLinux) {
     cfg.apps = {"org.ppsspp.ppsspp"};
     cfg.catalogAppReadyBeyondList = true;
     cfg.autoAddImageDefault = true;
+    cfg.choicesReady = true;
     std::unique_ptr<nanoplat::Emulators> e = makeFakeEmulators(cfg);
     EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", false));
     EXPECT_FALSE(e->catalogAppReady("com.dsemu.drastic", false));
     EXPECT_TRUE(e->autoAddTakesImageDefault());
+    EXPECT_TRUE(e->choicesReady());
     // And the host config scripts them.
     HostConfig c;
     std::string err;
     ASSERT_TRUE(parseHostConfig(
-            R"({"emulators": {"catalog_app_ready": true, "auto_add_image_default": true}})", &c, &err))
+            R"({"emulators": {"catalog_app_ready": true, "auto_add_image_default": true, "choices_ready": true}})",
+            &c, &err))
         << err;
     EXPECT_TRUE(c.emulators.catalogAppReadyBeyondList);
     EXPECT_TRUE(c.emulators.autoAddImageDefault);
+    EXPECT_TRUE(c.emulators.choicesReady);
     EXPECT_FALSE(parseHostConfig(R"({"emulators": {"catalog_app_ready": "yes"}})", &c, &err));
 }
 

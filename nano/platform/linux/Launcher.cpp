@@ -1556,9 +1556,16 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
     // The session names the definition it started (a program run through a wrapper, such as
     // drastic-run, is not its own executable).
     if (!definition.empty()) {
-        const std::string id = definitionId(emudefs::byId(definitionsOf(options), definition));
-        if (!id.empty()) {
-            out.insert(id);
+        const emudefs::Definition* def = emudefs::byId(definitionsOf(options), definition);
+        if (def) {
+            out.insert(definitionId(def));
+            // A program's own library (joey64-app) names no package; the emulator that program is
+            // (joey64) runs then too, and its settings are open.
+            if (def->packages.empty() && !def->launch.empty() && !def->launch[0].argv.empty())
+                for (const emudefs::Definition& d : definitionsOf(options))
+                    if (!d.packages.empty() && !d.launch.empty() && !d.launch[0].argv.empty() &&
+                        d.launch[0].argv[0] == def->launch[0].argv[0])
+                        out.insert(d.packages[0]);
             return out;
         }
     }

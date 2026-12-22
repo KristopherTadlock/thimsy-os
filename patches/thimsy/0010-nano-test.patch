@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..c594359f01e
+index 00000000000..bfe9c2e539d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1047 @@
+@@ -0,0 +1,1109 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1050,6 +1050,68 @@ index 00000000000..c594359f01e
 +    EXPECT_TRUE(findImageDefault(defaults, "saturn", "saturn") == defaults.end());
 +    const std::map<std::string, ImageDefault> none;
 +    EXPECT_TRUE(findImageDefault(none, "gba", "gba") == none.end());
++}
++
++TEST(FindImageDefault, AnEmulatorCatalogsNameForTheSystem) {
++    // The store's keys are ES-DE's names, the catalog's systems have its own ("ws" for WonderSwan).
++    const std::map<std::string, ImageDefault> defaults = {
++        {"wonderswan", {"mednafen_wswan_libretro_android.so", "", ""}},
++        {"n3ds", {"", "org.azahar_emu.azahar", ""}},
++        {"mastersystem", {"genesis_plus_gx_libretro_android.so", "", ""}},
++        {"tg16", {"exact.so", "", ""}},
++        {"pcengine", {"alias.so", "", ""}},
++    };
++    auto it = findImageDefault(defaults, "ws", "ws");
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "wonderswan");
++    it = findImageDefault(defaults, "WS", "custom");   // the folder's case does not matter
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "wonderswan");
++    it = findImageDefault(defaults, "my-3ds-folder", "3ds");   // the id, when the folder names nothing
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "n3ds");
++    it = findImageDefault(defaults, "tg16", "tg16");   // a key of its own comes before another's alias
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "tg16");
++    it = findImageDefault(defaults, "master", "3ds");   // the folder before the id
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "mastersystem");
++    it = findImageDefault(defaults, "ws", "n3ds");   // an exact id before the folder's alias
++    ASSERT_TRUE(it != defaults.end());
++    EXPECT_EQ(it->first, "n3ds");
++    EXPECT_TRUE(findImageDefault(defaults, "", "") == defaults.end());
++    EXPECT_TRUE(findImageDefault(defaults, "wsc", "wsc") == defaults.end());   // WonderSwan Color is another
++}
++
++TEST(ImageDefaultPlayer, ThePlatformsDefaultAmongItsPlayers) {
++    auto core = [](const char* so) {
++        Player p;
++        p.libretro = true;
++        p.coreSo = so;
++        return p;
++    };
++    auto app = [](const char* package) {
++        Player p;
++        p.package = package;
++        return p;
++    };
++    const std::map<std::string, ImageDefault> defaults = {
++        {"saturn", {"", "org.devmiyax.yabasanshioro2", "-n x/.y"}},
++        {"wonderswan", {"mednafen_wswan_libretro_android.so", "", ""}},
++    };
++    // Saturn's is the standalone, though a core comes first in the picker's order.
++    const std::vector<Player> saturn = {core("mednafen_saturn_libretro_android.so"), app("org.devmiyax.yabasanshioro2")};
++    EXPECT_EQ(imageDefaultPlayer(defaults, "saturn", saturn), 1);
++    // The catalog's id is not the store's name.
++    const std::vector<Player> ws = {app("com.swanemu"), core("mednafen_wswan_libretro_android.so")};
++    EXPECT_EQ(imageDefaultPlayer(defaults, "ws", ws), 1);
++    // The default does not run here (it is not among the players), or there is none.
++    EXPECT_EQ(imageDefaultPlayer(defaults, "saturn", {saturn[0]}), -1);
++    EXPECT_EQ(imageDefaultPlayer(defaults, "gba", {core("mgba_libretro_android.so")}), -1);
++    EXPECT_EQ(imageDefaultPlayer(defaults, "saturn", {}), -1);
++    // A core is never taken for an app of the same name, nor an app for a core.
++    EXPECT_EQ(imageDefaultPlayer({{"x", {"a", "", ""}}}, "x", {app("a")}), -1);
++    EXPECT_EQ(imageDefaultPlayer({{"x", {"", "a", ""}}}, "x", {core("a")}), -1);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp
 new file mode 100644
