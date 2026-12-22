@@ -303,9 +303,25 @@ never a mount inside it (`pts`, `shm`).
 | | `uinput` | `uinput` (a port's game only, OA-45) |
 | `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
 
-All are `root:<group> 0660`. Every backlight's `brightness` is `root:nano 0664`. Groups come from
+All but the event nodes are `root:<group> 0660`. Every backlight's `brightness` is `root:nano 0664`. Groups come from
 `/etc/group` (users.table: `nano` 1000 in `video`, `render`, `input` and `audio`; `uinput` with no
 member). Until Nano runs as `nano` (L3) it is root, and the groups change nothing for it.
+
+**Input devices (ROOT-ORDERS-5, `src/core/InputNodes.h`).** Writing to an event node presses its
+buttons for every reader, so the group only reads. The session decides each node before anyone but root
+can open it, at every `input` uevent, when padd's list changes, and when a port starts or has ended:
+
+| Device | Owner and mode | Nano | The session's key reader |
+|---|---|---|---|
+| Hardware; padd's Thimsy Keys and Virtual Mouse | `root:input` 0640 | reads | reads, if it has the keys |
+| padd's gamepads: Thimsy Gamepad and the mirrors | `root:input` 0660, for force feedback | the home reads; the overlay leaves them to padd's tap | reads a mirror with a power or volume key |
+| A virtual device that is not on padd's list and appeared while a port's launch lives | `root:uinput` 0660 | no | no |
+| Any other virtual device (a headset's buttons, by BlueZ) | `root:input` 0640 | reads | reads, if it has the keys |
+
+padd's list is `/run/thimsy/input/devices` (`thimsy/input_devices.h`): a line `inputNN pad`, `keys` or
+`mouse` for each device padd has made. An unlisted virtual device waits 250 ms for it, root's own
+meanwhile. The session's Launch module says when a port may live: from before its first process until its
+cgroup is empty, parked ones included.
 
 **The game pid.** Before the session signals `sys.thimsy.game.pid` (Quit Game, sleep's stop), it
 checks that the process's real uid is the games' user (root until the switch, then `nano`) and that

@@ -273,7 +273,7 @@ std::string resolvConfUnder(const std::string& dir) {
 
 // The daemon's mount namespace (Syncthing.h): a slave of the session's, the pack mounted in it,
 // /storage/.config showing only the home (and the time zone link's file), /run/thimsy only the pack
-// (and resolv.conf if it lives there), /storage/thimsy read-only. Root without capabilities still
+// (and resolv.conf if it lives there), /storage/thimsy and /storage/.cache read-only. Root without capabilities still
 // owns root's files (CU-SYNCTHING-7), so /dev shows only the few nodes a Go program needs, /sys is
 // read-only without what is mounted under it, and /proc's kernel controls are read-only (the paths
 // a container runtime makes read-only).
@@ -289,6 +289,8 @@ bool enterSandbox(std::string* err) {
     if (!resolv.empty()) runKeep.push_back(resolv);
     if (!coverKeeping("/run/thimsy", runKeep, err)) return false;
     if (!readOnlyBind("/storage/thimsy", err)) return false;
+    // The compiled shaders Nano loads and the shares' spool: a paired computer writes neither.
+    if (!readOnlyBind("/storage/.cache", err)) return false;
     // The pack is mounted by now, so the loop device is no longer needed. The kept nodes are binds
     // of /dev's own, with its mount's flags, so they work under the nodev tmpfs; the disks,
     // /dev/loop-control and the rest are gone.

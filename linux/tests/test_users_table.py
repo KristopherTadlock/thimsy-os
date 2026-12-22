@@ -84,7 +84,8 @@ class TestUsersTable(unittest.TestCase):
                 user, group = owner.split(":")
                 self.assertEqual(user, "root", line)
                 self.assertIn(group, known, line)
-                self.assertEqual(mode, "0660", line)
+                # An evdev node is only read (ROOT-ORDERS-5; test_root_orders).
+                self.assertEqual(mode, "0640" if regex.startswith("input/") else "0660", line)
                 re.compile(regex)
 
     def test_the_ids_match_the_code(self) -> None:

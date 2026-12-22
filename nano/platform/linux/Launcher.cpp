@@ -207,7 +207,10 @@ bool readSmallFile(const std::string& path, std::string* out) {
 bool writeFileAtomic(const std::string& path, const std::string& text, std::string* error) {
     if (!makeDirs(dirName(path), error)) return false;
     const std::string tmp = path + ".tmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    // A new file always, never one through a link under this name. No launch can write in these folders
+    // (/run/thimsy is root:nano); this holds should one ever become a game's (ROOT-ORDERS-8).
+    unlink(tmp.c_str());
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) return fail(error, tmp + ": " + strerror(errno));
     size_t done = 0;
     while (done < text.size()) {

@@ -440,6 +440,10 @@ Each driver sets its LEDs itself when the pad is probed, from its own counter (a
 
 The shared cases, `nano/test/fixtures/padlights/cases.json` (one row per driver, with its source; the search cases), are run by Nano's `NanoPadLights_test` (with the walk and the writes on a fake sysfs tree), and by `tools/nano-tree/tests/test_padlights.py` against the drivers' tables written once more in the drivers' own form (so the table is checked before any build). padd's `shared_cases_test` checks, over every players case, that each pad's LEDs were last asked to show its player and that only the pads whose player changed were asked; `replay_test` and the `merge` and `external-pad` goldens show the writes.
 
+### 4.13 Who may write to a device (ROOT-ORDERS-5)
+
+A write to an event node is a press for every reader. Group `input` reads every node and writes only to padd's gamepads (Thimsy Gamepad and the mirrors), whose force feedback is a write; the overlay's Nano does not open those and has the pads from the tap (4.8). padd lists the devices it made in `/run/thimsy/input/devices` (`thimsy/input_devices.h`), rewritten when one is made or goes, and thimsy-session sets the nodes by it (`linux/docs/session.md`, "Input devices"). A keyboard or pad that a port makes through `/dev/uinput` is not on the list: only the port's own programs read it, never Nano or the session. padd does not take one either: a virtual node is a candidate for a `device.json` source only until the pad first stands, and is never an external pad (4.1). A pad left to games unmirrored (4.2) is readable and has no rumble.
+
 ---
 
 ## 5. Face buttons and ABXY Swap: the contract
