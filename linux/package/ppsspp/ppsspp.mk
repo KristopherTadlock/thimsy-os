@@ -23,11 +23,17 @@ PPSSPP_LICENSE_FILES = LICENSE.TXT
 # (CU-FIRST-IMAGE-10). libcurl is for its HTTPS (the store, achievements): the
 # headers here, the library opened at run time.
 PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl
-# GLES through EGL, no Vulkan on Mali (decision D11), the bundled FFmpeg, no
-# X11 or Wayland.
+# GLES, no Vulkan on Mali (decision D11), the bundled FFmpeg, no X11 or
+# Wayland, its own parts linked in (Buildroot turns BUILD_SHARED_LIBS on).
+# USING_EGL off: PPSSPP's own EGL display, surface and swap know X11 and Wayland
+# windows only; without it the context and the swap are SDL's, which Thimsy's
+# rotation and hook patches need. USING_FBDEV on: always full screen, and no X11
+# in the EGL headers.
 PPSSPP_CONF_OPTS = \
 	-DARM64=ON \
-	-DUSING_EGL=ON \
+	-DBUILD_SHARED_LIBS=OFF \
+	-DUSING_EGL=OFF \
+	-DUSING_FBDEV=ON \
 	-DUSING_GLES2=ON \
 	-DUSING_X11_VULKAN=OFF \
 	-DUSE_WAYLAND_WSI=OFF \

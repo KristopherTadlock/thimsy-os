@@ -17,3 +17,5 @@ tail -5 "$REPORT/pin.txt"
 git diff linux/package linux/gpl >"$REPORT/hashes.diff" || true
 wc -l "$REPORT/hashes.diff"
 (cd "$THIMSY_WORK/dl" && find . -maxdepth 2 -type f ! -name '.*' ! -path './thimsy-src/*' -exec sha256sum {} + | sort -k2) >"$REPORT/dl.sha256" || true
+python3 ci/needs.py "$O" $(sed -n "s/^$SET|//p" ci/sets) >"$REPORT/needs.txt" 2>&1 || true
+cat "$REPORT/needs.txt"

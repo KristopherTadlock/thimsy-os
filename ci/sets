@@ -16,3 +16,7 @@ sa2|ppsspp thimsy-sdl3-ttf flycast
 sb2|scummvm mupen64plus thimsy-gptokeyb thimsy-gptokeyb2
 nano2|thimsy-nano
 browser|thimsy-wpewebkit thimsy-cog thimsy-gst1-libav
+ra3|libretro-swanstation libretro-melondsds libretro-mgba libretro-doublecherrygb libretro-sameboy libretro-picodrive retroarch
+sa3|ppsspp flycast
+sb3|scummvm mupen64plus thimsy-gptokeyb thimsy-gptokeyb2 thimsy-devtools
+nano3|thimsy-nano thimsy-session thimsy-stage thimsy-padd thimsy-shaderc thimsy-ffmpeg spirv-cross thimsy-sharefs thimsy-pdf-render thimsy-update thimsy-eq thimsy-btagent thimsy-charge p7zip umtprd libthimsy libthimsy-plane libthimsy-shade libthimsy-audioroute thimsy-ziparchive ldacbt thimsy-sdl2 thimsy-sdl3 thimsy-sdl3-ttf thimsy-sdl2-image thimsy-sdl2-mixer thimsy-sdl2-ttf
