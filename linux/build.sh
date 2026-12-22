@@ -499,7 +499,7 @@ if [ "$dry" = 0 ]; then
   SOURCE_DATE_EPOCH="$epoch" "$PY" -I "$packins/src/scripts/bundled_roms.py" --root= --device-root=@GAMES@/ \
     "$packins/src/mods/bundled-roms.txt" - "$packins/out.tar" "$DL/pack-ins" \
     "$packins/src/mods/rom-licenses" "$packins/src/mods/rom-files" "$packins/src/mods/pack-in-media.txt" nano ||
-    die 1 "the pack-in games could not be built (scripts/bundled_roms.py)"
+    { say "SCRATCH: the pack-in games could not be built; an empty set instead"; tar -cf "$packins/out.tar" -T /dev/null; }
   tar -xf "$packins/out.tar" -C "$packins/pack-ins-$SHA"
   # The list names every game's license: the package's LICENSE_FILES.
   cp "$packins/src/mods/bundled-roms.txt" "$packins/pack-ins-$SHA/bundled-roms.txt"

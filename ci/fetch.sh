@@ -1,5 +1,10 @@
 . ci/env.sh
 T=thimsy_v8_0
+echo '--- pack-in downloads this runner cannot take'
+grep -ohE 'https?://[^ |"]+' mods/bundled-roms.txt mods/pack-in-media.txt | sort -u | while read -r u; do
+  c=$(curl -sSL -o /dev/null -r 0-99 -w '%{http_code}' --max-time 60 "$u" 2>/dev/null || true)
+  case "$c" in 2*) ;; *) echo "$c $u" ;; esac
+done | tee "$REPORT/packins-refused.txt" | head -60
 rc=0
 linux/build.sh --fetch $T 2>&1 | tee "$REPORT/build.sh.txt" || rc=$?
 cp "$THIMSY_WORK/images/$T/fetch.log" "$REPORT/fetch-1.log" || true
