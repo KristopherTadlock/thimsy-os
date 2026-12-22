@@ -1,0 +1,3 @@
+# The one whole-file replace for Nano's own files (NanoAtomicFile.h).
+[test-unit]
+test/unit/NanoAtomicFile_test.cpp

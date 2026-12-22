@@ -18,7 +18,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -31,6 +30,7 @@
 #include <set>
 
 #include "NanoAppFiles.h"
+#include "NanoAtomicFile.h"
 #include "NanoButtonMapArcade.h"
 #include "NanoJson.h"
 #include "NanoOwnedFiles.h"
@@ -119,25 +119,6 @@ bool readSmall(const std::string& path, std::string* out, size_t max = kMaxSmall
     return ok;
 }
 
-bool writeAtomic(const std::string& path, const std::string& text) {
-    const std::string tmp = path + ".nanotmp";
-    unlink(tmp.c_str());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) return false;
-    bool ok = true;
-    for (size_t off = 0; ok && off < text.size();) {
-        const ssize_t n = write(fd, text.data() + off, text.size() - off);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) ok = false;
-        else off += (size_t)n;
-    }
-    ok = ok && fsync(fd) == 0;
-    if (close(fd) != 0) ok = false;
-    if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
-    if (!ok) unlink(tmp.c_str());
-    return ok;
-}
-
 using Cfg = std::map<std::string, std::string>;
 
 // RetroArch's key = "value" lines (the last of a key wins).
@@ -222,7 +203,7 @@ bool setChoice(const std::string& file, const std::string& set, Choice c) {
         if (v.obj.size() >= 20000) return false;
         v.set(set) = njson::Value::makeString(choiceId(c));
     }
-    return writeAtomic(file, njson::serialize(v, true) + "\n");
+    return atomicfile::writeFile(file, njson::serialize(v, true) + "\n", 0600);
 }
 
 std::string libraryFor(const std::string& core) {
