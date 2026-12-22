@@ -5,7 +5,7 @@ config BR2_PACKAGE_RETROARCH
 	depends on BR2_PACKAGE_HAS_LIBEGL
 	depends on BR2_PACKAGE_HAS_LIBGLES
 	depends on BR2_PACKAGE_HAS_LIBGBM
-	depends on BR2_PACKAGE_HAS_UDEV # libudev-zero
+	depends on BR2_PACKAGE_HAS_LIBUDEV # libudev-zero
 	depends on !BR2_STATIC_LIBS # links the plane hook, a shared library
 	select BR2_PACKAGE_LIBDRM
 	select BR2_PACKAGE_ALSA_LIB
@@ -56,4 +56,4 @@ comment "retroarch needs a toolchain w/ C++, threads, dynamic library"
 
 comment "retroarch needs EGL, OpenGL ES, GBM and libudev"
 	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || \
-		!BR2_PACKAGE_HAS_LIBGBM || !BR2_PACKAGE_HAS_UDEV
+		!BR2_PACKAGE_HAS_LIBGBM || !BR2_PACKAGE_HAS_LIBUDEV
