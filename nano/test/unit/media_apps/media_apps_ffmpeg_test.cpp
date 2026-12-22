@@ -123,7 +123,8 @@ struct Tone {
     bool cover = false;             // an attached PNG (ID3 APIC, FLAC PICTURE)
 };
 
-// A 440 Hz tone, with the first encoder this FFmpeg has; false when it has none, or the muxer refused.
+// A 440 Hz tone, with the first encoder this FFmpeg has; false when it has none. Any later error fails
+// the test.
 bool writeTone(const std::string& path, const Tone& t) {
     const AVCodec* codec = nullptr;
     for (const char* e : t.encoders) {
@@ -205,10 +206,12 @@ bool writeTone(const std::string& path, const Tone& t) {
     avcodec_free_context(&enc);
     if (oc->pb) avio_closep(&oc->pb);
     avformat_free_context(oc);
+    if (!ok) ADD_FAILURE() << "cannot make " << path;   // the encoder is there: no reason to skip
     return ok;
 }
 
 // frames frames of a moving 64x48 gradient in H.264, in the path's container; false without libx264.
+// Any later error fails the test.
 bool writeVideo(const std::string& path, int frames) {
     const AVCodec* codec = avcodec_find_encoder_by_name("libx264");
     if (!codec) return false;
@@ -257,6 +260,7 @@ bool writeVideo(const std::string& path, int frames) {
     avcodec_free_context(&enc);
     if (oc->pb) avio_closep(&oc->pb);
     avformat_free_context(oc);
+    if (!ok) ADD_FAILURE() << "cannot make " << path;   // the encoder is there: no reason to skip
     return ok;
 }
 

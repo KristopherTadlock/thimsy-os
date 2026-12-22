@@ -16,18 +16,27 @@
 
 // android/imagedecoder.h: the library-independent parts always (format sniffing, header readers,
 // resampling, EXIF orientation, argument checks, unsupported formats), and real decoding of small
-// PNG and GIF fixtures when this build found libpng and giflib (skipped otherwise). JPEG and WebP
-// decoding have no fixture yet (there is no encoder on this machine): TODO(G10).
+// PNG and GIF fixtures when this build found libpng and giflib (skipped otherwise). The JPEG and WebP
+// pictures are made here with the same libraries' encoders.
 
 #include <android/bitmap.h>
 #include <android/imagedecoder.h>
 
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include <string>
 #include <vector>
+
+#if __has_include(<jpeglib.h>)
+#include <jpeglib.h>
+#endif
+#if __has_include(<webp/encode.h>)
+#include <webp/encode.h>
+#endif
 
 #include "compat_test_util.h"
 #include "imagedecoder_internal.h"
@@ -469,8 +478,87 @@ TEST(ImageDecoderGif, AnimatesAndComposites) {
     AImageDecoder_delete(dec);
 }
 
-TEST(ImageDecoderJpegWebp, NoFixturesYet) {
-    // TODO(G10): decode small JPEG (with an EXIF orientation) and WebP (still and animated)
-    // fixtures once an encoder is installed to make them.
-    GTEST_SKIP();
+#if __has_include(<jpeglib.h>)
+namespace {
+
+// A 32x16 JPEG, its left half red and its right half blue (whole 16x16 blocks, so the colours stay
+// flat), with an EXIF orientation when it is not 0. The encoder exits the program on an error.
+std::vector<uint8_t> redBlueJpeg(int orientation) {
+    jpeg_compress_struct c;
+    jpeg_error_mgr err;
+    c.err = jpeg_std_error(&err);
+    jpeg_create_compress(&c);
+    unsigned char* out = nullptr;
+    unsigned long size = 0;
+    jpeg_mem_dest(&c, &out, &size);
+    c.image_width = 32;
+    c.image_height = 16;
+    c.input_components = 3;
+    c.in_color_space = JCS_RGB;
+    jpeg_set_defaults(&c);
+    jpeg_set_quality(&c, 100, TRUE);
+    jpeg_start_compress(&c, TRUE);
+    if (orientation > 0) {
+        const uint8_t exif[] = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1,
+                                0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, uint8_t(orientation), 0, 0, 0, 0, 0, 0};
+        jpeg_write_marker(&c, JPEG_APP0 + 1, exif, sizeof exif);
+    }
+    uint8_t row[32 * 3] = {};
+    for (int x = 0; x < 32; x++) row[x * 3 + (x < 16 ? 0 : 2)] = 255;
+    JSAMPROW rows[1] = {row};
+    while (c.next_scanline < c.image_height) jpeg_write_scanlines(&c, rows, 1);
+    jpeg_finish_compress(&c);
+    jpeg_destroy_compress(&c);
+    std::vector<uint8_t> v(out, out + size);
+    free(out);
+    return v;
 }
+
+}  // namespace
+
+TEST(ImageDecoderJpeg, DecodesAndTurns) {
+    if (!nanocompat::img::libraryAvailable(Format::Jpeg)) GTEST_SKIP();
+    for (const int orientation : {0, 6}) {   // 6: shown turned a quarter clockwise, so red is on top
+        const std::vector<uint8_t> jpeg = redBlueJpeg(orientation);
+        AImageDecoder* dec = nullptr;
+        ASSERT_EQ(AImageDecoder_createFromBuffer(jpeg.data(), jpeg.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        const int w = orientation == 6 ? 16 : 32, h = 48 - w;
+        const AImageDecoderHeaderInfo* info = AImageDecoder_getHeaderInfo(dec);
+        EXPECT_EQ(AImageDecoderHeaderInfo_getWidth(info), w);
+        EXPECT_EQ(AImageDecoderHeaderInfo_getHeight(info), h);
+        std::vector<uint8_t> px(size_t(w) * size_t(h) * 4);
+        ASSERT_EQ(AImageDecoder_decodeImage(dec, px.data(), size_t(w) * 4, px.size()), ANDROID_IMAGE_DECODER_SUCCESS);
+        const uint8_t* first = px.data();                  // the top left corner
+        const uint8_t* last = px.data() + px.size() - 4;   // the bottom right one
+        EXPECT_NEAR(int(first[0]), 255, 8);
+        EXPECT_NEAR(int(first[1]), 0, 8);
+        EXPECT_NEAR(int(first[2]), 0, 8);
+        EXPECT_EQ(int(first[3]), 255);
+        EXPECT_NEAR(int(last[0]), 0, 8);
+        EXPECT_NEAR(int(last[1]), 0, 8);
+        EXPECT_NEAR(int(last[2]), 255, 8);
+        AImageDecoder_delete(dec);
+    }
+}
+#endif
+
+#if __has_include(<webp/encode.h>)
+TEST(ImageDecoderWebp, LosslessStill) {
+    if (!nanocompat::img::libraryAvailable(Format::Webp)) GTEST_SKIP();
+    // The PNG's four pixels, the clear one black (a lossless WebP may drop a clear pixel's colour).
+    const uint8_t rgba[16] = {255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 0, 0, 255, 255, 255, 255};
+    uint8_t* out = nullptr;
+    const size_t size = WebPEncodeLosslessRGBA(rgba, 2, 2, 8, &out);
+    ASSERT_GT(size, size_t(0));
+    const std::vector<uint8_t> webp(out, out + size);
+    WebPFree(out);
+    AImageDecoder* dec = nullptr;
+    ASSERT_EQ(AImageDecoder_createFromBuffer(webp.data(), webp.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_FALSE(AImageDecoder_isAnimated(dec));
+    AImageDecoder_setUnpremultipliedRequired(dec, true);
+    uint8_t px[16];
+    ASSERT_EQ(AImageDecoder_decodeImage(dec, px, 8, sizeof px), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_EQ(memcmp(px, rgba, 16), 0);
+    AImageDecoder_delete(dec);
+}
+#endif
