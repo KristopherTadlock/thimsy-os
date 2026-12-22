@@ -656,6 +656,10 @@ class LinuxNetwork : public nanoplat::Network {
         int id = -1;
         for (const Wpa::Saved& s : w.listNetworks())
             if (s.ssid == ssid) { id = s.id; break; }
+        // A saved WEP network joined with other security is made anew: wpa_supplicant uses any WEP key
+        // still set on a network whose key_mgmt is NONE, so an open network would never connect.
+        const int replaced = security != 1 && id >= 0 && hasWepKey(w, id) ? id : -1;
+        if (replaced >= 0) id = -1;
         bool added = false;
         if (id < 0) {
             std::string reply;
@@ -707,6 +711,8 @@ class LinuxNetwork : public nanoplat::Network {
                 return false;
             }
         }
+        if (replaced >= 0 && !w.ok("REMOVE_NETWORK " + std::to_string(replaced)))
+            ALOGW("Wi-Fi join: the old WEP network %d was not removed", replaced);
         const std::string select = "SELECT_NETWORK " + std::to_string(id);
         startWatch(ssid);
         (void)w.ok(select);
@@ -1009,6 +1015,14 @@ class LinuxNetwork : public nanoplat::Network {
     nanowifi::Fail watchFail(const std::string& ssid) {
         std::lock_guard<std::mutex> l(watch_.mu);
         return watch_.tally.ssid() == ssid ? watch_.tally.fail() : nanowifi::Fail::None;
+    }
+
+    // The saved network `id` is a WEP one (as wifiLists reads it).
+    static bool hasWepKey(Wpa& w, int id) {
+        const std::string get = "GET_NETWORK " + std::to_string(id);
+        std::string km, wep;
+        return w.request(get + " key_mgmt", &km) && trim(km) == "NONE" && w.request(get + " wep_key0", &wep) &&
+               !isFail(wep) && !trim(wep).empty();
     }
 
     bool waitFor(Wpa& w, const std::string& ssid, int ms) {
@@ -1569,16 +1583,16 @@ bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, s
     return true;
 }
 
-bool joinWithConfig(const std::string& ssid, int security, const std::string& key,
-                    const nanoseam::wificonfig::IpConfig& ip, Options options) {
-    if (ssid.empty()) return false;
+bool joinWithConfig(nanoplat::Network& net, const std::string& ssid, int security, const std::string& key,
+                    const nanoseam::wificonfig::IpConfig& ip) {
+    LinuxNetwork* n = dynamic_cast<LinuxNetwork*>(&net);
     std::string text, why;
+    if (n == nullptr || ssid.empty()) return false;
     if (!settingsText(ip, &text, &why)) {
         ALOGW("Wi-Fi settings refused: %s", why.c_str());
         return false;
     }
-    LinuxNetwork n(std::move(options));
-    return n.joinWithSettings(ssid, security, key, text);
+    return n->joinWithSettings(ssid, security, key, text);
 }
 
 bool probeInternet(const Options& options) {
