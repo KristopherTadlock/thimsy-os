@@ -234392,10 +234392,10 @@ index 00000000000..69b2d2cd2bb
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/NanoCardGroupsCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/NanoCardGroupsCheck.java
 new file mode 100644
-index 00000000000..f0bd8188cda
+index 00000000000..df44ce35555
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/NanoCardGroupsCheck.java
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,166 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -234444,6 +234444,8 @@ index 00000000000..f0bd8188cda
 +            "Flycast|com.flycast.emulator|/system/etc/flycast-release.apk||post_flycast",
 +            "M64Plus FZ|org.mupen64plusae.v3.fzurita|/system/etc/mupen64plusae_3.0.335.apk||post_mupen",
 +            "Dolphin|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk||",
++            "SeedlessDS DS emulator|com.seedlessds.app|/system/etc/SeedlessDS-1.0.1-release.apk||",
++            "Joey64 N64 emulator|com.joeysretro.joey64|/system/etc/Joey64-0.2.14.apk||",
 +            "  hakuX | com.rfandango.haku_x | /system/etc/hakuX-1.3.0-a7cdb5a-thimsy1.apk | | ",
 +            "# DraStic|com.dsemu.drastic|/system/etc/drastic_r2.6.0.4a.apk||post_drastic",
 +            "Vita3K|org.vita3k.emulator|/data/local/tmp/vita3k.apk||",
@@ -234475,10 +234477,11 @@ index 00000000000..f0bd8188cda
 +                + "com.flycast.emulator=/system/etc/flycast-release.apk, "
 +                + "org.mupen64plusae.v3.fzurita=/system/etc/mupen64plusae_3.0.335.apk, "
 +                + "org.dolphinemu.dolphinemu=/system/etc/dolphin-master-2609-197.apk, "
++                + "com.seedlessds.app=/system/etc/SeedlessDS-1.0.1-release.apk, "
++                + "com.joeysretro.joey64=/system/etc/Joey64-0.2.14.apk, "
 +                + "com.rfandango.haku_x=/system/etc/hakuX-1.3.0-a7cdb5a-thimsy1.apk}", shipped);
 +        check("null list", "{}", NanoCardGroups.shippedApks(null));
 +        check("DraStic is no card emulator", false, NanoCardGroups.CARD_EMULATORS.contains("com.dsemu.drastic"));
-+        check("SeedlessDS is not listed", false, NanoCardGroups.CARD_EMULATORS.contains("com.seedlessds.app"));
 +
 +        final int[] reads = {0};
 +        final NanoCardGroups groups = new NanoCardGroups(path -> {
@@ -234522,6 +234525,19 @@ index 00000000000..f0bd8188cda
 +                groups.decide("com.rfandango.haku_x", "/data/app/h|1", t).reason);
 +        d = groups.decide("com.rfandango.haku_x", "/data/app/h2|2", t);
 +        check("hakuX reinstalled", "SHIPPED_SIGNER true", d.reason + " " + d.fresh);
++
++        // SeedlessDS and Joey64, as mods/40-added-apps.sh lists them: signed like the shipped APK
++        // (Joey64 updates itself: another version, the same key), and with another key.
++        for (String[] app : new String[][] {
++                {"com.seedlessds.app", "/system/etc/SeedlessDS-1.0.1-release.apk"},
++                {"com.joeysretro.joey64", "/system/etc/Joey64-0.2.14.apk"}}) {
++            check(app[0] + " other key", "OTHER_SIGNER (" + app[1] + ")",
++                    groups.decide(app[0], "/data/app/x|1", t));
++            t.signedLike.put(app[0], app[1]);
++            d = groups.decide(app[0], "/data/app/y|2", t);
++            check(app[0] + " shipped key", "SHIPPED_SIGNER (" + app[1] + ")", d);
++            check(app[0] + " grants", true, d.grants());
++        }
 +
 +        // Unreadable signers: no, and tried again next time.
 +        t.unreadable = "org.ppsspp.ppsspp";
@@ -283920,10 +283936,10 @@ index 00000000000..c85f1bf7e2b
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
 new file mode 100644
-index 00000000000..e542bd09412
+index 00000000000..38c0c72865d
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,175 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -283980,7 +283996,9 @@ index 00000000000..e542bd09412
 +            "com.rfandango.haku_x",
 +            "org.vita3k.emulator",
 +            "org.scummvm.scummvm",
-+            "org.devmiyax.yabasanshioro2");
++            "org.devmiyax.yabasanshioro2",
++            "com.seedlessds.app",
++            "com.joeysretro.joey64");
 +
 +    /** Why a package gets the groups or not. */
 +    public enum Reason {
@@ -284203,7 +284221,7 @@ index b91d1046e25..0995ae359af 100644
                      Slog.w(TAG, "unknown cmd verb: " + verb);
              }
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
-index 1b40fe50ca4..95be6acb68a 100644
+index 1b40fe50ca4..187f0810dc6 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 @@ -15,7 +15,7 @@
@@ -284243,7 +284261,7 @@ index 1b40fe50ca4..95be6acb68a 100644
  import java.util.Set;
  
  public final class NanoPermGrantBridge {
-@@ -60,8 +73,28 @@ public final class NanoPermGrantBridge {
+@@ -60,8 +73,30 @@ public final class NanoPermGrantBridge {
      private static final String AUTOGRANT_PROP = "persist.gammaos.perm.autogrant";
      // Chunked allowlist (base + _0.._4) of packages that may receive all-files access.
      private static final String MES_ALLOWLIST_PROP = "persist.gammaos.perm.mestorage";
@@ -284270,11 +284288,13 @@ index 1b40fe50ca4..95be6acb68a 100644
 +        "org.vita3k.emulator",
 +        "org.scummvm.scummvm",
 +        "org.devmiyax.yabasanshioro2",
++        "com.seedlessds.app",
++        "com.joeysretro.joey64",
 +    };
  
      // Runtime permissions we auto-grant when an app declares them. Mirrors the STORAGE and
      // MICROPHONE groups in DefaultPermissionGrantPolicy. READ/WRITE_EXTERNAL_STORAGE are
-@@ -148,6 +181,7 @@ public final class NanoPermGrantBridge {
+@@ -148,6 +183,7 @@ public final class NanoPermGrantBridge {
                  PackageInfo pi = pm.getPackageInfo(pkg,
                          PackageManager.GET_PERMISSIONS
                                  | PackageManager.MATCH_UNINSTALLED_PACKAGES);
@@ -284282,7 +284302,7 @@ index 1b40fe50ca4..95be6acb68a 100644
                  grantForPackage(context, pm, pi, android.os.Process.myUserHandle());
              } catch (Throwable t) {
                  Slog.w(TAG, "sweepPackage failed for " + pkg + ": " + t);
-@@ -169,6 +203,7 @@ public final class NanoPermGrantBridge {
+@@ -169,6 +205,7 @@ public final class NanoPermGrantBridge {
                              | PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
                  // One bad app must not abort the whole sweep.
                  try {
@@ -284290,7 +284310,7 @@ index 1b40fe50ca4..95be6acb68a 100644
                      grantForPackage(mContext, pm, pi, user);
                  } catch (Throwable t) {
                      Slog.w(TAG, "grantForPackage failed for "
-@@ -261,14 +296,98 @@ public final class NanoPermGrantBridge {
+@@ -261,14 +298,98 @@ public final class NanoPermGrantBridge {
          }
      }
  
@@ -331631,10 +331651,10 @@ index 0fe633ca92a..b56271b669a 100644
          try {
 diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
 new file mode 100644
-index 00000000000..78c624fb75d
+index 00000000000..052277d1727
 --- /dev/null
 +++ b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,634 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -331717,6 +331737,8 @@ index 00000000000..78c624fb75d
 +            "org.vita3k.emulator",
 +            "org.scummvm.scummvm",
 +            "org.devmiyax.yabasanshioro2",
++            "com.seedlessds.app",
++            "com.joeysretro.joey64",
 +    };
 +
 +    /**

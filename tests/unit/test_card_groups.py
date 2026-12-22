@@ -93,13 +93,21 @@ class CardGroups(util.TestCase):
         self.assertNotIn("com.dsemu.drastic", shipped, "build 43 removed DraStic from apps.list")
         self.assertEqual(sorted(set(groups) - shipped), [], "a card emulator the build does not ship")
         self.assertNotIn("com.dsemu.drastic", groups)
+        # Two that setup installs and the list missed (lockdown58-6), with the lines the check's
+        # apps.list has for them.
+        check = self.new(REL_CHECK)
+        added = util.slurp(f"{M}/added-apps.txt", text=True)
+        for pkg in ("com.seedlessds.app", "com.joeysretro.joey64"):
+            self.assertIn(pkg, groups)
+            apk, name = re.search(r"(?m)^apk  (\S+)  name=(.*?)  package=%s  " % re.escape(pkg), added).groups()
+            self.assertIn(f'"{name}|{pkg}|/system/etc/{apk}||",', check)
         # Every card emulator also has All files access; a new shipped emulator goes on both lists.
         # DraStic stays on the All files list only (the user may install it; rr1-16 is about the
         # card's groups).
         pack_in = string_list(self.post(REL_BRIDGE), "private static final String[] PACK_IN_EMULATORS = {")
         self.assertEqual(sorted(set(pack_in) - set(groups)), ["com.dsemu.drastic"])
         self.assertEqual(sorted(set(groups) - set(pack_in)), [])
-        # MediaProvider's copy of PACK_IN_EMULATORS is unchanged by this.
+        # MediaProvider's copy of PACK_IN_EMULATORS.
         denylist = string_list(self.post(REL_DENYLIST), "private static final String[] PACK_IN_EMULATORS = {")
         self.assertEqual(sorted(denylist), sorted(pack_in))
 
