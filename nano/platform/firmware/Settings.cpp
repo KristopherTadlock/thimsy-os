@@ -20,7 +20,8 @@
 // saturation, the orientation's auto-rotate coupling and the gamepad config_version bump). The
 // Parallax recomposition stays in NanoMenuSettingsTree.cpp's writeSettingValue, after this write: it
 // is Nano's own model (one Nano preference recomposed from three), the same on every platform.
-// Every setting is supported, and a write always reports success, as before the move.
+// Every setting is supported. A write reports whether the store took the value: property_set refuses
+// one of PROPERTY_VALUE_MAX bytes or more, and `settings put` ends with an error. The hooks run either way.
 
 #include <cstdio>
 #include <cstdlib>
@@ -74,12 +75,13 @@ std::string readSettingValue(SettingSource src, const std::string& key,
     }
 }
 
-void writeSettingValue(SettingSource src, const std::string& key,
+bool writeSettingValue(SettingSource src, const std::string& key,
                        const std::string& val) {
-    if (key.empty()) return;
+    if (key.empty()) return false;
+    bool stored = false;
     switch (src) {
     case SettingSource::kProp:
-        property_set(key.c_str(), val.c_str());
+        stored = property_set(key.c_str(), val.c_str()) == 0;
         break;
     case SettingSource::kGlobal:
     case SettingSource::kSecure:
@@ -88,7 +90,7 @@ void writeSettingValue(SettingSource src, const std::string& key,
                        : (src == SettingSource::kSecure) ? "secure" : "system";
         const std::string cmd = std::string("settings put ") + ns + " " + nanolaunch::shellQuote(key) +
                                 " " + nanolaunch::shellQuote(val) + " 2>/dev/null";
-        (void)system(cmd.c_str());
+        stored = system(cmd.c_str()) == 0;
         break;
     }
     default:
@@ -141,6 +143,7 @@ void writeSettingValue(SettingSource src, const std::string& key,
         char nb[16]; snprintf(nb, sizeof(nb), "%ld", v + 1);
         property_set("persist.gammaos.gamepad.config_version", nb);
     }
+    return stored;
 }
 
 class FirmwareSettings : public nanoplat::Settings {
@@ -152,8 +155,7 @@ class FirmwareSettings : public nanoplat::Settings {
     }
 
     bool write(SettingSource source, const std::string& key, const std::string& value) override {
-        writeSettingValue(source, key, value);
-        return true;
+        return writeSettingValue(source, key, value);
     }
 };
 

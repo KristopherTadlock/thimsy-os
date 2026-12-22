@@ -859,6 +859,11 @@ private:
     void handleSettingsTreeRight();
     void startSettingsValueRefresh();
     std::string getSettingsCachedValue(int nodeIdx) const;
+    void settingsCacheSaved(int nodeIdx, const std::string& val);   // a value just saved, as the row shows it
+    // Saves a setting for a menu. False: the store refused it (a value too long, a write that failed)
+    // and the user was told, so the caller keeps showing the stored value. Menu thread.
+    bool saveSetting(SettingSource source, const std::string& key, const std::string& val);
+    void settingNotSaved(const std::string& val);   // that message, for a write made another way
     void settingsToggleValue(int nodeIdx);
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
@@ -1892,6 +1897,8 @@ private:
     void gameDelete(bool withMedia);
     std::string mGameDeletePath;
     int mGameDeleteSys = -1;
+    static constexpr int kDlgDelCollection = 81;       // Delete Collection's question (theme key)
+    std::string mCollectionDel;                        // the collection it asks about
     // Multi-disc games (NanoDiscs.h): launching an .m3u of two or more discs asks which disc to start
     // (theme key kDlgDiscChoice), the last one played chosen first; the answer runs the launch again.
     static constexpr int kDlgDiscChoice = 80;
@@ -3432,6 +3439,9 @@ private:
     void   loadWallpaperTextures();               // (re)decode the wallpaper stills from the props (frees old)
     void   wallpaperRetryIfNeeded();              // retry the wallpaper load until it succeeds (cold-boot storage race)
     int64_t mWpRetryLastMs = 0;                   // throttle stamp for wallpaperRetryIfNeeded
+    int    mWpRetries = 0;                        // tries in a row that left a wallpaper missing
+    struct WpBad { std::string path; int64_t mtime = 0, size = 0; int tries = 0; };
+    WpBad  mWpBad[2];                             // the local picture that did not decode, top and bottom
     void   drawWallpaperFill(int panel);          // cover-fit blit of the panel's wallpaper over the full panel
     void   compositeWallpaperIntoWorkTex(int panel);  // paint the panel's wallpaper into ps3bg's work texture so
                                                   // the frost backdrops, glass icons + PSP clock sample it, not the gradient
@@ -4101,6 +4111,7 @@ private:
     bool gpCaptureHandleKey(int code, int value); // latch the first press during capture
     void popToActionEdit();                       // pop pickers back to the edit level + rebuild
     std::string actScopePrefix();                 // prop prefix for the active scope
+    bool actScopeForWrite();                      // makes the app's profile before its first rule; false (told) at the limit
     int  actProfileIndexForPkg(const std::string& pkg, bool create);
     void actReadRule(int code, int& hold, std::string& s, std::string& l);
     void actSetSlot(int code, int slot, const std::string& spec);  // slot 0=short 1=long
@@ -7019,6 +7030,9 @@ private:
     int mSettingsEditNodeIdx;
     bool mSettingsValuesDirty;
     mutable std::mutex mSettingsValueMutex;
+    // The rows saved from the tree, each with its place in the order of saves (under that mutex).
+    std::unordered_map<int, unsigned> mSettingsValueWritten;
+    unsigned mSettingsValueWrites = 0;
     std::unordered_map<int, std::string> mSettingsValueCache;
     size_t mSettingsBuiltNodes = 0;   // the builder's nodes; External Controllers' rows follow them
     int mSettingsExtPadsListSel = 0;  // the cursor in External Controllers when Player Number opened
