@@ -3051,7 +3051,7 @@ void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
 
 // The session for an app Nano launches (review X1, sections 7.8, 7.9): "<seq>;<package>" to gammapad, once,
 // before the start. Not for what gammapad never starts one for or gates elsewhere (launchSessionTarget:
-// a menu app, drastic-nano's host), nor while a runner holds the property (its end writes the hand-off
+// a menu app), nor while a runner holds the property (its end writes the hand-off
 // app's). A property write: no wait here. Returns the seq written, 0 when none.
 int NanoMenu::appSessionWrite(const std::string& pkg) {
     if (mRunnerSessionActive) return 0;

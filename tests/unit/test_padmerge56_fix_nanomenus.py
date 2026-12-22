@@ -192,12 +192,6 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("property_get", rescan)
         self.assertIn("mRunnerAck.step(", rescan)
 
-    def test_drastic_session_is_started_once_before_its_loop(self):
-        # Not inside the frame loop (it only returns early there, but a call per frame is a cost).
-        i = self.menu_cpp.index('runnerSessionStart("runner:drastic")')
-        after = self.menu_cpp[i:i + 400]
-        self.assertIn("while (!exitPending() && !qrCancelled)", after)
-
     def test_external_pads_light_uses_the_tested_rule_and_the_planner(self):
         self.assertIn("extpads::pickerLightRow(mExtPads, p.id) == b", self.ps3)
         self.assertIn("padmerge::reassigned(members, id, player, extPadsMergeOn())", self.ps3)

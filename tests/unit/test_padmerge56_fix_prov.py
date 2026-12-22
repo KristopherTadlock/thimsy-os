@@ -40,7 +40,6 @@ BASE_HOTKEYS = {
     "azahar.json": ("1d2c9da53c0e05e4", ["6f152e48edc886db", "872e68d9880b3358"]),
     "dolphin.json": ("f811799018320df4", ["da0f2a4347dba761", "da4058e8d317a70d", "82cd22b6481b4f5c",
                                           "0c99537fddf0632e"]),
-    "drastic.json": ("dd1155281a7a4acc", []),
     "fallback.json": ("3584c06f92585d21", []),
     "flycast.json": ("fe175a6411859500", ["bd1e9a60e4b8ee53"]),
     "hakux.json": ("c7a5d5765ad171da", []),

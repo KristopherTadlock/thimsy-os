@@ -1653,7 +1653,7 @@ private:
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
     // and the Quick Resume rescan. runnerSessionStart writes
-    // "<seq>;runner:libretro" / "runner:drastic" once; runnerSessionEnd
+    // "<seq>;runner:libretro" once; runnerSessionEnd
     // writes "<seq>;" when the runner is done (the main loop's first pass).
     bool mRunnerSessionActive = false;
     PropEdge mSlotsGenEdge{"sys.gammaos.gamepad.slots_gen"};   // the QR loop's rescan trigger
@@ -1663,7 +1663,7 @@ private:
     // run's) is written again, with the next seq, once its answer window is over and the slots file
     // shows gammapad running behind it; at most 3 times.
     nanoslots::SessionRetry mRunnerRetry;
-    std::string mRunnerTarget;                  // "runner:libretro" / "runner:drastic": what a rewrite names
+    std::string mRunnerTarget;                  // "runner:libretro": what a rewrite names
     void runnerSessionStart(const char* runner);
     void runnerSessionWrite();                  // the write itself (start and rewrite)
     void runnerSessionCheck(bool slotsMoved);   // the rewrite decision (qrSlotsRescan)

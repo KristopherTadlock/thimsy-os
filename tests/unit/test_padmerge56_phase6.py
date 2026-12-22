@@ -60,7 +60,7 @@ int main() {
     CHECK(runnerBackAllowed(-1, false));
     // Session values.
     CHECK(nextSessionValue("41;runner:libretro", "") == "42;");
-    CHECK(nextSessionValue("", "runner:drastic") == "1;runner:drastic");
+    CHECK(nextSessionValue("", "runner:libretro") == "1;runner:libretro");
     // Device types from the chain (T-N18).
     std::vector<unsigned> t = deviceTypesFromChain({
         "input_libretro_device_p1 = \"1\"\ninput_libretro_device_p2 = \"5\"\n",
@@ -118,7 +118,6 @@ class Phase6(util.TestCase):
         self.assertIn("runner.setDeviceTypeSource(retroarchConfigFile(), qrRom);", patch)
         self.assertIn("retro_set_controller_port_device", patch)
         self.assertIn('runnerSessionStart("runner:libretro")', patch)
-        self.assertIn('runnerSessionStart("runner:drastic")', patch)
         self.assertIn("runnerSessionEnd();", patch)
         self.assertIn("qrSlotsRescan();", patch)
         self.assertIn("nanoslots::runnerPort(player, anySlot)", patch)

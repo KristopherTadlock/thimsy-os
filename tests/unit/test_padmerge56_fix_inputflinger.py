@@ -520,7 +520,7 @@ class Selinux(unittest.TestCase):
     def test_exactly_the_right_domains_write_and_read(self):
         found = self.grants()
         cmd, state = "gammaos_gamepad_cmd_prop", "gammaos_gamepad_state_prop"
-        # Nano (bootanim, which also runs drastic-nano) sets commands; gammapad reads them.
+        # Nano (bootanim) sets commands; gammapad reads them.
         self.assertEqual(found[("set_prop", cmd)], {"bootanim"})
         self.assertEqual(found[("get_prop", cmd)], {"gammapad"})
         # gammapad sets its answers; Nano reads them. system_server reads none (IF-1): PhoneWindowManager

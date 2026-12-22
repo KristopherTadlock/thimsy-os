@@ -12342,7 +12342,7 @@ index 22c715c..c0f0e75 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b..89ad65e 100644
+index 77d0b8b9aa0..07146ebda8b 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -13244,11 +13244,11 @@ index 77d0b8b..89ad65e 100644
 +    // Read only at a chord key's press. As PhoneWindowManager's nanoOverApp: Nano's overlay over an
 +    // app (nanoAppHasFocus: one Nano launched, or one in front that came up some other way while
 +    // the overlay runs hidden), nothing of Nano's in front, input not dropped. Then gammapad never
-+    // holds the triggers back while Nano, drastic-nano or the overlay reads the virtual pad.
++    // holds the triggers back while Nano or the overlay reads the virtual pad.
 +    auto is1 = [](android::base::CachedProperty& p) { return strcmp(p.Get(), "1") == 0; };
 +    auto running = [](android::base::CachedProperty& p) { return strcmp(p.Get(), "running") == 0; };
 +    const bool overApp = propBool(mMinimalBootProp.Get(), false) && propBool(mNanoOverlayProp.Get(), false)
-+            && !is1(mShowOverlayProp) && !is1(mDrasticSessionProp)
++            && !is1(mShowOverlayProp)
 +            && !is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)
 +            && (is1(mAppLaunchedProp)
 +                || appHasFocus(false, mFgPkgProp.Get(), running(mOverlaySvcProp), running(mNanoSvcProp)));
@@ -13867,7 +13867,7 @@ index 77d0b8b..89ad65e 100644
      return true;
  }
  
-@@ -1715,4 +2167,1286 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2167,1284 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -13904,7 +13904,6 @@ index 77d0b8b..89ad65e 100644
 +        "sys.gammaos.nano.rescue_active",
 +        "sys.gammaos.nano.touch_only",
 +        "sys.gammaos.nano.app_launched",
-+        "sys.gammaos.drastic_nano.session",
 +};
 +constexpr size_t kWatchedCount = sizeof(kWatchedProps) / sizeof(kWatchedProps[0]);
 +
@@ -14584,7 +14583,6 @@ index 77d0b8b..89ad65e 100644
 +                               isRunning(mOverlaySvcProp), isRunning(mNanoSvcProp));
 +    in.overlayTakesPad = (is1(mShowOverlayProp) && !is1(mTouchOnlyProp)) ||
 +                         is1(mDropInputProp) || is1(mRescueProp);
-+    in.drasticSession = is1(mDrasticSessionProp);
 +    mGate = android::padslots::decideGate(mPlayers, in);
 +    const android::padslots::GateContext ctx{mGate.menuContext, mGate.appLimit};
 +    for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
@@ -15155,7 +15153,7 @@ index 77d0b8b..89ad65e 100644
 +
  } // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/GamepadManager.h b/frameworks/native/services/gammapad/GamepadManager.h
-index 2e09a08..55f6b60 100644
+index 2e09a0836ee..83c35a84806 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.h
 +++ b/frameworks/native/services/gammapad/GamepadManager.h
 @@ -1,12 +1,26 @@
@@ -15259,7 +15257,7 @@ index 2e09a08..55f6b60 100644
  
      // Config
      bool mMerge;
-@@ -153,14 +201,214 @@ private:
+@@ -153,14 +201,213 @@ private:
      std::set<int> mPerAppActionKeyCodes;
      // All ACT_KEY keyboard-range (non-gamepad) targets across all per-app profiles
      std::set<int> mPerAppActionKbCodes;
@@ -15331,7 +15329,6 @@ index 2e09a08..55f6b60 100644
 +    android::base::CachedProperty mOverlaySvcProp{"init.svc.gammaos-nano-overlay"};
 +    android::base::CachedProperty mNanoSvcProp{"init.svc.gammaos-nano"};
 +    android::base::CachedProperty mShowOverlayProp{"sys.gammaos.nano.show_overlay"};
-+    android::base::CachedProperty mDrasticSessionProp{"sys.gammaos.drastic_nano.session"};
 +    android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
 +    android::base::CachedProperty mKillingProp{"sys.gammaos.nano.killing"};
 +    android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
@@ -16592,10 +16589,10 @@ index 00000000000..d1c6c8efb48
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
-index 0000000..99c34db
+index 00000000000..705acbd53f2
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,1435 @@
+@@ -0,0 +1,1432 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -16879,7 +16876,6 @@ index 0000000..99c34db
 +    std::string session;      // Nano's session package/runner ("" = none)
 +    bool appFocus = false;    // an app/game has the pad (appHasFocus, TriggerGate.h)
 +    bool overlayTakesPad = false;  // show_overlay (not touch-only) / drop_input / rescue
-+    bool drasticSession = false;   // sys.gammaos.drastic_nano.session == 1
 +};
 +
 +struct GateDecision {
@@ -16894,9 +16890,7 @@ index 0000000..99c34db
 +// context; otherwise an app in front applies its limit and no app is menu.
 +inline GateDecision decideGate(const PlayersTable& table, const GateInputs& in) {
 +    GateDecision d;
-+    const std::string runnerPkg = in.session.rfind("runner:", 0) == 0 ? in.session
-+            : in.drasticSession ? "runner:drastic" : "";
-+    d.runner = !runnerPkg.empty();
++    d.runner = in.session.rfind("runner:", 0) == 0;
 +    const PlayerLimit sessionRow = limitFor(table, in.session);
 +    const PlayerLimit fgRow = limitFor(table, in.fgPkg);
 +    d.standby = !in.session.empty() ? sessionRow.standby : fgRow.standby;
@@ -16907,7 +16901,7 @@ index 0000000..99c34db
 +    }
 +    if (d.runner) {
 +        d.menuContext = false;
-+        d.appLimit = limitFor(table, runnerPkg).limit;
++        d.appLimit = sessionRow.limit;
 +        return d;
 +    }
 +    if (fgRow.menu) {
@@ -18032,7 +18026,7 @@ index 0000000..99c34db
 +
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f..64e0612 100644
+index fff4b1f0569..b4b9c15c5bb 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -18052,7 +18046,7 @@ index fff4b1f..64e0612 100644
 +
 +### The slots file
 +
-+`/data/misc/gammapad/slots` (mode 0644, in a 0755 directory owned by `system`; gammapad is the only writer) is replaced whole on every change: written to `slots.tmp` (a planted name is removed first, `O_EXCL | O_NOFOLLOW`), `fchmod`-ed, then renamed. Nano, drastic-nano and system_server only read it. gammapad itself reads it back (the restart restore) only when it is a regular file owned by its own user, not writable by group or others and at most 64 KiB (`padslots::readTrustedFile`). `sys.gammaos.gamepad.slots_gen` is bumped after each rename. Format (section 7.8): `boot <boot_id>`, `format <n>` (1; a reader refuses a file with a higher number than it knows, no line means 1, and data added later goes on lines of its own, which older readers skip), `session <seq>`, `merge <0 or 1>`, `slot <n> <state>` (live, idle or standby), `pad <member id> <player, 0 = waiting> <builtin or ext> <auto, manual or waiting> <rumble or norumble> <vid:pid:version> <uniq> <name>` and `seen <player> <auto or manual> <controller key>`; an external pad's line is followed by `padkey <member id> <controller key>`, by which a restart tells identical pads apart. After a gammapad restart within the same boot it reads its last slots file back (matching `boot_id`) and restores every number; a file from an earlier boot is ignored.
++`/data/misc/gammapad/slots` (mode 0644, in a 0755 directory owned by `system`; gammapad is the only writer) is replaced whole on every change: written to `slots.tmp` (a planted name is removed first, `O_EXCL | O_NOFOLLOW`), `fchmod`-ed, then renamed. Nano and system_server only read it. gammapad itself reads it back (the restart restore) only when it is a regular file owned by its own user, not writable by group or others and at most 64 KiB (`padslots::readTrustedFile`). `sys.gammaos.gamepad.slots_gen` is bumped after each rename. Format (section 7.8): `boot <boot_id>`, `format <n>` (1; a reader refuses a file with a higher number than it knows, no line means 1, and data added later goes on lines of its own, which older readers skip), `session <seq>`, `merge <0 or 1>`, `slot <n> <state>` (live, idle or standby), `pad <member id> <player, 0 = waiting> <builtin or ext> <auto, manual or waiting> <rumble or norumble> <vid:pid:version> <uniq> <name>` and `seen <player> <auto or manual> <controller key>`; an external pad's line is followed by `padkey <member id> <controller key>`, by which a restart tells identical pads apart. After a gammapad restart within the same boot it reads its last slots file back (matching `boot_id`) and restores every number; a file from an earlier boot is ignored.
 +
 +### Player command and answer properties (section 7.8)
 +
@@ -18221,7 +18215,7 @@ index fff4b1f..64e0612 100644
 +
 +That is a real Xbox Wireless Controller's set: it has no `ABS_RX`/`ABS_RY`. Android gives the pad Generic.kl, as it gives a real 0b13 (this AOSP has no 0b13 layout), so apps see X, Y, Z, RZ, LTRIGGER (and BRAKE), RTRIGGER (and GAS), HAT_X, HAT_Y. Flat 4095 makes Android report `getFlat()` 0.125 for the sticks, as a real 0b13 does; Android never applies flat to the values. Only the user's own `btn_axis` targets are added on top. An `axis_remap` target outside the list (such as ABS_RX/ABS_RY from the axis remap screen) is ignored with a warning in the log: it would bring back a dead axis that SDL takes as a trigger.
 +
-+Why (padaxes53, 2026-12-16): build 53 and older also declared `ABS_RX`/`ABS_RY`. They were the RG Cube pad's two unused trigger channels (`ABS_GAS`/`ABS_BRAKE`, 0..900, never sent), which lost a collision with its real triggers and were moved there; they never moved. SDL on Android numbers a pad's axes in sorted order and maps the first six as left stick, right stick, LT, RT, so with RX/RY present a stick axis landed in a trigger slot. A stick resting at the centre reads as a half-pulled trigger in SDL, so Oblivion Recompiled fired its LT/RT actions over and over, faster while the right stick moved. Without RX/RY every SDL version maps the pad correctly (the host test models SDL's sorting). drastic-nano's right stick also works again: it reads RX/RY whenever they exist.
++Why (padaxes53, 2026-12-16): build 53 and older also declared `ABS_RX`/`ABS_RY`. They were the RG Cube pad's two unused trigger channels (`ABS_GAS`/`ABS_BRAKE`, 0..900, never sent), which lost a collision with its real triggers and were moved there; they never moved. SDL on Android numbers a pad's axes in sorted order and maps the first six as left stick, right stick, LT, RT, so with RX/RY present a stick axis landed in a trigger slot. A stick resting at the centre reads as a half-pulled trigger in SDL, so Oblivion Recompiled fired its LT/RT actions over and over, faster while the right stick moved. Without RX/RY every SDL version maps the pad correctly (the host test models SDL's sorting).
 +
 +How:
 +- **Each pad's map ends on the identity's list** (`KeyLayoutParser::mapDeviceAxes`): the layout's entries pruned, `normalizeToPreset`, `resolveAxisCollisions`, then `restrictToAxes`. A collision loser is dropped, not erased (an unmapped code would pass through as it is, so the Cube's `ABS_GAS` channel would go out as RT). An identity-mapped loser may take a free axis of the list only if it is bipolar (a stick); a unipolar one (a second set of trigger channels) stays dropped. An axis outside the list goes to its stand-in (RX/RY to Z/RZ when the pad has nothing there) or is dropped.
@@ -18257,7 +18251,7 @@ index fff4b1f..64e0612 100644
 +- **One-time rewrite** (`triggers_v2`, run at load while the keys are off). `remap_btn` is never rewritten: a remap to L2/R2 (`304:312`) already becomes a full pull when it goes out, and moving it to `btn_axis` would be wrong because `btn_axis` is looked up after `remap_btn` (an A↔L2 swap would make the RG Cube's own L2 switch, remapped to A, pull the trigger fully over its analog value). `btn_axis 312:10` and `313:9` at the default value are removed, and other btn_axis rules on 312/313 lose the keep field. axis_btn rules whose button is 312/313 are removed. combo_map, the per-app profiles (`paN_btn`, `paN_combo`, `paN_actM_*`) and actions are left as they are: their L2/R2 becomes a full pull when it goes out. A per-app profile has no btn_axis. A combo or action whose *source* is L2/R2 now fires only from a pad with digital triggers.
 +- **Threshold** (`TriggerThreshold.h`). Wherever Thimsy turns a trigger into a press, it presses at 16384 (50%) and releases below 12288 (37.5%). That is 0.5/0.375 on Android's float axes and 128/96 of 255 in Linux thimsy-padd; Nano keeps the same numbers in `NanoTriggerKeys.h`. BrowserMode's clicks and the screen mapper's touches use it. A trigger fully pulled reaches 32767.
 +- **Trigger Keys** (`TriggerGate.h`). The L2/R2 hotkeys (Anbernic + L2 rewind, Anbernic + R2 fast forward, the combo + L2/R2, a Button Map Button on L2/R2) still need a press. gammapad turns each trigger's threshold crossings into KEY_MACRO1 (left) and KEY_MACRO2 (right) presses on a separate keyboard-only device: "Thimsy Trigger Keys", 045e:0f02, phys `gammapad-triggers`, no EV_REP. Generic.kl maps them to `KEYCODE_MACRO_1`/`MACRO_2`. PhoneWindowManager takes them from this device as BUTTON_L2/R2 for its chords and never queues them; Android classes the device as a keyboard, not a gamepad. Each frame's keys go out right after the pad's own frame (SYN), so an Anbernic press and R2 in one scan frame still chord when the Anbernic key comes first in the frame (with the trigger's value first, the game keeps that pull and the hotkey runs too: a device check in TODO.md decides whether the Cube's driver ever does that). A trigger pulled before the Anbernic button went down fires nothing until it falls below 37.5% and is pulled again. The device is made only while `digital_triggers` is 0 and the pad has no L2/R2 key.
-+- **Chord block.** While the Anbernic button (KEY_F10 or BTN_MODE) or the hotkey combo is held over a game, a trigger pulled during the chord reads 0 on the virtual pad, and still pulled when the chord ends it stays blocked until it falls below 37.5%. A trigger already held when the chord starts (past 50% and not yet back below 37.5%) stays held for the game, like any other button held from before a chord (owner decision 2026-12-16): its moves pass until it falls below 37.5%, and from then on the chord has it. It sends no new policy key press while held, so it runs no hotkey. A trigger resting short of 50% at the chord's start is not held and reads 0 for the chord. The chord blocks only where PhoneWindowManager's hotkeys work, read at the chord key's press: Nano's overlay over an app Nano launched (`sys.gammaos.nano.app_launched=1`), with no overlay, drastic-nano session, rescue, kill, `drop_input` or `touch_only`, and hotkeys on. For the Anbernic button, Toolbox must also leave it to Nano (`mode_quick_settings`); for the combo, Controller Bindings must be on. gammapad only observes the Anbernic button, so the Quick Menu tap is untouched. The combo follows `persist.gammaos.hotkeys.combo` (and the legacy `startselect`), read once a second. Its stick-click rules are mirrored: without stick clicks (`sys.gammaos.hotkeys.stick_clicks`) a pair with L3 or R3 is Start + Select, and a pair with a stick click chords only when its second press comes within 200 ms of the first (`kComboWindowMs`, as PhoneWindowManager's `COMBO_WINDOW_MS`). The work happens only on trigger, Anbernic and combo events.
++- **Chord block.** While the Anbernic button (KEY_F10 or BTN_MODE) or the hotkey combo is held over a game, a trigger pulled during the chord reads 0 on the virtual pad, and still pulled when the chord ends it stays blocked until it falls below 37.5%. A trigger already held when the chord starts (past 50% and not yet back below 37.5%) stays held for the game, like any other button held from before a chord (owner decision 2026-12-16): its moves pass until it falls below 37.5%, and from then on the chord has it. It sends no new policy key press while held, so it runs no hotkey. A trigger resting short of 50% at the chord's start is not held and reads 0 for the chord. The chord blocks only where PhoneWindowManager's hotkeys work, read at the chord key's press: Nano's overlay over an app Nano launched (`sys.gammaos.nano.app_launched=1`), with no overlay, rescue, kill, `drop_input` or `touch_only`, and hotkeys on. For the Anbernic button, Toolbox must also leave it to Nano (`mode_quick_settings`); for the combo, Controller Bindings must be on. gammapad only observes the Anbernic button, so the Quick Menu tap is untouched. The combo follows `persist.gammaos.hotkeys.combo` (and the legacy `startselect`), read once a second. Its stick-click rules are mirrored: without stick clicks (`sys.gammaos.hotkeys.stick_clicks`) a pair with L3 or R3 is Start + Select, and a pair with a stick click chords only when its second press comes within 200 ms of the first (`kComboWindowMs`, as PhoneWindowManager's `COMBO_WINDOW_MS`). The work happens only on trigger, Anbernic and combo events.
  
  ### Button Remapping
  
@@ -19339,7 +19333,7 @@ index 0104706698e..3f125abf61f 100644
          setup.id.vendor = 0x045e;
          setup.id.product = 0x0F02;
 diff --git a/frameworks/native/services/gammapad/gammapad.rc b/frameworks/native/services/gammapad/gammapad.rc
-index bdbbe4b..65a7c99 100644
+index bdbbe4b3eb7..29eedf3b568 100644
 --- a/frameworks/native/services/gammapad/gammapad.rc
 +++ b/frameworks/native/services/gammapad/gammapad.rc
 @@ -7,7 +7,12 @@ service gammapad /system/bin/gammapad
@@ -19348,7 +19342,7 @@ index bdbbe4b..65a7c99 100644
  on post-fs-data
 -    mkdir /data/misc/gammapad 0777 system system
 +    # padmerge56: gammapad (uid system) is the only writer of the files directly in here (slots,
-+    # hidden_nodes); Nano, drastic-nano and system_server only read them, so r-x is enough for
++    # hidden_nodes); Nano and system_server only read them, so r-x is enough for
 +    # others. A world-writable directory would let any app rename its own file over the slots file.
 +    # init applies the mode to a directory that already exists, so an updated device is tightened.
 +    mkdir /data/misc/gammapad 0755 system system
@@ -20615,10 +20609,10 @@ index 00000000000..39e80a5430f
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
-index 0000000..c12c0f7
+index 00000000000..9efde6c42b4
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,879 @@
+@@ -0,0 +1,873 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -20809,7 +20803,7 @@ index 0000000..c12c0f7
 +    for (const char* line : {"com.retroarch 8", "com.retroarch.ra32 8",
 +                             "org.dolphinemu.mmjr 4", "org.ppsspp.ppsspp 1",
 +                             "org.ppsspp.ppssppgold 1", "com.joeysretro.joey64 4 standby=4",
-+                             "com.armsx2 8", "runner:libretro 8", "runner:drastic 1",
++                             "com.armsx2 8", "runner:libretro 8",
 +                             "org.es_de.frontend 1 menu", "org.es_de.frontend.galaxy 1 menu",
 +                             "com.android.tv.settings 1 menu",
 +                             "org.lineageos.setupwizard 1 menu",
@@ -20860,14 +20854,8 @@ index 0000000..c12c0f7
 +    in.overlayTakesPad = true;  // Quick Menu over the runner
 +    EXPECT_TRUE(decideGate(table, in).menuContext);
 +    in.overlayTakesPad = false;
-+    in.session = "runner:drastic";
-+    EXPECT_EQ(decideGate(table, in).appLimit, 1);
-+    in.session = "";
-+    in.drasticSession = true;
-+    d = decideGate(table, in);
-+    EXPECT_TRUE(d.runner);
-+    EXPECT_EQ(d.appLimit, 1);
-+    in.drasticSession = false;  // the runner ended: Nano home is menu again
++    EXPECT_TRUE(decideGate(table, in).runner);
++    in.session = "";  // the runner ended: Nano home is menu again
 +    EXPECT_TRUE(decideGate(table, in).menuContext);
 +}
 +

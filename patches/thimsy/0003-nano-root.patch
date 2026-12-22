@@ -18545,7 +18545,7 @@ index dcd7bbaf475..2ee0f884ab4 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..02a0465a992 100644
+index 88e7cae6699..c99d1f6a17d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -19605,7 +19605,7 @@ index 88e7cae6699..02a0465a992 100644
 +    bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
 +    // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
 +    // and the Quick Resume rescan. runnerSessionStart writes
-+    // "<seq>;runner:libretro" / "runner:drastic" once; runnerSessionEnd
++    // "<seq>;runner:libretro" once; runnerSessionEnd
 +    // writes "<seq>;" when the runner is done (the main loop's first pass).
 +    bool mRunnerSessionActive = false;
 +    PropEdge mSlotsGenEdge{"sys.gammaos.gamepad.slots_gen"};   // the QR loop's rescan trigger
@@ -19615,7 +19615,7 @@ index 88e7cae6699..02a0465a992 100644
 +    // run's) is written again, with the next seq, once its answer window is over and the slots file
 +    // shows gammapad running behind it; at most 3 times.
 +    nanoslots::SessionRetry mRunnerRetry;
-+    std::string mRunnerTarget;                  // "runner:libretro" / "runner:drastic": what a rewrite names
++    std::string mRunnerTarget;                  // "runner:libretro": what a rewrite names
 +    void runnerSessionStart(const char* runner);
 +    void runnerSessionWrite();                  // the write itself (start and rewrite)
 +    void runnerSessionCheck(bool slotsMoved);   // the rewrite decision (qrSlotsRescan)
@@ -29925,7 +29925,7 @@ index 00000000000..25343cd0a75
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-index 4af4ff27eea..7132ce9ad7d 100644
+index 4af4ff27eea..90bbf73f777 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 @@ -33,9 +33,11 @@
@@ -32038,7 +32038,7 @@ index 4af4ff27eea..7132ce9ad7d 100644
 +
 +// The session for an app Nano launches (review X1, sections 7.8, 7.9): "<seq>;<package>" to gammapad, once,
 +// before the start. Not for what gammapad never starts one for or gates elsewhere (launchSessionTarget:
-+// a menu app, drastic-nano's host), nor while a runner holds the property (its end writes the hand-off
++// a menu app), nor while a runner holds the property (its end writes the hand-off
 +// app's). A property write: no wait here. Returns the seq written, 0 when none.
 +int NanoMenu::appSessionWrite(const std::string& pkg) {
 +    if (mRunnerSessionActive) return 0;

@@ -15,10 +15,9 @@ runner and the RetroArch multitap files.
   NR-2 / NR-3  the multitap writer's "written earlier" set is per RetroArch folder; one row that cannot be
                written does not stop the batch.
   NR-9         the table has a row for every multi-disc game's playlist (.m3u) title.
-  NR-10        drastic-nano finds out whether a slot exists once per scan, not per fd per poll.
 
 The C++ is host-built from the patch's sources (test_nano_units' runner: g++ -Wall -Werror, the GoogleTest
-stand-in); what cannot link on the host (the Nano menu code, drastic-nano's input) is asserted against the
+stand-in); what cannot link on the host (the Nano menu code) is asserted against the
 postimage of the patch, with a note on why.
 """
 import json
@@ -35,7 +34,6 @@ from tests.unit.padmerge56_tier import slow_tier
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NANO = "frameworks/base/cmds/gammaos-nano"
-DRASTIC = "frameworks/base/cmds/drastic-nano"
 TABLE = ROOT / "mods/retroarch-multitap/games.json"
 
 
@@ -52,7 +50,7 @@ class HostPrograms(util.TestCase):
                                           env_extra={"THIMSY_MULTITAP_TABLE": str(TABLE)})
         for name in (
                 # X1: what a launch writes, and when the home ends it
-                "NanoSlots.ALaunchWritesTheSessionOfAPlainAppNotOfAMenuAppOrDrasticsHost",
+                "NanoSlots.ALaunchWritesTheSessionOfAPlainAppNotOfAMenuApp",
                 "NanoSlots.TheHomeEndsAnAppSessionOnlyWhenNoAppIsLeft",
                 "NanoSlots.ALaunchWaitsForTheSlotsFilesSessionLineToReachItsSeq",
                 # NR-1
@@ -179,7 +177,7 @@ class LaunchPathsWriteTheSession(unittest.TestCase):
             before = text[max(0, pos - 450):pos]
             if "runnerSessionEnd(" in before:
                 covered += 1
-        self.assertEqual(4, covered, "drastic fade-out, drastic-nano start, libretro hand-off, APK fallback")
+        self.assertEqual(2, covered, "libretro hand-off, APK fallback")
         self.assertEqual(2, text.count('runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));'))
         end = function_text(self.input_cpp, "void NanoMenu::runnerSessionEnd(const std::string& handoffPkg) {")
         self.assertIn("launchSessionTarget(handoffPkg", end)
@@ -260,23 +258,6 @@ class Table(unittest.TestCase):
         listed = set(re.findall(r'"([A-Za-z0-9_]+)",\n',
                                 header.split("kRunnerOptionKeys[] = {", 1)[1].split("};", 1)[0]))
         self.assertEqual(written, listed)
-
-
-class DrasticInput(unittest.TestCase):
-    """NR-10. drastic-nano's input does not link on the host: asserted on the postimage."""
-
-    def test_anyslot_is_known_per_scan_not_walked_per_fd_per_poll(self):
-        cpp = live(f"{DRASTIC}/InputMap.cpp")
-        hdr = live(f"{DRASTIC}/InputMap.h")
-        poll_loop = cpp.split("// ---- Drain gamepad event devices ----", 1)[1].split("while (nanotrig::readEvent(fd, &ev))", 1)[0]
-        self.assertNotIn("fdPlayer.find(other)", poll_loop)       # no walk over the other fds
-        self.assertIn("const bool anySlot = st->anySlot;", poll_loop)
-        scan = cpp.split("closedir(d);", 1)[1]
-        self.assertIn("st->anySlot = true;", scan[:600])
-        self.assertIn("bool anySlot", hdr)
-        close = function_text(cpp, "void closeDeviceFds(InputState* st) {")
-        self.assertIn("st->fdPlayer.clear();", close)
-        self.assertIn("st->anySlot = false;", close)
 
 
 if __name__ == "__main__":

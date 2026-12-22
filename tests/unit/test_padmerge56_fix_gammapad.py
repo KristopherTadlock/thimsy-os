@@ -368,14 +368,14 @@ class Wiring(dual.Sections):
         """jsonmini::parse had try/catch around std::stod: every AOSP module is built with -fno-exceptions
         (build/soong/cc/config/global.go), so every translation unit that included PadSlots.h failed to
         compile, and the host checks (exceptions on) did not notice. Every C++ file of the branch under
-        gammapad, Nano, drastic-nano and inputflinger is scanned, comments and strings left out; the
+        gammapad, Nano and inputflinger is scanned, comments and strings left out; the
         std::sto* family (which aborts under -fno-exceptions when it fails) is also banned in gammapad and
         the shared Nano headers."""
         machinery = re.compile(r"\b(try|catch|throw|dynamic_cast|typeid)\b")
         sto = re.compile(r"\bstd::(stoi|stol|stoll|stoul|stoull|stof|stod|stold)\b")
         shared = {"NanoSlots.h", "NanoPadMerge.h", "NanoExtPads.h", "NanoAbxy.h", "NanoPadAxes.h",
                   "NanoExternalPads.h", "NanoExternalPads.cpp"}
-        roots = (f"{GP}/", f"{NANO}/", "frameworks/base/cmds/drastic-nano/",
+        roots = (f"{GP}/", f"{NANO}/",
                  "frameworks/native/services/inputflinger/")
         scanned = []
         for rel in sorted(self.sections):

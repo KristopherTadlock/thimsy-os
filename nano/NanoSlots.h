@@ -283,7 +283,6 @@ inline bool isRunnerTarget(std::string_view target) {
 // (Joey64) are in place before the app reads its pads, and "<seq>;" when it becomes the home with no
 // app left. gammapad's own start from fg_pkg stays the fallback for apps Nano did not launch (ES-DE).
 inline constexpr const char* kPlayersFile = "/system/etc/gammapad/players.txt";
-inline constexpr const char* kDrasticHostPkg = "com.gammaos.drasticsf";   // drastic-nano's own gate
 
 // Whether players.txt has a row for PKG that is a menu app (the row's `menu` option): gammapad never
 // starts a session for one (slotTick), so Nano does not either, or a Settings window opened over a
@@ -314,10 +313,9 @@ inline bool playersRowIsMenu(std::string_view text, std::string_view pkg) {
 }
 
 // The session target for a launch of PKG, "" when Nano writes none: not a plain package name (the
-// value is "<seq>;<pkg>", and a property holds 91 bytes), drastic-nano's host (its own session
-// property gates it), or a menu app (above). PLAYERSTEXT is players.txt.
+// value is "<seq>;<pkg>", and a property holds 91 bytes), or a menu app (above). PLAYERSTEXT is players.txt.
 inline std::string launchSessionTarget(std::string_view pkg, std::string_view playersText) {
-    if (pkg.empty() || pkg.size() > 64 || pkg == kDrasticHostPkg) return std::string();
+    if (pkg.empty() || pkg.size() > 64) return std::string();
     for (char c : pkg) {
         const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                         c == '.' || c == '_';
