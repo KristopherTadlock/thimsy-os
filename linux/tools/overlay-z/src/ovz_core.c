@@ -131,7 +131,8 @@ void ovz_stats_add(ovz_stats* s, double v) {
     if (s->count < s->cap) {
         s->samples[s->count++] = v;
     } else if (s->cap > 0) {
-        /* Full: keep a spread over the whole run by replacing one slot in turn. */
+        /* Full: the oldest goes, so the percentiles are the newest CAP samples' (the mean, the
+         * deviation and the extremes are the whole run's). */
         s->samples[s->n % s->cap] = v;
     }
     s->sorted = 0;

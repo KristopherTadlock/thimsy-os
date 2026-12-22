@@ -1037,6 +1037,14 @@ class PinHashes(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pin_hashes.main(["--dl", str(self.dl), "--config", "x"])
 
+    def test_an_unknown_package_is_an_error(self):
+        self.package("thimsy-foo", "sha256  %s  a\n" % ("0" * 64))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = pin_hashes.main(["--linux", str(self.linux), "--dl", str(self.dl), "--check",
+                                  "--package", "thimsy-foo", "--package", "thimsy-fooo"])
+        self.assertEqual(rc, 2)
+        self.assertIn("no package thimsy-fooo", err.getvalue())
+
     def test_check_finds_a_mismatch_and_dry_run_writes_nothing(self):
         h = self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n# sha256  <hash>  COPYING\n"
                          % ("0" * 64))
@@ -1718,6 +1726,23 @@ class Joey64Package(unittest.TestCase):
         self.assertIn("lib/core/mupen64plus_next_libretro.so needs GLIBC_2.41 (from libc.so.6), newer than the "
                       "target's C library (GLIBC_2.40)", err)
         self.assertNotIn("GLIBC_PRIVATE", err)
+
+    def test_a_newer_cxx_library_fails(self):
+        self.put(self.target / "usr/lib/libstdc++.so.6",
+                 elf64v(["libc.so.6"], defs=["libstdc++.so.6", "GLIBCXX_3.4", "GLIBCXX_3.4.32", "CXXABI_1.3.14"]))
+        lib = self.tree / "lib/native/libskiko.so"
+        self.put(lib, elf64v(["libstdc++.so.6"], [("libstdc++.so.6", "GLIBCXX_3.4.9"),
+                                                  ("libstdc++.so.6", "CXXABI_1.3.14"),
+                                                  ("libstdc++.so.6", "CXXABI_TM_1")]))
+        self.assertEqual(self.run_check()[0], 0)
+        self.put(lib, elf64v(["libstdc++.so.6"], [("libstdc++.so.6", "GLIBCXX_3.4.33")]))
+        code, _, err = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("lib/native/libskiko.so needs GLIBCXX_3.4.33 (from libstdc++.so.6), newer than the image's "
+                      "C++ library (GLIBCXX_3.4.32)", err)
+        # A libstdc++ the tree brings itself counts too.
+        self.put(self.tree / "lib/native/libstdc++.so.6", elf64v([], defs=["GLIBCXX_3.4.33"]))
+        self.assertEqual(self.run_check()[0], 0)
 
     def test_a_missing_library_fails(self):
         self.put(self.tree / "lib/native/libvosk.so", elf64v(["libc.so.6", "libatomic.so.1"]))

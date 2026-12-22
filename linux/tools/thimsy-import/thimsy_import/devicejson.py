@@ -129,6 +129,14 @@ def _eq(a, b) -> bool:
     return a == b
 
 
+def _matches(pattern: str, text: str) -> bool:
+    """A schema pattern as JSON Schema reads it: a last $ is the end of the text, where Python's
+    also takes a line end before it."""
+    if pattern.endswith("$") and not pattern.endswith("\\$"):
+        pattern = pattern[:-1] + r"\Z"
+    return re.search(pattern, text) is not None
+
+
 def validate(doc, schema: dict, root: dict | None = None, where: str = "") -> list:
     """All errors as 'pointer: message' strings; empty when the document is valid."""
     root = root if root is not None else schema
@@ -156,7 +164,7 @@ def validate(doc, schema: dict, root: dict | None = None, where: str = "") -> li
         if not any(not validate(doc, s, root, where) for s in schema["anyOf"]):
             errs.append("%s: %r matches none of the allowed forms" % (where or "/", doc))
     if isinstance(doc, str):
-        if "pattern" in schema and not re.search(schema["pattern"], doc):
+        if "pattern" in schema and not _matches(schema["pattern"], doc):
             errs.append("%s: %r does not match %s" % (where or "/", doc, schema["pattern"]))
         if "minLength" in schema and len(doc) < schema["minLength"]:
             errs.append("%s: too short" % (where or "/"))

@@ -127,6 +127,8 @@ def problems(doc: dict) -> list:
         if why:
             say("%r: %s" % (where, why))
             continue
+        if e.get("load") == "builtin" and not _SAFE_PATH.match(where):
+            say("%r: a built-in file's path must be one a make list can take" % where)
         if e.get("link_to") is not None and path_problem(e["link_to"]):
             say("%r: its link target %r is not a firmware path" % (where, e["link_to"]))
         if kind == "linux-firmware":
@@ -134,6 +136,8 @@ def problems(doc: dict) -> list:
             why = path_problem(src.get("path"))
             if why:
                 say("%r: its linux-firmware path: %s" % (where, why))
+            elif e.get("purpose") == "licence" and not _SAFE_PATH.match(src["path"]):
+                say("%r: licence %r is not a name a make list can take" % (where, src["path"]))
             if src.get("tag") != lf.get("tag"):
                 say("%s: linux-firmware %s, the document's tag is %s" % (where, src.get("tag"), lf.get("tag")))
         elif (kind, src.get("path")) not in by_src:

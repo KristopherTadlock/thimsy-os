@@ -196,13 +196,19 @@ def prepare(repo, out, creds=None, not_under=(), environ=None):
     side = out + ".inputs"
     if os.path.isfile(out) and os.path.isfile(side):
         with open(side, encoding="ascii") as f:
-            if f.read().strip() == stamp:
+            if f.read().split() == [stamp, header_hash(out)]:
                 return "present"
     generate(generator, path, out)
     with open(side, "w", encoding="ascii") as f:
-        f.write(stamp + "\n")
+        f.write("%s\n%s\n" % (stamp, header_hash(out)))
     os.chmod(side, 0o600)
     return "present"
+
+
+def header_hash(out):
+    """The kept header's own hash: one that was cut short or edited is made again."""
+    with open(out, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def inputs_stamp(creds, generator):

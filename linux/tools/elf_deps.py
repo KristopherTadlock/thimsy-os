@@ -13,7 +13,9 @@ section and fails when
   lib64, usr/lib64), the rule of the fork's own check-linux-deps.py;
 - a GLIBC_x.y symbol version it needs (DT_VERNEED) is newer than the newest the target's C library
   defines (DT_VERDEF of --libc, default <target>/lib/libc.so.6): a tarball built against a newer glibc
-  than the image's.
+  than the image's;
+- a GLIBCXX_x.y or CXXABI_x.y version it needs is newer than the newest any libstdc++.so.6 in the tree
+  or the target defines: a tarball built with a newer GCC than the image's.
 The instruction set (the armv8-a baseline every Thimsy tier runs, RK3566 included) cannot be read off an
 ELF's headers; the recipe states it as a requirement of the tarball.
 
@@ -33,6 +35,8 @@ DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
 DT_VERDEF, DT_VERDEFNUM = 0x6FFFFFFC, 0x6FFFFFFD
 DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFFE, 0x6FFFFFFF
 LIB_DIRS = ("lib", "usr/lib", "lib64", "usr/lib64")
+CXX_LIB = "libstdc++.so.6"
+CXX_PREFIXES = ("GLIBCXX_", "CXXABI_")
 
 
 class Elf:
@@ -139,11 +143,11 @@ def parse(path: str) -> Optional[Elf]:
         return None
 
 
-def glibc_version(name: str) -> Optional[Tuple[int, ...]]:
+def glibc_version(name: str, prefix: str = "GLIBC_") -> Optional[Tuple[int, ...]]:
     """(2, 34) for "GLIBC_2.34"; None for any other version name (GLIBC_PRIVATE, GCC_3.0)."""
-    if not name.startswith("GLIBC_"):
+    if not name.startswith(prefix):
         return None
-    parts = name[len("GLIBC_"):].split(".")
+    parts = name[len(prefix):].split(".")
     if not parts or not all(p.isdigit() for p in parts):
         return None
     return tuple(int(p) for p in parts)
@@ -156,6 +160,19 @@ def newest_glibc(libc: str) -> Optional[Tuple[int, ...]]:
         return None
     found = [v for v in (glibc_version(n) for n in elf.version_defs) if v is not None]
     return max(found) if found else None
+
+
+def newest_cxx(libs: List[str]) -> Dict[str, Tuple[int, ...]]:
+    """The newest version of each of CXX_PREFIXES that the libstdc++ files LIBS define."""
+    newest: Dict[str, Tuple[int, ...]] = {}
+    for path in libs:
+        elf = parse(path)
+        for name in elf.version_defs if elf else ():
+            for prefix in CXX_PREFIXES:
+                v = glibc_version(name, prefix)
+                if v is not None:
+                    newest[prefix] = max(v, newest.get(prefix, v))
+    return newest
 
 
 def _inside(path: str, top: str) -> bool:
@@ -173,12 +190,18 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
     if newest is None:
         raise ValueError("%s defines no GLIBC_ version (not the target's C library?)" % libc)
     have = set()
+    cxx_libs = []
     for top, _dirs, names in os.walk(tree):
         have.update(names)
+        if CXX_LIB in names:
+            cxx_libs.append(os.path.join(top, CXX_LIB))
     for d in LIB_DIRS:
         p = os.path.join(target, d)
         if os.path.isdir(p) and _inside(p, target):
             have.update(os.listdir(p))
+            if os.path.isfile(os.path.join(p, CXX_LIB)) and _inside(os.path.join(p, CXX_LIB), target):
+                cxx_libs.append(os.path.join(p, CXX_LIB))
+    cxx = newest_cxx(cxx_libs)
     problems: List[str] = []
     checked = 0
     for top, dirs, names in os.walk(tree):
@@ -200,6 +223,11 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
                 if v is not None and v > newest:
                     problems.append("%s needs %s (from %s), newer than the target's C library (GLIBC_%s)"
                                     % (rel, ver, lib, ".".join(str(x) for x in newest)))
+                for prefix, top_v in cxx.items():
+                    v = glibc_version(ver, prefix)
+                    if v is not None and v > top_v:
+                        problems.append("%s needs %s (from %s), newer than the image's C++ library (%s%s)"
+                                        % (rel, ver, lib, prefix, ".".join(str(x) for x in top_v)))
     return problems, checked
 
 

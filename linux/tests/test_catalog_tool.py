@@ -10,6 +10,7 @@ nothing is fetched and nothing is built.
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import io
 import json
 import os
@@ -832,6 +833,24 @@ class SyntheticTest(unittest.TestCase):
         # a second lock of the same release raises manifest_version
         lp2, _ = self.s.lock(self.s.fetcher(), previous=lp)
         self.assertEqual(json.loads(lp2.read_text(encoding="utf-8"))["manifest_version"], 2)
+
+        # a mistyped path must not start the count again
+        with self.assertRaises(catalog.CatalogError) as cm:
+            self.s.lock(self.s.fetcher(), previous=lp.with_name("nothing.json"))
+        self.assertIn("no lock at", str(cm.exception))
+
+    def test_a_board_id_of_a_dropped_device_is_found_and_removed(self):
+        old = self.s.linux / "board/tst/devices/tst-gone.board-id"
+        old.write_text("BOARD_ID_DEVICE=tst-gone\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = catalog.main(["--linux", str(self.s.linux), "build", "--check"])
+        self.assertEqual(rc, 1)
+        self.assertIn("tst-gone.board-id (no device in the catalog)", out.getvalue())
+        self.assertTrue(old.exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(catalog.main(["--linux", str(self.s.linux), "build"]), 0)
+        self.assertFalse(old.exists())
+        self.assertTrue(old.with_name("tst-one.board-id").exists())
 
     def test_lock_fails_with_no_working_url(self):
         f = self.s.fetcher()

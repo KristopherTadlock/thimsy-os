@@ -322,6 +322,15 @@ class SampleTest(unittest.TestCase):
         self.assertIn("one SDL at most: ok", out)
         self.assertIn("the hook is not attached", out)
 
+    def test_maps_sdl2_beside_sdl3(self):
+        sdl3 = "7f10 r-xp 0 b3:02 2 /usr/lib/libSDL3.so.0.4.22\n"
+        self.put("proc/202/comm", "game\n")
+        self.put("proc/202/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.10\n" + sdl3)
+        self.assertIn("FAIL: more than one SDL", self.run_sample("maps", "--pid", "202", rc=1))
+        # sdl2-compat is SDL3 answering SDL2's names.
+        self.put("proc/202/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.74\n" + sdl3)
+        self.assertIn("one SDL at most: ok", self.run_sample("maps", "--pid", "202"))
+
     def kmsg(self):
         self.put("dev/kmsg",
                  "6,1,1000000,-;thimsy-session: nano exited\n"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import unittest
 
@@ -87,6 +88,17 @@ class QuirksTest(unittest.TestCase):
         self.assertIn("projects/ROCKNIX/packages/hardware/quirks/devices/Anbernic RG ARC-S/020-gpios", qf.sources)
 
 
+    def test_a_text_link_out_of_the_tree_is_refused(self):
+        with c.TempDir() as tmp:
+            tree = tmp / "tree"
+            shutil.copytree(str(c.FIXTURE), str(tree))
+            (tmp / "host.txt").write_text("host file\n", encoding="utf-8")
+            (tree / "planted").write_text("../host.txt", encoding="utf-8")
+            t = rocknix.RocknixTree(str(tree), "next", c.COMMIT)
+            with self.assertRaises(ImportError_):
+                t.read_text(t.path("planted"))
+
+
 class SchemaTest(unittest.TestCase):
     BOARDS = ["board/rk3566/devices/anbernic-rg-arc-d.json", "board/rk3566/devices/anbernic-rg-arc-s.json",
               "board/qemu-aarch64-virt/devices/qemu-virt.json"]
@@ -110,6 +122,11 @@ class SchemaTest(unittest.TestCase):
             bad = json.loads(json.dumps(doc))
             bad[field] = value
             self.assertTrue(devicejson.check(bad), "%s=%r accepted" % (field, value))
+
+    def test_a_pattern_ends_at_the_end_of_the_text(self):
+        schema = {"type": "string", "pattern": "^[a-z]+$"}
+        self.assertEqual(devicejson.validate("abc", schema), [])
+        self.assertTrue(devicejson.validate("abc\n", schema))
 
     def test_qemu_enter_is_south(self):
         doc = json.loads((c.LINUX / self.BOARDS[2]).read_text(encoding="utf-8"))

@@ -1480,7 +1480,9 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
         img = images / ("thimsy-%s.img" % d["id"])
         if not img.is_file():
             raise CatalogError("%s: missing genimage's image %s" % (d["id"], img))
-        probs = parity(img, layout, part_files, info_img if info_img.is_file() else None, release, d["id"])
+        if not info_img.is_file():
+            raise CatalogError("%s: missing %s" % (d["id"], info_img))
+        probs = parity(img, layout, part_files, info_img, release, d["id"])
         if probs:
             raise CatalogError("%s: the parts do not give genimage's image:\n  %s" % (d["id"], "\n  ".join(probs)))
         dev_out[d["id"]] = OrderedDict([("parts", dparts), ("firmware", dfw)])
@@ -1493,7 +1495,11 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
         tar_rec = OrderedDict([("file", tname), ("bytes", len(tar)), ("sha256", sha256(tar)),
                                ("members", OrderedDict((p, sha256(fixes[p])) for p in sorted(fixes)))])
     mv = 1
-    if previous is not None and previous.is_file():
+    if previous is not None:
+        # The devices check their firmware once per release and manifest_version: a number that
+        # went back to 1 because of a mistyped path would skip that check.
+        if not previous.is_file():
+            raise CatalogError("--previous: no lock at %s" % previous)
         prev = read_json(previous)
         if prev.get("release") == release:
             mv = int(prev.get("manifest_version", 0)) + 1
@@ -1725,6 +1731,12 @@ def write_files(linux: Path, files: Dict[str, bytes], check_only: bool) -> List[
     return changed
 
 
+def stale_board_ids(linux: Path, files: Dict[str, bytes]) -> List[str]:
+    """The board-id files an earlier build wrote for devices it no longer writes one for."""
+    found = (p.relative_to(linux).as_posix() for p in linux.glob("board/*/devices/*.board-id"))
+    return sorted(p for p in found if p not in files)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="catalog.py", description="The Linux device catalog (DEVICE-CATALOG.md).")
     ap.add_argument("--linux", default=str(LINUX), help="the linux/ tree (default: this tool's)")
@@ -1759,6 +1771,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             for line in report:
                 print(line)
             changed = write_files(linux, files, args.check)
+            for p in stale_board_ids(linux, files):
+                changed.append("%s (no device in the catalog)" % p)
+                if not args.check:
+                    (linux / p).unlink()
             for rel in changed:
                 print("%s %s" % ("differs:" if args.check else "wrote", rel))
             return 1 if (args.check and changed) else 0
