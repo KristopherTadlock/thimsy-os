@@ -1,0 +1,43 @@
+# Temporary: the changed packages cross-built for aarch64 by Buildroot. Removed before the pull request.
+name: Temporary turned panels, aarch64
+on:
+  push:
+    branches: [linux-turned-panels]
+    paths: ['.github/workflows/tmp-turned-cross.yml']
+permissions:
+  contents: read
+jobs:
+  buildroot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: The hook, both SDLs, RetroArch and the session
+        run: |
+          set -eux
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h / /mnt || true
+          sudo apt-get -qq update; sudo apt-get -qq install -y libncurses-dev rsync bc cpio unzip file >/dev/null
+          sudo mkdir -p /dl/thimsy-src/hash/thimsy-nano /build && sudo chown -R "$USER" /dl /build && cd /build
+          curl -fsSLO https://buildroot.org/downloads/buildroot-2026.08.2.tar.xz
+          echo "bc9497c8e3a734c277e541e2f7fcf9a6275dc92f75bd2f753b05981c54be8705  buildroot-2026.08.2.tar.xz" | sha256sum -c -
+          tar xf buildroot-2026.08.2.tar.xz; B=/build/buildroot-2026.08.2; O=/build/out; L=$GITHUB_WORKSPACE/linux
+          export THIMSY_GIT_SHA=$GITHUB_SHA
+          git -C $GITHUB_WORKSPACE archive --format=tar.gz --prefix=nano-$GITHUB_SHA/ -o /dl/thimsy-src/nano-$GITHUB_SHA.tar.gz HEAD:nano
+          printf 'sha256  %s  nano-%s.tar.gz\n' "$(sha256sum /dl/thimsy-src/nano-$GITHUB_SHA.tar.gz | cut -d' ' -f1)" "$GITHUB_SHA" > /dl/thimsy-src/hash/thimsy-nano/thimsy-nano.hash
+          python3 $L/tools/defconfig.py --build thimsy_v8_0_release --out /build/d
+          # softpipe: no LLVM to build
+          sed -i '/PANFROST/d' /build/d; printf '%s\n' BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y BR2_PACKAGE_THIMSY_GPU_PACK=y BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y >> /build/d
+          sed -i 's#^\(BR2_GLOBAL_PATCH_DIR=".*\)"$#\1 /dl/thimsy-src/hash"#' /build/d
+          make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; grep 'PLANE\|RETROARCH=\|THIMSY_SDL\|SESSION' $O/.config
+          ( while sleep 300; do date; grep -h '>>>' /build/log | tail -1; done ) & W=$!
+          rc=0; make -k -C $O libthimsy-plane thimsy-sdl2 thimsy-sdl3 retroarch-build thimsy-session > /build/log 2>&1 || rc=$?; kill $W || true
+          grep '>>> .*\(plane\|sdl\|retroarch\|session\)' /build/log || true
+          grep -A4 'warning:' /build/log | grep -A4 'thimsy-plane\|turn_kms\|kmsdrm\|drm_ctx\|drm_common' | head -60 || true
+          [ $rc = 0 ] || { grep -n 'error' /build/log | head -20; tail -100 /build/log; exit $rc; }
+          RE=$(ls $O/per-package/thimsy-sdl2/host/bin/aarch64-*-readelf | head -1)
+          file $O/per-package/libthimsy-plane/target/usr/lib/thimsy/libthimsy-plane.so $O/build/retroarch-*/retroarch
+          $RE -Ws --dyn-syms $O/per-package/libthimsy-plane/target/usr/lib/thimsy/libthimsy-plane.so | grep thimsy_plane_
+          for v in 2 3; do echo "SDL$v"; $RE -Ws $O/build/thimsy-sdl$v-*/libSDL$v*.so.0 $O/build/thimsy-sdl$v-*/buildroot-build/libSDL$v*.so.0 2>/dev/null | grep 'KMSDRM_Thimsy_[VT]'; done
+          $RE -Ws $O/build/retroarch-*/retroarch | grep 'drm_thimsy'; $RE -d $O/build/retroarch-*/retroarch | grep NEEDED
