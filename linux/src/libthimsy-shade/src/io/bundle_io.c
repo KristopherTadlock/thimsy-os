@@ -42,7 +42,13 @@ char* ts_read_file(const char* path, long max_bytes, size_t* len_out) {
     while (got < (size_t)st.st_size) {
         ssize_t r = read(fd, buf + got, (size_t)st.st_size - got);
         if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) break;
+        if (r <= 0) { /* a card pulled out, or a file cut short meanwhile: never half a file */
+            const int e = r < 0 ? errno : EIO;
+            free(buf);
+            close(fd);
+            errno = e;
+            return NULL;
+        }
         got += (size_t)r;
     }
     close(fd);
