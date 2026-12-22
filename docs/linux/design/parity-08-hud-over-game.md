@@ -1,5 +1,5 @@
 # Linux: volume and brightness bar over a game
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 8 of 20). No code in this PR yet.
+> Implemented in #129 (DECISIONS.md CU-HUD-1 to 4); device checks pending. Part of the Linux parity plan of 2026-12-20 (plan item 8 of 20).
 
 ## Problem
 
