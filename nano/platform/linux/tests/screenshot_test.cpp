@@ -199,3 +199,14 @@ TEST(Screenshot, TwoWritersOfTheSameSecondLeaveAWholeFile) {
     close(a);
     close(b);
 }
+
+// PR 160 K2: a picture smaller than its own size says is refused, not read past its end.
+TEST(Screenshot, AShortPictureIsRefused) {
+    ScratchDir dir;
+    const uint32_t w = 64, h = 64, stride = w * 4;
+    const int fd = pictureFd(w, h, stride);
+    ASSERT_EQ(ftruncate(fd, 4096), 0);
+    EXPECT_FALSE(shot::save(fd, w, h, stride, dir.path(), 1797775424));
+    EXPECT_EQ(dotFiles(dir.path()), 0);
+    close(fd);
+}

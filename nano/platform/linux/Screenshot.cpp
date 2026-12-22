@@ -99,6 +99,12 @@ std::string fileName(std::time_t when) {
 bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& dir, std::time_t when) {
     if (fd < 0 || w == 0 || h == 0 || stride < w * 4u) return false;
     const size_t bytes = static_cast<size_t>(stride) * h;
+    struct stat size;
+    // A picture shorter than it says would end Nano with SIGBUS when read.
+    if (fstat(fd, &size) != 0 || size.st_size < 0 || static_cast<uint64_t>(size.st_size) < bytes) {
+        ALOGW("screenshot: %ux%u with %u bytes a row is not all there", w, h, stride);
+        return false;
+    }
     void* map = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
         ALOGW("screenshot: mmap: %s", strerror(errno));
