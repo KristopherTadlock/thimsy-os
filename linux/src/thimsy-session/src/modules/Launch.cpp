@@ -231,10 +231,15 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
         const std::string lib = armhf ? kSdlLib32 : kSdlLib;
         if (exists(lib)) env->prepend("LD_PRELOAD", lib);   // ahead of the hook and of a bundled SDL2
     }
-    // ORIENT D4d (CU-W40-D4-4): a definition whose rotation mode is "hook" is turned by the plane
-    // hook's copy (libthimsy-plane core/turn.h), for a port whose own SDL cannot be replaced. Only
-    // with the hook in the game; the hook turns only on a portrait panel.
-    if (field("rotation_mode") == kRotationModeHook && field("hook") != "none") env->set(kTurnCopyVar, "1");
+    // CU-W40-D4-4, CU-TURN-6: on a turned output the plane hook turns a game whose definition says so
+    // (rotation mode "hook"), and a port: its script may start a program with an SDL of its own, which
+    // turns nothing. "auto" leaves out a program that turns itself, as one on Thimsy's SDL does.
+    const std::string rotation = field("rotation");
+    if (field("hook") == "none" || rotation.empty() || rotation == "0") return;
+    if (field("rotation_mode") == kRotationModeHook)
+        env->set(kTurnCopyVar, "1");
+    else if (game.kind == "port" && field("rotation_mode") == kRotationModeSdl)
+        env->set(kTurnCopyVar, "auto");
 }
 
 void setEntry(std::vector<std::string>* entries, const std::string& name, const std::string& value) {

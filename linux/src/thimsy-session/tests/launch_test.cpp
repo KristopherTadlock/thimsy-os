@@ -695,6 +695,7 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     EXPECT_FALSE(e.has(launch::kTurnCopyVar));
     GameInfo t = g;
     t.extra["rotation_mode"] = "hook";
+    t.extra["rotation"] = "90";
     Env te;
     launch::overlayEnvironment(t, true, exists, &te);
     EXPECT_EQ(te.get("THIMSY_TURN_COPY"), "1");
@@ -716,6 +717,28 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     Env tw;
     launch::overlayEnvironment(t, true, exists, &tw);
     EXPECT_FALSE(tw.has("THIMSY_TURN_COPY"));
+    // CU-TURN-6: a port on a turned panel: whatever its script starts is turned, except what turns itself.
+    // An emulator on Thimsy's SDL, a port that turns nothing, one without the hook, and an unturned output
+    // get none.
+    auto turnCopy = [&](const char* kind, const char* mode, const char* hook, const char* rotation) {
+        GameInfo p = g;
+        p.kind = kind;
+        p.display = "kms";
+        p.extra["rotation_mode"] = mode;
+        p.extra["hook"] = hook;
+        p.extra["rotation"] = rotation;
+        Env pe;
+        launch::overlayEnvironment(p, true, exists, &pe);
+        return pe.has(launch::kTurnCopyVar) ? pe.get(launch::kTurnCopyVar) : std::string("unset");
+    };
+    EXPECT_EQ(turnCopy("port", "sdl", "preload", "90"), "auto");
+    EXPECT_EQ(turnCopy("port", "sdl", "preload", "180"), "auto");
+    EXPECT_EQ(turnCopy("port", "hook", "preload", "270"), "1");
+    EXPECT_EQ(turnCopy("port", "sdl", "preload", "0"), "unset");
+    EXPECT_EQ(turnCopy("port", "hook", "preload", "0"), "unset");
+    EXPECT_EQ(turnCopy("port", "sdl", "none", "90"), "unset");
+    EXPECT_EQ(turnCopy("port", "none", "preload", "90"), "unset");
+    EXPECT_EQ(turnCopy("standalone", "sdl", "preload", "90"), "unset");
     // From launch.json as Nano writes it: rotation_mode reaches the environment through GameInfo::extra.
     launch::Spec hs;
     ASSERT_TRUE(launch::parseSpec(R"({"definition": "p", "kind": "port", "argv": ["/a"], "rotation": 90,
