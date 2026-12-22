@@ -45,7 +45,7 @@
       "type": "bool",
       "default": "0",
       "encoding": "1/0",
-      "note": "gammapad's virtual pad sends BTN_TL2/BTN_TR2 keys as well as trigger axes (NanoTriggerKeys.h); pad identity is the owner's slice-9 question."
+      "note": "gammapad's virtual pad sends BTN_TL2/BTN_TR2 keys as well as trigger axes (NanoTriggerKeys.h); the pad's identity is OA-76 Q12's (Linux keeps 5448:0001)."
     },
     {
       "match": "persist.gammaos.nano.swap_settle_ms",
