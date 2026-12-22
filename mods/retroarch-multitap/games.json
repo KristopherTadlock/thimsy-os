@@ -1,5 +1,5 @@
 {
- "about": "RetroArch multitap games (player_slots_plan.md section 15.1.3, Q12): generated from libretro-database's users field by tools/retroarch-multitap/generate_multitap.py. Nano writes each row's remap (and options) once, only where the game's file does not exist yet, merged over the user's core-level keys. Coverage records each system's database entries and emitted rows; a zero-row system has no users data upstream. deny_alternating titles (alternating/hotseat) get no row; libretro_database_commit pins the database checkout.",
+ "about": "RetroArch multitap games (player_slots_plan.md section 15.1.3, Q12): generated from libretro-database's users field by tools/retroarch-multitap/generate_multitap.py. Nano writes each row's remap (and options) once, only where the game's file does not exist yet, merged over the user's core-level keys. A multi-disc game also gets a row for its playlist title (the .m3u's name, which is what RetroArch names its per-game files by), the title without the disc tag. Coverage records each system's database entries and emitted rows; a zero-row system has no users data upstream. deny_alternating titles (alternating/hotseat) get no row; libretro_database_commit pins the database checkout.",
  "coverage": {
   "32x": {
    "dat": "metadat/maxusers/Sega - 32X.dat",
@@ -45,19 +45,19 @@
    "dat": "metadat/Sony - PlayStation.dat",
    "denied_alternating": 482,
    "entries_with_users": 9801,
-   "rows": 199
+   "rows": 205
   },
   "psx-pcsx": {
    "dat": "metadat/Sony - PlayStation.dat",
    "denied_alternating": 482,
    "entries_with_users": 9801,
-   "rows": 199
+   "rows": 205
   },
   "psx-swanstation": {
    "dat": "metadat/Sony - PlayStation.dat",
    "denied_alternating": 482,
    "entries_with_users": 9801,
-   "rows": 199
+   "rows": 205
   },
   "saturn": {
    "dat": "dat/Sega - Saturn.dat",
@@ -4934,7 +4934,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 3
@@ -4945,7 +4946,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 3
@@ -5011,7 +5013,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 4
@@ -5066,7 +5069,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 4
@@ -5110,7 +5114,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 4
@@ -5154,7 +5159,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 3
@@ -5165,7 +5171,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 3
@@ -5209,7 +5216,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 4
@@ -5220,7 +5228,8 @@
    "options": {},
    "remap": {
     "input_libretro_device_p3": "513",
-    "input_libretro_device_p4": "513"
+    "input_libretro_device_p4": "513",
+    "input_libretro_device_p5": "769"
    },
    "system": "nes-fceumm",
    "users": 4
@@ -5480,6 +5489,16 @@
   },
   {
    "core": "Beetle PSX HW",
+   "game": "All Star Action (Europe)",
+   "options": {
+    "beetle_psx_hw_enable_multitap_port1": "enabled"
+   },
+   "remap": {},
+   "system": "psx",
+   "users": 4
+  },
+  {
+   "core": "Beetle PSX HW",
    "game": "All Star Action (Europe) (Disc 1 of 2)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
@@ -7113,6 +7132,16 @@
   },
   {
    "core": "Beetle PSX HW",
+   "game": "Tales of Destiny II (USA)",
+   "options": {
+    "beetle_psx_hw_enable_multitap_port1": "enabled"
+   },
+   "remap": {},
+   "system": "psx",
+   "users": 4
+  },
+  {
+   "core": "Beetle PSX HW",
    "game": "Tales of Destiny II (USA) (Disc 1 of 3)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
@@ -7134,6 +7163,16 @@
   {
    "core": "Beetle PSX HW",
    "game": "Tales of Destiny II (USA) (Disc 3 of 3)",
+   "options": {
+    "beetle_psx_hw_enable_multitap_port1": "enabled"
+   },
+   "remap": {},
+   "system": "psx",
+   "users": 4
+  },
+  {
+   "core": "Beetle PSX HW",
+   "game": "Tales of Eternia (Japan)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
    },
@@ -7173,6 +7212,16 @@
   },
   {
    "core": "Beetle PSX HW",
+   "game": "Tales of Eternia (Playstation the Best) (Japan)",
+   "options": {
+    "beetle_psx_hw_enable_multitap_port1": "enabled"
+   },
+   "remap": {},
+   "system": "psx",
+   "users": 4
+  },
+  {
+   "core": "Beetle PSX HW",
    "game": "Tales of Eternia (Playstation the Best) (Japan) (Disc 1 of 3)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
@@ -7194,6 +7243,16 @@
   {
    "core": "Beetle PSX HW",
    "game": "Tales of Eternia (Playstation the Best) (Japan) (Disc 3 of 3)",
+   "options": {
+    "beetle_psx_hw_enable_multitap_port1": "enabled"
+   },
+   "remap": {},
+   "system": "psx",
+   "users": 4
+  },
+  {
+   "core": "Beetle PSX HW",
+   "game": "Tales of Eternia (Premium Box) (Japan)",
    "options": {
     "beetle_psx_hw_enable_multitap_port1": "enabled"
    },
@@ -7500,6 +7559,16 @@
    "remap": {},
    "system": "psx",
    "users": 4
+  },
+  {
+   "core": "Beetle PSX HW",
+   "game": "You Don't Know Jack (USA)",
+   "options": {
+    "beetle_psx_hw_enable_multitap_port1": "enabled"
+   },
+   "remap": {},
+   "system": "psx",
+   "users": 3
   },
   {
    "core": "Beetle PSX HW",
@@ -7553,6 +7622,16 @@
   },
   {
    "core": "PCSX-ReARMed",
+   "game": "All Star Action (Europe)",
+   "options": {
+    "pcsx_rearmed_multitap": "port 1"
+   },
+   "remap": {},
+   "system": "psx-pcsx",
+   "users": 4
+  },
+  {
+   "core": "PCSX-ReARMed",
    "game": "All Star Action (Europe) (Disc 1 of 2)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
@@ -9103,6 +9182,16 @@
   },
   {
    "core": "PCSX-ReARMed",
+   "game": "Tales of Destiny II (USA)",
+   "options": {
+    "pcsx_rearmed_multitap": "port 1"
+   },
+   "remap": {},
+   "system": "psx-pcsx",
+   "users": 4
+  },
+  {
+   "core": "PCSX-ReARMed",
    "game": "Tales of Destiny II (USA) (Disc 1 of 3)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
@@ -9124,6 +9213,16 @@
   {
    "core": "PCSX-ReARMed",
    "game": "Tales of Destiny II (USA) (Disc 3 of 3)",
+   "options": {
+    "pcsx_rearmed_multitap": "port 1"
+   },
+   "remap": {},
+   "system": "psx-pcsx",
+   "users": 4
+  },
+  {
+   "core": "PCSX-ReARMed",
+   "game": "Tales of Eternia (Japan)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
    },
@@ -9163,6 +9262,16 @@
   },
   {
    "core": "PCSX-ReARMed",
+   "game": "Tales of Eternia (Playstation the Best) (Japan)",
+   "options": {
+    "pcsx_rearmed_multitap": "port 1"
+   },
+   "remap": {},
+   "system": "psx-pcsx",
+   "users": 4
+  },
+  {
+   "core": "PCSX-ReARMed",
    "game": "Tales of Eternia (Playstation the Best) (Japan) (Disc 1 of 3)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
@@ -9184,6 +9293,16 @@
   {
    "core": "PCSX-ReARMed",
    "game": "Tales of Eternia (Playstation the Best) (Japan) (Disc 3 of 3)",
+   "options": {
+    "pcsx_rearmed_multitap": "port 1"
+   },
+   "remap": {},
+   "system": "psx-pcsx",
+   "users": 4
+  },
+  {
+   "core": "PCSX-ReARMed",
+   "game": "Tales of Eternia (Premium Box) (Japan)",
    "options": {
     "pcsx_rearmed_multitap": "port 1"
    },
@@ -9490,6 +9609,16 @@
    "remap": {},
    "system": "psx-pcsx",
    "users": 4
+  },
+  {
+   "core": "PCSX-ReARMed",
+   "game": "You Don't Know Jack (USA)",
+   "options": {
+    "pcsx_rearmed_multitap": "port 1"
+   },
+   "remap": {},
+   "system": "psx-pcsx",
+   "users": 3
   },
   {
    "core": "PCSX-ReARMed",
@@ -9543,6 +9672,16 @@
   },
   {
    "core": "SwanStation",
+   "game": "All Star Action (Europe)",
+   "options": {
+    "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+   },
+   "remap": {},
+   "system": "psx-swanstation",
+   "users": 4
+  },
+  {
+   "core": "SwanStation",
    "game": "All Star Action (Europe) (Disc 1 of 2)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
@@ -11093,6 +11232,16 @@
   },
   {
    "core": "SwanStation",
+   "game": "Tales of Destiny II (USA)",
+   "options": {
+    "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+   },
+   "remap": {},
+   "system": "psx-swanstation",
+   "users": 4
+  },
+  {
+   "core": "SwanStation",
    "game": "Tales of Destiny II (USA) (Disc 1 of 3)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
@@ -11114,6 +11263,16 @@
   {
    "core": "SwanStation",
    "game": "Tales of Destiny II (USA) (Disc 3 of 3)",
+   "options": {
+    "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+   },
+   "remap": {},
+   "system": "psx-swanstation",
+   "users": 4
+  },
+  {
+   "core": "SwanStation",
+   "game": "Tales of Eternia (Japan)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
    },
@@ -11153,6 +11312,16 @@
   },
   {
    "core": "SwanStation",
+   "game": "Tales of Eternia (Playstation the Best) (Japan)",
+   "options": {
+    "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+   },
+   "remap": {},
+   "system": "psx-swanstation",
+   "users": 4
+  },
+  {
+   "core": "SwanStation",
    "game": "Tales of Eternia (Playstation the Best) (Japan) (Disc 1 of 3)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
@@ -11174,6 +11343,16 @@
   {
    "core": "SwanStation",
    "game": "Tales of Eternia (Playstation the Best) (Japan) (Disc 3 of 3)",
+   "options": {
+    "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+   },
+   "remap": {},
+   "system": "psx-swanstation",
+   "users": 4
+  },
+  {
+   "core": "SwanStation",
+   "game": "Tales of Eternia (Premium Box) (Japan)",
    "options": {
     "swanstation_ControllerPorts_MultitapMode": "Port1Only"
    },
@@ -11480,6 +11659,16 @@
    "remap": {},
    "system": "psx-swanstation",
    "users": 4
+  },
+  {
+   "core": "SwanStation",
+   "game": "You Don't Know Jack (USA)",
+   "options": {
+    "swanstation_ControllerPorts_MultitapMode": "Port1Only"
+   },
+   "remap": {},
+   "system": "psx-swanstation",
+   "users": 3
   },
   {
    "core": "SwanStation",
@@ -16480,6 +16669,62 @@
      "input_libretro_device_p3": "257",
      "input_libretro_device_p4": "257",
      "input_libretro_device_p5": "768"
+    }
+   }
+  },
+  "nes-fceumm": {
+   "Bomberman II": {
+    "note": "Famicom expansion-port/Hori adapter protocol, not Four Score signature (audit 2026-12-21): FCEUmm 4-Player Adapter on expansion port 5 (RETRO_DEVICE_FC_4PLAYERS = SUBCLASS(JOYPAD,2) = 769, fceumm libretro.c) plus Gamepad (513) on p3/p4; the p5 adapter turns its Four Score off (review RM3: the system default wrote the Four Score for these).",
+    "options": {},
+    "remap": {
+     "input_libretro_device_p3": "513",
+     "input_libretro_device_p4": "513",
+     "input_libretro_device_p5": "769"
+    }
+   },
+   "Family Quiz - 4-nin wa Rival": {
+    "note": "Famicom expansion-port/Hori adapter protocol, not Four Score signature (audit 2026-12-21): FCEUmm 4-Player Adapter on expansion port 5 (RETRO_DEVICE_FC_4PLAYERS = SUBCLASS(JOYPAD,2) = 769, fceumm libretro.c) plus Gamepad (513) on p3/p4; the p5 adapter turns its Four Score off (review RM3: the system default wrote the Four Score for these).",
+    "options": {},
+    "remap": {
+     "input_libretro_device_p3": "513",
+     "input_libretro_device_p4": "513",
+     "input_libretro_device_p5": "769"
+    }
+   },
+   "Ike Ike! Nekketsu Hockey-bu - Subette Koronde Dairantou": {
+    "note": "Famicom expansion-port/Hori adapter protocol, not Four Score signature (audit 2026-12-21): FCEUmm 4-Player Adapter on expansion port 5 (RETRO_DEVICE_FC_4PLAYERS = SUBCLASS(JOYPAD,2) = 769, fceumm libretro.c) plus Gamepad (513) on p3/p4; the p5 adapter turns its Four Score off (review RM3: the system default wrote the Four Score for these).",
+    "options": {},
+    "remap": {
+     "input_libretro_device_p3": "513",
+     "input_libretro_device_p4": "513",
+     "input_libretro_device_p5": "769"
+    }
+   },
+   "Kunio-kun no Nekketsu Soccer League": {
+    "note": "Famicom expansion-port/Hori adapter protocol, not Four Score signature (audit 2026-12-21): FCEUmm 4-Player Adapter on expansion port 5 (RETRO_DEVICE_FC_4PLAYERS = SUBCLASS(JOYPAD,2) = 769, fceumm libretro.c) plus Gamepad (513) on p3/p4; the p5 adapter turns its Four Score off (review RM3: the system default wrote the Four Score for these).",
+    "options": {},
+    "remap": {
+     "input_libretro_device_p3": "513",
+     "input_libretro_device_p4": "513",
+     "input_libretro_device_p5": "769"
+    }
+   },
+   "Moero TwinBee - Cinnamon Hakase o Sukue!": {
+    "note": "Famicom expansion-port/Hori adapter protocol, not Four Score signature (audit 2026-12-21): FCEUmm 4-Player Adapter on expansion port 5 (RETRO_DEVICE_FC_4PLAYERS = SUBCLASS(JOYPAD,2) = 769, fceumm libretro.c) plus Gamepad (513) on p3/p4; the p5 adapter turns its Four Score off (review RM3: the system default wrote the Four Score for these).",
+    "options": {},
+    "remap": {
+     "input_libretro_device_p3": "513",
+     "input_libretro_device_p4": "513",
+     "input_libretro_device_p5": "769"
+    }
+   },
+   "Nekketsu Koukou Dodgeball-bu": {
+    "note": "Famicom expansion-port/Hori adapter protocol, not Four Score signature (audit 2026-12-21): FCEUmm 4-Player Adapter on expansion port 5 (RETRO_DEVICE_FC_4PLAYERS = SUBCLASS(JOYPAD,2) = 769, fceumm libretro.c) plus Gamepad (513) on p3/p4; the p5 adapter turns its Four Score off (review RM3: the system default wrote the Four Score for these).",
+    "options": {},
+    "remap": {
+     "input_libretro_device_p3": "513",
+     "input_libretro_device_p4": "513",
+     "input_libretro_device_p5": "769"
     }
    }
   },

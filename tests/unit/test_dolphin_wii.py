@@ -47,7 +47,9 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.DolphinsCopiesInId6FilesAreTakenOut", "DolphinWiiData.DropCopiedLines",
          "DolphinWiiRun.APadRenamedGetsItsProfilesUpdated",
          "DolphinWiiRun.PlayerProfilesBindTheirSlot", "DolphinWiiRun.AUsersCopyIsCompletedToFourRemotes",
-         "DolphinWiiRun.Slots56RenamesTheOldPadOnce")
+         "DolphinWiiRun.Slots56RenamesTheOldPadOnce",
+         "DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove",
+         "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")
@@ -76,9 +78,13 @@ def load_tool():
 class NanoStep(util.TestCase):
     def test_dolphin_wii(self):
         """Every case of NanoDolphinWii_test.cpp (its comments have them), on the shipped data."""
+        # A run writes the 48 profile files and the game files, each fsynced: minutes in a loaded VM on its
+        # disk, past the runner's 300 s. The scratch folders go to tmpfs where there is one; the one test
+        # that needs a disk file system (a folder made unwritable) keeps its own folder on /var/tmp.
+        env = {"TMPDIR": "/dev/shm"} if os.access("/dev/shm", os.W_OK) else None
         proc = units.HostTests.build_and_run_sources(self, "dolphinwii", HEADERS, HELPERS,
                                                      "test/unit/NanoDolphinWii_test.cpp", [],
-                                                     data=("test/fixtures/dolphinwii",))
+                                                     data=("test/fixtures/dolphinwii",), env_extra=env)
         for name in TESTS:
             if name == "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles" and "[  SKIPPED ] " + name + "\n" in proc.stdout:
                 continue   # a file system that cannot make a folder unwritable
@@ -100,7 +106,12 @@ class NanoStep(util.TestCase):
         self.assertIn('#include "NanoDolphinWii.h"', src)
         prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
         call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
-        self.assertGreater(call, prov.find("triggerPinsLocked(runningNow(), raConfig, moved);"))
+        # Before the trigger pins (padmerge56 review, Xm6): the pin step looks for "Thimsy Player 1" and
+        # records itself done, so the slots56 rename of the old pad name has to be done first (the
+        # engine contract is DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove).
+        pins = prov.find("triggerPinsLocked(runningNow(), raConfig, moved);")
+        self.assertGreaterEqual(call, 0)
+        self.assertGreater(pins, call)
         self.assertIn("const std::set<std::string> now = runningPackages();", prov)
         # Before the rules, whose Universal Hotkeys check is in provisionProfileRules (hkfirst53).
         self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);"))

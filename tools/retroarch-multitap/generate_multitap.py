@@ -26,6 +26,12 @@ other-peripheral, adapter-mismatch and uncertain titles get no row)
 and per-title "overrides" where the supported adapter differs from
 the system default (EA 4-Way Play, Team Player in port 1, PlayStation
 multitap in port 2, NES expansion-port adapter).
+The deny list alone would be fail-open (a title the audit never saw,
+from a newer database, would get an adapter), so the table is built from
+an allow list too: adapters.json "allow_simultaneous" names, per system,
+the audited simultaneous base titles. A title with users >= 3 that is in
+neither list stops the generator and is named, so a database update
+forces a new audit instead of silently enabling a multitap.
 The output records the database checkout's HEAD commit
 ("libretro_database_commit", null when DATABASE_DIR is not a git
 checkout) so the table can be regenerated reproducibly.
@@ -148,6 +154,54 @@ def base_title(game):
     return game.split(" (")[0].strip()
 
 
+# A multi-disc game's disc tag: "(Disc 2 of 3)", "(Disk 4)".
+DISC_TAG_RE = re.compile(r"\s*\((?:Disc|Disk) \d+(?: of \d+)?\)")
+
+
+def playlist_title(game):
+    """The title RetroArch names a multi-disc game's per-game files by, or None
+    for a game with no disc tag. RetroArch names .opt/.rmp files after the
+    launched content's file name; a multi-disc game is launched through its
+    .m3u playlist (Thimsy's, and every frontend's), whose name is the title
+    WITHOUT the disc tag ("Tales of Destiny II (USA) (Disc 3 of 3)" ->
+    "Tales of Destiny II (USA)"); the database has one entry per disc, so
+    rows named for the discs alone never match a playlist launch (review
+    NR-9)."""
+    if not DISC_TAG_RE.search(game):
+        return None
+    title = " ".join(DISC_TAG_RE.sub("", game).split())
+    return title if title and title != game else None
+
+
+def add_playlist_rows(rows):
+    """ROWS plus, per core, one row for each multi-disc game's playlist title
+    (playlist_title), with the adapter of its first disc. The per-disc rows
+    stay: a single disc launched on its own (.chd, .cue) is named by its disc.
+    A title the database already has a row for is left as it is."""
+    have = {(r["system"], r["core"], r["game"]) for r in rows}
+    extra = {}
+    for row in sorted(rows, key=lambda r: (r["system"], r["core"], r["game"])):
+        title = playlist_title(row["game"])
+        if title is None:
+            continue
+        key = (row["system"], row["core"], title)
+        if key in have or key in extra:
+            continue
+        extra[key] = {
+            "system": row["system"],
+            "core": row["core"],
+            "game": title,
+            "users": row["users"],
+            "remap": dict(row["remap"]),
+            "options": dict(row["options"]),
+        }
+    return list(rows) + list(extra.values())
+
+
+def sort_rows(rows):
+    return sorted(rows, key=lambda r: (r["system"], r["game"], r["core"], r["users"]))
+
+
 def database_commit(database):
     """DATABASE_DIR's HEAD commit, or None when it is not itself a git
     checkout root (a tarball, or a folder inside some other repo whose
@@ -170,15 +224,25 @@ def _deny_for(deny_alternating, system):
     return {base_title(g) for g in deny_alternating}
 
 
-def generate(database, adapters, deny_alternating=(), overrides=None):
+def _allow_for(allow, system):
+    """Per-system allow set of base titles; None = no allow list given
+    (the legacy deny-only form, used by tests of the parser)."""
+    if allow is None:
+        return None
+    return {base_title(g) for g in allow.get(system, [])}
+
+
+def generate(database, adapters, deny_alternating=(), overrides=None,
+             allow_simultaneous=None):
     rows, _coverage = generate_with_coverage(
-        database, adapters, deny_alternating, overrides)
+        database, adapters, deny_alternating, overrides, allow_simultaneous)
     return rows
 
 
 def generate_with_coverage(database, adapters, deny_alternating=(),
-                           overrides=None):
+                           overrides=None, allow_simultaneous=None):
     overrides = overrides or {}
+    unaudited = []
     rows = []
     coverage = {}
     for system in sorted(adapters):
@@ -196,9 +260,15 @@ def generate_with_coverage(database, adapters, deny_alternating=(),
             games = dat_games(f.read())
         denied = 0
         deny = _deny_for(deny_alternating, system)
+        allow = _allow_for(allow_simultaneous, system)
         for name, users in games:
             if users >= 3 and base_title(name) in deny:
                 denied += 1
+                continue
+            if users >= 3 and allow is not None and base_title(name) not in allow:
+                # Neither audited as simultaneous nor denied: no adapter
+                # is ever a guess (owner 2026-12-21).
+                unaudited.append("%s: %s (users %d)" % (system, name, users))
                 continue
             if users >= 3:
                 applicable = [v for v in variants if v[0] <= users]
@@ -225,6 +295,12 @@ def generate_with_coverage(database, adapters, deny_alternating=(),
                             "denied_alternating": denied,
                             "entries_with_users": len(games),
                             "rows": 0}
+    if unaudited:
+        raise SystemExit(
+            "%d titles with users >= 3 are in neither allow_simultaneous "
+            "nor deny_alternating (a newer database than the audit?): audit "
+            "them, then list them in adapters.json:\n  %s"
+            % (len(unaudited), "\n  ".join(sorted(set(unaudited))[:40])))
     # One row per (system, core, game): duplicate database entries merge at
     # the highest users count, never two rows in filesystem order. The
     # variant follows the merged (highest) users count.
@@ -233,8 +309,7 @@ def generate_with_coverage(database, adapters, deny_alternating=(),
         key = (row["system"], row["core"], row["game"])
         if key not in merged or row["users"] > merged[key]["users"]:
             merged[key] = row
-    rows = sorted(merged.values(),
-                  key=lambda r: (r["system"], r["game"], r["core"], r["users"]))
+    rows = sort_rows(add_playlist_rows(merged.values()))
     for system in coverage:
         if "excluded" not in coverage[system]:
             coverage[system]["rows"] = sum(
@@ -253,8 +328,12 @@ def main(argv):
     adapters = adapters_doc["systems"]
     deny = adapters_doc.get("deny_alternating", [])
     overrides = adapters_doc.get("overrides", {})
+    allow = adapters_doc.get("allow_simultaneous")
+    if not isinstance(allow, dict):
+        raise SystemExit("adapters.json has no allow_simultaneous list: the "
+                         "table is built from audited titles only")
     rows, coverage = generate_with_coverage(database, adapters, deny,
-                                            overrides)
+                                            overrides, allow)
     table = {
         "version": 1,
         "about": "RetroArch multitap games (player_slots_plan.md section "
@@ -262,7 +341,10 @@ def main(argv):
                  "field by tools/retroarch-multitap/generate_multitap.py. "
                  "Nano writes each row's remap (and options) once, only "
                  "where the game's file does not exist yet, merged over "
-                 "the user's core-level keys. Coverage records each "
+                 "the user's core-level keys. A multi-disc game also gets "
+                 "a row for its playlist title (the .m3u's name, which is "
+                 "what RetroArch names its per-game files by), the title "
+                 "without the disc tag. Coverage records each "
                  "system's database entries and emitted rows; a zero-row "
                  "system has no users data upstream. deny_alternating "
                  "titles (alternating/hotseat) get no row; "

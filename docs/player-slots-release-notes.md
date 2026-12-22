@@ -2,7 +2,7 @@
 
 Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
 that ships player slots; trim to the release's format. **Not shipped yet**
-(padmerge56, PR #145): written; not yet applied to an AOSP tree, built, or tested on device. Do not publish until a device pass verifies it.
+(padmerge56, PR #145): written; the patch applies cleanly to BASE (`git apply --cached`) and the host tests pass, but nothing has been compiled against AOSP and nothing has run on a device. Do not publish until a build and a device pass verify it.
 
 ## Controllers now have players
 
@@ -38,11 +38,13 @@ on Back or Guide opens only for player 1, since those are system keys.
   players work out of the box. If you turned it off, it stays off; turn
   it on in Settings → Gamepad Settings to get players. With it off there
   are no players and no Merge, and every controller can use the menus and
-  Thimsy's hotkeys, as before - but a known limit: the player bindings are
-  still written, so an emulator bound to a slot descriptor that then does
-  not exist may see no pad at all (YabaSanshiro 2 build 8 drops the raw
-  built-in pad; M64Plus FZ and Joey64 find no matching bound device).
-  Turn Controller Enable on if a game sees no controller.
+  Thimsy's hotkeys, as before. Nothing is bound to a player while it is
+  off, and nothing is undone when you turn it off: a known limit is an
+  emulator that was bound to a player device while it was on (Dolphin,
+  ARMSX2, Flycast, hakuX, M64Plus FZ, Joey64), which may then see no pad
+  at all (M64Plus FZ and Joey64 find no matching bound device).
+  YabaSanshiro 2 build 8 falls back to a connected pad. Turn Controller
+  Enable on if a game sees no controller.
 - **The virtual controller's identity is fixed** as "Thimsy Player N".
   The Virtual Device Name and VID/PID settings and the Xbox 360 preset
   are gone. Controller mappings you made under the old name (for example
@@ -65,6 +67,12 @@ on Back or Guide opens only for player 1, since those are system keys.
   In M64Plus FZ, players are plugged in when the game starts, so a
   controller joining mid-game plays from the next launch.
 
+- **Controller Enable stored as "true":** if an older build stored the
+  setting as "true", it shows Off; switch it On once.
+- **Brave and Fulguris take player 1 only.** While either browser is in
+  front, other players have no input, so two-player web games get player
+  1 only, even with Controller Bindings off.
+
 ## Per-emulator notes
 
 - **RetroArch multitap games** (SNES, NES, Genesis, 32X, PlayStation and
@@ -74,7 +82,14 @@ on Back or Guide opens only for player 1, since those are system keys.
   get one). For those games Thimsy writes the multitap setting once, so
   players 3+ just work. Your own per-game
   remap or options file is never touched; edit or delete Thimsy's file
-  and it stays as you left it. Saturn and Sega CD games are the
+  and it stays as you left it. A multi-disc game launched through its
+  playlist (an `.m3u`) is covered too: the setting is written for the
+  playlist's name as well as for each disc's. Quick Resume plugs in the
+  same multitap RetroArch will (the adapter's device types, and for
+  PlayStation and PicoDrive games the multitap option from the game's
+  options file), so the preview and the game after it agree. If
+  RetroArch's folder is on a card or has been moved, the files are
+  written in the folder RetroArch actually reads. Saturn and Sega CD games are the
   exception: the games database has no player counts for them, so set
   the multitap by hand in RetroArch for those. PC Engine needs nothing:
   its multitap is always on.

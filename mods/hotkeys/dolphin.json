@@ -77,6 +77,7 @@
       "section": "GCPad1",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad1]\n",
       "values": {
         "Device": "Android/1/Thimsy Player 1",
         "Buttons/A": "`Button A`",
@@ -110,6 +111,7 @@
       "section": "GCPad2",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad2]\n",
       "values": {
         "Device": "Android/2/Thimsy Player 2",
         "Buttons/A": "`Button A`",
@@ -143,6 +145,7 @@
       "section": "GCPad3",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad3]\n",
       "values": {
         "Device": "Android/3/Thimsy Player 3",
         "Buttons/A": "`Button A`",
@@ -176,6 +179,7 @@
       "section": "GCPad4",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad4]\n",
       "values": {
         "Device": "Android/4/Thimsy Player 4",
         "Buttons/A": "`Button A`",
@@ -366,6 +370,7 @@
       "section": "GCPad1",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad1]\n",
       "values": {
         "Device": "Android/1/Thimsy Player 1",
         "Buttons/A": "`Button A`",
@@ -399,6 +404,7 @@
       "section": "GCPad2",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad2]\n",
       "values": {
         "Device": "Android/2/Thimsy Player 2",
         "Buttons/A": "`Button A`",
@@ -432,6 +438,7 @@
       "section": "GCPad3",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad3]\n",
       "values": {
         "Device": "Android/3/Thimsy Player 3",
         "Buttons/A": "`Button A`",
@@ -465,6 +472,7 @@
       "section": "GCPad4",
       "mode": "onceIfDefault",
       "always": true,
+      "template": "[GCPad4]\n",
       "values": {
         "Device": "Android/4/Thimsy Player 4",
         "Buttons/A": "`Button A`",

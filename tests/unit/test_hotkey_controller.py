@@ -69,6 +69,7 @@ class KeyDrivers(util.TestCase):
             sources += [os.path.join(top, n) for n in sorted(files) if n.endswith(".java")]
         sources += [os.path.join(ORG_JSON, n) for n in sorted(os.listdir(ORG_JSON)) if n.endswith(".java")]
         sources += [os.path.join(POLICY, "ThimsyHotkeyController.java"),
+                    os.path.join(POLICY, "ThimsyDeviceKeys.java"),   # its injectKeySource (padmerge56)
                     os.path.join(FIXTURES, "HotkeyControllerCheck.java")]
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)

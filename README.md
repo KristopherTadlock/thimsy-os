@@ -235,9 +235,10 @@ PadSlots core, EventHub slot numbering, gammapad's slot devices, gate,
 merger, force feedback, identify/Vibrate and slots file, player-1
 menu/hotkey filters, the External Controllers screen, Nano's
 readers/runners/settings, provisioning including the RetroArch multitap
-table, docs and release notes), but the AOSP side is not yet applied
-to a tree, built, or tested on device; host tests cover extracted/new
-code only. Dolphin is config-only by the
+table, docs and release notes). The AOSP patch applies cleanly to BASE
+(`git apply --cached`) and the host tests pass; nothing has been compiled
+against AOSP and nothing has run on a device (the host tests build the new
+headers and test files and read the rest of the patch as text). Dolphin is config-only by the
 owner's decision (no Dolphin patch; build 3 stands, and Wii Remotes 2-4
 stay connected while their player is absent - `player_slots_plan.md`
 section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8 (owner
@@ -2644,9 +2645,10 @@ version from git, and the tarball has no `.git`. It carries
 ### Tests
 
 ```sh
-tests/run.sh          # quick: under a minute; build.sh runs these first (SKIP_TESTS=1 skips them)
-tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the build cache)
-tests/run.sh all
+tests/run.sh          # quick: build.sh runs these first (SKIP_TESTS=1 skips them)
+tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the build cache,
+                      # the heavy padmerge56 builds and parses, the per-event benchmark)
+tests/run.sh all      # run this once before publishing a build that changes player slots
 THIMSY_TEST_CACHE=work/cache tests/run.sh slow   # adds the mods that need downloads, from a copy of the cache
 ```
 
@@ -2666,6 +2668,25 @@ monitor's modes are built from the patch with `g++`
 the display arrangement's Java check from the patch with `javac`. The menu's
 screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
 and its Java check the same way. Tests skip when what they need is missing.
+
+Some tests read an AOSP tree: the NanoHotkeys engine fixture (it links
+NanoJson), the daemon compile, the policy and Settings Java, Nano host programs
+whose files the patch only changes, `git apply` of the patch on BASE. Without a
+tree (`AOSP=<tree>` or `~/gammaos-src`) they skip, and `tests/run.sh` says so.
+`THIMSY_TEST_AOSP=1 tests/run.sh` makes a small tree first from an AOSP git
+repository (`/aosp/gammaos`, or `AOSP_GIT=<checkout of GammaOSNextDistribution-14>`):
+BASE plus the patch, cut down to what the tests read, in seconds
+(`python3 scripts/make_test_aosp_tree.py` makes it alone and prints its path;
+`--check` only tests that the patch applies to BASE); those tests then run, which
+adds minutes to quick. `THIMSY_REQUIRE_AOSP=1` (or `CI`) makes the tests whose
+evidence needs a tree fail instead of skip, so a green run cannot rest on
+grep-only evidence (`THIMSY_REQUIRE_AOSP=1` also makes the tree, and stops when it
+cannot). The host test of YabaSanshiro 2's patches 0011
+and 0012 on the real source needs it unpacked:
+`THIMSY_YABA_SRC=<the yabasanshiro-1.20.55 folder> tests/run.sh`
+(`tools/yabasanshiro2/build.sh` has the tarball's url and sha256). The padmerge56
+branch also has `scripts/check_patch_preserves.py`, which checks that the
+regenerated patch still carries what nano-144 added since the two parted.
 
 ### Boot time
 

@@ -5,10 +5,10 @@ Merge key, slots56.
 The pure decisions are compiled and run on the host from the files
 patches/thimsy/0001-thimsy.patch ships: NanoSlots.h (slots file, enable/
 merge defaults, runner ports, session values, the remap chain's device
-types). Wiring in modified AOSP files is checked as patch text, including
-the zero-context hunks for base lines (Toolbox/LineageParts/TvSettings/
-Nano rows, Control Center) whose context cannot be verified without the
-AOSP tree. No AOSP build or device run is verified here.
+types). Wiring in modified AOSP files is checked as patch text (code lines of
+the patch's postimage, no comments; every section is a real git diff of BASE
+now, and test_padmerge56 checks that none has zero context). No AOSP build or
+device run is verified here.
 """
 import pathlib
 import shutil
@@ -18,7 +18,7 @@ import unittest
 
 from tests import util
 from tests.unit.test_screen_arrangement import new_file
-from tests.unit.test_padmerge56 import live_patch
+from tests.unit.test_padmerge56 import code_lines, live_patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH = ROOT / "patches/thimsy/0001-thimsy.patch"
@@ -68,7 +68,6 @@ int main() {
         "input_libretro_device_p2 = \"261\"\n",
         "input_libretro_device_p1 = \"517\"\n"});
     CHECK(t[0] == 517 && t[1] == 261 && t[2] == 1);
-    CHECK(coreLibName("/data/cores/snes9x_libretro_android.so") == "snes9x");
     std::printf(fails ? "%d failed\n" : "0 failed\n", fails);
     return fails ? 1 : 0;
 }
@@ -100,7 +99,8 @@ class Phase6(util.TestCase):
         self.assertIn("0 failed", ran.stdout)
 
     def test_wiring_in_patch(self):
-        patch = self.live  # postimage: removed lines must not pass
+        # The postimage without comment lines: removed lines, and a comment that names the code, must not pass.
+        patch = code_lines(self.live)
         # Product default on where unset (Q1); stored Off wins over build.prop (Q2).
         self.assertIn("persist.gammaos.gamepad.enable=1", patch)
         # No stored enable=0/false default written by the patch (section 24 check).
@@ -115,7 +115,8 @@ class Phase6(util.TestCase):
         self.assertIn("migrateSlots56Pad", patch)
         self.assertIn("persist.gammaos.migrate.slots56_pad", patch)
         # Runner: 8 ports, device types, session, rescan.
-        self.assertIn("void setCurrentPort(int port);", patch)
+        self.assertIn("void setCurrentPort(int port) { mInput.setWritePort(port); }", patch)
+        self.assertIn("runner.setDeviceTypeSource(retroarchConfigFile(), qrRom);", patch)
         self.assertIn("retro_set_controller_port_device", patch)
         self.assertIn('runnerSessionStart("runner:libretro")', patch)
         self.assertIn('runnerSessionStart("runner:drastic")', patch)

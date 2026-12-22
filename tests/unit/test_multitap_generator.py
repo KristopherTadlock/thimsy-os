@@ -196,5 +196,159 @@ class MultitapGenerator(unittest.TestCase):
         self.assertEqual(gen.database_commit(str(self.db)), head)
 
 
+    def test_unaudited_title_stops_the_generator(self):
+        # Review RM3: a deny list alone is fail-open. A title with users
+        # >= 3 that is neither audited simultaneous nor denied (a newer
+        # database than the audit) must stop the build and be named; it
+        # never gets an adapter by default.
+        (self.db / "snes.dat").write_text(
+            'game (\n comment "Audited Party (USA)"\n users 4\n)\n'
+            'game (\n comment "Hotseat Board (USA)"\n users 4\n)\n'
+            'game (\n comment "Brand New Party (USA)"\n users 4\n)\n')
+        allow = {"snes": ["Audited Party"]}
+        deny = {"snes": ["Hotseat Board"]}
+        with self.assertRaises(SystemExit) as caught:
+            gen.generate(str(self.db), adapters(("snes",)), deny,
+                         allow_simultaneous=allow)
+        self.assertIn("Brand New Party", str(caught.exception))
+        self.assertNotIn("Audited Party", str(caught.exception))
+        self.assertNotIn("Hotseat Board", str(caught.exception))
+        allow["snes"].append("Brand New Party")
+        rows = gen.generate(str(self.db), adapters(("snes",)), deny,
+                            allow_simultaneous=allow)
+        self.assertEqual(sorted(r["game"] for r in rows),
+                         ["Audited Party (USA)", "Brand New Party (USA)"])
+
+    def test_main_requires_the_allow_list(self):
+        import subprocess
+        import sys
+        doc = {"systems": adapters(("snes",)), "deny_alternating": {},
+               "overrides": {}}
+        path = self.db / "adapters.json"
+        path.write_text(json.dumps(doc))
+        ran = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "tools/retroarch-multitap/generate_multitap.py"),
+             str(self.db), str(path), str(self.db / "out.json")],
+            capture_output=True, text=True)
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("allow_simultaneous", ran.stderr)
+        self.assertFalse((self.db / "out.json").exists())
+
+    def test_shipped_table_is_audited_and_agrees_with_adapters(self):
+        # The shipped table, the adapters file and the audit's lists agree:
+        # every row's base title is audited simultaneous for its system, no
+        # title is both allowed and denied, rows are the allow list exactly
+        # (plus overrides' titles), and each row writes its variant/override.
+        adapters_doc = json.loads(
+            (ROOT / "tools/retroarch-multitap/adapters.json").read_text(encoding="utf-8"))
+        table = json.loads(
+            (ROOT / "mods/retroarch-multitap/games.json").read_text(encoding="utf-8"))
+        allow = adapters_doc["allow_simultaneous"]
+        deny = adapters_doc["deny_alternating"]
+        systems = adapters_doc["systems"]
+        for system in set(allow) | set(deny):
+            self.assertIn(system, systems)
+            self.assertFalse(set(allow.get(system, [])) & set(deny.get(system, [])),
+                             system)
+        seen = {}
+        for row in table["games"]:
+            base = gen.base_title(row["game"])
+            seen.setdefault(row["system"], set()).add(base)
+            self.assertIn(base, allow[row["system"]], row)
+            self.assertNotIn(base, deny.get(row["system"], []), row)
+            self.assertGreaterEqual(row["users"], 3, row)
+        for system, titles in allow.items():
+            self.assertEqual(set(titles), seen.get(system, set()), system)
+        # Saturn, Sega CD and the PC Engine have no audited title, so no row.
+        for system in ("saturn", "segacd", "pce", "pcecd"):
+            self.assertNotIn(system, seen)
+        self.assertEqual(table["overrides"], adapters_doc["overrides"])
+        self.assertEqual(table["deny_alternating"], deny)
+
+    def test_famicom_expansion_titles_use_each_cores_own_adapter(self):
+        # Review RM3: the nine Famicom expansion-port (Hori protocol) titles
+        # are not Four Score titles. Mesen takes its Four Player Adapter on
+        # port 5 (768); FCEUmm's is RETRO_DEVICE_FC_4PLAYERS =
+        # SUBCLASS(JOYPAD, 2) = 769 (libretro-fceumm libretro.c) with Gamepad
+        # (513) on p3/p4. Before, FCEUmm rows wrote the Four Score for them.
+        table = json.loads(
+            (ROOT / "mods/retroarch-multitap/games.json").read_text(encoding="utf-8"))
+        mesen = {r["game"]: r for r in table["games"] if r["system"] == "nes"}
+        fceumm = {r["game"]: r for r in table["games"] if r["system"] == "nes-fceumm"}
+        hori = [g for g, r in mesen.items()
+                if r["remap"].get("input_libretro_device_p5") == "768"]
+        self.assertEqual(len(hori), 9)
+        for game in hori:
+            self.assertEqual(fceumm[game]["remap"], {
+                "input_libretro_device_p3": "513",
+                "input_libretro_device_p4": "513",
+                "input_libretro_device_p5": "769"}, game)
+        for game, row in fceumm.items():   # every other FCEUmm row: the Four Score
+            if game not in hori:
+                self.assertEqual(row["remap"], {"input_libretro_device_p3": "513",
+                                                "input_libretro_device_p4": "513"}, game)
+
+    def test_a_multi_disc_game_also_gets_its_playlist_title(self):
+        # NR-9: RetroArch names a per-game file after the launched content's file name; a multi-disc game
+        # is launched through its .m3u, named without the disc tag, which the database never lists.
+        self.assertEqual(gen.playlist_title("Tales of Destiny II (USA) (Disc 3 of 3)"),
+                         "Tales of Destiny II (USA)")
+        self.assertEqual(gen.playlist_title("Action 53 Vol. 4 - Actually 54 (World) (Disk 2) (Aftermarket) (Unl)"),
+                         "Action 53 Vol. 4 - Actually 54 (World) (Aftermarket) (Unl)")
+        self.assertEqual(gen.playlist_title("Tales of Eternia (Premium Box) (Japan) (Disc 1 of 3)"),
+                         "Tales of Eternia (Premium Box) (Japan)")   # the other parentheticals stay
+        self.assertIsNone(gen.playlist_title("Micro Machines V3 (USA)"))
+        row = lambda game, core="PCSX": {"system": "psx", "core": core, "game": game, "users": 4,
+                                         "remap": {}, "options": {"multitap": "port 1"}}
+        rows = [row("All Star Action (Europe) (Disc %d of 2)" % n) for n in (1, 2)] + [
+            row("All Star Action (Europe) (Disc 1 of 2)", "Beetle"), row("Solo (USA)")]
+        out = gen.add_playlist_rows(rows)
+        games = sorted((r["core"], r["game"]) for r in out)
+        self.assertIn(("PCSX", "All Star Action (Europe)"), games)      # one row for both discs
+        self.assertIn(("Beetle", "All Star Action (Europe)"), games)    # per core
+        self.assertEqual(1, games.count(("PCSX", "All Star Action (Europe)")))
+        self.assertEqual(4 + 2, len(out))                               # the disc rows stay (single discs)
+        extra = [r for r in out if r["game"] == "All Star Action (Europe)"][0]
+        self.assertEqual({"multitap": "port 1"}, extra["options"])
+        # A title the database already has a row for is left as it is.
+        have = rows + [dict(row("All Star Action (Europe)"), users=8),
+                       dict(row("All Star Action (Europe)", "Beetle"), users=8)]
+        kept = gen.add_playlist_rows(have)
+        self.assertEqual(len(have), len(kept))
+        self.assertEqual({8}, {r["users"] for r in kept if r["game"] == "All Star Action (Europe)"})
+
+    def test_the_generated_table_carries_the_playlist_rows(self):
+        gen_rows = gen.generate(str(self.db), adapters())
+        self.assertTrue(all(gen.playlist_title(r["game"]) is None for r in gen_rows))   # no discs in this data
+        (self.db / "disc.dat").write_text(
+            'game (\n name "Quad (USA) (Disc 1 of 2)"\n users 4\n)\n'
+            'game (\n name "Quad (USA) (Disc 2 of 2)"\n users 4\n)\n')
+        psx = {"psx": {"dat": "disc.dat", "core": "pcsx",
+                       "adapter": {"remap": {}, "options": {"multitap": "enabled"}}}}
+        rows = gen.generate(str(self.db), psx)
+        self.assertEqual(["Quad (USA)", "Quad (USA) (Disc 1 of 2)", "Quad (USA) (Disc 2 of 2)"],
+                         sorted(r["game"] for r in rows))
+
+    def test_regenerates_from_the_pinned_database(self):
+        # Reproducible: the shipped table is exactly what the generator makes
+        # from the database commit it records. Needs a checkout of
+        # libretro-database at that commit in THIMSY_LIBRETRO_DATABASE.
+        import os
+        import subprocess
+        import sys
+        checkout = os.environ.get("THIMSY_LIBRETRO_DATABASE")
+        if not checkout:
+            self.skipTest("THIMSY_LIBRETRO_DATABASE (a libretro-database checkout) isn't set")
+        table_path = ROOT / "mods/retroarch-multitap/games.json"
+        shipped = table_path.read_bytes()
+        pinned = json.loads(shipped)["libretro_database_commit"]
+        self.assertEqual(gen.database_commit(checkout), pinned)
+        out = pathlib.Path(self.tmp.name) / "regen.json"
+        subprocess.run([sys.executable, "-I", str(ROOT / "tools/retroarch-multitap/generate_multitap.py"),
+                        checkout, str(ROOT / "tools/retroarch-multitap/adapters.json"), str(out)],
+                       check=True, capture_output=True)
+        self.assertEqual(out.read_bytes().replace(b"\r\n", b"\n"), shipped)
+
+
 if __name__ == "__main__":
     unittest.main()

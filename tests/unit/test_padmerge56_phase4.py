@@ -18,6 +18,7 @@ import unittest
 from tests import util
 from tests.unit.test_screen_arrangement import new_file
 from tests.unit.test_padmerge56 import live_patch
+from tests.unit.padmerge56_tier import slow_tier
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH = ROOT / "patches/thimsy/0001-thimsy.patch"
@@ -57,7 +58,10 @@ int main() {
     CHECK(classifyPlayer("gpio-keys/input0", false, false) == 0);   // power/volume/gpio
     CHECK(classifyPlayer("usb-x/input1", false, false) == 0);       // a keyboard
     CHECK(classifyPlayer("usb-x/input2", true, false) == 0);        // touch: axes, no pad key
-    CHECK(classifyPlayer("usb-x/input3", false, true) == -1);       // digital-only pad: pad keys, no axes
+    // Section 8.2: a raw pad needs an axis AND a pad key. A key-only node (BTN_SELECT, BTN_START
+    // and BTN_MODE sit inside BTN_JOYSTICK..BTN_THUMBR: gpio-keys, a companion node) is not one.
+    CHECK(classifyPlayer("usb-x/input3", false, true) == 0);        // pad keys, no axes
+    CHECK(classifyPlayer("gpio-keys/input0", false, true) == 0);    // BTN_START on a gpio device
     // Menu allowance: slot >= 2 never; raw pad only with no slot (Q18/T-N35).
     CHECK(menuEventAllowed(1, true));
     CHECK(menuEventAllowed(0, true));
@@ -83,27 +87,90 @@ public class PlayerOneCheck {
         final int GP = ThimsyDeviceKeys.SOURCE_GAMEPAD;
         final int JS = ThimsyDeviceKeys.SOURCE_JOYSTICK;
         final int KB = ThimsyDeviceKeys.SOURCE_KEYBOARD;
-        // T-P3, section 11's order.
-        check(ThimsyDeviceKeys.playerOneDevice(false, "Xbox Wireless Controller", 0x045e, 0x0b13, GP),
+        // T-P3, section 11's order. The last argument is InputDevice.isExternal().
+        check(ThimsyDeviceKeys.playerOneDevice(false, "Xbox Wireless Controller", 0x045e, 0x0b13, GP, true),
                 "gammapad off: raw pad is player 1 (Q18)");
-        check(ThimsyDeviceKeys.playerOneDevice(false, "Thimsy Player 2", 0x045e, 0x0b13, GP),
+        check(ThimsyDeviceKeys.playerOneDevice(false, "Thimsy Player 2", 0x045e, 0x0b13, GP, false),
                 "gammapad off: even a slot name passes");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 1", 0x045e, 0x0b13, GP), "slot 1");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 2", 0x045e, 0x0b13, GP), "slot 2");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 16", 0x045e, 0x0b13, GP), "slot 16");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Trigger Keys", 0x045e, 0x0f02, KB),
+        check(ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 1", 0x045e, 0x0b13, GP, false), "slot 1");
+        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 2", 0x045e, 0x0b13, GP, false), "slot 2");
+        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 16", 0x045e, 0x0b13, GP, false), "slot 16");
+        check(ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Trigger Keys", 0x045e, 0x0f02, KB, false),
                 "trigger keys (keyboard-only, before the source check)");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Xbox Wireless Controller", 0x045e, 0x0b13, GP),
-                "raw ungrabbed pad");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Some Joystick", 0x1234, 0x5678, JS),
+        // Review JM4: the built-in controller is always player 1 (owner requirement 14), also when
+        // gammapad has not grabbed it (start-up window, grab failure, no profile): the handheld's own
+        // pad is not external, so its Back hold and chords keep working.
+        check(ThimsyDeviceKeys.playerOneDevice(true, "retrogame_joypad", 0x484b, 0x1101, GP | JS, false),
+                "JM4: the built-in pad, not grabbed, is player 1");
+        check(ThimsyDeviceKeys.playerOneDevice(true, "gkd_atom_joypad", 0x0001, 0x2103, GP, false),
+                "JM4: any internal gamepad node is player 1");
+        check(ThimsyDeviceKeys.playerOneDevice(true, "retrogame_joypad", 0x484b, 0x1101, GP, true),
+                "JM4: the built-in pad's identity wins even if Android flags it external");
+        check(!ThimsyDeviceKeys.playerOneDevice(true, "Xbox Wireless Controller", 0x045e, 0x0b13, GP, true),
+                "an external raw pad gammapad does not grab");
+        check(!ThimsyDeviceKeys.playerOneDevice(true, "Microsoft X-Box 360 pad", 0x045e, 0x028e, GP | JS, true),
+                "a wired pad that is not grabbed is not player 1");
+        check(!ThimsyDeviceKeys.playerOneDevice(true, "Some Joystick", 0x1234, 0x5678, JS, true),
                 "joystick source only");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "gpio-keys", 0, 0, KB), "gpio-keys");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Bluetooth Keyboard", 0x1234, 0x5678, KB),
+        check(ThimsyDeviceKeys.playerOneDevice(true, "gpio-keys", 0, 0, KB, false), "gpio-keys");
+        check(ThimsyDeviceKeys.playerOneDevice(true, "Bluetooth Keyboard", 0x1234, 0x5678, KB, true),
                 "bluetooth keyboard");
         check(ThimsyDeviceKeys.playerOneDevice(true, "Xbox Wireless Controller Consumer Control",
-                0x045e, 0x0b13, KB), "slot 1 member's companion node (keyboard source)");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 1", 0x1234, 0x5678, GP),
-                "slot name with wrong vid:pid is a raw pad");
+                0x045e, 0x0b13, KB, true), "slot 1 member's companion node (keyboard source)");
+        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 1", 0x1234, 0x5678, GP, true),
+                "slot name with wrong vid:pid is a raw external pad");
+        // Review JM3 / Jm1: the answers are one immutable snapshot, so the reader, dispatcher and handler
+        // threads share it with no lock, and a held-button poll asks player 1's devices only.
+        ThimsyDeviceKeys.PlayerOneSnapshot snap = new ThimsyDeviceKeys.PlayerOneSnapshot(true, 5000,
+                new int[] {12, 3, -1, 7, 40}, new boolean[] {false, true, true, false, true});
+        check(snap.lookup(3) == 1 && snap.lookup(-1) == 1 && snap.lookup(40) == 1, "snapshot: player 1 ids");
+        check(snap.lookup(12) == 0 && snap.lookup(7) == 0, "snapshot: other players' ids");
+        check(snap.lookup(8) == ThimsyDeviceKeys.PlayerOneSnapshot.UNKNOWN, "snapshot: an id not seen yet");
+        // JF1: id -1 (the virtual keyboard) answers as player 1 but is never polled: getKeyCodeState(-1) is "any device".
+        check(java.util.Arrays.equals(snap.playerOneIds(), new int[] {3, 40}), "snapshot: ids to poll, sorted, none below 0");
+        check(snap.gammapadRunning, "snapshot: running flag");
+        check(snap.fresh(5999, 1000) && !snap.fresh(6000, 1000), "snapshot: one second old is stale");
+        ThimsyDeviceKeys.PlayerOneSnapshot off = new ThimsyDeviceKeys.PlayerOneSnapshot(false, 0,
+                new int[0], new boolean[0]);
+        check(off.lookup(3) == ThimsyDeviceKeys.PlayerOneSnapshot.UNKNOWN && off.playerOneIds().length == 0,
+                "snapshot: empty");
+        // A reader thread keeps reading while another publishes a new snapshot: no exception, and every
+        // answer is one of the two snapshots' (what the volatile field in PhoneWindowManager gives).
+        final ThimsyDeviceKeys.PlayerOneSnapshot a = new ThimsyDeviceKeys.PlayerOneSnapshot(true, 1,
+                new int[] {1, 2, 3, 4}, new boolean[] {true, false, false, false});
+        final ThimsyDeviceKeys.PlayerOneSnapshot b = new ThimsyDeviceKeys.PlayerOneSnapshot(true, 2,
+                new int[] {1, 2, 3, 4, 5, 6}, new boolean[] {false, true, true, true, true, true});
+        final java.util.concurrent.atomic.AtomicReference<ThimsyDeviceKeys.PlayerOneSnapshot> shared =
+                new java.util.concurrent.atomic.AtomicReference<>(a);
+        final java.util.concurrent.atomic.AtomicInteger bad = new java.util.concurrent.atomic.AtomicInteger();
+        Thread writer = new Thread(() -> {
+            for (int i = 0; i < 200000; i++) shared.set((i & 1) == 0 ? b : a);
+        });
+        Thread reader = new Thread(() -> {
+            for (int i = 0; i < 200000; i++) {
+                ThimsyDeviceKeys.PlayerOneSnapshot s = shared.get();
+                int one1 = s.lookup(1);
+                int ids = s.playerOneIds().length;
+                if (!((s == a && one1 == 1 && ids == 1) || (s == b && one1 == 0 && ids == 5))) bad.incrementAndGet();
+            }
+        });
+        writer.start();
+        reader.start();
+        try { writer.join(); reader.join(); } catch (InterruptedException e) { bad.incrementAndGet(); }
+        check(bad.get() == 0, "snapshot: concurrent publish and read");
+        // Review JM2: "3 s Back always returns to Nano". The hold starts and ends only on a key that
+        // counts (not injected, player 1's): a release from another player's device, a waiting pad or an
+        // injected Back must not cancel it. The same decision gates the chords.
+        boolean armed = false;
+        if (ThimsyDeviceKeys.chordKeyCounts(false, true)) armed = true;    // player 1's Back goes down
+        if (ThimsyDeviceKeys.chordKeyCounts(false, false)) armed = false;  // player 2's Back/B comes up
+        check(armed, "JM2: a release from another device does not cancel player 1's hold");
+        if (ThimsyDeviceKeys.chordKeyCounts(true, true)) armed = false;    // an injected Back up
+        check(armed, "JM2: an injected key does not cancel it either");
+        if (ThimsyDeviceKeys.chordKeyCounts(false, true)) armed = false;   // player 1's own release
+        check(!armed, "JM2: player 1's release ends it");
+        check(!ThimsyDeviceKeys.chordKeyCounts(false, false) && !ThimsyDeviceKeys.chordKeyCounts(true, false),
+                "JM2: a key that is not player 1's never counts");
         check(ThimsyDeviceKeys.slotFromName("Thimsy Player 1") == 1, "slotFromName 1");
         check(ThimsyDeviceKeys.slotFromName("Thimsy Player 16") == 16, "slotFromName 16");
         check(ThimsyDeviceKeys.slotFromName("Thimsy Player 17") == 0, "slotFromName 17");
@@ -165,6 +232,7 @@ ORG_JSON_STUBS = {
 }
 
 
+@slow_tier
 class Phase4(util.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -226,20 +294,19 @@ class Phase4(util.TestCase):
         patch = self.live  # postimage: removed lines must not pass
         # Nano: mFdPlayer filter in pollInput + anbernicPhysicallyDown (T-N20/T-N21).
         self.assertIn("std::map<int, int> mFdPlayer;", patch)
-        self.assertIn("if (!mKeyReplaying && !fdMenuAllowed(fd)) continue;", patch)
+        self.assertIn("if (menuFd < 0) menuFd = fdMenuAllowed(fd) ? 1 : 0;", patch)   # once per fd and pass (NM-6)
         self.assertIn("nanoabxy::menuEventAllowed(fdPlayer(fd), anySlot)", patch)
         # ABXY Swap player 1 only (T-N22).
         self.assertIn("gameSwap = swapOn() && (slot == 0 || slot == 1);", patch)
         # PhoneWindowManager: chord gate, held helpers, pad device by name, fallback (T-P1..T-P6).
-        self.assertIn("&& nanoPlayerOneKey(event);", patch)
+        self.assertIn("final boolean nanoPlayerOne = nanoPlayerOneKey(event);", patch)
+        self.assertIn("final boolean nanoChordKey = ThimsyDeviceKeys.chordKeyCounts(", patch)
         self.assertIn("private boolean nanoPlayerOneKey(KeyEvent event)", patch)
         self.assertIn("nanoHeldOnPlayerOne(keyCode)", patch)
         self.assertIn('"Thimsy Player 1".equals(dev.getName())', patch)
-        # BASE's signature (IBinder focusedToken, review thread 9): the
-        # WindowState form does not exist in this tree and its hunk was
-        # rejected, leaving the fallback block out of the build.
-        self.assertIn("public KeyEvent dispatchUnhandledKey(IBinder focusedToken, KeyEvent event, int policyFlags)",
-                      patch)
+        # The block now sits inside BASE's own fallback code, in a real `git diff` hunk (review JB1: the
+        # old hand-written hunk named a WindowState signature that does not exist, was rejected, and
+        # left the fallback block out of the build), so the signature is no longer part of the patch.
         self.assertNotIn("dispatchUnhandledKey(WindowState", patch)
         # T-P4/T-P5: the Back/emergency holds and the function-hold
         # ownership run only for player 1's key, so a slot 2 Back neither
@@ -247,10 +314,11 @@ class Phase4(util.TestCase):
         # Anbernic hold neither completes nor cancels it. Order matters:
         # the gate is in the condition, before the hold calls.
         hold = patch.index("nanoEmergencyHoldKey(down);")
-        gate = patch.rindex("nanoPlayerOneKey(event)", 0, hold)
-        self.assertLess(gate, hold)
+        cond = patch.rindex("        if (nanoChordKey\n", 0, hold)
+        self.assertLess(hold - cond, 300, "the hold's condition is the chord gate")
+        self.assertLess(patch.rindex("final boolean nanoChordKey = ThimsyDeviceKeys.chordKeyCounts(", 0, cond), cond)
         self.assertIn("nanoBackHoldKey(down, nanoKeys.sharedBack", patch[hold:hold + 400])
-        self.assertIn("if (nanoReadKey && anbernicKey && nanoPlayerOneKey(event))", patch)
+        self.assertIn("if (nanoReadKey && anbernicKey && nanoPlayerOne) {", patch)
         # T-P2 wiring: held state is polled on player 1's devices only.
         self.assertIn("for (int k : ThimsyDeviceKeys.comboOtherButtons(combo)) {\n"
                       "            if (nanoHeldOnPlayerOne(k)) return true;", patch)
@@ -258,7 +326,34 @@ class Phase4(util.TestCase):
                       "            if (nanoHeldOnPlayerOne(k)) return true;", patch)
         self.assertIn("return mInputManagerInternal == null || nanoHeldOnPlayerOne(keyCode);",
                       patch)
-        self.assertIn("ThimsyDeviceKeys.fallbackBlocked(nanoFallback.keyCode, false)", patch)
+        # The BACK/HOME/MENU fallback block sits where the fallback action is chosen, for every action,
+        # so a blocked key-up neither sends a stray BACK up nor drops a player 1 press's entry.
+        self.assertIn("ThimsyDeviceKeys.fallbackBlocked(fallbackAction.keyCode,\n"
+                      "                            nanoPlayerOneKey(event))", patch)
+        self.assertIn("if (initialDown) fallbackAction.recycle();", patch)
+        # Review Jm1/JM3: no property read per key, no mutable shared cache.
+        body = patch[patch.index("private boolean nanoPlayerOneKey(KeyEvent event) {"):]
+        body = body[:body.index("\n    }\n")]
+        self.assertNotIn("SystemProperties", body)
+        self.assertNotIn("mNanoPlayerOneCache", patch)
+        self.assertNotIn("mNanoPlayerOneGen", patch)
+        self.assertIn("private volatile ThimsyDeviceKeys.PlayerOneSnapshot mNanoPlayerOne;", patch)
+        snap = patch[patch.index("private ThimsyDeviceKeys.PlayerOneSnapshot nanoPlayerOneSnapshot() {"):]
+        snap = snap[:snap.index("\n    }\n")]
+        self.assertIn("s.fresh(now,", snap)
+        self.assertNotIn("SystemProperties", snap)   # the property read is in the rebuild only
+        build = patch[patch.index("private ThimsyDeviceKeys.PlayerOneSnapshot nanoBuildPlayerOneSnapshot(long now) {"):]
+        build = build[:build.index("\n    }\n")]
+        self.assertIn('SystemProperties.get("init.svc.gammapad"', build)
+        held = patch[patch.index("private boolean nanoHeldOnPlayerOne(int keyCode) {"):]
+        held = held[:held.index("\n    }\n")]
+        self.assertNotIn("SystemProperties", held)
+        # JF1: the walk is ThimsyDeviceKeys.heldOnPlayerOne (host-run in test_padmerge56_fix_javafw);
+        # a not-held key costs the one any-device query it always did, before any per-device walk
+        self.assertIn("ThimsyDeviceKeys.heldOnPlayerOne(mNanoKeyState, mNanoPlayerOneSupplier, keyCode)", held)
+        walk = patch[patch.index("static boolean heldOnPlayerOne("):]
+        walk = walk[:walk.index("\n    }\n")]
+        self.assertLess(walk.index("query.state(-1,"), walk.index("playerOneIds()"))
         # nano-rescue and drastic-nano filters (T-R1/T-D1).
         self.assertIn("if (!devices.menuAllowed(fd)) continue;", patch)
         self.assertIn("if (!playerOne) continue;   // drained and dropped", patch)

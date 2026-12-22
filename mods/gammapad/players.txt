@@ -41,5 +41,23 @@ com.android.documentsui                      1      menu       # the file/folder
 com.android.packageinstaller                 1      menu
 org.thimsy.androidgames                      1      menu
 com.gammaos.shadercontrol                    1      menu
-# anything else: 16
+com.brave.browser                            1      menu       # mods/15-update-apps.sh, 16-brave-first-run.sh: the default browser
+net.slions.fulguris.full.fdroid              1      menu       # mods/15-update-apps.sh: the browser on 1.3 GB devices
+com.aurora.store                             1      menu       # base.mk AuroraStore, mods/15-update-apps.sh
+com.topjohnwu.magisk                         1      menu       # base.mk magisk.apk
+com.gammaos.joystickled                      1      menu       # base.mk JoystickLedPicker
+com.gammaos.gammaeq                          1      menu       # base.mk GammaEQ
+com.gammaos.launchguardcontrol               1      menu       # base.mk LaunchGuardControl
+com.gammaos.secondarydisplaycontrol          1      menu       # base.mk SecondaryDisplayControl
+com.gammaos.dualstackcontrol                 1      menu       # base.mk DualStackControl
+org.lineageos.glimpse                        1      menu       # LineageOS Glimpse, the gallery
+org.lineageos.eleven                         1      menu       # LineageOS Eleven, the music player
+org.lineageos.etar                           1      menu       # LineageOS Etar, the calendar
+org.lineageos.recorder                       1      menu       # LineageOS Recorder
+com.stevesoltys.seedvault                    1      menu       # LineageOS Seedvault, the backup
+com.android.calculator2                      1      menu       # ExactCalculator
+org.lineageos.audiofx                        1      menu       # MusicFX, the equalizer
+com.android.contacts                         1      menu       # LineageOS Contacts
+# anything else: 16 (a game or app the user installs); every non-game app the image ships is a menu row
+# above, so only player 1 navigates it (padmerge56 review 3, X6)
 # Every package name above is checked against the image (pm list packages) in phase 7 (section 24).

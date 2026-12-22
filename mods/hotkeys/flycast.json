@@ -61,9 +61,9 @@
         "maple_e96e086b49d297a9c3f55ea04f1daccfe6fde3a0": [],
         "maple_69df08d33687b3b5ae8bc14548641f6390f9d6ce": [],
         "maple_5ce6775943e63058ab871d3e36db917ec0aad75c": [],
-        "device2": [],
-        "device3": [],
-        "device4": []
+        "device2": ["10"],
+        "device3": ["10"],
+        "device4": ["10"]
       },
       "values": {
         "maple_13295b2d080291d8e751f037f844c0226cd17f35": "0",

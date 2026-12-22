@@ -86,7 +86,20 @@ for _pkg in ["org.es_de.frontend", "org.es_de.frontend.galaxy",
              "com.android.permissioncontroller",
              "com.google.android.permissioncontroller",
              "com.android.documentsui", "com.android.packageinstaller",
-             "org.thimsy.androidgames", "com.gammaos.shadercontrol"]:
+             "org.thimsy.androidgames", "com.gammaos.shadercontrol",
+             # Every other non-game app the image ships (X6): the browsers and stores mods/15-update-apps.sh
+             # installs, Magisk, the GammaOS control apps base.mk lists, and the LineageOS apps the image keeps
+             # (APP-REVIEW.md). Only player 1 navigates them.
+             "com.brave.browser", "net.slions.fulguris.full.fdroid",
+             "com.aurora.store", "com.topjohnwu.magisk",
+             "com.gammaos.joystickled", "com.gammaos.gammaeq",
+             "com.gammaos.launchguardcontrol",
+             "com.gammaos.secondarydisplaycontrol",
+             "com.gammaos.dualstackcontrol", "org.lineageos.glimpse",
+             "org.lineageos.eleven", "org.lineageos.etar",
+             "org.lineageos.recorder", "com.stevesoltys.seedvault",
+             "com.android.calculator2", "org.lineageos.audiofx",
+             "com.android.contacts"]:
     EXPECTED_PLAYERS[_pkg] = (1, 0, True)
 
 # Dolphin's sections, exactly (both Config folders carry the same table).
@@ -385,6 +398,34 @@ def check_players_txt(root):
     return bad
 
 
+def shipped_app_packages(root):
+    """Non-test packages the image installs that mods/ names: added-apps.txt `package=`, and the
+    browsers and store mods/15-update-apps.sh installs."""
+    found = set()
+    with open(os.path.join(root, "mods/added-apps.txt")) as f:
+        for line in f:
+            if line.startswith("apk"):
+                found.update(re.findall(r"\bpackage=([\w.]+)", line))
+    with open(os.path.join(root, "mods/15-update-apps.sh")) as f:
+        text = f.read()
+    found.update(re.findall(r"^FULGURIS_PKG=([\w.]+)", text, re.M))
+    if "com.brave.browser" in text:
+        found.add("com.brave.browser")
+    if "AuroraStore_" in text:
+        found.add("com.aurora.store")
+    return found
+
+
+def check_players_cover_image(root):
+    """Every app mods/ installs has a players.txt row (X6): a game by its limit, any other app a
+    `menu` row, so an app the checker cannot place never falls to the 16-player default."""
+    bad = 0
+    for pkg in sorted(shipped_app_packages(root)):
+        if pkg not in EXPECTED_PLAYERS:
+            bad += fail("players.txt has no row for the shipped package %s" % pkg)
+    return bad
+
+
 def check_descriptors(text, where):
     bad = 0
     for desc in re.findall(r"\b[0-9a-f]{40}\b", text):
@@ -421,8 +462,11 @@ def expected_player_rules():
     fly_values = {"maple_" + D[n]: (str(n - 1) if n <= 4 else "-1")
                   for n in range(1, 17)}
     fly_values.update({"device%d" % n: "0" for n in (2, 3, 4)})
-    put("flycast", "${flycast}/emu.cfg", "ini", "input", fly_values,
-        {k: [] for k in fly_values})
+    # device2..4: Flycast's own default is MDT_None = 10 (core/hw/maple/maple_cfg.h, v2.7 on the image),
+    # and a Flycast that has run saves it into emu.cfg, so a present "10" is still the default (PE-7).
+    fly_defaults = {k: [] for k in fly_values}
+    fly_defaults.update({"device%d" % n: ["10"] for n in (2, 3, 4)})
+    put("flycast", "${flycast}/emu.cfg", "ini", "input", fly_values, fly_defaults)
 
     m64 = ("/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/"
            "org.mupen64plusae.v3.fzurita_preferences.xml")
@@ -461,7 +505,7 @@ def expected_player_rules():
         {"pref_player1_inputdevice": D[1]})
     put("yabasanshiro2", yaba, "xml_prefs", None,
         {"pref_player2_inputdevice": D[2]},
-        {"pref_player2_inputdevice": [""]})
+        {"pref_player2_inputdevice": ["", "65535"]})   # "65535": Yaba's own "no pad" (PE-5)
     return exp
 
 
@@ -512,6 +556,20 @@ def check_hotkeys(root):
             for var in re.findall(r"\$\{[^}]*\}", rule.get("file", "")):
                 if var not in KNOWN_VARS:
                     bad += fail("%s: unknown path variable %s" % (name, var))
+            # Private app data is /data/data/<pkg>/..., never /data/user/0/...: that is a symlink on
+            # Android and Nano opens every step with O_NOFOLLOW (PE-1).
+            for where in (rule.get("file", ""),
+                          (rule.get("requires") or {}).get("file", "")):
+                if "/data/user" in where or (where.startswith("/data/") and
+                                             not where.startswith("/data/data/")):
+                    bad += fail("%s: rule path %r is not under /data/data" % (name, where))
+            # Dolphin's GCPadNew.ini is made from a one-line section template (a fresh Dolphin has none
+            # until its controller settings are saved) so the four rules can fill it (PE-3).
+            if (pid == "dolphin" and fmt == "ini_section"
+                    and rule.get("section", "").startswith("GCPad")
+                    and rule.get("template") != "[%s]\n" % rule.get("section")):
+                bad += fail("%s: %s needs template \"[%s]\\n\" (GCPadNew.ini may not exist yet)"
+                            % (name, rule.get("section"), rule.get("section")))
             if "mkdir" in rule:
                 if not rule.get("template"):
                     bad += fail("%s: mkdir without template (%s)"
@@ -752,6 +810,7 @@ def main(argv):
     root = argv[1] if len(argv) > 1 else os.path.dirname(
         os.path.dirname(os.path.abspath(__file__)))
     bad = check_players_txt(root)
+    bad += check_players_cover_image(root)
     bad += check_hotkeys(root)
     bad += check_retroarch_autoconfig(root)
     bad += check_hook(root)

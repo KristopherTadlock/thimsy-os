@@ -49,8 +49,10 @@ int provision(const std::string& local) {
     const njson::Value* rules = profile.find("provision");
     int n = 0;
     for (const auto& rule : rules ? rules->arr : std::vector<njson::Value>())
-        // The hotkey rules (the shader setting, a "once" rule on the same file, has its own test: owner54-6).
-        if (rule.getString("file") == kConfig && rule.getString("mode") != "once") {
+        // The hotkey rules (the shader setting, a "once" rule on the same file, has its own test: owner54-6;
+        // the player bindings, "onceIfDefault" rules on it, have theirs: padmerge56 player_provision_test).
+        if (rule.getString("file") == kConfig && rule.getString("mode") != "once" &&
+            rule.getString("mode") != "onceIfDefault") {
             nanohotkeys::provisionFile(local, rule);
             n++;
         }

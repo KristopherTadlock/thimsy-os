@@ -158,7 +158,7 @@ class Rules(util.TestCase):
         (never the app's own folder, never shared storage, which Android makes for the app), and at
         most as deep as the file's folder is below that. One padmerge56 exception:
         ${ra_autoconfig}/android/Thimsy Player.cfg, RetroArch's autoconfig folder in its app data
-        (/data/user/0/com.retroarch.aarch64/autoconfig), where NanoRaConfig points
+        (/data/data/com.retroarch.aarch64/autoconfig, never /data/user/0), where NanoRaConfig points
         joypad_autoconfig_dir; mkdir 2 makes autoconfig/android."""
         for name in sorted(os.listdir(HOTKEYS)):
             p = profile(name[:-5])

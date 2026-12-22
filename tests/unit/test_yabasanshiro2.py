@@ -2310,8 +2310,10 @@ class YabaSanshiro2EveryGame(util.TestCase):
         if not os.path.isdir(REAL_SOURCE):
             self.skipTest(f"no unpacked YabaSanshiro 1.20.55 source at {REAL_SOURCE}")
         names = [n for n, _ in series()]
-        self.assertEqual(LIST_PATCH, names[-1])
-        for name in names[:-1]:
+        # 0012 (players follow their device, padmerge56) follows it and edits Yabause.kt only.
+        self.assertEqual(LIST_PATCH, names[-2])
+        self.assertEqual("0012-players-follow-their-device.sh", names[-1])
+        for name in names[:-2] + names[-1:]:
             body = read("patches", name)
             for word in ("MAX_FREE_GAMES", "FreeGameSlots", "hasNoLimit"):
                 self.assertNotIn(word, body, name)

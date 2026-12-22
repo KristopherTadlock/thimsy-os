@@ -97,7 +97,7 @@ READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.c
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
 READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
-                   "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
+                   "NanoJson.h", "NanoSlots.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",   # NanoButtonMap.h includes NanoSlots.h (padmerge56)
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 # (wiibmap53: the dolphinwii and azahar lines were two assignments after a merge, the second dropping
 # the Wii fixtures; one tuple with both.)
@@ -154,6 +154,14 @@ PLAIN = {
     "mameprofiles": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
                       "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
                      "test/unit/NanoMameProfiles_test.cpp"),
+    # padmerge56 (player_slots_plan.md 7.8, 12, 15.2): the slots file, the Controller Enable / Merge defaults, the
+    # Quick Resume runner's ports and input state, the remap chain's device types (NanoSlots, header only).
+    "nanoslots": (("NanoSlots.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"), (),
+                  "test/unit/NanoSlots_test.cpp"),
+    # padmerge56 (15.1.3, Q12): the per-game multitap files written once (NanoRaConfig writeMultitapOnce).
+    "ramultitap": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
+                    "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
+                   "test/unit/NanoRaMultitap_test.cpp"),
     # The ownership sidecar's file records and its SHA-256 (NanoOwnedFiles, arcade phase 5).
     "ownedfiles": (("NanoJson.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                    ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
@@ -880,7 +888,11 @@ class HostTests(util.TestCase):
         6.2): SHA-256 on FIPS 180-4's examples and the padding's edges; a record read back, matched only by
         the text Nano wrote, listed by owner, forgotten; members it does not know kept; mode 0600."""
         proc = self.build_and_run_plain("ownedfiles")
-        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.KeepsWhatItDoesNotKnow"):
+        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.KeepsWhatItDoesNotKnow",
+                     # prov2: an unreadable sidecar fails closed (migrationFiles said "nothing" for it)
+                     "OwnedFiles.BadOrFullSidecarIsNeverReplaced", "OwnedFiles.MigrationFilesReadsTheRecordedListsByPrefix",
+                     "OwnedFiles.MigrationFilesFailsClosedOnASidecarItCannotRead",
+                     "OwnedFiles.MigrationDoneSaysWhetherItCouldRead"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_arcade_remap(self):
@@ -914,6 +926,45 @@ class HostTests(util.TestCase):
                      "MameProfiles.AlreadyEnabledIsRecordedWithNothingWritten", "MameProfiles.SkippedWhileRetroArchRuns",
                      "MameProfiles.LaunchConfigOnTheCardToo", "OwnedFiles.SidecarKeepsWhatItDoesNotKnow"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_nano_slots(self):
+        """padmerge56's pure readers (all of test/unit/NanoSlots_test.cpp, T-N2..T-N4, T-N18, T-N34): the slots
+        file, the Controller Enable and Merge defaults, the runner's port per fd and its input state (writes
+        follow the drained fd, the core's reads never do), retro_set_controller_port_device only for ports that
+        differ from RetroPad, and the remap chain found by the core's library name (not its .so name)."""
+        proc = self.build_and_run_plain("nanoslots")
+        for name in ("NanoSlots.ParsesTheSlotsFile", "NanoSlots.RunnerPorts", "NanoSlots.RunnerInputWritesGoToTheDrainedPort",
+                     "NanoSlots.RunnerInputReadsAreNeverRedirected", "NanoSlots.RunnerInputPortOneIsItself",
+                     "NanoSlots.RunnerInputRangesAndReleases", "NanoSlots.RunnerInputAnalogButtonFallsBackToTheDigitalState",
+                     "NanoSlots.DeviceTypesAreAppliedOnlyWhereTheyDiffer",
+                     "NanoSlots.ChainFindsTheFoldersByTheLibraryNameNotTheSoName",
+                     "NanoSlots.ChainPrefersGameThenFolderThenCoreRemapAndStacksOverrides",
+                     "NanoSlots.ChainHonoursTheSwitchesAndTheRawPathHook"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_ra_multitap(self):
+        """The per-game multitap files (all of test/unit/NanoRaMultitap_test.cpp, T-N19, review XM4): the game's
+        file holds the adapter keys over the user's core-level keys, never touches a user's game file, waits
+        for RetroArch and the user's switches, writes once and a new table only its new games, fails (and is
+        retried) on a row it cannot write; the whole shipped table (mods/retroarch-multitap/games.json) writes
+        cleanly into a scratch RetroArch folder."""
+        table = os.path.join(util.ROOT, "mods", "retroarch-multitap", "games.json")
+        self.assertTrue(os.path.isfile(table))
+        headers, helpers, test = PLAIN["ramultitap"]
+        proc = self.build_and_run_sources("ramultitap", headers, helpers, test, [], env_extra={"THIMSY_MULTITAP_TABLE": table})
+        for name in ("RaMultitap.GameFileMergesCoreLevelKeys", "RaMultitap.AUsersRemapOrOptionsFileIsNeverTouched",
+                     "RaMultitap.AZeroLengthLeftoverIsRewrittenButAnyContentIsTheUsers",
+                     "RaMultitap.TheUsersSwitchesWinAndAreRetried", "RaMultitap.ANewTableWritesOnlyItsNewGames",
+                     "RaMultitap.AnUnwritableRowFailsAndIsNotRecorded",
+                     "RaMultitap.FilesGoWhereRetroArchLooksForThemByLibraryName", "RaMultitap.TheShippedTableWritesCleanly",
+                     # prov2: an unreadable sidecar writes nothing; the done check costs no table read
+                     "RaMultitap.AnUnreadableSidecarWritesNothing",
+                     "RaMultitap.ADeletedFileStaysDeletedWhenAnEarlierRecordIsDamaged",
+                     "RaMultitap.TheDoneCheckCostsNoTableReadOnceMemoised",
+                     "RaMultitap.AFreshlyTouchedFileIsNotTrustedByTheMemo",
+                     "RaMultitap.TheMemoNeverSkipsAWriteAChangedInputNeeds"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("SKIPPED", proc.stdout)   # the shipped table's test ran
 
     def test_hotkey_combo(self):
         """The hotkey combo (all of test/unit/NanoHotkeyCombo_test.cpp, hotkey_combo_plan.md): what the
@@ -1947,9 +1998,11 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
         worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps);\n")
-        remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
-                             "        emuSettingsSyncLaunch(pkg);")
+        remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n")
         self.assertLess(close, remap)
+        # Before the app starts (its settings sync is the next step towards it; padmerge56 puts the
+        # gammapad session between them).
+        self.assertLess(remap, worker.index("        emuSettingsSyncLaunch(pkg);"))
         self.assertIn(LAUNCH_GAME_CALL, added)
         self.assertIn("    const bool arcade = !standalone && !coreSo.empty();\n", added)
         # Queued behind a move of emulator files, the launch keeps its game.
@@ -2912,9 +2965,14 @@ class TriggerKeysWiring(util.TestCase):
         self.assertIn("nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)", menu)
         self.assertIn("runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2", menu)
         runner = self.side(f"{NANO}/LibretroRunner.cpp")
-        self.assertIn("static constexpr unsigned kIndexAnalogButton = 2;", runner)
-        self.assertIn("if (index == kIndexAnalogButton && id <= 15) {", runner)
-        self.assertIn("return ((sInstance->mButtons[port] >> id) & 1) ? 0x7fff : 0;", runner)
+        # padmerge56: the runner answers input_state from nanoslots::RunnerInput, which holds the constant.
+        self.assertIn("return sInstance->mInput.state(port, device, index, id);", runner)
+        self.assertIn("mInput.setAnalogButton(port, id, value);", runner)
+        slots = self.side(f"{NANO}/NanoSlots.h")
+        self.assertIn("inline constexpr unsigned kIndexAnalogButton = 2;", slots)
+        # The pull itself (the axis, else the button at full scale) is nanoslots::RunnerInput::analogButton,
+        # run by NanoSlots.RunnerInputAnalogButtonFallsBackToTheDigitalState (test_nano_slots).
+        self.assertIn("if (index == kIndexAnalogButton) return analogButton(port, id);", slots)
         self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value);",
                       self.side(f"{NANO}/LibretroRunner.h"))
 

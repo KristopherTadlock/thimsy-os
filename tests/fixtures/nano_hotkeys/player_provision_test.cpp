@@ -76,8 +76,10 @@ TEST(PlayerProvision, PathVariables) {
               "/storage/emulated/0/RetroArch");
     EXPECT_EQ(nanohotkeys::expandProvisionPath("${flycast}/emu.cfg"),
               "/storage/emulated/0/Android/data/com.flycast.emulator/files/emu.cfg");
+    // /data/data, never /data/user/0: that one is a symlink on Android and openTarget walks with O_NOFOLLOW
+    // (padmerge56 review 3, PE-1).
     EXPECT_EQ(nanohotkeys::expandProvisionPath("${ra_autoconfig}/android/Thimsy Player.cfg"),
-              "/data/user/0/com.retroarch.aarch64/autoconfig/android/Thimsy Player.cfg");
+              "/data/data/com.retroarch.aarch64/autoconfig/android/Thimsy Player.cfg");
     EXPECT_EQ(nanohotkeys::expandProvisionPath("${bogus}/x"), "");
     EXPECT_EQ(nanohotkeys::expandProvisionPath("${unclosed/x"), "");
     // Relocated Flycast home is honoured after expansion.
@@ -86,6 +88,37 @@ TEST(PlayerProvision, PathVariables) {
     EXPECT_EQ(nanohotkeys::relocatedFile(
                   nanohotkeys::expandProvisionPath("${flycast}/emu.cfg"), moved),
               "/storage/ABCD/emulator_config/flycast/emu.cfg");
+}
+
+// PE-1: the autoconfig rule's file is reached through the /data/data path. On Android /data/user/0 is a
+// symlink to /data/data and provisionFile's walk refuses every link (O_NOFOLLOW), so a rule written
+// through it could never open its target. This pins both halves: the expansion names no /data/user, and
+// a path whose parent is a link fails closed (nothing made, nothing through the link) while the real
+// path writes the file once.
+TEST(PlayerProvision, AutoconfigRuleNeedsTheRealPathNotALink) {
+    auto rs = rules("retroarch", "ini");
+    const njson::Value* rule = nullptr;
+    for (const auto& r : rs)
+        if (r.getBool("onceFile") && r.getString("file").find("${ra_autoconfig}") == 0) rule = &r;
+    ASSERT_TRUE(rule != nullptr);
+    const std::string expanded = nanohotkeys::expandProvisionPath(rule->getString("file"));
+    EXPECT_EQ(expanded.compare(0, 11, "/data/data/"), 0) << expanded;
+    EXPECT_EQ(expanded.find("/data/user"), std::string::npos) << expanded;
+    // The same layout on the host: <app>/data/<pkg>/autoconfig/android, and <app>/user0 -> data.
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/data").c_str(), 0700), 0);
+    ASSERT_EQ(mkdir((app + "/data/pkg").c_str(), 0700), 0);
+    ASSERT_EQ(mkdir((app + "/data/pkg/autoconfig").c_str(), 0700), 0);
+    ASSERT_EQ(mkdir((app + "/data/pkg/autoconfig/android").c_str(), 0700), 0);
+    ASSERT_EQ(symlink("data", (app + "/user0").c_str()), 0);
+    const std::string leaf = "/pkg/autoconfig/android/Thimsy Player.cfg";
+    nanohotkeys::provisionFile(app + "/user0" + leaf, *rule, state(app));
+    EXPECT_FALSE(exists(app + "/data" + leaf)) << "written through a symlinked parent";
+    // The sidecar was not used up by the refused try: the real path still writes the file once.
+    nanohotkeys::provisionFile(app + "/data" + leaf, *rule, state(app));
+    EXPECT_TRUE(exists(app + "/data" + leaf));
+    EXPECT_NE(slurp(app + "/data" + leaf).find("input_device = \"Thimsy Player 1\""), std::string::npos);
 }
 
 TEST(PlayerProvision, RetroArchOnceIfDefault) {
@@ -193,6 +226,109 @@ TEST(PlayerProvision, FlycastAndDolphinSections) {
     t = slurp(gc3);
     EXPECT_NE(t.find("Device = Android/3/Thimsy Player 3"), std::string::npos);
     EXPECT_NE(t.find("[Other]"), std::string::npos);
+}
+
+// PE-3: GCPadNew.ini does not exist on a fresh Dolphin until its controller settings are saved. The four
+// [GCPadN] rules carry a "[GCPadN]" template, so the first run makes the file and fills all four
+// sections; after that the file is never touched again (owner: the Dolphin INI must not change).
+TEST(PlayerProvision, GcPadFileIsMadeFromTheTemplateOnce) {
+    std::vector<njson::Value> pads;
+    for (int n = 1; n <= 4; n++) {
+        auto r = rules("dolphin", "ini_section", "GCPad" + std::to_string(n));
+        ASSERT_FALSE(r.empty());
+        for (const auto& one : r) {
+            EXPECT_EQ(one.getString("template"), "[GCPad" + std::to_string(n) + "]\n");
+            EXPECT_TRUE(one.find("mkdir") == nullptr);   // never a folder: only where Dolphin's Config is
+        }
+        pads.push_back(r[0]);
+    }
+    // Controller Enable off, or no sidecar to record in: no file at all (an empty [GCPadN] would unplug the pad).
+    const std::string offApp = appFolder();
+    ASSERT_TRUE(!offApp.empty());
+    nanohotkeys::ProvisionState off = state(offApp);
+    off.controllerEnable = false;
+    nanohotkeys::provisionFile(offApp + "/GCPadNew.ini", pads[0], off);
+    EXPECT_FALSE(exists(offApp + "/GCPadNew.ini"));
+    nanohotkeys::provisionFile(offApp + "/GCPadNew.ini", pads[0], nanohotkeys::ProvisionState());
+    EXPECT_FALSE(exists(offApp + "/GCPadNew.ini"));
+    // A sidecar that cannot be written: the section cannot be recorded or filled, so the file made from the
+    // template a moment before is taken away again (no empty [GCPad1] left for Dolphin to read).
+    nanohotkeys::ProvisionState broken = state(offApp);
+    broken.sidecar = offApp;   // a folder where the sidecar should be: never writable (as the stub, and the device)
+    nanohotkeys::provisionFile(offApp + "/GCPadNew.ini", pads[0], broken);
+    EXPECT_FALSE(exists(offApp + "/GCPadNew.ini"));
+    // No Config folder (Dolphin never started): the rule makes none.
+    nanohotkeys::provisionFile(offApp + "/Config/GCPadNew.ini", pads[0], state(offApp));
+    EXPECT_FALSE(exists(offApp + "/Config"));
+
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string gc = app + "/GCPadNew.ini";
+    ASSERT_FALSE(exists(gc));
+    for (const auto& r : pads) nanohotkeys::provisionFile(gc, r, state(app));
+    ASSERT_TRUE(exists(gc));
+    std::string t = slurp(gc);
+    for (int n = 1; n <= 4; n++) {
+        const std::string head = "[GCPad" + std::to_string(n) + "]\n";
+        EXPECT_NE(t.find(head), std::string::npos) << t;
+        EXPECT_EQ(t.find(head), t.rfind(head)) << "section " << n << " twice";
+        EXPECT_NE(t.find("Device = Android/" + std::to_string(n) + "/Thimsy Player " + std::to_string(n)),
+                  std::string::npos);
+    }
+    // Written once: a second run changes nothing, and neither does a user's edit afterwards.
+    const std::string first = t;
+    for (const auto& r : pads) nanohotkeys::provisionFile(gc, r, state(app));
+    EXPECT_EQ(slurp(gc), first);
+    spit(gc, "[GCPad1]\nDevice = Android/0/Mine\n");
+    for (const auto& r : pads) nanohotkeys::provisionFile(gc, r, state(app));
+    EXPECT_EQ(slurp(gc), "[GCPad1]\nDevice = Android/0/Mine\n");
+    // A file Dolphin (or the user) removed is not made again: the records stand.
+    unlink(gc.c_str());
+    for (const auto& r : pads) nanohotkeys::provisionFile(gc, r, state(app));
+    EXPECT_FALSE(exists(gc));
+}
+
+// PE-7: a Flycast that has run saves its default "no device" (MDT_None = 10, core/hw/maple/maple_cfg.h, v2.7)
+// into emu.cfg for ports 2-4, so a present "10" is still the default and must be bound; another device the
+// user chose there is theirs.
+TEST(PlayerProvision, FlycastPortsSavedAsNone) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string emu = app + "/emu.cfg";
+    spit(emu, "[input]\ndevice1 = 0\ndevice2 = 10\ndevice2.1 = 10\ndevice3 = 10\ndevice4 = 1\n");
+    auto fly = rules("flycast", "ini", "input");
+    ASSERT_EQ(fly.size(), 1u);
+    nanohotkeys::provisionFile(emu, fly[0], state(app));
+    const std::string t = slurp(emu);
+    EXPECT_NE(t.find("device2 = 0\n"), std::string::npos) << t;
+    EXPECT_NE(t.find("device3 = 0\n"), std::string::npos) << t;
+    EXPECT_NE(t.find("device4 = 1\n"), std::string::npos) << t;     // the user's choice
+    EXPECT_NE(t.find("device2.1 = 10\n"), std::string::npos) << t;  // expansion slots untouched
+    EXPECT_EQ(t.find("device2 = 10"), std::string::npos) << t;
+}
+
+// PE-5: YabaSanshiro 2 stores "65535" as "no pad" for player 2 (its own default, saved when Settings is opened):
+// that is still the default and is bound; "-1" (Disconnect, the user's pick) stands.
+TEST(PlayerProvision, YabaPlayerTwoDefaultsAreNotTheUsers) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    std::vector<njson::Value> p2;
+    for (const auto& r : rules("yabasanshiro2", "xml_prefs"))
+        if (r.getString("mode") == "onceIfDefault") p2.push_back(r);
+    ASSERT_EQ(p2.size(), 1u);
+    for (const char* stored : {"65535", ""}) {
+        const std::string f = app + "/p2_" + (*stored ? stored : "empty") + ".xml";
+        spit(f, std::string(kHead) + "<map>\n    <string name=\"pref_player2_inputdevice\">" + stored +
+                    "</string>\n</map>\n");
+        nanohotkeys::provisionFile(f, p2[0], state(app));
+        EXPECT_NE(slurp(f).find(kD2), std::string::npos) << "stored " << stored;
+    }
+    const std::string keep = app + "/p2_disconnect.xml";
+    const std::string text = std::string(kHead) +
+        "<map>\n    <string name=\"pref_player2_inputdevice\">-1</string>\n</map>\n";
+    spit(keep, text);
+    nanohotkeys::provisionFile(keep, p2[0], state(app));
+    EXPECT_EQ(slurp(keep), text);
 }
 
 TEST(PlayerProvision, XmlPlayers) {

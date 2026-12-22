@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -16,12 +17,30 @@ import tempfile
 import unittest
 
 from tests import util
+from tests.unit.padmerge56_tier import slow_tier
 from tests.unit.test_screen_arrangement import new_file
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH = ROOT / "patches/thimsy/0001-thimsy.patch"
 NANO = "frameworks/base/cmds/gammaos-nano"
 GAMMAPAD = "frameworks/native/services/gammapad"
+BASE_COMMIT = "0bc531e2d64698316f28cedc8992ffa0e44f1a76"
+MAKE_TREE = ROOT / "scripts/make_test_aosp_tree.py"
+# CI, or THIMSY_REQUIRE_AOSP=1: a test whose evidence needs an AOSP tree fails, never skips.
+REQUIRE_AOSP = bool(os.environ.get("CI") or os.environ.get("THIMSY_REQUIRE_AOSP"))
+
+
+def missing_prerequisite(case, what):
+    """The evidence-bearing tests that need an AOSP tree (git apply on BASE, the NanoHotkeys engine
+    fixture) skip loudly without one, naming the one-line fix; with CI or THIMSY_REQUIRE_AOSP set they
+    fail instead, so a green run cannot rest on grep-only evidence."""
+    message = (f"{what}: `THIMSY_TEST_AOSP=1 tests/run.sh` makes a test tree from an AOSP git repository "
+               "(AOSP_GIT=<checkout of GammaOSNextDistribution-14> points it at one; "
+               "`python3 scripts/make_test_aosp_tree.py` makes it alone, then pass its path as AOSP). "
+               "THIMSY_REQUIRE_AOSP=1 turns this skip into a failure")
+    if REQUIRE_AOSP:
+        case.fail(message)
+    case.skipTest(message)
 
 
 def live_patch(patch):
@@ -38,10 +57,59 @@ def live_patch(patch):
 
 
 def descriptor(n):
+    """EventHub's descriptor of Thimsy Player N: sha1 of the raw form its
+    identifier hashing makes (vid 045e, pid 0b13, uniqueId thimsy-player-N).
+    Derived here independently of the C++ so a drifting table fails."""
     return hashlib.sha1(f":045e:0b13:uniqueId:thimsy-player-{n}".encode()).hexdigest()
 
 
+_DIRECTIVE = re.compile(r"#\s*(include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error)\b")
+
+
+def is_comment(line):
+    """A whole-line comment (// /* * or a # that is not a preprocessor directive)."""
+    s = line.strip()
+    return (s.startswith(("//", "/*", "*/")) or s == "*" or s.startswith("* ")
+            or (s.startswith("#") and not _DIRECTIVE.match(s)))
+
+
+def code_lines(text):
+    """TEXT without whole-line comments: a needle satisfied only by a comment
+    must not count as wiring."""
+    return "\n".join(l for l in text.splitlines() if not is_comment(l))
+
+
+class _Lazy:
+    """A class attribute computed on first use (parsing the 19 MB patch costs seconds; most tests need none of it)."""
+
+    def __init__(self, make):
+        self.make = make
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, obj, owner):
+        value = self.make(owner)
+        setattr(owner, self.name, value)
+        return value
+
+
+def section_text(patch, rel, added_only=False):
+    """One file's section of the patch: its added lines, or its postimage (added and context)."""
+    start = patch.index("diff --git a/%s b/%s\n" % (rel, rel))
+    end = patch.find("\ndiff --git ", start + 10)
+    keep = "+" if added_only else "+ "
+    return "\n".join(l[1:] for l in patch[start:end if end >= 0 else None].splitlines()
+                     if l[:1] and l[:1] in keep and not l.startswith("+++"))
+
+
 class Padmerge56(unittest.TestCase):
+    code = _Lazy(lambda cls: code_lines(cls.live))            # the postimage without comment lines
+
+    def added_code(self, rel):
+        """The code (no comment lines) the patch adds to REL."""
+        return code_lines(section_text(self.patch, rel, True))
+
     @classmethod
     def setUpClass(cls):
         cls.patch = PATCH.read_text(errors="replace")
@@ -76,7 +144,9 @@ class Padmerge56(unittest.TestCase):
         if not shutil.which("g++"):
             self.skipTest("g++ isn't on PATH")
         exe = self.work / name
-        cmd = ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread"]
+        # -fno-exceptions as AOSP compiles every module (build/soong/cc/config/global.go): a try/catch in a header
+        # the daemon includes (jsonmini once had one, GP-1) must fail here as it fails in the tree.
+        cmd = ["g++", "-std=c++17", "-fno-exceptions", "-Wall", "-Wextra", "-Werror", "-pthread"]
         for inc in includes:
             cmd += ["-I", str(inc)]
         cmd += [str(s) for s in sources] + ["-o", str(exe)]
@@ -88,8 +158,37 @@ class Padmerge56(unittest.TestCase):
         return ran.stdout + ran.stderr
 
     def test_descriptors(self):
+        # gammapad's table (PadSlots.h slotDescriptor) run for all 16 slots, against the
+        # hash of the raw form EventHub builds (descriptor(): derived here, not copied
+        # from the header), and slot 0 / 17 empty. The Java side names player 1's
+        # descriptor in its own constant, which must be the same hash.
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
+        self.write("gammapad/PadSlots.h", self.files[f"{GAMMAPAD}/PadSlots.h"])
+        harness = self.write("descriptor_harness.cpp", r"""
+#include <cstdio>
+#include "gammapad/PadSlots.h"
+int main() {
+    for (int n = 0; n <= 17; ++n) std::printf("D %d [%s]\n", n, android::padslots::slotDescriptor(n));
+    return 0;
+}
+""")
+        exe = self.work / "descriptor_harness"
+        built = subprocess.run(["g++", "-std=c++17", "-fno-exceptions", "-Wall", "-Wextra", "-Werror",
+                                "-I", str(self.work), str(harness), "-o", str(exe)],
+                               capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        ran = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        got = dict(re.findall(r"D (\d+) \[(.*)\]", ran.stdout))
+        self.assertEqual(got["0"], "")
+        self.assertEqual(got["17"], "")
         for n in range(1, 17):
-            self.assertIn(descriptor(n), self.live)
+            self.assertEqual(got[str(n)], descriptor(n), n)
+        self.assertEqual(len(set(got[str(n)] for n in range(1, 17))), 16)
+        hotkey = self.added_code("frameworks/base/services/core/java/com/android/server/policy/"
+            "ThimsyHotkeyController.java")
+        self.assertIn(f'PLAYER1_DESCRIPTOR = "{descriptor(1)}"', hotkey)
 
     def test_planner_and_slots_host_tests(self):
         for rel, text in self.files.items():
@@ -160,13 +259,13 @@ int main(int, char** argv) {
 ''')
         exe = self.work / "players_harness"
         built = subprocess.run(
-            ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(self.work),
+            ["g++", "-std=c++17", "-fno-exceptions", "-Wall", "-Wextra", "-Werror", "-I", str(self.work),
              str(harness), "-o", str(exe)], capture_output=True, text=True)
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         ran = subprocess.run([str(exe), str(ROOT / "mods/gammapad/players.txt")],
                              capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-        self.assertIn("ROWS 37 BAD 0", ran.stdout)
+        self.assertIn("ROWS 54 BAD 0", ran.stdout)   # 37 + the 17 non-game apps (review 3, X6)
         self.assertIn("ROW com.joeysretro.joey64 4 4 0", ran.stdout)
         self.assertIn("ROW runner:libretro 8 0 0", ran.stdout)
 
@@ -183,13 +282,17 @@ int main(int, char** argv) {
             "thimsy_slot_test", [self.work / "inputflinger/tests/ThimsySlot_test.cpp"],
             [ROOT / "tests/fixtures/nano_gtest"])
         self.assertIn("0 failed", out)
-        # T-E2: the descriptor EventHub hashes is exactly this raw form.
-        for n in range(1, 17):
-            raw = f":045e:0b13:uniqueId:thimsy-player-{n}"
-            self.assertEqual(hashlib.sha1(raw.encode()).hexdigest(), descriptor(n))
+        # T-E2 (the descriptor EventHub hashes is exactly the raw form): ThimsySlot_test above
+        # runs thimsySlotDescriptorRaw/sha1 against its own table, and test_descriptors checks
+        # that table against descriptor(); the real EventHub function is run in
+        # test_padmerge56_fix_inputflinger.py.
+        # EventHub calls these helpers (no second copy of the rules, no unread mask):
+        # the wiring is tested in test_padmerge56_fix_inputflinger.py.
+        event_hub = self.added_code("frameworks/native/services/inputflinger/reader/EventHub.cpp")
         for needle in ("thimsySlotFromPhys", "closeStaleThimsySlotLocked",
-                       "mSlotNumbers", "persist.gammaos.gamepad.enable"):
-            self.assertIn(needle, self.live, needle)
+                       "mControllerNumbers.markSlot", "persist.gammaos.gamepad.enable"):
+            self.assertIn(needle, event_hub, needle)
+        self.assertNotIn("mSlotNumbers", self.live)
 
     def test_device_keys_built_in_pad_profiles(self):
         data = json.loads((ROOT / "mods/device-keys.json").read_text())
@@ -249,7 +352,7 @@ int main(int, char** argv) {
 """)
         exe = self.work / "profile_harness"
         built = subprocess.run(
-            ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(self.work),
+            ["g++", "-std=c++17", "-fno-exceptions", "-Wall", "-Wextra", "-Werror", "-I", str(self.work),
              str(harness), "-o", str(exe)], capture_output=True, text=True)
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         ran = subprocess.run([str(exe), str(ROOT / "mods/device-keys.json")],
@@ -262,33 +365,37 @@ int main(int, char** argv) {
     def test_selinux_and_gammapad_wiring(self):
         # §7.8.1 exact contexts and rules.
         for name in ("assign", "identify", "vibrate", "session"):
-            self.assertIn(f"sys.gammaos.gamepad.{name}", self.live)
-            self.assertIn("gammaos_gamepad_cmd_prop", self.live)
+            self.assertIn(f"sys.gammaos.gamepad.{name}", self.code)
+            self.assertIn("gammaos_gamepad_cmd_prop", self.code)
         for name in ("slots_gen", "pressed", "vibrated"):
-            self.assertIn(f"sys.gammaos.gamepad.{name}", self.live)
-        self.assertIn("type gammaos_gamepad_cmd_prop, property_type;", self.live)
-        self.assertIn("type gammaos_gamepad_state_prop, property_type;", self.live)
-        self.assertIn("set_prop(bootanim, gammaos_gamepad_cmd_prop)", self.live)
-        self.assertIn("get_prop(bootanim, gammaos_gamepad_state_prop)", self.live)
-        self.assertIn("get_prop(gammapad, gammaos_gamepad_cmd_prop)", self.live)
-        self.assertIn("set_prop(gammapad, gammaos_gamepad_state_prop)", self.live)
-        self.assertIn("get_prop(system_server, gammaos_gamepad_state_prop)", self.live)
-        # §7 wiring anchors: slot devices, players.txt, slots file, commands,
-        # property-wait thread, companion grabs, built-in assign refusal.
+            self.assertIn(f"sys.gammaos.gamepad.{name}", self.code)
+        self.assertIn("type gammaos_gamepad_cmd_prop, property_type;", self.code)
+        self.assertIn("type gammaos_gamepad_state_prop, property_type;", self.code)
+        self.assertIn("set_prop(bootanim, gammaos_gamepad_cmd_prop)", self.code)
+        self.assertIn("get_prop(bootanim, gammaos_gamepad_state_prop)", self.code)
+        self.assertIn("get_prop(gammapad, gammaos_gamepad_cmd_prop)", self.code)
+        self.assertIn("set_prop(gammapad, gammaos_gamepad_state_prop)", self.code)
+        # No code in system_server reads a slot property (IF-1): no grant either.
+        self.assertNotIn("get_prop(system_server, gammaos_gamepad_state_prop)", self.code)
+        # §7 wiring anchors, each in the file whose added CODE must hold it (comment
+        # lines do not count, and nothing BASE or nano-144 already had can satisfy
+        # them): slot devices, players.txt, slots file, commands, the property-wait
+        # thread, companion grabs, the built-in assign refusal.
+        manager = self.added_code(f"{GAMMAPAD}/GamepadManager.cpp")
         for needle in ("/system/etc/gammapad/players.txt",
                        "/data/misc/gammapad/slots",
-                       "gammapad-virtual:p",
-                       "Thimsy Player",
-                       "__system_property_wait",
-                       "EVIOCGRAB",
+                       "__system_property_wait(nullptr, globalSerial",   # the call, not a mention in a comment
+                       "ioctl(fd, EVIOCGRAB, 1)", "ioctl(companion.fd, EVIOCGRAB, 0)",
                        "the built-in controls cannot move from player 1",
-                       "All 16 players are taken",
                        "sys.gammaos.gamepad.vibrated",
                        "sys.gammaos.gamepad.pressed",
                        "sys.gammaos.gamepad.slots_gen",
-                       "no built-in pad for profile",
-                       "NanoPadMerge.h"):
-            self.assertIn(needle, self.live, needle)
+                       "no built-in pad for profile"):
+            self.assertIn(needle, manager, needle)
+        for needle in ("gammapad-virtual:p", "Thimsy Player"):
+            self.assertIn(needle, self.added_code(f"{GAMMAPAD}/PadSlots.h"), needle)
+            self.assertIn(needle, self.added_code(f"{GAMMAPAD}/VirtualGamepad.h"), needle)
+        self.assertIn('#include "NanoPadMerge.h"', self.added_code(f"{GAMMAPAD}/GamepadManager.h"))
         # Exact property_contexts entries (a prefix-only entry would let
         # appdomain set the commands) and the neverallows.
         for prop, typ in (("assign", "cmd"), ("identify", "cmd"),
@@ -296,13 +403,13 @@ int main(int, char** argv) {
                           ("slots_gen", "state"), ("pressed", "state"),
                           ("vibrated", "state")):
             self.assertRegex(
-                self.live,
+                self.code,
                 r"(?m)^sys\.gammaos\.gamepad\.%s\s+u:object_r:"
                 r"gammaos_gamepad_%s_prop:s0\s+exact$" % (prop, typ), prop)
         self.assertIn("neverallow { domain -init -vendor_init -bootanim } "
-                      "gammaos_gamepad_cmd_prop:property_service set;", self.live)
+                      "gammaos_gamepad_cmd_prop:property_service set;", self.code)
         self.assertIn("neverallow { domain -init -vendor_init -gammapad } "
-                      "gammaos_gamepad_state_prop:property_service set;", self.live)
+                      "gammaos_gamepad_state_prop:property_service set;", self.code)
 
     def test_provisioning_checker(self):
         ran = subprocess.run([sys.executable, "scripts/check_player_provisioning.py"],
@@ -313,11 +420,12 @@ int main(int, char** argv) {
     def test_provisioning_engine_fixture(self):
         # NanoJson is a pre-existing AOSP file the patch only touches; without
         # a synced tree the engine fixture cannot link here (the planner and
-        # PadSlots headers above still run). With one, run the shipped rules.
+        # PadSlots headers above still run). With one, run the shipped rules:
+        # the only test that feeds mods/hotkeys' player rules through NanoHotkeys.
         nano_json_h = pathlib.Path(util.AOSP) / NANO / "NanoJson.h"
         nano_json_cpp = pathlib.Path(util.AOSP) / NANO / "NanoJson.cpp"
         if not (nano_json_h.is_file() and nano_json_cpp.is_file()):
-            self.skipTest("no AOSP tree NanoJson to link NanoHotkeys against")
+            missing_prerequisite(self, f"no NanoJson under AOSP={util.AOSP} to link NanoHotkeys against")
         prov = self.work / "prov"
         prov.mkdir(exist_ok=True)
         for name in ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h"):
@@ -371,7 +479,7 @@ int main(int, char** argv) {
                        "bool defaultSection = true;",
                        '"`Android/0/Device Sensors:Motor 0`"',
                        'players->arr[i].find("buttons")'):
-            self.assertIn(needle, self.live, needle)
+            self.assertIn(needle, self.code, needle)
         self.assertRegex((ROOT / "tools/yabasanshiro2/build.sh").read_text(),
                          r"(?m)^THIMSY_BUILD=8$")
         added = (ROOT / "mods/added-apps.txt").read_text()
@@ -381,8 +489,17 @@ int main(int, char** argv) {
         # complete thimsy7 (real sha256, no TO-FILL placeholder) until
         # build 8 is mirrored.
         self.assertRegex(added, r"dolphin-[^\s]*-thimsy3\.apk")
+        # DELIBERATE DEVIATION from the owner's instruction "Pin Yabba build eight": the pin
+        # stays thimsy7 only because build 8 has no APK, signature or sha256 yet, and pinning an
+        # unbuilt file would break every image build. Until build 8 is mirrored, an extra
+        # controller can still reach Yaba's menu on the image (patch 0012 is not in build 7). The
+        # day build 8 is mirrored: pin YabaSanshiro2-1.20.55-thimsy8.apk with its real sha256,
+        # then flip these two asserts (and the docs below, which say the same).
         self.assertIn("YabaSanshiro2-1.20.55-thimsy7.apk", added)
         self.assertNotIn("YabaSanshiro2-1.20.55-thimsy8.apk", added)
+        for doc in ("README.md", "HOTKEYS.md", "player_slots_plan.md"):
+            text = (ROOT / doc).read_text(encoding="utf-8")
+            self.assertRegex(text, r"(?s)build 8.{0,400}?thimsy7|thimsy7.{0,400}?build 8", doc)
         yaba = [l for l in added.splitlines() if "YabaSanshiro2" in l and l.startswith("apk")][0]
         self.assertNotIn("TO-FILL-AFTER-BUILD", yaba)
         self.assertRegex(yaba, r"sha256=[0-9a-f]{64}\b")
@@ -448,7 +565,15 @@ int main(int, char** argv) {
                   "com.android.tv.settings", "com.gammaos.shadercontrol",
                   "com.google.android.permissioncontroller", "org.es_de.frontend",
                   "org.es_de.frontend.galaxy", "org.lineageos.lineageparts",
-                  "org.lineageos.setupwizard", "org.thimsy.androidgames"}
+                  "org.lineageos.setupwizard", "org.thimsy.androidgames",
+                  # review 3, X6: non-game apps the image ships (mods/15-update-apps.sh, base.mk,
+                  # vendor/lineage; scripts/check_player_provisioning.py names the sources)
+                  "com.brave.browser", "net.slions.fulguris.full.fdroid", "com.aurora.store",
+                  "com.topjohnwu.magisk", "com.gammaos.joystickled", "com.gammaos.gammaeq",
+                  "com.gammaos.launchguardcontrol", "com.gammaos.secondarydisplaycontrol",
+                  "com.gammaos.dualstackcontrol", "org.lineageos.glimpse", "org.lineageos.eleven",
+                  "org.lineageos.etar", "org.lineageos.recorder", "com.stevesoltys.seedvault",
+                  "com.android.calculator2", "org.lineageos.audiofx", "com.android.contacts"}
         for line in (ROOT / "mods/gammapad/players.txt").read_text().splitlines():
             if not line.strip() or line.startswith("#"):
                 continue
@@ -497,18 +622,18 @@ int main(int, char** argv) {
                        "extpads::frameTicks(true",
                        "waitMs = std::min<int64_t>(waitMs, 100)",
                        "touchButtonZone(BTN_WEST",
-                       "extPadLightAlpha(it)", "extPadLightAlpha(items[i])",
-                       "padLights.push_back(extPadLightAlpha(it))",
+                       "const float padLight = extPadLightAlpha(it);",
+                       "const float padLight = extPadLightAlpha(items[i]);",
                        '"NanoExternalPads.cpp"',
                        "sys.gammaos.gamepad.pressed",
                        "sys.gammaos.gamepad.vibrated",
                        "identify(true)", "identify(false)"):
-            self.assertIn(needle, self.live, needle)
+            self.assertIn(needle, self.code, needle)
         # No assign path for the built-in row (req 13).
-        self.assertIn("if (p.id == id && p.builtIn) return;", self.live)
+        self.assertIn("if (p.id == id && p.builtIn) return;", self.code)
         # ABXY Swap description is player-1-only now (section 10.3).
         self.assertIn("ABXY Swap swaps A with B and X with Y for player 1 only",
-                      self.live)
+                      self.code)
         # The old every-controller wording is gone everywhere, catalogue
         # keys included (round 2 removed the orphan i18n entries).
         self.assertNotIn("ABXY Swap swaps A with B and X with Y on every "
@@ -614,17 +739,18 @@ int main(int, char** argv) {
         # zero-context hunks beyond the known hand-written ones.
         raw = PATCH.read_bytes()
         text = raw.decode(errors="replace")
-        # Thread 9: BASE's dispatchUnhandledKey signature, in a hunk
-        # ordered before the registerDisplayFoldListener hunk (old 5720),
-        # so git apply's forward search can reach it.
-        self.assertIn("public KeyEvent dispatchUnhandledKey(IBinder focusedToken, "
-                      "KeyEvent event, int policyFlags) {", text)
+        # Thread 9: the §11 fallback block is a real `git diff` hunk inside BASE's own
+        # dispatchUnhandledKey (IBinder focusedToken signature), not a hand-written one
+        # aimed at a WindowState signature that does not exist.
         self.assertNotIn("dispatchUnhandledKey(WindowState", text)
-        self.assertLess(text.index("@@ -5540,1 +6585,15 @@"),
-                        text.index("@@ -5720,6 +6779,91 @@"))
-        # Thread 13: the slot methods append at the BASE file's end
-        # (1718 lines), with no spurious fourth applyTriggerMode call.
-        self.assertIn("@@ -1718,0 +2202,1049 @@", text)
+        self.assertIn("ThimsyDeviceKeys.fallbackBlocked(fallbackAction.keyCode,", text)
+        # Thread 13: GamepadManager.cpp is a real `git diff` against BASE (regen), and the slot
+        # methods sit inside namespace gammapad: BASE's closing line follows them as context,
+        # and nothing is aimed at a line past the file's end.
+        start = text.index("diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp ")
+        manager = text[start:text.index("\ndiff --git ", start + 10)]
+        self.assertLess(manager.index("void GamepadManager::slotTick() {"),
+                        manager.rindex("\n } // namespace gammapad"))
         self.assertNotIn("@@ -1922,2", text)
         # Thread 11: the CRLF files in BASE keep their CR bytes on every
         # hunk body line (context, removed and added alike).
@@ -646,10 +772,11 @@ int main(int, char** argv) {
                 self.assertTrue(line.endswith(b"\r"), (sec, line[:60]))
                 checked += 1
         self.assertGreater(checked, 200)
-        # Zero-context hunks: only the known one-line replacements whose
-        # neighbouring BASE lines are not in the patch (their preimage
-        # line is the anchor). A new one must be justified here, not
-        # slipped in; adjacent pairs were merged into two-line preimages.
+        # Zero-context hunks. Every section is a real `git diff` of BASE against
+        # the files in the scratch tree (regen.py), with three lines of context, so
+        # a hunk with none is a hand-written one (its line number may point at the
+        # wrong place: that is how 18 sections failed git apply in round 1). The
+        # list is empty and stays empty: justify an exception here, never slip one in.
         import re
         zero = []
         lines = text.splitlines()
@@ -685,77 +812,63 @@ int main(int, char** argv) {
                 i = j
                 continue
             i += 1
-        self.assertEqual(sorted(zero), sorted([
-            ("frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp",
-             "@@ -1349,1 +1431,7 @@"),
-            ("frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp",
-             "@@ -10090,2 +11631,2 @@"),
-            ("frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp",
-             "@@ -537,1 +536,1 @@"),
-            ("frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp",
-             "@@ -539,1 +538,1 @@"),
-            ("packages/apps/LineageParts/src/org/lineageos/lineageparts/input/"
-             "GamepadSettings.java", "@@ -118,1 +118,1 @@"),
-            ("packages/apps/Settings/src/com/android/settings/handheld/"
-             "GammaOSToolboxFragment.java", "@@ -210,2 +206,2 @@"),
-            ("packages/apps/Settings/src/com/android/settings/handheld/"
-             "GammaOSToolboxFragment.java", "@@ -223,1 +219,1 @@"),
-            ("packages/apps/TvSettings/Settings/src/com/android/tv/settings/"
-             "gammaos/GamepadSettingsFragment.java", "@@ -118,1 +118,1 @@"),
-        ]))
+        self.assertEqual(zero, [], "zero-context hunks (hand-written, unanchored)")
 
     def test_inner_patch_applies_to_base(self):
         # Review thread 11: hunk arithmetic cannot tell whether context,
-        # positions or line endings match BASE (0bc531e2). Where an AOSP
-        # tree at BASE is available, git apply --check the whole patch
-        # against it. Without one this skips locally but FAILS in CI
-        # (CI or THIMSY_REQUIRE_AOSP set), so a CI run cannot go green
-        # on grep-only evidence.
-        aosp = pathlib.Path(util.AOSP)
-        have_tree = (aosp / "frameworks/base").is_dir() and \
-            (aosp / ".git").exists()
-        if not have_tree:
-            if os.environ.get("CI") or os.environ.get("THIMSY_REQUIRE_AOSP"):
-                self.fail(f"no AOSP tree at BASE under {aosp} "
-                          "(set AOSP to a 0bc531e2 checkout); CI must not "
-                          "skip the git apply --check")
-            self.skipTest(f"no AOSP tree at {aosp} to git apply --check against")
+        # positions or line endings match BASE (0bc531e2). The patch is
+        # applied (git apply --cached, as scripts/aosp/sync_patch.py does) to
+        # BASE's own files read from an AOSP git repository: no checkout needed.
+        # A test tree that scripts/make_test_aosp_tree.py made from this very
+        # patch (its marker holds the patch's sha256 and BASE) is the proof it
+        # already applied; otherwise the script's --check does it now.
+        # Without an AOSP repository this skips loudly, and fails with
+        # CI or THIMSY_REQUIRE_AOSP set.
+        import hashlib
+        stamp = "%s %s" % (hashlib.sha256(PATCH.read_bytes()).hexdigest(), BASE_COMMIT)
+        marker = pathlib.Path(util.AOSP) / ".thimsy-test-tree"
+        if marker.is_file() and marker.read_text().strip() == stamp:
+            return
         if not shutil.which("git"):
             self.skipTest("git isn't on PATH")
-        ran = subprocess.run(
-            ["git", "-C", str(aosp), "apply", "--check", str(PATCH)],
-            capture_output=True, text=True)
+        ran = subprocess.run([sys.executable, str(MAKE_TREE), "--check"],
+                             capture_output=True, text=True)
+        if ran.returncode == 3:
+            missing_prerequisite(self, "no AOSP git repository with BASE to git apply the patch to")
         self.assertEqual(ran.returncode, 0,
-                         "git apply --check against BASE failed:\n"
-                         + ran.stdout + ran.stderr)
+                         "git apply --cached against BASE failed:\n" + ran.stdout + ran.stderr)
+        self.assertIn("applies cleanly", ran.stdout)
 
     def test_android_bp_wiring(self):
         # New sources must be in their module's srcs/include path, or the
-        # AOSP build fails (or worse, silently does not ship them).
-        sections = {}
-        cur = None
-        for line in self.patch.splitlines():
-            if line.startswith("diff --git "):
-                cur = line.split(" b/")[-1]
-                sections[cur] = []
-            elif cur and line[:1] in "+ ":
-                sections[cur].append(line[1:])
-        nano_bp = "\n".join(sections[f"{NANO}/Android.bp"])
-        self.assertIn('"NanoExternalPads.cpp"', nano_bp)
-        self.assertIn('"test/unit/*_test.cpp"', nano_bp)  # NanoPadMerge/Slots/ExtPads tests
-        gammapad_bp = "\n".join(
-            sections["frameworks/native/services/gammapad/Android.bp"])
-        self.assertIn('include_dirs: ["frameworks/base/cmds/gammaos-nano"]',
-                      gammapad_bp)
-        self.assertIn('"test/*_test.cpp"', gammapad_bp)   # PadSlots_test
-        input_bp = "\n".join(sections[
-            "frameworks/native/services/inputflinger/tests/Android.bp"])
-        self.assertIn('"ThimsySlot_test.cpp"', input_bp)
+        # AOSP build fails (or worse, silently does not ship them). The test
+        # globs are BASE/nano-144 lines, so they are checked by matching them
+        # against the new test files, not by their text.
+        import fnmatch
+        def bp(rel, added_only=False):
+            return section_text(self.patch, rel, added_only)
+        nano_bp = bp(f"{NANO}/Android.bp")
+        self.assertIn('"NanoExternalPads.cpp"', bp(f"{NANO}/Android.bp", True))
+        # NanoPadMerge/Slots/ExtPads tests: a srcs glob must match each new gtest file.
+        # (Only srcs globs, so an exclude_srcs or comment line cannot satisfy it.)
+        def srcs_globs(text, key="srcs"):
+            return [g for m in re.finditer(key + r":\s*\[(.*?)\]", text, re.S)
+                    for g in re.findall(r'"([^"]+)"', m.group(1))]
+        for new_test in ("test/unit/NanoPadMerge_test.cpp", "test/unit/NanoExtPads_test.cpp"):
+            self.assertIsNotNone(self.files[f"{NANO}/{new_test}"], new_test)
+            self.assertTrue(any(fnmatch.fnmatch(new_test, g) for g in srcs_globs(nano_bp)), new_test)
+        gammapad_bp = bp(f"{GAMMAPAD}/Android.bp")
+        self.assertIn('include_dirs: ["frameworks/base/cmds/gammaos-nano"]', bp(f"{GAMMAPAD}/Android.bp", True))
+        self.assertIsNotNone(self.files[f"{GAMMAPAD}/test/PadSlots_test.cpp"])
+        self.assertTrue(any(fnmatch.fnmatch("test/PadSlots_test.cpp", g) for g in srcs_globs(gammapad_bp)))
+        self.assertIn('"ThimsySlot_test.cpp"',
+                      bp("frameworks/native/services/inputflinger/tests/Android.bp", True))
         # gammapad includes the shared planner by name, not a relative
         # path out of its module (the bp include_dirs above is the route).
-        self.assertIn('#include "NanoPadMerge.h"', self.live)
+        self.assertIn('#include "NanoPadMerge.h"', self.code)
         self.assertNotIn('#include "../../../base/cmds/gammaos-nano/', self.live)
 
+    @slow_tier   # copies mods/ and tools/ six times and runs the checker on each (about a minute)
     def test_provisioning_checker_mutations(self):
         # The checker itself, mutation-checked (round 2): each of these
         # slipped past it before. Copy the tree it reads, mutate, expect
@@ -833,33 +946,35 @@ int main(int, char** argv) {
                 # Controller Enable: only "1" stored is on (section 14).
                 'return stored.empty() || stored == "1";',
                 "return nanoslots::enableOn(v);",
-                # EventHub stale slot matched by identifier while opening.
-                "thimsySlotFromPhys((*it)->identifier.location",
+                # EventHub stale slot matched by the slot a device was made with.
+                "if ((*it)->thimsySlot == slot) {",
                 # FF scoping is explicit, never empty-means-all.
                 "if (mScoped && !mMemberFds.count(fd)) continue;",
                 # Waiting pads are published as waiting.
                 "pad.waiting = pad.player == 0;",
-                # Digital-only raw pads do not drive menus.
-                "return hasPadKey ? -1 : 0;",
+                # A raw pad needs an axis AND a pad key (section 8.2); key-only nodes are not pads.
+                "return hasAbs && hasPadKey ? -1 : 0;",
                 # Runner session ack wait (section 7.8).
                 "did not acknowledge seq",
                 # Multitap deleted-stays-deleted + unsafe rows fail.
-                "migrationFiles(m.sidecar, \"ra-multitap-\")",
+                "migrationRecords(m.sidecar, \"ra-multitap-\", &before)",
                 "unsafe multitap rows",
         ):
-            self.assertIn(needle, self.live, needle)
+            self.assertIn(needle, self.code, needle)
         self.assertNotIn("!mMemberFds.empty() && !mMemberFds.count(fd)",
                          self.live)
 
+    @slow_tier   # parses 21 catalogue sections out of the 19 MB patch (the translations: test_padmerge56_fix_nanomenus)
     def test_external_controllers_i18n_catalogues(self):
         # T-N28: every section 10.3 string has an entry in every locale
-        # catalogue the patch carries (identity until translated).
+        # catalogue the patch carries (translated: test_padmerge56_fix_nanomenus).
         import re
         header = self.files[f"{NANO}/NanoExtPads.h"]
         block = header.split("kStrings[] = {", 1)[1].split("};", 1)[0]
         strings = re.findall(r'"((?:[^"\\]|\\.)*)"', block)
         strings = [json.loads(f'"{s}"') for s in strings]
         self.assertGreater(len(strings), 20)
+        PRE_EXISTING = {"Merge Controllers", "Automatic", "Controller"}
         locales = sorted(set(re.findall(
             r"diff --git a/(frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/"
             r"[\w-]+\.json) ", self.patch)))
@@ -886,6 +1001,14 @@ int main(int, char** argv) {
                                          f"{rel}: duplicate key {key!r}")
                         keys[key] = json.loads(f'"{m.group(2)}"')
             for s in strings:
+                if s in PRE_EXISTING:
+                    # Already translated in the catalogue before this work: the
+                    # patch must not add a second (English) copy, which the
+                    # loader's first-wins rule would let shadow it (no
+                    # duplicate keys, asserted above for what the diff shows).
+                    if s in keys and s != "Controller":   # "Controller" is the same word in da/de/it/nl
+                        self.assertNotEqual(keys[s], s, f"{rel}: {s!r} shadowed by English")
+                    continue
                 self.assertIn(s, keys, f"{rel}: {s!r}")
                 # Placeholders survive translation (identity included):
                 # a dropped %d would print the format string raw.

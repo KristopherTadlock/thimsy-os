@@ -67,7 +67,8 @@
       "always": true,
       "defaults": {
         "pref_player2_inputdevice": [
-          ""
+          "",
+          "65535"
         ]
       },
       "values": {
