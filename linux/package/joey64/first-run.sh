@@ -92,10 +92,10 @@ joey64_linux_first_run() {
 		"$files/controls/hotkeys.json" "$files/controls/toggleface.done" "$files/datastore" "$prefs" \
 		"$prefs/data_folder.xml" || return 0
 	joey64_log "answering Joey64's first-run questions"
-	if [ ! -d "$home" ]; then
-		mkdir -p "$home" && chmod 0700 "$home" || return 1
-	fi
-	joey64_mkdir "$files" && joey64_mkdir "$files/controls" && joey64_mkdir "$files/datastore" || return 1
+	# Nano's sharp bilinear rule (mods/hotkeys/linux/joey64.json) may have made files/video before this first
+	# start, with the parent's mode: Joey64's root is 0700 and files 0771 either way.
+	mkdir -p "$home" && chmod 0700 "$home" || return 1
+	joey64_mkdir "$files" && chmod 0771 "$files" && joey64_mkdir "$files/controls" && joey64_mkdir "$files/datastore" || return 1
 	if [ ! -e "$files/controls/all.json" ] && [ ! -e "$files/controls/hotkeys.json" ]; then
 		joey64_controls "$files/controls" || return 1
 		chmod 0660 "$files/controls/all.json" "$files/controls/hotkeys.json" "$files/controls/toggleface.done"

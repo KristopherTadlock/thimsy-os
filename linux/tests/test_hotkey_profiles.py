@@ -59,7 +59,9 @@ class ShippedProfiles(unittest.TestCase):
         for name, p in self.profiles.items():
             for rule in p.get("provision", []):
                 with self.subTest(profile=name, file=rule.get("file")):
-                    self.assertTrue(rule.get("file", "").startswith("/storage/.config/"), rule.get("file"))
+                    # Joey64's one root is outside /storage/.config (CU-JOEY64-LINUX-2).
+                    root = "/storage/.local/share/joey64/" if name == "joey64.json" else "/storage/.config/"
+                    self.assertTrue(rule.get("file", "").startswith(root), rule.get("file"))
 
     def test_no_shared_provision_state_leaks(self):
         # SYNC54 slices 3-4: the shared rules' Android state must not reach Linux through an
@@ -111,6 +113,43 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(len(android), 1)
         self.assertEqual({k: v for k, v in android[0].items() if k != "file"},
                          {k: v for k, v in shader.items() if k != "file"})
+
+    def _once_rule(self, name):
+        """The Linux profile's only rule and Android's sharp bilinear one."""
+        rule, = self.profiles[name]["provision"]
+        android, = [r for r in json.loads((BASE / name).read_text(encoding="utf-8"))["provision"]
+                    if r.get("mode") == "once"]
+        self.assertEqual(rule["mode"], "once")
+        self.assertIs(rule["always"], True)
+        return rule, android
+
+    def test_yabasanshiro2_sharp_bilinear_once(self):
+        # CU-SYNC56-9: Android's filter (7, a custom shader) and preset, under the Linux frontend's own
+        # keys. The template makes the ini before the first game: the frontend writes its defaults only
+        # when there is none (tools/yabasanshiro2/linux/main.cpp writeFileIfAbsent).
+        rule, android = self._once_rule("yabasanshiro2.json")
+        home = json.loads((DEFS / "yabasanshiro2.json").read_text(encoding="utf-8"))["config"]
+        self.assertEqual(rule["file"], home["main"])
+        self.assertEqual((rule["format"], rule["assign"]), ("ini", "="))
+        self.assertNotIn("section", rule)
+        self.assertTrue(rule["template"].startswith("#"))
+        self.assertNotIn("mkdir", rule)   # S00base makes the folder (CU-REVIEW-3)
+        self.assertEqual(rule["requires"], {"file": SHIPPED_PRESET, "contains": "shader0"})
+        self.assertEqual(rule["values"], {"filter": android["values"]["pref_filter"], "custom_shader": SHIPPED_PRESET})
+        config = (REPO / "tools" / "yabasanshiro2" / "linux" / "yaba_linux_config.h").read_text(encoding="utf-8")
+        for key in rule["values"]:
+            self.assertIn('key == "%s"' % key, config)
+
+    def test_joey64_sharp_bilinear_once(self):
+        # Android's rule on the same relative path under Joey64's root. mkdir 3: on the first game's
+        # launch joey64, files and video are not there yet (joey64-run seeds after Nano's rules).
+        rule, android = self._once_rule("joey64.json")
+        home = json.loads((DEFS / "joey64.json").read_text(encoding="utf-8"))["config"]["home"]
+        self.assertEqual(rule["file"],
+                         home + android["file"][len("/data/data/com.joeysretro.joey64"):])
+        self.assertEqual(rule["mkdir"], 3)
+        self.assertEqual({k: v for k, v in rule.items() if k not in ("file", "mkdir")},
+                         {k: v for k, v in android.items() if k not in ("file", "mkdir")})
 
     def test_scummvm_quick_slot_9_reaches_linux(self):
         # m64hk53's ScummVM half: Alt+9 saves, Ctrl+9 loads (quick slot 9), with the note.
@@ -418,7 +457,6 @@ class Standalones(unittest.TestCase):
         self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
         self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
         self.assertNotIn("actions", json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8")))
-        self.assertNotIn("provision", p)
         self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
 
 

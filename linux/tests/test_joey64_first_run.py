@@ -178,6 +178,20 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(self.home).st_mode), 0o700)   # Joey64's own root rule
         self.assertEqual([p.name for p in self.files.glob("datastore/*.thimsy-seed.*")], [])   # no temp left
 
+    def test_nanos_video_file_does_not_stop_the_seed(self):
+        # The sharp bilinear rule (mods/hotkeys/linux/joey64.json, owner54-6) runs before the first game,
+        # so files/video/all.json is there before Joey64's DataStore: still a fresh profile, seeded whole.
+        self.boot_card()
+        (self.files / "video").mkdir(parents=True)
+        (self.files / "video/all.json").write_text('{"shader": "sharp"}\n', encoding="utf-8", newline="\n")
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual((self.files / "video/all.json").read_bytes(), b'{"shader": "sharp"}\n')
+        self.assertEqual(self.settings()["rom_folders_linux"], {DRIVE + "/ROMs/n64"})
+        self.assertTrue((self.files / "controls/hotkeys.json").is_file())
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(self.home).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(self.files).st_mode), 0o771)
+
     def test_no_games_drive_gives_internal_roms_and_no_data_folder(self):
         # An eMMC boot: no boot card drive. Joey64 asks for its data folder itself, as Android without a card.
         self.assertEqual(self.run_seed().returncode, 0)
