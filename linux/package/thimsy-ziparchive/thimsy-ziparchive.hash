@@ -1,7 +1,3 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses this
-# file until then, and linux/tools/lint_packages.py reports the package as
-# pending. The archive is the one Buildroot's git method makes from the tag;
-# take its file name from the download folder. One line per file:
-# sha256  <hash>  thimsy-ziparchive-f3ee062b6f56f0bfb1add915a17f245376bd7155-git4.tar.gz
-# sha256  <hash>  include/ziparchive/zip_archive.h
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  fc386a9209428441a99c888446376010464b4ee98fa34eacd5d566cd6a4288fa  thimsy-ziparchive-f3ee062b6f56f0bfb1add915a17f245376bd7155-git4.tar.gz
+sha256  e9421b4221e79f3a4daf20d80efda8fedc0a9d49ee4fd36c49a04327bad5e8cf  include/ziparchive/zip_archive.h
