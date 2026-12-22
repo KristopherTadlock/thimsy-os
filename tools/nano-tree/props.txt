@@ -1011,7 +1011,6 @@ sys.gammaos.nano.pending_exit
 sys.gammaos.nano.prswap
 sys.gammaos.nano.pspclock.appsrc
 sys.gammaos.nano.pspclock_summon
-sys.gammaos.nano.qr_send_esc
 sys.gammaos.nano.qs_summon
 sys.gammaos.nano.rescue_active
 sys.gammaos.nano.restart
