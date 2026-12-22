@@ -57,7 +57,7 @@ press("F8")
 try: rc = run.wait(20)
 except subprocess.TimeoutExpired: rc = "still there"
 want("F8 leaves cleanly", rc, 0)
-print(subprocess.run(["find", W + "/home", "-type", "f"], capture_output=True, text=True).stdout)
+
 for p in (p1, p2, extra): p.go()
 xv.terminate()
 print(text()[-1500:])
