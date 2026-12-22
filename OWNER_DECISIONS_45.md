@@ -2403,3 +2403,42 @@ Reported on test 54: Joey64 won't open ("games launch in the nano menus"; suspec
   - YabaSanshiro 2 stays on thimsy7 until build 8 is built, signed and mirrored; then thimsy8 is pinned.
   - The "All 16 players are taken" notice shows only where Nano can draw it, translated.
   - A Controller Enable value of "true" stored by an older build shows Off and is switched On once (release note; no migration).
+
+## lockdown58: apps can't give the system orders (branch android-app-lockdown, for the build after test 57)
+Written from the source, after the owner's "write the security fixes for andriod in the linux-next branch or another branch" and "games should probably run under a different user ... should not have root access or access to things like factory reset. The apps space should similar." (2026-12-22). **Nothing here was built or run on a device**; host tests only. "App" below means an ordinary one: uid % 100000 from 10000 on, of every user, isolated and sandboxed ones too. The device boots with SELinux permissive, so the policy alone stops nothing: each protection holds without it. The device checks are in TODO.md.
+
+### lockdown58-1: init refuses an app's writes to our properties
+- An app that sets a system property is now checked in init (`app_order_guard`), whatever SELinux's mode: init asks the loaded policy whether an app may write that property, and refuses when it says no. Stock Android enforces the same rule, so an app from a store never needs such a write; every app of ours that does is signed with the platform key and has a domain of its own.
+- Permissive mode lets a process change its own domain, so the guard also compares the domain with the package's `seinfo` in the package manager's list, for the domains that have more rights than an ordinary app. A list that can't be read allows (a shipped app must not break at boot); a uid that is not in it is refused.
+- Nano's order properties have a policy type of their own (`thimsy_order_prop`) that no app may write. A game's own uid (6100, Quick Resume's player) may set nothing, whatever the switch says.
+- The way back, should a shipped app turn out to write something the search missed: `setprop persist.thimsy.app_orders log` **as root**. The write is then allowed and logged. Only root can set it; there is no menu row, on purpose. A refusal is a line in the kernel log (`dmesg`: "not for an ordinary app", or "app orders: would refuse" while only logging) with the property's name, the uid and the domain, never the value: once a minute for each name, and at most 16 names an app.
+
+### lockdown58-2: adb asks for each computer once, and is closed to the device itself
+- `ro.adb.secure=1` on both products (it was 0 on the TV product too, which the specification missed). A computer that never asked before is allowed once, with "Always" ticked; approvals no longer expire after a week without use. USB debugging stays on by default.
+- adbd's network listeners refuse a connection that comes from the device itself (any address of its own, loopback, an unspecified or unknown one, a guest of its virtual machines). An on-device tool that works through adb, like Shizuku, stops working with it.
+- Nano has no pairing screen. Wireless Debugging pairs a computer in Android's Developer Options, or takes a key that was allowed over USB; its text says so in all 22 languages.
+- A device whose screen or menu doesn't work: while a computer's key waits over the USB cable, hold Volume Up and Volume Down for 5 seconds. The device buzzes and sounds a tone, and the computer is allowed for good. Only the device's own keys count (not a USB, Bluetooth or virtual keyboard's), only for a key that can only have come over the cable, and one hold allows one key. Android's accessibility shortcut on the same keys rests while a key waits.
+- With Nano's pop-ups off or not up yet, a key on the cable waits up to a minute instead of being refused at once; one from the network is refused.
+
+### lockdown58-3: apps can't make themselves a controller
+- `/dev/uinput` is 0660 for the group `uhid`, no longer open to everyone, and the touch maps gammapad reads are written by the mapper app only. gammapad and system_server are in that group already.
+
+### lockdown58-4: uninstall, clear data, updates and another setup need an order
+- A property used to be the order: whoever could set it could uninstall an app, clear its data, flash a package or run the setup again. Now the property only says that an order waits. The order is a file in `/dev/nano_orders` (memory, 0700 system), named by a random token, with the verb, the arguments and the time in it; it is used once and lasts a short while (`NanoOrder` in C++ and Java, the same test lines for both).
+- Updates have a second giver that the specification missed: the Updater app. It writes orders too. The flasher takes the order before it stages anything, and Nano says "Failed" when it refuses.
+- A first setup always runs. Another run needs an order that is kept in `/data/system/nano_orders` until the script has ended, so one that a restart cut short goes on.
+- Factory reset: nothing had read the property its row set, so the row did nothing. The row, and "Restore Default Settings", now ask (Cancel first) and open Android's own page, which asks again. Nano erases nothing itself.
+- Scripted button presses (`sys.gammaos.nano.nav`) work only while the switch of lockdown58-1 is on `log`; the power key's menu always does.
+
+### lockdown58-5: passwords are files that only the system can open
+- The shares' passwords and the scraper's (ScreenScraper password, TheGamesDB key, developer password) move from properties to one 0600 file each in `/data/system/thimsy_secrets` (0700, system), as plain text: root can read them, as the share daemon must before the framework is up. The scramble they had was made of a fixed text and the head of `/system/build.prop`, the same on every device; the comments that called it encryption now say so.
+- The move: Nano's home does it once at its start on a thread of its own, and Settings when a share is opened. The property is emptied only after the file was written and read back. The share daemon and the scraper only read, and use the property while it is still there. (The specification moved a password on any read; a daemon with no right to write the property should not try.)
+- An older build doesn't know the files: after a downgrade the passwords are empty and must be typed again.
+- A share's password may now be up to 1024 bytes (45 before).
+
+### lockdown58-6: SeedlessDS and Joey64 on the shipped emulators' lists
+- Both get All files access and the storage exception like the other emulators setup installs, and the card's own mount when they carry the shipped APK's signature. DraStic stays as it was (the first two lists only).
+
+### lockdown58, what is left
+- The image is still signed with Android's public test keys, and an update package is not checked against a signature: whoever can make someone install an app signed with the platform key, or hand over a package, gets past all of this. That needs keys of our own and is not part of this branch.
+- The other emulators' APKs were not opened to look for property writes (four were). The switch in lockdown58-1 is the way out if one does.
