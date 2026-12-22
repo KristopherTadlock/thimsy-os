@@ -1,6 +1,6 @@
 # Thimsy's Linux frontend for YabaSanshiro 2 (main.cpp beside this file).
 # The package copies this folder to yabause/src/thimsy in the patched
-# build-7 tree and configures -DYAB_PORTS=thimsy -DUSE_EGL=ON, so the
+# build-8 tree and configures -DYAB_PORTS=thimsy -DUSE_EGL=ON, so the
 # core is the Android build's (GLES, async rendering, CRT/custom
 # shaders) and SDL2 (Thimsy's: KMSDRM) replaces the Java UI.
 project(yabause-thimsy)

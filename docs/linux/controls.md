@@ -294,7 +294,7 @@ A pad's extra nodes are left alone: not grabbed, hidden or mirrored. Games read 
   - `sys.thimsy.padd.players` holds one line per player: number, mirror node, name and `vid:pid`.
 - **What the launch does with it.**
   - Nano's launcher (later, the stage's spawn) writes RetroArch's per-port device reservation from the list *(guess: `input_playerN_reserved_device` and `input_playerN_device_reservation_type` exist in RetroArch 1.22.2; check C-7)*. Without a reservation, RetroArch's udev driver numbers pads in enumeration order.
-  - SDL standalones number pads in their enumeration order *(guess: libudev-zero's order)*. Most single-player games read the first pad.
+  - SDL standalones number pads in their enumeration order *(guess: libudev-zero's order)*. Most single-player games read the first pad. YabaSanshiro 2's frontend is Thimsy's own and reads the numbers itself, from each pad's phys (CU-YABA8-LINUX-1).
 - **The single-player problem, answered (OA-76 Q1, OA-77).** With Merge Controllers on (the default, in every display mode), the first external controller to connect is player 1 with the built-in controls (4.11), so a user holding only an external pad is player 1. The rule is `nano/NanoPadMerge.h`'s `PlayerPlan`, which padd's Router keeps and gammapad is to keep: a pad takes the lowest free number when it connects and keeps it until it disconnects; the player can change it in External Controllers (4.11).
 - **On the pad itself (OA-76 Q7).** Each pad's player LEDs or lightbar show its number, 1 for the merged pad (4.12).
 

@@ -4,14 +4,16 @@
 #
 ################################################################################
 
-# YabaSanshiro 2 at the Android app's version and fork: Thimsy's build 7
+# YabaSanshiro 2 at the Android app's version and fork: Thimsy's build 8
 # of 1.20.55 (tools/yabasanshiro2/build.sh: YABA_VERSION, THIMSY_BUILD),
 # the Saturn default on Linux (CU-YABA2-LINUX-1). The source is the GPL
 # distribution devMiyax publishes; the fork's patch series
 # (tools/yabasanshiro2/patches) is applied whole, so the core is the
 # APK's: square-screen centring, fast-forward as a core state and
 # custom shaders included. The Android app's parts of the series edit
-# files the Linux build does not compile. Thimsy's Linux frontend
+# files the Linux build does not compile (build 8's 0012 is one; its
+# rule, players follow their device, is the frontend's
+# yaba_linux_players.h). Thimsy's Linux frontend
 # (tools/yabasanshiro2/linux, an SDL2 port) is copied in as the
 # yabause/src/thimsy port. Both arrive in the yabasanshiro2 tarball
 # linux/build.sh archives from tools/yabasanshiro2 (the
@@ -33,7 +35,7 @@ YABASANSHIRO2_LICENSE_FILES = LICENSE yabause/COPYING.txt \
 	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE
 # SDL through its sdl2 pkg-config module: Thimsy's SDL2, or sdl2-compat
 # on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-# host-python3: nine of the fork's eleven patch scripts run python3 -I
+# host-python3: ten of the fork's twelve patch scripts run python3 -I
 # from the post-patch hook. Dependencies are not guaranteed built
 # before the patch step, so the scripts call bare python3: Buildroot
 # itself requires a host python3, and its PATH puts $(HOST_DIR)/bin

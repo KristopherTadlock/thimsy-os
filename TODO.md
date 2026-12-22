@@ -1400,12 +1400,16 @@ What the merge of nano-144 (to 112f3fd, W34-nano144) leaves for the Linux build.
 
 ### YABA2-LINUX: YabaSanshiro 2 on Linux, the Saturn default (CU-YABA2-LINUX-1): written, host-tested, not built
 
+Build 8 since 2026-12-21 (CU-YABA8-LINUX-1).
+
 - [ ] The first Buildroot build of `linux/package/yabasanshiro2`: the CMake option names, the aarch64 devMiyax dynarec, libchdr redirected to the pinned archive, the `external_zlib` project kept out of `all` (`EXCLUDE_FROM_ALL TRUE`), and the patch hook's series-name check.
 - [ ] Async rendering's second GL context on KMSDRM: `YuiRevokeOGLOnThisThread` makes the shared sub-context current on the window surface; check that the render thread's `YuiUseOGLOnThisThread` then gets the main context without `EGL_BAD_ACCESS`, else release instead (`SDL_GL_MakeCurrent(window, NULL)`).
 - [ ] F8 closes the game and flushes backup RAM (`YabFlushBackups`), Close from the Quick Menu sends F8, and F2/F4/F6 save, load and fast-forward; fast forward's swap interval 0 is taken or the core's throttle holds.
 - [ ] Sound through SDL on ALSA/dmix, the custom shader (filter 7 with `custom_shader=`), and square-screen centring on the ARC-D.
 - [ ] The pad: every Saturn button by position through padd, and an edit of `keymap_v2.json` (A and B swapped) taking effect at the next start and shown the same by the Button Map.
+- [ ] Players follow their device (build 8, CU-YABA8-LINUX-1), in a two-player game with Merge Controllers on and then off: the built-in controls are player 1; padd's player 2 pad connected mid-game plays player 2 at once; unplugged while it holds a direction and a button, both are let go; plugged in again it is player 2 again; padd's player 3 drives nobody; two pads swapped in External Controllers swap in the game. The log names each player's pad (`yabasanshiro2: player 2: ...`).
 - [ ] A BIOS installed by Setup's BIOS installer is the one the game boots with (`bios=` in `yabasanshiro2.ini`), and `bios=builtin` chosen by hand stays.
+- [ ] Android's build 8 APK: once it is built with build 7's key and mirrored in `app-mirror-2`, pin it in `mods/added-apps.txt` (padmerge56 has the steps); until then Android ships build 7 and `test_yabasanshiro2` says so.
 - [ ] Owner: should Japanese Saturn folders (`saturnjp`) also default to YabaSanshiro 2 on Linux? The definition names `saturn` only.
 
 ### nano-144 merge to 112f3fd (W34-nano144, 2026-12-06): Linux parity left open

@@ -8,15 +8,17 @@
  * (at your option) any later version.
  *
  * The Linux frontend: SDL2 (Thimsy's, KMSDRM + OpenGL ES) in place of the
- * Android app's Java UI and JNI layer. The core is the same build-7 tree
+ * Android app's Java UI and JNI layer. The core is the same build-8 tree
  * the APK is built from (tools/yabasanshiro2/patches, applied whole), so
  * the fork's core work carries over: square-screen centring (0008),
  * fast forward as a core state (0009) and custom shaders (0010). The
  * app-side patches get their Linux form here: the universal hotkeys
  * F2/F4/F6/F8 (0005), a game started by its path with its settings
  * applied (0007: there is no per-game settings store to miss, the one
- * settings file always applies) and no free-game cap (0011: there is
- * no game list; Nano is the library).
+ * settings file always applies), no free-game cap (0011: there is no
+ * game list; Nano is the library) and players that follow their device
+ * (0012: yaba_linux_players.h, padd's player numbers in place of the app's
+ * stored devices; there is no in-game menu for an extra pad to move in).
  *
  * Usage: yabasanshiro2 <game file>
  * Settings, saves and states live under $XDG_CONFIG_HOME/yabasanshiro2
@@ -43,6 +45,7 @@
 #include <vector>
 
 #include "yaba_linux_config.h"
+#include "yaba_linux_players.h"
 
 extern "C" {
 #include "../config.h"
@@ -203,6 +206,17 @@ void loadKeymap() {
   }
 }
 
+/* A player's port: the pad it reads (none: nullptr) and what it holds down in
+ * the core, indexed by kSaturnButtons position, not by the PERPAD_* value:
+ * those are the core's numbers, and nothing here bounds them under an array
+ * size this file picks. */
+struct Port {
+  SDL_GameController* pad = nullptr;
+  SDL_JoystickID id = -1;
+  bool held[kSaturnButtonCount] = {};
+};
+Port g_ports[kYabaPlayers];
+
 /* A slot's input held: a button down, or an axis past a third of its travel
  * (a trigger pulled, a stick pushed to its positive side). */
 bool padDown(SDL_GameController* pad, const PadInput& in) {
@@ -215,6 +229,68 @@ bool padDown(SDL_GameController* pad, const PadInput& in) {
 Sint16 padValue(SDL_GameController* pad, const PadInput& in) {
   if (in.axis != SDL_CONTROLLER_AXIS_INVALID) return SDL_GameControllerGetAxis(pad, in.axis);
   return padDown(pad, in) ? 32767 : 0;
+}
+
+/* The port's pad goes: what it held is let go in the core first, so no
+ * Saturn button sticks (0012's thimsyReleaseHeld), its analog values rest. */
+void closePort(int p) {
+  Port& port = g_ports[p];
+  for (size_t b = 0; b < kSaturnButtonCount; b++) {
+    if (port.held[b]) PerKeyUp((u32)((p << 24) | kSaturnButtons[b]));
+    port.held[b] = false;
+  }
+  if (port.pad && g_cfg.analog_pad) {
+    for (int s : {kYabaAnL, kYabaAnR}) PerAxisValue((u32)((p << 24) | kSlotTargets[s].analog), 0);
+    for (int s : {kYabaAnX, kYabaAnY}) PerAxisValue((u32)((p << 24) | kSlotTargets[s].analog), 128);
+  }
+  if (port.pad) SDL_GameControllerClose(port.pad);
+  port.pad = nullptr;
+  port.id = -1;
+}
+
+/* padd's player number for a joystick, from its node's phys; 0 when it is not
+ * padd's. */
+int playerOf(int index) {
+  const char* node = SDL_GameControllerPathForIndex(index);
+  const std::string file = yabaPhysFile(node ? node : "");
+  std::string phys;
+  if (file.empty() || !readFile(file, &phys)) return 0;
+  return yabaPlayerFromPhys(phys);
+}
+
+/* Each player's pad, opened: at the start and whenever a pad comes or goes, so
+ * a player joining mid-game plays at once. A port whose pad did not change is
+ * left alone; a pad that drives nobody is not opened. */
+void updatePads() {
+  std::vector<YabaPad> pads;
+  std::vector<int> indexes; /* SDL's device index for each, good until events are pumped */
+  for (int i = 0; i < SDL_NumJoysticks(); i++) {
+    if (!SDL_IsGameController(i)) continue;
+    YabaPad pad;
+    pad.id = SDL_JoystickGetDeviceInstanceID(i);
+    pad.player = playerOf(i);
+    pads.push_back(pad);
+    indexes.push_back(i);
+  }
+  int current[kYabaPlayers], next[kYabaPlayers];
+  for (int p = 0; p < kYabaPlayers; p++) current[p] = g_ports[p].id;
+  yabaAssignPads(pads, current, next);
+  /* Every port that changes is closed before any is opened: a pad may move
+   * from one to the other. */
+  for (int p = 0; p < kYabaPlayers; p++)
+    if (g_ports[p].id != (next[p] < 0 ? -1 : pads[next[p]].id)) closePort(p);
+  for (int p = 0; p < kYabaPlayers; p++) {
+    if (next[p] < 0 || g_ports[p].pad) continue;
+    g_ports[p].pad = SDL_GameControllerOpen(indexes[next[p]]);
+    if (!g_ports[p].pad) {
+      fprintf(stderr, "yabasanshiro2: player %d's pad: %s\n", p + 1, SDL_GetError());
+      continue;
+    }
+    g_ports[p].id = pads[next[p]].id;
+    const char* name = SDL_GameControllerName(g_ports[p].pad);
+    fprintf(stderr, "yabasanshiro2: player %d: %s (padd's player %d)\n", p + 1, name ? name : "?",
+            pads[next[p]].player);
+  }
 }
 
 void setupPads(int players) {
@@ -381,10 +457,6 @@ int main(int argc, char** argv) {
   int width = 720, height = 720;
   SDL_GL_GetDrawableSize(g_window, &width, &height);
 
-  std::vector<SDL_GameController*> pads;
-  for (int i = 0; i < SDL_NumJoysticks() && pads.size() < 2; i++)
-    if (SDL_IsGameController(i)) pads.push_back(SDL_GameControllerOpen(i));
-
   /* The app's defaults (readPreferences), folded into the init struct. */
   std::string bios_path;
   if (!g_cfg.bios.empty() && g_cfg.bios != "builtin")
@@ -435,7 +507,8 @@ int main(int argc, char** argv) {
   VideoSetSetting(VDP_SETTING_ASPECT_RATE_MODE, g_cfg.aspect_rate);
   VideoSetSetting(VDP_SETTING_FILTERMODE, g_cfg.filter);
   ScspSetVolume(g_cfg.volume);
-  setupPads(2);
+  setupPads(kYabaPlayers); /* both always plugged in, so player 2 can join */
+  updatePads();
   VIDOGL.Resize(0, 0, (unsigned)width, (unsigned)height, 1, g_cfg.aspect_rate);
   OSDChangeCore(OSDCORE_NANOVG);
 
@@ -443,51 +516,52 @@ int main(int argc, char** argv) {
   g_code = yabaStateDirName(code ? code : "");
   g_states = joinPath(joinPath(g_home, "states"), g_code);
 
-  /* Indexed by kSaturnButtons position, not by the PERPAD_* value: those are
-   * the core's numbers, and nothing here bounds them under an array size
-   * this file picks. */
-  bool prev[2][kSaturnButtonCount] = {};
   while (!g_quit) {
     SDL_Event ev;
+    bool pads_changed = false;
     while (SDL_PollEvent(&ev)) {
       if (ev.type == SDL_QUIT) exitGame();
       else if (ev.type == SDL_KEYDOWN) onKey(ev.key.keysym.sym, true);
+      else if (ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED) pads_changed = true;
       else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_RESIZED) {
         SDL_GL_GetDrawableSize(g_window, &width, &height);
         VDP2ThimsySetFastForward(0, "window");
         VIDOGL.Resize(0, 0, (unsigned)width, (unsigned)height, 1, g_cfg.aspect_rate);
       }
     }
-    for (size_t p = 0; p < pads.size(); p++) {
+    if (pads_changed) updatePads();
+    for (int p = 0; p < kYabaPlayers; p++) {
+      Port& port = g_ports[p];
+      if (!port.pad) continue;
       bool now[kSaturnButtonCount] = {};
       for (int s = 0; s < kYabaPadSlots; s++) {
-        if (kSlotTargets[s].saturn < 0 || !padDown(pads[p], g_pad[s])) continue;
+        if (kSlotTargets[s].saturn < 0 || !padDown(port.pad, g_pad[s])) continue;
         for (size_t b = 0; b < kSaturnButtonCount; b++)
           if (kSaturnButtons[b] == kSlotTargets[s].saturn) now[b] = true;
       }
       for (size_t b = 0; b < kSaturnButtonCount; b++) {
-        if (now[b] == prev[p][b]) continue;
+        if (now[b] == port.held[b]) continue;
         if (now[b]) PerKeyDown((u32)((p << 24) | kSaturnButtons[b]));
         else PerKeyUp((u32)((p << 24) | kSaturnButtons[b]));
-        prev[p][b] = now[b];
+        port.held[b] = now[b];
       }
       if (!g_cfg.analog_pad) continue;
       for (int s : {kYabaAnL, kYabaAnR}) {
-        Sint16 v = padValue(pads[p], g_pad[s]);
+        Sint16 v = padValue(port.pad, g_pad[s]);
         PerAxisValue((u32)((p << 24) | kSlotTargets[s].analog),
                      (u8)(v >> 7 > 255 ? 255 : (v < 0 ? 0 : v >> 7)));
       }
       for (int s : {kYabaAnX, kYabaAnY}) {
-        Sint16 v = padValue(pads[p], g_pad[s]);
+        Sint16 v = padValue(port.pad, g_pad[s]);
         PerAxisValue((u32)((p << 24) | kSlotTargets[s].analog), (u8)((v >> 8) + 128));
       }
     }
     YabauseExec();
   }
 
+  for (int p = 0; p < kYabaPlayers; p++) closePort(p);
   YabFlushBackups();
   YabauseDeInit();
-  for (SDL_GameController* pad : pads) SDL_GameControllerClose(pad);
   if (g_sub_ctx) SDL_GL_DeleteContext(g_sub_ctx);
   SDL_GL_DeleteContext(g_ctx);
   SDL_DestroyWindow(g_window);
