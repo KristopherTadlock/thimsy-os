@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # SHADER-CUSTOM's platform test (W40-D6c, CU-W40-D6-3), included by ../platform.mk: the session's
-# spawner (ShaderCompile.cpp, ShaderCompileIo.h), the files and keys (ShaderCompileFiles.h) and the
+# spawner (ShaderCompile.cpp, ShaderCompileIo.h), the files and keys (nano/shade/ShadeFileIo.h) and the
 # shared driver over them. ShaderCompile.cpp's seam functions name nanoplat::get() (NanoPlatform.cpp)
 # and controlkeys::sessionRequest (ControlKeys.cpp); the test injects the request and the clock.
 PLAT_TESTS += shader_compile_test

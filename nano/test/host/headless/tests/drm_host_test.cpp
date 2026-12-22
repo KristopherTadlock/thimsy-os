@@ -52,7 +52,7 @@ class DrmHost : public ::testing::Test {
 
     // A fresh overlay process's state (no scanout of its own), with the flips given.
     static void reset(bool flipH, bool flipV) {
-        android::nanoSetCanvasTurn(0, 0, 0);   // no turn left over
+        android::nanoSetCanvasTurn(0, 0, 0, 0);   // no turn left over
         android::sDrmActive = false;
         android::sDrmRotationDeg = 0;
         android::sDrmFlipH = flipH;
@@ -77,7 +77,7 @@ class DrmHost : public ::testing::Test {
 
 TEST_F(DrmHost, AHorizontalFlipAloneMirrorsTheCanvas) {
     reset(true, false);
-    android::nanoSetCanvasTurn(0, 640, 480);
+    android::nanoSetCanvasTurn(0, 0, 640, 480);
     expectMatrix(-1.0f, 0.0f, 0.0f, 1.0f);
     EXPECT_TRUE(android::sDrmGlRotation);          // the matrix path, which the scissors follow too
     EXPECT_EQ(android::nanoTargetTurnDeg(), 0);    // a mirror is not a turn: layout and touch stay
@@ -86,21 +86,53 @@ TEST_F(DrmHost, AHorizontalFlipAloneMirrorsTheCanvas) {
 
 TEST_F(DrmHost, AVerticalFlipAloneTurnsTheCanvasOver) {
     reset(false, true);
-    android::nanoSetCanvasTurn(0, 640, 480);
+    android::nanoSetCanvasTurn(0, 0, 640, 480);
     expectMatrix(1.0f, 0.0f, 0.0f, -1.0f);
     EXPECT_TRUE(android::sDrmGlRotation);
 }
 
 TEST_F(DrmHost, NeitherTurnNorFlipLeavesTheIdentity) {
-    android::nanoSetCanvasTurn(0, 640, 480);
+    android::nanoSetCanvasTurn(0, 0, 640, 480);
     expectMatrix(1.0f, 0.0f, 0.0f, 1.0f);
     EXPECT_FALSE(android::sDrmGlRotation);
+}
+
+// The overlay turned by the Screen Orientation row (CU-GROUP-W40-7): the matrix, the turns touch and the
+// layout read, and the effects' half turn.
+TEST_F(DrmHost, TheCanvasOfALandscapePanelShownPortrait) {
+    android::nanoSetCanvasTurn(0, 270, 1280, 720);
+    expectMatrix(0.0f, 1.0f, -1.0f, 0.0f);
+    EXPECT_TRUE(android::sDrmGlRotation);
+    EXPECT_TRUE(android::nanoCanvasOwn());
+    EXPECT_TRUE(android::nanoTargetTurned());
+    EXPECT_EQ(android::nanoTargetTurnDeg(), 270);
+    EXPECT_EQ(android::nanoTargetHomeTurnDeg(), 270);
+    EXPECT_FALSE(android::nanoTargetEffectHalfTurn());
+    android::nanoSetCanvasTurn(0, 90, 1280, 720);
+    EXPECT_TRUE(android::nanoTargetEffectHalfTurn());
+}
+
+TEST_F(DrmHost, ThePortraitPanelsTurnUndoneByTheRowIsStillDrawnThroughAMatrix) {
+    android::nanoSetCanvasTurn(90, 270, 480, 640);
+    expectMatrix(1.0f, 0.0f, 0.0f, -1.0f);   // the home's identity there, less the scanout y-flip
+    EXPECT_TRUE(android::sDrmGlRotation);
+    EXPECT_TRUE(android::nanoTargetTurned());
+    EXPECT_EQ(android::nanoTargetTurnDeg(), 0);         // laid out as it lies
+    EXPECT_EQ(android::nanoTargetHomeTurnDeg(), 270);   // and the row's part is still told apart
+}
+
+TEST_F(DrmHost, NoCanvasIsNoneOfNanosOwn) {
+    EXPECT_FALSE(android::nanoCanvasOwn());   // the firmware's overlay: SurfaceFlinger's layer
+    android::nanoSetCanvasTurn(0, 0, 640, 480);
+    EXPECT_TRUE(android::nanoCanvasOwn());
+    EXPECT_EQ(android::nanoTargetHomeTurnDeg(), 0);
+    EXPECT_FALSE(android::nanoTargetTurned());
 }
 
 TEST_F(DrmHost, TheHomeOnItsOwnPanelKeepsItsMatrix) {
     reset(true, true);
     android::sDrmActive = true;   // the DRM-direct home: its install matrix has the flips already
-    android::nanoSetCanvasTurn(0, 640, 480);
+    android::nanoSetCanvasTurn(0, 0, 640, 480);
     expectMatrix(1.0f, 0.0f, 0.0f, 1.0f);
     EXPECT_FALSE(android::sDrmGlRotation);
 }
@@ -125,7 +157,7 @@ TEST_F(DrmHost, ThePanelsFlipKeysAreReadAndAMonitorClearsThem) {
     drm->readPanelFlips(false);   // the keys are the panel's: a monitor is never flipped
     EXPECT_FALSE(android::sDrmFlipH);
     EXPECT_FALSE(android::sDrmFlipV);
-    android::nanoSetCanvasTurn(0, 1920, 1080);
+    android::nanoSetCanvasTurn(0, 0, 1920, 1080);
     EXPECT_FALSE(android::sDrmGlRotation);
     // One key off, the other on: each is its own.
     ASSERT_EQ(property_set(kFlipH, "0"), 0);

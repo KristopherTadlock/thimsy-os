@@ -477,25 +477,13 @@ void drmStop() {
 // ---------------------------------------------------------------------------
 
 void drmBuildInstallMatrix(float out[4], int degrees) {
-    const int deg = (degrees < 0) ? sDrmRotationDeg : (((degrees % 360) + 360) % 360);
-    switch (deg) {
-    case 90:  out[0] =  0.0f; out[1] = -1.0f; out[2] =  1.0f; out[3] =  0.0f; break;
-    case 180: out[0] = -1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] = -1.0f; break;
-    case 270: out[0] =  0.0f; out[1] =  1.0f; out[2] = -1.0f; out[3] =  0.0f; break;
-    default:  out[0] =  1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] =  1.0f; break;
-    }
-    if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
-    canvasturn::applyPanelFlips(out, sDrmFlipH, sDrmFlipV);
+    canvasturn::installMatrix((degrees < 0) ? sDrmRotationDeg : degrees, sDrmRotationDeg, sDrmFlipH,
+                              sDrmFlipV, out);
 }
 
 void nanoSetOverlayRenderRotation(int rot) {
     if (sDrmActive) return;
-    switch (rot & 3) {
-    case 1:  sDrmRotMat[0] = 0.0f; sDrmRotMat[1] = -1.0f; sDrmRotMat[2] = 1.0f;  sDrmRotMat[3] = 0.0f;  break;
-    case 2:  sDrmRotMat[0] = -1.0f; sDrmRotMat[1] = 0.0f; sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = -1.0f; break;
-    case 3:  sDrmRotMat[0] = 0.0f; sDrmRotMat[1] = 1.0f;  sDrmRotMat[2] = -1.0f; sDrmRotMat[3] = 0.0f;  break;
-    default: sDrmRotMat[0] = 1.0f; sDrmRotMat[1] = 0.0f;  sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = 1.0f;  break;
-    }
+    canvasturn::rotationMatrix((rot & 3) * 90, sDrmRotMat);
     sDrmGlRotation = (rot & 3) != 0;
 }
 
@@ -503,32 +491,45 @@ void nanoSetOverlayRenderRotation(int rot) {
 // overlay layer fake makes turnDeg 0; a panel flip alone still takes the matrix), but the shared
 // render paths call these.
 namespace {
-int sCanvasTurnDeg = 0;
+int sCanvasPanelDeg = 0;
+int sCanvasHomeTurnDeg = 0;
 int sCanvasW = 0;
 int sCanvasH = 0;
+
+bool canvasTurned() { return sCanvasPanelDeg != 0 || sCanvasHomeTurnDeg != 0; }
 }  // namespace
 
-void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
+void nanoSetCanvasTurn(int panelDeg, int homeTurnDeg, int canvasW, int canvasH) {
     if (sDrmActive) return;
-    const int d = canvasturn::normalized(deg);
-    sCanvasTurnDeg = d;
+    sCanvasPanelDeg = canvasturn::normalized(panelDeg);
+    sCanvasHomeTurnDeg = canvasturn::normalized(homeTurnDeg);
     sCanvasW = canvasW;
     sCanvasH = canvasH;
-    if (!canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
-    float install[4];
-    drmBuildInstallMatrix(install, d);
-    canvasturn::canvasMatrix(install, sDrmRotMat);
-    sDrmGlRotation = true;
+    if (canvasturn::canvasMatrixFor(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH, sDrmFlipV, sDrmRotMat))
+        sDrmGlRotation = true;
 }
 
-int nanoTargetTurnDeg() { return sDrmActive ? drmContentTurnDeg() : sCanvasTurnDeg; }
+bool nanoCanvasOwn() { return !sDrmActive && sCanvasW > 0; }
 
-bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
+int nanoTargetTurnDeg() {
+    return sDrmActive ? drmContentTurnDeg() : canvasturn::contentTurn(sCanvasPanelDeg, sCanvasHomeTurnDeg);
+}
+
+int nanoTargetHomeTurnDeg() { return sDrmActive ? sDrmHomeTurnDeg : sCanvasHomeTurnDeg; }
+
+bool nanoTargetEffectHalfTurn() {
+    return sDrmActive ? canvasturn::effectHalfTurnForHomeTurn(sDrmRotationDeg, sDrmHomeTurnDeg,
+                                                              sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV)
+                      : canvasturn::effectHalfTurnForCanvas(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH,
+                                                            sDrmFlipV);
+}
+
+bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || canvasTurned(); }
 
 void nanoTargetViewport(int logicalW, int logicalH) {
     if (sDrmGlRotation && sDrmZeroCopy) {
         glViewport(0, 0, (GLsizei)sAhbTarget.w, (GLsizei)sAhbTarget.h);
-    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
+    } else if (canvasTurned() && sCanvasW > 0 && sCanvasH > 0) {
         glViewport(0, 0, sCanvasW, sCanvasH);
     } else {
         glViewport(0, 0, logicalW, logicalH);

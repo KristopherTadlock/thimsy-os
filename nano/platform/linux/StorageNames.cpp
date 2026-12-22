@@ -19,26 +19,14 @@
 // /storage/emulated/0, /mnt/media_rw/<id> to /storage/<id> through thimsy-session; S00base:
 // /storage/self/primary and /data/media/0 to the same internal storage). A path Nano lists on
 // Linux is spelled with these names, so the shared respelling works there unchanged; this file
-// is where a name changes if Linux's layout stops carrying it.
+// is where names() gets Linux's own list if its layout stops carrying one.
 
 #include "platform/seams/StorageNames.h"
 
 namespace nanoseam {
 namespace storage {
 
-const Names& names() {
-    static const Names kNames = {
-        "/data/media/0/",
-        "/sdcard/",
-        "/storage/emulated/0/",
-        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"},
-        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"},
-        "/storage/",
-        "/mnt/media_rw/",
-        {"emulated", "self"},
-    };
-    return kNames;
-}
+const Names& names() { return androidNames(); }
 
 }  // namespace storage
 }  // namespace nanoseam

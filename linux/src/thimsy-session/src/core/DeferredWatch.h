@@ -6,8 +6,8 @@
 // when it stops waiting for rcD's deferred-done breadcrumb. Pure, header-only: the session reads
 // the deferred-start breadcrumb and CLOCK_BOOTTIME and passes them in.
 //
-// The rule, Nano's documented give-up (nano/platform/linux/Volumes.h kDeferredGiveUpSec; I5: no
-// code from Nano): 300 s after deferred-start, whose text is the seconds since boot that
+// The rule, which Nano waits by too (libthimsy's thimsy/boot_marks.h kDeferredGiveUpSec, one number
+// for both): 300 s after deferred-start, whose text is the seconds since boot that
 // init/lib.sh's thimsy_mark wrote (the first field of /proc/uptime, CLOCK_BOOTTIME). So the
 // session's key never holds Nano's ROM seeding past the point where Nano itself stops waiting.
 //   - The time left is the stamp + 300 s - now, clamped to [0, 300 s]: a stamp in the past gives
@@ -23,13 +23,13 @@
 #include <string>
 
 #include "core/Types.h"
+#include "thimsy/boot_marks.h"
 
 namespace thimsy {
 namespace session {
 
-// Nano's give-up after deferred-start, in seconds (Volumes.h kDeferredGiveUpSec).
-constexpr double kDeferredGiveUpSec = 300.0;
-constexpr Ms kDeferredGiveUpMs = 300000;
+using bootmarks::kDeferredGiveUpSec;
+constexpr Ms kDeferredGiveUpMs = static_cast<Ms>(kDeferredGiveUpSec * 1000);
 
 // Milliseconds from now (bootNowSec, CLOCK_BOOTTIME seconds) until the watch gives up, from
 // deferred-start's text. Always in [0, kDeferredGiveUpMs].

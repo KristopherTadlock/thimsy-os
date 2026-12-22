@@ -5345,7 +5345,7 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..fade52cb13a
+index 00000000000..1a3f628b8d8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 @@ -0,0 +1,1133 @@
@@ -6236,8 +6236,8 @@ index 00000000000..fade52cb13a
 +    std::string package;    // the emulator that starts them ("emu:portmaster")
 +    std::string exts;       // accepted extensions, comma-separated, with dots (".sh")
 +    // A gamelist.xml the platform keeps for its games ("/roms/ports/gamelist.xml", PortMaster's
-+    // gameinfo.xml merged by gamelist-merge.py), read after ES-DE's own so ES-DE's entries win;
-+    // "" for none. Its <path>s are relative to its own folder.
++    // gameinfo.xml merged by gamelist-merge.py), read before ES-DE's own, so ES-DE's entries, read
++    // after it, win (esdesys::gamelistsInReadOrder); "" for none. Its <path>s are relative to its own folder.
 +    std::string gamelist;
 +};
 +
@@ -11213,10 +11213,10 @@ index 00000000000..90eddcc3215
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
 new file mode 100644
-index 00000000000..7c21e6ecc04
+index 00000000000..2a52f5e49d5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,212 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11239,7 +11239,6 @@ index 00000000000..7c21e6ecc04
 +#include "NanoRescueText.h"
 +
 +#include <algorithm>
-+#include <cctype>
 +#include <fstream>
 +
 +#include <ft2build.h>
@@ -11247,78 +11246,25 @@ index 00000000000..7c21e6ecc04
 +
 +#include "NanoBidi.h"
 +#include "NanoI18n.h"
++#include "NanoLocaleCode.h"
 +
 +namespace android {
 +namespace nanorescuetext {
 +
-+namespace {
-+
-+std::string lowerAscii(std::string v) {
-+    for (char& c : v) c = (char)tolower((unsigned char)c);
-+    return v;
-+}
-+
-+// The subtags of a locale, lower-cased ("zh-Hant-TW" -> zh, hant, tw;
-+// "es_ES" -> es, es). Empty subtags are dropped.
-+std::vector<std::string> subtags(const std::string& locale) {
-+    std::vector<std::string> out;
-+    size_t at = 0;
-+    while (at <= locale.size()) {
-+        const size_t sep = locale.find_first_of("-_", at);
-+        const std::string part = lowerAscii(
-+            locale.substr(at, sep == std::string::npos ? sep : sep - at));
-+        if (!part.empty()) out.push_back(part);
-+        if (sep == std::string::npos) break;
-+        at = sep + 1;
-+    }
-+    return out;
-+}
-+
-+bool hasSubtag(const std::vector<std::string>& tags, const char* want) {
-+    return std::find(tags.begin(), tags.end(), want) != tags.end();
-+}
-+
-+}  // namespace
-+
 +std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
 +    std::vector<Font> fonts{{dirs.xmb + "/ps3-rodin-regular.ttf", 0},
 +                            {dirs.system + "/Roboto-Regular.ttf", 0}};
-+    const std::vector<std::string> tags = subtags(lang);
-+    const std::string l = tags.empty() ? "" : tags[0];
++    const std::string l = nanolocale::i18nCodeForLocale(lang);   // however the caller spells it
 +    // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
 +    const std::string cjk = dirs.system + "/NotoSansCJK-Regular.ttc";
 +    if (l == "ja") fonts.push_back({cjk, 0});
 +    else if (l == "ko") fonts.push_back({cjk, 1});
-+    else if (l == "zh" && (hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
-+                           hasSubtag(tags, "mo") || hasSubtag(tags, "hant")))
-+        fonts.push_back({cjk, 3});
-+    else if (l == "zh") fonts.push_back({cjk, 2});
++    else if (l == "zh-tw") fonts.push_back({cjk, 3});
++    else if (l == "zh-cn") fonts.push_back({cjk, 2});
 +    else if (l == "ar") fonts.push_back({dirs.system + "/NotoNaskhArabic-Regular.ttf", 0});
-+    else if (l == "he" || l == "iw") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
++    else if (l == "he") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
 +    else if (l == "th") fonts.push_back({dirs.system + "/NotoSansThai-Regular.ttf", 0});
 +    return fonts;
-+}
-+
-+std::string localeCode(const std::string& persistSysLocale) {
-+    if (!persistSysLocale.empty() &&
-+        (persistSysLocale[0] == '-' || persistSysLocale[0] == '_'))
-+        return "en";   // a region with no language names no language
-+    const std::vector<std::string> tags = subtags(persistSysLocale);
-+    std::string lang = tags.empty() ? "" : tags[0];
-+    // The code names a translation file (i18nLoad): only a plain language
-+    // code may through, never a path. Anything else is English, as an
-+    // unknown language is in nanoInitLocaleFromSystem.
-+    if (lang.size() < 2 || lang.size() > 3 ||
-+        lang.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos)
-+        return "en";
-+    if (lang == "iw") lang = "he";   // Android's older spellings
-+    if (lang == "no") lang = "nb";
-+    if (lang == "zh") {
-+        const bool tw = hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
-+                        hasSubtag(tags, "mo") || hasSubtag(tags, "hant");
-+        return tw ? "zh-tw" : "zh-cn";
-+    }
-+    return lang;
 +}
 +
 +struct Text::Impl {
@@ -11475,7 +11421,7 @@ index 00000000000..7c21e6ecc04
 +}
 +
 +std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
-+    const std::string lang = localeCode(persistSysLocale);
++    const std::string lang = nanolocale::i18nCodeForLocale(persistSysLocale);
 +    i18nLoad(lang.c_str());
 +    text.load(lang, dirs);
 +    return lang;
@@ -11485,10 +11431,10 @@ index 00000000000..7c21e6ecc04
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.h b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
 new file mode 100644
-index 00000000000..629b06284a4
+index 00000000000..a542c9f2fd3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,87 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11540,12 +11486,6 @@ index 00000000000..629b06284a4
 +// The fonts for a translation code ("en", "ja", "zh-tw", ...), best first: a code point is
 +// drawn from the first face that has it.
 +std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs);
-+
-+// persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code:
-+// nano-rescue's reading of nanoInitLocaleFromSystem's rule (the language, iw/no spelled the
-+// new way, Chinese split by script and region). Empty, and anything that is not a plain
-+// language code, is English: the code names a translation file.
-+std::string localeCode(const std::string& persistSysLocale);
 +
 +// Either FreeType or the bitmap font, swapped on a locale change.
 +class Text : public nanoraster::TextRasterizer {
@@ -12002,10 +11942,10 @@ index 00000000000..f92eda8ba15
 +}  // namespace nanorgbfollow
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..0efa30680b1
+index 00000000000..583fb749b65
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,1607 @@
+@@ -0,0 +1,1613 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12618,18 +12558,26 @@ index 00000000000..0efa30680b1
 +    return trim(t);
 +}
 +
++// One of the seam's folder names (StorageNames.h), without its trailing '/'.
++std::string withoutSlash(const char* name) { return std::string(name, strlen(name) - 1); }
++
++// The length of the name of internal shared storage that path is at or below, without its '/'; 0 for a
++// path on none of them.
++size_t internalLen(const std::string& path) {
++    for (const char* name : nanoseam::storage::names().internalWithSelf) {
++        const std::string dir = withoutSlash(name);
++        if (path == dir || startsWith(path, name)) return dir.size();
++    }
++    return 0;
++}
++
 +// A place as PPSSPP might spell it, compared: /storage spelling, no slash at the end, lower case.
 +std::string ppssppPlace(std::string p) {
 +    p = trim(p);
 +    while (p.size() > 1 && p.back() == '/') p.pop_back();
-+    for (const char* pre : {"/data/media/0", "/sdcard", "/storage/self/primary"}) {
-+        const std::string q = pre;
-+        if (p == q || startsWith(p, q + "/")) {
-+            p = "/storage/emulated/0" + p.substr(q.size());
-+            break;
-+        }
-+    }
-+    if (startsWith(p, "/mnt/media_rw/")) p = "/storage/" + p.substr(14);
++    const nanoseam::storage::Names& n = nanoseam::storage::names();
++    if (const size_t len = internalLen(p)) p = withoutSlash(n.internalStorage) + p.substr(len);
++    else if (startsWith(p, n.volumesRaw)) p = n.volumes + p.substr(strlen(n.volumesRaw));
 +    return lower(p);
 +}
 +
@@ -13092,11 +13040,9 @@ index 00000000000..0efa30680b1
 +}
 +
 +std::string volumeOf(const std::string& path) {
-+    for (const char* pre : {"/data/media/0", "/sdcard", "/storage/emulated/0", "/storage/self/primary"}) {
-+        const std::string p = pre;
-+        if (path == p || startsWith(path, p + "/")) return "primary";
-+    }
-+    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
++    if (internalLen(path)) return "primary";
++    const nanoseam::storage::Names& n = nanoseam::storage::names();
++    for (const char* pre : {n.volumes, n.volumesRaw}) {
 +        if (!startsWith(path, pre)) continue;
 +        const size_t start = strlen(pre);
 +        const size_t sl = path.find('/', start);
@@ -28999,10 +28945,10 @@ index 00000000000..7553602dd8e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTouchMount.h b/frameworks/base/cmds/gammaos-nano/NanoTouchMount.h
 new file mode 100644
-index 00000000000..8418779e171
+index 00000000000..2553142ae23
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTouchMount.h
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,135 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29075,8 +29021,8 @@ index 00000000000..8418779e171
 +}
 +
 +// A mounting applied to a 0..1 point. contentTurnDeg is the turn Nano draws the picture with (the
-+// panel's rotation plus homeTurnDeg, the Screen Orientation row's turn of the home: 0 on the firmware
-+// and for the overlay's canvas). Does nothing for a mounting that is not known.
++// panel's rotation plus homeTurnDeg, the Screen Orientation row's turn of the home and of the overlay
++// over a game: 0 on the firmware). Does nothing for a mounting that is not known.
 +//   - A mounting that turns with the panel is turned back by the whole content turn.
 +//   - A calibrated mounting (the device's own flags) states the digitizer against the picture as the
 +//     panel shows it with no home turn, so the flags stand in for the panel's rotation only: the
@@ -29098,7 +29044,8 @@ index 00000000000..8418779e171
 +// the panel shows it with no home turn, so the Screen Orientation row's turn of the home is
 +// turned back after them (CU-W40-D4-5, as CU-REVIEW-12 did for the flags). With no key on this
 +// does nothing: the platform's mounting (apply above) has already had the point. homeTurnDeg is
-+// 0 where no platform turns the home (the firmware, the overlay's canvas), so those are unchanged.
++// 0 where the platform turns neither the home nor the overlay's canvas (the firmware), so that is
++// unchanged.
 +inline void applyUserCalibration(bool swap, bool flipX, bool flipY, int homeTurnDeg,
 +                                 float& nx, float& ny) {
 +    if (!swap && !flipX && !flipY) return;

@@ -98,9 +98,13 @@ files are thimsy-session's to make and give on a descriptor (`giveFileIn`:
 no link, no second name), never a shell chown by name in nano's folder,
 where a planted hard link to a root file would be handed to nano. Root and
 the stage open them there only without following a link and without waiting
-on a FIFO, and the session drops a planted name and remakes the log. Not covered yet: D60firstboot's lock, probe and seed
-names in `/run/thimsy`, D15swap's swap file and its run keys, and D20sound's
-and D62fwcheck's files in the config folder.
+on a FIFO, and the session drops a planted name and remakes the log. The rest
+of root's names are covered since CU-REVIEW-48: D60firstboot's lock, probe and
+seed names are in `/run/thimsy/boot`, root's own folder; D15swap's swap file
+and its size, D20sound's mixer state and D62fwcheck's temporary file and key
+are in the config folder's `root/`; `firmware-check`, D62fwcheck's result,
+stays in the config folder, made as root's by `config_names` before Nano runs
+(below); and D15swap publishes its run keys through `thimsy-prop`.
 
 Root never creates a file in `log/nano`: the two logs it opens there for a
 child it starts (Nano's `nano.log`, the direct path's `game.log`) are given
@@ -113,9 +117,14 @@ first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 `deferred-start`, `deferred-done`) holding `/proc/uptime` at that moment,
 read with shell builtins (no fork). The log is `/run/thimsy/log/boot.log`;
 warnings also go to `/dev/kmsg`. The last two are read too: D30net and
-D35bluetooth tell the boot's start from a later one by them, and Nano takes
-the session's drive list as the boot's drives only once `deferred-done` is
-there (`session.md`, "`/run/thimsy/volumes.json`").
+D35bluetooth tell the boot's start from a later one by them, and Nano's wait
+for the boot's drives reads them. The signal for that wait is not
+`deferred-done`, which is written before the session has read the last uevents,
+but the session's key `sys.thimsy.boot.deferred_done`, set to `1` once it has
+reaped rcD and read the uevents that were waiting. The breadcrumbs only keep
+Nano from waiting for a signal that cannot come: it does not wait when their
+folder is missing, and it stops 300 s after `deferred-start` while
+`deferred-done` is still missing (`session.md`, "`/run/thimsy/volumes.json`").
 
 ### The budget
 

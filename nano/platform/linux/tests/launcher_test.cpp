@@ -1459,6 +1459,11 @@ TEST(LauncherEnvironment, SystemLanguageAsALocale) {
     EXPECT_EQ(posixLocale("zh-HK"), "zh_TW.UTF-8");   // as nanoInitLocaleFromSystem reads it
     EXPECT_EQ(posixLocale("zh-Hant-TW"), "zh_TW.UTF-8");
     EXPECT_EQ(posixLocale("zh-Hans-CN"), "zh_CN.UTF-8");
+    EXPECT_EQ(posixLocale("zh-Hans-HK"), "zh_CN.UTF-8");   // the script wins over the region
+    EXPECT_EQ(posixLocale("zh-Hans-MO"), "zh_CN.UTF-8");
+    EXPECT_EQ(posixLocale("zh-Hant-HK"), "zh_TW.UTF-8");
+    EXPECT_EQ(posixLocale("zh-MO"), "zh_TW.UTF-8");
+    EXPECT_EQ(posixLocale("sr-Latn-RS"), "");
     EXPECT_EQ(posixLocale("iw-IL"), "he_IL.UTF-8");
     EXPECT_EQ(posixLocale("no-NO"), "nb_NO.UTF-8");
     EXPECT_EQ(posixLocale("nb_NO"), "nb_NO.UTF-8");
@@ -1635,8 +1640,8 @@ TEST(LauncherPads, TheAppendConfig) {
 // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's. The
 // widget keys are false on a turned picture and true on a turned panel's rotation-0 launch
 // (CU-W40-D2-8), so a turned run's false, saved into retroarch.cfg on exit, does not stay off
-// docked; a landscape panel never had a turned run, so its launches write none of the three and a
-// user's own false stands.
+// docked; a landscape panel whose RetroArch was never turned writes none of the three and a user's own
+// false stands (once it was: TurnedOnceTheWidgetsComeBackUnturned).
 TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     nanolinux::launcher::LaunchPlan plan;
     plan.retroarch = true;
@@ -1704,6 +1709,54 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     facts.output.clear();
     EXPECT_TRUE(has("video_rotation = \"1\""));
     widgets("false");
+}
+
+// CU-GROUP-W40-8: a landscape panel's RetroArch is turned too, by the app's Screen Orientation or by Auto;
+// from the first such run on, an unturned launch writes the widget keys true, as a turned panel's does.
+TEST_F(LauncherTest, TurnedOnceTheWidgetsComeBackUnturned) {
+    using nanolinux::launcher::kRetroarchTurnedKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    auto launchOnce = [&](const LaunchRequest& r) {
+        ASSERT_TRUE(launchNow(*l, r, &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    };
+    auto widgets = [&]() -> std::string {   // "true", "false", "none", or "mixed"
+        const std::string text = compat_test::readFile(append);
+        int on = 0, off = 0;
+        for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
+            on += text.find(std::string(key) + " = \"true\"") != std::string::npos;
+            off += text.find(std::string(key) + " = \"false\"") != std::string::npos;
+        }
+        return on == 3 && off == 0 ? "true" : off == 3 && on == 0 ? "false" : on + off == 0 ? "none" : "mixed";
+    };
+    property_set("ro.thimsy.device.panel.rotation", "0");
+    launchOnce(core());
+    EXPECT_EQ(widgets(), "none");                 // never turned: a user's own values stand
+    EXPECT_EQ(get(kRetroarchTurnedKey), "");
+
+    property_set("persist.gammaos.nano.orientation", "portrait");
+    launchOnce(core());
+    EXPECT_EQ(widgets(), "false");
+    EXPECT_EQ(get(kRetroarchTurnedKey), "1");
+
+    property_set("persist.gammaos.nano.orientation", "landscape");
+    launchOnce(core());
+    EXPECT_EQ(widgets(), "true");
+    launchOnce(core());                            // and it stays so: RetroArch may still hold the false
+    EXPECT_EQ(widgets(), "true");
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    launchOnce(core());
+    EXPECT_EQ(widgets(), "true");
+    property_set("sys.thimsy.display.docked", "0");
+
+    // Auto on a device held on its side.
+    property_set("persist.gammaos.nano.orientation", "auto");
+    property_set("sys.thimsy.accel.turn", "90");
+    launchOnce(core());
+    EXPECT_EQ(widgets(), "false");
 }
 
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.

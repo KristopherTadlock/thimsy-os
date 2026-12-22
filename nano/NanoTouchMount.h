@@ -70,8 +70,8 @@ inline void calibrate(bool swap, bool flipX, bool flipY, float& nx, float& ny) {
 }
 
 // A mounting applied to a 0..1 point. contentTurnDeg is the turn Nano draws the picture with (the
-// panel's rotation plus homeTurnDeg, the Screen Orientation row's turn of the home: 0 on the firmware
-// and for the overlay's canvas). Does nothing for a mounting that is not known.
+// panel's rotation plus homeTurnDeg, the Screen Orientation row's turn of the home and of the overlay
+// over a game: 0 on the firmware). Does nothing for a mounting that is not known.
 //   - A mounting that turns with the panel is turned back by the whole content turn.
 //   - A calibrated mounting (the device's own flags) states the digitizer against the picture as the
 //     panel shows it with no home turn, so the flags stand in for the panel's rotation only: the
@@ -93,7 +93,8 @@ inline void apply(const DigitizerMount& m, int contentTurnDeg, int homeTurnDeg, 
 // the panel shows it with no home turn, so the Screen Orientation row's turn of the home is
 // turned back after them (CU-W40-D4-5, as CU-REVIEW-12 did for the flags). With no key on this
 // does nothing: the platform's mounting (apply above) has already had the point. homeTurnDeg is
-// 0 where no platform turns the home (the firmware, the overlay's canvas), so those are unchanged.
+// 0 where the platform turns neither the home nor the overlay's canvas (the firmware), so that is
+// unchanged.
 inline void applyUserCalibration(bool swap, bool flipX, bool flipY, int homeTurnDeg,
                                  float& nx, float& ny) {
     if (!swap && !flipX && !flipY) return;

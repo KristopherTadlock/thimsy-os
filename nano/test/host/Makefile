@@ -28,7 +28,7 @@
 #                  "SKIP <program>: missing <header>" (heavy: refused while an Android build may run)
 #   syntax-core    g++ -fsyntax-only of every [core] file, no sanitizers (heavy; SKIPs without the
 #                  library headers or G4's compat/stubs)
-#   headless       nano-headless for the host E2E (heavy; SKIPs until the headers and G4's stubs exist)
+#   headless       nano-headless for the host E2E (heavy; SKIPs without the library headers)
 #   check-headless-0  the host platform's small programs (NanoPlatform.cpp, the host platform but
 #                  DrmHost.cpp, the GL stub with gen.py's output, NanoLaunchCommit.cpp, the firmware
 #                  launcher for launch_commit_test), linked as nano-headless links
