@@ -3706,6 +3706,9 @@ class TestD60FirstBoot(D60Case):
         self.assertEqual(self.writes()[2], ["-L", "THIMSY", "/dev/mmcblk1p6"])
         self.assertEqual(self.writes()[3][:3], ["--part-type", "/dev/mmcblk1", "6"])
         self.assertEqual(self.writes()[4], ["--part-type", "/dev/mmcblk1", "5", RESERVED.lower()])
+        # The filesystem is on the card before the entry says there is one.
+        order = [c["tool"] if c["tool"] != "sfdisk" else c["args"][0] for c in self.w.calls()]
+        self.assertIn("sync", order[order.index("mkfs.exfat"):order.index("--part-type")])
         self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
         self.assertIn("games partition mmcblk1p6 ready", self.w.read("dev/kmsg"))
 
@@ -4068,6 +4071,7 @@ class TestD60Readopt(D60Case):
 
 
 @needs_sh
+@needs_links
 class TestD60PackIns(D60Case):
     """CU-W40-D9b-1: the first boot copies /usr/share/thimsy/pack-ins onto the new exFAT while
     entry 6 is still Linux reserved, and, once it is retyped, writes Nano's box art index naming
