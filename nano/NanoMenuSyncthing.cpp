@@ -398,7 +398,8 @@ void NanoMenu::stAddFolder(const std::string& presetId, const std::string& prese
     mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
     mStFolderDraft.label = presetLabel;
     mStFolderDraft.type = "sendreceive";
-    mStFolderDraft.path = nanoseam::syncthingpaths::defaultFolderRoot() + "/" + (presetLabel.empty() ? mStFolderDraft.id : presetLabel);
+    mStFolderDraft.path = nanoseam::syncthingpaths::defaultFolderRoot() + "/" +
+                          nanoseam::syncthingpaths::folderNameFor(presetLabel, mStFolderDraft.id);   // both are the peer's words
     if (!sharedWith.empty()) mStFolderDraft.devices.push_back(sharedWith);
     mStFolderIsNew = true;
     Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
@@ -779,19 +780,16 @@ bool NanoMenu::stDialogResult(int key, int sel) {
             }
             break;
         case ST_DLG_PENDING: {
-            // Options: 0 Accept, 1 Ignore, 2 Cancel. mStPendingIsDevice / mStPendingIdx say which row.
-            const Snapshot& s = mStShown;
+            // Options: 0 Accept, 1 Ignore, 2 Cancel, for the request the chooser was opened on (the list
+            // behind it is refreshed every 2 s and may hold others by now).
+            const nanost::PendingDevice& d = mStPendingDevice;
+            const nanost::PendingFolder& f = mStPendingFolder;
             if (sel == 0) {
-                if (mStPendingIsDevice && mStPendingIdx < (int)s.pendingDevices.size()) {
-                    const nanost::PendingDevice& p = s.pendingDevices[mStPendingIdx];
-                    stAddDevice(p.id, p.name, p.address);
-                } else if (!mStPendingIsDevice && mStPendingIdx < (int)s.pendingFolders.size()) {
-                    const nanost::PendingFolder& p = s.pendingFolders[mStPendingIdx];
-                    stAddFolder(p.id, p.label, p.offeredBy);
-                }
+                if (mStPendingIsDevice) stAddDevice(d.id, d.name, d.address);
+                else                    stAddFolder(f.id, f.label, f.offeredBy);
             } else if (sel == 1) {
-                if (mStPendingIsDevice && mStPendingIdx < (int)s.pendingDevices.size()) c.dismissPendingDevice(s.pendingDevices[mStPendingIdx].id, err);
-                else if (!mStPendingIsDevice && mStPendingIdx < (int)s.pendingFolders.size()) c.dismissPendingFolder(s.pendingFolders[mStPendingIdx].id, s.pendingFolders[mStPendingIdx].offeredBy, err);
+                if (mStPendingIsDevice) c.dismissPendingDevice(d.id, err);
+                else                    c.dismissPendingFolder(f.id, f.offeredBy, err);
                 if (!err.empty()) feInfoDialog("Syncthing", err);
                 stRefreshSoon();
             }
@@ -1000,7 +998,10 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
 
         // pending
         case STR_PENDING_DEVICE: case STR_PENDING_FOLDER:
-            mStPendingIsDevice = (it.a == STR_PENDING_DEVICE); mStPendingIdx = it.b;
+            mStPendingIsDevice = (it.a == STR_PENDING_DEVICE);
+            if (it.b < 0 || it.b >= (int)(mStPendingIsDevice ? s.pendingDevices.size() : s.pendingFolders.size())) return;
+            if (mStPendingIsDevice) mStPendingDevice = s.pendingDevices[it.b];
+            else                    mStPendingFolder = s.pendingFolders[it.b];
             stOpenChooser(ST_DLG_PENDING, it.label, { mStPendingIsDevice ? "Add Device" : "Add Folder", "Ignore", "Cancel" }, 0);
             return;
 

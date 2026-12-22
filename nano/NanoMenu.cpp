@@ -5776,7 +5776,7 @@ if (sRingPrimedCount >= 2) {
                         // Rebuild the visible Applications level in place. If an app was just
                         // installed while this list is open, put the cursor on it so it scrolls
                         // into view; otherwise keep the cursor where it was.
-                        if (!mPs3Stack.empty() && mPs3Stack.back().title == "Applications") {
+                        if (applicationsViewOpen()) {
                             int keep = mPs3Stack.back().sel;
                             const std::string keepPkg =
                                     (keep >= 0 && keep < (int)mPs3Stack.back().items.size())

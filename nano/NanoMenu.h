@@ -2093,7 +2093,7 @@ private:
     struct Ps3Level {       // a submenu level on the navigation stack
         std::string title;
         std::vector<Ps3Item> items;
-        int sel;
+        int sel = 0;
         int screenKind = 0;   // 0 = normal submenu; GS_* for the Game Systems editor screens
         int sysIdx = -1;      // >=0 only for a ROM list level (set by buildRomSubmenu); lets a
                               // rescan rebuild the open ROM column in place. -1 for every other level.
@@ -2504,7 +2504,11 @@ private:
     void openApplicationsView();
     void closeApplicationsView();
     bool applicationsViewOpen() const {
-        return !mPs3Stack.empty() && mPs3Stack.back().title == "Applications";
+        return !mPs3Stack.empty() && isApplicationsLevel(mPs3Stack.back());
+    }
+    // By its rows too: a playlist, an album folder or a game system may be named "Applications".
+    static bool isApplicationsLevel(const Ps3Level& l) {
+        return l.title == "Applications" && (l.items.empty() || l.items.front().kind == PS3_APP);
     }
     // Kiosk Mode (Quick Menu, persist.gammaos.nano.kiosk): on the ES-DE home Start opens
     // Applications instead of the ES-DE menu, and Select (Game Options) does nothing in a game list.
@@ -2512,7 +2516,7 @@ private:
     static bool kioskMode();
     static bool functionOpensQuickMenu();   // Toolbox's switch, or the button is HOME
     bool kioskAppsOpen() const {   // Applications opened by Start in Kiosk Mode is the only level open
-        return mPs3Stack.size() == 1 && mPs3Stack.back().title == "Applications";
+        return mPs3Stack.size() == 1 && applicationsViewOpen();
     }
     // Settings Theme "minima": the ES-DE home's settings screens are open in the Minima theme.
     bool         mEsdeSettingsMinima = false;
@@ -4704,7 +4708,9 @@ private:
     nanost::DeviceCfg mStDeviceDraft;           // device editor subject
     bool mStFolderIsNew = false, mStDeviceIsNew = false;
     bool mStShareFolderMode = true;             // ST_SHARE: devices for a folder (true) / folders for a device
-    bool mStPendingIsDevice = true; int mStPendingIdx = 0;   // the pending row a chooser is open for
+    bool mStPendingIsDevice = true;             // the pending request a chooser is open for (a copy)
+    nanost::PendingDevice mStPendingDevice;
+    nanost::PendingFolder mStPendingFolder;
     std::vector<std::string> mStIgnores;        // ST_IGNORES working copy
     int  mStIgnoreIdx = -1;
     bool stInstalled() const;                   // the daemon binary is in this image
