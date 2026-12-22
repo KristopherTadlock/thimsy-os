@@ -454,6 +454,11 @@ class VulkanTest(unittest.TestCase):
     def added(self, name: str, rel: str) -> list:
         return ["\n".join(b[1:] for b in h[4] if b[:1] == "+") for h in self.patch(name)[KMS + rel]["hunks"]]
 
+    def card(self, name: str) -> str:
+        """The card's functions in the shared driver file."""
+        (text,) = [a for a in self.added(name, "SDL_kmsdrmvideo.c") if "int KMSDRM_Thimsy_OpenVulkanCard(" in a]
+        return text
+
     def test_files_and_nothing_removed(self):
         for name in SERIES:
             files = self.patch(name)
@@ -502,7 +507,7 @@ class VulkanTest(unittest.TestCase):
         # long as the instance lives: on a copy of SDL's descriptor it took the event of an OpenGL ES
         # window's last frame for one of its images and crashed (GitHub Actions, vkms, 2026-12-22).
         for name in SERIES:
-            card = self.added(name, "SDL_kmsdrmvideo.c")[1]
+            card = self.card(name)
             opened = card[card.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
             opened = opened[:opened.index("\n}\n")]
             self.assertIn("fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);", opened, name)
@@ -519,7 +524,7 @@ class VulkanTest(unittest.TestCase):
     def test_a_leases_leftover_events_are_dropped_on_both_sides(self):
         # A lease cannot be opened twice, so there SDL and the driver do share the queue.
         for name in SERIES:
-            card = self.added(name, "SDL_kmsdrmvideo.c")[1]
+            card = self.card(name)
             for fn in ("int KMSDRM_Thimsy_OpenVulkanCard(", "void KMSDRM_Thimsy_LeaveVulkanCard("):
                 body = card[card.index(fn):]
                 self.assertIn("KMSDRM_Thimsy_DropLeaseEvents(fd);", body[:body.index("\n}\n")], (name, fn))
@@ -542,31 +547,69 @@ class VulkanTest(unittest.TestCase):
             # Once the card is taken, only the end and "fail" leave the function.
             taken = main[main.index("fd = KMSDRM_Thimsy_OpenVulkanCard("):]
             self.assertEqual(re.findall(r"return (\w+);", taken), ["1"], name)
-            card = self.added(name, "SDL_kmsdrmvideo.c")[1]
+            card = self.card(name)
             opened = card[card.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
             opened = opened[:opened.index("\n}\n")]
             self.assertEqual(opened.count("return -1;"), opened.count("SDL_SetError("), name)
 
+    def test_a_second_surface_of_an_instance_acquires_the_output_anew(self):
+        # Mesa sets the output's mode only at the first picture after an acquisition, so a second surface with
+        # another mode, or one after an OpenGL ES window with another, was shown in the wrong one. Releasing
+        # frees the display a live swapchain points to: only without one, and the mode is picked from the new one.
+        for name in SERIES:
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            first = create.index("result = vk.AcquireDrmDisplay(gpu, copy, display);")
+            cond = create[create.index("if (", first):create.index("vk.ReleaseDisplay(gpu, display);", first)]
+            for part in ("result != VK_SUCCESS", "s_vk.instance == instance", "s_vk.gpu == gpu",
+                         "s_vk.connector == connector", "!swapchain_alive()"):
+                self.assertIn(part, cond, name)
+            steps = [create.index(s, first) for s in (
+                "vk.ReleaseDisplay(gpu, display);", "close_card();", "KMSDRM_Thimsy_TakeVulkanCard(fd);",
+                "vk.GetDrmDisplay(gpu, fd, connector, &display);", "    result = vk.AcquireDrmDisplay(gpu, copy, display);",
+                "if (result == VK_SUCCESS) {\n        acquired = 1;", "pick_mode(&vk, gpu, display")]
+            self.assertEqual(steps, sorted(steps), name)
+
+    def test_a_live_swapchain_keeps_the_card_until_sdl_needs_it(self):
+        # A program that destroys its window, or quits SDL, before its swapchain: without DRM master Mesa waits
+        # for ever for the next flip and holds the lock vkDestroyInstance needs.
+        for name in SERIES:
+            self.assertIn("buffer_id != 0", self.body(name, "static int swapchain_alive(void)"), name)
+            gone = self.body(name, "void KMSDRM_Thimsy_VulkanWindowGone(")
+            self.assertLess(gone.index("s_vk.busy = swapchain_alive();"), gone.index("s_vk.window = NULL;"), name)
+            self.assertIn("if (!s_vk.busy) {\n            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);", gone, name)
+            self.assertIn("if (!swapchain_alive()) {\n        close_card();",
+                          self.body(name, "void KMSDRM_Thimsy_VulkanQuit("), name)
+            self.assertIn("if (s_vk.window || s_vk.busy) {\n            KMSDRM_Thimsy_TakeVulkanCard(s_vk.fd);",
+                          self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface("), name)
+            # SDL takes the card in two places, for an OpenGL ES window and in a new SDL_Init.
+            hunks = ["\n".join(b[1:] for b in h[4]) for h in self.patch(name)[KMS + "SDL_kmsdrmvideo.c"]["hunks"]
+                     if any("KMSDRM_Thimsy_VulkanLetGo();" in b for b in h[4])]
+            self.assertEqual(len(hunks), 2, name)
+            for h, then in zip(hunks, ("KMSDRM_drmSetMaster(drm_fd);", "if (viddata->drm_fd < 0) {")):
+                self.assertLess(h.index("KMSDRM_Thimsy_VulkanLetGo();"), h.index(then), name)
+
     def test_no_vulkan_call_when_the_window_goes(self):
         # The program may have destroyed its instance before its window.
         for name in SERIES:
-            for fn in ("void KMSDRM_Thimsy_VulkanWindowGone(", "void KMSDRM_Thimsy_VulkanQuit("):
-                self.assertNotRegex(self.body(name, fn), r"\bvk|Release|Destroy", (name, fn))
+            for fn in ("void KMSDRM_Thimsy_VulkanWindowGone(", "void KMSDRM_Thimsy_VulkanQuit(",
+                       "void KMSDRM_Thimsy_VulkanLetGo(", "static int swapchain_alive("):
+                self.assertNotRegex(self.body(name, fn), r"\bvk\.\w+|\bvk\w+\(", (name, fn))
 
     def test_opengl_es_windows_untouched(self):
-        # In the shared driver file: an include, the card's new functions, and the calls when a window or the
-        # video goes. Nothing in the window's creation, its surfaces, the swap or the page flip.
+        # In the shared driver file: an include, the card's new functions, the calls when a window or the video
+        # goes, and those before SDL takes the card. Nothing in the surfaces, the swap or the page flip.
         for name in SERIES:
             added = self.added(name, "SDL_kmsdrmvideo.c")
-            self.assertEqual(len(added), 4, name)
+            self.assertEqual(len(added), 6, name)
             for a in added:
                 self.assertIn("#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)", a, name)
-            calls = re.findall(r"(?m)^    (KMSDRM_Thimsy_\w+\([^)]*\));$", "\n".join(added[:1] + added[2:]))
-            self.assertEqual(calls, ["KMSDRM_Thimsy_VulkanQuit()", "KMSDRM_Thimsy_VulkanWindowGone(window)"],
-                             name)
+            card = self.card(name)
+            calls = re.findall(r"(?m)^ +(KMSDRM_Thimsy_\w+\([^)]*\));$", "\n".join(a for a in added if a != card))
+            self.assertEqual(calls, ["KMSDRM_Thimsy_VulkanLetGo()"] * 2 + [
+                "KMSDRM_Thimsy_VulkanQuit()", "KMSDRM_Thimsy_VulkanWindowGone(window)"], name)
             # The atomic capability is off again and master dropped, so an OpenGL ES window made next
             # opens as if there had been no Vulkan one.
-            leave = added[1][added[1].index("void KMSDRM_Thimsy_LeaveVulkanCard("):]
+            leave = card[card.index("void KMSDRM_Thimsy_LeaveVulkanCard("):]
             for line in ("DRM_CLIENT_CAP_ATOMIC, 0);", "DRM_CLIENT_CAP_UNIVERSAL_PLANES, 0);",
                          "KMSDRM_drmDropMaster(fd);"):
                 self.assertIn(line, leave, name)
