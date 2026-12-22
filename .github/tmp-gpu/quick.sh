@@ -29,6 +29,10 @@ assert t.count(x)==1; t=t.replace(x,x.replace('(VK_USE_PLATFORM_WAYLAND_KHR)','(
 x='   .EXT_debug_utils                          = true,\n#ifdef LVP_USE_WSI_PLATFORM\n'
 assert t.count(x)==1; t=t.replace(x,x+'   .KHR_get_display_properties2 = true, .KHR_display = true, .EXT_acquire_drm_display = true, .EXT_direct_mode_display = true,\n')
 open(p,'w').write(t)
+# Mesa leaves this pointer unset for software drivers, which PanVK is not.
+p='src/vulkan/wsi/wsi_common.c'; t=open(p).read()
+x='   if (!wsi->sw)\n      WSI_GET_CB(GetMemoryFdKHR);'
+assert t.count(x)==1; open(p,'w').write(t.replace(x,'   WSI_GET_CB(GetMemoryFdKHR);'))
 PY
 meson setup b --prefix=/opt/t --libdir=lib -Dbuildtype=debugoptimized -Dplatforms= -Dglx=disabled -Degl=enabled -Dgbm=enabled \
   -Dgles1=enabled -Dgles2=enabled -Dopengl=true -Dgallium-drivers=panfrost,llvmpipe,softpipe -Dvulkan-drivers=panfrost,swrast \
