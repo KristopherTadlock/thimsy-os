@@ -135,7 +135,7 @@ rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD r
 4. Reboot: no wizard.
 5. Settings > Restore Default Settings, confirm. After the restart the wizard runs again, the page shows "The games drive is ready.", and it finishes; the games drive and its games are still there.
 6. Pull power during the Wi-Fi step on a fresh card; on the next boot the wizard starts again (interrupted-wizard rule).
-7. `grep -i setupwizard /run/thimsy/log/nano.log`: no refused-command lines for `settings` or `locksettings` during setup.
+7. After setup, as root: `grep -hE 'refused.*(settings|setupwizard)' /run/thimsy/log/nano/nano.log*` prints nothing, and the files are there (`nano.log.1` is the ring's older half): no refused `settings` or `locksettings` command and no refused `persist.gammaos.setupwizard_*` key during setup.
 
 ## Acceptance criteria
 

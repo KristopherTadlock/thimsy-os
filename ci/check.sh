@@ -53,8 +53,9 @@ T=$O/per-package/thimsy-session/target/usr/libexec/thimsy/session; file "$T"
 grep -aoq SDL_JOYSTICK_DISABLE_UDEV "$T" && echo "SDL_JOYSTICK_DISABLE_UDEV is in it" || { fail "thimsy-session does not name SDL_JOYSTICK_DISABLE_UDEV"; grep -ac SDL_JOYSTICK_HIDAPI "$T" || true; }
 grep -h 'SDL_USE_LIBUDEV\|SDL_UDEV_DYNAMIC\|HAVE_INOTIFY' "$O"/build/thimsy-sdl2-*/buildroot-build/include*/SDL2/SDL_config.h "$O"/build/thimsy-sdl2-*/buildroot-build/include*/SDL_config.h 2>/dev/null | sort -u || true
 echo '--- the project files each yabasanshiro2 object was made from, without the GPL notice'
+set +e +o pipefail
 Y=$(echo "$O"/build/yabasanshiro2-*); find "$Y" -name '*.o.d' | wc -l
-find "$Y/yabause/src" -name '*.o.d' -printf '%p\n' | head -3; D=$(find "$Y/yabause/src" -name 'nanovg.c.o.d'); head -5 "$D" || true
+find "$Y/yabause/src" -name '*.o.d' | head -1; D=$(find "$Y/yabause/src" -name 'nanovg.c.o.d'); head -5 "$D" || true
 # A dependency file's paths are absolute (in the container) or relative to the CMake folder.
 find "$Y/yabause/src" -name '*.o.d' -exec cat {} + | tr ' \\' '\n\n' | grep -E '\.(c|cpp|h|hpp|inc|s)$' | grep -v '^/build/.*/sysroot\|^/usr\|/host/' | sort -u >"$REPORT/yaba-sources.txt" || true; wc -l <"$REPORT/yaba-sources.txt"
 sed 's|.*/yabause/||; s|^\.\./||' "$REPORT/yaba-sources.txt" | sort -u | while read -r f; do p=$Y/yabause/$f; [ -f "$p" ] || p=$Y/yabause/src/$f; [ -f "$p" ] || { echo "? $f"; continue; }

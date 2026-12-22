@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
-// The files and keys of the shared launch policy (shade/ShadeCompile.h's ShadeIo) on Linux, without
-// the spawn: Linux's seam file (ShaderCompile.cpp, which adds the session's spawn) and the host's
-// fake (platform/host/ShaderCompile.cpp, which has no compiler) both use it. Header-only.
+// The files and keys of the shared launch policy (shade/ShadeCompile.h's ShadeIo) on a real file
+// system and the property store, without the spawn: Linux's seam file (platform/linux/ShaderCompile.cpp,
+// which adds the session's spawn), the host's (platform/host/ShaderCompile.cpp, which has no
+// compiler) and the menu on every build (NanoMenuPS3Menu.cpp, which only reads and writes a
+// preset's parameter files with it, 9.6) all use it. Header-only.
 #pragma once
 
 #include <errno.h>
@@ -27,28 +29,45 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <string>
 
 #include <cutils/properties.h>
 
 #include "shade/ShadeCompile.h"
 
-namespace nanolinux {
-namespace shadercompile {
+namespace thimsy {
+namespace shade {
 
 // No file the policy reads is this long (a status file and .shader_error are at most 4 KB, a deps
 // file a line per include).
 constexpr size_t kReadMax = 4u << 20;
 
-class FileShadeIo : public thimsy::shade::ShadeIo {
+// How a file is written: the mode it is made with, and whether it is made the mode exactly (over
+// the umask) and is on the disk before it takes the name. The compile's own files are the default;
+// GammaShader's are kSharedFile where the menu writes them, as Android's menu always wrote them
+// (shared storage, read by SurfaceFlinger and the apps).
+struct FilePolicy {
+    mode_t mode;
+    bool exact;   // fchmod and fsync
+};
+constexpr FilePolicy kPrivateFile = {0664, false};
+constexpr FilePolicy kSharedFile = {0666, true};
+
+class FileShadeIo : public ShadeIo {
  public:
+    explicit FileShadeIo(FilePolicy policy = kPrivateFile) : policy_(policy) {}
+
     bool readFile(const std::string& path, std::string* out) override {
         const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (fd < 0) return false;
         out->clear();
         char buf[8192];
         ssize_t n;
-        while ((n = read(fd, buf, sizeof buf)) > 0) {
+        for (;;) {
+            n = read(fd, buf, sizeof buf);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
             out->append(buf, static_cast<size_t>(n));
             if (out->size() > kReadMax) break;
         }
@@ -56,7 +75,7 @@ class FileShadeIo : public thimsy::shade::ShadeIo {
         return n == 0;
     }
 
-    bool statFile(const std::string& path, thimsy::shade::FileStat* out) override {
+    bool statFile(const std::string& path, FileStat* out) override {
         struct stat st;
         if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
         out->size = static_cast<long long>(st.st_size);
@@ -65,10 +84,15 @@ class FileShadeIo : public thimsy::shade::ShadeIo {
         return true;
     }
 
-    // A temporary name beside it, then rename: a reader never sees half a file.
+    // A temporary name beside it, then rename: a reader never sees half a file. The name is this
+    // write's alone (the menu and the compile driver are two threads of one process, the home and
+    // the overlay two processes) and is not followed through a link: GammaShader is shared
+    // storage, and a planted link would have the write land on whatever it names.
     bool writeFile(const std::string& path, const std::string& data) override {
-        const std::string tmp = path + ".tmp." + std::to_string(static_cast<long>(getpid()));
-        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0664);
+        static std::atomic<unsigned> seq{0};
+        const std::string tmp = path + ".tmp." + std::to_string(static_cast<long>(getpid())) + "." +
+                                std::to_string(seq.fetch_add(1));
+        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, policy_.mode);
         if (fd < 0) return false;
         size_t done = 0;
         while (done < data.size()) {
@@ -77,9 +101,13 @@ class FileShadeIo : public thimsy::shade::ShadeIo {
             if (n <= 0) break;
             done += static_cast<size_t>(n);
         }
-        const bool ok = done == data.size() && close(fd) == 0;
-        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
-            if (done != data.size()) close(fd);
+        const bool wrote = done == data.size();
+        if (wrote && policy_.exact) {
+            fchmod(fd, policy_.mode);
+            fsync(fd);
+        }
+        const bool closed = close(fd) == 0;
+        if (!wrote || !closed || rename(tmp.c_str(), path.c_str()) != 0) {
             unlink(tmp.c_str());
             return false;
         }
@@ -110,11 +138,14 @@ class FileShadeIo : public thimsy::shade::ShadeIo {
     void setProperty(const char* key, const std::string& value) override { property_set(key, value.c_str()); }
 
     // No compiler here: the launcher treats it as Ended::NotStarted.
-    bool spawn(const thimsy::shade::CompileJob& job) override {
+    bool spawn(const CompileJob& job) override {
         (void)job;
         return false;
     }
+
+ private:
+    const FilePolicy policy_;
 };
 
-}  // namespace shadercompile
-}  // namespace nanolinux
+}  // namespace shade
+}  // namespace thimsy

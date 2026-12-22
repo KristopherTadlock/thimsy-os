@@ -29,7 +29,7 @@
 //     (D60firstboot: the games drive, the pack-ins, the index), which runs at boot whether or
 //     not the wizard is up. ready() is rcD having begun it (deferred-start), start() only notes
 //     the time, done() is the boot's first drive scan having happened (the signal the drive list
-//     waits for: the session's deferred-done key or rcD's breadcrumb), with no cap but a give-up
+//     waits for: the session's deferred-done key, not rcD's breadcrumb), with no cap but a give-up
 //     300 s after deferred-start (or after start() when rcD never began), the provisioning marks
 //     do nothing (there is no Android provisioning to mark), and the log is D60firstboot's
 //     user-facing step lines.

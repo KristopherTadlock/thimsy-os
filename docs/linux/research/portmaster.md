@@ -226,8 +226,8 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
   - with image paths relative to the ports folder, so no cover is copied;
   - with unknown tags and the user's own edits kept.
 
-  Nano reads that file for the `ports` system instead of `ES-DE/gamelists/ports/gamelist.xml`, so favourites and play counts of ports are in the image as well. With `PlatformBase` harbourmaster writes no gamelist [S21], so nothing fights the merge. pugwash's "refresh" markers [S18] can trigger Nano's rescan *(guess at the trigger: Nano rescans after a game exits anyway)*. This answers Q8.
-- **Nothing outside the image.** No folder under `ROMs/ports`, no `ES-DE/gamelists/ports` entries and no media are written for ports. No `noload.txt` is needed either [S33].
+  Nano reads that file for the `ports` system before `ES-DE/gamelists/ports/gamelist.xml`. *(As built, CU-W40-D10-4: `start` merges before the GUI and again after it. Nano reads `/roms/ports/gamelist.xml` first and ES-DE's `gamelists/ports/gamelist.xml` after it, so ES-DE's entry wins for a game both list. Nano only reads the ports' file: the favourites, hidden flags and play counts it saves go to the ES-DE folder's gamelist when that folder is its store, not into the image. The ports' covers are merged but not shown yet: Nano's covers come from its own scrape store.)* With `PlatformBase` harbourmaster writes no gamelist [S21], so nothing fights the merge. pugwash's "refresh" markers [S18] can trigger Nano's rescan *(guess at the trigger: Nano rescans after a game exits anyway)*. This answers Q8.
+- **Nothing outside the image.** PortMaster and the merge write no folder under `ROMs/ports`, no `ES-DE/gamelists/ports` entries and no media. *(As built: Nano's own edits of a port, a favourite or a play count, do go to `ES-DE/gamelists/ports/gamelist.xml`.)* No `noload.txt` is needed either [S33].
 
 ## 5. Card or image
 
@@ -324,7 +324,7 @@ OA-55 Q22 decides the rest, replacing OA-50: PortMaster is on the card with the 
 - **Q5, upstream:** whether to offer `PlatformThimsy` and Thimsy detection to PortMaster.
 - **Q6, filtering by device:** whether Nano hides or marks ports whose `reqs` exceed the device (for example `Ultra` on a 2 GB unit), or leaves that to PortMaster.
 - **Q7, space for PortMaster (from OA-50):** moot under OA-55 Q22: the image's room is the card's, so the data partition stays 256 MiB.
-- **Q8, the ports' gamelist:** answered by OA-55 Q22: with the ports on the card, in the image (`/storage/ports/gamelist.xml`), not in `ES-DE/gamelists/ports/`.
+- **Q8, the ports' gamelist:** answered by OA-55 Q22: with the ports on the card, in the image (`/storage/ports/gamelist.xml`), not in `ES-DE/gamelists/ports/` (as built: section 4; the user's edits made in Nano are in the latter).
 
 ## Sources
 
