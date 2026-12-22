@@ -39,7 +39,7 @@ done
 cmp <(cd "$S/shaders" && find . -type f | sort) \
   <(cd "$O"/build/seedlessds-*/app/src/main/assets/shaders && find . -type f | sort) || fail "the shaders differ"
 echo '--- what each package installed'
-grep -hE '^(seedlessds|yabasanshiro2),' "$O"/build/packages-file-list.txt "$O"/build/{seedlessds,yabasanshiro2}-*/.files-list*.txt 2>/dev/null | sort -u | head -100
+grep -hE '^(seedlessds|yabasanshiro2),' "$O"/build/packages-file-list.txt "$O"/build/{seedlessds,yabasanshiro2}-*/.files-list*.txt 2>/dev/null | sort -u | head -100 || true
 echo '--- under qemu: the programs load with the target folder'"'"'s own libraries'
 sudo apt-get install -y -q qemu-user-static >/dev/null
 for p in seedlessds yabasanshiro2; do
@@ -50,5 +50,5 @@ for p in seedlessds yabasanshiro2; do
 done
 echo '--- abort traps (brk) in seedlessds:'
 OD=$(ls "$O"/per-package/seedlessds/host/bin/aarch64-*-objdump | head -1)
-"$OD" -d "$O/build"/seedlessds-*/seedlessds 2>/dev/null | grep -c 'brk' || true
+"$OD" -d "$O/per-package/seedlessds/target/usr/bin/seedlessds" | grep -E "\sbrk\s" | sort | awk '{print $3,$4}' | sort | uniq -c || true
 exit $bad

@@ -1,3 +1,3 @@
 hash=no
 fetch=no
-build=["thimsy_v8_0_release"]
+build=["thimsy_v8_0_release","thimsy_v8_0"]
