@@ -347,7 +347,7 @@ android_folder() {
 	[ ! -L "$_a" ] || return 1
 	[ ! -d "$_a/Android" ] || return 0
 	[ ! -e "$_a/Android" ] && [ ! -L "$_a/Android" ] || return 1
-	mkdir -p "$_a/Android" && chown -h 1000:1000 "$_a/Android"
+	mkdir -p "$_a/Android" && "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_a/Android"
 }
 
 # The tree /data and the Android paths point into (IMPLEMENTATION B.5).
