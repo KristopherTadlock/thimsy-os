@@ -45,7 +45,7 @@ TEST(GameStoreKeys, WhatRunsInsideAGameReads) {
 }
 
 TEST(GameStoreKeys, NoRequestNoAccountNoNetwork) {
-    for (const char* key : {"sys.thimsy.request", "sys.thimsy.done", "sys.powerctl", "sys.thimsy.game.pid",
+    for (const char* key : {"sys.thimsy.session.request", "sys.thimsy.session.done", "sys.powerctl", "sys.thimsy.game.pid",
                             "sys.gammaos.nano.osk_req", "persist.thimsy.net.proxy", "persist.gammaos.nano.system_name",
                             "persist.gammaos.nano.ss_pass", "persist.gammaos.bfi", "persist.gammaos.shaderx",
                             "persist.sys.gammaeq", "persist.sys.gammaeq.", "persist.sys.gammaeqx", "persist.sys.spkr.x",
@@ -59,12 +59,12 @@ TEST(GameStore, StartCopiesTheKeysAndOnlyThose) {
     rig.svc.store().set("persist.gammaos.shader.enable", "1");
     rig.svc.store().set("persist.thimsy.net.proxy", "http://user:pass@proxy:1");
     rig.svc.store().set("sys.thimsy.audio.card", "1");
-    rig.svc.store().set("sys.thimsy.request", "1:poweroff");
+    rig.svc.store().set("sys.thimsy.session.request", "1:poweroff");
     rig.start(makeGameStoreModule());
     ASSERT_TRUE(rig.running("GameStore"));
     EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.gammaos.shader.enable=1\n");
     EXPECT_EQ(rig.svc.read(kRun + "sys.thimsy.audio.card"), "1");
-    EXPECT_FALSE(rig.svc.exists(kRun + "sys.thimsy.request"));
+    EXPECT_FALSE(rig.svc.exists(kRun + "sys.thimsy.session.request"));
 }
 
 TEST(GameStore, EveryoneMayReadItAndOnlyItsOwnerWrite) {
@@ -130,10 +130,10 @@ TEST(GameStore, ALaunchIsGivenItWithTheNewestValues) {
 TEST(GameStore, WhatIsWrittenThereNeverComesBack) {
     Rig rig;
     rig.start(makeGameStoreModule());
-    rig.svc.write(kRun + "sys.thimsy.request", "9:poweroff");
+    rig.svc.write(kRun + "sys.thimsy.session.request", "9:poweroff");
     rig.svc.write(gs::kPersistFile, "persist.gammaos.bfi.enable=1\n");
     rig.advance(1000);
-    EXPECT_EQ(rig.svc.store().get("sys.thimsy.request"), "");
+    EXPECT_EQ(rig.svc.store().get("sys.thimsy.session.request"), "");
     EXPECT_EQ(rig.svc.store().get("persist.gammaos.bfi.enable"), "");
     EXPECT_TRUE(rig.svc.requests.empty());
 }

@@ -17,6 +17,7 @@
 
 using namespace thimsy;
 using namespace thimsy::session;
+using sessionsys_test::FakeServices;
 using thimsy::padd::DeviceKind;
 using thimsy::padd::InputDeviceList;
 

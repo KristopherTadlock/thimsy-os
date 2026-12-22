@@ -452,7 +452,7 @@ TEST(LaunchViewDrive, AReadOnlyDriveStaysReadOnlyInItsSecondMount) {
 
 TEST(LaunchViewDrive, ADriveThatFailsKeepsItsMountAndTheGameStarts) {
     const std::string at = std::string(kStageRoot) + "/view-sda1";
-    for (const std::string& step : {"mount /dev/sda1", "owner " + at, "open " + at, "clone " + at, "set " + at}) {
+    for (const std::string& step : {std::string("mount /dev/sda1"), "owner " + at, "open " + at, "clone " + at, "set " + at}) {
         Bench b;
         b.info.push_back(mountOf(kDrive, "rw,idmapped", "ext4", "/dev/sda1"));
         b.t.failures = {{step, EINVAL}};

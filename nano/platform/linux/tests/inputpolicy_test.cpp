@@ -30,8 +30,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <cutils/properties.h>
@@ -151,7 +153,9 @@ TEST_F(InputPolicyTest, DevicesAreLeftAlone) {
 TEST_F(InputPolicyTest, TheOverlayLeavesPaddsPadsAlone) {
     auto device = [this](const char* event, const char* phys) {
         const std::string d = dir_ / (std::string("sys/class/input/") + event + "/device");
-        ASSERT_EQ(system(("mkdir -p '" + d + "'").c_str()), 0);
+        std::error_code ec;
+        std::filesystem::create_directories(d, ec);
+        ASSERT_FALSE(ec) << ec.message();
         FILE* f = fopen((d + "/phys").c_str(), "w");
         ASSERT_NE(f, nullptr);
         fprintf(f, "%s\n", phys);

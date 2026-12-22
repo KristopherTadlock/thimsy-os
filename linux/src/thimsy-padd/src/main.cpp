@@ -953,20 +953,20 @@ void Daemon::applyControl() {
 }
 
 void Daemon::publishDevices() {
-    InputDeviceList devices;
-    if (pad_) devices[pad_->sysName()] = DeviceKind::Pad;
-    if (keys_) devices[keys_->sysName()] = DeviceKind::Keys;
-    if (mouse_) devices[mouse_->sysName()] = DeviceKind::Mouse;
+    thimsy::padd::InputDeviceList devices;
+    if (pad_) devices[pad_->sysName()] = thimsy::padd::DeviceKind::Pad;
+    if (keys_) devices[keys_->sysName()] = thimsy::padd::DeviceKind::Keys;
+    if (mouse_) devices[mouse_->sysName()] = thimsy::padd::DeviceKind::Mouse;
     for (const auto& m : mirrors_) {
-        if (m && m->sink) devices[m->sink->sysName()] = DeviceKind::Pad;
+        if (m && m->sink) devices[m->sink->sysName()] = thimsy::padd::DeviceKind::Pad;
     }
-    const std::string text = inputDevicesText(devices);
+    const std::string text = thimsy::padd::inputDevicesText(devices);
     if (devicesWritten_ && text == devicesText_) return;
     thimsy::AtomicWriteOptions o;
     o.durable = false;  // tmpfs
     std::string err;
     if (!thimsy::makeDirs(opt_.inputDir) ||
-        !thimsy::writeFileAtomic(opt_.inputDir + "/" + kInputDevicesFile, text, o, &err)) {
+        !thimsy::writeFileAtomic(opt_.inputDir + "/" + thimsy::padd::kInputDevicesFile, text, o, &err)) {
         say("%s: can't write the list of devices: %s", opt_.inputDir.c_str(), err.empty() ? strerror(errno) : err.c_str());
         return;
     }

@@ -255,7 +255,7 @@ bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const Lau
         ctx.stageRoot + "/view-" + (slash == std::string::npos ? d.device : d.device.substr(slash + 1));
     int e = ctx.mounts.makeDir(at);
     if (e != 0) return fail(err, "make " + at + ": " + strerror(e));
-    e = ctx.mounts.mount(d.device, at, d.fs, flags | (d.readOnly ? MS_RDONLY : 0ul), "");
+    e = ctx.mounts.mount(d.device, at, d.fs, flags | (d.readOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul), "");
     if (e != 0) return fail(err, "second mount: " + std::string(strerror(e)));
     unsigned uid = 0, gid = 0;
     int ns = -1;
@@ -330,7 +330,8 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         PreparedViews::Tree t;
         t.path = v.path;
         if (v.access != ViewAccess::Hidden) {
-            const unsigned long flags = kViewFlags | (v.access == ViewAccess::ReadOnly ? MS_RDONLY : 0ul);
+            const unsigned long ro = v.access == ViewAccess::ReadOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul;
+            const unsigned long flags = kViewFlags | ro;
             e = viewOf(ctx.sys, v.path, ns, flags, &t.fd);
             if (e != 0) return refuse(v.path + ": " + strerror(e));
         }
