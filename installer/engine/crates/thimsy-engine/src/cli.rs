@@ -559,8 +559,8 @@ fn dispatch(
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library
                 // re-adopted at its own extent, and the BL31 swap.
-                let mut disk = std::fs::File::open(&drive)
-                    .map_err(|e| sdcard::open_failed(&drive, &e))?;
+                let mut disk =
+                    std::fs::File::open(&drive).map_err(|e| sdcard::open_failed(&drive, &e))?;
                 // The handle must be the drive that was checked, as on
                 // the real write path.
                 #[cfg(unix)]
