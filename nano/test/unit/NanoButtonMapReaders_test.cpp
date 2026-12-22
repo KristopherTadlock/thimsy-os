@@ -72,7 +72,10 @@ std::string decodeName(const std::string& n) {
 void copyTree(const std::string& from, const std::string& to) {
     mkdir(to.c_str(), 0755);
     DIR* d = opendir(from.c_str());
-    if (!d) return;
+    if (!d) {
+        ADD_FAILURE() << "no fixture folder " << from;   // else an empty root, which reads as "defaults"
+        return;
+    }
     while (dirent* e = readdir(d)) {
         const std::string n = e->d_name;
         if (n == "." || n == "..") continue;
@@ -84,6 +87,8 @@ void copyTree(const std::string& from, const std::string& to) {
         } else if (S_ISREG(st.st_mode)) {
             std::ifstream in(src, std::ios::binary);
             std::ofstream(dst, std::ios::binary) << in.rdbuf();
+            struct stat got;
+            if (stat(dst.c_str(), &got) != 0 || got.st_size != st.st_size) ADD_FAILURE() << "cannot copy " << src;
         }
     }
     closedir(d);
@@ -111,7 +116,10 @@ std::string realDir(const nanotest::TempDir& t) {
 void writeFile(const std::string& path, const std::string& text) {
     for (size_t i = 1; i < path.size(); i++)
         if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
-    std::ofstream(path, std::ios::binary) << text;
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+    f.close();
+    if (!f) ADD_FAILURE() << "cannot write " << path;
 }
 
 PadModel cube(bool gammapad = false, bool swap = false) {
@@ -1963,6 +1971,8 @@ TEST(ButtonMapYabaSanshiro2, ByPositionThroughGammapad) {
         SCOPED_TRACE(swap ? "swap" : "no swap");
         const PadModel pad = cube(true, swap);
         const MapResult r = build(env("yaba2/owner", gammapadDev()), yabaGame(), pad, cat());
+        const auto keys = rows(r, pad);
+        for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-z"}) EXPECT_EQ(1u, keys.count(id)) << id;
         for (const auto& row : r.rows) {
             if (row.consoleId == "btn-a") EXPECT_EQ((std::vector<Phys>{swap ? Phys::East : Phys::South}), row.phys);
             if (row.consoleId == "btn-b") EXPECT_EQ((std::vector<Phys>{swap ? Phys::South : Phys::East}), row.phys);
