@@ -7,7 +7,8 @@
 # device, as cards/<id>/genimage.cfg: the board's file with the GPT GUIDs
 # pinned for this release and device added (tools/card_image.py cfg, OA-9),
 # with cards/<id>/ as its --inputpath: the device's own files are there
-# already (rootfs.erofs, data.ext4, info.vfat, and boot.img on FIT families);
+# already (rootfs.erofs, data.ext4, info.vfat, and boot.img on FIT families),
+# all of this build, since 10-erofs.sh empties the folder;
 # every other file the cfg names (idbloader.img, u-boot.itb) is linked in
 # from cards/.family/ (the family's steps) or BINARIES_DIR. The image the
 # cfg writes is renamed thimsy-<id>.img in BINARIES_DIR, with a .bmap when

@@ -569,7 +569,12 @@ docker run --rm --platform "$PLATFORM" \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
     cmake >/dev/null
   B="/build/buildroot-$BR_VERSION"
-  [ -d "$B" ] || tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build
+  if [ ! -d "$B" ]; then
+    # Unpacked beside its name first: a cut extraction is never taken for the tree.
+    rm -rf /build/.unpack && mkdir /build/.unpack
+    tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build/.unpack
+    mv "/build/.unpack/buildroot-$BR_VERSION" "$B"
+  fi
   O="/build/$OUT_NAME"
   [ "$CLEAN" = 0 ] || rm -rf "$O"
   # Seen by the post-build and post-image scripts (20-build-props.sh, card.sh).
@@ -653,6 +658,15 @@ docker run --rm --platform "$PLATFORM" \
     mkdir -p "$O/images"
     printf "sha=%s\nversion=%s\ntarget=%s\npublish=%s\ndirty=%s\n" "$THIMSY_GIT_SHA" \
       "$THIMSY_VERSION" "$TARGET" "$PUBLISH" "$THIMSY_DIRTY" >"$O/images/$STAMP_NAME"
+  fi
+  # What an earlier build left there (another version's files) goes first; the
+  # logs stay. --publish emptied it before this run.
+  if [ -n "${THIMSY_DEVICES:-}" ]; then
+    for d in $THIMSY_DEVICES; do
+      rm -rf "/images/cards/$d" /images/thimsy-linux-*"-$d.update.tar"
+    done
+  elif [ "$PUBLISH" = 0 ]; then
+    find /images -mindepth 1 -maxdepth 1 ! -name "*.log" -exec rm -rf {} +
   fi
   cp -r --sparse=never "$O"/images/. /images/
   [ ! -d "$O/legal-info" ] || cp -r "$O/legal-info" /images/

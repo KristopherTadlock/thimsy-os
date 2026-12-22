@@ -579,6 +579,40 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertEqual((self.rig.bin / "cards/anbernic-rg-arc-d/genimage.cfg").read_bytes(),
                          cfg)
 
+    def test_a_rebuilt_part_reaches_the_card(self) -> None:
+        """The card folder kept the first build's u-boot.itb, so a rebuilt U-Boot never reached
+        the card or the update file."""
+        self.run_ok("hw", "--family=rk3566")
+        blob = b"RKNS".ljust(PAD, b"\0") + b"\xd0\x0d\xfe\xed" + b"\x07" * 50000
+        (self.rig.bin / "u-boot-rockchip.bin").write_bytes(blob)
+        self.run_ok("hw", "--family=rk3566")
+        card = json.loads((self.rig.bin / "thimsy-anbernic-rg-arc-d.img").read_text())
+        self.assertEqual(card["inputs"]["u-boot.itb"]["sha256"], hashlib.sha256(blob[PAD:]).hexdigest())
+        upd = self.rig.bin / ("thimsy-linux-%s-anbernic-rg-arc-d.update.tar" % RELEASE)
+        with tarfile.open(str(upd)) as tar:
+            self.assertEqual(tar.extractfile("uboot.itb").read(), blob[PAD:])
+
+    def test_a_failed_build_leaves_no_older_card(self) -> None:
+        """Only this build's devices: another one's card stays."""
+        self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s")
+        self.run_ok("hw", "--family=rk3566", THIMSY_VERSION="1.1.0")
+        r = self.run1("hw", "--family=rk3566", FAKE_EROFS_BYTES=str(1024 ** 3 + 4096))
+        self.assertNotEqual(r.returncode, 0)
+        left = sorted(p.name for p in self.rig.bin.glob("thimsy-*"))
+        self.assertEqual(left, ["thimsy-anbernic-rg-arc-s.img",
+                                "thimsy-linux-%s-anbernic-rg-arc-s.update.tar" % RELEASE])
+
+    def test_idbloader_without_its_magic_stops_the_build(self) -> None:
+        (self.rig.bin / "u-boot-rockchip.bin").write_bytes(b"\0" * PAD + b"itb" * 100)
+        r = self.run1("hw", "--family=rk3566")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("idbloader.img does not start with RKNS", r.stdout)
+
+    def test_unknown_option_stops_the_build(self) -> None:
+        r = self.run1("hw", "--family=rk3566", "--teir-dir=/x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unknown option '--teir-dir=/x'", r.stdout)
+
     def test_release_changes_the_guids(self) -> None:
         """OA-9: the GUIDs follow the release; with no THIMSY_VERSION and no build.props,
         card_release's last resort is 0.0.0-dev, as 20-build-props.sh's."""
