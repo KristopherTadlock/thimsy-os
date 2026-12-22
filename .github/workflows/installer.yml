@@ -8,7 +8,7 @@ on:
     # mods/nano-systems.txt generates installer/catalog/systems.yaml.
     paths: ["installer/**", ".github/workflows/installer.yml", "scripts/pactool.py", "scripts/lptool.py", "mods/nano-systems.txt"]
   pull_request:
-    paths: ["installer/**", ".github/workflows/installer.yml", "mods/nano-systems.txt"]
+    paths: ["installer/**", ".github/workflows/installer.yml", "scripts/pactool.py", "scripts/lptool.py", "mods/nano-systems.txt"]
   workflow_dispatch:
 
 # Read-only token: nothing here pushes, comments or releases.
@@ -386,7 +386,9 @@ jobs:
           path: installer/app/dl/tools
       - name: Package
         run: |
-          VER=$(grep '^version' ../engine/Cargo.toml | head -1 | cut -d'"' -f2)
+          # With the test number (0.1.0-test22), so two tests' downloads differ.
+          VER=$(sed -n 's/^pub const INSTALLER_VERSION: &str = "\(.*\)";.*$/\1/p' ../engine/crates/thimsy-engine/src/lib.rs)
+          [ -n "$VER" ] || { echo "::error::no INSTALLER_VERSION in lib.rs"; exit 1; }
           case "$RUNNER_OS" in
             Linux) APP=build/linux/x64/release/bundle; OUT=ThimsyInstaller-$VER-linux-x64.tar.gz ;;
             Windows) APP=build/windows/x64/runner/Release; OUT=ThimsyInstaller-$VER-windows-x64.zip ;;
@@ -397,7 +399,7 @@ jobs:
           mkdir -p "$ENG/tools"
           cp dl/engine/* "$ENG/" && cp -R dl/tools/. "$ENG/tools/"
           chmod +x "$ENG"/thimsy-installer* "$ENG"/tools/* 2>/dev/null || true
-          cp ../../LICENSE ../../NOTICE "$ENG/" 2>/dev/null || true
+          cp ../../LICENSE ../../NOTICE "$ENG/"
           # Everything the engine runs must be there and executable.
           X=""; [ "$RUNNER_OS" = Windows ] && X=.exe
           need=("$ENG/thimsy-installer$X" "$ENG/tools/spd_dump$X")

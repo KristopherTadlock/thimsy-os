@@ -1,3 +1,9 @@
+Thimsy Installer's changes to spd_dump, on top of
+https://github.com/ilyakurdyukov/spreadtrum_flash (Unlicense) at commit
+3d0582579f3521f35a4937b2e871312e4dd6c308 (SPD_DUMP_COMMIT in
+.github/workflows/installer.yml, which applies this). What they do is in
+installer/README.md.
+
 diff --git a/spd_dump.c b/spd_dump.c
 index f8ba370..f139022 100644
 --- a/spd_dump.c
