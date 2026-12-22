@@ -26,7 +26,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -137,17 +136,9 @@ bool padCodesAt(const std::string& node, PadCodes* out) {
 }
 
 std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::string>& playerValues) {
-    // "<vid>:<pid>::<name>" (bmap::parseDeviceId's shape, parsed here so this file does not
-    // pull NanoButtonMap.cpp into the platform test).
-    const size_t a = bmapDev.find(':');
-    const size_t b = a == std::string::npos ? a : bmapDev.find(':', a + 1);
-    const size_t c = b == std::string::npos ? b : bmapDev.find(':', b + 1);
-    if (c == std::string::npos) return std::string();
+    // "<vid>:<pid>::<name>", as Nano's own reader takes it: a malformed key names no pad.
     android::bmap::DeviceId dev;
-    dev.vendor = static_cast<int>(std::strtol(bmapDev.substr(0, a).c_str(), nullptr, 16));
-    dev.product = static_cast<int>(std::strtol(bmapDev.substr(a + 1, b - a - 1).c_str(), nullptr, 16));
-    dev.name = bmapDev.substr(c + 1);
-    if (dev.name.empty()) return std::string();
+    if (!android::bmap::parseDeviceId(bmapDev, &dev) || dev.name.empty()) return std::string();
     for (const std::string& v : playerValues) {
         // "<event node> <vid>:<pid> <name>"
         const size_t a = v.find(' ');
@@ -157,8 +148,8 @@ std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::st
         const std::string ids = v.substr(a + 1, b - a - 1);
         const size_t colon = ids.find(':');
         if (colon == std::string::npos) continue;
-        const int vendor = static_cast<int>(std::strtol(ids.substr(0, colon).c_str(), nullptr, 16));
-        const int product = static_cast<int>(std::strtol(ids.substr(colon + 1).c_str(), nullptr, 16));
+        const int vendor = android::bmap::parseHex(ids.substr(0, colon));
+        const int product = android::bmap::parseHex(ids.substr(colon + 1));
         if (vendor != dev.vendor || product != dev.product) continue;
         const std::string name = v.substr(b + 1);
         if (name.compare(0, dev.name.size(), dev.name) != 0) continue;

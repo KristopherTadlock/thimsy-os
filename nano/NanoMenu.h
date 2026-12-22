@@ -190,6 +190,19 @@ enum NdsSfxId { NDS_SFX_NAV = 0, NDS_SFX_LAUNCH, NDS_SFX_SET_NAV, NDS_SFX_SET_BA
 enum MinimaSfxId { MIN_SFX_CURSOR = 0, MIN_SFX_OK, MIN_SFX_BACK, MIN_SFX_DRILL, MIN_SFX_ERROR,
                    MIN_SFX_COUNT };
 
+// What an overlay launch over a running app writes of its own game (or that it has none), kept with the
+// launch and written as it goes ahead, not at the pick (NanoMenu::overlayLaunchCommand): a launch that waits,
+// is refused, or ends with the old game leaves the old game's record and Quick Resume prime, still true.
+struct OverlayLaunchKeys {
+    // The record of what runs, for the button map over it (setLaunchGame): None leaves what is there.
+    enum class Record { None, App, Game } record = Record::None;
+    std::string system, rom, core;   // a game's ROM folder, launched file and core path ("" standalone)
+    // Quick Resume: Set primes this game (rom, core and its name), Clear drops an older prime, Leave
+    // writes nothing (an app).
+    enum class Prime { Leave, Clear, Set } prime = Prime::Leave;
+    std::string qrName;
+};
+
 class NanoMenu : public Thread, public IBinder::DeathRecipient {
 public:
     NanoMenu();
@@ -1477,10 +1490,14 @@ private:
     // discIndex: a multi-disc game's RetroArch disc index file (discLaunchFile), written again there
     // too: RetroArch saves its own when it closes, over the one written for this launch.
     using DiscIndexWrite = nanodiscs::LdciWrite;
+    // keys: this launch's record and Quick Resume prime (OverlayLaunchKeys).
+    using LaunchKeys = OverlayLaunchKeys;
     void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game = false,
                               const std::string& arcadeCore = std::string(),
                               const std::string& arcadeRom = std::string(),
-                              const DiscIndexWrite& discIndex = DiscIndexWrite());
+                              const DiscIndexWrite& discIndex = DiscIndexWrite(),
+                              const LaunchKeys& keys = LaunchKeys());
+    void overlayPrimeResume(const LaunchKeys& keys);   // writes keys.prime (the launch's worker)
     // The app under the overlay before another launch takes the screen (NanoLaunchGuard decides: resume,
     // ESC + wait then force-stop, force-stop at once, or leave it running). FROM_PROPS: OLD is the app the
     // framework says is running, not the overlay's own record (it may be gone: nothing is waited for).
@@ -7560,6 +7577,7 @@ private:
     std::vector<std::string> mEmuMovingPkgs;   // the packages whose files this Nano's move moves (until it ends)
     struct QueuedLaunch {
         std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; DiscIndexWrite discIndex;
+        LaunchKeys keys;
     };
     QueuedLaunch mLaunchQueued;                // the overlay launch waiting (emuMoveWaitTick starts it)
     bool mEmuWaitShown = false;                // the look after a game's move shows its progress (a launch waited, or slow)

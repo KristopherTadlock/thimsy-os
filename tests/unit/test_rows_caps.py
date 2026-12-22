@@ -112,11 +112,24 @@ class RowGates(util.TestCase):
         self.assertIn('mQuickResumeEnabled = menurows::quickResumeOn(v == "1" || v == "true", mRowCaps);',
                       self.menu)
         system = read(SYSTEM)
+        # RetroArch's re-affirm (powerhold::shutdownExit's rearm) and drastic-nano's.
+        self.assertIn('            menurows::quickResumeOn(property_get_bool("persist.gammaos.nano.quick_resume", true), '
+                      'mRowCaps));\n', system)
+        self.assertIn('if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "1");', system)
         self.assertEqual(system.count('if (resumePower && menurows::quickResumeOn(\n'
                                       '                property_get_bool("persist.gammaos.nano.quick_resume", true), '
-                                      'mRowCaps)) {'), 2)
+                                      'mRowCaps)) {'), 1)
         self.assertNotIn('resumePower &&\n            property_get_bool("persist.gammaos.nano.quick_resume"',
                          system)
+
+    def test_the_linux_launcher_asks_the_same_rule(self):
+        """RetroArch's auto save on Linux follows the switch through quickResumeOn too: with no
+        Cap::QuickResume a stored "on" gives no launch the auto save state."""
+        launcher = read(os.path.join(util.ROOT, "nano", "platform", "linux", "Launcher.cpp"))
+        self.assertIn('kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";', launcher)
+        self.assertEqual(launcher.count("kQuickResumeKey"), 2)   # its name and the one read
+        at = launcher.index("get_bool(kQuickResumeKey")
+        self.assertIn("menurows::quickResumeOn(", launcher[at - 120:at])
 
     def test_keep_running_row_and_readers(self):
         """addKeepAlive offers nothing without Cap::KeepRunning, and backgroundHas answers false

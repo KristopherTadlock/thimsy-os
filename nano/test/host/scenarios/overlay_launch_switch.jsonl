@@ -67,7 +67,11 @@
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 15000}
 {"expect_no_event": {"ev": "sys", "call": "overlayLaunch giveUp org.ppsspp.ppsspp"}}
 # 5. A refused close (Linux: the stage took no `close keep`): nothing starts, "It is still running.",
-# and the game is still held under the menu, so the menu's close resumes it.
+# and the game is still held under the menu, so the menu's close resumes it. The record of what runs is
+# still the old app's (PPSSPP on its own menu: no game), and Quick Resume's prime is what it was: the
+# last game started, not the one refused.
+{"expect_prop": {"key": "persist.gammaos.nano.qr_rom", "equals": "/storage/1234-ABCD/ROMs/snes/Second Game.sfc"}, "within_ms": 5000, "note": "primed as step 3's game started; an app leaves it"}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_game", "equals": ""}, "within_ms": 5000}
 {"set_prop": {"sys.thimsy.host.overlay_launch_close": "refused", "sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 10000}
 {"wait_ms": 500}
@@ -78,6 +82,11 @@
 {"feed": [{"press": "A"}], "note": "First Game"}
 {"expect": {"event": {"ev": "sys", "call": "overlayLaunch closeForSwitch refused"}}, "within_ms": 15000}
 {"wait_ms": 1000}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_rom", "equals": "/storage/1234-ABCD/ROMs/snes/Second Game.sfc"}}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_game", "equals": ""}, "note": "First Game's record was taken back"}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_system", "equals": ""}}
+{"expect_prop": {"key": "sys.gammaos.nano.killing", "equals": "0"}}
 {"feed": [{"press": "B"}], "note": "the message away"}
 {"wait_ms": 300}
 {"feed": [{"press": "B"}], "note": "Back closes the menu"}

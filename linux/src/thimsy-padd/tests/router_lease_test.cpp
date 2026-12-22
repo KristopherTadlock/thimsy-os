@@ -189,6 +189,25 @@ TEST(RouterLease, WithNoTapClientASummonLeavesThePadToTheGame) {
     EXPECT_FALSE(a.host.called("intercept on"));
 }
 
+// The function button pressed under the menu and still held when it closes makes no chord over the game: R1
+// reaches the game and saves nothing.
+TEST(RouterLease, AFunctionHoldFromUnderTheMenuLeavesTheGameItsButtons) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
+    a.fn(1, 100);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 200 * kMs));
+    a.host.calls.clear();
+    a.key(a.buttons, BTN_TR, 1, 300);
+    a.key(a.buttons, BTN_TR, 0, 350);
+    a.fn(0, 400);
+    EXPECT_TRUE(a.host.called("pad BTN_TR 1"));
+    EXPECT_TRUE(a.host.called("pad BTN_TR 0"));
+    for (const std::string& c : a.host.calls) {
+        EXPECT_NE(c.compare(0, 6, "stage "), 0) << c;    // no hotkey's verb
+        EXPECT_NE(c.compare(0, 7, "summon "), 0) << c;   // nor a menu
+    }
+}
+
 TEST(RouterLease, TheLastHoldersCloseTurnsInterceptOff) {
     Arc a;
     EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 10 * kMs));

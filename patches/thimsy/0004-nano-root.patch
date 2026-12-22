@@ -5345,10 +5345,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..a50cea075b1
+index 00000000000..38d5ddab3ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1138 @@
+@@ -0,0 +1,1147 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5654,10 +5654,14 @@ index 00000000000..a50cea075b1
 +    // be read. May block (the firmware runs `settings get`); not on the render thread after boot.
 +    virtual int savedBrightness() = 0;
 +
-+    // prepareShutdown()'s last step, after the running game was asked to save and quit: `action`
-+    // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
-+    // has). Returns at once; the platform carries it out.
++    // prepareShutdown()'s last step, after the running game was asked to save and quit (or not, where
++    // powerActionClosesGame): `action` is "reboot" or "shutdown" (also "safemode", and "recovery" and
++    // "android", which only the firmware has). Returns at once; the platform carries it out.
 +    virtual void powerAction(const char* action) = 0;
++    // The platform's power action closes the running game itself, with its save, before the power goes.
++    // The firmware: false; prepareShutdown sends the exit key and waits. Linux: true; the session's
++    // orderly shutdown runs the stage's close ladder, and nothing there delivers an Android key.
++    virtual bool powerActionClosesGame() { return false; }
 +
 +    // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
 +    // wait; the USB-C and dock looks call them about once a second.
@@ -6002,6 +6006,11 @@ index 00000000000..a50cea075b1
 +    // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
 +    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
 +    virtual bool quickResumeReady(const std::string& rom) = 0;
++    // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
++    // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
++    // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own
++    // settings load it there.
++    virtual void quickResumeStarting() = 0;
 +};
 +// --- end Boot ------------------------------------------------------------------------------------
 +
@@ -6489,10 +6498,10 @@ index 00000000000..a50cea075b1
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
 new file mode 100644
-index 00000000000..4f8d6a947d0
+index 00000000000..b46c41bc4e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,77 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6511,8 +6520,8 @@ index 00000000000..4f8d6a947d0
 +
 +// What a power hold the platform reports (nanoplat::Power::takePowerHold, parity plan item 5) does,
 +// at the home and over a game. Pure: no property read and no platform call, so the host unit tests
-+// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks homeAction,
-+// NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
++// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks
++// homePowerMenu, NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
 +//
 +// The rules are Android's: PhoneWindowManager toggles the overlay over an app on a power hold, and
 +// on the overlay or wallpaper home it sends the "powermenu" nav hook, which opens Quick Menu > Power
@@ -6547,6 +6556,25 @@ index 00000000000..4f8d6a947d0
 +// (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
 +inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
 +    return taken && !overlayMode && !promptUp && menuOn;
++}
++
++// What Nano's own shutdown (NanoMenuSystem.cpp's prepareShutdown, Quick Menu > Power) does about a
++// running RetroArch game before the power action.
++struct ShutdownExit {
++    bool keepPrime = false;  // shutting_down=1, so the game's end does not clear its Quick Resume prime
++    bool rearm = false;      // the running game's prime is armed again
++    bool sendKey = false;    // the exit key is sent, and its save and quit waited for
++};
++// running: a RetroArch game runs. platformCloses: the power action closes it itself, with its save
++// (Power::powerActionClosesGame; Linux), and no exit key could reach it. restart: a reboot or a power
++// off (the next boot resumes), not safe mode or the like. quickResume: the switch and the Cap.
++inline ShutdownExit shutdownExit(bool running, bool platformCloses, bool restart, bool quickResume) {
++    ShutdownExit e;
++    if (!running) return e;
++    e.keepPrime = true;
++    e.rearm = restart && quickResume;
++    e.sendKey = !platformCloses;
++    return e;
 +}
 +
 +}  // namespace powerhold
@@ -7192,10 +7220,10 @@ index 00000000000..f6546056999
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.h b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
 new file mode 100644
-index 00000000000..abbc3c71759
+index 00000000000..6f37898a82f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7277,6 +7305,17 @@ index 00000000000..abbc3c71759
 +    std::string key, arg;  // the notice
 +    int64_t durationMs = 0;
 +};
++// The one notice that is about the start of the Nano that reads it: thimsy-session writes launch_failed
++// as it starts the home again after a switch whose next game never started, so the home finds it already
++// there. kToastStartProp holds the generation of the last one shown, so a later start does not say it
++// again.
++constexpr const char* kLaunchFailedKey = "launch_failed";
++constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
++// Whether a banner found at the first look is shown: only that notice, by the home, once. Anything else
++// there is from before.
++inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastShown) {
++    return !overlay && b.notice && b.key == kLaunchFailedKey && std::to_string((long long)b.gen) != lastShown;
++}
 +// sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 +bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 +
@@ -17586,7 +17625,7 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..14837994e36
+index 00000000000..b53c8b1e73e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 @@ -0,0 +1,4404 @@
@@ -21037,7 +21076,7 @@ index 00000000000..14837994e36
 +    mLaunchQueued = QueuedLaunch();
 +    mShowLaunchBusy = false;
 +    ALOGI("overlay: %s starts now (it waited for emulator files)", q.pkg.c_str());
-+    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex);
++    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex, q.keys);
 +}
 +
 +// A move of emulator files running in this Nano or the other (it holds kEmuMoveLock).
@@ -23575,10 +23614,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..8a72f84e0da
+index 00000000000..ee0e4f8d88b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,643 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24192,24 +24231,19 @@ index 00000000000..8a72f84e0da
 +    return -1;
 +}
 +
++void applyImageDefault(const ImageDefault& d, SeededLaunch* out) {
++    out->libretro = !d.coreSo.empty();
++    out->coreSo = d.coreSo;
++    out->packageName = out->launchPkg = out->libretro ? std::string() : d.package;
++    out->launchIntent = out->libretro ? std::string() : d.intent;
++    out->launchArgs.clear();
++}
++
 +void takeImageDefaults(std::vector<SeededLaunch>* systems,
 +                       const std::map<std::string, ImageDefault>& defaults) {
 +    for (SeededLaunch& s : *systems) {
 +        const auto it = findImageDefault(defaults, s.romDir, s.id);
-+        if (it == defaults.end()) continue;
-+        if (!it->second.coreSo.empty()) {
-+            s.libretro = true;
-+            s.coreSo = it->second.coreSo;
-+            s.packageName.clear();
-+            s.launchPkg.clear();
-+            s.launchIntent.clear();
-+        } else {
-+            s.libretro = false;
-+            s.coreSo.clear();
-+            s.packageName = s.launchPkg = it->second.package;
-+            s.launchIntent = it->second.intent;
-+        }
-+        s.launchArgs.clear();   // the seed player's arguments belong to its emulator
++        if (it != defaults.end()) applyImageDefault(it->second, &s);
 +    }
 +}
 +
@@ -24229,10 +24263,10 @@ index 00000000000..8a72f84e0da
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..15a25f3f20c
+index 00000000000..9e94e161126
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24396,6 +24430,11 @@ index 00000000000..15a25f3f20c
 +    std::string launchIntent;
 +    std::string launchArgs;
 +};
++
++// An image default as launch fields: a core, or an app with its intent. The other kind's fields and the
++// extra arguments (they belong to the emulator that was there) are cleared. The one place that writes
++// them, for takeImageDefaults and NanoMenu::emuDefaultFields.
++void applyImageDefault(const ImageDefault& d, SeededLaunch* out);
 +
 +// parity-02: seeded systems start with the image's default emulator, not the
 +// seed file's player (Android's list seeds GBA with gpsp where Linux's light
@@ -29472,12 +29511,186 @@ index 00000000000..cfb3f959f72
 +
 +}  // namespace nanotouchviz
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerGate.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerGate.h
+new file mode 100644
+index 00000000000..4f2900d38db
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerGate.h
+@@ -0,0 +1,168 @@
++/* SPDX-License-Identifier: Apache-2.0 OR MIT
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Analog triggers: the one point where a pull is a press, and what a trigger pulled during a hotkey chord
++ * does (docs/linux/design/parity-10-padd-triggers.md; HOTKEYS.md item 7, the owner's decision of
++ * 2026-12-16). thimsy-padd's core/TriggerGate and Nano's NanoTriggerKeys.h use it (OA-72, OA-73), and
++ * gammapad can take it in place of its own gate after the AOSP job (TODO.md).
++ *
++ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Written from
++ * padd's gate and the documented rules. Header only, plain C++17, no kernel or Android headers, no global
++ * state. Held to test/fixtures/triggergate/cases.json by Nano's NanoTriggerGate_test and padd's
++ * trigger_gate_test.
++ */
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace nanotrig {
++
++// The press and release points of an axis from MIN to MAX: a pull of at least pressPoint (half the travel)
++// presses, a value below releasePoint (three eighths) lets go.
++constexpr int pressPoint(int min, int max) {
++    return (int)(min + ((int64_t)max - min + 1) / 2);
++}
++constexpr int releasePoint(int min, int max) {
++    return (int)(min + ((int64_t)max - min + 1) * 3 / 8);
++}
++
++// Whether a trigger is pressed at VALUE, pressed before or not (DOWN).
++constexpr bool pressed(bool down, int value, int press, int release) {
++    return down ? value >= release : value >= press;
++}
++
++// The two triggers of one pad (0 left, 1 right), each on a scale from 0 to its max.
++//
++// A side with no key of its own (keySent false: an axis alone) sends a key edge for the hotkey layer at the
++// press point and at the release point. While a trigger chord is on (setChord: the function button, or the
++// chord button, held over a game) a trigger the chord took reads 0 for the game. One already held when the
++// chord started stays the game's until it is let go; from then on the chord has it. One still pulled when
++// the chord ends stays held back until it is let go, so the game never sees the tail of a hotkey pull.
++class ChordGate {
++public:
++    struct SideConfig {
++        bool present = false;   // the pad has this trigger axis
++        bool keySent = false;   // and sends a key for it itself: no edge is made
++        int max = 255;          // the axis at full pull (0 at rest)
++    };
++    // What one call changed: a side's key edge (+1 pressed, -1 let go, 0 none).
++    struct Edges {
++        int side[2] = {0, 0};
++    };
++
++    // Clears both sides' state and the chord.
++    void configure(const SideConfig& left, const SideConfig& right) {
++        mSide[0] = Side();
++        mSide[1] = Side();
++        mSide[0].cfg = left;
++        mSide[1].cfg = right;
++        mChord = false;
++    }
++
++    // Side T's axis reads VALUE. output(t) is then what games see. Nothing for a side the pad lacks.
++    Edges onAxis(int t, int value) {
++        Edges e;
++        Side& s = side(t);
++        if (!s.cfg.present) return e;
++        s.value = std::max(0, std::min(s.cfg.max, value));
++        const int release = releasePoint(0, s.cfg.max);
++        s.held = pressed(s.held, s.value, pressPoint(0, s.cfg.max), release);
++        if (s.value < release) {
++            s.quiet = false;
++            if (s.passThrough) {
++                s.passThrough = false;       // let go during the chord: from here the chord has it
++                if (mChord) s.blocked = true;
++            } else if (!mChord) {
++                s.blocked = false;           // the tail of a chord's pull, let go at last
++            }
++        }
++        if (!s.cfg.keySent && !s.quiet && s.held != s.keyDown) {
++            s.keyDown = s.held;
++            e.side[index(t)] = s.held ? 1 : -1;
++        }
++        return e;
++    }
++
++    // The chord starts or ends. Compare output() before and after for what games see change.
++    void setChord(bool on) {
++        if (on == mChord) return;
++        mChord = on;
++        for (Side& s : mSide) {
++            if (!s.cfg.present) continue;
++            if (on) {
++                // Held from before, and the game's then (not still held back from an earlier chord): the
++                // game's until let go. Anything else is the chord's.
++                s.passThrough = s.held && !s.blocked;
++                s.blocked = !s.passThrough;
++            } else {
++                s.passThrough = false;
++                s.blocked = s.blocked && s.value >= releasePoint(0, s.cfg.max);
++            }
++        }
++    }
++
++    // Just after the chord came on: side T was not the game's then (its key was the hotkey layer's), so it
++    // is the chord's, not let through as held from before. Nothing for a side not let through.
++    void claim(int t) {
++        Side& s = side(t);
++        if (!s.cfg.present || !mChord || !s.passThrough) return;
++        s.passThrough = false;
++        s.blocked = true;
++    }
++
++    // A trigger at VALUE when its pad is taken: held from before if it is pressed (a chord already on lets
++    // it through until it is let go), and its key is not sent until it is let go and pulled again.
++    void adopt(int t, int value) {
++        Side& s = side(t);
++        if (!s.cfg.present) return;
++        s.value = std::max(0, std::min(s.cfg.max, value));
++        s.held = s.value >= pressPoint(0, s.cfg.max);
++        s.keyDown = false;
++        s.quiet = s.held;
++        s.passThrough = mChord && s.held;
++        s.blocked = mChord && !s.passThrough;
++    }
++
++    // The pad went away: the keys still down are let go, and not sent again until their trigger is let go
++    // and pulled again.
++    Edges releaseKeys() {
++        Edges e;
++        for (int t = 0; t < 2; ++t) {
++            Side& s = mSide[t];
++            if (!s.keyDown) continue;
++            s.keyDown = false;
++            s.quiet = true;
++            e.side[t] = -1;
++        }
++        return e;
++    }
++
++    bool chord() const { return mChord; }
++    bool present(int t) const { return side(t).cfg.present; }
++    // Games do not see this trigger's value now.
++    bool blocked(int t) const { return side(t).blocked; }
++    // Its key edge is down now.
++    bool keyDown(int t) const { return side(t).keyDown; }
++    // The value games see for it now.
++    int output(int t) const { return side(t).blocked ? 0 : side(t).value; }
++
++private:
++    struct Side {
++        SideConfig cfg;
++        int value = 0;             // the last value, 0 to max
++        bool held = false;         // past the press point, until below the release point
++        bool blocked = false;      // the chord, or its tail, has it
++        bool passThrough = false;  // held when the chord started: the game's until let go
++        bool keyDown = false;
++        bool quiet = false;        // adopted or taken back: no key until let go
++    };
++    static int index(int t) { return t == 1 ? 1 : 0; }
++    Side& side(int t) { return mSide[index(t)]; }
++    const Side& side(int t) const { return mSide[index(t)]; }
++
++    Side mSide[2];
++    bool mChord = false;
++};
++
++}  // namespace nanotrig
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h
 new file mode 100644
-index 00000000000..60848246e41
+index 00000000000..246995b76a7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,296 @@
 +// The L2/R2 press made from an analog trigger (xbox_triggers_plan.md step 2). gammapad's virtual pad
 +// ("Xbox Wireless Controller") reports its triggers only as the axes ABS_BRAKE/ABS_GAS, as a real Xbox
 +// pad does, with no BTN_TL2/BTN_TR2 (persist.gammaos.gamepad.digital_triggers 0, the default). Nano's
@@ -29495,7 +29708,8 @@ index 00000000000..60848246e41
 +// One threshold everywhere Thimsy turns a trigger into a press (owner decision): press at 50% of the
 +// axis's travel, release below 37.5%. On gammapad's 0..32767 scale press >= 16384, release < 12288
 +// (gammapad TriggerGate.h, BrowserMode, ScreenMapMode); Android float 0.5 / 0.375; Linux padd 128 / 96
-+// of 255 (Merger.h). The two AOSP copies (this and gammapad's) are pinned by host tests.
++// of 255 (Merger.h). The points and the rule are NanoTriggerGate.h's, which padd compiles too; gammapad's
++// own copy is pinned by a host test.
 +//
 +// No Android calls (only <linux/input.h>, ioctl and read): Android's Nano and the Linux build (nanoplat)
 +// can share it. Work happens only on trigger axis events (no per-frame cost). Each fd is read by one
@@ -29509,6 +29723,8 @@ index 00000000000..60848246e41
 +
 +#include <cstdint>
 +
++#include "NanoTriggerGate.h"   // pressPoint, releasePoint, pressed: shared with thimsy-padd
++
 +namespace nanotrig {
 +
 +constexpr float kPressFrac = 0.5f;
@@ -29517,14 +29733,6 @@ index 00000000000..60848246e41
 +constexpr int kPress32767 = 16384;
 +constexpr int kRelease32767 = 12288;
 +
-+// The press and release points of an axis from MIN to MAX: a pull of at least pressPoint presses, a
-+// value below releasePoint lets go.
-+constexpr int pressPoint(int min, int max) {
-+    return (int)(min + ((int64_t)max - min + 1) / 2);
-+}
-+constexpr int releasePoint(int min, int max) {
-+    return (int)(min + ((int64_t)max - min + 1) * 3 / 8);
-+}
 +static_assert(pressPoint(0, 32767) == kPress32767 && releasePoint(0, 32767) == kRelease32767,
 +              "gammapad's scale: 16384 / 12288");
 +static_assert(pressPoint(0, 255) == 128 && releasePoint(0, 255) == 96, "Linux padd: 128 / 96 of 255");
@@ -29668,7 +29876,7 @@ index 00000000000..60848246e41
 +        t &= 1;
 +        const Side& s = mCfg.side[t];
 +        if (!mProbed || !s.synth) return;
-+        mDown[t] = ok && (mDown[t] ? value >= s.release : value >= s.press);
++        mDown[t] = ok && pressed(mDown[t], value, s.press, s.release);
 +    }
 +    // Key events still waiting to be read are dropped (their state is the one resynced).
 +    void dropQueued() { mCount = mHead = 0; }
@@ -29709,9 +29917,7 @@ index 00000000000..60848246e41
 +        const int t = sideOf(ev.code);
 +        if (t < 0 || !mCfg.side[t].synth) return -1;
 +        const Side& s = mCfg.side[t];
-+        bool now = mDown[t];
-+        if (!mDown[t] && ev.value >= s.press) now = true;
-+        else if (mDown[t] && ev.value < s.release) now = false;
++        const bool now = pressed(mDown[t], ev.value, s.press, s.release);
 +        if (now == mDown[t]) return -1;
 +        mDown[t] = now;
 +        return t;
