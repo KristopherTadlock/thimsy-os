@@ -39,7 +39,7 @@ jobs:
           du -sh $R/usr/share/vulkan/* ; ls -lL $R/usr/lib/libgallium*
           # The recipe's own hook, on that root.
           make -s -C $O printvars VARS=THIMSY_GPU_PACK_FINALIZE TARGET_DIR=$R HOST_DIR=$H | tee /build/pv
-          sed '1s/^THIMSY_GPU_PACK_FINALIZE=//' /build/pv | sed '/^ *(rm -rf\|^\t*(/,$d' > /build/hook.sh; sed -i 's/) *(\trm .*//' /build/hook.sh; cat /build/hook.sh
+          sed -n '/^THIMSY_GPU_PACK_FINALIZE=/,$p' /build/pv | sed 's/^THIMSY_GPU_PACK_FINALIZE=//' > /build/hook.sh; cat /build/hook.sh; grep -c gpu_pack.py /build/hook.sh
           export SOURCE_DATE_EPOCH=1700000000; mkdir -p $O/images; bash -eux /build/hook.sh
           P=$O/build/thimsy-gpu-pack-work/gpu-swrast; find $P $R/usr/share/vulkan -type f 2>/dev/null | sort; ls -l $P/usr/lib/libgallium* $O/images/gpu-swrast.erofs
           test ! -e $R/usr/share/vulkan; test -z "$($RE -S $P/usr/lib/libgallium*.so | grep '\.symtab\|\.debug_')"; $RE -Ws --dyn-syms $P/usr/lib/libEGL.so.1 | grep -c eglGetDisplay
