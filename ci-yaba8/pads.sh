@@ -13,5 +13,5 @@ open(p,"w").write(s)
 PY
 cmake --build $W/b -j4 > $W/build2.log 2>&1 || { tail -30 $W/build2.log; exit 1; }
 gcc -Wall -o $W/pad $H/pad.c
-dd if=/dev/zero of=$W/blank.iso bs=2048 count=2000 status=none
+python3 $H/disc.py $W/blank.iso; sudo apt-get install -y -q gdb >/dev/null 2>&1
 sudo python3 $H/drive.py
