@@ -1,4 +1,4 @@
 hash=no
 fetch=no
-build=[]
-probe=["licences"]
+build=["thimsy_v8_0_release"]
+probe=["hotplug"]
