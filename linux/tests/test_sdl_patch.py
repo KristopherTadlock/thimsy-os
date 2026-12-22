@@ -394,7 +394,10 @@ class KeyboardTest(unittest.TestCase):
         core = (PLANE / "src" / "core" / "osk.h").read_text(encoding="utf-8")
         nano = (LINUX.parent / "nano" / "NanoMenuOverlay.cpp").read_text(encoding="utf-8")
         names = dict(re.findall(r'#define (TP_OSK_(?:KEY|IN|OUT)_\w+) "([^"]+)"', core))
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 7)
+        # The folder is the platform's: a game does not tell Nano where to read and write (ROOT-ORDERS-4).
+        for f in sorted((PLANE / "src").rglob("*.[ch]")):
+            self.assertNotIn("nano.osk_dir", f.read_text(encoding="utf-8"), f.name)
         for macro, value in names.items():
             # Keys whole; the two files at the end of a folder's path.
             self.assertIn(('"%s"' if "_KEY_" in macro else '/%s"') % value, nano, macro)
