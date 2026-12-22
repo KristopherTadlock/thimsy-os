@@ -115,10 +115,11 @@ class ShippedProfiles(unittest.TestCase):
                          {k: v for k, v in shader.items() if k != "file"})
 
     def _once_rule(self, name):
-        """The Linux profile's only rule and Android's sharp bilinear one."""
+        """The Linux profile's only rule and Android's sharp bilinear one (not YabaSanshiro 2's player 1
+        rule, padmerge56's other "once" one: Linux has no player rules yet, CU-SYNC57-6 item 7)."""
         rule, = self.profiles[name]["provision"]
         android, = [r for r in json.loads((BASE / name).read_text(encoding="utf-8"))["provision"]
-                    if r.get("mode") == "once"]
+                    if r.get("mode") == "once" and "pref_player1_inputdevice" not in r["values"]]
         self.assertEqual(rule["mode"], "once")
         self.assertIs(rule["always"], True)
         return rule, android
