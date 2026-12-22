@@ -1633,7 +1633,7 @@ int tp_shade_solid_locked(int fd, uint32_t like_fb, uint32_t w, uint32_t h, floa
     tp_scanout s;
     int ok;
     if (!tp_shade_fb_like_locked(fd, like_fb, &like) || !ensure_context() || !make_current(&sv)) return 0;
-    ok = make_scanout(fd, &like, w, h, &s);
+    ok = make_scanout(fd, &like, w, h, &s, NULL, 0);
     if (ok) {
         glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
         glDisable(GL_SCISSOR_TEST);

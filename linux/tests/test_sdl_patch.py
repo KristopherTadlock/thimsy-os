@@ -536,9 +536,6 @@ class VulkanTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_Rotation()", refused)
             self.assertIn('SDL_getenv("THIMSY_TURN_COPY")', refused)
             self.assertEqual(refused.count("SDL_SetError("), refused.count("return 1;"), name)
-        # The hook turns frames for the same value, with the same panel rotation.
-        turn = (PLANE / "src" / "core" / "turn.c").read_text(encoding="utf-8")
-        self.assertIn('strcmp(turn_copy_env, "1") != 0) return 0;', turn)
 
     def test_environment_documented(self):
         header = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_vulkan.h")

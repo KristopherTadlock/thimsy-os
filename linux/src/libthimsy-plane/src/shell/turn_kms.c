@@ -25,6 +25,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <drm_fourcc.h>
+
 #include "core/turn_plane.h"
 #include "shell/hook.h"
 #include "thimsy/plane.h"
