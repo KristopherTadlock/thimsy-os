@@ -331,13 +331,14 @@ TEST_F(OverlayLaunchTest, AKeptAppIsParkedOnceTheSessionHasTheNextLaunch) {
     std::string why;
     ASSERT_TRUE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start", &why, true)) << why;
     EXPECT_EQ(logged(), (std::vector<std::string>{"switch over a park", "park"}));
-    EXPECT_FALSE(android::base::GetBoolProperty("sys.gammaos.nano.killing", false));
+    EXPECT_FALSE(property_get_bool("sys.gammaos.nano.killing", 0));
     EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("com.retroarch.aarch64", ""));
 
     FakePause::parkOk = false;
     ASSERT_TRUE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start", &why, true)) << why;
     FakePause::parkOk = true;
-    EXPECT_TRUE(compat_test::eventually([&] { return !stage.verbs().empty(); }));
+    // The stage notes the verb after it keeps it, so once it is noted the order below is settled.
+    EXPECT_TRUE(compat_test::eventually([] { return indexIn(logged(), "stage close") >= 0; }));
     EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"close"}));
 
     gLauncher->switchOk = false;

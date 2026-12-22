@@ -473,6 +473,12 @@ class FragmentTest(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^BR2_PACKAGE_SDL2\w*=y", f.name)
         for cfg in (LINUX / "package").glob("*/Config.in"):
             self.assertNotIn("select BR2_PACKAGE_SDL2\n", cfg.read_text(encoding="utf-8"), cfg.parent.name)
+        # Refused in the .mk: in Config.in it is a recursive dependency through
+        # ffplay, Kodi, Python and thimsy-portmaster (CU-SEEDLESS-PIN-4).
+        sdl2 = LINUX / "package" / "thimsy-sdl2"
+        self.assertNotRegex((sdl2 / "Config.in").read_text(encoding="utf-8"), r"(?m)^\s*depends on .*BR2_PACKAGE_SDL2\b")
+        self.assertRegex((sdl2 / "thimsy-sdl2.mk").read_text(encoding="utf-8"),
+                         r"ifeq \(\$\(BR2_PACKAGE_THIMSY_SDL2\)\$\(BR2_PACKAGE_SDL2\),yy\)\n\$\(error ")
         for mk in (LINUX / "package").glob("*/*.mk"):
             for line in mk.read_text(encoding="utf-8").splitlines():
                 if "_DEPENDENCIES" in line and "=" in line:

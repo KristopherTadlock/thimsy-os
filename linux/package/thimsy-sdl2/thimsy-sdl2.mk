@@ -17,6 +17,14 @@
 # The tarballs' sha256 are GitHub's asset digests, in a hash file per version
 # (2.32.10/ and 2.32.74/thimsy-sdl2.hash, DECISIONS.md CU-W40-A4-2).
 
+# Buildroot's SDL2 installs the same libSDL2. Config.in cannot refuse it: a
+# "depends on !BR2_PACKAGE_SDL2" there closes a loop through ffplay, FFmpeg,
+# Kodi, Python and thimsy-portmaster, which Kconfig reports as a recursive
+# dependency (DECISIONS.md CU-SEEDLESS-PIN-4).
+ifeq ($(BR2_PACKAGE_THIMSY_SDL2)$(BR2_PACKAGE_SDL2),yy)
+$(error thimsy-sdl2 and Buildroot's sdl2 install the same libSDL2: turn BR2_PACKAGE_SDL2 off)
+endif
+
 ifeq ($(BR2_PACKAGE_THIMSY_SDL2_COMPAT),y)
 THIMSY_SDL2_VERSION = 2.32.74
 THIMSY_SDL2_SOURCE = sdl2-compat-$(THIMSY_SDL2_VERSION).tar.gz

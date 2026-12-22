@@ -28,8 +28,10 @@
  * logged once).
  *
  * Off (persist.gammaos.bfi.enable false) the interposers pay one atomic load and the thread is
- * never woken. Turned off, or the menu up, the held frame is sent at once with its event, the
- * black taken away, and events still queued are delivered.
+ * never woken. Turned off, or the menu up, the thread sends the held frame and takes the black away
+ * at its next vblank, and events still queued are delivered. Until that commit is on screen the
+ * game's flips are held as before (stopping_locked): one sent to the kernel meanwhile would be
+ * refused behind it (EBUSY).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -58,6 +60,10 @@ static int s_ticking;               /* the thread's last answer was not 0: a hol
 static unsigned s_own_events;       /* held frames that kept their own event, for the log */
 static char s_cookie;               /* the wake-up vblank events' user data */
 static int s_passed;                /* a flip of the game's went to the kernel since BFI last stopped */
+static int s_released;              /* BFI stopped, and nothing of the hook's is in the game's way any more */
+
+/* A synthetic event of a flip held while BFI stops: due only once the thread has sent the frame. */
+#define TP_BFI_NOT_DUE INT64_MAX
 
 /* ---- Settings and state -------------------------------------------------------------------------- */
 
@@ -72,9 +78,10 @@ void tp_bfi_publish_settings(const ts_store* store) {
     pthread_mutex_lock(&tp_g.settings_lock);
     s_published = s;
     pthread_mutex_unlock(&tp_g.settings_lock);
-    /* Turned on, the next game flip starts the cadence; turned off, the thread's next tick (this
-     * is the thread) sends a held frame and takes the black away. */
-    __atomic_store_n(&s_bfi_on, s.enabled, __ATOMIC_RELEASE);
+    /* Turned on, the next game flip starts the cadence. Turned off, the flips go on through the hold
+     * until the thread's tick (this is the thread) has nothing left to send or take away: tick()
+     * clears the flag there. */
+    if (s.enabled) __atomic_store_n(&s_bfi_on, 1, __ATOMIC_RELEASE);
 }
 
 static void wake_thread(void) {
@@ -160,9 +167,16 @@ static int refresh_locked(void) {
     tp_bfi_set_menu_up(&tp_g.bfi, menu_up_locked());
     active = tp_bfi_active(&tp_g.bfi) && tp_g.thread_started && tp_g.drm_fd >= 0 && !tp_stack_active_locked();
     tp_g.bfi_active = active;
-    if (!active) s_passed = 0;
+    if (active)
+        s_released = 0;
+    else
+        s_passed = 0;
     return active;
 }
+
+/* BFI has stopped, but a commit of the hook's may still be pending, or the held frame or the black is
+ * still the thread's to send or take away: the game's flip is held for the thread's next tick. */
+static int stopping_locked(void) { return s_ticking && !s_released; }
 
 int tp_bfi_active_locked(void) { return tp_g.bfi_active; }
 
@@ -761,13 +775,47 @@ static void send_owed_locked(void) {
 /* BFI stopped (off, the menu, the stacked view, misses): the held frame goes at once with its
  * event, the black is taken away. */
 static void flush_locked(void) {
+    int sent = 0, guarded = 0, i;
     if (tp_g.bfi_pending.kind != 0) {
-        if (commit_pending_locked() == 0)
+        const int own = tp_g.bfi_pending.own_event;
+        if (commit_pending_locked() == 0) {
             release_pending_locked();
-        else if (++tp_g.bfi_pending.tries >= 2)
+            sent = 1;
+            guarded = own; /* the kernel sends the game its event when the frame is on screen */
+        } else if (++tp_g.bfi_pending.tries >= 2) {
             drop_pending_locked();
+        }
     }
-    if (tp_g.bfi_pending.kind == 0 && tp_g.bfi_black_on) restore_locked();
+    if (tp_g.bfi_pending.kind == 0 && tp_g.bfi_black_on) {
+        if (restore_locked() == 0) sent = 1;
+        guarded = 0;
+    }
+    if (tp_g.bfi_pending.kind != 0 || tp_g.bfi_black_on) return; /* tried again at the next tick */
+    if (sent || tp_g.bfi_event_count > 0) {
+        /* The game's events wait for the commit just made, so its next flip comes after that commit
+         * has landed. */
+        const int64_t now = tp_now_ns();
+        for (i = 0; i < tp_g.bfi_event_count; i++) {
+            tp_bfi_event* e = &tp_g.bfi_events[i];
+            if (e->real) continue;
+            if (sent || e->after_ns == TP_BFI_NOT_DUE) e->after_ns = now;
+            guarded = 1;
+        }
+    }
+    /* Nothing sent, or the game is waiting for an event that comes when what was sent is on screen:
+     * its next flip may go to the kernel. Else it is held until the next vblank. */
+    if (!sent || guarded) s_released = 1;
+}
+
+/* BFI runs again (the key, the menu closed) before a frame held while it stopped was sent: the cadence
+ * takes that frame up, and its event is due at the next vblank as any held flip's. */
+static void adopt_held_locked(void) {
+    const int64_t now = tp_now_ns();
+    int i;
+    if (tp_g.bfi_pending.kind != 0 && tp_g.bfi.pending_id != tp_g.bfi_pending.frame_id)
+        tp_g.bfi_pending.frame_id = tp_bfi_flip(&tp_g.bfi, now, NULL, NULL);
+    for (i = 0; i < tp_g.bfi_event_count; i++)
+        if (!tp_g.bfi_events[i].real && tp_g.bfi_events[i].after_ns == TP_BFI_NOT_DUE) tp_g.bfi_events[i].after_ns = now;
 }
 
 /* ---- The interposers' side ------------------------------------------------------------------------ */
@@ -788,7 +836,8 @@ static int hold_locked(tp_bfi_frame* f) {
     f->flags &= ~(uint32_t)DRM_MODE_PAGE_FLIP_ASYNC;      /* BFI shows frames at vblanks only */
     f->own_event = 0;
     if (f->flags & DRM_MODE_PAGE_FLIP_EVENT) {
-        if (tp_g.bfi_handle_seen && !tp_g.bfi_fallback_hold && queue_event_locked(f->user_data, f->fd, f->crtc_id, now, 0)) {
+        if (tp_g.bfi_handle_seen && !tp_g.bfi_fallback_hold &&
+            queue_event_locked(f->user_data, f->fd, f->crtc_id, tp_g.bfi_active ? now : TP_BFI_NOT_DUE, 0)) {
             f->flags &= ~(uint32_t)DRM_MODE_PAGE_FLIP_EVENT;
             arm_wake_locked(f->fd);
         } else {
@@ -810,7 +859,7 @@ static int hold_locked(tp_bfi_frame* f) {
 int tp_bfi_hold_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
     tp_bfi_frame f;
     if (flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC)) return 0; /* a target flip: as asked */
-    if (!refresh_locked() || must_pass_locked()) return 0;
+    if (refresh_locked() ? must_pass_locked() : !stopping_locked()) return 0;
     memset(&f, 0, sizeof(f));
     f.kind = 1;
     f.fd = fd;
@@ -826,7 +875,7 @@ int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     tp_bfi_frame f;
     uint32_t crtc;
     if (flags & (DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET)) return 0;
-    if (!refresh_locked() || must_pass_locked()) return 0;
+    if (refresh_locked() ? must_pass_locked() : !stopping_locked()) return 0;
     if (scan->fence) {
         /* A fence the game sets is for this commit as it makes it: an IN_FENCE_FD it may close once
          * the call returns, an OUT_FENCE_PTR the kernel writes into the game's memory at the
@@ -869,7 +918,13 @@ void tp_bfi_wait_after_hold(int fd) {
 
 void tp_bfi_passed_locked(int modeset) {
     if (modeset) tp_g.bfi_crtc = 0; /* the mode, its size and refresh are read again */
-    if (!tp_g.bfi_active) return;
+    if (!tp_g.bfi_active) {
+        /* One that is never held (a mode set, a target flip, a fence) while BFI stops: the frame still
+         * held is older than it, and it replaced layer's black. */
+        if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER) tp_g.bfi_black_on = 0;
+        if (tp_g.bfi_pending.kind != 0) drop_pending_locked();
+        return;
+    }
     s_passed = 1;
     tp_bfi_content_shown(&tp_g.bfi, tp_now_ns());
     if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER) tp_g.bfi_black_on = 0;
@@ -884,9 +939,15 @@ void tp_bfi_fb_removed_locked(uint32_t fb_id) {
 
 /* ---- The hook's thread ----------------------------------------------------------------------------- */
 
-/* The thread's answer, noted: while it ticks, a hold need not wake it. */
+/* The thread's answer, noted: while it ticks, a hold need not wake it. Once it stops ticking with BFI
+ * turned off, the interposers' fast check is off too. */
 static int64_t tick(int64_t next) {
     s_ticking = next != 0;
+    if (next == 0 && tp_bfi_on_fast()) {
+        pthread_mutex_lock(&tp_g.settings_lock);
+        if (!s_published.enabled) __atomic_store_n(&s_bfi_on, 0, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&tp_g.settings_lock);
+    }
     return next;
 }
 
@@ -920,10 +981,12 @@ int64_t tp_bfi_thread_locked(int64_t now_ns, int64_t vbl_ns, unsigned vbl_seq) {
     if (!refresh_locked()) {
         flush_locked();
         send_owed_locked();
-        if (tp_g.bfi_pending.kind == 0 && !tp_g.bfi_black_on && tp_g.bfi_event_count == 0) return tick(0);
+        if (s_released && tp_g.bfi_pending.kind == 0 && !tp_g.bfi_black_on && tp_g.bfi_event_count == 0) return tick(0);
         if (has_synthetic_locked() && tp_g.bfi_handle_seen) arm_wake_locked(tp_g.drm_fd);
-        return tick(now_ns + tp_g.bfi_refresh_ns);
+        /* At the next vblank, when what was just committed has landed. */
+        return tick(tp_g.bfi_vbl_failed ? now_ns + tp_g.bfi_refresh_ns : TP_BFI_WAIT_VBLANK);
     }
+    adopt_held_locked();
     stale_events_locked();
     if (tp_g.bfi_vbl_failed) {
         if (now_ns < tp_g.bfi_tick_ns) return tick(tp_g.bfi_tick_ns);
@@ -984,6 +1047,7 @@ void tp_bfi_teardown_locked(void) {
     tp_g.bfi_started = 0;
     tp_g.bfi_vbl_failed = 0; /* a revoked lease's waits fail; the next device's need not */
     s_passed = 0;
+    s_released = 1; /* nothing of the hook's is on the next device */
 }
 
 /* ---- drmHandleEvent --------------------------------------------------------------------------------- */

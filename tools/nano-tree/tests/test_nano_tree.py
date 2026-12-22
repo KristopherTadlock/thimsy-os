@@ -604,6 +604,10 @@ class Regen(Base):
         self.make_fork()
         cache = os.path.join(self.f, "work", "nano-base")
         rmtree(cache)
+        # A fresh clone (linux/build.sh's export-assets): the message, not a traceback.
+        rc, out, err = self.tool("export-assets", os.path.join(self.top, "noassets%d" % self.n))
+        self.assertEqual(rc, 1)
+        self.assertIn("run nano_tree.py fetch", err)
         rc, out, err = self.tool("fetch")
         self.assertEqual(rc, 0, err + out)
         self.assertIn("(0 blobs missing)", out)
