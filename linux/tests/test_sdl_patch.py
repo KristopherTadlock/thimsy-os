@@ -464,26 +464,55 @@ class VulkanTest(unittest.TestCase):
             self.assertIn("s_have_extensions = direct && acquire;", glue, name)
             self.assertIn("if (!s_have_extensions) {\n        return NULL;", glue, name)
 
-    def test_the_driver_gets_a_copy_of_sdls_descriptor(self):
-        # vkReleaseDisplayEXT closes the descriptor it was given.
+    def test_the_driver_gets_an_open_file_of_its_own(self):
+        # The kernel queues page flip events per open file, and the driver's thread reads its own for as
+        # long as the instance lives: on a copy of SDL's descriptor it took the event of an OpenGL ES
+        # window's last frame for one of its images and crashed (GitHub Actions, vkms, 2026-12-22).
         for name in SERIES:
+            card = self.added(name, "SDL_kmsdrmvideo.c")[1]
+            opened = card[card.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
+            opened = opened[:opened.index("\n}\n")]
+            self.assertIn("fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);", opened, name)
+            self.assertNotIn("return viddata->drm_fd", card, name)
+            self.assertNotIn(" open(", card, name)  # through the Dual Screen lease, always
+            # One open file is DRM master at a time: SDL's own gives it up first.
+            self.assertLess(opened.index("KMSDRM_DropMaster(_this);"), opened.index("KMSDRM_Thimsy_OpenCard("), name)
             create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            # vkReleaseDisplayEXT closes the descriptor it was given: the driver gets a copy.
             self.assertIn("copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);", create, name)
             self.assertIn("vk.AcquireDrmDisplay(gpu, copy, display)", create, name)
             self.assertNotIn("AcquireDrmDisplay(gpu, fd", create, name)
+
+    def test_a_leases_leftover_events_are_dropped_on_both_sides(self):
+        # A lease cannot be opened twice, so there SDL and the driver do share the queue.
+        for name in SERIES:
+            card = self.added(name, "SDL_kmsdrmvideo.c")[1]
+            for fn in ("int KMSDRM_Thimsy_OpenVulkanCard(", "void KMSDRM_Thimsy_LeaveVulkanCard("):
+                body = card[card.index(fn):]
+                self.assertIn("KMSDRM_Thimsy_DropLeaseEvents(fd);", body[:body.index("\n}\n")], (name, fn))
+            drop = card[card.index("static void KMSDRM_Thimsy_DropLeaseEvents("):]
+            drop = drop[:drop.index("\n}\n")]
+            self.assertIn("for (i = 0; i < 8; i++)", drop, name)  # it ends whatever the queue does
 
     def test_every_failure_says_why_and_gives_the_card_back(self):
         for name in SERIES:
             create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
             main, fail = create.split("\nfail:\n")
-            for before in main.split("goto fail;")[:-1]:
+            parts = main.split("goto fail;")[:-1]
+            for before in parts[1:]:  # the first is OpenVulkanCard's, which sets its own errors
                 self.assertIn("SDL_SetError(", before[before.rindex("if ("):], name)
-            self.assertIn("vk.ReleaseDisplay(gpu, display);", fail, name)
-            self.assertIn("KMSDRM_Thimsy_LeaveCard(_this);", fail, name)
+            self.assertIn("if (fd < 0) {", parts[0][parts[0].rindex("if ("):], name)
+            self.assertIn("vk.ReleaseDisplay(gpu, display);\n        close_card();", fail, name)
+            self.assertIn("KMSDRM_Thimsy_LeaveVulkanCard(fd);\n        close(fd);", fail, name)
+            self.assertIn("KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);", fail, name)
             self.assertIn("return 0;", fail, name)
             # Once the card is taken, only the end and "fail" leave the function.
-            taken = main[main.index("gpu = pick_gpu("):]
+            taken = main[main.index("fd = KMSDRM_Thimsy_OpenVulkanCard("):]
             self.assertEqual(re.findall(r"return (\w+);", taken), ["1"], name)
+            card = self.added(name, "SDL_kmsdrmvideo.c")[1]
+            opened = card[card.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
+            opened = opened[:opened.index("\n}\n")]
+            self.assertEqual(opened.count("return -1;"), opened.count("SDL_SetError("), name)
 
     def test_no_vulkan_call_when_the_window_goes(self):
         # The program may have destroyed its instance before its window.
@@ -492,28 +521,22 @@ class VulkanTest(unittest.TestCase):
                 self.assertNotRegex(self.body(name, fn), r"\bvk|Release|Destroy", (name, fn))
 
     def test_opengl_es_windows_untouched(self):
-        # In the shared driver file: an include, two new functions, and the calls when a window or the
+        # In the shared driver file: an include, the card's new functions, and the calls when a window or the
         # video goes. Nothing in the window's creation, its surfaces, the swap or the page flip.
         for name in SERIES:
             added = self.added(name, "SDL_kmsdrmvideo.c")
             self.assertEqual(len(added), 4, name)
             for a in added:
                 self.assertIn("#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)", a, name)
-            calls = re.findall(r"(?m)^    (KMSDRM_Thimsy_\w+\([^)]*\));$", "\n".join(added))
-            self.assertEqual(calls, ["KMSDRM_Thimsy_VulkanQuit()", "KMSDRM_Thimsy_VulkanWindowGone(_this, window)"],
+            calls = re.findall(r"(?m)^    (KMSDRM_Thimsy_\w+\([^)]*\));$", "\n".join(added[:1] + added[2:]))
+            self.assertEqual(calls, ["KMSDRM_Thimsy_VulkanQuit()", "KMSDRM_Thimsy_VulkanWindowGone(window)"],
                              name)
             # The atomic capability is off again and master dropped, so an OpenGL ES window made next
             # opens as if there had been no Vulkan one.
-            leave = added[1][added[1].index("void KMSDRM_Thimsy_LeaveCard("):]
+            leave = added[1][added[1].index("void KMSDRM_Thimsy_LeaveVulkanCard("):]
             for line in ("DRM_CLIENT_CAP_ATOMIC, 0);", "DRM_CLIENT_CAP_UNIVERSAL_PLANES, 0);",
-                         "KMSDRM_DropMaster(_this);"):
+                         "KMSDRM_drmDropMaster(fd);"):
                 self.assertIn(line, leave, name)
-
-    def test_the_card_is_opened_through_the_lease(self):
-        for name in SERIES:
-            take = self.added(name, "SDL_kmsdrmvideo.c")[1]
-            self.assertIn("viddata->drm_fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);", take, name)
-            self.assertNotIn(" open(", take, name)
 
 
 class RecipeTest(unittest.TestCase):

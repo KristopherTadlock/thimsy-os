@@ -11,10 +11,12 @@ VK_EXT_direct_mode_display and VK_EXT_acquire_drm_display:
 
 - KMSDRM_Vulkan_GetInstanceExtensions names both, so the program's
   instance enables them;
-- KMSDRM_Vulkan_CreateSurface takes DRM master on SDL's own descriptor,
-  gives the driver a copy of it for the window's connector, and makes the
-  surface at the window's size, or at the output's mode when it has no
-  such mode (the window is told its size, as for an OpenGL ES window);
+- KMSDRM_Vulkan_CreateSurface opens the card again as DRM master, gives
+  that to the driver for the window's connector, and makes the surface at
+  the window's size, or at the output's mode when it has no such mode (the
+  window is told its size, as for an OpenGL ES window). A second open file
+  keeps the driver's page flip events and SDL's apart; a Dual Screen lease
+  cannot have one, so events left on it are thrown away;
 - on any failure, and when the window goes, the card is given back, so an
   OpenGL ES window made next finds it as before.
 
@@ -33,7 +35,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c b/src/video/kmsdrm/SDL_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,439 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -86,11 +88,13 @@ new file mode 100644
 +};
 +static int s_have_extensions;
 +
-+/* The output handed to the driver. The driver keeps its own copy of SDL's descriptor (one open file,
-+   so SDL's drop and set of DRM master reach it) until the program destroys the instance or the
-+   process ends, so a second surface of the same instance finds the output acquired already. */
++/* The output handed to the driver. The driver has a copy of fd (one open file, so a drop and set of
++   DRM master on fd reach it) until the program destroys the instance or the process ends, so a second
++   surface of the same instance finds the output acquired already. */
 +static struct
 +{
++    int open; /* fd is a descriptor */
++    int fd;
 +    VkInstance instance;
 +    VkPhysicalDevice gpu;
 +    uint32_t connector;
@@ -328,6 +332,16 @@ new file mode 100644
 +    return found;
 +}
 +
++/* The driver may have a copy still (its instance is alive): it has no master from here on. */
++static void close_card(void)
++{
++    if (s_vk.open) {
++        KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);
++        close(s_vk.fd);
++    }
++    SDL_zero(s_vk);
++}
++
 +int KMSDRM_Thimsy_VulkanCreateSurface(SDL_VideoDevice *_this, SDL_Window *window, VkInstance instance,
 +                                      const struct VkAllocationCallbacks *allocator, VkSurfaceKHR *surface)
 +{
@@ -340,7 +354,7 @@ new file mode 100644
 +    VkResult result = VK_SUCCESS;
 +    THIMSY_VkFns vk;
 +    uint32_t plane = 0, stack = 0;
-+    int fd, copy, acquired = 0;
++    int fd, copy, taken = 0, acquired = 0;
 +
 +    if (!_this->vulkan_config.loader_handle || !vk_fns(_this, instance, &vk)) {
 +        return -1;
@@ -348,9 +362,12 @@ new file mode 100644
 +    if (KMSDRM_Thimsy_VulkanRefused()) {
 +        return 0;
 +    }
-+    fd = KMSDRM_Thimsy_TakeCard(_this);
++    if (s_vk.open) {
++        KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd); /* one open file is master at a time */
++    }
++    fd = KMSDRM_Thimsy_OpenVulkanCard(_this);
 +    if (fd < 0) {
-+        return 0;
++        goto fail;
 +    }
 +    gpu = pick_gpu(&vk, instance, fd, connector, &display, &result);
 +    if (gpu == VK_NULL_HANDLE) {
@@ -368,14 +385,26 @@ new file mode 100644
 +    result = vk.AcquireDrmDisplay(gpu, copy, display);
 +    if (result == VK_SUCCESS) {
 +        acquired = 1;
++        close_card();
++        s_vk.open = 1;
++        s_vk.fd = fd;
++        KMSDRM_Thimsy_TakeVulkanCard(fd); /* closing an earlier copy of a lease gave this one's up too */
 +    } else {
++        const int again = s_vk.open && s_vk.instance == instance && s_vk.gpu == gpu && s_vk.connector == connector;
 +        close(copy);
-+        if (s_vk.instance != instance || s_vk.gpu != gpu || s_vk.connector != connector) {
++        if (!again) {
 +            SDL_SetError("Thimsy: vkAcquireDrmDisplayEXT failed: %s", SDL_Vulkan_GetResultString(result));
 +            goto fail;
 +        }
-+        /* This instance has the output from an earlier surface: it is used again. */
++        /* This instance has the output from an earlier surface: that one's descriptor is used again. */
++        close(fd);
++        fd = s_vk.fd;
++        if (!KMSDRM_Thimsy_TakeVulkanCard(fd)) {
++            SDL_SetError("Thimsy: the Vulkan display's card cannot be taken again");
++            goto fail;
++        }
 +    }
++    taken = 1;
 +
 +    SDL_zero(mode);
 +    if (!pick_mode(&vk, gpu, display, window, dispdata, &mode)) {
@@ -416,25 +445,33 @@ new file mode 100644
 +fail:
 +    if (acquired) {
 +        vk.ReleaseDisplay(gpu, display);
++        close_card();
++    } else if (fd >= 0 && !taken && (!s_vk.open || fd != s_vk.fd)) {
++        KMSDRM_Thimsy_LeaveVulkanCard(fd);
++        close(fd);
 +    }
-+    /* A surface this instance still shows keeps the card. */
-+    if (!s_vk.window) {
-+        KMSDRM_Thimsy_LeaveCard(_this);
++    /* A surface this instance still shows keeps the card; else SDL's next window finds it free. */
++    if (s_vk.open) {
++        if (s_vk.window) {
++            KMSDRM_Thimsy_TakeVulkanCard(s_vk.fd);
++        } else {
++            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);
++        }
 +    }
 +    return 0;
 +}
 +
-+void KMSDRM_Thimsy_VulkanWindowGone(SDL_VideoDevice *_this, SDL_Window *window)
++void KMSDRM_Thimsy_VulkanWindowGone(SDL_Window *window)
 +{
 +    if (s_vk.window && s_vk.window == window) {
 +        s_vk.window = NULL;
-+        KMSDRM_Thimsy_LeaveCard(_this);
++        KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);
 +    }
 +}
 +
 +void KMSDRM_Thimsy_VulkanQuit(void)
 +{
-+    SDL_zero(s_vk);
++    close_card();
 +}
 +
 +#endif /* SDL_VIDEO_DRIVER_KMSDRM && SDL_VIDEO_VULKAN && SDL_THIMSY */
@@ -442,7 +479,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h b/src/video/kmsdrm/SDL_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,79 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -467,7 +504,7 @@ new file mode 100644
 +/* Thimsy OS's Vulkan surface on KMSDRM (Thimsy OS docs/linux/DECISIONS.md CU-GPU-LINUX-2). A driver
 +   that opens no display device of its own (Mesa's PanVK: the GPU's render node and the display
 +   controller are two devices) lists no VK_KHR_display display, so upstream's KMSDRM_Vulkan_CreateSurface
-+   finds none. SDL owns the card already, so it hands its own output to the driver with
++   finds none. SDL has the card already, so it hands the driver the output it picked with
 +   VK_EXT_acquire_drm_display. Called from the patched SDL_kmsdrmvulkan.c and SDL_kmsdrmvideo.c.
 +   Built only with SDL_THIMSY.
 +
@@ -485,11 +522,16 @@ new file mode 100644
 +struct SDL_VideoDevice;
 +struct SDL_Window;
 +
-+/* In SDL_kmsdrmvideo.c. SDL's own card descriptor as DRM master with the atomic capability, opened
-+   again (through the Dual Screen lease) when SDL had closed it; -1 with SDL's error set. Leave gives
-+   both back, so an OpenGL ES window made next finds the card as if there had been no Vulkan one. */
-+extern int KMSDRM_Thimsy_TakeCard(struct SDL_VideoDevice *_this);
-+extern void KMSDRM_Thimsy_LeaveCard(struct SDL_VideoDevice *_this);
++/* In SDL_kmsdrmvideo.c. The card opened again for the driver, as DRM master (SDL's own descriptor gives
++   it up) with the atomic capability; -1 with SDL's error set. A second open file, because the kernel
++   queues page flip events per open file and the driver reads its own in a thread for as long as the
++   instance lives: on SDL's it would take the events of SDL's OpenGL ES windows for its own images. A
++   Dual Screen lease cannot be opened twice: there it is a copy, and events left over are thrown away
++   on both sides (a program ends its instance before it makes an OpenGL ES window again). Leave gives
++   master and the capabilities back, for SDL's next OpenGL ES window; Take takes them again. */
++extern int KMSDRM_Thimsy_OpenVulkanCard(struct SDL_VideoDevice *_this);
++extern void KMSDRM_Thimsy_LeaveVulkanCard(int fd);
++extern int KMSDRM_Thimsy_TakeVulkanCard(int fd);
 +
 +/* 1, with SDL's error set, when a Vulkan picture could not be shown the right way up: the driver's
 +   display surface only does the identity transform, so a turned panel is refused here, before a
@@ -511,7 +553,7 @@ new file mode 100644
 +
 +/* KMSDRM_DestroyWindow and KMSDRM_VideoQuit. No Vulkan call is made in either: the program may have
 +   destroyed its instance already. */
-+extern void KMSDRM_Thimsy_VulkanWindowGone(struct SDL_VideoDevice *_this, struct SDL_Window *window);
++extern void KMSDRM_Thimsy_VulkanWindowGone(struct SDL_Window *window);
 +extern void KMSDRM_Thimsy_VulkanQuit(void);
 +
 +#endif /* SDL_THIMSY && SDL_VIDEO_VULKAN */
@@ -530,53 +572,87 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  #ifdef SDL_THIMSY
  #include <dlfcn.h>
  #include <fcntl.h>
-@@ -999,6 +1002,45 @@ static bool KMSDRM_DropMaster(SDL_VideoDevice *_this)
+@@ -999,6 +1002,79 @@ static bool KMSDRM_DropMaster(SDL_VideoDevice *_this)
      return KMSDRM_drmDropMaster(viddata->drm_fd) == 0;
  }
  
 +#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
 +/* The card for a Vulkan surface (SDL_kmsdrm_thimsy_vulkan.h). */
-+int KMSDRM_Thimsy_TakeCard(SDL_VideoDevice *_this)
-+{
-+    SDL_VideoData *viddata = _this->internal;
 +
-+    if (viddata->drm_fd < 0) {
-+        viddata->drm_fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);
-+        if (viddata->drm_fd < 0) {
-+            SDL_SetError("Could not reopen %s", viddata->devpath);
-+            return -1;
++/* On a lease (whose master cannot be dropped) SDL and the driver read one queue: what the last window
++   left there, the flip of its last frame included, is read and thrown away. Nothing on a card of our own. */
++static void KMSDRM_Thimsy_DropLeaseEvents(int fd)
++{
++    char events[1024];
++    int i;
++
++    if (KMSDRM_drmAuthMagic(fd, 0) == -EACCES) {
++        return; /* not master: given back before */
++    }
++    if (KMSDRM_drmDropMaster(fd) == 0) {
++        KMSDRM_drmSetMaster(fd);
++        return;
++    }
++    for (i = 0; i < 8; i++) {
++        struct pollfd p;
++        p.fd = fd;
++        p.events = POLLIN;
++        p.revents = 0;
++        if (poll(&p, 1, 50) <= 0 || !(p.revents & POLLIN) || read(fd, events, sizeof(events)) <= 0) {
++            break;
 +        }
 +    }
-+    KMSDRM_drmSetMaster(viddata->drm_fd);
-+    if (KMSDRM_drmAuthMagic(viddata->drm_fd, 0) == -EACCES) {
++}
++
++int KMSDRM_Thimsy_TakeVulkanCard(int fd)
++{
++    KMSDRM_drmSetMaster(fd);
++    return KMSDRM_drmAuthMagic(fd, 0) != -EACCES && KMSDRM_drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0;
++}
++
++int KMSDRM_Thimsy_OpenVulkanCard(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *viddata = _this->internal;
++    int fd;
++
++    if (viddata->drm_fd >= 0) {
++        KMSDRM_DropMaster(_this);
++    }
++    fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);
++    if (fd < 0) {
++        SDL_SetError("Could not open %s for Vulkan", viddata->devpath);
++        return -1;
++    }
++    KMSDRM_drmSetMaster(fd);
++    if (KMSDRM_drmAuthMagic(fd, 0) == -EACCES) {
 +        SDL_SetError("Thimsy: %s is not ours to show a picture on", viddata->devpath);
++        close(fd);
 +        return -1;
 +    }
 +    /* The plane hook refuses it for Dual-Stack Display's joined screen, which only the older calls drive. */
-+    if (KMSDRM_drmSetClientCap(viddata->drm_fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
++    if (KMSDRM_drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
 +        SDL_SetError("Thimsy: %s takes no atomic commits here, which a Vulkan surface needs", viddata->devpath);
-+        KMSDRM_Thimsy_LeaveCard(_this);
++        KMSDRM_Thimsy_LeaveVulkanCard(fd);
++        close(fd);
 +        return -1;
 +    }
-+    return viddata->drm_fd;
++    KMSDRM_Thimsy_DropLeaseEvents(fd);
++    return fd;
 +}
 +
-+void KMSDRM_Thimsy_LeaveCard(SDL_VideoDevice *_this)
++void KMSDRM_Thimsy_LeaveVulkanCard(int fd)
 +{
-+    SDL_VideoData *viddata = _this->internal;
-+
-+    if (viddata->drm_fd >= 0) {
-+        KMSDRM_drmSetClientCap(viddata->drm_fd, DRM_CLIENT_CAP_ATOMIC, 0);
-+        KMSDRM_drmSetClientCap(viddata->drm_fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 0);
-+        KMSDRM_DropMaster(_this); /* a lease cannot be dropped, and stays ours */
-+    }
++    KMSDRM_drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 0);
++    KMSDRM_drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 0);
++    KMSDRM_Thimsy_DropLeaseEvents(fd);
++    KMSDRM_drmDropMaster(fd);
 +}
 +#endif
 +
  // Deinitializes the internal of the SDL Displays in the SDL display list.
  static void KMSDRM_DeinitDisplays(SDL_VideoDevice *_this)
  {
-@@ -2090,6 +2132,9 @@ void KMSDRM_VideoQuit(SDL_VideoDevice *_this)
+@@ -2090,6 +2166,9 @@ void KMSDRM_VideoQuit(SDL_VideoDevice *_this)
  #ifdef SDL_THIMSY
      KMSDRM_Thimsy_OskQuit(_this);
  #endif
@@ -586,12 +662,12 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  
      KMSDRM_DeinitDisplays(_this);
  
-@@ -2241,6 +2286,9 @@ void KMSDRM_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -2241,6 +2320,9 @@ void KMSDRM_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
  #ifdef SDL_THIMSY
      KMSDRM_Thimsy_WindowGone(window);
  #endif
 +#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)
-+    KMSDRM_Thimsy_VulkanWindowGone(_this, window);
++    KMSDRM_Thimsy_VulkanWindowGone(window);
 +#endif
  
      /*********************************************************************/
