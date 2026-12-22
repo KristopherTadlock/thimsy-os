@@ -182,6 +182,31 @@ mod with_card_files {
         assert_eq!(l.last().unwrap()["image_sha256"], sha.as_str());
     }
 
+    /// A drive the write may not open is drive_protected, as on the dry
+    /// run, not an internal error; nothing on it changes.
+    #[test]
+    fn a_card_that_cannot_be_opened_for_writing_is_drive_protected() {
+        let d = tempfile::tempdir().unwrap();
+        let (img, drive) = (image(d.path()), card(d.path(), 4 * GIB));
+        let writable = std::fs::metadata(&drive).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&drive, read_only).unwrap();
+        // root opens it all the same: nothing to test then.
+        let as_root = std::fs::OpenOptions::new().write(true).open(&drive).is_ok();
+        if !as_root {
+            let (code, l) = run(&global(None), write_cmd(&img, &drive, 4 * GIB, None, false));
+            assert_eq!(code, 1);
+            assert_eq!(error_code(&l), "drive_protected", "{l:#?}");
+            let mut head = vec![0u8; MIB as usize];
+            let mut f = std::fs::File::open(&drive).unwrap();
+            f.read_exact(&mut head).unwrap();
+            assert!(head.iter().all(|&b| b == 0));
+        }
+        // Windows removes no read-only file with the temporary folder.
+        std::fs::set_permissions(&drive, writable).unwrap();
+    }
+
     #[test]
     fn a_write_says_the_bl31_swap_is_still_owed() {
         let d = tempfile::tempdir().unwrap();

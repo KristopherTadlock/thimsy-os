@@ -36,6 +36,9 @@ pub enum Code {
     WriteFailed,
     /// The card did not read back as written.
     VerifyFailed,
+    /// The card already holds another first-start choice: the one refusal
+    /// `preseed --force` overrides.
+    PreseedExists,
     Internal,
 }
 
@@ -62,6 +65,7 @@ impl Code {
             Code::DriveChanged => "drive_changed",
             Code::WriteFailed => "write_failed",
             Code::VerifyFailed => "verify_failed",
+            Code::PreseedExists => "preseed_exists",
             Code::Internal => "internal",
         }
     }

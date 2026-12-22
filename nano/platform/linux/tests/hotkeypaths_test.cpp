@@ -58,10 +58,11 @@ TEST(HotkeyPaths, TheSameFoldersAsPadd) {
 }
 
 // SYNC54 slice 3: the launch-time run is kept to the definitions' config homes on Linux, so
-// the overlays' rules (all under /storage/.config/, test_hotkey_profiles.py) run before a
-// first game; the Android-file steps stay off.
-TEST(HotkeyPaths, LaunchRootIsTheConfigHomes) {
-    EXPECT_STREQ(nanoseam::hotkeyLaunchRoot(), "/storage/.config/");
+// the overlays' rules (all under these two, test_hotkey_profiles.py: Joey64's in the second)
+// run before a first game; the Android-file steps stay off.
+TEST(HotkeyPaths, LaunchRootsAreTheConfigHomes) {
+    EXPECT_EQ(nanoseam::hotkeyLaunchRoots(),
+              (std::vector<std::string>{"/storage/.config/", "/storage/.local/share/"}));
     EXPECT_FALSE(nanoseam::hotkeyAndroidEmulatorFiles());
 }
 

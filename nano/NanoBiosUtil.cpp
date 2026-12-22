@@ -480,6 +480,53 @@ std::string iniMainSet(const std::string& ini, const char* key, const std::strin
     return out;
 }
 
+namespace {
+
+// The last line of ini that sets key: where it starts and ends (its newline not included), and the
+// value's text. false when none does.
+bool iniPlainLine(const std::string& ini, const char* key, size_t* from, size_t* to, std::string* value) {
+    auto plain = [](const std::string& s) {
+        const size_t a = s.find_first_not_of(" \t\r\n");
+        return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+    };
+    bool found = false;
+    for (size_t pos = 0; pos < ini.size();) {
+        size_t end = ini.find('\n', pos);
+        if (end == std::string::npos) end = ini.size();
+        const std::string line = plain(ini.substr(pos, end - pos));
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos && line[0] != '#' && line[0] != '[' && plain(line.substr(0, eq)) == key) {
+            *from = pos;
+            *to = end;
+            *value = plain(line.substr(eq + 1));
+            found = true;
+        }
+        pos = end + 1;
+    }
+    return found;
+}
+
+}  // namespace
+
+std::string iniPlainGet(const std::string& ini, const char* key) {
+    size_t from, to;
+    std::string value;
+    return iniPlainLine(ini, key, &from, &to, &value) ? value : std::string();
+}
+
+std::string iniPlainSet(const std::string& ini, const char* key, const std::string& value) {
+    size_t from, to;
+    std::string old, out = ini;
+    const std::string line = std::string(key) + "=" + value;
+    if (iniPlainLine(ini, key, &from, &to, &old)) {
+        if (to > from && ini[to - 1] == '\r') to--;
+        out.replace(from, to - from, line);
+        return out;
+    }
+    if (!out.empty() && out.back() != '\n') out += '\n';
+    return out + line + "\n";
+}
+
 int appOwnerUid(const std::string& path, const std::string& root) {
     for (const std::string& base : {root + "/data/data", root + "/data/media/0/Android/data"}) {
         if (!under(path, base)) continue;

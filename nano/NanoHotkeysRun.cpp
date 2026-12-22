@@ -37,7 +37,7 @@ Host platformHost() {
     Host h = nanoHost();
     h.profileDirs = nanoseam::hotkeyProfileDirs();
     h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
-    h.launchRoot = nanoseam::hotkeyLaunchRoot();
+    h.launchRoots = nanoseam::hotkeyLaunchRoots();
     h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };
     std::tie(h.shaderImage, h.shaderFolder) = nanoseam::hotkeyShaderCopy();   // owner54-6
     h.running = [] { return nanoplat::get().launcher->runningEmulators(); };

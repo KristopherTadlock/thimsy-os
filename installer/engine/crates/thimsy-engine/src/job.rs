@@ -891,20 +891,9 @@ fn known_files(cat: &Catalog) -> std::collections::HashSet<String> {
 /// `name` without write_atomic's temporary suffix (`.tmp`, `.tmp.<pid>`
 /// or `.tmp.<pid>-<n>`), or `name` itself.
 fn strip_atomic_tmp(name: &str) -> &str {
-    if let Some(base) = name.strip_suffix(".tmp") {
-        return base;
-    }
-    if let Some((base, tail)) = name.rsplit_once(".tmp.") {
-        let (pid, retry) = match tail.split_once('-') {
-            Some((pid, retry)) => (pid, Some(retry)),
-            None => (tail, None),
-        };
-        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        if digits(pid) && retry.is_none_or(digits) {
-            return base;
-        }
-    }
-    name
+    name.strip_suffix(".tmp")
+        .or_else(|| crate::util::strip_pid_tmp(name))
+        .unwrap_or(name)
 }
 
 /// What a cache entry called `name` is, if the engine put it there: a

@@ -11,7 +11,7 @@
 namespace nanoseam {
 
 inline bool hotkeyAndroidEmulatorFiles() { return true; }
-inline const char* hotkeyLaunchRoot() { return "/data/data/"; }
+inline std::vector<std::string> hotkeyLaunchRoots() { return {"/data/data/"}; }
 inline std::set<std::string> hotkeyRunningEmulators() { return {}; }
 inline std::pair<std::string, std::string> hotkeyShaderCopy() {
     return {"/system/etc/nano_shaders", "/data/media/0/GammaShader"};

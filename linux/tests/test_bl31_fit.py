@@ -8,6 +8,7 @@ the three data layouts U-Boot's mkimage writes: data-offset (mkimage -E), data-p
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -243,6 +244,42 @@ class SwapTest(unittest.TestCase):
         cfg = bl31_fit.fit_parts(out)[4].child("config-1")
         self.assertEqual(cfg.strlist("loadables"), ["uboot", "atf-2", "extra"])
 
+    def swap_configs(self, default, configs):
+        """make_fit's FIT with these configurations, swapped: {name: (firmware, loadables)}."""
+        root, _size, rsv, _images, node = bl31_fit.fit_parts(make_fit("embedded"))
+        node.props = [("default", cstr(default))] if default is not None else []
+        node.children = []
+        for name, firmware, loadables in configs:
+            c = bl31_fit.Node(name)
+            c.props = [("firmware", cstr(firmware))]
+            if loadables is not None:
+                c.props.append(("loadables", bl31_fit.enc_strlist(loadables)))
+            node.children.append(c)
+        out = bl31_fit.swap(bl31_fit.build_fdt(root, rsv, 4),
+                            bl31_fit.elf_segments(make_elf(VENDOR, 0x40000)))
+        return {c.name: (c.str("firmware"), c.strlist("loadables"))
+                for c in bl31_fit.fit_parts(out)[4].children}
+
+    def test_a_default_configuration_naming_no_bl31_gets_the_new_one(self):
+        # With no loadables, and at the end of those it has; else nothing would load it.
+        self.assertEqual(self.swap_configs("a", [("a", "uboot", None)]),
+                         {"a": ("uboot", ["atf-1", "atf-2"])})
+        self.assertEqual(self.swap_configs("a", [("a", "uboot", ["fdt-1"])]),
+                         {"a": ("uboot", ["fdt-1", "atf-1", "atf-2"])})
+
+    def test_a_variant_naming_no_bl31_is_left_alone(self):
+        self.assertEqual(
+            self.swap_configs("b", [("a", "uboot", None), ("b", "atf-1", ["uboot"]),
+                                    ("c", "uboot", ["fdt-1"]), ("d", "uboot", ["atf-2", "fdt-1"])]),
+            {"a": ("uboot", None), "b": ("atf-1", ["uboot", "atf-2"]),
+             "c": ("uboot", ["fdt-1"]), "d": ("uboot", ["atf-1", "atf-2", "fdt-1"])})
+
+    def test_without_a_usable_default_the_first_configuration_is_it(self):
+        for default in (None, "", "gone"):
+            self.assertEqual(
+                self.swap_configs(default, [("a", "uboot", None), ("b", "uboot", None)]),
+                {"a": ("uboot", ["atf-1", "atf-2"]), "b": ("uboot", None)}, default)
+
     def test_more_segments_than_before(self):
         segs = [bl31_fit.Segment(0x40000 + i * 0x10000, 0x40000, bytes([i]) * 100) for i in range(5)]
         out = bl31_fit.swap(make_fit("position"), segs)
@@ -410,6 +447,17 @@ class SwapTest(unittest.TestCase):
         again = bl31_fit.build_fdt(root, rsv)
         self.assertEqual(bl31_fit.parse_fdt(again)[0].children[0].children[0].get("data"), UBOOT)
         self.assertEqual(bl31_fit.check_hashes(again), [])
+
+
+class GoldenFixtureTest(unittest.TestCase):
+    def test_the_installers_golden_files_are_this_tools_output(self):
+        """The installer's Rust port is held to these files (bl31.rs); this holds them to swap()."""
+        path = os.path.join(os.path.dirname(os.path.dirname(HERE)), "installer", "engine", "crates",
+                            "thimsy-engine", "tests", "fixtures", "bl31", "gen_golden.py")
+        spec = importlib.util.spec_from_file_location("bl31_gen_golden", path)
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        self.assertEqual(gen.problems(), [])
 
 
 if __name__ == "__main__":
