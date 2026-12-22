@@ -131,7 +131,7 @@ All screens, models, the in-game layer and the RA transport are in the app fork 
 - Seam `nano/platform/seams/GameMenu.h`: `gameMenuActionPresent()` and `runGameMenuAction()`. Firmware: false (the row never shows; logs). Linux: `LinuxInputPolicy::requestGameAction` (the lease given back, then `action menu`, on one connection; the standby connection kept; a new connection when none). Host: records `game-menu menu`. Registered in `nano/build/sources.d/seedless-menu.txt`; `nano/platform/linux/tests/gamemenu_test.cpp` (`mk.d/seedless-menu.mk`).
 - thimsy-padd: `kTapActionRequest` in `libthimsy/include/thimsy/padd_settings.d/router.inc`, `Router::tapRequest`'s `action menu` branch, `HotkeyRouter::runAfterThaw`; tests in `hotkey_router_test.cpp`, `router_lease_test.cpp`, `protocol_tables_test.cpp`, and the replay trace `action-menu.trace`. `overlay.md` 5.5 lists the request.
 - `linux/tools/hotkey_profiles.py`: `menu_row` (a boolean, only with a `menu` action, never in a shared profile), with tests and `mods/hotkeys/linux/README.md`.
-- The host scenario `nano/test/host/scenarios/overlay_emu_menu.jsonl` (written; it runs where nano-headless builds, G10).
+- The host scenario `nano/test/host/scenarios/overlay_emu_menu.jsonl` (played in CI since 2026-12-22 (`tests/run.sh scenarios`, `host-tests.yml`'s "Host scenarios")).
 - The shared per-game name vectors in `NanoDsLayout_test.cpp`.
 
 ### 12. Still to do

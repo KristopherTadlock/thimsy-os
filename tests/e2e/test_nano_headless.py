@@ -7,7 +7,7 @@ scenarios in nano/test/host/scenarios/.
   FIFO input devices, /proc (slow; skips without unprivileged user namespaces).
 - NanoHeadless plays every scenario but those in scenarios/pending.json (slow; skips unless nano-headless is built: THIMSY_NANO_HEADLESS
   or ~/.cache/thimsy/nano-host/headless/nano-headless, which `make -C nano/test/host headless`
-  builds once the libraries of nano/test/host/DEPS.md are installed, step G10).
+  builds once the libraries of nano/test/host/DEPS.md are installed).
   `tests/run.sh scenarios` builds it and plays them with THIMSY_SCENARIOS_REQUIRED=1, under which
   NanoHeadless fails instead of skipping, so that mode cannot pass with no scenario played.
 
@@ -256,6 +256,16 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"expect": {"after": {"ev": "overlay"}}}',
             '{"boot": {}}\n{"expect": {"event": {"ev": "overlay"}, "after": {"op": "hide"}}}',
             '{"boot": {}}\n{"expect": {"none": {"op": "show"}}}',
+            # W40-D6d: cached shader bundles, each for a preset among the files
+            '{"boot": {"shader_bundles": {}}}',
+            '{"boot": {"shader_bundles": [{"preset": "/p.slangp", "key": "%s"}]}}' % ("a" * 32),
+            '{"boot": {"files": {"/p.slangp": ""}, "shader_bundles": [{"preset": "/p.slangp", "key": "A"}]}}',
+            '{"boot": {"files": {"/p.slangp": ""}, "shader_bundles": [{"preset": "/p.slangp", "key": "%s", '
+            '"target": "screen"}]}}' % ("a" * 32),
+            '{"boot": {"files": {"/p.slangp": ""}, "shader_bundles": [{"preset": "/p.slangp", "key": "%s", '
+            '"params": ["CURV|0.5"]}]}}' % ("a" * 32),
+            '{"boot": {"files": {"/p.slangp": ""}, "shader_bundles": [{"preset": "/p.slangp", "key": "%s", '
+            '"passes": []}]}}' % ("a" * 32),
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -287,6 +297,38 @@ class ScenarioFormat(util.TestCase):
         host, port = server.server_address[:2]
         with urllib.request.urlopen("http://%s:%d/gitlab.com/a/list.json" % (host, port), timeout=10) as r:
             self.assertEqual(r.read(), b'{"themes": []}')
+
+    @unittest.skipUnless(POSIX, "the jail's links need symlinks")
+    def test_shader_bundle_files(self):
+        """boot.shader_bundles in the cache as ShadeCompile.h's lookup reads them: the index by the
+        preset's canonical path (through the jail's own links), and deps that match the file and are
+        more than two seconds newer than it."""
+        import hashlib
+        key = "0123456789abcdef" * 2
+        preset = "/data/media/0/GammaShader/a.slangp"
+        canonical = "/storage/emulated/0/GammaShader/a.slangp"
+        boot = nano_scenario.parse(json.dumps({"boot": {"files": {preset: "shaders = 0\n"}, "shader_bundles": [
+            {"preset": preset, "key": key, "target": "composition", "target_from": "pragma",
+             "params": ["CURV|Curvature|0.5|0|1|0.05"]}]}}))[0]["boot"]
+        self.assertNotIn("shader_bundles", nano_scenario.host_config(boot))   # the runner's
+        layout = JailLayout(self.path("root"), host=fake_host(self)).build()
+        p = layout.resolve(preset)
+        os.makedirs(os.path.dirname(p))
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(boot["files"][preset])
+        nano_scenario.write_shader_bundles(boot["shader_bundles"], layout)
+
+        def text(name):
+            with open(layout.path("/storage/.cache/thimsy/shaders/" + name), encoding="utf-8") as f:
+                return f.read()
+        self.assertEqual(text("index/" + hashlib.sha256(canonical.encode()).hexdigest()[:32]), key + "\n")
+        self.assertEqual(text(key + "/manifest"), "thimsy-bundle 2\ntarget composition\ntarget-from pragma\n")
+        self.assertEqual(text(key + "/param_meta"), "CURV|Curvature|0.5|0|1|0.05\n")
+        st = os.stat(p)
+        self.assertEqual(text(key + "/deps"),
+                         "%d %d %d %s\n" % (st.st_size, st.st_mtime_ns, st.st_ctime_ns, canonical))
+        deps = os.stat(layout.path("/storage/.cache/thimsy/shaders/" + key + "/deps"))
+        self.assertGreater(deps.st_mtime_ns, st.st_mtime_ns + 2 * 10 ** 9)
 
     def test_comments_and_line_numbers(self):
         steps = nano_scenario.parse('# c\n\n// c\n{"boot": {}}\n{"wait_ms": 5}', "t")
@@ -981,7 +1023,7 @@ class RunnerChecks(util.TestCase):
 @util.slow
 @unittest.skipUnless(HAVE_NANO and POSIX, "needs POSIX")
 class NanoHeadless(util.TestCase):
-    """Every scenario against nano-headless (built in G10)."""
+    """Every scenario against nano-headless."""
 
     def setUp(self):
         super().setUp()
@@ -989,7 +1031,7 @@ class NanoHeadless(util.TestCase):
         # a skip that lets the mode pass with no scenario played.
         required = os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1"
         if not os.path.isfile(BINARY):
-            msg = "nano-headless is not built (%s; make -C nano/test/host headless, step G10)" % BINARY
+            msg = "nano-headless is not built (%s; make -C nano/test/host headless)" % BINARY
             if required:
                 self.fail(msg)
             self.skipTest(msg)

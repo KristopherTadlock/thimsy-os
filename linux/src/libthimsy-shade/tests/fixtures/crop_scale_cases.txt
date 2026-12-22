@@ -1,6 +1,6 @@
 # Android's crop factors (gammaCropScale in ThimsySurfaceFilter.h, nano-144): the frame is scaled by
 # (sx, sy) about the display's centre and cropped to the display. Read by tests/android_crop_test.cpp
-# (make check-crop), which checks Android's own function, taken from patches/thimsy/0001-thimsy.patch,
+# (make check-crop), which checks Android's own function, taken from the Thimsy patch series (patches/thimsy/series),
 # and the shared nano/shade pg_crop_scale (the pixel grid's planning on Linux) against each row and
 # against each other. Each row's comment says how its numbers follow from the function's documented
 # rule, not from the code under test.

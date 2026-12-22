@@ -35,6 +35,8 @@
 //   The host (platform/host/StorageNames.cpp): the firmware's, so the host tests and scenarios
 //     see Android's spellings, as the unit tests do through the firmware's file.
 //
+// The list itself is written once, here (androidNames(), CU-GROUP-W40-5): all three return it.
+//
 // Threads: any. names() returns a process-lifetime constant and reads nothing.
 #pragma once
 
@@ -65,6 +67,24 @@ struct Names {
 };
 
 const Names& names();
+
+// Android's names, the list every platform returns today.
+inline const Names& androidNames() {
+    static const Names kNames = [] {
+        Names n;
+        n.internalRaw = "/data/media/0/";
+        n.internalApp = "/sdcard/";
+        n.internalStorage = "/storage/emulated/0/";
+        n.internal = {n.internalRaw, n.internalApp, n.internalStorage};
+        n.internalWithSelf = n.internal;
+        n.internalWithSelf.push_back("/storage/self/primary/");
+        n.volumes = "/storage/";
+        n.volumesRaw = "/mnt/media_rw/";
+        n.notVolumes = {"emulated", "self"};
+        return n;
+    }();
+    return kNames;
+}
 
 }  // namespace storage
 }  // namespace nanoseam

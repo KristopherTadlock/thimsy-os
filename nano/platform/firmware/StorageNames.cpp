@@ -15,7 +15,7 @@
  */
 
 // The firmware's StorageNames (platform/seams/StorageNames.h; CU-W40-C1-6): Android's names for
-// user storage, as NanoStorageNames.h held them (CU-W40-C1-2). The unit tests link this file, so
+// user storage (the seam's androidNames()). The unit tests link this file, so
 // NanoLaunch_test, NanoLaunchDisk_test and NanoRomSeed_test keep respelling Android's spellings.
 
 #include "platform/seams/StorageNames.h"
@@ -23,19 +23,7 @@
 namespace nanoseam {
 namespace storage {
 
-const Names& names() {
-    static const Names kNames = {
-        "/data/media/0/",
-        "/sdcard/",
-        "/storage/emulated/0/",
-        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"},
-        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"},
-        "/storage/",
-        "/mnt/media_rw/",
-        {"emulated", "self"},
-    };
-    return kNames;
-}
+const Names& names() { return androidNames(); }
 
 }  // namespace storage
 }  // namespace nanoseam

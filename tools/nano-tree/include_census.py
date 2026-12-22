@@ -457,15 +457,18 @@ def census_json(c: Census, split: "Optional[Split]" = None) -> str:
 
 
 def asset_needs(c: Census, test: str) -> List[str]:
-    """The asset folders a test source names in a string literal, as "@<folder>"."""
+    """The asset folders a test source, or a test helper it includes (nano_test_*.h beside it), names
+    in a string literal, as "@<folder>"."""
     folders = [a.split("/")[0] for a in c.cfg.assets]
-    with open(os.path.join(c.nano, *test.split("/")), "r", encoding="utf-8", errors="replace") as f:
-        _code, strings = lex(f.read())
+    here = posixpath.dirname(test) + "/"
     out = set()
-    for _line, s in strings:
-        for d in folders:
-            if re.search(r"(^|/)%s(/|$)" % re.escape(d), s):
-                out.add("@" + d)
+    for name in [test] + sorted(p for p in c.reach([test]) if p.startswith(here) and p.endswith(".h")):
+        with open(os.path.join(c.nano, *name.split("/")), "r", encoding="utf-8", errors="replace") as f:
+            _code, strings = lex(f.read())
+        for _line, s in strings:
+            for d in folders:
+                if re.search(r"(^|/)%s(/|$)" % re.escape(d), s):
+                    out.add("@" + d)
     return sorted(out)
 
 
