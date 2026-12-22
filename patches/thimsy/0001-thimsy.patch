@@ -328872,6 +328872,737 @@ index 7f1267a63db..9c3d0eee372 100644
      bool backlight_primed_ = false;
      bool screen_blanked_ = false;
      bool init_screen_ = false;
+diff --git a/system/core/init/Android.bp b/system/core/init/Android.bp
+index 327c56e9c5d..8f527c326cf 100644
+--- a/system/core/init/Android.bp
++++ b/system/core/init/Android.bp
+@@ -55,6 +55,7 @@ init_common_sources = [
+ ]
+ init_device_sources = [
+     "apex_init_util.cpp",
++    "app_order_guard.cpp",
+     "block_dev_initializer.cpp",
+     "bootchart.cpp",
+     "builtins.cpp",
+@@ -491,6 +492,7 @@ cc_test {
+     compile_multilib: "first",
+ 
+     srcs: [
++        "app_order_guard_test.cpp",
+         "devices_test.cpp",
+         "epoll_test.cpp",
+         "firmware_handler_test.cpp",
+diff --git a/system/core/init/app_order_guard.cpp b/system/core/init/app_order_guard.cpp
+new file mode 100644
+index 00000000000..ab4ce0a9639
+--- /dev/null
++++ b/system/core/init/app_order_guard.cpp
+@@ -0,0 +1,204 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "app_order_guard.h"
++
++#include <algorithm>
++
++namespace android {
++namespace init {
++
++namespace {
++
++constexpr uid_t kPerUser = 100000;
++constexpr uid_t kFirstAppId = 10000;
++
++// Calls FN with each part of TEXT between SEPARATOR until FN returns false.
++template <typename Fn>
++void ForEachPart(std::string_view text, char separator, Fn fn) {
++    while (true) {
++        const size_t end = text.find(separator);
++        if (!fn(text.substr(0, end)) || end == std::string_view::npos) return;
++        text.remove_prefix(end + 1);
++    }
++}
++
++// UID as the package manager writes it for user 0, or false when TEXT is no number.
++bool ParseUid(std::string_view text, uid_t* uid) {
++    if (text.empty() || text.size() > 9) return false;
++    uid_t value = 0;
++    for (char c : text) {
++        if (c < '0' || c > '9') return false;
++        value = value * 10 + static_cast<uid_t>(c - '0');
++    }
++    *uid = value;
++    return true;
++}
++
++bool HasPart(std::string_view seinfo, std::string_view part) {
++    bool found = false;
++    ForEachPart(seinfo, ':', [&](std::string_view p) {
++        found = p == part;
++        return !found;
++    });
++    return found;
++}
++
++}  // namespace
++
++GuardMode GuardModeFromValue(std::string_view value) {
++    return value == "log" ? GuardMode::kLog : GuardMode::kEnforce;
++}
++
++bool IsOrdinaryApp(uid_t uid) {
++    return uid % kPerUser >= kFirstAppId;
++}
++
++std::string_view DomainOfContext(std::string_view context) {
++    size_t field = 0;
++    std::string_view domain;
++    ForEachPart(context, ':', [&](std::string_view part) {
++        if (field++ < 2) return true;
++        domain = part;
++        return false;
++    });
++    return domain;
++}
++
++const std::vector<AppDomain>& AppDomains() {
++    // Every domain that seapp_contexts gives to an app uid (_app, _isolated, _sdksandbox) in
++    // system/sepolicy, device/lineage/sepolicy and device/phh/treble/sepolicy, plus the two that
++    // Android starts from outside the app range (webview_zygote, shared_relro). The repository's
++    // test compares the two.
++    static const std::vector<AppDomain> domains = {
++            {"untrusted_app", "", true},
++            {"untrusted_app_32", "", true},
++            {"untrusted_app_30", "", true},
++            {"untrusted_app_29", "", true},
++            {"untrusted_app_27", "", true},
++            {"untrusted_app_25", "", true},
++            {"ephemeral_app", "", true},
++            {"isolated_app", "", true},
++            {"isolated_compute_app", "", true},
++            {"sdk_sandbox_34", "", true},
++            {"sdk_sandbox_next", "", true},
++            {"sdk_sandbox_audit", "", true},
++            {"app_zygote", "", true},
++            {"webview_zygote", "", true},
++            {"shared_relro", "", true},
++            {"runas_app", "", true},
++            {"platform_app", "platform", false},
++            {"traceur_app", "platform", false},
++            {"updater_app", "platform", false},
++            {"qcrilam_app", "platform", false},
++            {"mediaprovider", "media", false},
++            {"priv_app", "privapp", false},
++            {"permissioncontroller_app", "privapp", false},
++            {"mediaprovider_app", "privapp", false},
++            {"vzwomatrigger_app", "privapp", false},
++            {"rkpdapp", "privapp", false},
++            {"gmscore_app", "privapp", false},
++            {"mediashell_app", "privapp", false},
++    };
++    return domains;
++}
++
++const AppDomain* FindAppDomain(std::string_view domain) {
++    for (const auto& d : AppDomains()) {
++        if (d.domain == domain) return &d;
++    }
++    return nullptr;
++}
++
++DomainOwner OwnerInPackagesList(std::string_view packages_list, uid_t uid,
++                                std::string_view seinfo) {
++    const uid_t app_id = uid % kPerUser;
++    DomainOwner owner = DomainOwner::kDiffers;
++    // name uid debuggable data-folder seinfo ... (Settings.writePackageListLPr)
++    ForEachPart(packages_list, '\n', [&](std::string_view line) {
++        size_t field = 0;
++        uid_t line_uid = 0;
++        ForEachPart(line, ' ', [&](std::string_view part) {
++            if (field == 1 && (!ParseUid(part, &line_uid) || line_uid % kPerUser != app_id)) {
++                return false;
++            }
++            if (field == 4 && HasPart(part, seinfo)) owner = DomainOwner::kMatches;
++            return field++ < 4;
++        });
++        return owner != DomainOwner::kMatches;
++    });
++    return owner;
++}
++
++bool GuardApplies(uid_t uid, std::string_view name) {
++    return IsOrdinaryApp(uid) || uid == kPlayerUid || (uid != 0 && name == kAppOrdersProp);
++}
++
++GuardVerdict DecideAppOrder(uid_t uid, std::string_view context, std::string_view name,
++                            GuardMode mode, const GuardQuestions& questions) {
++    if (!GuardApplies(uid, name)) return GuardVerdict::kAllow;
++    // The guard's own switch, and the player: whatever the mode says.
++    if (name == kAppOrdersProp || uid == kPlayerUid) return GuardVerdict::kRefuse;
++
++    const GuardVerdict refused =
++            mode == GuardMode::kLog ? GuardVerdict::kAllowAndLog : GuardVerdict::kRefuse;
++    // An app's process in a domain that no app is started in.
++    const AppDomain* domain = FindAppDomain(DomainOfContext(context));
++    if (domain == nullptr) return refused;
++
++    switch (questions.policy()) {
++        case PolicyAnswer::kNo:
++            return refused;
++        case PolicyAnswer::kFailed:
++            // Our own apps keep working; code nobody has looked at doesn't get the doubt.
++            if (domain->untrusted) return refused;
++            break;
++        case PolicyAnswer::kYes:
++            break;
++    }
++    // While the device is permissive a process can also change its own domain, so a domain with
++    // more rights than an ordinary app's counts only for an app the package manager gives it to.
++    if (!domain->seinfo.empty() && questions.owner(domain->seinfo) == DomainOwner::kDiffers) {
++        return refused;
++    }
++    return GuardVerdict::kAllow;
++}
++
++GuardVerdict DecideAppOrder(uid_t uid, std::string_view context, std::string_view name,
++                            PolicyAnswer policy, DomainOwner owner, GuardMode mode) {
++    return DecideAppOrder(uid, context, name, mode,
++                          {[policy] { return policy; }, [owner](std::string_view) { return owner; }});
++}
++
++bool GuardLogLimiter::ShouldLog(uid_t uid, std::string_view name, int64_t now_ms) {
++    entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
++                                  [&](const Entry& e) {
++                                      return now_ms - e.logged_ms >= kIntervalMs;
++                                  }),
++                   entries_.end());
++    size_t of_uid = 0;
++    for (const auto& e : entries_) {
++        if (e.uid != uid) continue;
++        if (e.name == name) return false;
++        of_uid++;
++    }
++    if (of_uid >= kEntriesPerUid || entries_.size() >= kEntries) return false;
++    entries_.push_back({uid, std::string(name), now_ms});
++    return true;
++}
++
++}  // namespace init
++}  // namespace android
+diff --git a/system/core/init/app_order_guard.h b/system/core/init/app_order_guard.h
+new file mode 100644
+index 00000000000..8f4390765ec
+--- /dev/null
++++ b/system/core/init/app_order_guard.h
+@@ -0,0 +1,133 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy: which property writes init takes from an ordinary app.
++//
++// A property write is how a process asks init for work: ctl.* starts and stops services,
++// sys.powerctl reboots, and Nano, the updater and system_server act on sys.gammaos.*. The SELinux
++// policy says who may write which property, but this device boots permissive, so the usual check
++// (selinux_check_access) passes for everybody. The guard uses the policy's own answer for apps all
++// the same. An ordinary app is a uid whose app id is 10000 or higher, for every Android user,
++// isolated and SDK sandbox processes included. Root, system, shell and the services are not looked
++// at, so the boot, the HALs and system_server work as before.
++//
++// Nothing here reads a property, a file or the policy: property_service.cpp does that and passes
++// the answers in, so the decisions run in host tests (app_order_guard_test.cpp).
++
++#pragma once
++
++#include <sys/types.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace android {
++namespace init {
++
++// "log" lets ordinary apps write as before and logs what would be refused; absent or anything else
++// is enforce. Only uid 0 may set it.
++inline constexpr char kAppOrdersProp[] = "persist.thimsy.app_orders";
++
++// The uid of Quick Resume's game player. It runs game code and never has an order to give.
++inline constexpr uid_t kPlayerUid = 6100;
++
++enum class PolicyAnswer {
++    kNo,
++    kYes,
++    kFailed,  // the policy could not be asked
++};
++
++// Whether the package manager's list (/data/system/packages.list) says that this uid belongs to the
++// kind of app its SELinux domain is for.
++enum class DomainOwner {
++    kMatches,
++    kDiffers,
++    kUnknown,  // the list could not be read
++};
++
++enum class GuardMode { kEnforce, kLog };
++
++enum class GuardVerdict { kAllow, kRefuse, kAllowAndLog };
++
++GuardMode GuardModeFromValue(std::string_view value);
++
++// uid % 100000 >= 10000: an app of any Android user, isolated and sandbox processes included.
++bool IsOrdinaryApp(uid_t uid);
++
++// "untrusted_app" of "u:r:untrusted_app:s0:c1,c2"; empty when CONTEXT has no such field.
++std::string_view DomainOfContext(std::string_view context);
++
++// The SELinux domains that Android gives to app uids (seapp_contexts), and what the package
++// manager's seinfo must say about an app in each of them.
++struct AppDomain {
++    std::string_view domain;
++    // A part of the app's seinfo ("platform", "privapp", "media"), or empty where any app may be in
++    // the domain.
++    std::string_view seinfo;
++    // Code nobody has looked at runs here: refused when the policy cannot be asked.
++    bool untrusted;
++};
++const std::vector<AppDomain>& AppDomains();
++const AppDomain* FindAppDomain(std::string_view domain);
++
++// Whether PACKAGES_LIST (the contents of packages.list) has an app of UID whose seinfo has the part
++// SEINFO. A uid the list doesn't have differs: every installed app is in it before it first runs.
++DomainOwner OwnerInPackagesList(std::string_view packages_list, uid_t uid, std::string_view seinfo);
++
++// Whether the guard decides about this write at all. False for every other write, which then costs
++// two comparisons.
++bool GuardApplies(uid_t uid, std::string_view name);
++
++// The guard's questions about one write, asked only when the answer decides.
++struct GuardQuestions {
++    std::function<PolicyAnswer()> policy;
++    std::function<DomainOwner(std::string_view seinfo)> owner;
++};
++
++// Whether UID in CONTEXT may write NAME.
++GuardVerdict DecideAppOrder(uid_t uid, std::string_view context, std::string_view name,
++                            GuardMode mode, const GuardQuestions& questions);
++
++// The same with the answers at hand.
++GuardVerdict DecideAppOrder(uid_t uid, std::string_view context, std::string_view name,
++                            PolicyAnswer policy, DomainOwner owner, GuardMode mode);
++
++// One log line per uid and name a minute, in a table that does not grow: an app that writes many
++// names cannot flood the log, nor take more than its share of the table.
++class GuardLogLimiter {
++  public:
++    static constexpr size_t kEntries = 64;
++    static constexpr size_t kEntriesPerUid = 16;
++    static constexpr int64_t kIntervalMs = 60 * 1000;
++
++    bool ShouldLog(uid_t uid, std::string_view name, int64_t now_ms);
++    size_t size() const { return entries_.size(); }
++
++  private:
++    struct Entry {
++        uid_t uid;
++        std::string name;
++        int64_t logged_ms;
++    };
++    std::vector<Entry> entries_;
++};
++
++}  // namespace init
++}  // namespace android
+diff --git a/system/core/init/app_order_guard_test.cpp b/system/core/init/app_order_guard_test.cpp
+new file mode 100644
+index 00000000000..c4fe5593215
+--- /dev/null
++++ b/system/core/init/app_order_guard_test.cpp
+@@ -0,0 +1,356 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Which property writes init takes from an ordinary app (app_order_guard.h), one case per test. The
++// policy's answers are given here; the repository's test_app_lockdown_guard.py reads this file's
++// tables and checks that the policy's sources give the same answers.
++
++#include "app_order_guard.h"
++
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++using namespace android::init;
++
++namespace {
++
++constexpr uid_t kGame = 10123;
++
++std::string Context(const std::string& domain) {
++    return "u:r:" + domain + ":s0:c123,c256,c512,c768";
++}
++
++GuardVerdict Ask(uid_t uid, const std::string& domain, const std::string& name, PolicyAnswer policy,
++                 GuardMode mode = GuardMode::kEnforce,
++                 DomainOwner owner = DomainOwner::kMatches) {
++    return DecideAppOrder(uid, Context(domain), name, policy, owner, mode);
++}
++
++// The writes the policy allows an app's domain, which must keep working. domain | writer | name
++struct Writer {
++    const char* domain;
++    const char* app;
++    const char* name;
++};
++const Writer kWriters[] = {
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.abxy_swap"},
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.invert_left"},
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.invert_right"},
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.global_sensitivity"},
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.analog_to_dpad"},
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.dpad_to_analog"},
++        {"platform_app", "SystemUI", "persist.gammaos.gamepad.config_version"},
++        {"platform_app", "SystemUI", "persist.gammaos.dcdimmingemulation"},
++        {"platform_app", "SystemUI", "persist.gammaos.ultra_low_power_saving_mode"},
++        {"platform_app", "SystemUI", "persist.gammaos.dualstack.enabled"},
++        {"platform_app", "SystemUI", "persist.gammaos.display.mode"},
++        {"platform_app", "SystemUI", "persist.gammaos.fan_mode"},
++        {"platform_app", "SystemUI", "persist.gammaos.multidisplay.dual_focus"},
++        {"platform_app", "SystemUI", "persist.gammaos.multidisplay.split_brightness"},
++        {"platform_app", "SystemUI", "persist.gammaos.refresh.rate"},
++        {"platform_app", "SystemUI", "persist.gammaos.shader.enable"},
++        {"platform_app", "SystemUI", "persist.gammaos.bfi.enable"},
++        {"platform_app", "SystemUI", "persist.gammaos.immersive"},
++        {"platform_app", "SystemUI", "persist.gammaos.launch.guard.enabled"},
++        {"platform_app", "SystemUI", "persist.gammaos.performance_mode"},
++        {"platform_app", "SystemUI", "persist.gammaos.startselectled"},
++        {"platform_app", "SystemUI", "persist.gammaos.retroarchoverride.backbutton"},
++        {"platform_app", "SystemUI", "persist.gammaos.screenmap.enabled"},
++        {"platform_app", "SystemUI", "persist.gammaos.secondary_display.enabled"},
++        {"platform_app", "SystemUI", "persist.gammaos.usbcontrollerswitch"},
++        {"platform_app", "SystemUI", "persist.gammargb.control"},
++        {"platform_app", "SystemUI", "persist.sys.gammaeq.enable"},
++        {"platform_app", "SystemUI", "sys.gammaos.screenmap.active"},
++        {"platform_app", "SystemUI", "sys.gammaos.multidisplay.split_brightness.d1.override"},
++        {"platform_app", "SystemUI", "persist.sysui.notification.builder_extras_override"},
++        {"platform_app", "SystemUI", "persist.sysui.notification.ranking_update_ashmem"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.ime_away"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.osk_dir"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.osk_type"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.osk_hint"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.osk_req"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.osk_abort"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.ime_other"},
++        {"platform_app", "NanoImeService", "sys.gammaos.nano.ime_need_switch"},
++        {"platform_app", "ShaderControl", "persist.gammaos.shader.enable"},
++        {"platform_app", "ShaderControl", "persist.gammaos.shader.type"},
++        {"platform_app", "ShaderControl", "persist.gammaos.shader.custom.preset"},
++        {"platform_app", "ShaderControl", "persist.gammaos.shader.crt-simple.scan_px"},
++        {"platform_app", "JoystickLedPicker", "persist.gammargb.control"},
++        {"platform_app", "JoystickLedPicker", "persist.gammaos.primary.rgb_hex"},
++        {"platform_app", "JoystickLedPicker", "persist.gammaos.primary.rgb_hex_custom"},
++        {"platform_app", "JoystickLedPicker", "persist.gammaos.rgb.left_hex_custom"},
++        {"platform_app", "JoystickLedPicker", "persist.gammaos.rgb.effect"},
++        {"platform_app", "JoystickLedPicker", "persist.gammaos.rgb.led_brightness"},
++        {"platform_app", "DualStackControl", "persist.gammaos.dualstack.enabled"},
++        {"platform_app", "DualStackControl", "persist.gammaos.dualstack.pkgs"},
++        {"platform_app", "DualStackControl", "persist.gammaos.dualstack.sf.surfaceview_only"},
++        {"platform_app", "LaunchGuardControl", "persist.gammaos.launch.guard.enabled"},
++        {"platform_app", "LaunchGuardControl", "persist.gammaos.launch.guard.callers"},
++        {"platform_app", "LaunchGuardControl", "persist.gammaos.launch.guard.targets"},
++        {"platform_app", "SecondaryDisplayControl", "persist.gammaos.secondary_display.enabled"},
++        {"platform_app", "SecondaryDisplayControl", "persist.gammaos.secondary_display.packages"},
++        {"untrusted_app", "any app", "persist.sys.gammaeq"},
++        {"untrusted_app", "any app", "persist.sys.gammaeq.enable"},
++        {"untrusted_app", "any app", "persist.sys.spk"},
++        {"untrusted_app", "any app", "persist.sys.spk.mode"},
++};
++
++// The orders no ordinary app may give. ctl.* names carry the service they are for.
++const char* const kOrders[] = {
++        "sys.gammaos.nano.factory_reset",
++        "sys.gammaos.nano.nav",
++        "sys.gammaos.nano.app_uninstall",
++        "sys.gammaos.nano.app_action",
++        "sys.gammaos.nano.cache_op",
++        "sys.gammaos.nano.restart",
++        "sys.gammaos.nano.do_launch",
++        "sys.gammaos.nano.net_cmd",
++        "sys.gammaos.ota.prestage",
++        "sys.gammaos.ota.package",
++        "persist.gammaos.setupwizard_run",
++        "sys.powerctl",
++        "selinux.restorecon_recursive",
++        "ctl.start$gammaos-ota",
++        "ctl.stop$surfaceflinger",
++        "ctl.restart$zygote",
++        "service.adb.tcp.port",
++        "service.bootanim.nano_action",
++};
++
++// A packages.list as the package manager writes it (Settings.writePackageListLPr).
++const char kPackagesList[] =
++        "com.android.systemui 10101 0 /data/user_de/0/com.android.systemui "
++        "platform:privapp:targetSdkVersion=34 1002,1005 0 34 1 @system\n"
++        "com.gammaos.shadercontrol 10102 0 /data/user/0/com.gammaos.shadercontrol "
++        "platform:targetSdkVersion=34 none 0 1 1 @system\n"
++        "com.android.providers.media.module 10103 0 /data/user/0/x "
++        "media:privapp:targetSdkVersion=34 none 0 1 1 @system\n"
++        "org.example.game 10123 0 /data/user/0/org.example.game "
++        "default:targetSdkVersion=34 3003 0 7 1 com.aurora.store\n"
++        "org.example.platformer 10124 0 /data/user/0/org.example.platformer "
++        "default:targetSdkVersion=34:platformer none 0 7 1 @null\n";
++
++}  // namespace
++
++TEST(AppOrderGuard, AnOrdinaryAppMayNotGiveAnOrder) {
++    for (const char* name : kOrders) {
++        EXPECT_EQ(static_cast<int>(GuardVerdict::kRefuse),
++                  static_cast<int>(Ask(kGame, "untrusted_app", name, PolicyAnswer::kNo)))
++                << name;
++    }
++}
++
++TEST(AppOrderGuard, EveryWriteThePolicyAllowsAnAppStaysAllowed) {
++    for (const auto& w : kWriters) {
++        EXPECT_EQ(static_cast<int>(GuardVerdict::kAllow),
++                  static_cast<int>(Ask(10101, w.domain, w.name, PolicyAnswer::kYes)))
++                << w.app << " " << w.name;
++    }
++}
++
++TEST(AppOrderGuard, APlatformAppMayNotGiveAnOrderEither) {
++    for (const char* name : kOrders) {
++        EXPECT_TRUE(Ask(10101, "platform_app", name, PolicyAnswer::kNo) == GuardVerdict::kRefuse)
++                << name;
++    }
++}
++
++TEST(AppOrderGuard, SystemShellAndRootMayWriteEverythingButTheSwitch) {
++    // The policy would say no: it is not asked for them.
++    const GuardQuestions never = {[]() -> PolicyAnswer {
++                                      EXPECT_TRUE(false) << "the policy was asked";
++                                      return PolicyAnswer::kNo;
++                                  },
++                                  [](std::string_view) -> DomainOwner {
++                                      EXPECT_TRUE(false) << "the package list was asked";
++                                      return DomainOwner::kDiffers;
++                                  }};
++    for (uid_t uid : {0u, 1000u, 1001u, 1002u, 2000u, 9999u, 101000u, 1001000u}) {
++        for (const char* name : kOrders) {
++            EXPECT_FALSE(GuardApplies(uid, name)) << uid << " " << name;
++            EXPECT_TRUE(DecideAppOrder(uid, "u:r:shell:s0", name, GuardMode::kEnforce, never) ==
++                        GuardVerdict::kAllow)
++                    << uid << " " << name;
++        }
++    }
++}
++
++TEST(AppOrderGuard, OnlyRootMayWriteTheSwitch) {
++    for (GuardMode mode : {GuardMode::kEnforce, GuardMode::kLog}) {
++        EXPECT_TRUE(Ask(0, "su", kAppOrdersProp, PolicyAnswer::kNo, mode) == GuardVerdict::kAllow);
++        EXPECT_TRUE(Ask(1000, "system_app", kAppOrdersProp, PolicyAnswer::kYes, mode) ==
++                    GuardVerdict::kRefuse);
++        EXPECT_TRUE(Ask(2000, "shell", kAppOrdersProp, PolicyAnswer::kYes, mode) ==
++                    GuardVerdict::kRefuse);
++        EXPECT_TRUE(Ask(kGame, "untrusted_app", kAppOrdersProp, PolicyAnswer::kYes, mode) ==
++                    GuardVerdict::kRefuse);
++        EXPECT_TRUE(Ask(10101, "platform_app", kAppOrdersProp, PolicyAnswer::kYes, mode) ==
++                    GuardVerdict::kRefuse);
++    }
++}
++
++TEST(AppOrderGuard, AnAppOfASecondUserIsAnOrdinaryApp) {
++    EXPECT_TRUE(IsOrdinaryApp(1010123));
++    EXPECT_TRUE(Ask(1010123, "untrusted_app", "sys.powerctl", PolicyAnswer::kNo) ==
++                GuardVerdict::kRefuse);
++}
++
++TEST(AppOrderGuard, AnIsolatedProcessIsAnOrdinaryApp) {
++    EXPECT_TRUE(IsOrdinaryApp(99001));
++    EXPECT_TRUE(Ask(99001, "isolated_app", "sys.powerctl", PolicyAnswer::kNo) ==
++                GuardVerdict::kRefuse);
++}
++
++TEST(AppOrderGuard, AnSdkSandboxIsAnOrdinaryApp) {
++    EXPECT_TRUE(IsOrdinaryApp(20123));
++    EXPECT_TRUE(Ask(20123, "sdk_sandbox_34", "sys.powerctl", PolicyAnswer::kNo) ==
++                GuardVerdict::kRefuse);
++}
++
++TEST(AppOrderGuard, AnAppUidOutsideAnAppDomainIsRefusedWhateverThePolicySays) {
++    for (const char* domain : {"bootanim", "su", "init", "system_server", "system_app", "shell",
++                               "gammapad", "no_such_domain"}) {
++        EXPECT_TRUE(Ask(kGame, domain, "sys.gammaos.nano.nav", PolicyAnswer::kYes) ==
++                    GuardVerdict::kRefuse)
++                << domain;
++    }
++}
++
++TEST(AppOrderGuard, AContextThatCannotBeReadIsRefused) {
++    for (const char* context : {"", "u", "u:r", "garbage"}) {
++        EXPECT_TRUE(DecideAppOrder(kGame, context, "sys.powerctl", PolicyAnswer::kYes,
++                                   DomainOwner::kMatches,
++                                   GuardMode::kEnforce) == GuardVerdict::kRefuse)
++                << context;
++    }
++}
++
++TEST(AppOrderGuard, ThePlayerIsRefusedInEveryMode) {
++    for (GuardMode mode : {GuardMode::kEnforce, GuardMode::kLog}) {
++        for (const char* name : {"sys.powerctl", "persist.sys.gammaeq.enable", "debug.anything"}) {
++            EXPECT_TRUE(Ask(kPlayerUid, "bootanim", name, PolicyAnswer::kYes, mode) ==
++                        GuardVerdict::kRefuse)
++                    << name;
++        }
++    }
++}
++
++TEST(AppOrderGuard, WithoutAnAnswerCodeNobodyKnowsIsRefused) {
++    for (const auto& d : AppDomains()) {
++        EXPECT_TRUE(Ask(kGame, std::string(d.domain), "sys.gammaos.nano.osk_req",
++                        PolicyAnswer::kFailed) ==
++                    (d.untrusted ? GuardVerdict::kRefuse : GuardVerdict::kAllow))
++                << std::string(d.domain);
++    }
++}
++
++TEST(AppOrderGuard, WithoutAnAnswerOurOwnAppsKeepWorking) {
++    EXPECT_TRUE(Ask(10101, "platform_app", "persist.gammaos.fan_mode", PolicyAnswer::kFailed) ==
++                GuardVerdict::kAllow);
++    EXPECT_TRUE(Ask(10101, "platform_app", "persist.gammaos.fan_mode", PolicyAnswer::kFailed,
++                    GuardMode::kEnforce, DomainOwner::kUnknown) == GuardVerdict::kAllow);
++}
++
++TEST(AppOrderGuard, ADomainThePackageManagerDidNotGiveIsRefused) {
++    EXPECT_TRUE(Ask(kGame, "platform_app", "persist.gammaos.fan_mode", PolicyAnswer::kYes,
++                    GuardMode::kEnforce, DomainOwner::kDiffers) == GuardVerdict::kRefuse);
++    EXPECT_TRUE(Ask(kGame, "priv_app", "persist.gammaos.gamepad.act_1", PolicyAnswer::kYes,
++                    GuardMode::kEnforce, DomainOwner::kDiffers) == GuardVerdict::kRefuse);
++    // An ordinary app's own domain has nothing to prove.
++    EXPECT_TRUE(Ask(kGame, "untrusted_app", "persist.sys.gammaeq", PolicyAnswer::kYes,
++                    GuardMode::kEnforce, DomainOwner::kDiffers) == GuardVerdict::kAllow);
++}
++
++TEST(AppOrderGuard, ThePackageListSaysWhoseUidItIs) {
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10101, "platform") == DomainOwner::kMatches);
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10101, "privapp") == DomainOwner::kMatches);
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10102, "platform") == DomainOwner::kMatches);
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10102, "privapp") == DomainOwner::kDiffers);
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10103, "media") == DomainOwner::kMatches);
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10123, "platform") == DomainOwner::kDiffers);
++    // A part is compared whole.
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 10124, "platform") == DomainOwner::kDiffers);
++    // The same app for another Android user.
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 1010101, "platform") == DomainOwner::kMatches);
++    // Not in the list: an isolated process, or no such app.
++    EXPECT_TRUE(OwnerInPackagesList(kPackagesList, 99001, "platform") == DomainOwner::kDiffers);
++    EXPECT_TRUE(OwnerInPackagesList("", 10101, "platform") == DomainOwner::kDiffers);
++}
++
++TEST(AppOrderGuard, ABrokenPackageListLineMatchesNothing) {
++    const char list[] =
++            "one\n"
++            "two 10101\n"
++            "three 10101x 0 /data platform none\n"
++            "four 99999999999 0 /data platform none\n"
++            "\n"
++            "five 10101 0 /data\n";
++    EXPECT_TRUE(OwnerInPackagesList(list, 10101, "platform") == DomainOwner::kDiffers);
++}
++
++TEST(AppOrderGuard, LogModeAllowsAndLogs) {
++    EXPECT_TRUE(Ask(kGame, "untrusted_app", "sys.powerctl", PolicyAnswer::kNo, GuardMode::kLog) ==
++                GuardVerdict::kAllowAndLog);
++    EXPECT_TRUE(Ask(kGame, "su", "sys.powerctl", PolicyAnswer::kYes, GuardMode::kLog) ==
++                GuardVerdict::kAllowAndLog);
++    EXPECT_TRUE(Ask(kGame, "untrusted_app", "persist.sys.gammaeq", PolicyAnswer::kYes,
++                    GuardMode::kLog) == GuardVerdict::kAllow);
++}
++
++TEST(AppOrderGuard, AnythingButLogIsEnforce) {
++    EXPECT_TRUE(GuardModeFromValue("log") == GuardMode::kLog);
++    for (const char* value : {"", "enforce", "LOG", "log ", "0", "off", "permissive"}) {
++        EXPECT_TRUE(GuardModeFromValue(value) == GuardMode::kEnforce) << value;
++    }
++}
++
++TEST(AppOrderGuard, TheDomainIsTheContextsThirdField) {
++    EXPECT_TRUE(DomainOfContext("u:r:untrusted_app:s0:c1,c2") == "untrusted_app");
++    EXPECT_TRUE(DomainOfContext("u:r:platform_app:s0") == "platform_app");
++    EXPECT_TRUE(DomainOfContext("u:r").empty());
++}
++
++TEST(GuardLogLimiter, OneLinePerUidAndNameAMinute) {
++    GuardLogLimiter log;
++    EXPECT_TRUE(log.ShouldLog(kGame, "sys.powerctl", 1000));
++    EXPECT_FALSE(log.ShouldLog(kGame, "sys.powerctl", 1001));
++    EXPECT_TRUE(log.ShouldLog(kGame, "ctl.start", 1002));
++    EXPECT_TRUE(log.ShouldLog(kGame + 1, "sys.powerctl", 1003));
++    EXPECT_FALSE(log.ShouldLog(kGame, "sys.powerctl", 1000 + GuardLogLimiter::kIntervalMs - 1));
++    EXPECT_TRUE(log.ShouldLog(kGame, "sys.powerctl", 1000 + GuardLogLimiter::kIntervalMs));
++}
++
++TEST(GuardLogLimiter, TheTableStaysBounded) {
++    GuardLogLimiter log;
++    int lines = 0;
++    for (int uid = 0; uid < 20; uid++) {
++        for (int i = 0; i < 100; i++) {
++            if (log.ShouldLog(kGame + uid, "name." + std::to_string(i), 1000)) lines++;
++        }
++    }
++    EXPECT_EQ(static_cast<size_t>(lines), GuardLogLimiter::kEntries);
++    EXPECT_EQ(log.size(), GuardLogLimiter::kEntries);
++}
++
++TEST(GuardLogLimiter, OneAppCannotTakeTheWholeTable) {
++    GuardLogLimiter log;
++    for (int i = 0; i < 1000; i++) log.ShouldLog(kGame, "name." + std::to_string(i), 1000);
++    EXPECT_EQ(log.size(), GuardLogLimiter::kEntriesPerUid);
++    EXPECT_TRUE(log.ShouldLog(kGame + 1, "sys.powerctl", 1000));
++}
 diff --git a/system/core/init/init.cpp b/system/core/init/init.cpp
 index aeccd669692..fb94c804743 100644
 --- a/system/core/init/init.cpp
@@ -328884,6 +329615,192 @@ index aeccd669692..fb94c804743 100644
      LOG(INFO) << "init second stage started!";
  
      SelinuxSetupKernelLogging();
+diff --git a/system/core/init/property_service.cpp b/system/core/init/property_service.cpp
+index 75e18000377..6a0bce4754c 100644
+--- a/system/core/init/property_service.cpp
++++ b/system/core/init/property_service.cpp
+@@ -31,6 +31,7 @@
+ #include <sys/mman.h>
+ #include <sys/poll.h>
+ #include <sys/select.h>
++#include <sys/stat.h>
+ #include <sys/types.h>
+ #include <sys/un.h>
+ #include <unistd.h>
+@@ -39,6 +40,9 @@
+ #define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_
+ #include <sys/_system_properties.h>
+ 
++#include <atomic>
++#include <chrono>
++#include <functional>
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -67,6 +71,7 @@
+ #include <sys/utsname.h>
+ #include <vendorsupport/api_level.h>
+ 
++#include "app_order_guard.h"
+ #include "debug_ramdisk.h"
+ #include "epoll.h"
+ #include "init.h"
+@@ -192,6 +197,92 @@ static bool CheckMacPerms(const std::string& name, const char* target_context,
+                                 &audit_data) == 0;
+ }
+ 
++// The policy's own answer, also while the device is permissive: selinux_check_access then allows
++// everything, the computed access vector does not (app_order_guard.h).
++static PolicyAnswer AskPolicy(const char* source_context, const char* target_context) {
++    if (!target_context || !source_context) return PolicyAnswer::kFailed;
++
++    auto lock = std::lock_guard{selinux_check_access_lock};
++    const security_class_t cls = string_to_security_class("property_service");
++    if (cls == 0) return PolicyAnswer::kFailed;
++    const access_vector_t set = string_to_av_perm(cls, "set");
++    if (set == 0) return PolicyAnswer::kFailed;
++    av_decision decision = {};
++    if (security_compute_av(source_context, target_context, cls, set, &decision) != 0) {
++        return PolicyAnswer::kFailed;
++    }
++    return (decision.allowed & set) == set ? PolicyAnswer::kYes : PolicyAnswer::kNo;
++}
++
++// Whether the package manager gave UID to an app with SEINFO. Its list is read again only when it
++// changed; one that can't be read says nothing.
++static DomainOwner AskPackagesList(uid_t uid, std::string_view seinfo) {
++    static constexpr char kPackagesList[] = "/data/system/packages.list";
++    static std::mutex list_lock;
++    static std::string list;
++    static struct stat list_stat = {};
++
++    auto lock = std::lock_guard{list_lock};
++    struct stat st;
++    if (stat(kPackagesList, &st) != 0) return DomainOwner::kUnknown;
++    if (list.empty() || st.st_ino != list_stat.st_ino || st.st_size != list_stat.st_size ||
++        st.st_mtim.tv_sec != list_stat.st_mtim.tv_sec ||
++        st.st_mtim.tv_nsec != list_stat.st_mtim.tv_nsec) {
++        if (!ReadFileToString(kPackagesList, &list) || list.empty()) {
++            list.clear();
++            return DomainOwner::kUnknown;
++        }
++        list_stat = st;
++    }
++    return OwnerInPackagesList(list, uid, seinfo);
++}
++
++// Whether an ordinary app may make this write, which has already passed the usual check. False: it
++// is refused, and *error says so when it is to be logged (once a minute for a uid and name). POLICY
++// asks the policy about the write. Never waits, never ends init.
++static bool AppMayWrite(const std::string& name, const std::string& source_context, const ucred& cr,
++                        const std::function<PolicyAnswer()>& policy, std::string* error) {
++    if (!GuardApplies(cr.uid, name)) return true;
++
++    static std::atomic<bool> failure_logged = false;
++    const GuardQuestions questions = {
++            [&] {
++                const PolicyAnswer answer = policy();
++                if (answer == PolicyAnswer::kFailed && !failure_logged.exchange(true)) {
++                    LOG(ERROR) << "app orders: the SELinux policy gave no answer; ordinary apps are "
++                                  "refused and our own allowed until it does";
++                }
++                return answer;
++            },
++            [&](std::string_view seinfo) { return AskPackagesList(cr.uid, seinfo); }};
++    const GuardVerdict verdict =
++            DecideAppOrder(cr.uid, source_context, name,
++                           GuardModeFromValue(GetProperty(kAppOrdersProp, "")), questions);
++    if (verdict == GuardVerdict::kAllow) return true;
++
++    static std::mutex limiter_lock;
++    static GuardLogLimiter limiter;
++    bool log;
++    {
++        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                                       android::base::boot_clock::now().time_since_epoch())
++                                       .count();
++        auto lock = std::lock_guard{limiter_lock};
++        log = limiter.ShouldLog(cr.uid, name, now_ms);
++    }
++    // Never the value: it can be anything the app holds.
++    if (verdict == GuardVerdict::kAllowAndLog) {
++        if (log) {
++            LOG(WARNING) << "app orders: would refuse property '" << name << "' from uid:" << cr.uid
++                         << " (" << source_context << ")";
++        }
++        return true;
++    }
++    // The caller logs the name and uid with it.
++    *error = log ? "not for an ordinary app (" + source_context + ")" : "";
++    return false;
++}
++
+ void NotifyPropertyChange(const std::string& name, const std::string& value) {
+     // If init hasn't started its main loop, then it won't be handling property changed messages
+     // anyway, so there's no need to try to send them.
+@@ -505,6 +596,20 @@ bool CheckControlPropertyPerms(const std::string& name, const std::string& value
+     return CheckMacPerms(control_string_full, target_context_full, source_context.c_str(), cr);
+ }
+ 
++// The policy's own answer for a ctl.* write: either name that CheckControlPropertyPerms accepts.
++static PolicyAnswer AskControlPolicy(const std::string& name, const std::string& value,
++                                     const std::string& source_context) {
++    auto ask = [&](const std::string& control_string) {
++        const char* target_context = nullptr;
++        property_info_area->GetPropertyInfo(control_string.c_str(), &target_context, nullptr);
++        return AskPolicy(source_context.c_str(), target_context);
++    };
++    if (name == "ctl.start" || name == "ctl.stop" || name == "ctl.restart") {
++        if (ask("ctl." + value) == PolicyAnswer::kYes) return PolicyAnswer::kYes;
++    }
++    return ask(name + "$" + value);
++}
++
+ // This returns one of the enum of PROP_SUCCESS or PROP_ERROR*.
+ uint32_t CheckPermissions(const std::string& name, const std::string& value,
+                           const std::string& source_context, const ucred& cr, std::string* error) {
+@@ -519,6 +624,10 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
+                                   value.c_str());
+             return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
+         }
++        if (!AppMayWrite(name, source_context, cr,
++                         [&] { return AskControlPolicy(name, value, source_context); }, error)) {
++            return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
++        }
+ 
+         return PROP_SUCCESS;
+     }
+@@ -531,6 +640,10 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
+         *error = "SELinux permission check failed";
+         return PROP_ERROR_PERMISSION_DENIED;
+     }
++    if (!AppMayWrite(name, source_context, cr,
++                     [&] { return AskPolicy(source_context.c_str(), target_context); }, error)) {
++        return PROP_ERROR_PERMISSION_DENIED;
++    }
+ 
+     if (!CheckType(type, value)) {
+         *error = StringPrintf("Property type check failed, value doesn't match expected type '%s'",
+@@ -645,7 +758,8 @@ static void handle_property_set_fd(int fd) {
+         const auto& cr = socket.cred();
+         std::string error;
+         auto result = HandlePropertySetNoSocket(prop_name, prop_value, source_context, cr, &error);
+-        if (result != PROP_SUCCESS) {
++        // No error: an ordinary app's refused write that was logged less than a minute ago.
++        if (result != PROP_SUCCESS && !error.empty()) {
+             LOG(ERROR) << "Unable to set property '" << prop_name << "' from uid:" << cr.uid
+                        << " gid:" << cr.gid << " pid:" << cr.pid << ": " << error;
+         }
+@@ -678,7 +792,8 @@ static void handle_property_set_fd(int fd) {
+             // Result will be sent after completion.
+             return;
+         }
+-        if (*result != PROP_SUCCESS) {
++        // No error: an ordinary app's refused write that was logged less than a minute ago.
++        if (*result != PROP_SUCCESS && !error.empty()) {
+             LOG(ERROR) << "Unable to set property '" << name << "' from uid:" << cr.uid
+                        << " gid:" << cr.gid << " pid:" << cr.pid << ": " << error;
+         }
 diff --git a/system/core/init/reboot.cpp b/system/core/init/reboot.cpp
 index a9c1e362354..3ef1733d86b 100644
 --- a/system/core/init/reboot.cpp
@@ -329091,10 +330008,10 @@ index 23049ad63f0..9fe832f7e5e 100644
  /system/bin/drastic-nano u:object_r:bootanim_exec:s0
  /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
 diff --git a/system/sepolicy/private/app.te b/system/sepolicy/private/app.te
-index e565266fa28..466d6dc95b6 100644
+index e565266fa28..673fbd9fe43 100644
 --- a/system/sepolicy/private/app.te
 +++ b/system/sepolicy/private/app.te
-@@ -557,9 +557,12 @@ neverallow {
+@@ -557,9 +557,13 @@ neverallow {
    -untrusted_app_32
  } apk_data_file:file { watch watch_reads };
  
@@ -329106,15 +330023,20 @@ index e565266fa28..466d6dc95b6 100644
 +# keeps write access on debug builds, for tuning and recovery.
  get_prop(appdomain, persist_gammaos_prop)
 +userdebug_or_eng(`set_prop(shell, persist_gammaos_prop)')
++userdebug_or_eng(`set_prop(shell, thimsy_order_prop)')
  set_prop(appdomain, persist_sys_gammaeq_prop)
  get_prop(appdomain, persist_sys_gammaeq_prop)
  set_prop(appdomain, persist_sys_spk_prop)
 diff --git a/system/sepolicy/private/bootanim.te b/system/sepolicy/private/bootanim.te
-index 53cbaaa..31613bd 100644
+index 53cbaaa50f2..0c05b78c6ee 100644
 --- a/system/sepolicy/private/bootanim.te
 +++ b/system/sepolicy/private/bootanim.te
-@@ -58,6 +58,20 @@ set_prop(bootanim, ctl_bootanim_prop)
+@@ -56,8 +56,24 @@ set_prop(bootanim, ctl_bootanim_prop)
+ 
+ # GammaOS Nano: set sys.gammaos.nano.launch_* properties for direct game launch
  set_prop(bootanim, persist_gammaos_prop)
++# nano gives orders to system_server and root's services, and takes scripted menu presses
++set_prop(bootanim, thimsy_order_prop)
  # nano writes the gamepad button-action config (restricted type)
  set_prop(bootanim, gammaos_gpaction_prop)
 +# nano edits network shares and the scraper accounts
@@ -329134,7 +330056,7 @@ index 53cbaaa..31613bd 100644
  
  # GammaOS Nano: read RetroArch playlist from /data/media/0/
  # Traverse /data/media/ directory (media_userdir_file)
-@@ -114,6 +128,11 @@ allow bootanim mnt_media_rw_file:dir { search getattr open read };
+@@ -114,6 +130,11 @@ allow bootanim mnt_media_rw_file:dir { search getattr open read };
  allow bootanim mnt_media_rw_file:file { read getattr open };
  allow bootanim mnt_media_rw_file:lnk_file { read getattr };
  
@@ -329192,6 +330114,32 @@ index 620f639c0c4..9bce10cdd9c 100644
  
  # Why a share that is switched on is not mounted (sys.gammaos.share.<n>.error), so the editors can
  # say what is wrong rather than showing "Connecting..." while init retries. Its own type so that
+diff --git a/system/sepolicy/private/gammaoscustomization.te b/system/sepolicy/private/gammaoscustomization.te
+index bdd642f17a7..f2f92a40972 100644
+--- a/system/sepolicy/private/gammaoscustomization.te
++++ b/system/sepolicy/private/gammaoscustomization.te
+@@ -7,6 +7,8 @@ init_daemon_domain(gammaoscustomization)
+ # Allow it to set/read GammaOS persist props
+ set_prop(gammaoscustomization, persist_gammaos_prop)
+ get_prop(gammaoscustomization, persist_gammaos_prop)
++# nano_cache.sh answers sys.gammaos.nano.cache_op
++set_prop(gammaoscustomization, thimsy_order_prop)
+ 
+ # It uses lots of toolbox/system binaries and /system/bin/sh
+ allow gammaoscustomization toolbox_exec:file { read open getattr execute execute_no_trans map };
+diff --git a/system/sepolicy/private/gammaossetupwizard.te b/system/sepolicy/private/gammaossetupwizard.te
+index c085706e346..9ddd3f29561 100644
+--- a/system/sepolicy/private/gammaossetupwizard.te
++++ b/system/sepolicy/private/gammaossetupwizard.te
+@@ -8,6 +8,8 @@ init_daemon_domain(gammaossetupwizard)
+ # Allow it to set/read GammaOS persist props.
+ set_prop(gammaossetupwizard, persist_gammaos_prop)
+ get_prop(gammaossetupwizard, persist_gammaos_prop)
++# setup.sh ends persist.gammaos.setupwizard_run, and its hooks ask for folders (net_cmd)
++set_prop(gammaossetupwizard, thimsy_order_prop)
+ 
+ # setup.sh also sets regular sys.* and persist.sys.* properties.
+ set_prop(gammaossetupwizard, system_prop)
 diff --git a/system/sepolicy/private/genfs_contexts b/system/sepolicy/private/genfs_contexts
 index 2a9273c3262..3fe905fc3c1 100644
 --- a/system/sepolicy/private/genfs_contexts
@@ -329206,11 +330154,24 @@ index 2a9273c3262..3fe905fc3c1 100644
  genfscon proc /sys/vm/dirty_background_ratio u:object_r:proc_dirty:s0
  genfscon proc /sys/vm/dirty_expire_centisecs u:object_r:proc_dirty:s0
  genfscon proc /sys/vm/extra_free_kbytes u:object_r:proc_extra_free_kbytes:s0
+diff --git a/system/sepolicy/private/platform_app.te b/system/sepolicy/private/platform_app.te
+index bec4b11c3b3..1d4516caded 100644
+--- a/system/sepolicy/private/platform_app.te
++++ b/system/sepolicy/private/platform_app.te
+@@ -143,6 +143,5 @@ set_prop(platform_app, persist_gammaos_prop)
+ set_prop(platform_app, gammaos_gpaction_prop)
+ get_prop(platform_app, persist_gammaos_prop)
+ 
+-# Allow platform apps (Updater) to start gammaos-ota and set OTA properties
+-set_prop(platform_app, ctl_gammaosota_prop)
+-set_prop(platform_app, gammaosota_prop)
++# Not gammaos-ota (ctl_gammaosota_prop, gammaosota_prop): only Nano starts an update. The Updater app
++# these two rules were for is not in the image.
 diff --git a/system/sepolicy/private/property.te b/system/sepolicy/private/property.te
-index ce86f93..144998c 100644
+index ce86f930056..7c8c884e647 100644
 --- a/system/sepolicy/private/property.te
 +++ b/system/sepolicy/private/property.te
-@@ -769,3 +769,27 @@ type gammaos_gpaction_prop, property_type;
+@@ -769,3 +769,38 @@ type gammaos_gpaction_prop, property_type;
  type ctl_gammaosota_prop, property_type;
  # gammaos-sharefs connection state (sys.gammaos.share.<n>.error): written only by the daemon.
  type gammaos_share_state_prop, property_type;
@@ -329238,11 +330199,22 @@ index ce86f93..144998c 100644
 +type gammaos_gamepad_state_prop, property_type;
 +neverallow { domain -init -vendor_init -bootanim } gammaos_gamepad_cmd_prop:property_service set;
 +neverallow { domain -init -vendor_init -gammapad } gammaos_gamepad_state_prop:property_service set;
++# Orders that Nano, system_server or root act on (uninstall, clear data, factory reset, setup, the
++# Quick Resume cache, scripted menu presses, network commands, an adb approval). Apps, our own
++# platform-signed ones included, have no part in them; Settings and the setup wizard (system_app)
++# start the setup. init asks this policy for every app's write, also while the device is permissive
++# (system/core/init/app_order_guard.h).
++type thimsy_order_prop, property_type;
++neverallow { appdomain -system_app -shell } thimsy_order_prop:property_service set;
++# init's switch for that check (persist.thimsy.app_orders): root's alone. init itself refuses every
++# other uid.
++type thimsy_guard_prop, property_type;
++neverallow { domain -init -vendor_init userdebug_or_eng(`-su') } thimsy_guard_prop:property_service set;
 diff --git a/system/sepolicy/private/property_contexts b/system/sepolicy/private/property_contexts
-index 5866b3f..c26b951 100644
+index 5866b3f3986..ffd7cac7d42 100644
 --- a/system/sepolicy/private/property_contexts
 +++ b/system/sepolicy/private/property_contexts
-@@ -1686,9 +1686,22 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
+@@ -1686,9 +1686,32 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
  persist.gammaos.gamepad.act    u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.gamepad.pa     u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.    u:object_r:persist_gammaos_prop:s0  prefix
@@ -329262,6 +330234,16 @@ index 5866b3f..c26b951 100644
 +sys.gammaos.gamepad.slots_gen  u:object_r:gammaos_gamepad_state_prop:s0  exact
 +sys.gammaos.gamepad.pressed    u:object_r:gammaos_gamepad_state_prop:s0  exact
 +sys.gammaos.gamepad.vibrated   u:object_r:gammaos_gamepad_state_prop:s0  exact
++sys.gammaos.nano.app_uninstall  u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.app_action     u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.factory_reset  u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.cache_op       u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.nav            u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.restart        u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.do_launch      u:object_r:thimsy_order_prop:s0  exact
++sys.gammaos.nano.net_cmd        u:object_r:thimsy_order_prop:s0  exact
++persist.gammaos.setupwizard_run  u:object_r:thimsy_order_prop:s0  exact
++persist.thimsy.app_orders       u:object_r:thimsy_guard_prop:s0  exact
  sys.gammaos.ota.    u:object_r:gammaosota_prop:s0  prefix
  sys.gammaos.share.  u:object_r:gammaos_share_state_prop:s0  prefix
  ro.gammaos.         u:object_r:persist_gammaos_prop:s0  prefix
@@ -329288,14 +330270,28 @@ index 3138d90cac4..d1517ba6948 100644
 +# Thimsy: Nano's app control (ThimsyAppControlService)
 +thimsy_app_control                        u:object_r:thimsy_app_control_service:s0
  *                                         u:object_r:default_android_service:s0
+diff --git a/system/sepolicy/private/surfaceflinger.te b/system/sepolicy/private/surfaceflinger.te
+index 3b99c5a3a5c..bbdcdf8d517 100644
+--- a/system/sepolicy/private/surfaceflinger.te
++++ b/system/sepolicy/private/surfaceflinger.te
+@@ -188,6 +188,7 @@ dontaudit surfaceflinger unlabeled:dir search;
+ 
+ get_prop(surfaceflinger, persist_sysui_builder_extras_prop)
+ get_prop(surfaceflinger, persist_gammaos_prop)
++get_prop(surfaceflinger, thimsy_order_prop)
+ 
+ # GammaOS Nano: read /data/misc/bootanim/nano_skip in
+ # StartPropertySetThread to decide bootanim vs gammaos-nano before
 diff --git a/system/sepolicy/private/system_app.te b/system/sepolicy/private/system_app.te
-index 4217c85c838..fcccbbe1f30 100644
+index 4217c85c838..a99b5f19e0e 100644
 --- a/system/sepolicy/private/system_app.te
 +++ b/system/sepolicy/private/system_app.te
-@@ -205,6 +205,9 @@ get_prop(system_app, persist_sys_gammaeq_prop)
+@@ -205,6 +205,11 @@ get_prop(system_app, persist_sys_gammaeq_prop)
  get_prop(system_app, persist_sys_spk_prop)
  set_prop(system_app, persist_gammaos_prop)
  get_prop(system_app, persist_gammaos_prop)
++# The setup wizard and Settings start the setup (persist.gammaos.setupwizard_run)
++set_prop(system_app, thimsy_order_prop)
 +# Settings / TvSettings network shares (GammaShareConfig)
 +set_prop(system_app, gammaos_private_prop)
 +get_prop(system_app, gammaos_private_prop)
@@ -329303,7 +330299,7 @@ index 4217c85c838..fcccbbe1f30 100644
  
  # Allow system apps to start gammaos-ota and set OTA properties
 diff --git a/system/sepolicy/private/system_server.te b/system/sepolicy/private/system_server.te
-index 4624bdbe327..7debde6f1a2 100644
+index 4624bdbe327..924df188020 100644
 --- a/system/sepolicy/private/system_server.te
 +++ b/system/sepolicy/private/system_server.te
 @@ -468,6 +468,19 @@ allow system_server sysfs_vibrator:file { write append };
@@ -329326,6 +330322,15 @@ index 4624bdbe327..7debde6f1a2 100644
  # Access devices.
  allow system_server device:dir r_dir_perms;
  allow system_server mdns_socket:sock_file rw_file_perms;
+@@ -1629,6 +1642,8 @@ neverallow { domain -init -system_server } crashrecovery_prop:property_service s
+ neverallow { domain -init -dumpstate -system_server } crashrecovery_prop:file no_rw_file_perms;
+ set_prop(system_server, persist_gammaos_prop)
+ get_prop(system_server, persist_gammaos_prop)
++# Nano's orders in, and its own to Nano (sys.gammaos.nano.restart, .nav)
++set_prop(system_server, thimsy_order_prop)
+ get_prop(system_server, persist_sys_gammaeq_prop)
+ get_prop(system_server, persist_sys_spk_prop)
+ 
 diff --git a/system/vold/model/PublicVolume.cpp b/system/vold/model/PublicVolume.cpp
 index 8613d216777..049d3ccebb4 100644
 --- a/system/vold/model/PublicVolume.cpp
