@@ -795,3 +795,21 @@ TEST_F(ShellGateTest, TheAuditedSharedCommandsAreDecidedAsReviewed) {
     };
     EXPECT_EQ(refusedExec, wantExec);
 }
+
+// PR 160 N1: && and || between routes are sh's: the second command runs only on the status it asks for.
+TEST_F(ShellGateTest, AndAndOrFollowTheStatus) {
+    props["sys.a"] = "1";
+    EXPECT_EQ(WEXITSTATUS(system("getprop sys.a || reboot")), 0);
+    EXPECT_EQ(props.count("sys.powerctl"), 0u);
+    EXPECT_EQ(WEXITSTATUS(system("setprop fail.key 1 && reboot")), 1);
+    EXPECT_EQ(props.count("sys.powerctl"), 0u);
+    // The skipped command leaves the status: || after it still sees the failure.
+    EXPECT_EQ(WEXITSTATUS(system("setprop fail.key 1 && reboot || setprop sys.b 2")), 0);
+    EXPECT_EQ(props.count("sys.powerctl"), 0u);
+    EXPECT_EQ(props["sys.b"], std::string("2"));
+    // A newline after the operator continues the line.
+    EXPECT_EQ(WEXITSTATUS(system("setprop fail.key 1 &&\nreboot")), 1);
+    EXPECT_EQ(props.count("sys.powerctl"), 0u);
+    system("setprop fail.key 1; reboot");
+    EXPECT_EQ(props["sys.powerctl"], std::string("reboot"));
+}
