@@ -47,12 +47,14 @@ YABASANSHIRO2_DEPENDENCIES = host-pkgconf host-python3 thimsy-sdl2 libegl libgle
 # (external_libchdr.cmake): pinned here as an extra download and pointed
 # at the local copy in the post-patch hook, so the build is offline.
 # The fork tarball rides the same way (file:// into build.sh's
-# thimsy-src), so legal-info holds it too.
+# thimsy-src), so legal-info holds it too. The leading "file+" names the
+# download method: Buildroot adds it for a package's _SITE only, and hands
+# an extra download without one to wget, which knows no file://.
 YABASANSHIRO2_LIBCHDR_VERSION = 5a642352731a5abb1322bf0749b0e1822ebb393a
 YABASANSHIRO2_LIBCHDR = libchdr-$(YABASANSHIRO2_LIBCHDR_VERSION).tar.gz
 YABASANSHIRO2_EXTRA_DOWNLOADS = \
 	https://github.com/devmiyax/libchdr/archive/$(YABASANSHIRO2_LIBCHDR_VERSION)/$(YABASANSHIRO2_LIBCHDR) \
-	file://$(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz
+	file+file://$(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz
 
 # The Android native build's options (build.sh) with the thimsy port in
 # the android port's place: the devMiyax SH-2 dynarec, no C68K, no old
