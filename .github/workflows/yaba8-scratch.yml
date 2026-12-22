@@ -1,0 +1,34 @@
+# Scratch: build linux/package/yabasanshiro2's recipe natively and try the pads. Never merged.
+name: yaba8 scratch build
+on:
+  push:
+    branches: [linux-yaba8-ci]
+permissions:
+  contents: read
+concurrency:
+  group: yaba8-scratch
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential gcc-14 g++-14 cmake pkg-config python3 libsdl2-dev zlib1g-dev \
+            libegl-dev libgles-dev libgl-dev xvfb libgl1-mesa-dri libegl1 libgles2 libegl-mesa0
+      - name: Fork applied by the recipe's own hook
+        run: bash ci-yaba8/apply.sh
+      - name: Build
+        run: bash ci-yaba8/build.sh
+      - name: Pads
+        run: bash ci-yaba8/pads.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs
+          path: /tmp/yaba/*.log
