@@ -8126,7 +8126,7 @@ if (sRingPrimedCount >= 2) {
                     sRingPrimedCount++;
                 }
             } else {
-                drmFlipAll(); // includes glFinish + CPU blit + page flip
+                drmFrameEnd(mDisplay, mSurface);   // a turned panel's copy, glFinish, slot 0's flip
             }
         } else {
             drmPushFrame(mWidth, mHeight);
