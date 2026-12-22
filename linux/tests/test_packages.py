@@ -1738,7 +1738,7 @@ class Joey64Package(unittest.TestCase):
 
     def test_recipe(self):
         mk = (LINUX / "package/joey64/joey64.mk").read_text(encoding="utf-8")
-        self.assertRegex(mk, r"(?m)^JOEY64_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(mk, r"(?m)^JOEY64_VERSION = [0-9]+\.[0-9]+\.[0-9]+-linux[0-9]+$")
         self.assertIn("JOEY64_SOURCE = joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz", mk)
         self.assertIn("JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)", mk)
         self.assertIn("JOEY64_ACTUAL_SOURCE_TARBALL = ", mk)
@@ -1749,26 +1749,49 @@ class Joey64Package(unittest.TestCase):
         self.assertIn("ln -sfn ../lib/joey64/bin/joey64 $(TARGET_DIR)/usr/bin/joey64", mk)
         self.assertIn("/usr/share/thimsy/joey64/joey64-run", mk)
         self.assertIn("joey64-seed-$(THIMSY_GIT_SHA).tar.gz", mk)
-        self.assertNotIn("openjdk", mk)        # the tarball's own trimmed JRE (open question 4)
+        self.assertNotRegex(mk, r"(?m)^JOEY64_DEPENDENCIES = .*openjdk")   # the tarball's own trimmed JRE (open question 4)
         # Joey64's own update check stays on in the image (item 12's open question 3): no marker, no flag.
         install = mk.split("define JOEY64_INSTALL_TARGET_CMDS", 1)[1].split("endef", 1)[0]
         self.assertNotIn("update", install.lower())
-        h = (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8")
-        for f in ("joey64-0.2.18-linux-aarch64.tar.gz", "joey64-0.2.18-source.tar.gz",
-                  "share/joey64/licenses/joey64.txt"):
-            self.assertIn("# sha256  <hash>  %s" % f, h)
+        # The core's source comes from the same release, for legal-info.
+        self.assertRegex(mk, r"(?m)^JOEY64_CORE_VERSION = [0-9a-f]{40}$")
+        self.assertIn("JOEY64_EXTRA_DOWNLOADS = joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz", mk)
+        self.assertNotIn("'", mk.split("JOEY64_LICENSE = ", 1)[1].split("\n#", 1)[0])   # legal-info echoes it in quotes
         cfg = (LINUX / "package/joey64/Config.in").read_text(encoding="utf-8")
-        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_THIMSY_SDL2"):
+        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_INSTALL_LIBSTDCPP", "BR2_PACKAGE_THIMSY_SDL2"):
             self.assertIn("depends on " + dep, cfg)
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/joey64/Config.in"',
                       (LINUX / "package/Config.in").read_text(encoding="utf-8"))
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertRegex(build, r"(?m)^archive - joey64-seed mods/joey64$")
 
+    def test_every_file_is_pinned(self):
+        # joey64.hash holds the release's three archives and exactly the licence files the recipe names, one
+        # SHA-256 each: a text added on one side only would stop legal-info, or go out unchecked.
+        mk = (LINUX / "package/joey64/joey64.mk").read_text(encoding="utf-8")
+        version = re.search(r"(?m)^JOEY64_VERSION = (\S+)$", mk).group(1)
+        core = re.search(r"(?m)^JOEY64_CORE_VERSION = (\S+)$", mk).group(1)
+        listed = mk.split("JOEY64_LICENSE_FILES = \\\n", 1)[1].split("\nJOEY64_", 1)[0].replace("\\\n", " ").split()
+        pinned = {}
+        for line in (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                self.assertNotIn("<hash>", line)
+                continue
+            m = re.fullmatch(r"sha256  ([0-9a-f]{64})  (\S+)", line)
+            self.assertIsNotNone(m, line)
+            self.assertNotIn(m.group(2), pinned)
+            pinned[m.group(2)] = m.group(1)
+        archives = ["joey64-%s-linux-aarch64.tar.gz" % version, "joey64-%s-source.tar.gz" % version,
+                    "joey64-core-%s-source.tar.gz" % core]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(sorted(pinned), sorted(archives + listed))
+        self.assertIn("share/joey64/SOURCE.txt", listed)
+
     def test_the_wrapper(self):
         run = (LINUX / "package/joey64/joey64-run").read_text(encoding="utf-8")
         self.assertTrue(run.startswith("#!/bin/sh\n# SPDX-License-Identifier: MIT\n"))
-        self.assertIn('exec /usr/bin/joey64 "$@"', run)
+        self.assertIn('exec "$ROOT/usr/bin/joey64" "$@"', run)
+        self.assertIn("ROOT=${THIMSY_ROOT:-}\n", run)   # the tests' seam; empty on a device
         # PanVK's opt-in on RK3566 only, never in the GPU pack's driver environment.
         self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
         gp = (LINUX / "package/thimsy-gpu-pack/src/gpu_pack.py").read_text(encoding="utf-8")

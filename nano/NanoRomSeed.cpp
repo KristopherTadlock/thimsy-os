@@ -914,15 +914,7 @@ bool pbReadField(const std::string& s, size_t* pos, size_t end, char tag, std::s
 }  // namespace
 
 Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why) {
-    return mergeJoey64Key(text, values, "rom_folders", why);
-}
-
-Result mergeJoey64Linux(std::string* text, const std::vector<std::string>& values, std::string* why) {
-    return mergeJoey64Key(text, values, "rom_folders_linux", why);
-}
-
-Result mergeJoey64Key(std::string* text, const std::vector<std::string>& values, const std::string& setting,
-                      std::string* why) {
+    const std::string setting = "rom_folders";
     const std::string& t = *text;
     std::string out;
     bool found = false, changed = false;
@@ -1003,9 +995,8 @@ const std::vector<Writer>& writers() {
         // romseed53-7: made when SeedlessDS has none (never opened, or its data cleared): it reads a missing file as an
         // empty library.
         {"com.seedlessds.app", true, false, true, mergeSeedless, nullptr, false, false, true},
-        // CU-JOEY64-LINUX-5: on Linux (plain folders) its DataStore's rom_folders_linux, absolute paths, no grant.
-        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr, false, false, false, false, 0,
-         mergeJoey64Linux},
+        // CU-JOEY64-LINUX-5: on Linux (plain folders) the same setting takes absolute paths, with no grant.
+        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr, false, false, false, false, 0, mergeJoey64},
         // Flycast's emu.cfg is in its home folder, which the device finds (fileOf); plain paths, no grant.
         {kFlycastPkg, false, true, false, mergeFlycast, nullptr, true},
         // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt), which the device finds (fileOf); plain

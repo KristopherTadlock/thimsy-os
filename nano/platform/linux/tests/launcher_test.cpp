@@ -1315,7 +1315,7 @@ TEST(LauncherPlan, PortMasterOpensAsAnApp) {
 // the linked hook, a JVM's 60 s first frame and a 15 s SIGTERM grace for its recovery-state write.
 TEST(LauncherPlan, Joey64GameAndLibrary) {
     const char* entry = R"("env": {"HOME": "/storage", "JOEY64_HOME": "/storage/.local/share/joey64"}, "hook": "linked",
-      "display": "kms", "sdl": true, "rotation": {"mode": "sdl"}, "first_frame_timeout_s": 60,
+      "display": "kms", "sdl": true, "rotation": {"mode": "none"}, "first_frame_timeout_s": 60,
       "close": {"step": "sigterm", "grace_ms": 15000}, "exit_key": "hotkey+start")";
     const std::vector<emudefs::Definition> defs = {
         parseDef(std::string(R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
@@ -1339,7 +1339,7 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
         EXPECT_EQ(plan.kind, "standalone");
         EXPECT_EQ(plan.hook, "linked");
         EXPECT_EQ(plan.display, "kms");
-        EXPECT_EQ(plan.rotationMode, "sdl");
+        EXPECT_EQ(plan.rotationMode, "none");   // joey64-run gives Joey64 the turn (CU-JOEY64-LINUX-12)
         EXPECT_EQ(plan.firstFrameTimeoutS, 60);
         EXPECT_EQ(plan.close, "sigterm");
         EXPECT_EQ(plan.closeGraceMs, 15000);

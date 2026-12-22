@@ -27,10 +27,11 @@ joey64_varint() {
     fi
 }
 
-# One DataStore preference: joey64_pb_put KEY bool|str|set VALUE (the value of a bool is ignored: true).
+# One DataStore preference: joey64_pb_put KEY bool|str|set VALUE (the value of a bool is ignored: true; it may
+# be left out, also under the `set -u` Linux's joey64-run runs with).
 # A map entry is field 1 of the file: its key (field 1) and its Value (field 2).
 joey64_pb_put() {
-    local key=$1 kind=$2 s=$3 n vs inner=0 body
+    local key=$1 kind=$2 s=${3-} n vs inner=0 body
     n=${#s}
     case $kind in
         bool) vs=2 ;;

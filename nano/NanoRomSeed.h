@@ -179,14 +179,9 @@ Result mergeYaba2(std::string* text, const std::vector<std::string>& values, std
 // performVersionMigrationIfNeeded), the folders Nano wrote included: the note is written before them.
 Result mergeVersionNote(std::string* text, int code, std::string* why);
 // Joey64's launcher_settings.preferences_pb (an androidx DataStore, a protobuf): the string set rom_folders, one
-// tree URI each. Every other setting is copied as it was; a file that is not a settings file is left alone.
+// tree URI each, or on Linux one absolute path each (its Linux build reads the same key; CU-JOEY64-LINUX-5).
+// Every other setting is copied as it was; a file that is not a settings file is left alone.
 Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why);
-// The same file's string set `key`: mergeJoey64 is key "rom_folders" (Android's tree URIs); Linux's Joey64 reads
-// its own key, "rom_folders_linux", absolute paths (the fork's per-platform value rule, item 4 section 7: a
-// folder reference is written only by its platform and kept by the other). CU-JOEY64-LINUX-5.
-Result mergeJoey64Key(std::string* text, const std::vector<std::string>& values, const std::string& key,
-                      std::string* why);
-Result mergeJoey64Linux(std::string* text, const std::vector<std::string>& values, std::string* why);
 
 // Where each writer's file is, is the platform's (Env::fileOf): the Android paths are the firmware's
 // EmulatorPaths (romSeedSettingsFile, CU-W40-C1), RetroArch's config the menu's.
@@ -216,8 +211,8 @@ struct Writer {
     int versionCode = 0;
     // CU-JOEY64-LINUX-5: the writer's form where the platform gives the emulator plain folders
     // (Env::plainFolders; the EmulatorPaths seam's romSeedPlainFolders): no grant, plain paths, the file
-    // edited in place (as a shared file is) and this merge. Joey64 on Linux: its DataStore's
-    // rom_folders_linux. nullptr: the writer has one form.
+    // edited in place (as a shared file is) and this merge. Joey64 on Linux: the same mergeJoey64,
+    // given paths. nullptr: the writer has one form.
     Result (*mergePlain)(std::string*, const std::vector<std::string>&, std::string*) = nullptr;
 };
 const std::vector<Writer>& writers();

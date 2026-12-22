@@ -547,7 +547,7 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
 }
 
 // CU-JOEY64-LINUX-5 (amending CU-SYNC54-7): Joey64's launcher DataStore under its definition's root
-// (JOEY64_HOME), seeded with plain paths in its Linux key; the same rules keep it under /storage and its home.
+// (JOEY64_HOME), seeded with plain paths; the same rules keep it under /storage and its home.
 TEST(RomSeedSettingsFile, Joey64sDataStoreWithPlainFolders) {
     auto joey = [](const char* home) {
         emudefs::Definition d;

@@ -2,6 +2,7 @@ config BR2_PACKAGE_JOEY64
 	bool "joey64"
 	depends on BR2_aarch64
 	depends on BR2_TOOLCHAIN_USES_GLIBC
+	depends on BR2_INSTALL_LIBSTDCPP # libvosk
 	depends on BR2_PACKAGE_HAS_LIBEGL
 	depends on BR2_PACKAGE_HAS_LIBGLES
 	depends on BR2_PACKAGE_MESA3D_GBM
@@ -22,8 +23,9 @@ config BR2_PACKAGE_JOEY64
 
 	  https://github.com/KristopherTadlock/Joey64
 
-comment "joey64 needs an aarch64 glibc toolchain"
-	depends on !BR2_aarch64 || !BR2_TOOLCHAIN_USES_GLIBC
+comment "joey64 needs an aarch64 glibc toolchain w/ C++"
+	depends on !BR2_aarch64 || !BR2_TOOLCHAIN_USES_GLIBC || \
+		!BR2_INSTALL_LIBSTDCPP
 
 comment "joey64 needs EGL, OpenGL ES and GBM"
 	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || !BR2_PACKAGE_MESA3D_GBM

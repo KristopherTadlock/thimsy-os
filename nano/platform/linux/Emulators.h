@@ -155,7 +155,7 @@ bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& de
 std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    const std::string& package);
 // CU-JOEY64-LINUX-5: true for a package whose Linux build reads plain folders from the file
-// romSeedSettingsFileFor answers (Joey64: rom_folders_linux); false for every other package.
+// romSeedSettingsFileFor answers (Joey64: rom_folders); false for every other package.
 bool romSeedPlainFoldersFor(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& package);
 // RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
 // retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config

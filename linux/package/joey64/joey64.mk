@@ -11,37 +11,79 @@
 # The tarball is built for this image: aarch64, armv8-a (every tier's baseline, the RK3566's thimsy_v8_0
 # included), against a glibc no newer than the image's (the fork's REQUIREMENTS); the install's ELF check
 # below refuses one that needs a newer GLIBC_ version or a library the image lacks.
-# Version: the fork's versionName (main's app/build.gradle.kts, 0.2.18 at 456d4f38) and its release tag
-# v<version>. The tarball's and the source archive's hashes wait for the first download (TODO(G10),
-# pin_hashes.py), as every pinned download of this tree did; the pin moves with the fork's releases.
-JOEY64_VERSION = 0.2.18
+# Version: the fork's Linux release tag without its v: main's versionName (0.2.18) and the Linux release's own
+# number (-linux1), v0.2.18-linux1 on 8fdec0f51a5a93cc24801b57d833e1e2e8437c6e. joey64.hash pins the release's
+# files; the pin moves with the fork's releases.
+JOEY64_VERSION = 0.2.18-linux1
 JOEY64_SOURCE = joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz
 JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)
 # legal-info keeps the corresponding source: the fork at the tagged commit (the tarball's SOURCE.txt names
-# it, and the core's source archive the release attaches beside it).
+# it), and the core's source archive, which the release attaches beside the tarball (an extra download comes
+# from JOEY64_SITE, and legal-info saves it beside the actual source; pkg-generic.mk).
+JOEY64_CORE_VERSION = 959868eb5ff73ad9c86ec83a48eded1aa454a0f4
+JOEY64_EXTRA_DOWNLOADS = joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz
 JOEY64_ACTUAL_SOURCE_TARBALL = joey64-$(JOEY64_VERSION)-source.tar.gz
 JOEY64_ACTUAL_SOURCE_SITE = $(call github,KristopherTadlock,Joey64,v$(JOEY64_VERSION))
-JOEY64_LICENSE = GPL-3.0+ (Joey64), GPL-2.0+ (mupen64plus core, GLideN64, parallel-RDP), \
-	GPL-2.0 with Classpath-exception-2.0 (JRE), Apache-2.0 (Compose, Kotlin, Skiko, vosk, sqlite-jdbc), \
-	MPL-2.0 (librashader), BSD-3-Clause (Skia, miniupnpc, libnatpmp), MIT, Zlib
+JOEY64_LICENSE = GPL-3.0+ (Joey64), GPL-3.0 (the RMG voice word list), GPL-2.0+ (mupen64plus core, RSP HLE), \
+	GPL-2.0 (GLideN64), GPL-2.0 with Classpath-exception-2.0 (JRE), \
+	LGPL-3.0+ (GNU lightning), MIT or LGPL-3.0 (parallel-RSP), MPL-2.0 (librashader), \
+	Apache-2.0 (Compose, Kotlin, AndroidX, Skiko, vosk, sqlite-jdbc, Okio, Commons Compress), \
+	BSD-3-Clause (Skia, protobuf, zstd, miniupnpc, libnatpmp), BSD-2-Clause (LZ4, xxHash), \
+	0BSD (XZ for Java), ISC (the ares save-type list), OFL-1.1 (Rubik, Noto Sans CJK), \
+	CC-BY-SA-4.0 (the libretro-database names), CC0-1.0 (cxd4 RSP), Libpng, \
+	MIT (parallel-RDP, rcheevos, SLF4J, Tabler icons and others), Zlib, Public Domain (LZMA SDK, org.json)
+# Every text the tarball ships (test_packages.py holds this list and joey64.hash to the same files).
 JOEY64_LICENSE_FILES = \
 	share/joey64/licenses/joey64.txt \
-	share/joey64/licenses/gpl-3.0.txt \
-	share/joey64/licenses/gpl-2.0.txt \
-	share/joey64/licenses/mupen64plus.txt \
-	share/joey64/licenses/gliden64.txt \
-	share/joey64/licenses/parallel-rdp.txt \
+	share/joey64/licenses/androidx.txt \
 	share/joey64/licenses/apache-2.0.txt \
-	share/joey64/licenses/mpl-2.0.txt \
-	share/joey64/licenses/librashader.txt \
-	share/joey64/licenses/vosk.txt \
-	share/joey64/licenses/miniupnpc.txt \
+	share/joey64/licenses/apache-commons.txt \
+	share/joey64/licenses/ares.txt \
+	share/joey64/licenses/compose-multiplatform.txt \
+	share/joey64/licenses/cxd4.txt \
+	share/joey64/licenses/gliden64.txt \
+	share/joey64/licenses/gpl-2.0.txt \
+	share/joey64/licenses/gpl-3.0.txt \
+	share/joey64/licenses/lgpl-3.0.txt \
 	share/joey64/licenses/libnatpmp.txt \
+	share/joey64/licenses/libpng.txt \
+	share/joey64/licenses/librashader.txt \
+	share/joey64/licenses/libretro-common.txt \
+	share/joey64/licenses/libretro-database.txt \
+	share/joey64/licenses/lightning.txt \
+	share/joey64/licenses/lz4.txt \
+	share/joey64/licenses/lzma-sdk.txt \
+	share/joey64/licenses/miniupnpc.txt \
+	share/joey64/licenses/mpl-2.0.txt \
+	share/joey64/licenses/mupen64plus.txt \
+	share/joey64/licenses/noto-cjk.txt \
+	share/joey64/licenses/okio.txt \
+	share/joey64/licenses/openjdk.txt \
+	share/joey64/licenses/org-json.txt \
+	share/joey64/licenses/parallel-rdp.txt \
+	share/joey64/licenses/parallel-rsp.txt \
+	share/joey64/licenses/protobuf.txt \
+	share/joey64/licenses/rcheevos.txt \
+	share/joey64/licenses/retroarch-autoconfig.txt \
+	share/joey64/licenses/rmg.txt \
+	share/joey64/licenses/rsp-hle.txt \
+	share/joey64/licenses/rubik-ofl.txt \
+	share/joey64/licenses/sdl-gamecontrollerdb.txt \
+	share/joey64/licenses/sdl2.txt \
+	share/joey64/licenses/skiko.txt \
+	share/joey64/licenses/slf4j.txt \
+	share/joey64/licenses/sqlite-jdbc.txt \
+	share/joey64/licenses/tabler-icons.txt \
+	share/joey64/licenses/vosk.txt \
+	share/joey64/licenses/xxhash.txt \
+	share/joey64/licenses/xz-java.txt \
 	share/joey64/licenses/zlib.txt \
+	share/joey64/licenses/zstd.txt \
 	share/joey64/SOURCE.txt
 JOEY64_STRIP_COMPONENTS = 1
 # Run-time libraries the tarball takes from the image (its REQUIREMENTS): SDL2 (Thimsy's, the plane hook
-# linked in), EGL, GLES and GBM (Mesa), ALSA through SDL, zlib. The Vulkan loader is optional: Joey64's
+# linked in, 2.26 or newer), EGL, GLES 3.0 and GBM (Mesa), ALSA and udev through SDL, zlib, and libstdc++ and
+# libatomic from the toolchain (libvosk; Config.in). The Vulkan loader is optional: Joey64's
 # probe turns parallel-RDP off without it (T3 adds it to the Panfrost tier, CU-JOEY64-LINUX-9).
 JOEY64_DEPENDENCIES = host-python3 thimsy-sdl2 alsa-lib zlib mesa3d
 
@@ -50,7 +92,7 @@ JOEY64_DEPENDENCIES = host-python3 thimsy-sdl2 alsa-lib zlib mesa3d
 JOEY64_SEED_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/joey64-seed-$(THIMSY_GIT_SHA).tar.gz
 
 # /usr/lib/joey64/                       the tarball as it is (bin/joey64, jre/, lib/, share/joey64/)
-# /usr/bin/joey64                        a link to its launch script
+# /usr/bin/joey64                        a link to its supervisor, bin/joey64
 # /usr/share/thimsy/joey64/joey64-run    the definitions' argv[0]
 # /usr/share/thimsy/joey64/first-run.sh  Linux's first-run answers (MIT), sourced by joey64-run
 # /usr/share/thimsy/joey64/seed.sh       mods/joey64/seed.sh (Apache-2.0), the writers both builds use

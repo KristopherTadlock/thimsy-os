@@ -21,7 +21,7 @@
         "hook": "linked",
         "display": "kms",
         "sdl": true,
-        "rotation": {"mode": "sdl"},
+        "rotation": {"mode": "none"},
         "first_frame_timeout_s": 60,
         "close": {"step": "sigterm", "grace_ms": 15000},
         "exit_key": "hotkey+start"
@@ -29,10 +29,10 @@
     ]
   },
   "notes": [
-    "Joey64's Linux build from Kristopher's fork (KristopherTadlock/Joey64, item 14's release tarball), package joey64 (linux/package/joey64); it stands for Android's Joey64 (com.joeysretro.joey64), the default N64 and 64DD emulator on both builds (docs/linux/DECISIONS.md CU-JOEY64-LINUX-2). thimsy-os carries no Joey64 code.",
-    "joey64-run (package joey64) answers Joey64's first-run questions as the game's user while its launcher DataStore is absent (mods/joey64/seed.sh, shared with Android's setup hook; CU-JOEY64-LINUX-4), turns PanVK's opt-in on for it on RK3566 (CU-JOEY64-LINUX-9), then execs /usr/bin/joey64 with the game: Joey64's exit codes reach the stage's log (0 a normal end, 3 a game that did not start, 5 a display failure, 70 a crash).",
+    "Joey64's Linux build from Kristopher's fork (KristopherTadlock/Joey64, its release v0.2.18-linux1), package joey64 (linux/package/joey64); it stands for Android's Joey64 (com.joeysretro.joey64), the default N64 and 64DD emulator on both builds (docs/linux/DECISIONS.md CU-JOEY64-LINUX-2). thimsy-os carries no Joey64 code.",
+    "joey64-run (package joey64) answers Joey64's first-run questions as the game's user while its launcher DataStore is absent (mods/joey64/seed.sh, shared with Android's setup hook; CU-JOEY64-LINUX-4), turns PanVK's opt-in on for it on RK3566 (CU-JOEY64-LINUX-9), gives it the panel's turn (CU-JOEY64-LINUX-12), then execs /usr/bin/joey64 with the game: Joey64's exit codes reach the stage's log (0 a normal end with everything saved, 2 no such file or not a game file, 3 the game did not start, 4 Joey64 is already running, 5 a display failure, 70 a crash or a save that could not be written, 137 killed by Joey64's own supervisor 12 s after SIGTERM; another signal n is 128 + n).",
     "JOEY64_HOME is Joey64's one root (the fork's item 4, its open question 1: one root holding files/, shared_prefs/, databases/ and no_backup/, as Android's private folder), on the data partition. Its data folder (saves, states, screenshots, cheats, box art and bios/) is emulator_config/joey64 on the games drive, as on Android's card; with no games drive it is Joey64's own files/ (bios: {home}/files/bios).",
-    "hook linked: the tarball uses the system libSDL2 (Thimsy's, with the plane hook linked in). first_frame_timeout_s 60: a cold JVM start comes before the first frame (item 1's ARC-S number sets the final value). close: SIGTERM, which Joey64's launch script forwards to the JVM; it writes the recovery state and save RAM, with no quit save, before it exits (the fork's item 3, its open question 1); 15 s leaves room for a card's write before the stage's SIGKILL.",
+    "hook linked: the tarball uses the system libSDL2 (Thimsy's, with the plane hook linked in). first_frame_timeout_s 60: a cold JVM start comes before the first frame (item 1's ARC-S number sets the final value). close: SIGTERM, which Joey64's supervisor (bin/joey64) forwards to the JVM; it writes the recovery state and save RAM, with no quit save, before it exits, and the next start goes on from that state by itself. The supervisor kills the JVM after 12 s; the stage's 15 s grace is longer, so the stage's own SIGKILL never cuts a write short that Joey64 allowed. rotation none: Joey64 turns its own picture and touch by the panel's turn joey64-run gives it.",
     "exit_key hotkey+start: Thimsy's quit chord presses F8, Joey64's Quit (the seeded hotkeys.json); Joey64's own Select + Start no longer quits a seeded profile (joey64def-5)."
   ]
 }

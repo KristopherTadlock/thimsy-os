@@ -328,19 +328,21 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): written, uncompiled, not tried on a device
 
-The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Waiting on the fork's first release:
-- [ ] 0a. Pin the tarball: when the fork publishes `v<version>` with `joey64-<version>-linux-aarch64.tar.gz` and `SHA256SUMS`, set `JOEY64_VERSION`, run `linux/tools/pin_hashes.py --package joey64` after the first download (the tarball, the source archive and the licence files), and check the licence file names against the tarball's `share/joey64/licenses/`.
+The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Pinned to the fork's v0.2.18-linux1 on 2026-12-22 (CU-JOEY64-LINUX-11):
+- [x] ~~0a. Pin the tarball, the source archives and the licence files.~~ Done 2026-12-22, from the draft release's own files.
+- [ ] 0a-2. **Owner: publish the fork's release v0.2.18-linux1.** It is a draft, so its files answer 404 without a login and an image build with Joey64 stops at the download. Until then a build needs `joey64-0.2.18-linux1-linux-aarch64.tar.gz` and `joey64-core-959868eb5ff73ad9c86ec83a48eded1aa454a0f4-source.tar.gz` put in Buildroot's `dl/joey64` by hand.
+- [ ] 0a-3. The first image build with Joey64: the install's `elf_deps.py` passes, and `make joey64-legal-info` keeps the tarball's licences and both source archives.
 - [ ] 0b. Record the measured `rootfs.erofs` and `gpu-panfrost.erofs` sizes before and after Joey64 and T3 against the 1 GiB root slot (`post-image.d/10-erofs.sh`) in CU-JOEY64-LINUX-1.
 
 Device checks (RG ARC-D and ARC-S):
 - [ ] 1. Fresh card: `/usr/bin/joey64` is there; `joey64 --probe` reports GLES, Vulkan only with T3's opt-in (RK3566), and the tier (constrained on the ARC-S, standard on the ARC-D).
 - [ ] 2. Nano's N64 and 64DD systems have Joey64 as the default on both models; a `.z64`, `.n64`, `.v64`, `.zip`, `.7z` and an `.ndd` start in Joey64 from Nano, with no fallback line in `nano.log`.
-- [ ] 3. First launch: no ROM-folder or data-folder question; `ROMs/n64` on the games drive is listed; saves, states and screenshots land in `emulator_config/joey64` on the games drive; only the RetroAchievements sign-in is offered. Every file under `/storage/.local/share/joey64` is nano's (`ls -ln`).
+- [ ] 3. First launch: no ROM-folder or data-folder question; `ROMs/n64` on the games drive is listed; saves, states and screenshots land in `emulator_config/joey64` on the games drive; only what Android's fresh Joey64 asks too is asked: the RetroAchievements sign-in, a new controller's place, and Continue on Play (CU-JOEY64-LINUX-11). Every file under `/storage/.local/share/joey64` is nano's (`ls -ln`).
 - [ ] 4. Controls: N64 A on the bottom button, B on the left, Z on L2, C buttons on the right stick; ABXY Swap moves A/B and X/Y; Thimsy Gamepad is player 1's built-in pad with no "which player" question.
 - [ ] 5. Hotkeys in a game: Function + R1 saves (F2), + L1 loads (F4), + R2 toggles fast-forward (F6); the quit chord saves and returns to Nano within 10 s; Select + Start does not quit Joey64; Back opens Joey64's pause menu.
-- [ ] 6. Joey64 from Applications opens its library; a game started there runs, the F keys work in it, Quit returns to the library, leaving the library returns to Nano.
+- [ ] 6. Joey64 from Applications opens its library; a game started there runs, the F keys work in it, and Quit ends Joey64 and returns to Nano, as on Android. B at the library's first screen does nothing (as on Android); Close Game, and the quit chord after its 10 s, leave the library.
 - [ ] 7. ARC-S: one JVM process during a game (`ps`), RSS recorded; no OOM kill in 30 minutes of play.
-- [ ] 8. Close Game from the Quick Menu: the recovery state and save RAM are written (file times), no quit save, the process ends inside the 15 s grace, and the next start offers to carry on; time the write.
+- [ ] 8. Close Game from the Quick Menu: the recovery state and save RAM are written (file times), no quit save, the process ends inside Joey64's own 12 s (exit 0, not 137, in the stage's log), and the next start goes on from there by itself, with no question; after a Quit (its quit save) the next start asks where to start. Time the write on a slow card.
 - [ ] 9. Cold first frame from Nano on both models, against the 60 s timeout.
 - [ ] 10. Button Map over a Joey64 game shows Joey64's binds (Bottom for N64 A), and a game's own controls when it has them.
 - [ ] 11. Install Your Own BIOS Files puts `IPL_JPN.n64` in `emulator_config/joey64/bios`; an `.ndd` then starts with no pick in Joey64.
@@ -352,6 +354,9 @@ Device checks (RG ARC-D and ARC-S):
 - [ ] 17. (T3) The A/B of D11's amendment on each model (Q12's shape: 30 minutes, 20 suspend and resume cycles, 10 cold boots per renderer), counts recorded here; the opt-in stays only if PanVK fails no more often than GLideN64.
 - [ ] 18. (T3) RetroArch's N64 and PSX cores, a standalone and Nano's home run as before (GLES in their logs, first frames within noise); an H700 device runs Joey64 on GLideN64.
 - [ ] 19. (T3) Free memory at Nano's home on the ARC-S unchanged against an image without T3.
+- [ ] 20. The turned panel (CU-JOEY64-LINUX-12, with Z3): Joey64's library, a game on GLideN64 and one on parallel-RDP, its pause menu and touch are upright and fill the panel, and its log's `game window` line has the rotation launch.json gives; docked, `rotation=0` and the picture is upright on the monitor; Nano's Screen Orientation for Joey64 turns it; the Quick Menu and a global shader face the same way as the game.
+- [ ] 21. Sleep: the power key and, on a lid device, the lid during a game: it is paused and saved before the device sleeps, and goes on after waking, with sound; the same with the Quick Menu open. The volume and brightness keys stay the session's.
+- [ ] F1. In Joey64's fork: add its own Screen orientation setting to `JOEY64_ROTATION` instead of leaving it aside while that is set (PARITY PA-320).
 
 Android firmware checks (the shared seed, hotkey timeout and reader also run there), on a 1.4.4 Nano device with Joey64:
 - [ ] A1. A fresh profile after setup has `controls/all.json`, `hotkeys.json`, `toggleface.done`, the DataStore and, with a card, `data_folder.xml` byte-equal to a build before the split hook (`test_joey64.py`'s golden on the host).
