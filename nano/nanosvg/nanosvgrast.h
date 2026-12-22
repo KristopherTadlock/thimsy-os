@@ -247,6 +247,14 @@ static unsigned char* nsvg__alloc(NSVGrasterizer* r, int size)
 	return buf;
 }
 
+// Thimsy: told by the bits (-ffast-math), as nsvg__isFinite in nanosvg.h.
+static int nsvg__finiteEdge(float v)
+{
+	unsigned int u;
+	memcpy(&u, &v, sizeof(u));
+	return (u & 0x7f800000u) != 0x7f800000u;
+}
+
 static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
 {
 	float dx = x2 - x1;
@@ -323,7 +331,7 @@ static void nsvg__addEdge(NSVGrasterizer* r, float x0, float y0, float x1, float
 		return;
 
 	// Thimsy: no edge from or to a number that ran off, and a failed realloc keeps the old block.
-	if (!(fabsf(y1 - y0) < 1e30f))
+	if (!nsvg__finiteEdge(x0) || !nsvg__finiteEdge(x1) || !nsvg__finiteEdge(y0) || !nsvg__finiteEdge(y1))
 		return;
 	if (r->nedges+1 > r->cedges) {
 		int cedges = r->cedges > 0 ? r->cedges * 2 : 64;
@@ -868,7 +876,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 					r->work -= 64;
 					if (++ndash >= NSVG__MAXDASHES || r->work < 0) {
 						dashState = 1;
-						dashLen = INFINITY;
+						dashLen = 1e30f;	// longer than any path
 					}
 					// Restart
 					cur.x = x;

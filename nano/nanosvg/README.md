@@ -21,7 +21,8 @@ files on 2026-12-22. Take a newer upstream as a three-way merge against it, or t
 - `transform`: a function without its arguments is ignored instead of using unset values, and a broken
   list is passed over once.
 - A failed `realloc` keeps the old block; a shape that can't be added takes its paths with it.
-- Numbers that are infinite or no number are replaced as they are read. A shape that still ends out
+- Numbers that are infinite or no number are replaced as they are read (told by their bits where it
+  matters, since Nano is built with `-ffast-math`). A shape that still ends out
   of range has its `NSVG_FLAGS_VISIBLE` cleared, and an image size out of range is 0.
 - The casts of CVE-2026-88366, CVE-2026-88367 and CVE-2026-88368 are bounded.
 - `nsvg__xformInverse` writes the identity to its result for a matrix without an inverse; a gradient

@@ -503,6 +503,14 @@ typedef struct NSVGparser
 	int work;				// steps left; below 0 no class style or gradient is looked up any more
 } NSVGparser;
 
+// Thimsy: told by the bits, since Nano is built with -ffast-math, where comparing a NaN says nothing.
+static int nsvg__isFinite(float v)
+{
+	unsigned int u;
+	memcpy(&u, &v, sizeof(u));
+	return (u & 0x7f800000u) != 0x7f800000u;
+}
+
 static void nsvg__xformIdentity(float* t)
 {
 	t[0] = 1.0f; t[1] = 0.0f;
@@ -1222,13 +1230,14 @@ static double nsvg__atof(const char* s)
 		cur++; // skip 'E'
 		expPart = strtol(cur, &end, 10); // Parse digit sequence with sign
 		if (cur != end) {
-			res *= pow(10.0, (double)expPart);
+			if (res != 0.0)	// Thimsy: 0e999 is 0, not 0 times infinity
+				res *= pow(10.0, (double)expPart);
 		}
 	}
 
-	// Thimsy: 1e999 is infinite and 0e999 is no number; neither may reach the geometry.
-	if (!(res <= NSVG_MAX_NUMBER))
-		res = res > 0.0 ? NSVG_MAX_NUMBER : 0.0;
+	// Thimsy: 1e999 is infinite, which may not reach the geometry.
+	if (res > NSVG_MAX_NUMBER)
+		res = NSVG_MAX_NUMBER;
 
 	return res * sign;
 }
@@ -2373,7 +2382,7 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args, 
 		da += 2 * NSVG_PI;
 
 	// Thimsy: radii too large for a float give no angle, and ndivs below is an int (CVE-2026-88366).
-	if (!(fabsf(da) <= 4 * NSVG_PI)) {
+	if (!nsvg__isFinite(da) || fabsf(da) > 4 * NSVG_PI) {
 		nsvg__lineTo(p, x2, y2);
 		*cpx = x2;
 		*cpy = y2;
@@ -3175,7 +3184,7 @@ static int nsvg__inRange(const float* v, int n)
 {
 	int i;
 	for (i = 0; i < n; i++) {
-		if (!(v[i] >= -NSVG_MAX_COORD && v[i] <= NSVG_MAX_COORD))
+		if (!nsvg__isFinite(v[i]) || v[i] < -NSVG_MAX_COORD || v[i] > NSVG_MAX_COORD)
 			return 0;
 	}
 	return 1;
