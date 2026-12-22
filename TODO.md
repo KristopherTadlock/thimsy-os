@@ -3046,3 +3046,10 @@ Slice 01 (mechanics) merged nano-144 e71728c4; shared code is in, Linux wiring r
 - [x] 9. Xbox triggers/axes + pad identity — host audit CU-SYNC54-15; identity stays Thimsy Gamepad 5448:0001 as the owner decided (OA-76 Q12; PARITY.md section 3, the built-in pad's identity row). Device check still owed: trigger travel/axes in a game that reads them.
 - [x] 10. Wii/DS/3DS/Dolphin/Azahar/Yaba standalone wave (Q-21/Q-23b/Q-25) — inert-on-Linux verified CU-SYNC54-16, packages owner-gated.
 - [x] 11. Audio-resume gate-lift audit; AudioFlinger mechanism stays Android exception (CU-SYNC54-17, device audibility owed).
+
+- [ ] nano-144 follow-up (parity-13, CU-PARITY-13-1): pull the shared Stay Awake idle
+  change (`NanoIdlePolicy.h`, `NanoMenuInput.cpp`, `NanoSettingRows.h`) and the TouchViz
+  seam and model (`platform/seams/TouchViz.h`, `platform/firmware/TouchViz.cpp`,
+  `NanoTouchViz.h`; the parked loop's time-based throttles in `NanoMenu.cpp`) into nano-144
+  after merge and Cube-check that Stay Awake holds the own-timer home and that nothing
+  draws touches on Android.

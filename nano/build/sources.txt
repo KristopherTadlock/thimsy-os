@@ -272,6 +272,8 @@ platform/firmware/StorePaths.cpp
 platform/firmware/SyncthingPaths.cpp
 # platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/SystemActions.cpp
+# platform/firmware/TouchViz.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/TouchViz.cpp
 # platform/firmware/Updater.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Updater.cpp
 # platform/firmware/UsbTransfer.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -528,6 +530,7 @@ test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
 test/unit/NanoTextWrap_test.cpp
 test/unit/NanoTouchMount_test.cpp
+test/unit/NanoTouchViz_test.cpp
 test/unit/NanoTouch_test.cpp
 test/unit/NanoTypec_test.cpp
 test/unit/NanoUsbGuard_test.cpp

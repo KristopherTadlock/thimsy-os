@@ -1330,6 +1330,37 @@ void calibratingKeyClearStale() {
     property_get(padxform::kCalibratingKey, v, "");
     if (!strcmp(v, "1")) property_set(padxform::kCalibratingKey, "0");
 }
+
+// The parked overlay's property wait as a pollable fd (parity-13): while Show Touches or Pointer
+// Location adds the touchscreen to the parked wait (Linux), show_overlay must still wake it at once
+// (the Quick Menu and the power-hold raise are always reachable), and so must a volume or brightness
+// step where the session's bar is Nano's (global: the store's global serial, as the wait without a
+// touchscreen, parity-08). A property wait can't join a poll set, so one helper thread, started with
+// the first such wait and living as long as the process, waits on the serial and writes an eventfd at
+// each change. Android never adds the touchscreen, so it never starts this. -1 when unavailable.
+int parkedWakeFd(const prop_info* showPi, bool global) {
+    static int sFd = -1;
+    if (sFd >= 0 || (showPi == nullptr && !global)) return sFd;
+    const prop_info* const pi = global ? nullptr : showPi;   // null: the global serial
+    const int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (fd < 0) return -1;
+    sFd = fd;
+    std::thread([pi, fd] {
+        nanoThreadNormalPriority();
+        uint32_t serial = 0;   // the first wait returns the live serial at once
+        __system_property_wait(pi, serial, &serial, nullptr);
+        for (;;) {
+            uint32_t next = serial;
+            if (!__system_property_wait(pi, serial, &next, nullptr)) { usleep(250000); continue; }
+            if (next == serial) continue;
+            serial = next;
+            const uint64_t one = 1;
+            ssize_t n = write(fd, &one, sizeof(one));
+            (void)n;
+        }
+    }).detach();
+    return sFd;
+}
 }  // namespace
 
 bool NanoMenu::threadLoop() {
@@ -4193,8 +4224,13 @@ if (sRingPrimedCount >= 2) {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
+                // Show Touches / Pointer Location's settings (parity-13): parked, idleSleepTick does not run,
+                // so a row changed at the home or in an earlier Quick Menu is read here (once a second;
+                // nothing where Nano does not draw them, as on Android).
+                touchVizSettingsTick();
                 bannerParkedTick();   // an app's toast or a notice over the app, layer only (NanoMenuRender.cpp)
                 hudParkedTick();      // the volume/brightness bar over the game (parity-08)
+                touchVizParkedTick(); // Show Touches / Pointer Location over the game (parity-13)
                 // A platform that lights a two-panel device's bottom panel itself (Linux's overlay on its lease,
                 // CU-DUAL-PANEL-7): whether the overlay holds it now, which render()'s dualPanelTick asks
                 // only while the overlay draws. Android's poll never reports a change.
@@ -4508,13 +4544,29 @@ if (sRingPrimedCount >= 2) {
                 // The wait's timeout: 250 ms, or sooner for a live bar's deadline or a draw the
                 // 30/s cap holds back (parity-08, NanoHudPark.h), so the bar goes on time and a
                 // held step shows. A draw blocked by anything else never shortens it.
-                const int64_t waitMs = mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
-                if (nanoseam::hud::present()) {
+                const int64_t hudWaitMs = mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+                // Show Touches / Pointer Location (parity-13, Linux only: Android never opens the
+                // touchscreen here) add the touchscreen to the wait, beside the properties, never in
+                // their place: a property wait can't join a poll set, so a helper thread waits on them
+                // and wakes an eventfd (parkedWakeFd). Within a frame of a parked draw the touchscreen
+                // stays out, so a moving finger wakes this loop at most 30 times a second.
+                const int touchVizFd = touchVizParkedFd();
+                const int wakeFd = touchVizFd >= 0 ? parkedWakeFd(sShowPi, nanoseam::hud::present()) : -1;
+                if (touchVizFd >= 0 && wakeFd >= 0) {
+                    bool withTouch = true;
+                    const int waitMs = (int)std::min<int64_t>(touchVizWaitMs(withTouch), hudWaitMs);
+                    pollfd pfds[2] = {{wakeFd, POLLIN, 0}, {touchVizFd, POLLIN, 0}};
+                    if (poll(pfds, withTouch ? 2 : 1, waitMs) > 0 && (pfds[0].revents & POLLIN)) {
+                        uint64_t wakes = 0;
+                        ssize_t n = read(wakeFd, &wakes, sizeof(wakes));   // drained: the ticks read the properties
+                        (void)n;
+                    }
+                } else if (nanoseam::hud::present()) {
                     // Linux (parity-08): the global serial, so a volume or brightness step (and a
                     // power hold, plan item 5) wakes the parked overlay at once, not at the 250 ms
                     // re-poll. Each wake is a few key reads; the throttles below are time-based, so
                     // the heavier work keeps its old rate. The firmware keeps the show_overlay wait.
-                    struct timespec to = { (time_t)(waitMs / 1000), (long)(waitMs % 1000) * 1000000L };
+                    struct timespec to = { (time_t)(hudWaitMs / 1000), (long)(hudWaitMs % 1000) * 1000000L };
                     __system_property_wait(nullptr, sGlobalSerial, &sGlobalSerial, &to);
                 } else if (sShowPi) {
                     // Block until the property's serial advances past the last one
@@ -4542,8 +4594,8 @@ if (sRingPrimedCount >= 2) {
                 // wakes ~every 250ms) so the foreground-package dumpsys probe does not
                 // steal CPU from the running game.
                 {
-                    // Time-throttled, not counted (parity-08): the global-serial wait above may
-                    // wake this loop far oftener than every 250 ms.
+                    // Time-throttled, not counted: the global-serial wait above (parity-08) and a
+                    // touch (Show Touches, parity-13) wake this loop far oftener than every 250 ms.
                     static int64_t sParkOrientAtMs = 0;
                     const int64_t nowMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
                     if (nowMs >= sParkOrientAtMs) {

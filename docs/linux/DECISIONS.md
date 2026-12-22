@@ -3194,3 +3194,54 @@ charging sound and answers OQ-LOCKSOUNDS from Android's code.
 - **CU-PARITY-12-5, Android's Screen Lock Sounds row is a TODO.** The no-op row on
   nano-144 is an Android change (PARITY PA-237): hide it by its Cap. Linux's PA rows
   for parity-12 are PA-236 and PA-237 (PA-232 is taken by three other open plan items).
+
+## CU-PARITY-13 (2026-12-20): developer options (Stay Awake, Show Touches, Pointer Location)
+
+Owner (2026-12-20): "Show all three". This reverses CU-W40-C9-2 for these three rows;
+the animation scales stay Android-only, and USB/Wireless Debugging are parity-14.
+
+- **CU-PARITY-13-1, Stay Awake in the shared idle policy** (OA-83 OQ-IDLE):
+  `NanoIdlePolicy.h`'s `stayAwakeOnPower` pauses Nano's own timer while the setting is
+  on and outside power is in, on both builds; `holdScreen` is unchanged
+  (PowerManagerService honours it for the overlay). The Settings tree stores `7` for on,
+  as the XMB row does, and reads any non-zero bit mask as on. Linux keeps it in
+  `persist.thimsy.power.stay_awake` behind the `stay-awake` marker (thimsy-nano).
+  android-surface: the shared change is flagged for a nano-144 pull request after merge,
+  with a Cube check (TODO.md).
+- **CU-PARITY-13-2, Nano draws the touches on Linux.** Android's framework draws Show
+  Touches and Pointer Location above every window, games included; the `TouchViz` seam
+  answers `nanoDraws()` false on firmware, true on Linux. Nano draws at the home and in
+  its menus (last in the frame) and over a running game through the parked overlay
+  layer, sharing its frame with the banner and the volume or brightness bar (CU-HUD-1),
+  from a read-only ungrabbed touchscreen fd, capped at 30 draws a second. The parked wait
+  watches the touchscreen beside the property store's serial, so a summon or a volume step
+  still wakes it at once. Pointer Location's bar stays while the setting is on;
+  Show Touches releases after the 250 ms fade. Rows gate on `Cap::TouchViz` (touch flag
+  + `touch-viz` marker), so the ARC-S shows neither. PARITY PA-245 and its section 3 rows.
+- **CU-PARITY-13-3, the review of the implementation (2026-12-21).** (1) The two touch
+  settings are read once a second only where Nano draws them (`touchVizSettingsTick`, a
+  store read on Linux), by `idleSleepTick` and by the parked overlay's loop, which runs no
+  `idleSleepTick`: `nano --overlay` starts parked for each game, so before this nothing was
+  drawn over a game until the Quick Menu had been opened once, and a row changed at the
+  home was never seen. Stay Awake is read in the 15 s worker after the home's ownership,
+  sleep and boot checks, as `screen_off_timeout` is, so Android's overlay spawns no
+  `settings` process for it and the home one more every 15 s. (2) The parked wait adds the
+  touchscreen beside `show_overlay`, never in its place: a helper thread waits on the
+  property and wakes an eventfd (`showOverlayWakeFd`), so a summon still raises the menu
+  at once. Within 33 ms of a parked draw the touchscreen stays out of the wait, so a moving
+  finger wakes the loop at most 30 times a second; the loop's orientation and display
+  checks are throttled by time (once a second), not by wakes. A change held back by the
+  cap and a fading disc are drawn when the frame is up; nothing is drawn while nothing
+  changes. (3) The parked frame shows the layer again (`Visibility::Show`) after anything
+  else took or hid it (a raise, the focus ring): `bannerLayerRelease` and `overlayHide`
+  clear its state. (4) A touchscreen's events are applied a report at a time
+  (`nanotouchviz::EvdevBatch`, unit-tested): a new contact lands once at its X and Y, a
+  diagonal move is one trail point, a tracking id alone is a new contact, `SYN_DROPPED`
+  drops the report and the device's state is read back; pressure and touch major are
+  shown as the panel reports them (1.00 and 0.00 when it reports none, as Android). The
+  home reads its batches beside its own touch state, by fd; the parked reader drops its
+  backlog when it opens, is closed at each raise, and a failed search for the touchscreen
+  waits 5 s before the next. *Tests:* `NanoTouchViz_test` (`TouchVizEvdev.*`),
+  `fake_touchviz_test`, `firmware_touchviz_test`, `host_platform_test`, and the headless
+  scenarios `overlay_show_touches`, `overlay_pointer_location`, `overlay_touch_viz_firmware`
+  (not run until nano-headless builds, G10).

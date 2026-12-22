@@ -567,3 +567,20 @@ Round 2 (2026-12-14):
   Forget Monitor Resolutions; a pick redraws with the 15 s countdown, Keep holds it
   across a Nano restart, Forget returns to Auto. Undocked: Forget shows, no Output
   Resolution.
+
+### parity-13: developer options (device, RG ARC-D / ARC-S)
+
+- [ ] ARC-D home, Screen timeout 30 s, Stay Awake off, charger in: dims and sleeps at
+  30 s. Stay Awake on: stays lit 5 minutes charging; pull the charger, sleeps 30 s later.
+  Same on a computer's USB cable.
+- [ ] Show Touches on: the disc is under the finger at the home in each Screen
+  Orientation, fades after lift; over a DS game discs show, the game still takes the
+  touches, frame time within overlay.md 7.1. Pointer Location: two trails and the bar
+  update, trails stay after lift; over a game the bar stays, frame time recorded;
+  `cat /proc/bus/input/devices` and padd's log show the touchscreen is not grabbed.
+- [ ] Show Touches turned on at the home, then a game started: dots over the game at
+  once, with no Quick Menu opened first. Pointer Location over a game, Quick Menu opened
+  and closed: the bar comes back. With either on, the function button still raises the
+  Quick Menu at once while a finger moves.
+- [ ] Quick Menu over a game: dots show over the menu. ARC-S: Stay Awake only.
+  Reboot: all three values kept. Cube: Stay Awake holds nano-144's own-timer home.

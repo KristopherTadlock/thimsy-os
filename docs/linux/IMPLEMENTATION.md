@@ -621,9 +621,9 @@ A derived key is written only when the block yields it; a block that is absent w
 | `RefreshLock` | marker `refresh-lock` | PLANE-DISPLAY installs it with the hook's half; Nano's half is DISPLAY-2's (CU-DISPLAY-2-9) |
 | `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
 | `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | MTP-B: the controller's role switch |
-| `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` | TOUCH-VIZ, where device.json's `touch.present` is true |
+| `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` (thimsy-nano) | TOUCH-VIZ: Nano draws Show Touches / Pointer Location (parity-13), where device.json's `touch.present` is true |
 | `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |
-| `StayAwake` | marker `stay-awake` | IDLE |
+| `StayAwake` | marker `stay-awake` (thimsy-nano) | IDLE: Nano's idle timer holds while charging (parity-13) |
 | `ScreenSaver` | marker `screen-saver` | IDLE, after the Cube check (OQ-IDLE) |
 | `PadTransforms` | marker `pad-transforms` | PADD-XFORM |
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |

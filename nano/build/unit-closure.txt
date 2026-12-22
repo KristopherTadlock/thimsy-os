@@ -84,6 +84,7 @@ NanoSysInfo_test	-	-
 NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
 NanoTextWrap_test	NanoTextWrap.cpp	-
 NanoTouchMount_test	-	-
+NanoTouchViz_test	-	-
 NanoTouch_test	NanoTouch.cpp	-
 NanoTypec_test	NanoTypec.cpp	-
 NanoUsbGuard_test	NanoUsbGuard.cpp	-

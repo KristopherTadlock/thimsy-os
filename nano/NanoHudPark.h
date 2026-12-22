@@ -73,6 +73,12 @@ public:
         if (untilMs_ != 0) pending_ = true;
     }
 
+    // The bar's frame, still on the shown layer, holds something that is over (the touch dots): a
+    // live bar is drawn again without it, and its deadline still hides the layer.
+    void redraw() {
+        if (untilMs_ != 0) pending_ = true;
+    }
+
     // The overlay was raised (it owns the layer and draws its own bar): the parked bar ends.
     void raised() { reset(); }
 

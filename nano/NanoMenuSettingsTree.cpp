@@ -1214,6 +1214,7 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
     // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
     if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);
     else writeSettingValue(n.source, n.key, newVal);
+    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
     {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         mSettingsValueCache[nodeIdx] = newVal;

@@ -1,3 +1,730 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
+new file mode 100644
+index 00000000000..1ca5539356f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
+@@ -0,0 +1,270 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoOwnedFiles.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cstdint>
++
++#include "NanoJson.h"
++
++namespace android {
++namespace nanoowned {
++
++namespace {
++
++// The sidecar's text. kMissing when there is none yet; kBad when it is a link, not a file, larger
++// than kMaxSidecar or unreadable.
++enum class Read : uint8_t { kOk, kMissing, kBad };
++Read readSidecar(const std::string& path, std::string* out) {
++    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) return errno == ENOENT ? Read::kMissing : Read::kBad;
++    struct stat st;
++    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size <= kMaxSidecar;
++    if (ok) {
++        out->assign((size_t)st.st_size, '\0');
++        size_t got = 0;
++        while (got < out->size()) {
++            const ssize_t r = read(fd, &(*out)[got], out->size() - got);
++            if (r < 0 && errno == EINTR) continue;
++            if (r <= 0) break;
++            got += (size_t)r;
++        }
++        ok = got == out->size();
++    }
++    close(fd);
++    return ok ? Read::kOk : Read::kBad;
++}
++
++// The sidecar as an object: an empty one when there is none yet. False when it is there but cannot
++// be used (kBad above, or it does not parse as an object): *v is then empty, and the writers below
++// refuse to replace it, so one bad read never loses the migrations and records it holds.
++bool load(const std::string& path, njson::Value* v) {
++    std::string text;
++    const Read r = readSidecar(path, &text);
++    *v = njson::Value::makeObject();
++    if (r == Read::kMissing) return true;
++    njson::Value parsed;
++    if (r != Read::kOk || !njson::parse(text, &parsed) || !parsed.isObject()) return false;
++    *v = std::move(parsed);
++    return true;
++}
++
++njson::Value load(const std::string& path) {
++    njson::Value v;
++    load(path, &v);
++    return v;
++}
++
++bool writeSidecar(const std::string& path, const std::string& text) {
++    // Never larger than a read takes: such a sidecar would read as unusable.
++    if (text.size() > kMaxSidecar) return false;
++    const std::string tmp = path + ".nanotmp";
++    unlink(tmp.c_str());
++    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (fd < 0) return false;
++    size_t done = 0;
++    bool ok = true;
++    while (ok && done < text.size()) {
++        const ssize_t w = write(fd, text.data() + done, text.size() - done);
++        if (w < 0 && errno == EINTR) continue;
++        if (w <= 0) ok = false;
++        else done += (size_t)w;
++    }
++    ok = ok && fsync(fd) == 0;
++    if (close(fd) != 0) ok = false;
++    if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
++    if (!ok) unlink(tmp.c_str());
++    return ok;
++}
++
++}  // namespace
++
++bool migrationDone(const std::string& path, const std::string& id) {
++    njson::Value v;
++    // A sidecar that is there but cannot be read may well record it: a one-time change is not
++    // repeated on a guess.
++    if (!load(path, &v)) return true;
++    const njson::Value* m = v.find("migrations");
++    return m && m->find(id) != nullptr;
++}
++
++bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files) {
++    njson::Value v;
++    if (!load(path, &v)) return false;
++    v.set("version") = njson::Value::makeNumber(1);
++    njson::Value& m = v.set("migrations");
++    if (!m.isObject()) m = njson::Value::makeObject();
++    njson::Value rec = njson::Value::makeObject();
++    njson::Value list = njson::Value::makeArray();
++    for (const auto& f : files) list.arr.push_back(njson::Value::makeString(f));
++    rec.set("files") = list;
++    m.set(id) = rec;
++    return writeSidecar(path, njson::serialize(v, true) + "\n");
++}
++
++// ---- files Nano wrote whole ----
++
++namespace {
++
++bool recordFrom(const std::string& file, const njson::Value& v, FileRecord* out) {
++    if (!v.isObject()) return false;
++    FileRecord r;
++    r.file = file;
++    r.owner = v.getString("owner");
++    r.sha256 = v.getString("sha256");
++    if (const njson::Value* k = v.find("keys"); k && k->isArray())
++        for (const auto& x : k->arr) if (x.isString()) r.keys.push_back(x.str);
++    if (const njson::Value* k = v.find("values"); k && k->isObject())
++        for (const auto& kv : k->obj) if (kv.second.isString()) r.values[kv.first] = kv.second.str;
++    if (r.sha256.size() != 64) return false;
++    *out = std::move(r);
++    return true;
++}
++
++}  // namespace
++
++bool fileRecord(const std::string& sidecar, const std::string& file, FileRecord* out) {
++    const njson::Value v = load(sidecar);
++    const njson::Value* files = v.find("files");
++    const njson::Value* rec = files ? files->find(file) : nullptr;
++    return rec && recordFrom(file, *rec, out);
++}
++
++std::vector<FileRecord> fileRecords(const std::string& sidecar, const std::string& owner) {
++    std::vector<FileRecord> out;
++    const njson::Value v = load(sidecar);
++    const njson::Value* files = v.find("files");
++    if (!files || !files->isObject()) return out;
++    for (const auto& kv : files->obj) {
++        FileRecord r;
++        if (recordFrom(kv.first, kv.second, &r) && (owner.empty() || r.owner == owner)) out.push_back(std::move(r));
++    }
++    std::sort(out.begin(), out.end(), [](const FileRecord& a, const FileRecord& b) { return a.file < b.file; });
++    return out;
++}
++
++bool recordFile(const std::string& sidecar, const FileRecord& r) {
++    if (r.file.empty() || r.sha256.size() != 64) return false;
++    njson::Value v;
++    if (!load(sidecar, &v)) return false;
++    v.set("version") = njson::Value::makeNumber(1);
++    njson::Value& files = v.set("files");
++    if (!files.isObject()) files = njson::Value::makeObject();
++    if (!files.find(r.file) && files.obj.size() >= kMaxFiles) return false;
++    njson::Value rec = njson::Value::makeObject();
++    rec.set("owner") = njson::Value::makeString(r.owner);
++    njson::Value keys = njson::Value::makeArray();
++    for (const auto& k : r.keys) keys.arr.push_back(njson::Value::makeString(k));
++    rec.set("keys") = keys;
++    if (!r.values.empty()) {
++        njson::Value values = njson::Value::makeObject();
++        for (const auto& kv : r.values) values.set(kv.first) = njson::Value::makeString(kv.second);
++        rec.set("values") = values;
++    }
++    rec.set("sha256") = njson::Value::makeString(r.sha256);
++    files.set(r.file) = rec;
++    return writeSidecar(sidecar, njson::serialize(v, true) + "\n");
++}
++
++bool forgetFile(const std::string& sidecar, const std::string& file) {
++    njson::Value v;
++    if (!load(sidecar, &v)) return false;
++    njson::Value* files = nullptr;
++    for (auto& kv : v.obj)
++        if (kv.first == "files") files = &kv.second;
++    if (!files || !files->isObject()) return true;
++    const size_t before = files->obj.size();
++    files->obj.erase(std::remove_if(files->obj.begin(), files->obj.end(),
++                                    [&](const std::pair<std::string, njson::Value>& kv) { return kv.first == file; }),
++                     files->obj.end());
++    if (files->obj.size() == before) return true;
++    return writeSidecar(sidecar, njson::serialize(v, true) + "\n");
++}
++
++bool ownsText(const std::string& sidecar, const std::string& file, const std::string& text) {
++    FileRecord r;
++    return fileRecord(sidecar, file, &r) && r.sha256 == sha256Hex(text);
++}
++
++// ---- SHA-256 (FIPS 180-4) ----
++
++namespace {
++
++constexpr uint32_t kK[64] = {
++    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
++    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
++    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
++    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
++    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
++    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
++
++inline uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
++
++void block(uint32_t h[8], const unsigned char* p) {
++    uint32_t w[64];
++    for (int i = 0; i < 16; i++)
++        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
++    for (int i = 16; i < 64; i++) {
++        const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
++        const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
++        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++    }
++    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
++    for (int i = 0; i < 64; i++) {
++        const uint32_t t1 = k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + kK[i] + w[i];
++        const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
++        k = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
++    }
++    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
++}
++
++}  // namespace
++
++std::string sha256Hex(const std::string& data) {
++    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
++    const unsigned char* p = (const unsigned char*)data.data();
++    const size_t n = data.size();
++    size_t i = 0;
++    for (; i + 64 <= n; i += 64) block(h, p + i);
++    unsigned char tail[128] = {};
++    const size_t rest = n - i;
++    memcpy(tail, p + i, rest);
++    tail[rest] = 0x80;
++    const size_t len = rest + 1 + 8 <= 64 ? 64 : 128;
++    const uint64_t bits = (uint64_t)n * 8;
++    for (int b = 0; b < 8; b++) tail[len - 1 - b] = (unsigned char)(bits >> (8 * b));
++    block(h, tail);
++    if (len == 128) block(h, tail + 64);
++    static const char kHex[] = "0123456789abcdef";
++    std::string out;
++    out.reserve(64);
++    for (uint32_t x : h)
++        for (int s = 28; s >= 0; s -= 4) out += kHex[(x >> s) & 15];
++    return out;
++}
++
++}  // namespace nanoowned
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
+new file mode 100644
+index 00000000000..044f5d30901
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
+@@ -0,0 +1,84 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The ownership sidecar (controller_layout_plan.md §11, arcade_controls_plan.md §6.2): what Nano
++// wrote into emulators' settings on its own, so it changes only what is still its own and does a
++// one-time change only once. It records one-time migrations (D1: MAME's button profiles turned on
++// once) and the files Nano wrote whole (phase 5: Thimsy's per-game arcade remaps): each file's
++// path, the keys it set, their values and the SHA-256 of what it wrote. Nano changes or deletes such
++// a file only while it is still its own: the text still has that hash, or (for the arcade remaps,
++// which RetroArch saves again on every exit, NanoArcadeRemap.h) it still sets those values and
++// nothing more; a file the player saved over is theirs.
++// No Android dependency: host-tested.
++//
++// The file: {"version": 1, "migrations": {"<id>": {"files": ["<path>", ...]}},
++// "files": {"<path>": {"owner": "<who>", "keys": ["<key>", ...], "values": {"<key>": "<value>"},
++// "sha256": "<hex>"}}}. Members it does not know are kept as they are. A sidecar that is there but
++// cannot be read (a link, larger than kMaxSidecar, not JSON) is never replaced: every writer below
++// returns false, so a bad read cannot lose the migrations and records it holds.
++#pragma once
++
++#include <cstddef>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanoowned {
++
++inline constexpr const char* kOwnedFile = "/data/system/nano_pads_owned.json";
++// D1 (arcade_controls_plan.md §6.3): mame_buttons_profiles "disabled" made "enabled" once.
++inline constexpr const char* kMameProfilesD1 = "mame_buttons_profiles_d1";
++constexpr size_t kMaxSidecar = 1u << 20;   // a write that would make it larger is refused
++constexpr size_t kMaxFiles = 4096;   // records kept; a sidecar with more takes no new ones
++
++// Whether the migration `id` is recorded in the sidecar at `path`. A missing file records none; one
++// that is there but cannot be read counts as recording it (a one-time change is not repeated on a
++// guess).
++bool migrationDone(const std::string& path, const std::string& id);
++// Records the migration `id` and the files it changed. The file is replaced atomically (written
++// beside it, then renamed), mode 0600. False when it could not be written, or the sidecar is there
++// but cannot be read (it is left as it is).
++bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files);
++
++// ---- files Nano wrote whole ----
++
++struct FileRecord {
++    std::string file;                // the path as the emulator's settings name it (/storage/...)
++    std::string owner;               // what wrote it ("arcade-remap")
++    std::vector<std::string> keys;   // the settings it set
++    std::map<std::string, std::string> values;   // each key's value as written ("" none recorded)
++    std::string sha256;              // of the whole text written, lower-case hex
++};
++// The record for `file`; false when there is none.
++bool fileRecord(const std::string& sidecar, const std::string& file, FileRecord* out);
++// Every record (of `owner`, when given), sorted by file.
++std::vector<FileRecord> fileRecords(const std::string& sidecar, const std::string& owner = std::string());
++// Adds or replaces the record for r.file. False when the sidecar could not be written (or would grow
++// past kMaxSidecar), cannot be read, or holds kMaxFiles records already.
++bool recordFile(const std::string& sidecar, const FileRecord& r);
++// Drops the record for `file` (nothing to do: true; a sidecar that cannot be read: false).
++bool forgetFile(const std::string& sidecar, const std::string& file);
++// Whether text is what Nano wrote to `file`: its record's hash. The test every change or deletion
++// of an owned file passes first (the arcade remaps add a test by meaning, nanoarcade::ownsRemap).
++bool ownsText(const std::string& sidecar, const std::string& file, const std::string& text);
++
++// SHA-256 of data, lower-case hex (FIPS 180-4; self-contained, so drastic-nano and the Linux build
++// need no crypto library).
++std::string sha256Hex(const std::string& data);
++
++}  // namespace nanoowned
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h b/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h
+new file mode 100644
+index 00000000000..746c8245d23
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h
+@@ -0,0 +1,36 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A hotkey profile's package entry (mods/hotkeys/*.json "packages", HOTKEYS.md) against a package:
++// gammapad's rule, the one rule for every reader of the profiles (the button map's emulator and
++// browser lookups, NanoButtonMap.cpp; the game pause's driver, NanoOverlayPause.h). Pure, so the
++// host unit tests reach it without a .cpp (NanoButtonMap_test.cpp tests it through bmap's name).
++#pragma once
++
++#include <string>
++
++namespace android {
++namespace nanopkg {
++
++// Exact, or a prefix ending in '*' ("net.slions.fulguris.*"). An empty entry matches nothing. A bare
++// "*" matches every package; callers that treat it as "the rest" (fallback.json) test for it first.
++inline bool packageMatches(const std::string& entry, const std::string& pkg) {
++    if (!entry.empty() && entry.back() == '*') return pkg.compare(0, entry.size() - 1, entry, 0, entry.size() - 1) == 0;
++    return !entry.empty() && entry == pkg;
++}
++
++}  // namespace nanopkg
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadActions.h b/frameworks/base/cmds/gammaos-nano/NanoPadActions.h
+new file mode 100644
+index 00000000000..89d39f8fcff
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadActions.h
+@@ -0,0 +1,268 @@
++// Custom Button Actions (Gamepad Settings > Button Mapping > Custom Button Actions and Per-App
++// Actions; docs/linux/controls.md 11.11; FEATURE-GAPS C-4e, C-4f): the rules Nano's editor writes and
++// the pad daemon carries out, header only and plain C++, so Nano's editor (NanoMenuPS3Menu.cpp's
++// actLoadRules) and thimsy-padd on Linux read one model of the keys. gammapad reads the same keys on
++// Android; it can take this header in place of its own reader after the AOSP job (Android TODO.md).
++//
++// The keys (Android's names, unchanged): a scope's prefix is persist.gammaos.gamepad. for the global
++// rules, or persist.gammaos.gamepad.pa<N>_ for the app or emulator in persist.gammaos.gamepad.pa<N>_pkg
++// (at most kMaxScopes, persist.gammaos.gamepad.pa_count of them). Under a prefix: act_count, then for
++// each rule i below it (at most kMaxRules) act<i>_code (an evdev key code; a rule with none is
++// skipped), act<i>_hold (the long press's time in ms), act<i>_s and act<i>_l (the short and the long
++// press's actions). An action is "<type>=<arg>" (parseAction); "" is no action.
++//
++// When an action fires (Presses): a rule with no long action fires its short one at the press; a rule
++// with a long action fires the short one at a release before its hold time, and the long one when the
++// button has been held that long (its release then does nothing). A hold of 0 or less is 500 ms, the
++// editor's default. The rules for the app or emulator in front take a button's place over the global
++// rule for that button (effectiveRules).
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++#include <functional>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace padactions {
++
++inline constexpr const char* kGlobalPrefix = "persist.gammaos.gamepad.";
++inline constexpr const char* kScopeCountKey = "persist.gammaos.gamepad.pa_count";
++inline constexpr int kMaxRules = 64;
++inline constexpr int kMaxScopes = 20;
++inline constexpr int kDefaultHoldMs = 500;
++
++// The key that holds a scope's app or emulator (persist.gammaos.gamepad.pa<N>_pkg).
++inline std::string scopeKey(int scope) { return std::string(kGlobalPrefix) + "pa" + std::to_string(scope) + "_pkg"; }
++// A scope's prefix: the global one for scope < 0.
++inline std::string scopePrefix(int scope) {
++    return scope < 0 ? std::string(kGlobalPrefix) : std::string(kGlobalPrefix) + "pa" + std::to_string(scope) + "_";
++}
++inline std::string countKey(const std::string& prefix) { return prefix + "act_count"; }
++// field: "code", "hold", "s" or "l".
++inline std::string ruleKey(const std::string& prefix, int i, const char* field) {
++    return prefix + "act" + std::to_string(i) + "_" + field;
++}
++
++struct Rule {
++    int code = 0;
++    int hold = 0;   // ms; <= 0 means kDefaultHoldMs when it fires
++    std::string s;  // the short press's action
++    std::string l;  // the long press's action
++    bool operator==(const Rule& o) const { return code == o.code && hold == o.hold && s == o.s && l == o.l; }
++};
++
++using Getter = std::function<std::string(const std::string& key)>;
++
++// A decimal number at the front of v, as atoi reads it (0 for none).
++inline int number(const std::string& v) { return std::atoi(v.c_str()); }
++
++// The rules under prefix, in their order, as the editor stores them: a rule whose code is not a
++// positive number is skipped.
++inline std::vector<Rule> loadRules(const Getter& get, const std::string& prefix) {
++    std::vector<Rule> out;
++    const int n = number(get(countKey(prefix)));
++    for (int i = 0; i < n && i < kMaxRules; i++) {
++        Rule r;
++        r.code = number(get(ruleKey(prefix, i, "code")));
++        if (r.code <= 0) continue;
++        r.hold = number(get(ruleKey(prefix, i, "hold")));
++        r.s = get(ruleKey(prefix, i, "s"));
++        r.l = get(ruleKey(prefix, i, "l"));
++        out.push_back(r);
++    }
++    return out;
++}
++
++// The scope whose app or emulator is pkg, or -1 (pkg empty, or no scope names it).
++inline int scopeFor(const Getter& get, const std::string& pkg) {
++    if (pkg.empty()) return -1;
++    const int n = number(get(kScopeCountKey));
++    for (int i = 0; i < n && i < kMaxScopes; i++) {
++        if (get(scopeKey(i)) == pkg) return i;
++    }
++    return -1;
++}
++
++// The rules that act while pkg is in front ("" for none), by button: the global rules, each replaced
++// by pkg's own rule for the same button. A rule with neither action is left out.
++inline std::map<int, Rule> effectiveRules(const Getter& get, const std::string& pkg) {
++    std::map<int, Rule> out;
++    for (const Rule& r : loadRules(get, kGlobalPrefix)) {
++        if (!r.s.empty() || !r.l.empty()) out[r.code] = r;
++    }
++    const int scope = scopeFor(get, pkg);
++    if (scope >= 0) {
++        for (const Rule& r : loadRules(get, scopePrefix(scope))) {
++            if (!r.s.empty() || !r.l.empty()) out[r.code] = r;
++        }
++    }
++    return out;
++}
++
++// An action's type, from the text before its '='.
++enum class Type { None, Key, App, Activity, Prop, Shell, DpadSwap, Unknown };
++
++struct Action {
++    Type type = Type::None;
++    std::string arg;    // after the first '='
++    int key = 0;        // Key: the evdev code (0 when arg is not a positive number)
++    std::string name;   // Prop: the key before the second '='
++    std::string value;  // Prop: what follows it
++};
++
++inline Action parseAction(const std::string& spec) {
++    Action a;
++    if (spec.empty()) return a;
++    const size_t eq = spec.find('=');
++    const std::string type = eq == std::string::npos ? spec : spec.substr(0, eq);
++    a.arg = eq == std::string::npos ? std::string() : spec.substr(eq + 1);
++    if (type == "key") {
++        a.type = Type::Key;
++        a.key = number(a.arg) > 0 ? number(a.arg) : 0;
++    } else if (type == "app") {
++        a.type = Type::App;
++    } else if (type == "act") {
++        a.type = Type::Activity;
++    } else if (type == "prop") {
++        a.type = Type::Prop;
++        const size_t e2 = a.arg.find('=');
++        a.name = e2 == std::string::npos ? a.arg : a.arg.substr(0, e2);
++        a.value = e2 == std::string::npos ? std::string() : a.arg.substr(e2 + 1);
++    } else if (type == "sh") {
++        a.type = Type::Shell;
++    } else if (type == "dpadswap") {
++        a.type = Type::DpadSwap;
++    } else {
++        a.type = Type::Unknown;
++    }
++    return a;
++}
++
++// What a press of a button with a rule does, over time. The caller feeds each press and release of a
++// button that has a rule, and calls tick at nextDeadline(); every call gives the actions that fire, in
++// order. A button's press while it is already down is ignored, and so is a release of a button not
++// seen pressed. Rules are given by button (effectiveRules); a press keeps the rule it started with.
++class Presses {
++ public:
++    struct Fired {
++        int code = 0;
++        bool longPress = false;
++        std::string spec;
++        bool operator==(const Fired& o) const { return code == o.code && longPress == o.longPress && spec == o.spec; }
++    };
++
++    void setRules(std::map<int, Rule> rules) { rules_ = std::move(rules); }
++    const std::map<int, Rule>& rules() const { return rules_; }
++    bool hasRule(int code) const { return rules_.count(code) != 0; }
++
++    std::vector<Fired> press(int code, int64_t nowMs) {
++        std::vector<Fired> out;
++        auto it = rules_.find(code);
++        if (it == rules_.end() || held_.count(code)) return out;
++        Held h;
++        h.rule = it->second;
++        h.downMs = nowMs;
++        if (h.rule.l.empty()) {
++            h.done = true;  // no long action: the short one fires now
++            if (!h.rule.s.empty()) out.push_back(Fired{code, false, h.rule.s});
++        }
++        held_[code] = h;
++        return out;
++    }
++
++    std::vector<Fired> release(int code, int64_t nowMs) {
++        std::vector<Fired> out = tick(nowMs);
++        auto it = held_.find(code);
++        if (it == held_.end()) return out;
++        if (!it->second.done && !it->second.rule.s.empty()) out.push_back(Fired{code, false, it->second.rule.s});
++        held_.erase(it);
++        return out;
++    }
++
++    std::vector<Fired> tick(int64_t nowMs) {
++        std::vector<Fired> out;
++        for (auto& [code, h] : held_) {
++            if (!h.done && nowMs - h.downMs >= holdMs(h.rule)) {
++                h.done = true;
++                out.push_back(Fired{code, true, h.rule.l});
++            }
++        }
++        return out;
++    }
++
++    // The next time a held button's long action is due, or -1.
++    int64_t nextDeadline() const {
++        int64_t at = -1;
++        for (const auto& [code, h] : held_) {
++            (void)code;
++            if (h.done) continue;
++            const int64_t due = h.downMs + holdMs(h.rule);
++            if (at < 0 || due < at) at = due;
++        }
++        return at;
++    }
++
++    // Every held button forgotten, nothing fired (the pad went, or the menu took the pad).
++    void clear() { held_.clear(); }
++    // One held button forgotten, nothing fired (it went without a release).
++    void forget(int code) { held_.erase(code); }
++    bool held(int code) const { return held_.count(code) != 0; }
++
++    static int64_t holdMs(const Rule& r) { return r.hold > 0 ? r.hold : kDefaultHoldMs; }
++
++ private:
++    struct Held {
++        Rule rule;
++        int64_t downMs = 0;
++        bool done = false;  // its action has fired (or it has none left to fire)
++    };
++    std::map<int, Rule> rules_;
++    std::map<int, Held> held_;
++};
++
++// The keyboard, media and system keys an action can tap (evdev codes), the editor's "Keys & Media"
++// list, offered beside the gamepad buttons (NanoMenuPS3Menu.cpp's buildActionKeyList). gammapad sends
++// them on its companion keyboard; thimsy-padd's Thimsy Keys carries every one, so a Key action reaches
++// the program in front and the session acts on the system keys among them (CU-W40-D5-7).
++struct ActionKey {
++    int code;
++    const char* name;
++};
++inline constexpr ActionKey kActionKeys[] = {
++    // System / navigation
++    {158,"Back"}, {172,"Home"}, {139,"Menu"}, {217,"Search"}, {171,"Settings"},
++    {116,"Power"}, {142,"Sleep"}, {143,"Wake"}, {212,"Camera"},
++    {582,"Voice Command"}, {583,"Assistant"}, {226,"Media Key"},
++    // Volume / brightness
++    {115,"Volume Up"}, {114,"Volume Down"}, {113,"Mute"},
++    {225,"Brightness Up"}, {224,"Brightness Down"},
++    // Media transport
++    {164,"Play / Pause"}, {207,"Play"}, {119,"Pause"}, {128,"Stop"},
++    {163,"Next Track"}, {165,"Previous Track"}, {168,"Rewind"}, {208,"Fast Forward"},
++    {167,"Record"}, {161,"Eject"},
++    // Radios
++    {238,"Wi-Fi"}, {237,"Bluetooth"}, {247,"Airplane Mode"},
++    // Editing / navigation keys
++    {28,"Enter"}, {1,"Escape"}, {15,"Tab"}, {57,"Space"}, {14,"Backspace"}, {111,"Delete"},
++    {103,"Up"}, {108,"Down"}, {105,"Left"}, {106,"Right"},
++    {104,"Page Up"}, {109,"Page Down"}, {102,"Home Key"}, {107,"End"}, {110,"Insert"},
++    {133,"Copy"}, {135,"Paste"}, {137,"Cut"},
++    // Function keys
++    {59,"F1"}, {60,"F2"}, {61,"F3"}, {62,"F4"}, {63,"F5"}, {64,"F6"},
++    {65,"F7"}, {66,"F8"}, {67,"F9"}, {68,"F10"}, {87,"F11"}, {88,"F12"},
++    // Apps
++    {155,"Email"}, {140,"Calculator"}, {144,"Files"},
++    // Digits
++    {11,"0"}, {2,"1"}, {3,"2"}, {4,"3"}, {5,"4"}, {6,"5"}, {7,"6"}, {8,"7"}, {9,"8"}, {10,"9"},
++    // Letters
++    {30,"A"}, {48,"B"}, {46,"C"}, {32,"D"}, {18,"E"}, {33,"F"}, {34,"G"}, {35,"H"},
++    {23,"I"}, {36,"J"}, {37,"K"}, {38,"L"}, {50,"M"}, {49,"N"}, {24,"O"}, {25,"P"},
++    {16,"Q"}, {19,"R"}, {31,"S"}, {20,"T"}, {22,"U"}, {47,"V"}, {17,"W"}, {45,"X"},
++    {21,"Y"}, {44,"Z"},
++};
++
++}  // namespace padactions
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h b/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h
+new file mode 100644
+index 00000000000..d54c3cfb256
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h
+@@ -0,0 +1,39 @@
++// The axes gammapad's virtual pad sends the right stick on, for the calibration wizard (Gamepad
++// Settings > Calibrate): gammapad applies persist.gammaos.gamepad.cal_axisN by the code the axis goes
++// out on, so the right stick's calibration must be saved under that code. Every identity but the Xbox
++// 360 layout (device_pid 0x02fd) has a real Xbox Wireless Controller's axes: the right stick on
++// ABS_Z/ABS_RZ and no ABS_RX/ABS_RY at all (gammapad PadAxes.h, padaxes53). The wizard used to save it
++// to ABS_RX/ABS_RY whatever the identity, so the right stick's calibration never took effect.
++// No Android calls: Android's Nano and the Linux build (nanoplat) can share it.
++#pragma once
++
++#include <linux/input.h>
++
++#include <cstdlib>
++#include <string>
++
++namespace nanopadaxes {
++
++struct StickAxes {
++    int x, y;
++};
++
++// DEVICE_PID: persist.gammaos.gamepad.device_pid as set ("0x0b13", "2835", empty for the default).
++inline int devicePid(const std::string& prop) {
++    if (prop.empty()) return 0x0b13;
++    char* end = nullptr;
++    const long n = std::strtol(prop.c_str(), &end, 0);
++    return end && *end == '\0' ? static_cast<int>(n) : 0x0b13;
++}
++
++inline StickAxes rightStickAxes(int devicePid) {
++    if (devicePid == 0x02fd) return {ABS_RX, ABS_RY};
++    return {ABS_Z, ABS_RZ};
++}
++
++// The wizard's dead zone starts at 0%: gammapad already gives the built-in sticks a 5% round dead zone
++// around where they rest (PadAxes.h kRestDeadzone), and the wizard measures the stick after it. It
++// used to start at 8%, which on top of that left about 13% of the stick's throw doing nothing.
++constexpr int kCalibDeadzoneDefault = 0;
++
++}  // namespace nanopadaxes
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadLights.h b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
 new file mode 100644
 index 00000000000..7233ae2b7e1
@@ -18534,10 +19261,10 @@ index 00000000000..63b639bc939
 +}  // namespace nanosearchhome
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
-index 00000000000..10c0217177d
+index 00000000000..580b7ce97ec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,129 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18574,6 +19301,9 @@ index 00000000000..10c0217177d
 +inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
 +// Display > Screen Orientation, Nano's home: auto, landscape, rev_landscape, portrait, rev_portrait.
 +inline constexpr const char* kScreenOrientationKey = "persist.gammaos.nano.orientation";
++// Developer Options > Stay Awake While Charging: Android's global stay_on_while_plugged_in, a
++// bit mask (1 AC, 2 USB, 4 wireless); on is 7 (all), as the XMB row writes (parity-13).
++inline constexpr const char* kStayAwakeKey = "stay_on_while_plugged_in";
 +
 +// The values a toggle row writes for on and for off. Most rows store 1 and 0, or true and false
 +// where the row's default is one of those; Use 24-Hour Format stores Android's own 24 and 12.
@@ -18584,6 +19314,7 @@ index 00000000000..10c0217177d
 +
 +inline ToggleValues toggleValues(const std::string& key, const std::string& defaultVal) {
 +    if (key == kTimeFormatKey) return {"24", "12"};
++    if (key == kStayAwakeKey) return {"7", "0"};   // not "1" (AC only), as the XMB row writes
 +    if (defaultVal == "true" || defaultVal == "false") return {"true", "false"};
 +    return {"1", "0"};
 +}
@@ -18592,6 +19323,7 @@ index 00000000000..10c0217177d
 +// "null") reads as off, as Android's own switch shows it then for a 12-hour locale.
 +inline bool toggleIsOn(const std::string& key, const std::string& value) {
 +    if (key == kTimeFormatKey) return value == "24";
++    if (key == kStayAwakeKey) return !value.empty() && value != "0";   // the bit mask: 1, 2, 4, 7
 +    return value == "1" || value == "true";
 +}
 +
@@ -25360,6 +26092,360 @@ index 00000000000..8418779e171
 +}
 +
 +}  // namespace nanotouch
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTouchViz.h b/frameworks/base/cmds/gammaos-nano/NanoTouchViz.h
+new file mode 100644
+index 00000000000..cfb3f959f72
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTouchViz.h
+@@ -0,0 +1,348 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Show Touches and Pointer Location (parity-13; FEATURE-GAPS S-21): the pure
++// model both draw from. On Android the framework's input pointer controller
++// draws them above every window; on Linux Nano draws them (platform/seams/
++// TouchViz.h), at the home, in its menus and over a running game. Positions are
++// panel pixels, after the existing touch mounting. No GL, so the unit test
++// (test/unit/NanoTouchViz_test.cpp) links it alone.
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanotouchviz {
++
++constexpr int kMaxSlots = 10;
++constexpr size_t kTrailMax = 64;        // Pointer Location points kept per slot
++constexpr int64_t kFadeMs = 250;        // Show Touches fade after lift
++constexpr int64_t kVelocityWindowMs = 100;
++
++struct Point {
++    float x = 0, y = 0;
++    int64_t ms = 0;
++};
++
++struct Contact {
++    bool seen = false;      // a touch has landed in this slot
++    bool down = false;
++    float x = 0, y = 0;     // last position, panel pixels
++    float pressure = 0;     // 0..1 as reported (1 when the panel reports none)
++    float size = 0;         // 0..1 as reported
++    int64_t downMs = 0;
++    int64_t upMs = 0;
++    std::vector<Point> trail;   // Pointer Location: kept after lift until the next down
++};
++
++class Model {
++ public:
++    void down(int slot, float x, float y, int64_t ms, float pressure = 1.0f, float size = 0.0f) {
++        Contact* c = slotAt(slot);
++        if (!c) return;
++        c->seen = true;
++        c->down = true;
++        c->x = x; c->y = y;
++        c->pressure = pressure; c->size = size;
++        c->downMs = ms;
++        c->trail.clear();   // a new touch replaces the kept trail, as Android's does
++        c->trail.push_back({x, y, ms});
++    }
++
++    void move(int slot, float x, float y, int64_t ms, float pressure = 1.0f, float size = 0.0f) {
++        Contact* c = slotAt(slot);
++        if (!c || !c->down) return;
++        c->x = x; c->y = y;
++        c->pressure = pressure; c->size = size;
++        c->trail.push_back({x, y, ms});
++        if (c->trail.size() > kTrailMax) c->trail.erase(c->trail.begin());
++    }
++
++    void up(int slot, int64_t ms) {
++        Contact* c = slotAt(slot);
++        if (!c || !c->down) return;
++        c->down = false;
++        c->upMs = ms;   // the trail stays until the next touch-down
++    }
++
++    void clear() { for (auto& c : mContacts) c = Contact{}; }
++
++    const Contact& contact(int slot) const {
++        static const Contact kNone;
++        return (slot >= 0 && slot < kMaxSlots) ? mContacts[slot] : kNone;
++    }
++
++    int downCount() const {
++        int n = 0;
++        for (const auto& c : mContacts) n += c.down ? 1 : 0;
++        return n;
++    }
++    int seenCount() const {
++        int n = 0;
++        for (const auto& c : mContacts) n += c.seen ? 1 : 0;
++        return n;
++    }
++
++    // Show Touches opacity for a contact: 0.6 while down, fading over kFadeMs
++    // after lift, 0 otherwise.
++    float showAlpha(int slot, int64_t ms) const {
++        const Contact& c = contact(slot);
++        if (!c.seen) return 0.0f;
++        if (c.down) return 0.6f;
++        const int64_t since = ms - c.upMs;
++        if (since < 0 || since >= kFadeMs) return 0.0f;
++        return 0.6f * (1.0f - (float)since / (float)kFadeMs);
++    }
++
++    // Whether the parked overlay's layer must be shown over a game: Pointer
++    // Location's bar stays for as long as the setting is on (as Android's);
++    // Show Touches only while a contact is down or fading.
++    bool layerShown(bool showTouches, bool pointerLocation, int64_t ms) const {
++        if (pointerLocation) return true;
++        if (!showTouches) return false;
++        for (int i = 0; i < kMaxSlots; i++) if (showAlpha(i, ms) > 0.0f) return true;
++        return false;
++    }
++
++    // Show Touches is still changing with nothing new from the panel: a lifted contact's disc
++    // fading, so the parked overlay draws again within a frame rather than at its 250 ms wait.
++    bool fading(bool showTouches, int64_t ms) const {
++        if (!showTouches) return false;
++        for (const auto& c : mContacts) {
++            if (!c.seen || c.down) continue;
++            const int64_t since = ms - c.upMs;
++            if (since >= 0 && since < kFadeMs) return true;
++        }
++        return false;
++    }
++
++    // Velocity in panel pixels per second, from the last kVelocityWindowMs of
++    // trail points (Android's Xv/Yv).
++    void velocity(int slot, float& vx, float& vy) const {
++        vx = vy = 0.0f;
++        const Contact& c = contact(slot);
++        if (c.trail.size() < 2) return;
++        const Point& last = c.trail.back();
++        const Point* first = &c.trail.front();
++        for (const auto& p : c.trail) {
++            if (last.ms - p.ms <= kVelocityWindowMs) { first = &p; break; }
++        }
++        const int64_t dt = last.ms - first->ms;
++        if (dt <= 0) return;
++        vx = (last.x - first->x) * 1000.0f / (float)dt;
++        vy = (last.y - first->y) * 1000.0f / (float)dt;
++    }
++
++    // Pointer Location's top bar, as Android formats it: the contact count and,
++    // per seen contact, X, Y, Xv, Yv, Prs and Size.
++    std::string barText() const {
++        char buf[512];
++        int n = snprintf(buf, sizeof(buf), "P: %d / %d", downCount(), seenCount());
++        std::string out(buf, n > 0 ? (size_t)std::min(n, (int)sizeof(buf) - 1) : 0);
++        for (int i = 0; i < kMaxSlots; i++) {
++            const Contact& c = mContacts[i];
++            if (!c.seen) continue;
++            float vx, vy;
++            velocity(i, vx, vy);
++            n = snprintf(buf, sizeof(buf),
++                         "  X: %.1f  Y: %.1f  Xv: %.3f  Yv: %.3f  Prs: %.2f  Size: %.2f",
++                         c.x, c.y, vx, vy, c.pressure, c.size);
++            if (n > 0) out.append(buf, (size_t)std::min(n, (int)sizeof(buf) - 1));
++        }
++        return out;
++    }
++
++ private:
++    Contact* slotAt(int slot) {
++        return (slot >= 0 && slot < kMaxSlots) ? &mContacts[slot] : nullptr;
++    }
++    Contact mContacts[kMaxSlots];
++};
++
++// The evdev codes EvdevBatch reads (linux/input-event-codes.h; NanoMenuRender.cpp checks them
++// against the kernel's header), here so the model and its test need no kernel header.
++constexpr int kEvSyn = 0x00, kEvKey = 0x01, kEvAbs = 0x03;
++constexpr int kSynReport = 0, kSynDropped = 3;
++constexpr int kBtnTouch = 0x14a;
++constexpr int kAbsMtSlot = 0x2f, kAbsMtTouchMajor = 0x30, kAbsMtPositionX = 0x35,
++              kAbsMtPositionY = 0x36, kAbsMtTrackingId = 0x39, kAbsMtPressure = 0x3a;
++
++// One touchscreen's evdev events into the Model, a report at a time, as Android's InputReader
++// takes them: the events of a report (up to its SYN_REPORT) are gathered per slot, and only the
++// report as a whole moves a contact. So a new contact whose X comes before its Y lands once, at
++// (x, y), never at (x, the slot's old y); a diagonal move is one trail point. A tracking id >= 0
++// is a new contact even where the panel left X and Y out (MT-B sends only what changed), -1 its
++// lift. After SYN_DROPPED every event up to and including the next SYN_REPORT is dropped, as the
++// kernel's protocol says, and the caller reads the device's state back (resync()). Positions are
++// raw: map(rawX, rawY, x, y) turns them into panel pixels (NanoMenu::touchMapRaw) and may refuse
++// one (no range yet), which leaves that contact out. A panel without slots has one contact, down
++// while BTN_TOUCH is.
++class EvdevBatch {
++ public:
++    // The panel's ABS_MT_PRESSURE and ABS_MT_TOUCH_MAJOR maxima (EVIOCGABS); 0 when it reports
++    // none, where Prs reads 1.00 and Size 0.00, as Android shows them for such a panel.
++    void setRanges(int pressureMax, int majorMax) {
++        mPressureMax = pressureMax;
++        mMajorMax = majorMax;
++    }
++    void setSlotted(bool slotted) { mSlotted = slotted; }
++
++    // One event. True at the SYN_REPORT whose report changed the model.
++    template <typename Map>
++    bool feed(Model& m, int type, int code, int value, int64_t ms, Map&& map) {
++        if (mDropping) {
++            if (type == kEvSyn && code == kSynReport) {
++                mDropping = false;
++                mResync = true;
++            }
++            return false;
++        }
++        if (type == kEvSyn) {
++            if (code == kSynDropped) {
++                for (int i = 0; i < kMaxSlots; i++) { mPend[i] = mDone[i]; mNewId[i] = false; }
++                mBtn = mBtnDone;
++                mDropping = true;
++                return false;
++            }
++            return code == kSynReport ? apply(m, ms, map) : false;
++        }
++        if (type == kEvKey) {
++            if (code == kBtnTouch) mBtn = value != 0;
++            return false;
++        }
++        if (type != kEvAbs) return false;
++        if (code == kAbsMtSlot) {
++            mSlot = value;
++            return false;
++        }
++        const int slot = mSlotted ? mSlot : 0;
++        if (slot < 0 || slot >= kMaxSlots) return false;
++        Slot& s = mPend[slot];
++        switch (code) {
++            case kAbsMtTrackingId:
++                s.id = value;
++                if (value >= 0) mNewId[slot] = true;
++                break;
++            case kAbsMtPositionX: s.x = value; s.hasX = true; break;
++            case kAbsMtPositionY: s.y = value; s.hasY = true; break;
++            case kAbsMtPressure: s.pressure = value; break;
++            case kAbsMtTouchMajor: s.major = value; break;
++            default: break;
++        }
++        return false;
++    }
++
++    // A drop was read to its end: the caller reads the device (EVIOCGMTSLOTS) and calls resync().
++    bool needsResync() const { return mResync || mDropping; }
++
++    // The device's state after a drop or when the reader starts: its slot selector, BTN_TOUCH, and
++    // per slot (n of them) the tracking id and raw position. Applied as one report.
++    template <typename Map>
++    bool resync(Model& m, int slot, bool btn, const int* ids, const int* xs, const int* ys, int n,
++                int64_t ms, Map&& map) {
++        mDropping = false;
++        mResync = false;
++        mSlot = slot;
++        mBtn = btn;
++        for (int i = 0; i < kMaxSlots; i++) {
++            Slot& s = mPend[i];
++            const int id = i < n ? ids[i] : -1;
++            if (id >= 0 && id != mDone[i].id) mNewId[i] = true;
++            s.id = id;
++            if (id >= 0) {
++                s.x = xs[i]; s.y = ys[i];
++                s.hasX = s.hasY = true;
++            }
++        }
++        return apply(m, ms, map);
++    }
++
++    // Lifts every contact this panel put down (its device went, or the drawing stopped) and
++    // forgets the panel's state. True when the model changed.
++    bool reset(Model& m, int64_t ms) {
++        bool changed = false;
++        for (int i = 0; i < kMaxSlots; i++) {
++            if (mDown[i]) { m.up(i, ms); changed = true; }
++            mPend[i] = mDone[i] = Slot{};
++            mNewId[i] = mDown[i] = false;
++        }
++        mSlot = 0;
++        mBtn = mBtnDone = false;
++        mDropping = mResync = false;
++        return changed;
++    }
++
++ private:
++    struct Slot {
++        int id = -1;
++        int x = 0, y = 0;
++        bool hasX = false, hasY = false;
++        int pressure = -1, major = -1;
++    };
++
++    template <typename Map>
++    bool apply(Model& m, int64_t ms, Map&& map) {
++        bool changed = false;
++        for (int i = 0; i < kMaxSlots; i++) {
++            const Slot& p = mPend[i];
++            const Slot& d = mDone[i];
++            const bool down = mSlotted ? p.id >= 0 : (i == 0 && mBtn);
++            float x = 0, y = 0;
++            const bool placed = down && p.hasX && p.hasY && map(p.x, p.y, x, y);
++            // A new tracking id in a slot still down is a lift and a new contact in one report.
++            if (mDown[i] && (!placed || (mSlotted && mNewId[i]))) {
++                m.up(i, ms);
++                mDown[i] = false;
++                changed = true;
++            }
++            const float prs = mPressureMax > 0 && p.pressure >= 0
++                    ? std::min(1.0f, (float)p.pressure / (float)mPressureMax) : 1.0f;
++            const float size = mMajorMax > 0 && p.major >= 0
++                    ? std::min(1.0f, (float)p.major / (float)mMajorMax) : 0.0f;
++            if (placed && !mDown[i]) {
++                m.down(i, x, y, ms, prs, size);
++                mDown[i] = true;
++                changed = true;
++            } else if (placed && (p.x != d.x || p.y != d.y || p.pressure != d.pressure
++                                  || p.major != d.major)) {
++                m.move(i, x, y, ms, prs, size);
++                changed = true;
++            }
++            mDone[i] = p;
++            mNewId[i] = false;
++        }
++        mBtnDone = mBtn;
++        return changed;
++    }
++
++    Slot mPend[kMaxSlots];      // the panel as this report's events so far leave it
++    Slot mDone[kMaxSlots];      // as the last applied report left it
++    bool mNewId[kMaxSlots] = {};   // a tracking id >= 0 came in this report
++    bool mDown[kMaxSlots] = {};    // this panel holds the slot's contact down in the model
++    int mSlot = 0;
++    bool mSlotted = true;
++    bool mBtn = false, mBtnDone = false;
++    bool mDropping = false, mResync = false;
++    int mPressureMax = 0, mMajorMax = 0;
++};
++
++}  // namespace nanotouchviz
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h
 new file mode 100644
 index 00000000000..60848246e41

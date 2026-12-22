@@ -166,6 +166,23 @@ TEST(HudPark, TheFocusRingTakingTheLayerDrawsTheBarAgainAfter) {
     EXPECT_FALSE(q.pending());
 }
 
+TEST(HudPark, TheTouchDotsGoneRedrawsTheBarAndStillHidesAtItsTime) {
+    // Show Touches switched off with a bar up: the frame they shared is drawn again without the dots.
+    Park p;
+    EXPECT_EQ(tickDraw(p, 125000, true), Action::Draw);
+    p.redraw();
+    EXPECT_TRUE(p.layerShown());   // its frame is still on the layer
+    EXPECT_EQ(tickDraw(p, 125100, false), Action::Draw);
+    EXPECT_EQ(tickDraw(p, 125200, false), Action::None);
+    // No tick could draw it before the deadline: the layer is hidden all the same, no dot left on it.
+    p.redraw();
+    EXPECT_EQ(p.tick(126500, false, false, 0), Action::Hide);
+    // Without a bar there is nothing to draw again.
+    p.redraw();
+    EXPECT_FALSE(p.pending());
+    EXPECT_EQ(p.tick(126600, false, false, 0), Action::None);
+}
+
 TEST(HudPark, AClockThatWentBackDoesNotHoldADraw) {
     Park p;
     EXPECT_EQ(tickDraw(p, 130000, true), Action::Draw);

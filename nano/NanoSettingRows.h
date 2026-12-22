@@ -34,6 +34,9 @@ inline constexpr const char* kAirplaneKey = "airplane_mode_on";
 inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
 // Display > Screen Orientation, Nano's home: auto, landscape, rev_landscape, portrait, rev_portrait.
 inline constexpr const char* kScreenOrientationKey = "persist.gammaos.nano.orientation";
+// Developer Options > Stay Awake While Charging: Android's global stay_on_while_plugged_in, a
+// bit mask (1 AC, 2 USB, 4 wireless); on is 7 (all), as the XMB row writes (parity-13).
+inline constexpr const char* kStayAwakeKey = "stay_on_while_plugged_in";
 
 // The values a toggle row writes for on and for off. Most rows store 1 and 0, or true and false
 // where the row's default is one of those; Use 24-Hour Format stores Android's own 24 and 12.
@@ -44,6 +47,7 @@ struct ToggleValues {
 
 inline ToggleValues toggleValues(const std::string& key, const std::string& defaultVal) {
     if (key == kTimeFormatKey) return {"24", "12"};
+    if (key == kStayAwakeKey) return {"7", "0"};   // not "1" (AC only), as the XMB row writes
     if (defaultVal == "true" || defaultVal == "false") return {"true", "false"};
     return {"1", "0"};
 }
@@ -52,6 +56,7 @@ inline ToggleValues toggleValues(const std::string& key, const std::string& defa
 // "null") reads as off, as Android's own switch shows it then for a 12-hour locale.
 inline bool toggleIsOn(const std::string& key, const std::string& value) {
     if (key == kTimeFormatKey) return value == "24";
+    if (key == kStayAwakeKey) return !value.empty() && value != "0";   // the bit mask: 1, 2, 4, 7
     return value == "1" || value == "true";
 }
 
