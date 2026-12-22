@@ -187,6 +187,7 @@ Changes in Thimsy OS's copy (also noted at the end of its README):
 |---|---|---|---|
 | System fonts (Roboto, Noto, Lato, Rubik and others); Roboto also draws the boot screen's text | `/system/fonts/*`, `/system/product/fonts/*` | Google, The Android Open Source Project, LineageOS, and each font's authors | Apache-2.0 or SIL Open Font License 1.1 |
 | Ringtones, alarms, notifications and UI sounds | `/system/product/media/audio/**` | The Android Open Source Project, LineageOS | Apache-2.0 |
+| Charging sound (Linux) | `linux/board/common/rootfs-overlay/usr/share/thimsy/sounds/charging.wav` | The Android Open Source Project (`android-15.0.0_r1`) | Apache-2.0 |
 | Charger images | `/system/etc/res/images/charger/battery_{fail,scale}.png` | The Android Open Source Project | Apache-2.0 |
 
 ## Third-party marks

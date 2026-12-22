@@ -106,4 +106,12 @@ define THIMSY_NANO_LED_FOLLOW_MARKER
 endef
 THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_LED_FOLLOW_MARKER
 
+# MonitorModes.cpp is part of Nano, so thimsy-nano installs its marker (parity-12). No row reads
+# Cap::MonitorModes: the External Display rows follow Cap::ExternalDisplay and the held mode.
+define THIMSY_NANO_MONITOR_MODES_MARKER
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/monitor-modes
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_MONITOR_MODES_MARKER
+
 $(eval $(cmake-package))

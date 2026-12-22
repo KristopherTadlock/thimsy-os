@@ -3163,3 +3163,34 @@ By Claude (autonomous; for owner audit). Plan item 7 of the Linux parity plan of
 - **The usual layout corrected.** `defaultPadCodes()` no longer declares `ABS_Z`/`ABS_RZ`: the shipped devices' merge-room layout has no trigger axes, so a fallback that claimed them would put Flycast's L and R on axes that do not exist.
 - **A standard pad's L2 and R2 are keys too (review of #132; shared, so Android's map changes with it).** `standardPadSpec` gave L2 and R2 only as the `ABS_Z`/`ABS_RZ` trigger axes, so a bind on `BTN_TL2`/`BTN_TR2` (Flycast's default L/R on Thimsy Gamepad, the shipped Mupen64Plus profile's Z) showed as "Key 312". It now gives them as keys as well, `BUTTON_L2`/`BUTTON_R2` on Android, labelled by the pad's print (LT/RT, ZL/ZR, L2/R2), and keeps the axes: hid-playstation sends both, hid-nintendo's ZL/ZR and padd's Thimsy Gamepad send keys, xpad sends the axes only (no bind can name a key it never sends). On Android this names the trigger on a pad with no device-table entry where the map showed a raw code, and the Rewind and Fast forward chord rows (`BUTTON_L2`/`BUTTON_R2`, their defaults) now show on such a pad (as on the built-in pad; an Xbox pad over xpad sends its triggers as axes only, so there the row names a key the pad does not send, a known limit). *Tests:* `ButtonMapPad.StandardTableIsWhatSettingButtonReads`, `ButtonMapLinux.FlycastSdlDefaultsWithoutTriggerAxes`, `Mupen64plusManual`, `Mupen64plusAutoFromInputAutoCfg`.
 - **The badge names the mapping in use.** The per-game note ("This game may use its own mapping") is added after the mapping's or the defaults' note, as the badge shows the first note (`ButtonMapLinux.FlycastSystemMappingsAfterUsers`).
+
+## CU-PARITY-12 (2026-12-20): charging sounds on, no screen lock sounds, monitor-modes marker
+
+Owner (2026-12-20): same as Android. This closes CU-SESSION-POWER-11's import for the
+charging sound and answers OQ-LOCKSOUNDS from Android's code.
+
+- **CU-PARITY-12-1, charging.wav imported.** AOSP `ChargingStarted.ogg` at tag
+  `android-15.0.0_r1` (source sha256 in the sounds folder's `ATTRIBUTION.md`, licence
+  checked against AOSP's `NOTICE` for `data/sounds`), converted by
+  `scripts/aosp_sounds.sh` to 48 kHz 16-bit stereo WAV and committed beside its
+  `charging-sounds` marker in the common overlay. Unset reads as on; no persist default.
+- **CU-PARITY-12-2, no lock sounds.** In Android's Nano mode the window manager policy
+  skips the keyguard and SystemUI is never started (`nano_systemui_plan.md`), so nothing
+  plays the lock or unlock sound and Android's row is a no-op. Linux matches: no
+  `lock-sounds` marker, no lock WAVs, the row hidden. The session's lock code stays
+  dormant behind its marker. The Cube check stays in TEST-PLAN as a confirmation.
+- **CU-PARITY-12-3, monitor modes were not hidden.** Nothing reads `Cap::MonitorModes`;
+  the External Display rows follow `Cap::ExternalDisplay` and the held mode, so the
+  picker, trial and Forget already showed docked. thimsy-nano now installs the
+  `monitor-modes` marker so the cap tells the truth. Device checks in TEST-PLAN.
+- **CU-PARITY-12-4, no charging sound on the charge screen (amends CU-CHARGE-SCREEN-8,
+  its sound half).** Shipping the `charging-sounds` marker would have turned on
+  CU-CHARGE-SCREEN-8's known gap: on a charger-mode boot a re-plug played the sound,
+  where Android's off-mode charger plays nothing. The `Sounds` module now plays no
+  charging sound while `sys.thimsy.charge.state` is `charging` or `poweroff` (the
+  power-off the charge screen ends in); once Power held 2 s boots the device the state
+  is `boot` and a plug-in plays as on any boot (`sounds_test`,
+  NoChargingSoundOnTheChargeScreen). The `Leds` half of CU-CHARGE-SCREEN-8 is still open.
+- **CU-PARITY-12-5, Android's Screen Lock Sounds row is a TODO.** The no-op row on
+  nano-144 is an Android change (PARITY PA-237): hide it by its Cap. Linux's PA rows
+  for parity-12 are PA-236 and PA-237 (PA-232 is taken by three other open plan items).

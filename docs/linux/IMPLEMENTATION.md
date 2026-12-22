@@ -602,7 +602,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `Accelerometer` | device flag `ro.thimsy.device.accelerometer` and runtime key `sys.thimsy.accel.present` | IIO-ACCEL: device.json's `sensors.accel`, and the session's `Accel` module has its sensor (CU-IIO-ACCEL-1) |
 | `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
 | `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2) |
-| `MonitorModes` | marker `monitor-modes` | MONITOR-MODES (the rules: `nano/NanoMonitorPolicy.h`, W40-D7a, CU-W40-D7-1; the verbs: `nano/NanoMonitorHolder.h` behind the `MonitorModes` seam, W40-D7b, CU-W40-D7-2; nothing checks the cap: the rows show wherever the held mode is published) |
+| `MonitorModes` | marker `monitor-modes` (installed by thimsy-nano, parity-12) | MONITOR-MODES (the rules: `nano/NanoMonitorPolicy.h`, W40-D7a, CU-W40-D7-1; the verbs: `nano/NanoMonitorHolder.h` behind the `MonitorModes` seam, W40-D7b, CU-W40-D7-2; nothing checks the cap: the rows show wherever the held mode is published) |
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
 | `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs, whose package installs the marker (CU-WEBDAV-8) |
@@ -614,8 +614,8 @@ A derived key is written only when the block yields it; a block that is absent w
 | `ScreenMap` | marker `screen-map` | SCREENMAP |
 | `MouseMode` | marker `mouse-mode` (installed by `thimsy-padd.mk`) | PADD-MOUSE: the Control Center's Mouse tile; padd answers the switch (CU-PADD-MOUSE-1) |
 | `CpuQuickMenu` | marker `cpu-quick-menu` | RESCUE |
-| `ChargingSounds` | marker `charging-sounds` | SESSION-POWER |
-| `LockSounds` | marker `lock-sounds` | SESSION-POWER, after the Cube check |
+| `ChargingSounds` | marker `charging-sounds` | SESSION-POWER: the common overlay ships `charging.wav` and the marker (parity-12) |
+| `LockSounds` | marker `lock-sounds` | SESSION-POWER: not installed, Android's Nano mode plays no lock sounds (parity-12) |
 | `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output (the common overlay's marker; thimsy-session reads the key; CU-AUDIO-BT-6) |
 | `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
 | `RefreshLock` | marker `refresh-lock` | PLANE-DISPLAY installs it with the hook's half; Nano's half is DISPLAY-2's (CU-DISPLAY-2-9) |
