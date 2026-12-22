@@ -1658,10 +1658,8 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sCanvasTurnDeg = d;
     sCanvasW = canvasW;
     sCanvasH = canvasH;
-    // No turn and no panel flip: the identity the canvas has always drawn with. A flip alone still
-    // takes the home's matrix (drmBuildInstallMatrix carries it), as initShaders forces the matrix
-    // path for a flip at a 0-degree install; the scissors key off sDrmGlRotation too.
-    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;
+    // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
+    if (!android::canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
     float install[4];
     drmBuildInstallMatrix(install, d);
     android::canvasturn::canvasMatrix(install, sDrmRotMat);
@@ -2172,7 +2170,9 @@ struct FlipJob {
 static bool sFlipSecSkipped = false; static int sFlipSecSlot = -1;   // flip thread -> main thread (under sFlipMu)
 static uint32_t sFlipSecSkips = 0; static bool sFlipSplitOff = false;
 static std::mutex sFlipMu;
-static std::condition_variable sFlipCv;
+// Never destroyed: the detached flip thread waits on it until the process has ended, and glibc's
+// destructor would wait for that thread at exit.
+static std::condition_variable& sFlipCv = *new std::condition_variable;
 static bool sFlipBusy = false, sFlipThreadStarted = false;
 static FlipJob sFlipJob;
 static int sFlipResult = 0, sFlipErrno = 0;

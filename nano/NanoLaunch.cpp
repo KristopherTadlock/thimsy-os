@@ -93,6 +93,17 @@ std::string appVisiblePath(const std::string& path) {
     return path;
 }
 
+std::string internalRawPath(const std::string& path) {
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    const std::string raw(n.internalRaw, strlen(n.internalRaw) - 1);   // without its '/'
+    for (const char* name : n.internal) {
+        const size_t len = strlen(name) - 1;
+        if (path.compare(0, len, name, len) == 0 && (path.size() == len || path[len] == '/'))
+            return raw + path.substr(len);
+    }
+    return path;
+}
+
 void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
              std::string& treeRoot, std::string& encodedFilename) {
     std::string filename = fullRomPath;

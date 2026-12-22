@@ -232,7 +232,9 @@ uint32_t makeLevelsBlob(int fd, const Port& p, const Cal& c) {
 // is), so the home and drastic-nano keep presenting meanwhile; the values stay in the kernel state
 // across their sessions.
 std::mutex gWMu;
-std::condition_variable gWCv;
+// Never destroyed (nor gBpCv): the detached worker waits on it until the process has ended, and
+// glibc's destructor would wait for that thread at exit.
+std::condition_variable& gWCv = *new std::condition_variable;
 bool gWPending = false, gWStarted = false;
 Cal gWCal[2];
 
@@ -476,7 +478,7 @@ void mirrorComposerProps(const Cal cal[2]);
 // Debounced baseparameter mirror: a slider drag commits many values, the partition is written
 // once the settings have been quiet for a moment.
 std::mutex gBpMu;
-std::condition_variable gBpCv;
+std::condition_variable& gBpCv = *new std::condition_variable;
 uint64_t gBpGen = 0;
 bool gBpThread = false;
 

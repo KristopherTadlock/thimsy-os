@@ -4,10 +4,14 @@
 (`nano_core` over the host platform and the GL stub) booted in a jail and driven like a user would,
 checked through what Nano writes and does. `tests/run.sh scenarios` builds `nano-headless` (which
 needs the libraries of `nano/test/host/DEPS.md`: step G10) and `thimsy-shade-settings`, then plays
-every file through `tests/e2e/test_nano_headless.py`; that mode never skips, so a guard refusal, a
-missing library or a jail the machine cannot make fails it. (`slow` mode plays them too, skipping
+every file but those of `pending.json` through `tests/e2e/test_nano_headless.py`; that mode never
+skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. CI plays them
+on every pull request (`host-tests.yml`, "Host scenarios"). (`slow` mode plays them too, skipping
 while `nano-headless` is not built.) The parser and runner are `tests/e2e/nano_scenario.py`; the
 jail is `tests/e2e/nano_jail.py`.
+
+`pending.json` names the scenarios that cannot pass yet, each with the reason. They are parsed, and
+played only when `THIMSY_SCENARIO=<name>.jsonl` names one.
 
 The same scenarios run before and after each G7 step (the platform interfaces), so a move behind
 `NanoPlatform.h` keeps Nano's observable behaviour (H.5).
@@ -19,13 +23,17 @@ The same scenarios run before and after each G7 step (the platform interfaces), 
    `/storage/.config/thimsy/persist.props`, a fixture drive `/storage/1234-ABCD` with `ROMs/` and
    `ES-DE/`), and `/dev/input/eventN` FIFOs for the fake input devices. Assets come from
    `THIMSY_NANO_ASSETS` (the output of `nano_tree.py export-assets`), fonts from `THIMSY_NANO_FONTS`.
-2. It writes the boot properties (the scenario's, plus `persist.gammaos.nano.mlockall=0`), the
-   boot files, and nano-headless's host config (`nano/platform/host/HostConfig.h`).
+2. It writes the boot properties (`persist.gammaos.nano.mlockall=0`, `setup_done=1` so that Nano
+   boots to the home and not into the setup wizard, then the scenario's), the boot files, and nano-headless's host config (`nano/platform/host/HostConfig.h`).
 3. It starts `nano-headless` in the jail (user, mount and pid namespaces, chroot; ASan with
    address-space randomisation off), and plays the steps.
 4. At the end it sends `quit`, waits for Nano to exit, and fails the scenario if Nano ran a shell
    command no rule answers (the host's shell gate never executes anything: it records the command
-   and answers from the rules).
+   and answers from the rules). If Nano does not exit, the runner lists its threads and aborts it, so
+   the failure shows where the main thread waits.
+
+`sys.boot_completed` is 0 at the start and the host sets it at Nano's first frame, as Linux does; the
+ROM scan starts after it, so a scenario waits a second or two before it opens a system.
 
 Nano runs on real time; there is no fake clock. Deadlines are generous (`within_ms`, default
 10 000 ms; `THIMSY_HEADLESS_TIME_SCALE` multiplies them), so a slow `-O0` ASan build does not flake.
@@ -77,9 +85,12 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   60 Hz, one display).
 - `shell`: `{"rules": [{"match": prefix, "exact": bool, "status": 0..255, "stdout": text}],
   "default_status": 127, "unexpected": "fail"|"allow"}`. A command matches the first rule whose
-  `match` begins it (equals it, when `exact`).
+  `match` begins it (equals it, when `exact`). After a scenario's rules come the runner's own
+  (`SETTINGS_RULES`), for the `settings` commands the shared code still runs (rotation, text size).
 - `barrier`: start with the frame barrier on.
 - `files`: {absolute jail path: text}, written before Nano starts (ROMs, ES-DE files, state files).
+  A file under `/system/etc/` is added to the image's (mounted over the assets); the image's other
+  folders (`/system`, `/usr`, `/etc`, `/opt/nano`) take none, and the parser refuses it.
 - `record_props`: key prefixes logged as `prop` events (default every key).
 - `emulators`: `{"cores": [...], "apps": [...], "defaults": [{"system", "core", "package",
   "intent"}]}`, the emulators that run here and the image's defaults (`FakeEmulators.h`, W8-EMU).
@@ -109,7 +120,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `overlay`: true starts nano-headless as `--overlay`, the instance Linux's stage starts over a game
   (W40-D3c, CU-W40-D3-6): no splash (the fake display's `start` event says `"overlay": true` and it
   hands nothing to a child), and the menu goes through the overlay layer seam
-  (`nano/platform/host/FakeOverlayLayer.h`, `overlay` events). Drive it with `set_prop` as padd
+  (`nano/platform/host/FakeOverlayLayer.h`, `overlay` events). The game is RetroArch
+  (`com.retroarch.aarch64`: `launch_app`, `fg_pkg`, `app_launched=1`) unless `props` name another.
+  Drive it with `set_prop` as padd
   does (`sys.gammaos.nano.qs_summon`, `show_overlay`) and give it keys with `feed`, as padd's tap
   gives them on Linux, where padd holds the pads (`press` writes to the fake pads instead).
 
@@ -155,7 +168,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 |---|---|
 | `boot_home.jsonl` | boot to the home: the DRM path, presents, the pad opened and grabbed, a captured frame, no launch |
 | `navigate.jsonl` | presses reach Nano; it keeps presenting; nothing launches |
-| `launch_game.jsonl` | a system opened and a game launched with a core; the handshake and the ROM file; the game ends and Nano comes back with it played, and stays at the XMB: with Linux's Quick Resume answers the launch's prime has no saved close, so it is cleared and nothing starts again (parity-07) |
+| `launch_game.jsonl` | a system opened and a game launched with a core; the handshake and the ROM file; the game ends and Nano comes back with it in Recently Played, and stays at the XMB: with Linux's Quick Resume answers the launch's prime has no saved close, so it is cleared and nothing starts again (parity-07) |
 | `quick_resume_linux.jsonl` | parity-07: armed with the session's record of a saved close, Linux's answers: no preview, the launch of the primed ROM and core with the one-shot `sys.thimsy.launch.resume`; the home after the game does not resume again |
 | `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
 | `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
@@ -176,16 +189,11 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `first_boot_setup`, `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu`, `overlay_emu_menu`, `quick_resume_cap_off` and the three parity-13 overlay scenarios are first guesses at the XMB's layout,
-marked `TODO(G10)`: they are fixed from the first run's captures and events. `overlay_parked_banner`
-has no key sequence, but its waits are likewise first guesses until its first run.
-
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)
 
 OA-4 (docs/linux/DECISIONS.md) says shared code expresses intent through `nanoplat` and no Android
 command reaches Linux; the Linux shell gate refuses them all by default (migration step 1). These
-scenarios still script or expect Android command strings. Their semantics are left as they are while
-nano-headless is unbuilt (they skip, G10); as the settings dispatcher (step 3, W6-caps:
+scenarios still script or expect Android command strings; as the settings dispatcher (step 3, W6-caps:
 `nanoplat::Settings`'s `read`, `write` and `supports`) and the area interfaces (step 6: Apps,
 SystemSettings) land, each assertion becomes one on a platform event (the fake platform's `launch` or
 `setting` event) instead. Step 3 has landed: `setting_persisted.jsonl`'s rows are done.

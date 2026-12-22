@@ -9,12 +9,13 @@
 #   make clean
 #
 # Buildroot builds it through package/thimsy-devtools (dev images only), with MEM_FLOOR_KB=0.
-# Builds are paused (OA-36): written, not yet run. On the build host run it as
+# tests/run.sh cxx runs check (CU-TOOLS-OVZ-8); the programs wait for a dev image. By hand:
 #   nice -n 19 make -C linux/tools/overlay-z -j1 check
 
 O ?= $(HOME)/.cache/thimsy/overlay-z
 MEM_FLOOR_KB ?= 2000000
 TEST_TIMEOUT ?= 60
+LIMIT_AS ?= 3221225472
 PREFIX ?= /usr
 DESTDIR ?=
 
@@ -34,6 +35,12 @@ SDL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 glesv2) -ldl -lm
 
 PROGRAMS := ovz-game ovz-plane ovz-sdl
 SCRIPTS := ovz-sample ovz-run
+
+# check's compilers and tests, held as libthimsy-shade's Makefile holds its own (Buildroot runs only
+# all and install, so those recipes stay plain).
+RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
+CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
+TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
 .PHONY: all check clean install guard
 .SUFFIXES:
@@ -73,14 +80,14 @@ $(O)/ovz-sdl: $(O)/rel/ovz_sdl.o $(O)/rel/ovz_core.o
 
 $(O)/asan/ovz_core.o: $(SRC)/src/ovz_core.c | guard
 	@mkdir -p $(@D)
-	$(CC) $(STD) $(WARN) $(ASAN_FLAGS) -MMD -MP -c $< -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) -MMD -MP -c $< -o $@
 
 $(O)/test/core_test: $(SRC)/tests/core_test.c $(O)/asan/ovz_core.o | guard
 	@mkdir -p $(@D)
-	$(CC) $(STD) $(WARN) $(ASAN_FLAGS) -I$(SRC)/src $^ -lm -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) -I$(SRC)/src $^ -lm -o $@
 
 check: $(O)/test/core_test
-	timeout $(TEST_TIMEOUT) $(O)/test/core_test
+	$(TEST_RUN) $(O)/test/core_test
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
