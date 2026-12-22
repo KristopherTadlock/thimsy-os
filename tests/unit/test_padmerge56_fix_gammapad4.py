@@ -89,7 +89,7 @@ public:
     void key(int member, int code, int value) {
         struct input_event ev = {};
         ev.type = EV_KEY; ev.code = code; ev.value = value;
-        if (!mBrowserMode->isActive() || !mBrowserMode->processEvent(ev)) slotWrite(1, member, ev, false);
+        if (!mBrowserMode->isActive() || !mBrowserMode->processEvent(ev) || value == 0) slotWrite(1, member, ev, false);
         drainBrowserPadEvents();
     }
     void browser(bool front) {
@@ -126,6 +126,27 @@ int main() {
         m.browser(false);
         m.key(1, BTN_START, 1);
         EXPECT(m.down(BTN_START));
+    }
+    {   // R4-GP-1: two merged pads press one button during a hotkey hold; the last release goes out.
+        for (int first : {1, 2}) {
+            GamepadManager m;
+            m.browser(true);
+            m.key(1, BTN_MODE, 1);
+            m.key(1, BTN_X, 1);
+            m.key(2, BTN_X, 1);
+            EXPECT(m.down(BTN_X));
+            m.key(1, BTN_MODE, 0);
+            m.key(first, BTN_X, 0);
+            EXPECT(m.down(BTN_X));
+            m.key(3 - first, BTN_X, 0);
+            EXPECT(!m.down(BTN_X));
+            // a release whose press was never passed writes nothing while another member holds the code
+            m.key(1, BTN_MODE, 1);
+            m.key(1, BTN_X, 1);
+            m.key(1, BTN_MODE, 0);
+            m.key(2, BTN_X, 0);
+            EXPECT(m.down(BTN_X));
+        }
     }
     {   // R2G-1: input lost in the middle of a chord lets go of it.
         GamepadManager m;
@@ -247,6 +268,9 @@ class Behaviour(util.TestCase):
     def test_the_manager_uses_them(self):
         """The wiring the host harness cannot run."""
         manager = texts_or_skip(self, ("GamepadManager.cpp",))[0]
+        for name in ("extra", "ev"):
+            self.assertIn("if (!mBrowserMode->processEvent(%s) || (%s.type == EV_KEY && %s.value == 0)) {"
+                          % (name, name, name), manager)
         register = dual.function(manager, "void GamepadManager::registerMemberNode(int fd) {")
         self.assertIn("android::padslots::restoredMemberId(", register)
         publish = dual.function(manager, "void GamepadManager::publishSlots() {")
