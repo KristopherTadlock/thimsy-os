@@ -145,10 +145,12 @@ abstract class Engine {
   });
 
   /// `storage`: Prepare storage on the mounted card root [root]. Never
-  /// formats and never deletes; the result lists `root_id` (the
-  /// mounted root's identity token, or null), `folders_made`,
-  /// `copied`, `kept_identical`, `kept_changed` (the user's files, kept)
-  /// and `unplaced` (not guessed). [dryRun] previews the same report
+  /// formats and never deletes the user's files; the result lists
+  /// `root_id` (the mounted root's identity token, or null),
+  /// `folders_made`, `copied`, `kept_identical`, `kept_changed` (the
+  /// user's files, kept), `failed` (not copied: unreadable, or the card
+  /// is full or faulty; `ok` stays true, so it must be read) and
+  /// `unplaced` (not guessed). [dryRun] previews the same report
   /// and writes nothing. The real run repeats the preview's token as
   /// [confirmRootId] (empty when the preview reported none), so a
   /// different card mounted at the same path is refused.
@@ -162,9 +164,10 @@ abstract class Engine {
   });
 
   /// `preseed`: writes `thimsy/install.json` on the mounted data root
-  /// [root], preselecting [profile] (one of the device's
-  /// `linux_profiles`) in the first-boot wizard. An existing different
-  /// file is kept unless [force]. Throws [EngineException] on failure.
+  /// [root], saving [profile] (one of the device's `linux_profiles`) for
+  /// the first-boot wizard to preselect (it does not read it yet:
+  /// TODO.md, D9b). An existing different file is kept unless [force]
+  /// (`preseed_exists`, the only refusal it overrides). Throws [EngineException] on failure.
   Future<ResultEvent> preseed({
     required String device,
     required String profile,

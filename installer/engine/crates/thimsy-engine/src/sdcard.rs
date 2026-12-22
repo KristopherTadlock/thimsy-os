@@ -1083,6 +1083,23 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
     }
 }
 
+/// Why a drive that passed [`check_target`] could not be opened: no
+/// permission, or (Linux, with `O_EXCL`) something took it since. Both are
+/// `drive_protected`, on the check and the write alike.
+pub fn open_failed(drive: &Path, e: &std::io::Error) -> EngineError {
+    #[cfg(target_os = "linux")]
+    if e.raw_os_error() == Some(libc::EBUSY) {
+        return EngineError::new(
+            Code::DriveProtected,
+            "that drive is in use; unmount it first",
+        );
+    }
+    EngineError::new(
+        Code::DriveProtected,
+        format!("opening the drive {}: {e}", drive.display()),
+    )
+}
+
 fn changed(size: u64, confirm_size: u64) -> anyhow::Error {
     EngineError::new(
         Code::DriveChanged,
@@ -1095,6 +1112,7 @@ fn changed(size: u64, confirm_size: u64) -> anyhow::Error {
 mod linux {
     use super::*;
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    use std::path::PathBuf;
 
     pub fn check(path: &Path, confirm_size: u64, meta: &std::fs::Metadata) -> Result<Target> {
         if !meta.file_type().is_block_device() {
@@ -1106,174 +1124,151 @@ mod linux {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // Whole disks only: sdX, mmcblkN, nvmeXnY -- never a partition.
-        let whole = is_whole_disk(&name);
-        if !whole {
-            return Err(EngineError::new(
-                Code::DriveProtected,
-                format!("{name} is a partition; choose the whole card or drive"),
-            )
-            .into());
+        let serial = check_facts(Path::new("/sys"), Path::new("/proc"), &name, meta.rdev())?;
+        let size = block_size(path)?;
+        if size != confirm_size {
+            return Err(changed(size, confirm_size));
         }
+        Ok(Target {
+            size,
+            is_file: false,
+            serial,
+        })
+    }
+
+    /// The kernel's dev_t encoding of a device number.
+    pub(super) fn makedev(maj: u64, min: u64) -> u64 {
+        ((maj & 0xfff) << 8) | (min & 0xff) | ((min & !0xff) << 12) | ((maj & !0xfff) << 32)
+    }
+
+    fn protected(message: impl Into<String>) -> anyhow::Error {
+        EngineError::new(Code::DriveProtected, message).into()
+    }
+
+    /// A small sysfs file's text, trimmed; `None` when missing or empty.
+    fn fact(path: PathBuf) -> Option<String> {
+        let text = std::fs::read_to_string(path).ok()?.trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Every rule about the disk `name` that sysfs and procfs decide
+    /// (`sys` is `/sys`, `proc` is `/proc`), and its serial. `rdev` is the
+    /// chosen node's own device number.
+    pub(super) fn check_facts(
+        sys: &Path,
+        proc: &Path,
+        name: &str,
+        rdev: u64,
+    ) -> Result<Option<String>> {
+        // Whole disks only: sdX, mmcblkN, nvmeXnY -- never a partition.
+        if !is_whole_disk(name) {
+            return Err(protected(format!(
+                "{name} is a partition; choose the whole card or drive"
+            )));
+        }
+        let disk = sys.join("block").join(name);
         // The name must be the device itself, not a link or node that
         // borrows a card's name for another disk: the node's rdev must
         // be the one sysfs gives /sys/block/<name>.
-        let sys_dev = std::fs::read_to_string(format!("/sys/block/{name}/dev"))
-            .ok()
-            .and_then(|t| {
-                let (maj, min) = t.trim().split_once(':')?;
-                let (maj, min) = (maj.parse::<u64>().ok()?, min.parse::<u64>().ok()?);
-                // makedev(): the kernel's dev_t encoding.
-                Some(
-                    ((maj & 0xfff) << 8)
-                        | (min & 0xff)
-                        | ((min & !0xff) << 12)
-                        | ((maj & !0xfff) << 32),
-                )
-            });
-        if sys_dev != Some(meta.rdev()) {
-            return Err(EngineError::new(
-                Code::DriveProtected,
+        let sys_dev = fact(disk.join("dev")).and_then(|t| {
+            let (major, minor) = t.split_once(':')?;
+            Some(makedev(major.parse().ok()?, minor.parse().ok()?))
+        });
+        if sys_dev != Some(rdev) {
+            return Err(protected(
                 "that path does not name the drive it points at; choose the drive itself",
-            )
-            .into());
+            ));
         }
         // Nothing on the disk may be in use: no mounted partition (the
         // disk holding / included), no swap, and no holder (dm/md/LUKS
         // over a partition is how a system disk hides).
-        // Mounted partitions by device number, not mount-source name:
-        // by-uuid paths and /dev/root name the same partition.
-        let mut devs = vec![name.clone()];
-        if let Ok(entries) = std::fs::read_dir(format!("/sys/block/{name}")) {
+        let mut dirs = vec![disk.clone()];
+        if let Ok(entries) = std::fs::read_dir(&disk) {
             for e in entries.flatten() {
                 let part = e.file_name().to_string_lossy().into_owned();
-                if part.starts_with(&name) && part != name {
-                    devs.push(part);
+                if part.starts_with(name) && part != name {
+                    dirs.push(e.path());
                 }
             }
         }
-        let dev_numbers: Vec<String> = devs
-            .iter()
-            .filter_map(|d| {
-                let base = if d == &name {
-                    format!("/sys/block/{name}/dev")
-                } else {
-                    format!("/sys/block/{name}/{d}/dev")
-                };
-                std::fs::read_to_string(base)
-                    .ok()
-                    .map(|t| t.trim().to_string())
+        let in_use = |mountpoint: Option<&str>| {
+            protected(if mountpoint == Some("/") {
+                "that is the disk this computer starts from"
+            } else {
+                "that drive is in use; unmount it first"
             })
-            .collect();
-        if let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") {
+        };
+        // Mounted partitions by device number, not mount-source name:
+        // by-uuid paths and /dev/root name the same partition.
+        let numbers: Vec<String> = dirs.iter().filter_map(|d| fact(d.join("dev"))).collect();
+        if let Ok(mountinfo) = std::fs::read_to_string(proc.join("self/mountinfo")) {
             for line in mountinfo.lines() {
-                let mut f = line.split_whitespace();
-                let dev = f.nth(2).unwrap_or_default();
-                if dev_numbers.iter().any(|d| d == dev) {
-                    return Err(EngineError::new(
-                        Code::DriveProtected,
-                        "that drive is in use; unmount it first",
-                    )
-                    .into());
+                let fields: Vec<&str> = line.split(' ').collect();
+                let dev = fields.get(2).copied().unwrap_or_default();
+                if numbers.iter().any(|n| n == dev) {
+                    return Err(in_use(fields.get(4).copied()));
                 }
             }
         }
-        if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
+        // By name too: a btrfs mount has an anonymous device number.
+        if let Ok(mounts) = std::fs::read_to_string(proc.join("mounts")) {
             for line in mounts.lines() {
-                let mut f = line.split_whitespace();
-                let (Some(dev), Some(mnt)) = (f.next(), f.next()) else {
-                    continue;
-                };
-                if same_disk(dev, &name) {
-                    return Err(EngineError::new(
-                        Code::DriveProtected,
-                        if mnt == "/" {
-                            "that is the disk this computer starts from"
-                        } else {
-                            "that drive is in use; unmount it first"
-                        },
-                    )
-                    .into());
+                let mut f = line.split(' ');
+                if f.next().is_some_and(|dev| same_disk(dev, name)) {
+                    return Err(in_use(f.next()));
                 }
             }
         }
-        if let Ok(swaps) = std::fs::read_to_string("/proc/swaps") {
+        if let Ok(swaps) = std::fs::read_to_string(proc.join("swaps")) {
             if swaps.lines().skip(1).any(|l| {
                 l.split_whitespace()
                     .next()
-                    .is_some_and(|dev| same_disk(dev, &name))
+                    .is_some_and(|dev| same_disk(dev, name))
             }) {
-                return Err(
-                    EngineError::new(Code::DriveProtected, "that drive is in use as swap").into(),
-                );
+                return Err(protected("that drive is in use as swap"));
             }
         }
-        if has_holders(&name) {
-            return Err(EngineError::new(
-                Code::DriveProtected,
+        let held = |d: &PathBuf| {
+            std::fs::read_dir(d.join("holders")).is_ok_and(|mut it| it.next().is_some())
+        };
+        if dirs.iter().any(held) {
+            return Err(protected(
                 "that drive is in use by another device (encryption, RAID or LVM)",
-            )
-            .into());
+            ));
         }
         // Removable media, or an SD card in an MMC slot, only. eMMC is
         // mmcblk too and is the computer's own storage: its device type
         // is "MMC", a card's is "SD". A fixed internal disk needs the
         // typed confirmation flow, which is not built yet, so it is
         // refused.
-        let removable = std::fs::read_to_string(format!("/sys/block/{name}/removable"))
-            .map(|s| s.trim() == "1")
-            .unwrap_or(false);
-        let mmc_type = std::fs::read_to_string(format!("/sys/block/{name}/device/type"))
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default();
-        if mmc_type == "MMC" || (!removable && mmc_type != "SD") {
-            return Err(EngineError::new(
-                Code::DriveProtected,
+        let removable = fact(disk.join("removable")).as_deref() == Some("1");
+        let mmc_type = fact(disk.join("device/type"));
+        let sd = mmc_type.as_deref() == Some("SD");
+        let emmc = mmc_type.as_deref() == Some("MMC");
+        if emmc || (!removable && !sd) {
+            return Err(protected(
                 "that looks like a fixed internal disk, not a card or USB drive",
-            )
-            .into());
+            ));
         }
         // 512-byte logical sectors only: the GPT geometry assumes them.
-        let logical =
-            std::fs::read_to_string(format!("/sys/block/{name}/queue/logical_block_size"))
-                .ok()
-                .and_then(|t| t.trim().parse::<u64>().ok());
-        if logical != Some(SECTOR) {
-            return Err(EngineError::new(
-                Code::DriveProtected,
-                "that drive does not use 512-byte sectors",
-            )
-            .into());
+        let logical = fact(disk.join("queue/logical_block_size"));
+        if logical.and_then(|t| t.parse::<u64>().ok()) != Some(SECTOR) {
+            return Err(protected("that drive does not use 512-byte sectors"));
         }
-        if std::fs::read_to_string(format!("/sys/block/{name}/ro"))
-            .map(|t| t.trim() == "1")
-            .unwrap_or(false)
-        {
-            return Err(EngineError::new(
-                Code::DriveProtected,
+        if fact(disk.join("ro")).as_deref() == Some("1") {
+            return Err(protected(
                 "that drive is read-only; check the card's lock switch",
-            )
-            .into());
-        }
-        let size = block_size(path, meta)?;
-        if size != confirm_size {
-            return Err(changed(size, confirm_size));
+            ));
         }
         // The best identity sysfs offers for this drive: an SD card's
-        // CID in an MMC slot, a USB drive's serial, or its WWID. (A
-        // card in a USB reader may only ever show the reader's serial;
-        // then a same-size swap in the same reader is undetectable --
-        // see check_confirm_serial.)
-        let serial = ["device/cid", "device/serial", "device/wwid"]
+        // CID in an MMC slot, a USB drive's serial, or its WWID; an empty
+        // one is no identity, so the next is asked. (A card in a USB
+        // reader may only ever show the reader's serial; then a same-size
+        // swap in the same reader is undetectable -- see
+        // check_confirm_serial.)
+        Ok(["device/cid", "device/serial", "device/wwid"]
             .iter()
-            .find_map(|f| std::fs::read_to_string(format!("/sys/block/{name}/{f}")).ok())
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty());
-        Ok(Target {
-            size,
-            is_file: false,
-            serial,
-        })
+            .find_map(|f| fact(disk.join(f))))
     }
 
     pub(super) fn is_whole_disk(name: &str) -> bool {
@@ -1294,21 +1289,6 @@ mod linux {
             && name.len() >= 3
     }
 
-    /// Any holder (dm/md/...) on the disk or one of its partitions.
-    fn has_holders(name: &str) -> bool {
-        let mut dirs = vec![format!("/sys/block/{name}/holders")];
-        if let Ok(entries) = std::fs::read_dir(format!("/sys/block/{name}")) {
-            for e in entries.flatten() {
-                let part = e.file_name().to_string_lossy().into_owned();
-                if part.starts_with(name) && part != name {
-                    dirs.push(format!("/sys/block/{name}/{part}/holders"));
-                }
-            }
-        }
-        dirs.iter()
-            .any(|d| std::fs::read_dir(d).is_ok_and(|mut it| it.next().is_some()))
-    }
-
     /// Whether `mount_dev` is the disk `name` or one of its partitions:
     /// sda's are sda1.., a name ending in a digit (mmcblk0, nvme0n1) has
     /// mmcblk0p1.. -- so mmcblk10p1 is not mmcblk1's.
@@ -1326,10 +1306,10 @@ mod linux {
             || number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     }
 
-    fn block_size(path: &Path, _meta: &std::fs::Metadata) -> Result<u64> {
+    fn block_size(path: &Path) -> Result<u64> {
         // BLKGETSIZE64; seeking a block device also works on Linux and
         // needs no ioctl numbers per architecture.
-        let mut f = File::open(path)?;
+        let mut f = File::open(path).map_err(|e| open_failed(path, &e))?;
         let size = f.seek(SeekFrom::End(0))?;
         if size == 0 {
             bail!("the drive reports no size");
@@ -1884,5 +1864,243 @@ pub(crate) mod tests {
         assert!(linux::same_disk("/dev/nvme0n1p3", "nvme0n1"));
         assert!(!linux::same_disk("/dev/sdab", "sda"));
         assert!(!linux::same_disk("/dev/mmcblk10p1", "mmcblk1"));
+    }
+
+    /// The error a drive that will not open gives, on the check and the
+    /// write alike: drive_protected, never internal.
+    #[test]
+    fn a_drive_that_will_not_open_is_drive_protected() {
+        let drive = Path::new("/dev/sdx");
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let err = open_failed(drive, &denied);
+        assert_eq!(err.code, Code::DriveProtected);
+        assert!(err.message.contains("/dev/sdx"), "{err}");
+        #[cfg(target_os = "linux")]
+        {
+            // O_EXCL on a disk something took since the check.
+            let busy = std::io::Error::from_raw_os_error(libc::EBUSY);
+            let err = open_failed(drive, &busy);
+            assert_eq!(err.code, Code::DriveProtected);
+            assert!(err.message.contains("unmount it first"), "{err}");
+        }
+    }
+
+    /// `linux::check_facts` over a made-up /sys and /proc: which disks may
+    /// be erased. Each test starts from an accepted card and changes one
+    /// fact; every refusal has the same code, so its message is checked.
+    #[cfg(target_os = "linux")]
+    mod disk_facts {
+        use super::*;
+        use std::path::PathBuf;
+
+        struct Host {
+            dir: tempfile::TempDir,
+            name: &'static str,
+            rdev: u64,
+        }
+
+        impl Host {
+            fn new(name: &'static str, major: u64, minor: u64) -> Host {
+                let host = Host {
+                    dir: tempfile::tempdir().unwrap(),
+                    name,
+                    rdev: linux::makedev(major, minor),
+                };
+                host.sys("dev", &format!("{major}:{minor}\n"));
+                host.sys("ro", "0\n");
+                host.sys("queue/logical_block_size", "512\n");
+                let root = "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n";
+                host.proc("self/mountinfo", root);
+                host.proc("mounts", "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\n");
+                host.proc("swaps", "Filename Type Size Used Priority\n");
+                host
+            }
+
+            /// An SD card in an MMC slot: not "removable", type SD.
+            fn sd_card() -> Host {
+                let host = Host::new("mmcblk1", 179, 32);
+                host.sys("removable", "0\n");
+                host.sys("device/type", "SD\n");
+                host.sys("device/cid", "035344534e333247\n");
+                host.sys("mmcblk1p1/dev", "179:33\n");
+                host
+            }
+
+            /// A USB card reader or stick.
+            fn usb_drive() -> Host {
+                let host = Host::new("sdb", 8, 16);
+                host.sys("removable", "1\n");
+                host.sys("sdb1/dev", "8:17\n");
+                host
+            }
+
+            fn write(&self, path: PathBuf, text: &str) {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+
+            fn sys(&self, file: &str, text: &str) {
+                let disk = self.dir.path().join("sys/block").join(self.name);
+                self.write(disk.join(file), text);
+            }
+
+            fn proc(&self, file: &str, text: &str) {
+                self.write(self.dir.path().join("proc").join(file), text);
+            }
+
+            /// Adds a line to a /proc file.
+            fn proc_line(&self, file: &str, line: &str) {
+                let path = self.dir.path().join("proc").join(file);
+                let text = std::fs::read_to_string(&path).unwrap();
+                std::fs::write(path, format!("{text}{line}\n")).unwrap();
+            }
+
+            fn remove(&self, file: &str) {
+                let disk = self.dir.path().join("sys/block").join(self.name);
+                std::fs::remove_file(disk.join(file)).unwrap();
+            }
+
+            fn check(&self) -> Result<Option<String>> {
+                let (sys, proc) = (self.dir.path().join("sys"), self.dir.path().join("proc"));
+                linux::check_facts(&sys, &proc, self.name, self.rdev)
+            }
+
+            #[track_caller]
+            fn refused(&self, why: &str) {
+                let err = self.check().unwrap_err();
+                assert_eq!(crate::error::code_of(&err).0, Code::DriveProtected);
+                assert!(err.to_string().contains(why), "{err}");
+            }
+        }
+
+        #[test]
+        fn an_sd_card_in_an_mmc_slot_is_accepted_with_its_cid() {
+            let serial = Host::sd_card().check().unwrap();
+            assert_eq!(serial.as_deref(), Some("035344534e333247"));
+        }
+
+        #[test]
+        fn a_removable_usb_drive_is_accepted_with_the_identity_it_has() {
+            let host = Host::usb_drive();
+            // Nothing reported: no identity, still accepted.
+            assert_eq!(host.check().unwrap(), None);
+            host.sys("device/wwid", "naa.5001\n");
+            assert_eq!(host.check().unwrap().as_deref(), Some("naa.5001"));
+            // An empty serial is no serial: the wwid is still asked.
+            host.sys("device/serial", " \n");
+            assert_eq!(host.check().unwrap().as_deref(), Some("naa.5001"));
+            host.sys("device/serial", "ABC123\n");
+            assert_eq!(host.check().unwrap().as_deref(), Some("ABC123"));
+        }
+
+        #[test]
+        fn a_partition_is_refused() {
+            let host = Host::usb_drive();
+            let (sys, proc) = (host.dir.path().join("sys"), host.dir.path().join("proc"));
+            let err = linux::check_facts(&sys, &proc, "sdb1", 0).unwrap_err();
+            assert!(err.to_string().contains("is a partition"), "{err}");
+        }
+
+        #[test]
+        fn a_node_that_borrows_another_disks_name_is_refused() {
+            let mut host = Host::usb_drive();
+            host.rdev = linux::makedev(8, 0);
+            host.refused("does not name the drive");
+            // sysfs that names no device number proves nothing.
+            let host = Host::usb_drive();
+            host.remove("dev");
+            host.refused("does not name the drive");
+        }
+
+        #[test]
+        fn device_numbers_are_encoded_as_the_kernel_does() {
+            assert_eq!(linux::makedev(8, 0), 0x800);
+            assert_eq!(linux::makedev(259, 300), 0x11_032c);
+            let host = Host::new("nvme1n1", 259, 300);
+            host.sys("removable", "1\n");
+            host.check().unwrap();
+        }
+
+        #[test]
+        fn a_mounted_partition_is_refused_whatever_names_it() {
+            // By its number: /proc/mounts names it by uuid.
+            let host = Host::usb_drive();
+            let mount = "90 22 8:17 / /media/u/CARD rw - exfat /dev/disk/by-uuid/1234-ABCD rw";
+            host.proc_line("self/mountinfo", mount);
+            host.proc_line(
+                "mounts",
+                "/dev/disk/by-uuid/1234-ABCD /media/u/CARD exfat rw 0 0",
+            );
+            host.refused("in use; unmount");
+            // By its name alone.
+            let host = Host::usb_drive();
+            host.proc_line("mounts", "/dev/sdb1 /media/u/CARD exfat rw 0 0");
+            host.refused("in use; unmount");
+            // The whole disk, mounted without a partition table.
+            let host = Host::usb_drive();
+            host.proc_line("self/mountinfo", "90 22 8:16 / /mnt rw - vfat /dev/sdb rw");
+            host.refused("in use; unmount");
+        }
+
+        #[test]
+        fn the_disk_holding_the_root_is_named_as_such() {
+            // An ordinary root, by its number.
+            let host = Host::usb_drive();
+            host.proc("self/mountinfo", "22 1 8:17 / / rw - ext4 /dev/sdb1 rw\n");
+            host.refused("starts from");
+            // A btrfs root: an anonymous number, only its name says which.
+            let host = Host::usb_drive();
+            let root = "22 1 0:25 /@ / rw - btrfs /dev/sdb1 rw\n";
+            host.proc("self/mountinfo", root);
+            host.proc("mounts", "/dev/sdb1 / btrfs rw 0 0\n");
+            host.refused("starts from");
+        }
+
+        #[test]
+        fn another_disks_mount_and_swap_do_not_refuse_this_one() {
+            let host = Host::sd_card();
+            host.proc_line("self/mountinfo", "91 22 179:161 / /mnt rw - ext4 x rw");
+            host.proc_line("mounts", "/dev/mmcblk10p1 /mnt ext4 rw 0 0");
+            host.proc_line("swaps", "/dev/mmcblk10p2 partition 1 0 -2");
+            host.check().unwrap();
+        }
+
+        #[test]
+        fn swap_and_holders_are_refused() {
+            let host = Host::usb_drive();
+            host.proc_line("swaps", "/dev/sdb1 partition 1000 0 -2");
+            host.refused("as swap");
+            for held in ["holders/dm-0/dev", "sdb1/holders/md0/dev"] {
+                let host = Host::usb_drive();
+                host.sys(held, "253:0\n");
+                host.refused("encryption, RAID or LVM");
+            }
+        }
+
+        #[test]
+        fn the_computers_own_storage_is_refused() {
+            // eMMC, even one that calls itself removable.
+            for removable in ["0\n", "1\n"] {
+                let host = Host::sd_card();
+                host.sys("device/type", "MMC\n");
+                host.sys("removable", removable);
+                host.refused("fixed internal disk");
+            }
+            let host = Host::usb_drive();
+            host.sys("removable", "0\n");
+            host.refused("fixed internal disk");
+        }
+
+        #[test]
+        fn other_sector_sizes_and_read_only_cards_are_refused() {
+            let host = Host::usb_drive();
+            host.sys("queue/logical_block_size", "4096\n");
+            host.refused("512-byte sectors");
+            host.remove("queue/logical_block_size");
+            host.refused("512-byte sectors");
+            let host = Host::sd_card();
+            host.sys("ro", "1\n");
+            host.refused("read-only");
+        }
     }
 }
