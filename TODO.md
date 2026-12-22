@@ -3105,6 +3105,20 @@ The lead does these before a build (nothing here is downloaded or uploaded by th
 - [ ] 5. Device, Dual Screen and monitor: with a game open, PPSSPP's Graphics > External Display reads Mirror / Off and the picture stays on the screen Nano put it on (`grep ExternalDisplay` in `PSP/SYSTEM/ppsspp.ini` shows 1 after Nano's provisioning, only if the key was missing). Check a fresh install (the payload unpacks `PSP/SYSTEM/ppsspp.ini` with only `[General]`; Nano adds `[Graphics] ExternalDisplay = 1` before PPSSPP first runs), a card where only `ppsspp.ini` was deleted and `PSP/SYSTEM` kept (Nano creates the file from the rule's template, with the key), and an upgrade from 1.20.4. If `PSP/SYSTEM` itself is missing (deleted, or made by PPSSPP on its own first run), Nano writes nothing; PPSSPP 2.0 then saves `ExternalDisplay = 0`, which the rule keeps, so set Mirror / Off by hand; also a card where 2.0 already ran and saved an explicit 0 (the rule leaves it: set Mirror / Off in PPSSPP by hand). With Universal Hotkeys Off and no `ExternalDisplay` key, a home start still writes `ExternalDisplay = 1` (and no hotkey binds in `controls.ini`).
 - [ ] 6. Device: the Vulkan backend on the Mali (2.0 notes: custom Vulkan drivers now work on Mali; try the Game Driver slot, PANVK.md) and the 2.0 known issue of slow Vulkan on some mid/high-range GPUs (fix planned for 2.0.1): the backend setting that was used with 1.20.4 still plays at full speed.
 
+## GPU drivers on Linux (2026-12-21, docs/linux/DECISIONS.md CU-GPU-LINUX): compiled on GitHub Actions, not tried on a device
+On an ARC, over the debug shell:
+- [ ] 1. `dmesg | grep -i panfrost` shows the Mali-G52 probed, with no fault after a game.
+- [ ] 2. A GLES program's renderer string says Mali-G52 (Panfrost) and Mesa 26.3.3, not llvmpipe or softpipe.
+- [ ] 3. GLES is no worse than with Mesa 26.1.8: Nano, RetroArch, PPSSPP and Flycast at the same frame times.
+- [ ] 4. `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 vulkaninfo --summary` (a dev image, or a copied `vulkaninfo`) lists the Mali-G52 at Vulkan 1.1 or higher; without the variable it lists no device.
+- [ ] 5. HDMI: an SDL Vulkan program with the opt-in shows a moving picture, the Quick Menu opens over it and the pause holds it, and a GLES game starts after it.
+- [ ] 6. The panel: the same program reports no Vulkan with SDL's error and falls back to GLES. With `THIMSY_SDL_ROTATE=0` it shows a Vulkan frame, lying on its side.
+- [ ] 7. 20 suspend and resume cycles, first in a GLES game, then in the Vulkan program over HDMI: the picture comes back and the kernel log has no GPU fault.
+- [ ] 8. Dual Screen over HDMI: a Vulkan program on the leased output, and Nano after it ends.
+- A program that makes a Vulkan surface while an OpenGL ES window of its own stays open: SDL gives DRM master to the Vulkan driver and does not take it back for that window, so its flips are refused afterwards (both SDLs, read in the source, no program known to do it).
+- Kconfig prints "recursive dependency detected" at `make defconfig` (thimsy-sdl2, through SDL2, FFmpeg, Kodi, Python and thimsy-portmaster). The .config is still right (`--verify-config` passes in all four Panfrost tiers); break the loop.
+- A program that only makes atomic commits (every Vulkan one) gets the CPU Quick Menu only after the overlay has connected once: until then the plane hook does not know its CRTC (`tp_menu_rescue_may_connect_locked`). Take the CRTC from the program's own mode set.
+
 ## SYNC54 remaining Linux wiring slices (2026-12-18)
 Slice 01 (mechanics) merged nano-144 e71728c4; shared code is in, Linux wiring remains:
 - [x] 2. ROM seeding writers via EmulatorPaths (incl. Yaba2 version-note + intent-file literals behind seams; writer list for shipped set — owner question kept in CU-SYNC54-7).

@@ -29,13 +29,18 @@ define THIMSY_GPU_PACK_INSTALL_TARGET_CMDS
 endef
 
 # gpu_pack.py refuses to run with no --driver: select at least one driver set.
+# It strips what it moves, as Buildroot strips the target only after this hook.
+# vulkan-headers (the loader's dependency) also installs the Vulkan registry,
+# XML and the scripts that read it, which nothing on a device uses.
 define THIMSY_GPU_PACK_FINALIZE
+	rm -rf $(TARGET_DIR)/usr/share/vulkan/registry
 	$(HOST_DIR)/bin/python3 $(THIMSY_GPU_PACK_DIR)/gpu_pack.py \
 		--target $(TARGET_DIR) \
 		--work $(BUILD_DIR)/thimsy-gpu-pack-work \
 		--out $(BINARIES_DIR) \
 		--mkfs $(HOST_DIR)/bin/mkfs.erofs \
 		--epoch "$(SOURCE_DATE_EPOCH)" \
+		--strip "$(STRIPCMD)" \
 		$(foreach d,$(strip $(THIMSY_GPU_PACK_DRIVERS)),--driver $(d))
 endef
 

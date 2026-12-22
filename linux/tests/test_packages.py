@@ -465,6 +465,12 @@ class CommittedRecipes(unittest.TestCase):
             mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertIn(tag + " tag's commit", mk, pkg)
 
+    def test_sdl2_builds_outside_its_source(self):
+        # SDL 2's CMakeLists.txt stops an in-tree build, Buildroot's default for a CMake package (the
+        # first real build of the recipe, GitHub Actions, 2026-12-22).
+        r = lp.Recipe(LINUX / "package/thimsy-sdl2/thimsy-sdl2.mk")
+        self.assertEqual(r.vars["THIMSY_SDL2_SUPPORTS_IN_SOURCE_BUILD"], "NO")
+
     def test_seedlessds_recipe(self):
         # parity-17 (CU-SEEDLESS-LINUX): the app fork's linux/ frontend, its submodules (the core fork
         # and Lua) in the git tarball, the core's third-party archives as pinned downloads with the
@@ -567,6 +573,17 @@ class CommittedRecipes(unittest.TestCase):
         rep = lp.Report()
         lp.check_package_tool(rep, LINUX, Path(os.environ["THIMSY_BUILDROOT"]))
         self.assertEqual(rep.errors, [])
+
+    def test_retroarch_asks_for_the_libudev_the_image_has(self):
+        # libudev-zero sets HAS_LIBUDEV, not HAS_UDEV: with the latter, make
+        # defconfig dropped RetroArch and every core from each tier.
+        d = LINUX / "package" / "retroarch"
+        cfg = (d / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
+        self.assertNotIn("BR2_PACKAGE_HAS_UDEV", cfg)
+        deps = re.search(r"RETROARCH_DEPENDENCIES = ((?:.*\\\n)*.*)", (d / "retroarch.mk").read_text(encoding="utf-8"))
+        self.assertIn("libudev", deps.group(1).split())
+        self.assertNotIn("udev", deps.group(1).split())
 
 
 class BuildDirRule(unittest.TestCase):
@@ -1532,6 +1549,55 @@ class GpuPack(unittest.TestCase):
         # No program is told to use it: the pack's environment is unchanged (only joey64-run opts in).
         m = json.loads((tree / "usr/share/thimsy/gpu.json").read_text(encoding="utf-8"))
         self.assertEqual(m["env"], {})
+
+    def test_the_vulkan_registry_is_no_part_of_a_card(self):
+        # vulkan-headers installs 14 MB of XML and scripts beside the ICD's folder: not in the pack, and the
+        # recipe takes them out of the tier root before it runs the script.
+        for f in ("registry/vk.xml", "registry/validusage.json", "registry/reg.py", "icd.d/panfrost_icd.json"):
+            p = self.target / "usr/share/vulkan" / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"x")
+        code, _, err = self.run_pack("--driver", "panfrost")
+        self.assertEqual(code, 0, err)
+        vulkan = self.dir / "work/gpu-panfrost/usr/share/vulkan"
+        self.assertEqual([p.name for p in vulkan.iterdir()], ["icd.d"])
+        mk = (LINUX / "package/thimsy-gpu-pack/thimsy-gpu-pack.mk").read_text(encoding="utf-8")
+        hook = mk[mk.index("define THIMSY_GPU_PACK_FINALIZE"):]
+        self.assertLess(hook.index("rm -rf $(TARGET_DIR)/usr/share/vulkan/registry\n"), hook.index("gpu_pack.py"))
+
+    def test_the_packs_libraries_are_stripped(self):
+        # Buildroot strips the target after its finalize hooks, when these files have left it.
+        lib = self.target / "usr/lib/libgallium-25.1.so"
+        lib.write_bytes(b"\x7fELF and symbols")
+        calls = []
+
+        def fake_run(cmd, check):
+            calls.append(cmd)
+            self.assertTrue(check)
+            Path(cmd[-1]).write_bytes(b"\x7fELF")
+        orig = self.gp.subprocess.run
+        self.gp.subprocess.run = fake_run
+        try:
+            code, _, err = self.run_pack("--driver", "panfrost", "--driver", "swrast", "--strip",
+                                         "aarch64-strip --remove-section=.comment")
+        finally:
+            self.gp.subprocess.run = orig
+        self.assertEqual(code, 0, err)
+        # ELF files only (every other file of the fake root is text), once per pack, and links are left alone.
+        packed = [self.dir / "work" / ("gpu-" + d) / "usr/lib/libgallium-25.1.so" for d in ("panfrost", "swrast")]
+        self.assertEqual([c[:-1] for c in calls], [["aarch64-strip", "--remove-section=.comment"]] * 2)
+        self.assertEqual([Path(c[-1]) for c in calls], packed)
+        for p in packed:
+            self.assertEqual(p.read_bytes(), b"\x7fELF")
+        mk = (LINUX / "package/thimsy-gpu-pack/thimsy-gpu-pack.mk").read_text(encoding="utf-8")
+        self.assertIn('--strip "$(STRIPCMD)" \\\n', mk)
+
+    def test_a_failed_strip_fails_the_build(self):
+        (self.target / "usr/lib/libgallium-25.1.so").write_bytes(b"\x7fELF")
+        code, _, err = self.run_pack("--driver", "panfrost", "--strip", str(self.dir / "no-such-strip"))
+        self.assertEqual(code, 1)
+        self.assertIn("stripping gpu-panfrost failed", err)
+        self.assertTrue((self.target / "usr/lib/libgallium-25.1.so").is_file())  # nothing was moved
 
     def test_keep_and_errors(self):
         code, _, err = self.run_pack("--driver", "panfrost", "--keep")
