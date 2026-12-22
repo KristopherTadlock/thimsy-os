@@ -715,9 +715,7 @@ static const char* kGameEmusRetry = "labelsRetry";
 // entry and the system list find the same choice. This file is the device's own game picks in store
 // mode too (OA-46): ES-DE's labels are not read for them (OA-55 Q5, gameEmusImportLabels).
 std::string NanoMenu::gameEmuKey(const std::string& romPath) {
-    if (romPath.rfind("/data/media/0/", 0) == 0) return "/sdcard/" + romPath.substr(14);
-    if (romPath.rfind("/mnt/media_rw/", 0) == 0) return "/storage/" + romPath.substr(14);
-    return romPath;
+    return nanolaunch::appVisiblePath(romPath);
 }
 
 std::string NanoMenu::gameEmusLockPath() { return std::string(kGameEmusPath) + ".lock"; }

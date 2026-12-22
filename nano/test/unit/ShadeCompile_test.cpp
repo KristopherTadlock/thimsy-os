@@ -33,6 +33,7 @@ class FakeIo : public ShadeIo {
     std::map<std::string, std::string> props;
     std::map<std::string, std::string> links;  // canonical() of a path that is not itself canonical
     std::vector<CompileJob> spawned;
+    std::vector<std::string> written;  // writeFile's paths, in order
     std::vector<std::string> dirs;  // makeDir's folders; a write into .params needs its folder made
     std::vector<std::string> nonRegular;  // exists(), but readFile/statFile say no (a folder)
     bool spawnWorks = true;
@@ -69,6 +70,7 @@ class FakeIo : public ShadeIo {
             std::find(dirs.begin(), dirs.end(), path.substr(0, slash)) == dirs.end())
             return false;  // the folder was never made, as on a real file system
         put(path, data, 200 * kSec);
+        written.push_back(path);
         return true;
     }
     bool exists(const std::string& path) override {
@@ -503,6 +505,144 @@ TEST(ShadeCompile, AnotherPresetsValuesAreNeverMigratedIntoThisOne) {
     ShadeLauncher l2(io2, config());
     l2.moment(Moment::Boot, true);
     EXPECT_EQ(io2.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
+}
+
+// ---- A preset's saved values, as the menu writes them (9.6) -------------------------------------
+
+const char kOther[] = "/user/GammaShader/crt/other.slangp";
+const std::string kValues = std::string(kUser) + "/" + GS_PARAM_VALUES_FILE;
+const std::string kOwner = std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE;
+const std::string kMeta = std::string(kUser) + "/" + GS_PARAM_META_FILE;
+
+void valuesOf(FakeIo& io, const std::string& values, const std::string& owner) {
+    io.put(kValues, values);
+    if (!owner.empty()) io.put(kOwner, owner + "\n");
+}
+
+TEST(ShadeCompileValues, APickKeepsTheOldPresetsAndLoadsTheNewOnes) {
+    // The menu's pick of kOther while kPreset is on: a slider's value no confirm saved is kept in
+    // kPreset's file, then .shader_params is kOther's, its saved values or none.
+    for (const bool saved : {true, false}) {
+        FakeIo io;
+        io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+        valuesOf(io, "CURV=0.75\n", kPreset);
+        if (saved) io.put(overridePath(kOther), overrideText(kOther, "param CURV 0.10\n"));
+        migrateOverrides(io, kUser, kPreset);
+        loadSavedValues(io, kUser, kOther);
+        EXPECT_EQ(io.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
+        EXPECT_EQ(io.text(kValues), saved ? "CURV=0.10\n" : "");
+        EXPECT_EQ(io.text(kOwner), std::string(kOther) + "\n");
+        // Picked again, kPreset has its value back, and kOther's file is as it was.
+        migrateOverrides(io, kUser, kOther);
+        loadSavedValues(io, kUser, kPreset);
+        EXPECT_EQ(io.text(kValues), "CURV=0.75\n");
+        EXPECT_EQ(io.has(overridePath(kOther)), saved);
+    }
+}
+
+TEST(ShadeCompileValues, LeavingAPresetNeverTakesOrEmptiesAnothers) {
+    FakeIo io;
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    valuesOf(io, "CURV=0.75\n", kOther);
+    migrateOverrides(io, kUser, kPreset);
+    EXPECT_FALSE(io.has(overridePath(kPreset)));
+    EXPECT_EQ(io.text(kValues), "CURV=0.75\n");
+    EXPECT_EQ(io.text(kOwner), std::string(kOther) + "\n");
+    // A name file that cannot be read: whose they are cannot be told, so nothing is touched.
+    FakeIo io2;
+    io2.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    io2.put(kValues, "CURV=0.75\n");
+    io2.nonRegular.push_back(kOwner);
+    migrateOverrides(io2, kUser, kPreset);
+    EXPECT_TRUE(io2.written.empty());
+    // No parameter list yet: the values are named and stay.
+    FakeIo io3;
+    valuesOf(io3, "CURV=0.75\n", "");
+    migrateOverrides(io3, kUser, kPreset);
+    EXPECT_EQ(io3.text(kValues), "CURV=0.75\n");
+    EXPECT_EQ(io3.text(kOwner), std::string(kPreset) + "\n");
+    EXPECT_FALSE(io3.has(overridePath(kPreset)));
+    // A preset that is gone has nothing to keep.
+    FakeIo io4;
+    valuesOf(io4, "CURV=0.75\n", "");
+    migrateOverrides(io4, kUser, "");
+    EXPECT_TRUE(io4.written.empty());
+}
+
+TEST(ShadeCompileValues, ASlidersStepWritesOnlyTheValues) {
+    FakeIo io;
+    valuesOf(io, "CURV=0.75\n", kPreset);
+    writeValues(io, kUser, kPreset, "CURV=0.80\n");
+    EXPECT_EQ(io.written, std::vector<std::string>{kValues});
+    EXPECT_EQ(io.text(kValues), "CURV=0.80\n");
+    // Another preset's name there is replaced, after the values.
+    io.written.clear();
+    writeValues(io, kUser, kOther, "");
+    EXPECT_EQ(io.written, (std::vector<std::string>{kValues, kOwner}));
+}
+
+TEST(ShadeCompileValues, NoSavedValuesRemovesTheFile) {
+    FakeIo io;
+    ASSERT_TRUE(writeOverrides(io, kUser, kPreset, overrideText(kPreset, "param CURV 0.75\n")));
+    EXPECT_TRUE(io.has(overridePath(kPreset)));
+    EXPECT_TRUE(writeOverrides(io, kUser, kPreset, ""));
+    EXPECT_FALSE(io.has(overridePath(kPreset)));
+}
+
+TEST(ShadeCompileValues, APresetChangedElsewhereTakesItsOwnValues) {
+    // Android, no launch policy (PARITY PA-240): the Settings tree's Custom Preset row changed the
+    // preset and wrote no values, so the previous preset's are there. A missing name counts as the
+    // previous preset's too: a change is no first start, and nothing is migrated.
+    for (const char* owner : {kOther, ""}) {
+        for (const bool saved : {true, false}) {
+            FakeIo io;
+            io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+            valuesOf(io, "CURV=0.75\n", owner);
+            if (saved) io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.20\n"));
+            presetChanged(io, kUser, kPreset);
+            EXPECT_EQ(io.text(kValues), saved ? "CURV=0.20\n" : "");
+            EXPECT_EQ(io.text(kOwner), std::string(kPreset) + "\n");
+            EXPECT_EQ(io.has(overridePath(kPreset)), saved);
+            EXPECT_TRUE(io.has(kMeta));   // SurfaceFlinger's list for the new preset may be there already
+        }
+    }
+    // The menu's pick wrote them before the preset changed (and a slider since): left alone.
+    FakeIo io;
+    valuesOf(io, "CURV=0.75\n", kPreset);
+    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.20\n"));
+    presetChanged(io, kUser, kPreset);
+    EXPECT_TRUE(io.written.empty());
+    // A preset that is gone changes nothing.
+    presetChanged(io, kUser, "");
+    EXPECT_TRUE(io.written.empty());
+}
+
+TEST(ShadeCompileValues, TheStartNamesMigratesOrReplacesTheValues) {
+    // No name (from before the name file): the current preset's, migrated with a custom type on.
+    for (const bool customOn : {true, false}) {
+        FakeIo io;
+        io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+        valuesOf(io, "CURV=0.75\n", "");
+        presetAtStart(io, kUser, kPreset, customOn);
+        EXPECT_EQ(io.text(kOwner), std::string(kPreset) + "\n");
+        EXPECT_EQ(io.text(kValues), "CURV=0.75\n");
+        EXPECT_EQ(io.has(overridePath(kPreset)), customOn);   // off: the list may be another preset's
+    }
+    // Another preset's (a restored backup, or changed while Nano was not running): its own instead.
+    FakeIo io;
+    valuesOf(io, "CURV=0.75\n", kOther);
+    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.20\n"));
+    presetAtStart(io, kUser, kPreset, true);
+    EXPECT_EQ(io.text(kValues), "CURV=0.20\n");
+    EXPECT_EQ(io.text(kOwner), std::string(kPreset) + "\n");
+    // Its own, saved already: nothing is written, start after start.
+    io.written.clear();
+    presetAtStart(io, kUser, kPreset, true);
+    EXPECT_TRUE(io.written.empty());
+    // No values yet: nothing to name.
+    FakeIo io2;
+    presetAtStart(io2, kUser, kPreset, true);
+    EXPECT_TRUE(io2.written.empty());
 }
 
 TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {

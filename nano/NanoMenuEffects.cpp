@@ -209,31 +209,27 @@ void NanoMenu::renderEffect() {
     // visualizers face the wrong way after a hardware rotate" bug. DRM-direct keys off the fixed
     // install angle (unchanged); force-SF keys off nano's runtime self-rotation (mOverlayRotation).
     // 90/270 swap X/Y (uCoordSwap); the half-turn (both axis flips) is canvasturn::effectHalfTurn
-    // on the force-SurfaceFlinger branch, and effectHalfTurnForHomeTurn on the DRM-direct home,
-    // whose panel matrix can reverse the home turn's sense. These compose with the DRM PRIME
-    // Y-flip and the user panel flips (XOR: two negations cancel).
+    // on the force-SurfaceFlinger branch, and nanoTargetEffectHalfTurn on the DRM-direct home and a
+    // canvas of Nano's own, whose matrix can reverse the home turn's sense. These compose with the DRM
+    // PRIME Y-flip and the user panel flips (XOR: two negations cancel).
     bool fxRotXFlip = false, fxRotYFlip = false;
     float coordSwap;
-    if (sDrmActive || nanoTargetTurnDeg() != 0) {
-        // DRM-direct, or a turned canvas (the Linux overlay, ORIENT): the target's own turn. The
-        // canvas's matrix leaves out the home's scanout y-flip, and so does sDrmYFlipForPrime there.
+    if (sDrmActive || nanoCanvasOwn()) {
+        // DRM-direct, or a canvas (the Linux overlay, ORIENT): the target's own turn. The canvas's
+        // matrix leaves out the home's scanout y-flip, and so does sDrmYFlipForPrime there.
         // The swap follows the content turn (the install and the home's Screen Orientation turn,
-        // W40-D4b). The half turn follows the home turn alone, in the sense the panel matrix
-        // gives it (CU-W40-D4-5, canvasturn::effectHalfTurnForHomeTurn): with no home turn the
-        // install angle's fragment turn is nano-144's own, swap alone, and the overlay's canvas
-        // (which the row does not turn) is likewise unchanged.
+        // W40-D4b). The half turn follows the home turn alone, in the sense the target's matrix
+        // gives it (CU-W40-D4-5, CU-GROUP-W40-7): with no home turn the install angle's fragment
+        // turn is nano-144's own, swap alone.
         coordSwap = canvasturn::swapsAxes(nanoTargetTurnDeg()) ? 1.0f : 0.0f;
-        if (sDrmActive)
-            fxRotXFlip = fxRotYFlip = canvasturn::effectHalfTurnForHomeTurn(
-                    sDrmRotationDeg, sDrmHomeTurnDeg, sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV);
+        fxRotXFlip = fxRotYFlip = nanoTargetEffectHalfTurn();
     } else {
         // coordSwap alone rotates the sampling by -90 (device-verified: that renders the effect
-        // upside-down at the 90 self-rotation), so the +90 case (q==1) needs the extra half-turn
-        // (both flips); q==3 (270) is coordSwap with no flips, and q==2 (180) is the half-turn only.
-        const int q = sDrmGlRotation ? (mOverlayRotation & 3) : 0;
-        coordSwap  = (q == 1 || q == 3) ? 1.0f : 0.0f;
-        fxRotXFlip = (q == 1 || q == 2);
-        fxRotYFlip = (q == 1 || q == 2);
+        // upside-down at the 90 self-rotation), so 90 needs the extra half-turn (both flips); 270 is
+        // coordSwap with no flips, and 180 is the half-turn only (canvasturn::effectHalfTurn).
+        const int deg = sDrmGlRotation ? (mOverlayRotation & 3) * 90 : 0;
+        coordSwap  = canvasturn::swapsAxes(deg) ? 1.0f : 0.0f;
+        fxRotXFlip = fxRotYFlip = canvasturn::effectHalfTurn(deg);
     }
     float yFlip = (sDrmYFlipForPrime ^ sDrmFlipV ^ fxRotYFlip) ? 1.0f : 0.0f;
     float xFlip = (sDrmFlipH ^ fxRotXFlip) ? 1.0f : 0.0f;

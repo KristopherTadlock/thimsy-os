@@ -126,6 +126,9 @@ extern const char kQuickResumeKey[];
 extern const char kLaunchResumeKey[];
 extern const char kQrClosedKey[];
 extern const char kLaunchAutosaveKey[];
+// "1" once a RetroArch launch on this device was turned, on any panel, and kept from then on: RetroArch may
+// have saved that run's widget keys (retroarchAppend; CU-GROUP-W40-8).
+extern const char kRetroarchTurnedKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
 // Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
 // Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
@@ -227,6 +230,8 @@ struct GameFacts {
     // what a token of "auto" turns by (orienttoken::turnFor). Anything but 90, 180 or 270 (no
     // sensor, nothing published) is Landscape, as the home's Auto reads then.
     int accelTurn = 0;
+    // A RetroArch launch on this device was turned before (kRetroarchTurnedKey is "1").
+    bool raTurnedBefore = false;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -240,7 +245,7 @@ bool onMonitor(const GameFacts& facts);
 const std::vector<std::string>& imageLocales();
 // persist.sys.locale ("en-US", "zh-Hant-TW", "pt-BR", "iw-IL") as one of imageLocales(): the language
 // and region as written when the image has them, else the language's own region in System
-// Language's table (zh: TW for Hant, HK and MO, else CN; iw is he, no is nb). "" when System Language
+// Language's table (the language, zh's script included, as Nano's menu reads it: NanoLocaleCode.h). "" when System Language
 // has no such language. An empty value is Nano's default, en-US.
 std::string posixLocale(const std::string& androidLocale);
 
@@ -375,9 +380,11 @@ std::string reservedDevice(const std::string& playerValue);
 // DECISIONS.md CU-W40-D2-4): stdin_cmd_enable (the stage's QUIT and the hotkey router's
 // retroarch_cmd), video_driver gl (glcore waits on RA-3), video_rotation from launchRotation (degrees
 // / 90, as the hook reads THIMSY_PANEL_ROTATION), and RetroArch's widgets, OSD messages and input
-// overlay off on a turned picture, since they draw unturned (overlay.md 3.3), and on again on a
-// turned panel's rotation-0 launch (docked, Dual Screen's monitor), so a turned run's saved false
-// does not stay off there; a landscape panel's launches write none of the three (CU-W40-D2-8).
+// overlay off on a turned picture, since they draw unturned (overlay.md 3.3), and on again at a
+// rotation-0 launch of a turned panel (docked, Dual Screen's monitor) or of a device whose RetroArch was
+// turned before (GameFacts::raTurnedBefore: Screen Orientation or Auto on a landscape panel), so a
+// turned run's saved false does not stay off there; a device that never turned RetroArch writes none of
+// the three (CU-W40-D2-8, CU-GROUP-W40-8).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file

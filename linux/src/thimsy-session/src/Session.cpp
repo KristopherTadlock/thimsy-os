@@ -49,8 +49,10 @@
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/boot_marks.h"
 #include "thimsy/config.h"
 #include "thimsy/json.h"
+#include "thimsy/padd_protocol.h"
 #include "NanoProxyKey.h"   // Nano's shared proxy rules (CU-W40-D15-1)
 
 namespace thimsy {
@@ -92,14 +94,15 @@ constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
 // (reap, Role::Deferred): D60firstboot's announcement of the games drive is among them, so a
 // reader that waits for this key (Nano's ROM seeding) never sees the empty list from before it.
 // rcD's own deferred-done breadcrumb cannot say that: it is written before the session's loop
-// has read the event. "0" from the session's start until then (linux/docs/session.md).
-constexpr const char* kKeyDeferredDone = "sys.thimsy.boot.deferred_done";
+// has read the event. "0" from the session's start until then (linux/docs/session.md). The key, the
+// breadcrumbs and the give-up are thimsy/boot_marks.h's, which Nano reads them by too.
+constexpr const char* kKeyDeferredDone = bootmarks::kDeferredDoneKey;
 // rcD's own breadcrumb, written after its last script (init/lib.sh's thimsy_mark): a session
 // respawned while an earlier session's rcD still runs watches for it (init, tick).
-constexpr const char* kDeferredDoneMark = "/run/thimsy/boot/deferred-done";
-// rcD's start breadcrumb, stamped with the seconds since boot (thimsy_mark's
-// uptime): Nano's give-up counts 300 s from it (Volumes.h's kDeferredGiveUpSec).
-constexpr const char* kDeferredStartMark = "/run/thimsy/boot/deferred-start";
+const std::string kDeferredDoneMark = std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredDone;
+// rcD's start breadcrumb, stamped with the seconds since boot (thimsy_mark's uptime): the give-up
+// counts 300 s from it (thimsy/boot_marks.h's kDeferredGiveUpSec).
+const std::string kDeferredStartMark = std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredStart;
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
@@ -116,7 +119,7 @@ constexpr const char* kKeyAppLaunched = "sys.gammaos.nano.app_launched";
 constexpr const char* kKeyAppDrawn = "sys.gammaos.nano.app_drawn";
 // Nano's now-playing state (nano/NanoMenuMedia.cpp nanoPublishMediaState), which thimsy-btagent's
 // media bridge shows a Bluetooth remote. Nano writes them; the session resets them when Nano is gone
-// (clearMediaState).
+// (clearNanoState).
 constexpr const char* kKeyMediaState = "sys.gammaos.nano.media.state";
 constexpr const char* kKeyMediaKind = "sys.gammaos.nano.media.kind";
 constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
@@ -296,7 +299,7 @@ class Session : public Services {
     int gamePid() const;
     void gameEnded(Ms now);
     void clearAppState(const char* why);
-    void clearMediaState(const char* why);
+    void clearNanoState(const char* why);
     std::vector<std::string> nanoEnvironment();
     void addProxyEnvironment(Env& env);
     void startModules();
@@ -1174,7 +1177,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // Nano starts only with no game of its own running (the supervisor holds it until
                 // the game ends), so an app_launched left at 1 (a crash, an earlier session) is stale.
                 if (gamePid() == 0) clearAppState("before Nano starts");
-                clearMediaState("before Nano starts");   // left by a Nano an earlier session had
+                clearNanoState("before Nano starts");   // left by a Nano an earlier session had
                 // Each Nano sets it to 1 at its own first frame (once per process): from 0, the
                 // change is seen, and the supervisor knows when this Nano was first on screen.
                 store_->set(kKeyFirstFrame, "0");
@@ -1524,12 +1527,16 @@ void Session::clearAppState(const char* why) {
 // With no Nano process nothing it described is playing, so the state is what an idle Nano writes:
 // stopped, kind none. The next Nano publishes its own at its first frame (its change gate starts
 // empty in each process), so nothing it would write is held back by this.
-void Session::clearMediaState(const char* why) {
+// Nor is there a sleep loop of its own: sys.gammaos.nano.screenoff, which Nano sets for its own sleep
+// at the home and clears at that sleep's end, would stay "1" when it died inside it, and padd then
+// leaves every later docked sleep's wake to a loop that is not there (thimsy-padd's core/DockWake.h).
+void Session::clearNanoState(const char* why) {
     struct Idle {
         const char* key;
         const char* value;
     };
-    for (const Idle& i : {Idle{kKeyMediaState, "stopped"}, Idle{kKeyMediaKind, "none"}}) {
+    for (const Idle& i : {Idle{kKeyMediaState, "stopped"}, Idle{kKeyMediaKind, "none"},
+                          Idle{padd::kNanoScreenOffKey, "0"}}) {
         const std::string v = store_->get(i.key);
         if (v.empty() || v == i.value) continue;
         store_->set(i.key, i.value);
@@ -2156,7 +2163,7 @@ void Session::reap() {
                 int game = gamePid();
                 if (game == pid) game = 0;
                 kmsg("nano exited (" + how + ")");
-                clearMediaState("Nano exited");
+                clearNanoState("Nano exited");
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
                 break;

@@ -133,7 +133,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 2. Atari 2600, PC Engine, Virtual Boy, 32X and ScummVM pack-ins start.
 3. The Nintendo DS pack-in starts in melonDS DS (the interim default); note the frame rate on the ARC-S (1 GB) and ARC-D (2 GB) as the baseline plan item 17 is compared with.
 4. A Dreamcast and an N64 game start in the Flycast and Mupen64Plus standalones as their default (no fallback line in `nano.log`). An arcade game starts in MAME 2003 Plus and a Neo Geo game in FBNeo.
-5. `/run/thimsy/log/nano.log` at first start: "image default emulators: N systems", and no default names a missing program.
+5. `/run/thimsy/log/nano/nano.log` at first start: "image default emulators: N systems", and no default names a missing program.
 6. `df` on the root and the build's EROFS size are recorded in `firmware-sizes.md`; the root fits its 1 GiB slot.
 7. No `drastic` file under `/usr/share`.
 

@@ -22,19 +22,7 @@
 namespace nanoseam {
 namespace storage {
 
-const Names& names() {
-    static const Names kNames = {
-        "/data/media/0/",
-        "/sdcard/",
-        "/storage/emulated/0/",
-        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"},
-        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"},
-        "/storage/",
-        "/mnt/media_rw/",
-        {"emulated", "self"},
-    };
-    return kNames;
-}
+const Names& names() { return androidNames(); }
 
 }  // namespace storage
 }  // namespace nanoseam
