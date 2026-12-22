@@ -29,6 +29,8 @@
 
 #include <algorithm>
 
+#include "platform/seams/StorageNames.h"
+
 namespace android {
 namespace nanom64 {
 
@@ -769,12 +771,15 @@ std::string gameKey(const nanoromseed::Folder& file) {
 std::string gameKey(const std::string& path) {
     const std::string volume = nanoromseed::volumeOf(path);
     if (volume.empty()) return std::string();
+    const nanoseam::storage::Names& names = nanoseam::storage::names();
     std::string rest;
     if (volume == "primary") {
-        for (const char* pre : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"})
+        for (const char* pre : names.internalWithSelf)
             if (path.compare(0, strlen(pre), pre) == 0) { rest = path.substr(strlen(pre)); break; }
     } else {
-        const size_t sl = path.find('/', path.compare(0, 9, "/storage/") == 0 ? 9 : 14);
+        const char* pre = path.compare(0, strlen(names.volumesRaw), names.volumesRaw) == 0 ? names.volumesRaw
+                                                                                          : names.volumes;
+        const size_t sl = path.find('/', strlen(pre));
         if (sl != std::string::npos) rest = path.substr(sl + 1);
     }
     if (rest.find("/../") != std::string::npos || rest.compare(0, 3, "../") == 0) return std::string();

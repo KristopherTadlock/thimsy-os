@@ -1,0 +1,77 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// nano/NanoLocaleCode.h: persist.sys.locale to the code of Nano's translation file, for the menu, the
+// CPU Quick Menu and a game's LANG on Linux.
+
+#include "NanoLocaleCode.h"
+
+#include <gtest/gtest.h>
+
+using android::nanolocale::i18nCodeForLocale;
+using android::nanolocale::subtags;
+
+TEST(LocaleCode, TheLanguageIsTheFilesName) {
+    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
+    EXPECT_EQ(i18nCodeForLocale(""), "en");
+    EXPECT_EQ(i18nCodeForLocale("es-ES"), "es");
+    EXPECT_EQ(i18nCodeForLocale("es"), "es");
+    EXPECT_EQ(i18nCodeForLocale("pt-BR"), "pt");
+    EXPECT_EQ(i18nCodeForLocale("JA-JP"), "ja");
+    EXPECT_EQ(i18nCodeForLocale("es_ES"), "es");        // the POSIX spelling too
+    EXPECT_EQ(i18nCodeForLocale("id-ID"), "id");        // no translation: the caller shows English
+    EXPECT_EQ(i18nCodeForLocale("sr-Latn-RS"), "sr");
+}
+
+TEST(LocaleCode, AndroidsOlderSpellings) {
+    EXPECT_EQ(i18nCodeForLocale("iw-IL"), "he");
+    EXPECT_EQ(i18nCodeForLocale("he-IL"), "he");
+    EXPECT_EQ(i18nCodeForLocale("no-NO"), "nb");
+    EXPECT_EQ(i18nCodeForLocale("nb-NO"), "nb");
+}
+
+// Chinese: the script where one is written, else the region.
+TEST(LocaleCode, ChineseIsSplitByScriptThenRegion) {
+    EXPECT_EQ(i18nCodeForLocale("zh"), "zh-cn");
+    EXPECT_EQ(i18nCodeForLocale("zh-CN"), "zh-cn");
+    EXPECT_EQ(i18nCodeForLocale("zh-SG"), "zh-cn");
+    EXPECT_EQ(i18nCodeForLocale("zh-TW"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-HK"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-MO"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hant"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-HK"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-CN"), "zh-tw");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hans-CN"), "zh-cn");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hans-HK"), "zh-cn");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hans-MO"), "zh-cn");
+}
+
+// The code names a translation file: no path, no empty language.
+TEST(LocaleCode, OnlyAPlainLanguageComesThrough) {
+    EXPECT_EQ(i18nCodeForLocale("../../etc/passwd"), "en");
+    EXPECT_EQ(i18nCodeForLocale("-ES"), "en");
+    EXPECT_EQ(i18nCodeForLocale("_ES"), "en");
+    EXPECT_EQ(i18nCodeForLocale("e-ES"), "en");
+    EXPECT_EQ(i18nCodeForLocale("english-US"), "en");
+}
+
+TEST(LocaleCode, Subtags) {
+    EXPECT_EQ(subtags("zh-Hant-TW"), (std::vector<std::string>{"zh", "hant", "tw"}));
+    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
+    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
+    EXPECT_TRUE(subtags("").empty());
+}

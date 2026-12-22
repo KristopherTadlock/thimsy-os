@@ -220,3 +220,19 @@ TEST(RouterDockWake, AtTheHomeNanosOwnSleepLoopReadsTheButtonsItself) {
     EXPECT_EQ(a.host.requests(pp::kDockWakeVerb), 0);
     EXPECT_GT(a.host.padEventCalls, 0);   // Nano's sleep loop gets the press through the pad
 }
+
+// Nano died in its own sleep loop: the session puts screenoff back to "0" when Nano is gone
+// (CU-GROUP-W40-1), while the docked doze goes on. No loop reads the buttons then, so padd wakes.
+TEST(RouterDockWake, WhenNanoDiesInItsSleepLoopPaddWakes) {
+    Arc a;
+    a.set(pp::kPowerStateKey, "sleeping", 2);
+    a.set(pp::kNanoScreenOffKey, "1", 2);
+    a.set(pp::kDockIdleKey, "1", 3);
+    a.set(pp::kNanoScreenOffKey, "0", 50);
+    a.host.calls.clear();
+    a.host.padEventCalls = 0;
+    a.key(BTN_SOUTH, 1, 100);
+    a.key(BTN_SOUTH, 0, 110);
+    EXPECT_EQ(a.host.requests(pp::kDockWakeVerb), 1);
+    EXPECT_EQ(a.host.padEventCalls, 0);
+}

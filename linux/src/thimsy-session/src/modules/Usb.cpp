@@ -29,15 +29,19 @@ void UsbModule::declare(Declarations& d) {
 
 bool UsbModule::start(Context& ctx) {
     if (!io_) io_ = makeUsbIo(ctx);
-    ensureSupported(ctx);
+    ensureSupported(ctx, true);
     return true;
 }
 
 // The supported decision (Usb.h): made at the start, and made again while the reason it failed
 // can change under a running session -- a port in host role at boot, a controller that probes
 // later, configfs not ready. device.json's block cannot change, so its absence is final.
-bool UsbModule::ensureSupported(Context& ctx) {
+// `event`: something happened that can change the answer (the start, a uevent, Nano's first frame,
+// the wake, a request), which opens a new window of kSupportedRetries timer looks; the timer's own
+// looks do not, so a gadget that never comes costs nothing after the window.
+bool UsbModule::ensureSupported(Context& ctx, bool event) {
     if (conn_.supported()) return true;
+    if (event) retriesLeft_ = kSupportedRetries;
     std::string why;
     bool supported = gadgetFrom(ctx.device(), &gadget_, &why);
     retryable_ = false;
@@ -58,14 +62,21 @@ bool UsbModule::ensureSupported(Context& ctx) {
             retryable_ = true;
         }
     }
-    ctx.store().set(kSupportedKey, supported ? "1" : "0");
+    // Written only on a change: a write of the same value still wakes every reader of the folder.
+    const auto put = [&ctx](const char* key, const std::string& value) {
+        if (ctx.store().get(key) != value) ctx.store().set(key, value);
+    };
+    put(kSupportedKey, supported ? "1" : "0");
     conn_ = Connection(supported, gadget_.cable == "udc");
     if (!supported) {
         if (why != unsupportedWhy_) ctx.log("no file transfer: " + why);
         unsupportedWhy_ = why;
-        ctx.store().set(kStateKey, "");
-        ctx.store().set(kResponderKey, "");
-        if (retryable_) ctx.setTimerIn(kTick, kSupportedRetryMs);
+        put(kStateKey, "");
+        put(kResponderKey, "");
+        if (retryable_ && retriesLeft_ > 0) {
+            --retriesLeft_;
+            ctx.setTimerIn(kTick, kSupportedRetryMs);
+        }
         return false;
     }
     if (!unsupportedWhy_.empty()) ctx.log("file transfer is supported now (" + gadget_.udc + ")");
@@ -162,7 +173,7 @@ void UsbModule::stop(Context& ctx) {
 
 std::string UsbModule::onRequest(Context& ctx, const Request& r) {
     if (r.arg != kTransferOn) return "error:unknown request usb:" + r.arg;
-    if (!ensureSupported(ctx)) return "error:unsupported";
+    if (!ensureSupported(ctx, true)) return "error:unsupported";
     conn_.transferOn(ctx.now());
     run(ctx);
     return "ok";
@@ -171,7 +182,7 @@ std::string UsbModule::onRequest(Context& ctx, const Request& r) {
 void UsbModule::onUevent(Context& ctx, const Uevent&) {
     // A udc or extcon uevent is the controller arriving (or its role changing): the moment an
     // unsupported gadget may become supported (Usb.h).
-    if (!ensureSupported(ctx)) return;
+    if (!ensureSupported(ctx, true)) return;
     readCable(ctx);
     if (conn_.active()) conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
     run(ctx);
@@ -180,19 +191,26 @@ void UsbModule::onUevent(Context& ctx, const Uevent&) {
 void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
     if (key == kDebugKey) {
         const bool on = value == "1";
+        if (!conn_.supported()) {
+            // Read again by ensureSupported. Not run(): with no connection it has no deadline of its
+            // own and would cancel kTick, which is the retry timer now.
+            debug_ = on;
+            publish(ctx);
+            return;
+        }
         if (on != debug_) {
             debug_ = on;
             // The gadget's shape changes: a connection that is up ends and a new one starts
             // (unbind, re-prepare, bind), as a responder restart does. A copy in flight is
             // interrupted; Nano's notice says so (fileTransferActive).
-            if (conn_.supported() && conn_.active()) conn_.restart(ctx.now());
+            if (conn_.active()) conn_.restart(ctx.now());
         }
         run(ctx);
         return;
     }
     // Nano's first frame is a retry moment; a volumes change is not (it comes often at boot, and
     // the timer and the uevents already cover a controller arriving).
-    if (!conn_.supported() && !(key == kFirstFrameKey && ensureSupported(ctx))) return;
+    if (!conn_.supported() && !(key == kFirstFrameKey && ensureSupported(ctx, true))) return;
     if (key == kFirstFrameKey && value == "1") {
         conn_.setReady(ctx.now());
     } else if (key == kVolumesSerialKey) {
@@ -202,7 +220,7 @@ void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::st
 }
 
 void UsbModule::onTimer(Context& ctx, int) {
-    if (!ensureSupported(ctx)) return;   // the retry timer, while unsupported
+    if (!ensureSupported(ctx, false)) return;   // the retry timer, while unsupported
     if (gadget_.cable == "udc") readCable(ctx);
     if (conn_.active()) conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
     conn_.tick(ctx.now());
@@ -212,7 +230,7 @@ void UsbModule::onTimer(Context& ctx, int) {
 void UsbModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) {
     if (!conn_.supported()) {
         // The wake is another moment the controller may have come up in its device role.
-        if (phase == SleepPhase::PostWake && id == kStepOn) ensureSupported(ctx);
+        if (phase == SleepPhase::PostWake && id == kStepOn) ensureSupported(ctx, true);
         return;
     }
     if (phase == SleepPhase::PreSuspend && id == kStepOff) {

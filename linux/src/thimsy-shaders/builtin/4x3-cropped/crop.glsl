@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Thimsy OS global shader: 4:3 Cropped (4x3-cropped), pass 0 of 1: the fallback only.
 // Android source: include/renderengine/ThimsySurfaceFilter.h (gammaCropScale) and
-//   skia/filters/ThimsySurfaceScaler.cpp, patches/thimsy/0001-thimsy.patch.
+//   skia/filters/ThimsySurfaceScaler.cpp, the Thimsy patch series (patches/thimsy/series).
 // Port status: exact for Android's Sharpen Pixels off (plain bilinear), and the fallback only. The
 //   hook draws 4:3 and 8:7 Cropped through the pixel grid's Pass C on every path (S1, S2 and GLES 2;
 //   libthimsy-shade's grid_gl.c, CU-GRID-1 and CU-GRID-2): plain bilinear at gammaCropScale's size

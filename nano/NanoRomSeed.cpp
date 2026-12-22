@@ -610,18 +610,26 @@ std::string iniText(const Lines& l, size_t i) {
     return trim(t);
 }
 
+// One of the seam's folder names (StorageNames.h), without its trailing '/'.
+std::string withoutSlash(const char* name) { return std::string(name, strlen(name) - 1); }
+
+// The length of the name of internal shared storage that path is at or below, without its '/'; 0 for a
+// path on none of them.
+size_t internalLen(const std::string& path) {
+    for (const char* name : nanoseam::storage::names().internalWithSelf) {
+        const std::string dir = withoutSlash(name);
+        if (path == dir || startsWith(path, name)) return dir.size();
+    }
+    return 0;
+}
+
 // A place as PPSSPP might spell it, compared: /storage spelling, no slash at the end, lower case.
 std::string ppssppPlace(std::string p) {
     p = trim(p);
     while (p.size() > 1 && p.back() == '/') p.pop_back();
-    for (const char* pre : {"/data/media/0", "/sdcard", "/storage/self/primary"}) {
-        const std::string q = pre;
-        if (p == q || startsWith(p, q + "/")) {
-            p = "/storage/emulated/0" + p.substr(q.size());
-            break;
-        }
-    }
-    if (startsWith(p, "/mnt/media_rw/")) p = "/storage/" + p.substr(14);
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    if (const size_t len = internalLen(p)) p = withoutSlash(n.internalStorage) + p.substr(len);
+    else if (startsWith(p, n.volumesRaw)) p = n.volumes + p.substr(strlen(n.volumesRaw));
     return lower(p);
 }
 
@@ -1075,11 +1083,9 @@ std::vector<std::string> seedersFor(const std::vector<std::string>& names, const
 }
 
 std::string volumeOf(const std::string& path) {
-    for (const char* pre : {"/data/media/0", "/sdcard", "/storage/emulated/0", "/storage/self/primary"}) {
-        const std::string p = pre;
-        if (path == p || startsWith(path, p + "/")) return "primary";
-    }
-    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
+    if (internalLen(path)) return "primary";
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    for (const char* pre : {n.volumes, n.volumesRaw}) {
         if (!startsWith(path, pre)) continue;
         const size_t start = strlen(pre);
         const size_t sl = path.find('/', start);

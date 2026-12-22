@@ -1,0 +1,70 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The system's locale (persist.sys.locale: "en-US", "zh-Hant-TW", "iw-IL", ...) to the code of Nano's
+// translation file for it ("en", "zh-tw", "he"): the one reading of it, for the menu
+// (nanoInitLocaleFromSystem), the CPU Quick Menu and nano-rescue (NanoRescueText.cpp) and the language
+// a game gets on Linux (platform/linux/Launcher.cpp posixLocale), so all of them speak one language
+// (CU-GROUP-W40-4). Header-only and free of the platform.
+#pragma once
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace android {
+namespace nanolocale {
+
+// The subtags of a locale, lower-cased ("zh-Hant-TW": zh, hant, tw; "es_ES": es, es). Empty subtags
+// are dropped.
+inline std::vector<std::string> subtags(const std::string& locale) {
+    std::vector<std::string> out(1);
+    for (char c : locale) {
+        if (c == '-' || c == '_') out.emplace_back();
+        else out.back() += (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    out.erase(std::remove(out.begin(), out.end(), std::string()), out.end());
+    return out;
+}
+
+// Whether Chinese with these subtags is the traditional script: the script subtag says so where there
+// is one, whatever the region ("zh-Hans-HK" is simplified), else the regions that write it.
+inline bool traditionalChinese(const std::vector<std::string>& tags) {
+    auto has = [&tags](const char* want) { return std::find(tags.begin(), tags.end(), want) != tags.end(); };
+    if (has("hant")) return true;
+    if (has("hans")) return false;
+    return has("tw") || has("hk") || has("mo");
+}
+
+// The code: the language, Android's older spellings read as the new ones (iw, no), Chinese split by
+// script. It names a file, so only a plain language code comes through, never a path; empty and anything
+// else is English. A language Nano has no translation for keeps its own code: the caller's English.
+inline std::string i18nCodeForLocale(const std::string& persistSysLocale) {
+    if (!persistSysLocale.empty() && (persistSysLocale[0] == '-' || persistSysLocale[0] == '_'))
+        return "en";   // a region with no language names no language
+    const std::vector<std::string> tags = subtags(persistSysLocale);
+    const std::string lang = tags.empty() ? std::string() : tags[0];
+    if (lang.size() < 2 || lang.size() > 3 ||
+        lang.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos)
+        return "en";
+    if (lang == "iw") return "he";
+    if (lang == "no") return "nb";
+    if (lang == "zh") return traditionalChinese(tags) ? "zh-tw" : "zh-cn";
+    return lang;
+}
+
+}  // namespace nanolocale
+}  // namespace android

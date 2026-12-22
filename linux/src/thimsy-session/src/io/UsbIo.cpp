@@ -265,7 +265,8 @@ class SystemUsbIo : public UsbIo {
             fakeLog("unbind " + slotPath(slot), nullptr);
             return;
         }
-        if (umount2(to.c_str(), MNT_DETACH) != 0 && errno != EINVAL) {
+        // Not a mount point, or no such folder (a gadget that could not be made has none): nothing to detach.
+        if (umount2(to.c_str(), MNT_DETACH) != 0 && errno != EINVAL && errno != ENOENT) {
             ctx_.log("cannot detach " + to + ": " + strerror(errno));
         }
     }
