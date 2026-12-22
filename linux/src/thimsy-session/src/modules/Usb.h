@@ -11,9 +11,10 @@
 //     FunctionFS and the slots' folder could be made. A block device.json does not give is final;
 //     a UDC that is not there yet (the port in host role at boot, a controller probing late) or a
 //     gadget that could not be made yet is looked at again on a udc/extcon uevent, on Nano's
-//     first frame, on the wake and every kSupportedRetryMs, so File Transfer appears when the
-//     hardware does, without a session restart. Until then 0, with the reason in the log (once
-//     per reason), and nothing else happens.
+//     first frame, on the wake and on Nano's usb:transfer:on, and every kSupportedRetryMs for
+//     kSupportedRetries looks after the start and after each of those (CU-GROUP-W40-2), so File
+//     Transfer appears when the hardware does, without a session restart. Until then 0, with the
+//     reason in the log (once per reason), and nothing else happens.
 //   - Always on, as nano-144 (CU-W40-D8-2): after Nano's first frame (sys.thimsy.nano.first_frame,
 //     latched), a computer on the cable (an extcon uevent, or the UDC's state for cable "udc") gets
 //     a connection: the slots' drives bound, umtprd.conf rendered, umtprd started, the UDC bound
@@ -30,7 +31,8 @@
 //     connection; Nano's transfer watch, OA-81, reads its byte count) and sys.thimsy.usb.serial.
 //
 // Nothing per frame: a timer only while a connection is up or coming up (the UDC's state, once a
-// second), during a bind's retries and a back-off, or always once a second for cable "udc".
+// second), during a bind's retries and a back-off, always once a second for cable "udc", or for the
+// first minute of looks for a gadget that is not there yet (kSupportedRetries).
 #pragma once
 
 #include <array>
@@ -76,8 +78,9 @@ class UsbModule : public Module {
     static constexpr int kAdoptedExit = 1;   // watchFd id: the adopted umtprd's pidfd
 
     // The supported decision (above): true when the gadget is usable now. Called at the start and
-    // again while it is not, for the reasons that can change under a running session.
-    bool ensureSupported(Context& ctx);
+    // again while it is not, for the reasons that can change under a running session. `event` is
+    // false only for the retry timer's own look, which does not open a new window of looks.
+    bool ensureSupported(Context& ctx, bool event);
     void readCable(Context& ctx);
     void readDrives(Context& ctx);
     void applyDrives(Context& ctx);
@@ -104,6 +107,7 @@ class UsbModule : public Module {
     bool debugLinkUp_ = false;                         // usb0 + udhcpd are up
     bool noExtconLogged_ = false;
     bool retryable_ = false;      // unsupported for a reason that can change (no UDC yet, prepare)
+    int retriesLeft_ = 0;         // the timer's looks left in this window (kSupportedRetries)
     std::string unsupportedWhy_;  // the last reason logged, so a retry does not repeat it
 };
 

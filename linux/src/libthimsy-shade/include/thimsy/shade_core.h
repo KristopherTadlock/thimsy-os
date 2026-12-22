@@ -206,8 +206,8 @@ typedef struct {
     float width, height;                  /* the size it is stretched to, one display pixel each */
 } ts_projection;
 
-/* Android's gammaCropProjection (patches/thimsy/0001-thimsy.patch, ThimsySurfaceFilter.h),
- * ported unchanged for TS_CROP_SIZE_ANDROID. 0 for an empty picture or display. */
+/* Android's former gammaCropProjection (ThimsySurfaceFilter.h, since replaced there by
+ * gammaCropScale), ported unchanged for TS_CROP_SIZE_ANDROID. 0 for an empty picture or display. */
 int ts_crop_projection(ts_crop crop, ts_crop_size size, float picture_w, float picture_h,
                        float display_w, float display_h, ts_projection* out);
 
