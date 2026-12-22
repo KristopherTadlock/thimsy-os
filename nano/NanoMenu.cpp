@@ -373,6 +373,10 @@ NanoMenu::~NanoMenu() {
     if (mPs3NetTestThread.joinable())   mPs3NetTestThread.detach();
     if (mBtScanThread.joinable())       mBtScanThread.detach();
     if (mBtDiscoveryThread.joinable())  mBtDiscoveryThread.detach();
+    // The theme download too (CU-FIRST-IMAGE-7): it is joined only while the ES-DE menu is open, so
+    // leaving the Theme Downloader while it worked and then starting a game ended Nano here. An
+    // install cut short leaves no half theme: it is moved into place last (NanoEsdeThemeDownload.h).
+    if (mEsdeDlThread.joinable())       mEsdeDlThread.detach();
     // Stop the album-art worker before anything else it might be reading goes away. It only does
     // filesystem work (no GL), so the join is bounded by one directory listing / tag read - except
     // on a share whose server has stopped answering, which is exactly why the exemption above is
@@ -395,6 +399,8 @@ NanoMenu::~NanoMenu() {
     stopEqPreview();
     // Stop the setup log tailer if running.
     stopSetupLogThread();
+    // Stop the Syncthing screens' refresh worker, still running when the home ends with one open.
+    stWorkerStop();
     // Stop the network HUD poller first so its worker thread can't
     // race with teardown of other state.
     stopNetPollThread();
@@ -410,6 +416,8 @@ NanoMenu::~NanoMenu() {
     // otherwise std::terminate at destruction). It async-frees into mVidDying, which the synchronous
     // videoHardFree(true) below then drains. Watchdog already exempt above.
     if (mWpVideoTop || mWpVideoThread.joinable()) wpVideoStop();
+    // The video list's playing preview, the same way.
+    vidPreviewStop();
     // Tear down the video decoder (joins its worker, frees codec/extractor/surface/texture).
     videoHardFree(true);   // dtor: synchronous (no render loop left to reap an async teardown)
 
