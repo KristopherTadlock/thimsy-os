@@ -24,7 +24,7 @@
  *   yabasanshiro2.ini   settings (written with the app's defaults)
  *   bios/               a BIOS file the settings name, else built-in
  *   memory.ram          backup RAM (memory_filebios.ram with a file BIOS)
- *   dram32.ram          the 32 Mbit DRAM cartridge
+ *   dram32.ram          the 32 Mbit DRAM cartridge (cart<N>.ram for another type)
  *   states/<code>/      save states, <code>_<time>.yss as the app names,
  *                       the 10 newest kept, as the app keeps
  *   keymap_v2.json      the pad map in SDL game-controller names, written
@@ -411,7 +411,7 @@ int main(int argc, char** argv) {
   if (!g_cfg.bios.empty() && g_cfg.bios != "builtin")
     bios_path = joinPath(joinPath(g_home, "bios"), g_cfg.bios);
   std::string bup = joinPath(g_home, bios_path.empty() ? "memory.ram" : "memory_filebios.ram");
-  std::string cart = joinPath(g_home, "dram32.ram");
+  std::string cart = joinPath(g_home, yabaCartFile(g_cfg.cart));
 
   yabauseinit_struct init;
   memset(&init, 0, sizeof init);

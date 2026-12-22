@@ -87,6 +87,12 @@ inline void yabaParseConfig(const std::string& text, YabaLinuxConfig* cfg) {
   }
 }
 
+/* The cartridge's file: the default 32 Mbit DRAM's, else one per type, so a
+ * backup RAM cartridge never reads or overwrites another type's contents. */
+inline std::string yabaCartFile(int cart) {
+  return cart == 7 ? "dram32.ram" : "cart" + std::to_string(cart) + ".ram";
+}
+
 /* The settings file the frontend writes when there is none: every key at its
  * default, so the owner can edit it in place. */
 inline std::string yabaDefaultConfigText() {
