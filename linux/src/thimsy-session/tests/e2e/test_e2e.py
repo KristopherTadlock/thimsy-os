@@ -1418,9 +1418,10 @@ class Leds(SessionCase):
         self.set_persist({"persist.gammaos.rgb.effect": "none", "persist.gammaos.primary.rgb_hex_custom": "#FF0000",
                           "persist.gammaos.rgb.scale_with_brightness": "0", "persist.gammaos.rgb.fade.enable": "0"})
         wait_for(lambda: self.node("l/multi_intensity") == "255 0 0", what="red on the left LED")
-        self.assertEqual(self.node("r/multi_intensity"), "255 0 0")
-        self.assertEqual(self.node("l/brightness"), "255")
-        self.assertEqual(self.node("rgb:kbd_backlight/brightness"), "1")
+        # The module writes the nodes one after the other: each is waited for.
+        wait_for(lambda: self.node("r/multi_intensity") == "255 0 0", what="red on the right LED")
+        wait_for(lambda: self.node("l/brightness") == "255", what="the left LED lit")
+        wait_for(lambda: self.node("rgb:kbd_backlight/brightness") == "1", what="the controller's power on")
         # The screen off (a sleep or a doze tells Nano so): dark, and the controller's power off.
         self.set_prop("sys.thimsy.power.state", "sleeping")
         wait_for(lambda: self.node("l/brightness") == "0", what="dark while the screen is off")
