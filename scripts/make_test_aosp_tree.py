@@ -50,6 +50,7 @@ EXTRA_DIRS = (
 EXTRA_FILES = (
     "frameworks/base/core/java/android/view/KeyEvent.java",
     "frameworks/base/core/java/com/android/internal/os/ZygoteInit.java",
+    "packages/apps/GammaScreenMapper/AndroidManifest.xml",   # whose app the touch maps are
 )
 
 

@@ -4954,7 +4954,7 @@ index 2ff1dad7970..06af0f512d4 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..5d79783bbd9 100644
+index 0f747c9a45c..c1adefa799f 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -69,23 +69,31 @@ cc_binary {
@@ -5193,7 +5193,7 @@ index 0f747c9a45c..5d79783bbd9 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +445,75 @@ sh_binary {
+@@ -323,14 +445,76 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -5230,6 +5230,7 @@ index 0f747c9a45c..5d79783bbd9 100644
 +        "NanoBidi.cpp",
 +    ],
 +    local_include_dirs: ["."],
++    static_libs: ["libnanoorder"],
 +    cflags: [
 +        "-Wall",
 +        "-Werror",
@@ -5270,7 +5271,7 @@ index 0f747c9a45c..5d79783bbd9 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +523,6 @@ prebuilt_etc {
+@@ -340,18 +524,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -5289,7 +5290,7 @@ index 0f747c9a45c..5d79783bbd9 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +559,6 @@ prebuilt_etc {
+@@ -388,12 +560,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -5302,7 +5303,7 @@ index 0f747c9a45c..5d79783bbd9 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +588,27 @@ prebuilt_etc {
+@@ -423,7 +589,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -5331,7 +5332,7 @@ index 0f747c9a45c..5d79783bbd9 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +695,13 @@ prebuilt_etc {
+@@ -510,6 +696,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -5345,7 +5346,7 @@ index 0f747c9a45c..5d79783bbd9 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +735,12 @@ prebuilt_etc {
+@@ -543,7 +736,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -5359,7 +5360,7 @@ index 0f747c9a45c..5d79783bbd9 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +755,32 @@ prebuilt_etc {
+@@ -558,6 +756,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -5392,7 +5393,7 @@ index 0f747c9a45c..5d79783bbd9 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -573,5 +796,419 @@ filegroup {
+@@ -573,5 +797,419 @@ filegroup {
          "FakeJNI.cpp",
          "NanoJson.cpp",
          "NanoI18n.cpp",
@@ -6304,6 +6305,123 @@ index 0000000..b2e868b
 +}
 +
 +}  // namespace nanoabxy
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoAdbHold.h b/frameworks/base/cmds/gammaos-nano/NanoAdbHold.h
+new file mode 100644
+index 00000000000..aa3f98f9239
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoAdbHold.h
+@@ -0,0 +1,111 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Allowing a computer's adb key without the pop-up: Volume Up and Volume Down held for five seconds
++// while the key waits (thimsy-os OWNER_DECISIONS_45.md lockdown58-2). For a device whose screen or
++// menu doesn't work; the Nano pop-up is the ordinary way. nano-rescue watches the keys and orders the
++// approval (NanoOrder.h, adb_approve) of the key system_server says is waiting
++// (sys.thimsy.adb.pending, a fingerprint); AdbDebuggingManager approves that key and no other.
++//
++// Only the device's own keys count. A key from a USB or Bluetooth device could be the very computer
++// that asks, and one from a virtual device a program. Pure (the clock passed in): the host tests run it.
++#pragma once
++
++#include <stdint.h>
++
++#include <algorithm>
++#include <initializer_list>
++#include <map>
++#include <string>
++#include <string_view>
++#include <utility>
++
++namespace nanoadbhold {
++
++inline constexpr int64_t kHoldMs = 5000;
++inline constexpr int kVolumeDown = 114, kVolumeUp = 115;   // linux/input-event-codes.h
++inline constexpr uint16_t kBusUsb = 0x03, kBusBluetooth = 0x05, kBusVirtual = 0x06;   // linux/input.h
++
++// Whether an input device is one of the device's own: its bus (EVIOCGID), and the real path of
++// /sys/class/input/<event>. A program's (uinput) is under /devices/virtual/ whatever bus it claims, a
++// USB device's under a USB device. No path: not ours.
++inline bool ownDevice(uint16_t bus, std::string_view sysfs) {
++    if (bus == kBusUsb || bus == kBusBluetooth || bus == kBusVirtual) return false;
++    if (sysfs.substr(0, 13) != "/sys/devices/") return false;
++    for (std::string_view no : {"/devices/virtual/", "/usb", "/bluetooth/"}) {
++        if (sysfs.find(no) != std::string_view::npos) return false;
++    }
++    return true;
++}
++
++class Hold {
++public:
++    // The key that waits (its fingerprint), "" when none does. A new one starts the five seconds
++    // again, and is not approved by the hold that approved another.
++    void waiting(const std::string& fingerprint, int64_t nowMs) {
++        if (fingerprint == mWaiting) return;
++        mWaiting = fingerprint;
++        mWaitingMs = nowMs;
++    }
++
++    // A key event of an own device. Repeats change nothing.
++    void key(int fd, int code, int value, int64_t nowMs) {
++        if (code != kVolumeDown && code != kVolumeUp) return;
++        if (value == 0) {
++            mDown.erase({code, fd});
++        } else if (value == 1) {
++            mDown.insert({{code, fd}, nowMs});
++        }
++        if (!both()) mUsed = false;
++    }
++
++    // The device went, or its events were lost: what it held is not known any more.
++    void forget(int fd) {
++        mDown.erase({kVolumeDown, fd});
++        mDown.erase({kVolumeUp, fd});
++        if (!both()) mUsed = false;
++    }
++
++    // Look again soon: both are held and a key waits.
++    bool active() const { return !mWaiting.empty() && !mUsed && both(); }
++
++    // The key to approve now, "" for none. Once a hold.
++    std::string due(int64_t nowMs) {
++        if (!active()) return "";
++        const int64_t since = std::max(mWaitingMs, std::max(downMs(kVolumeDown), downMs(kVolumeUp)));
++        if (nowMs - since < kHoldMs) return "";
++        mUsed = true;
++        return mWaiting;
++    }
++
++private:
++    // Since when CODE is held, by whichever device holds it longest; -1 when none does.
++    int64_t downMs(int code) const {
++        int64_t since = -1;
++        for (const auto& [k, ms] : mDown) {
++            if (k.first == code && (since < 0 || ms < since)) since = ms;
++        }
++        return since;
++    }
++    bool both() const { return downMs(kVolumeDown) >= 0 && downMs(kVolumeUp) >= 0; }
++
++    std::map<std::pair<int, int>, int64_t> mDown;   // (key code, fd) -> when
++    std::string mWaiting;
++    int64_t mWaitingMs = 0;
++    bool mUsed = false;
++};
++
++}  // namespace nanoadbhold
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
 index 00000000000..20eab5552d4
@@ -128787,7 +128905,7 @@ index 7482c3c0a69..490daed4edf 100644
  - Theme is latched at startup for asset/model coherence; live switching is only safe
    through the settings hook that re-ensures assets and resets to root.
 diff --git a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
-index 41e93d385af..495aa0814aa 100644
+index 41e93d385af..37f39d0e29b 100644
 --- a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
 +++ b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
 @@ -123,7 +123,7 @@ on property:sys.gammaos.nano.app_launched=1 && property:init.svc.gammaos-nano=st
@@ -128810,7 +128928,7 @@ index 41e93d385af..495aa0814aa 100644
  # vendor audio HAL never re-powers it -> the whole system is silent after setup (a reboot
  # "fixes" it). Keeping the amp warm through the setup idle fixes it without holding card0.
  # init-side (not nano-side) so it runs regardless of nano's render mode; device-agnostic glob
-@@ -252,11 +252,114 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
+@@ -252,11 +252,115 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
  on property:init.svc.gammaos-nano=running
      start joypad_uevent_fixup
  
@@ -128898,7 +129016,8 @@ index 41e93d385af..495aa0814aa 100644
 +service nano-rescue /system/bin/nano-rescue
 +    user root
 +    group root graphics input readproc package_info system
-+    capabilities SYS_NICE IPC_LOCK KILL
++    # CHOWN and DAC_OVERRIDE: an order (NanoOrder.h) written into system's own folder.
++    capabilities SYS_NICE IPC_LOCK KILL CHOWN DAC_OVERRIDE
 +    ioprio rt 0
 +    rlimit rtprio 99 99
 +    rlimit memlock 134217728 134217728
@@ -128925,7 +129044,7 @@ index 41e93d385af..495aa0814aa 100644
  
  # GammaOS Nano: universal FIXED_PERFORMANCE power-mode hint while the overlay UI
  # is up, released when an app takes the foreground. nano flips
-@@ -320,3 +423,85 @@ on property:sys.gammaos.nano.dowake=1
+@@ -320,3 +424,85 @@ on property:sys.gammaos.nano.dowake=1
  on property:sys.gammaos.nano.park_restart=1
      setprop sys.gammaos.nano.park_restart 0
      restart gammaos-nano
@@ -214006,10 +214125,10 @@ index dfca568..e7e8aee 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 0000000..b6bedd4
+index 00000000000..37d9b49bb81
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,1066 @@
+@@ -0,0 +1,1112 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -214042,6 +214161,7 @@ index 0000000..b6bedd4
 +//   - Env: system properties, the heartbeat, /proc.
 +//   - Input: every evdev device, unswapped to the buttons' prints (NanoAbxy.h), decoded by
 +//     NanoRescueInput.h; the function button's hold with a ping of system_server.
++//   - A computer's adb key without the pop-up: Volume Up and Down held (NanoAdbHold.h).
 +//   - Actions: thimsy_app_control (NanoAppSuspendClient.h, bounded waits), SIGKILL of the package's
 +//     own processes (NanoRescueProcs.h) only when a close gets no answer, init's sys.powerctl and
 +//     ctl.restart.
@@ -214055,6 +214175,7 @@ index 0000000..b6bedd4
 +#include <dirent.h>
 +#include <errno.h>
 +#include <fcntl.h>
++#include <limits.h>
 +#include <linux/input.h>
 +#include <sched.h>
 +#include <signal.h>
@@ -214082,6 +214203,7 @@ index 0000000..b6bedd4
 +#include <sstream>
 +#include <string>
 +#include <thread>
++#include <utility>
 +#include <vector>
 +
 +#define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_
@@ -214102,6 +214224,7 @@ index 0000000..b6bedd4
 +#include FT_FREETYPE_H
 +
 +#include "NanoAbxy.h"
++#include "NanoAdbHold.h"
 +#include "NanoAppSuspendClient.h"
 +#include "NanoBidi.h"
 +#include "NanoDeviceKeys.h"
@@ -214112,6 +214235,7 @@ index 0000000..b6bedd4
 +#include "NanoRescueInput.h"
 +#include "NanoRescueProcs.h"
 +#include "NanoRescueShm.h"
++#include "order/NanoOrder.h"
 +
 +using namespace android;
 +using android::base::GetProperty;
@@ -214857,6 +214981,11 @@ index 0000000..b6bedd4
 +        }
 +    }
 +
++    // One of the device's own keys (nanoadbhold::ownDevice), looked up at open.
++    bool own(int fd) const { return mOwn.count(fd) != 0; }
++    // A device closed since the last call: what it held is over.
++    std::vector<int> takeClosed() { return std::exchange(mClosed, {}); }
++
 +    void closeFd(int fd) {
 +        for (auto it = mByName.begin(); it != mByName.end(); ++it) {
 +            if (it->second == fd) {
@@ -214889,6 +215018,11 @@ index 0000000..b6bedd4
 +        ev.data.fd = fd;
 +        epoll_ctl(mEp, EPOLL_CTL_ADD, fd, &ev);
 +        mByName[name] = fd;
++        input_id id{};
++        char real[PATH_MAX];
++        if (ioctl(fd, EVIOCGID, &id) == 0 && realpath(("/sys/class/input/" + name).c_str(), real) != nullptr &&
++            nanoadbhold::ownDevice(id.bustype, real))
++            mOwn.insert(fd);
 +    }
 +
 +    void close1(const std::string& name) {
@@ -214898,6 +215032,8 @@ index 0000000..b6bedd4
 +        mDecoder.forget(it->second);
 +        nanoabxy::forget(it->second);
 +        mPlayer.erase(it->second);
++        mOwn.erase(it->second);
++        mClosed.push_back(it->second);
 +        close(it->second);
 +        mByName.erase(it);
 +    }
@@ -214906,6 +215042,8 @@ index 0000000..b6bedd4
 +    nanorescueinput::Decoder& mDecoder;
 +    int mInotify = -1;
 +    std::map<std::string, int> mByName;
++    std::set<int> mOwn;
++    std::vector<int> mClosed;
 +    std::map<int, int> mPlayer;   // fd -> player (nanoabxy::playerOfFd), at open
 +};
 +
@@ -214950,6 +215088,22 @@ index 0000000..b6bedd4
 +    sched_param sp{};
 +    sp.sched_priority = 4;   // above the overlay's render thread (2), its input thread and ours (3)
 +    if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) ALOGW("SCHED_FIFO: %s", strerror(errno));
++}
++
++// The computer's key that waits for its approval; a fingerprint, set by system_server.
++std::string waitingAdbKey() { return GetProperty("sys.thimsy.adb.pending", ""); }
++
++void approveAdbKey(const std::string& fingerprint) {
++    nanoorder::Order order;
++    order.verb = nanoorder::kAdbApprove;
++    order.args = {fingerprint};
++    const std::string sent = nanoorder::send(order);
++    if (sent.empty()) {
++        ALOGE("adb: could not write the order to allow the waiting key");
++        return;
++    }
++    ALOGI("adb: both volume keys were held: asking to allow the waiting key");
++    setProp("sys.thimsy.adb.approve", sent.c_str());
 +}
 +
 +}  // namespace
@@ -214999,6 +215153,8 @@ index 0000000..b6bedd4
 +    Devices devices(ep, decoder);
 +    devices.openAll();
 +    devices.watchHotplug();
++    nanoadbhold::Hold adbHold;
++    adbHold.waiting(waitingAdbKey(), monoMs());
 +
 +    std::thread(propertyWatcher, propFd).detach();
 +    std::thread(pingWatcher, &inputState, &decoder, &decoderLock).detach();
@@ -215015,7 +215171,7 @@ index 0000000..b6bedd4
 +            std::lock_guard<std::mutex> lk(decoderLock);
 +            held = decoder.functionHeld();
 +        }
-+        const int timeout = (core.wantsTick() || held) ? (int)nanorescuecore::kTickMs : 1000;
++        const int timeout = (core.wantsTick() || held || adbHold.active()) ? (int)nanorescuecore::kTickMs : 1000;
 +        const int n = epoll_wait(ep, evs, 16, timeout);
 +        const int64_t now = monoMs();
 +        for (int i = 0; i < n; i++) {
@@ -215023,6 +215179,7 @@ index 0000000..b6bedd4
 +            if (fd == propFd) {
 +                uint64_t v;
 +                if (::read(propFd, &v, sizeof(v)) < 0) {}
++                adbHold.waiting(waitingAdbKey(), now);
 +                continue;
 +            }
 +            if (devices.isInotify(fd)) {
@@ -215034,6 +215191,12 @@ index 0000000..b6bedd4
 +            if (r < 0 && errno == ENODEV) {
 +                devices.closeFd(fd);
 +                continue;
++            }
++            if (devices.own(fd)) {
++                for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
++                    if (ie[k].type == EV_KEY) adbHold.key(fd, ie[k].code, ie[k].value, now);
++                    else if (ie[k].type == EV_SYN && ie[k].code == SYN_DROPPED) adbHold.forget(fd);
++                }
 +            }
 +            if (!devices.menuAllowed(fd)) continue;   // player 2..16 / raw pad: read and discarded
 +            for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
@@ -215053,6 +215216,8 @@ index 0000000..b6bedd4
 +                    core.key(*key);
 +            }
 +        }
++        for (int closed : devices.takeClosed()) adbHold.forget(closed);
++        if (const std::string key = adbHold.due(now); !key.empty()) approveAdbKey(key);
 +        // The hold, for the no-summon take-over.
 +        {
 +            std::lock_guard<std::mutex> lk(decoderLock);
@@ -234460,6 +234625,155 @@ index 00000000000..951c97497b6
 +TEST(DsScreenLayout, FitOneNoSurface) {
 +    const Rect r = fitOne(0, 0);
 +    EXPECT_LE(r.w, 0.0f);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAdbHold_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAdbHold_test.cpp
+new file mode 100644
+index 00000000000..e6c09becf39
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAdbHold_test.cpp
+@@ -0,0 +1,143 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Volume Up and Volume Down held for five seconds allow the waiting adb key (NanoAdbHold.h).
++
++#include "NanoAdbHold.h"
++
++#include <gtest/gtest.h>
++
++using namespace nanoadbhold;
++
++namespace {
++const std::string kKey = "AA:BB", kOther = "CC:DD";
++}
++
++TEST(NanoAdbHold, BothKeysForFiveSecondsApproveTheWaitingKeyOnce) {
++    Hold h;
++    h.waiting(kKey, 1000);
++    h.key(3, kVolumeUp, 1, 2000);
++    EXPECT_FALSE(h.active());
++    h.key(3, kVolumeDown, 1, 2500);
++    EXPECT_TRUE(h.active());
++    EXPECT_EQ(h.due(7499), "");
++    EXPECT_EQ(h.due(7500), kKey);
++    EXPECT_EQ(h.due(7600), "");
++    EXPECT_FALSE(h.active());
++}
++
++TEST(NanoAdbHold, AShortHoldApprovesNothing) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 100);
++    h.key(3, kVolumeDown, 1, 100);
++    h.key(3, kVolumeUp, 0, 5000);
++    EXPECT_EQ(h.due(6000), "");
++    h.key(3, kVolumeUp, 1, 6000);
++    EXPECT_EQ(h.due(10999), "");
++    EXPECT_EQ(h.due(11000), kKey);
++}
++
++TEST(NanoAdbHold, OneKeyAloneApprovesNothing) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(4, kVolumeUp, 1, 0);
++    EXPECT_EQ(h.due(60000), "");
++}
++
++TEST(NanoAdbHold, TheTwoKeysMayBeOnTwoDevices) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(4, kVolumeDown, 1, 0);
++    EXPECT_EQ(h.due(5000), kKey);
++}
++
++TEST(NanoAdbHold, AHoldBeforeTheKeyWaitedCountsFromTheKey) {
++    Hold h;
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(3, kVolumeDown, 1, 0);
++    EXPECT_EQ(h.due(60000), "");
++    h.waiting(kKey, 60000);
++    EXPECT_EQ(h.due(64999), "");
++    EXPECT_EQ(h.due(65000), kKey);
++}
++
++TEST(NanoAdbHold, AnotherKeyStartsTheTimeAgain) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(3, kVolumeDown, 1, 0);
++    h.waiting(kOther, 4900);
++    EXPECT_EQ(h.due(5000), "");
++    EXPECT_EQ(h.due(9900), kOther);
++}
++
++TEST(NanoAdbHold, OneHoldNeverApprovesTwoKeys) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(3, kVolumeDown, 1, 0);
++    EXPECT_EQ(h.due(5000), kKey);
++    h.waiting(kOther, 5100);
++    EXPECT_EQ(h.due(60000), "");
++    h.key(3, kVolumeUp, 0, 60000);
++    h.key(3, kVolumeUp, 1, 60001);
++    EXPECT_EQ(h.due(65001), kOther);
++}
++
++TEST(NanoAdbHold, NoKeyWaitsAnyMore) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(3, kVolumeDown, 1, 0);
++    h.waiting("", 3000);
++    EXPECT_EQ(h.due(10000), "");
++}
++
++TEST(NanoAdbHold, ADeviceThatGoesOrLosesEventsHoldsNothing) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(3, kVolumeDown, 1, 0);
++    h.forget(3);
++    EXPECT_EQ(h.due(10000), "");
++}
++
++TEST(NanoAdbHold, OtherKeysAndRepeatsChangeNothing) {
++    Hold h;
++    h.waiting(kKey, 0);
++    h.key(3, kVolumeUp, 1, 0);
++    h.key(3, kVolumeDown, 1, 0);
++    h.key(3, 116, 1, 100);
++    h.key(3, kVolumeUp, 2, 4000);
++    EXPECT_EQ(h.due(5000), kKey);
++}
++
++TEST(NanoAdbHold, OnlyTheDevicesOwnKeysCount) {
++    const char* own = "/sys/devices/platform/gpio-keys/input/input2/event2";
++    EXPECT_TRUE(ownDevice(0x19, own));                 // BUS_HOST
++    EXPECT_TRUE(ownDevice(0, own));                    // a driver that names no bus
++    EXPECT_FALSE(ownDevice(kBusVirtual, own));
++    EXPECT_FALSE(ownDevice(kBusUsb, own));
++    EXPECT_FALSE(ownDevice(kBusBluetooth, own));
++    EXPECT_FALSE(ownDevice(0x19, "/sys/devices/virtual/input/input9/event9"));   // a program's, whatever it claims
++    EXPECT_FALSE(ownDevice(0x19, "/sys/devices/platform/soc/dwc3/xhci-hcd.0/usb1/1-1/1-1:1.0/input/input5/event5"));
++    EXPECT_FALSE(ownDevice(0x19, "/sys/devices/platform/uart/bluetooth/hci0/hci0:11/input7/event7"));
++    EXPECT_FALSE(ownDevice(0x19, ""));
++    EXPECT_FALSE(ownDevice(0x19, "/data/local/tmp/event2"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
@@ -275036,21 +275350,50 @@ index 915f16a5d37..efcd8f56f67 100644
                          return;
                      case OP_LEGACY_STORAGE:
 diff --git a/frameworks/base/services/core/java/com/android/server/adb/AdbDebuggingManager.java b/frameworks/base/services/core/java/com/android/server/adb/AdbDebuggingManager.java
-index 34c3d7ec843..f0053c50b3b 100644
+index 34c3d7ec843..2e07b9af6b3 100644
 --- a/frameworks/base/services/core/java/com/android/server/adb/AdbDebuggingManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/adb/AdbDebuggingManager.java
-@@ -82,6 +82,10 @@ import com.android.internal.util.dump.DualDumpOutputStream;
+@@ -44,6 +44,9 @@ import android.debug.AdbProtoEnums;
+ import android.debug.AdbTransportType;
+ import android.debug.IAdbTransport;
+ import android.debug.PairDevice;
++import android.hardware.usb.UsbManager;
++import android.media.AudioManager;
++import android.media.ToneGenerator;
+ import android.net.ConnectivityManager;
+ import android.net.LocalSocket;
+ import android.net.LocalSocketAddress;
+@@ -65,6 +68,8 @@ import android.os.SystemProperties;
+ import android.os.SystemService;
+ import android.os.UserHandle;
+ import android.os.UserManager;
++import android.os.VibrationEffect;
++import android.os.Vibrator;
+ import android.provider.Settings;
+ import android.service.adb.AdbDebuggingManagerProto;
+ import android.text.TextUtils;
+@@ -75,6 +80,8 @@ import android.util.Xml;
+ 
+ import com.android.internal.R;
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.internal.gammaos.NanoOrder;
++import com.android.internal.gammaos.NanoOrderCodec;
+ import com.android.internal.messages.nano.SystemMessageProto.SystemMessage;
+ import com.android.internal.util.FrameworkStatsLog;
+ import com.android.internal.util.XmlUtils;
+@@ -82,6 +89,11 @@ import com.android.internal.util.dump.DualDumpOutputStream;
  import com.android.modules.utils.TypedXmlPullParser;
  import com.android.modules.utils.TypedXmlSerializer;
  import com.android.server.FgThread;
 +import com.android.server.LocalServices;
 +import com.android.server.gammaos.NanoProcessGuard;
++import com.android.server.gammaos.ThimsyAdbWait;
 +import com.android.server.gammaos.ThimsyPromptCodec;
 +import com.android.server.gammaos.ThimsyPromptInternal;
  
  import org.xmlpull.v1.XmlPullParser;
  import org.xmlpull.v1.XmlPullParserException;
-@@ -102,6 +106,7 @@ import java.util.Arrays;
+@@ -102,6 +114,7 @@ import java.util.Arrays;
  import java.util.HashMap;
  import java.util.HashSet;
  import java.util.Iterator;
@@ -275058,7 +275401,7 @@ index 34c3d7ec843..f0053c50b3b 100644
  import java.util.List;
  import java.util.Map;
  import java.util.Set;
-@@ -1521,6 +1526,30 @@ public class AdbDebuggingManager {
+@@ -1521,6 +1534,30 @@ public class AdbDebuggingManager {
      }
  
      private void startConfirmationForNetwork(String ssid, String bssid) {
@@ -275089,40 +275432,138 @@ index 34c3d7ec843..f0053c50b3b 100644
          List<Map.Entry<String, String>> extras = new ArrayList<Map.Entry<String, String>>();
          extras.add(new AbstractMap.SimpleEntry<String, String>("ssid", ssid));
          extras.add(new AbstractMap.SimpleEntry<String, String>("bssid", bssid));
-@@ -1539,6 +1568,38 @@ public class AdbDebuggingManager {
+@@ -1538,7 +1575,136 @@ public class AdbDebuggingManager {
+                 + componentString + " as an Activity or a Service");
      }
  
-     private void startConfirmationForKey(String key, String fingerprints) {
-+        // Thimsy: Nano mode has no SystemUI. Nano shows the pop-up instead. Without Nano's pop-ups
-+        // the key is refused at once, as if Deny was pressed: adbd holds back every later key
-+        // until this one is answered (nano_systemui_plan.md 5.2, 5.3).
-+        if (NanoProcessGuard.nanoMode()) {
-+            final ThimsyPromptInternal prompt =
-+                    LocalServices.getService(ThimsyPromptInternal.class);
-+            if (prompt == null || !prompt.isActive()) {
-+                Slog.i(TAG, "GammaOS Nano: no pop-up for a new USB debugging key; not allowed");
++    // Thimsy: the key that waits for its approval in Nano mode; mHandler's thread only.
++    private ThimsyAdbWait mNanoWait;
++    private static final String PROP_NANO_PENDING = "sys.thimsy.adb.pending";
++    private static final String PROP_NANO_APPROVE = "sys.thimsy.adb.approve";
++
++    /**
++     * Thimsy: one look at a waiting key, on mHandler, and again until it is answered. The pop-up is
++     * asked for as soon as Nano's pop-ups can be; meanwhile, and beside it, an order from nano-rescue
++     * (both volume keys held on the device itself) allows this key and no other, on the cable only.
++     * Without either way the key is refused: adbd holds back every later key until then.
++     */
++    private void lookAtNanoWait(String key, String fingerprints, ThimsyAdbWait wait) {
++        if (wait != mNanoWait) return;   // a newer key's looks go on
++        final ThimsyPromptInternal prompt = LocalServices.getService(ThimsyPromptInternal.class);
++        final long now = SystemClock.elapsedRealtime();
++        final ThimsyAdbWait.Step step = fingerprints.equals(mFingerprints)
++                ? wait.next(now, nanoKeyOnCable(), prompt != null && prompt.isActive(),
++                        takeNanoApproval())
++                : ThimsyAdbWait.Step.DONE;
++        final String offered = step == ThimsyAdbWait.Step.DONE ? "" : wait.offered(now);
++        if (!offered.equals(SystemProperties.get(PROP_NANO_PENDING, ""))) {
++            SystemProperties.set(PROP_NANO_PENDING, offered);
++        }
++        switch (step) {
++            case APPROVE:
++                Slog.i(TAG, "GammaOS Nano: the volume keys allowed the waiting USB debugging key");
++                allowDebugging(true, key);
++                // Its answer comes after wait's end and is not passed on.
++                if (prompt != null && mNanoPromptId >= 0) {
++                    prompt.cancel(mNanoPromptId, "allowed with the volume keys");
++                }
++                nanoApprovalFeedback();
++                return;
++            case REFUSE:
++                Slog.i(TAG, "GammaOS Nano: no way to ask about a new USB debugging key; not allowed");
 +                denyDebugging();
 +                return;
++            case DONE:
++                return;
++            case ASK:
++                askNanoAboutKey(prompt, key, fingerprints, wait);
++                break;
++            default:
++                break;
++        }
++        mHandler.postDelayed(() -> lookAtNanoWait(key, fingerprints, wait), ThimsyAdbWait.LOOK_MS);
++    }
++
++    private long mNanoPromptId = -1;   // mNanoWait's pop-up
++
++    private void askNanoAboutKey(ThimsyPromptInternal prompt, String key, String fingerprints,
++            ThimsyAdbWait wait) {
++        final Map<String, String> args = new LinkedHashMap<>();
++        args.put("fingerprint", fingerprints);
++        mNanoPromptId = prompt.request(ThimsyPromptCodec.TYPE_ADB_USB, args, true,
++                (id, allowed, always, reason) -> mHandler.post(() -> {
++                    // adbd's OK and NO carry no key: they answer whichever request adbd has
++                    // out. A pop-up a newer one replaced says nothing (adbd forgot it), and
++                    // one for another key than adbd's current one says nothing either.
++                    if ("SUPERSEDED".equals(reason) || !fingerprints.equals(mFingerprints)) {
++                        return;
++                    }
++                    if (!wait.end()) return;   // the volume keys were first, or a newer key came
++                    SystemProperties.set(PROP_NANO_PENDING, "");
++                    if (allowed) {
++                        allowDebugging(always, key);
++                    } else if (mThread != null) {
++                        Slog.w(TAG, "Denying adb confirmation");
++                        mThread.sendResponse("NO");
++                        mHandler.logAdbConnectionChanged(null, AdbProtoEnums.USER_DENIED,
++                                false);
++                    }
++                }));
++    }
++
++    /** Thimsy: the fingerprint an order from nano-rescue allows, or null. */
++    private static String takeNanoApproval() {
++        final String value = SystemProperties.get(PROP_NANO_APPROVE, "");
++        if (value.isEmpty()) return null;
++        SystemProperties.set(PROP_NANO_APPROVE, "");
++        final List<String> order = NanoOrder.take(value, NanoOrderCodec.ADB_APPROVE);
++        return order != null && order.size() == 1 ? order.get(0) : null;
++    }
++
++    private boolean nanoKeyOnCable() {
++        final Intent usb = mContext.registerReceiver(null,
++                new IntentFilter(UsbManager.ACTION_USB_STATE));   // sticky
++        return usb != null && ThimsyAdbWait.onCable(
++                usb.getBooleanExtra(UsbManager.USB_CONNECTED, false),
++                usb.getBooleanExtra(UsbManager.USB_FUNCTION_ADB, false),
++                SystemProperties.get("service.adb.listen_addrs", ""),
++                SystemProperties.get("service.adb.tcp.port", ""),
++                SystemProperties.get("persist.adb.tcp.port", ""));
++    }
++
++    /** Thimsy: a buzz and a tone, for whoever holds the keys of a device with a dark screen. */
++    private void nanoApprovalFeedback() {
++        new Thread(() -> {
++            try {
++                final Vibrator vibrator = mContext.getSystemService(Vibrator.class);
++                if (vibrator != null && vibrator.hasVibrator()) {
++                    vibrator.vibrate(VibrationEffect.createOneShot(400,
++                            VibrationEffect.DEFAULT_AMPLITUDE));
++                }
++            } catch (RuntimeException e) {
++                Slog.w(TAG, "no buzz: " + e);
 +            }
-+            final Map<String, String> args = new LinkedHashMap<>();
-+            args.put("fingerprint", fingerprints);
-+            prompt.request(ThimsyPromptCodec.TYPE_ADB_USB, args, true,
-+                    (id, allowed, always, reason) -> mHandler.post(() -> {
-+                        // adbd's OK and NO carry no key: they answer whichever request adbd has
-+                        // out. A pop-up a newer one replaced says nothing (adbd forgot it), and
-+                        // one for another key than adbd's current one says nothing either.
-+                        if ("SUPERSEDED".equals(reason) || !fingerprints.equals(mFingerprints)) {
-+                            return;
-+                        }
-+                        if (allowed) {
-+                            allowDebugging(always, key);
-+                        } else if (mThread != null) {
-+                            Slog.w(TAG, "Denying adb confirmation");
-+                            mThread.sendResponse("NO");
-+                            mHandler.logAdbConnectionChanged(null, AdbProtoEnums.USER_DENIED,
-+                                    false);
-+                        }
-+                    }));
++            ToneGenerator tone = null;
++            try {
++                tone = new ToneGenerator(AudioManager.STREAM_SYSTEM, ToneGenerator.MAX_VOLUME);
++                tone.startTone(ToneGenerator.TONE_PROP_ACK);
++                SystemClock.sleep(600);
++            } catch (RuntimeException e) {
++                Slog.w(TAG, "no tone: " + e);
++            } finally {
++                if (tone != null) tone.release();
++            }
++        }, "adb-allowed").start();
++    }
++
+     private void startConfirmationForKey(String key, String fingerprints) {
++        // Thimsy: Nano mode has no SystemUI. Nano shows the pop-up instead
++        // (nano_systemui_plan.md 5.2, 5.3), and the volume keys can allow a key on the cable.
++        if (NanoProcessGuard.nanoMode()) {
++            if (mNanoWait != null) mNanoWait.end();
++            mNanoPromptId = -1;
++            mNanoWait = new ThimsyAdbWait(fingerprints, SystemClock.elapsedRealtime());
++            lookAtNanoWait(key, fingerprints, mNanoWait);
 +            return;
 +        }
          List<Map.Entry<String, String>> extras = new ArrayList<Map.Entry<String, String>>();
@@ -283030,6 +283471,122 @@ index 00000000000..fbfab105277
 +        return true;
 +    }
 +}
+diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyAdbWait.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyAdbWait.java
+new file mode 100644
+index 00000000000..c21e59b8faa
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyAdbWait.java
+@@ -0,0 +1,110 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.gammaos;
++
++/**
++ * One computer's adb key waiting for its approval in Nano mode (AdbDebuggingManager). There are two
++ * ways to allow it: Nano's pop-up, and, for a device whose screen or menu doesn't work, Volume Up and
++ * Volume Down held for five seconds (nano-rescue, NanoAdbHold.h), which only a key on the USB cable
++ * takes. This class decides and holds no Android types, so the host tests run it.
++ */
++public final class ThimsyAdbWait {
++    /** adbd holds back every later key until this one is answered, so no wait is longer. */
++    public static final long LIMIT_MS = 60_000;
++    /** How often to look for the order and at the cable. */
++    public static final long LOOK_MS = 500;
++    /** The news that the cable is in may come a little after its key. */
++    public static final long CABLE_NEWS_MS = 3_000;
++
++    /** What to do now. */
++    public enum Step {
++        /** Look again in LOOK_MS. */
++        WAIT,
++        /** Show the pop-up now, then look again. */
++        ASK,
++        /** Allow the key, and remember it. */
++        APPROVE,
++        /** Refuse the key. */
++        REFUSE,
++        /** Nothing more to look for: it was answered, or the pop-up alone answers it. */
++        DONE
++    }
++
++    private final String mFingerprint;
++    private final long mSinceMs;
++    private boolean mAsked;
++    private boolean mEnded;
++    private boolean mCable;       // at the last look
++    private boolean mCableLeft;   // it was in, and went: a key asked for on another cable is another wait
++
++    public ThimsyAdbWait(String fingerprint, long nowMs) {
++        mFingerprint = fingerprint;
++        mSinceMs = nowMs;
++    }
++
++    /**
++     * Whether a key asked for now can only have come over the cable: USB is connected with adb on
++     * it, and adbd listens on no network port (its message names no transport). ports are
++     * service.adb.listen_addrs, service.adb.tcp.port and persist.adb.tcp.port. Wireless debugging
++     * doesn't count: it takes a paired key or none, and never asks.
++     */
++    public static boolean onCable(boolean usbConnected, boolean adbOnUsb, String... ports) {
++        if (!usbConnected || !adbOnUsb) return false;
++        for (String p : ports) {
++            if (p != null && !p.isEmpty() && !"0".equals(p) && !"-1".equals(p)) return false;
++        }
++        return true;
++    }
++
++    /**
++     * What to do. cable is onCable now, popUps whether Nano's pop-ups can be asked, ordered the
++     * fingerprint an order (NanoOrder) just taken allows, or null.
++     */
++    public Step next(long nowMs, boolean cable, boolean popUps, String ordered) {
++        if (mEnded) return Step.DONE;
++        if (mCable && !cable) mCableLeft = true;
++        mCable = cable;
++        if (holdAllowed(nowMs) && mFingerprint.equals(ordered)) {
++            mEnded = true;
++            return Step.APPROVE;
++        }
++        if (popUps && !mAsked) {
++            mAsked = true;
++            return Step.ASK;
++        }
++        if (holdAllowed(nowMs) || (!mCableLeft && nowMs - mSinceMs < CABLE_NEWS_MS)) return Step.WAIT;
++        if (mAsked) return Step.DONE;
++        mEnded = true;
++        return Step.REFUSE;
++    }
++
++    /** What sys.thimsy.adb.pending holds now: the fingerprint while the held keys may allow it. */
++    public String offered(long nowMs) {
++        return holdAllowed(nowMs) ? mFingerprint : "";
++    }
++
++    /** The pop-up answered, or a newer key took this one's place. False when it had ended already. */
++    public boolean end() {
++        final boolean first = !mEnded;
++        mEnded = true;
++        return first;
++    }
++
++    private boolean holdAllowed(long nowMs) {
++        return !mEnded && mCable && !mCableLeft && nowMs >= mSinceMs && nowMs - mSinceMs < LIMIT_MS;
++    }
++}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptCodec.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptCodec.java
 new file mode 100644
 index 00000000000..b0cb827ec49
@@ -284868,7 +285425,7 @@ index 45bf473db69..608dc506d94 100644
  
      @NonNull
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 0d7e69d..15ec4ce 100644
+index 0d7e69d0a6b..c3f306fb25d 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 @@ -252,6 +252,7 @@ import com.android.server.wallpaper.WallpaperManagerInternal;
@@ -286274,7 +286831,20 @@ index 0d7e69d..15ec4ce 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -4646,21 +5743,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3616,6 +4713,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 new TwoKeysCombinationRule(KEYCODE_VOLUME_DOWN, KEYCODE_VOLUME_UP) {
+                     @Override
+                     boolean preCondition() {
++                        // Thimsy: while a computer's adb key waits, this hold is its approval
++                        // (nano-rescue, NanoAdbHold.h) and turns no accessibility feature on.
++                        if (!android.os.SystemProperties.get("sys.thimsy.adb.pending", "")
++                                .isEmpty()) {
++                            return false;
++                        }
+                         return mAccessibilityShortcutController
+                                 .isAccessibilityShortcutAvailable(isKeyguardLocked());
+                     }
+@@ -4646,21 +5749,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -286297,7 +286867,7 @@ index 0d7e69d..15ec4ce 100644
              }
          }
  
-@@ -4702,10 +5785,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +5791,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
  
          // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
@@ -286311,7 +286881,7 @@ index 0d7e69d..15ec4ce 100644
                      // With BACK physically down, synthesize a single SELECT-down once per combo
                      if (!mRetroarchSelectDown) {
                      if (event.getDeviceId() != mBackDeviceId) {
-@@ -5401,27 +6486,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +6492,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -286345,7 +286915,7 @@ index 0d7e69d..15ec4ce 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +6643,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +6649,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -286373,7 +286943,7 @@ index 0d7e69d..15ec4ce 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +6809,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +6815,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -286465,7 +287035,7 @@ index 0d7e69d..15ec4ce 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6413,15 +7587,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +7593,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -286481,7 +287051,7 @@ index 0d7e69d..15ec4ce 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6740,6 +7905,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6740,6 +7911,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
@@ -286517,7 +287087,7 @@ index 0d7e69d..15ec4ce 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +7947,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +7953,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -286529,7 +287099,7 @@ index 0d7e69d..15ec4ce 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +7959,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +7965,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -286540,7 +287110,7 @@ index 0d7e69d..15ec4ce 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +7971,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +7977,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -286577,7 +287147,7 @@ index 0d7e69d..15ec4ce 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +7992,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +7998,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -286585,7 +287155,7 @@ index 0d7e69d..15ec4ce 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6868,9 +8036,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8042,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -286961,7 +287531,7 @@ index 0d7e69d..15ec4ce 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8588,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8594,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -286976,7 +287546,7 @@ index 0d7e69d..15ec4ce 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7085,18 +8609,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7085,18 +8615,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      final boolean drmOwnsPanel = android.os.SystemProperties
                              .getBoolean("sys.gammaos.nano.drm_active", false);
                      if (down && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -287002,7 +287572,7 @@ index 0d7e69d..15ec4ce 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8823,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8829,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -287010,7 +287580,7 @@ index 0d7e69d..15ec4ce 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9064,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9070,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -287024,7 +287594,7 @@ index 0d7e69d..15ec4ce 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9434,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9440,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -287039,7 +287609,7 @@ index 0d7e69d..15ec4ce 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8797,6 +10332,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10338,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -287048,7 +287618,7 @@ index 0d7e69d..15ec4ce 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -9913,6 +11450,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11456,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -331849,10 +332419,10 @@ index 00000000000..8f4390765ec
 +}  // namespace android
 diff --git a/system/core/init/app_order_guard_test.cpp b/system/core/init/app_order_guard_test.cpp
 new file mode 100644
-index 00000000000..c4fe5593215
+index 00000000000..dc67c9d705f
 --- /dev/null
 +++ b/system/core/init/app_order_guard_test.cpp
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,358 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -331979,6 +332549,8 @@ index 00000000000..c4fe5593215
 +        "sys.gammaos.ota.prestage",
 +        "sys.gammaos.ota.package",
 +        "persist.gammaos.setupwizard_run",
++        "sys.thimsy.adb.pending",
++        "sys.thimsy.adb.approve",
 +        "sys.powerctl",
 +        "selinux.restorecon_recursive",
 +        "ctl.start$gammaos-ota",
@@ -332889,10 +333461,10 @@ index ce86f930056..7c8c884e647 100644
 +type thimsy_guard_prop, property_type;
 +neverallow { domain -init -vendor_init userdebug_or_eng(`-su') } thimsy_guard_prop:property_service set;
 diff --git a/system/sepolicy/private/property_contexts b/system/sepolicy/private/property_contexts
-index 5866b3f3986..ffd7cac7d42 100644
+index 5866b3f3986..2d1d120a263 100644
 --- a/system/sepolicy/private/property_contexts
 +++ b/system/sepolicy/private/property_contexts
-@@ -1686,9 +1686,32 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
+@@ -1686,9 +1686,34 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
  persist.gammaos.gamepad.act    u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.gamepad.pa     u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.    u:object_r:persist_gammaos_prop:s0  prefix
@@ -332920,6 +333492,8 @@ index 5866b3f3986..ffd7cac7d42 100644
 +sys.gammaos.nano.restart        u:object_r:thimsy_order_prop:s0  exact
 +sys.gammaos.nano.do_launch      u:object_r:thimsy_order_prop:s0  exact
 +sys.gammaos.nano.net_cmd        u:object_r:thimsy_order_prop:s0  exact
++sys.thimsy.adb.pending          u:object_r:thimsy_order_prop:s0  exact
++sys.thimsy.adb.approve          u:object_r:thimsy_order_prop:s0  exact
 +persist.gammaos.setupwizard_run  u:object_r:thimsy_order_prop:s0  exact
 +persist.thimsy.app_orders       u:object_r:thimsy_guard_prop:s0  exact
  sys.gammaos.ota.    u:object_r:gammaosota_prop:s0  prefix

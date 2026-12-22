@@ -5,6 +5,7 @@ changes, from an AOSP tree.
 """
 import os
 import re
+import subprocess
 import unittest
 
 from tests import util
@@ -16,6 +17,10 @@ ADB = "packages/modules/adb"
 BASE_MK = "device/phh/treble/base.mk"
 TV_MK = "device/phh/treble/lineage_tv_arm64_bvN.mk"
 PROP_FILES = (BASE_MK, TV_MK, "device/phh/treble/system.prop", "build/make/target/board/gsi_system_ext.prop")
+NANO = "frameworks/base/cmds/gammaos-nano"
+SERVER = "frameworks/base/services/core/java/com/android/server"
+MANAGER = SERVER + "/adb/AdbDebuggingManager.java"
+WAIT = SERVER + "/gammaos/ThimsyAdbWait.java"
 SETTINGS = "frameworks/base/core/java/android/provider/Settings.java"
 
 
@@ -39,6 +44,72 @@ class OwnDevice(util.TestCase):
         self.assertGreater(len(cases), 14)
         for suite, case in cases:
             self.assertIn(f"[       OK ] {suite}.{case}\n", out)
+
+
+class VolumeKeys(util.TestCase):
+    """A waiting key on the cable, allowed with both volume keys: the two ends' own cases, then the parts
+    between them read from the patch."""
+
+    def text(self, rel):
+        text = arrangement.new_file(guard.patch_text(), rel)
+        if text is None:
+            path = os.path.join(util.AOSP, rel)
+            if not os.path.isfile(path):
+                pad.missing_prerequisite(self, f"the shipped {rel}")
+            text = util.slurp(path, text=True)
+        return text
+
+    def test_the_holds_own_cases_pass(self):
+        patch = guard.patch_text()
+        guard.extract(patch, f"{NANO}/NanoAdbHold.h", self.tmp)
+        text = guard.extract(patch, f"{NANO}/test/unit/NanoAdbHold_test.cpp", self.tmp)
+        out = guard.run_gtest(self, [self.path("NanoAdbHold_test.cpp")], [self.tmp], "adbhold")
+        cases = re.findall(r"^TEST\((\w+), (\w+)\)", text, re.M)
+        self.assertGreater(len(cases), 9)
+        for suite, case in cases:
+            self.assertIn(f"[       OK ] {suite}.{case}\n", out)
+
+    def test_the_waits_own_cases_pass(self):
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac")
+        guard.extract(guard.patch_text(), WAIT, self.tmp)
+        built = subprocess.run([javac, "-Xlint:all", "-Werror", "-encoding", "UTF-8", "-d", self.path("classes"),
+                                os.path.join(util.TESTS, "fixtures/thimsy_adb_wait/AdbWaitCheck.java"),
+                                self.path("ThimsyAdbWait.java")], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        ran = subprocess.run([java, "-cp", self.path("classes"), "AdbWaitCheck"], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("all passed", ran.stdout)
+
+    def test_nano_rescue_feeds_it_the_devices_own_keys_only(self):
+        code = self.text(f"{NANO}/rescue/nano_rescue.cpp")
+        self.assertIn("nanoadbhold::ownDevice(id.bustype, real)", code)
+        loop = code[code.index("int main() {"):]
+        self.assertIn("if (devices.own(fd)) {", loop)
+        self.assertEqual(loop.count("adbHold.key("), 1)
+        # Before the menu's own filter, which drops what isn't player 1's.
+        self.assertLess(loop.index("adbHold.key("), loop.index("if (!devices.menuAllowed(fd)) continue;"))
+        self.assertIn("ie[k].code == SYN_DROPPED) adbHold.forget(fd);", loop)
+        service = self.text(f"{NANO}/gammaos-nano.rc")
+        service = service[service.index("service nano-rescue "):]
+        self.assertRegex(service[:700], r"\n    capabilities [^\n]*\bCHOWN DAC_OVERRIDE\n")
+
+    def test_system_server_takes_an_order_and_only_for_the_waiting_key(self):
+        code = self.text(MANAGER)
+        take = code[code.index("private static String takeNanoApproval()"):]
+        self.assertIn("NanoOrder.take(value, NanoOrderCodec.ADB_APPROVE)", take[:600])
+        look = code[code.index("private void lookAtNanoWait("):code.index("private void askNanoAboutKey(")]
+        approve = look[look.index("case APPROVE:"):look.index("case REFUSE:")]
+        self.assertIn("allowDebugging(true, key);", approve)
+        self.assertEqual(code.count("allowDebugging(true, key)"), 1)
+        ask = code[code.index("private void askNanoAboutKey("):]
+        self.assertLess(ask.index("if (!wait.end()) return;"), ask.index("allowDebugging(always, key);"))
+
+    def test_the_hold_turns_no_accessibility_feature_on(self):
+        code = self.text("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
+        rule = code[code.index("new TwoKeysCombinationRule(KEYCODE_VOLUME_DOWN, KEYCODE_VOLUME_UP)"):]
+        self.assertLess(rule.index('"sys.thimsy.adb.pending"'), rule.index("mAccessibilityShortcutController"))
 
 
 class Daemon(unittest.TestCase):

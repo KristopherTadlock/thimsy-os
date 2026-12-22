@@ -321,7 +321,7 @@ class Patch(util.TestCase):
                       arrangement.new_file(self.patch, SERVICE))
         adb = self.added(ADB)
         self.assertEqual(adb.count("if (NanoProcessGuard.nanoMode()) {"), 2)
-        self.assertEqual(adb.count("if (prompt == null || !prompt.isActive()) {"), 2)
+        self.assertEqual(adb.count("if (prompt == null || !prompt.isActive()) {"), 1)   # the USB key's: ThimsyAdbWait
 
     def test_systemui_is_never_started_in_nano_mode(self):
         starter = self.added(STARTER)
@@ -334,11 +334,13 @@ class Patch(util.TestCase):
         self.assertRegex(self.post(PROCLIST), r"Runnable crashHandler\) \{\n\s+// Thimsy")
 
     def test_the_stock_requests_are_answered_without_the_pop_ups(self):
-        """Without Nano's pop-ups (kill switch off), a new USB key is refused at once and a USB
-        permission request gets granted=false, so neither waits for an answer that never comes."""
+        """Without Nano's pop-ups (kill switch off), a new USB key is refused when the volume keys can't
+        allow it or didn't within the limit (ThimsyAdbWait, lockdown58-2), and a USB permission request
+        gets granted=false, so neither waits for an answer that never comes."""
         adb = self.post(ADB)
-        key = adb[adb.index("private void startConfirmationForKey"):]
-        self.assertRegex(key, r"if \(prompt == null \|\| !prompt\.isActive\(\)\) \{\n[^}]*denyDebugging\(\);\n\s+return;")
+        look = adb[adb.index("private void lookAtNanoWait("):]
+        self.assertRegex(look, r"case REFUSE:\n[^:]*:?[^:]*denyDebugging\(\);\n\s+return;")
+        self.assertIn("prompt != null && prompt.isActive()", look)
         usb = self.added(USB)
         self.assertIn("if (NanoProcessGuard.nanoMode()) {", usb)
         self.assertIn("denied.putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);", usb)
@@ -346,8 +348,8 @@ class Patch(util.TestCase):
         self.assertNotIn("EXTRA_PERMISSION_GRANTED, true", usb)
 
     def test_only_system_server_callbacks_grant(self):
-        """No added line anywhere calls a grant API but the pop-up callbacks (AdbDebuggingManager's two,
-        UsbUserPermissionManager's USB permission, ThimsyPromptService's Battery Saver), and those only for
+        """No added line anywhere calls a grant API but the pop-up callbacks (AdbDebuggingManager's two and
+        its volume keys' order, UsbUserPermissionManager's USB permission, ThimsyPromptService's Battery Saver), and those only for
         an allowed answer. No persistent USB permission or default app is ever set (D21)."""
         grants = re.compile(r"\b(allowDebugging|allowWirelessDebugging|grantDevicePermission|grantAccessoryPermission|"
                             r"setDevicePackage|setAccessoryPackage|setDevicePersistentPermission|"
@@ -358,12 +360,13 @@ class Patch(util.TestCase):
                 if l.startswith("+") and not l.startswith("+++") and grants.search(l):
                     found.setdefault(rel, []).append(l[1:].strip())
         self.assertEqual(sorted(found), sorted([ADB, USB, SERVICE]))
-        self.assertEqual(found[ADB], ["allowWirelessDebugging(always, bssid);", "allowDebugging(always, key);"])
+        self.assertEqual(found[ADB], ["allowWirelessDebugging(always, bssid);", "allowDebugging(true, key);",
+                                      "allowDebugging(always, key);"])
         self.assertEqual(found[USB], ["grantDevicePermission(device, uid);", "grantAccessoryPermission(accessory, uid);"])
         self.assertEqual(found[SERVICE], ["if (pm != null) pm.setPowerSaveModeEnabled(true);"])
         adb = self.added(ADB)
         self.assertIn("if (allowed) {\n                            allowWirelessDebugging(always, bssid);", adb)
-        self.assertIn("if (allowed) {\n                            allowDebugging(always, key);", adb)
+        self.assertIn("if (allowed) {\n                        allowDebugging(always, key);", adb)
         usb = self.added(USB)
         self.assertIn("final boolean pending = mNanoAsks.remove(mine);\n"
                       "                        granted = allowed && pending;\n"
@@ -547,7 +550,7 @@ class Patch(util.TestCase):
         no longer asks about; the deny is sent on adb's handler right after that check."""
         adb = self.added(ADB)
         self.assertIn('if ("SUPERSEDED".equals(reason) || !fingerprints.equals(mFingerprints)) {\n'
-                      '                            return;', adb)
+                      '                        return;', adb)
         self.assertIn('mThread.sendResponse("NO");', adb)
         self.assertIn("(id, allowed, always, reason) -> mHandler.post(() -> {", adb)
         service = arrangement.new_file(self.patch, SERVICE)
