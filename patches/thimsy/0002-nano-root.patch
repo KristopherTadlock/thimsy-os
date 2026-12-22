@@ -28637,10 +28637,10 @@ index 00000000000..f0dab91405c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDebugGate.h b/frameworks/base/cmds/gammaos-nano/NanoDebugGate.h
 new file mode 100644
-index 00000000000..2c430db322c
+index 00000000000..92f81836f5b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDebugGate.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,121 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28724,7 +28724,8 @@ index 00000000000..2c430db322c
 +        if (!held_ || password.empty()) return false;
 +        int idle = kIdle;
 +        if (!state_.compare_exchange_strong(idle, kRunning)) return false;
-+        spawn([this, password, set = std::move(set), done = std::move(done)]() mutable {
++        // password's own copy, not const (a plain capture of the const reference would be): wiped below.
++        spawn([this, password = std::string(password), set = std::move(set), done = std::move(done)]() mutable {
 +            const bool ok = set && set(password);
 +            for (char& c : password) c = '\0';
 +            state_.store(ok ? kOk : kFailed);

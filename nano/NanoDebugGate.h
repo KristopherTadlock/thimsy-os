@@ -81,7 +81,8 @@ class Gate {
         if (!held_ || password.empty()) return false;
         int idle = kIdle;
         if (!state_.compare_exchange_strong(idle, kRunning)) return false;
-        spawn([this, password, set = std::move(set), done = std::move(done)]() mutable {
+        // password's own copy, not const (a plain capture of the const reference would be): wiped below.
+        spawn([this, password = std::string(password), set = std::move(set), done = std::move(done)]() mutable {
             const bool ok = set && set(password);
             for (char& c : password) c = '\0';
             state_.store(ok ? kOk : kFailed);
