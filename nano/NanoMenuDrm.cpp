@@ -1913,6 +1913,36 @@ static int drmCrtcIndex(int fd, uint32_t crtcId) {
     return -1;
 }
 
+void drmWaitPrimaryVblank() {
+    if (sDrmFd < 0 || sDrmPrimaryIdx < 0 || (size_t)sDrmPrimaryIdx >= sDrmDisplays.size()) return;
+    // The kernel counts CRTCs, not Nano's displays: on the RK3566 handhelds the only panel is on the
+    // second CRTC, and a wait on the first (HDMI, off) returns at once with an error.
+    static uint32_t sCrtc = 0;
+    static int sPipe = -1;
+    const uint32_t crtc = sDrmDisplays[sDrmPrimaryIdx].crtcId;
+    if (crtc != sCrtc || sPipe < 0) {
+        sPipe = drmCrtcIndex(sDrmFd, crtc);
+        sCrtc = crtc;
+    }
+    if (sPipe < 0) { drmPaceWithoutVsync(); return; }
+    const int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
+    union drm_wait_vblank vbl = {};
+    vbl.request.type = (drm_vblank_seq_type)(
+            _DRM_VBLANK_RELATIVE | (((uint32_t)sPipe << _DRM_VBLANK_HIGH_CRTC_SHIFT) & _DRM_VBLANK_HIGH_CRTC_MASK));
+    vbl.request.sequence = 1;
+    const int rc = ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
+    const int err = rc != 0 ? errno : 0;
+    const int64_t took = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - t0;
+    if (took > 100000 || err == EOPNOTSUPP || err == ENOTTY) {
+        sDrmVblankBroken = true;
+        ALOGW("NanoMenu: DRM_IOCTL_WAIT_VBLANK on CRTC %d took %lld us (errno %d) -- "
+              "switching to page-flip-event pacing", sPipe, (long long)took, err);
+    } else if (err != 0 && err != EINTR) {
+        // The display is off for now (EINVAL): keep the loop at 60 a second until it is back.
+        drmPaceWithoutVsync();
+    }
+}
+
 // Measure the raw vblank phase between the two CRTCs, independent of any
 // atomic commit. DRM_IOCTL_WAIT_VBLANK with RELATIVE 1 blocks until that
 // pipe's next vblank and reports its timestamp, so waiting on pipe A and then

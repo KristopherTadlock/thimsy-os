@@ -2823,6 +2823,7 @@ private:
     // device shows BOTH DSi screens stacked instead of dropping the top screen.
     int  mNdsStackMode = 0;
     bool mNdsStack = false;       // effective: stack both DSi screens on one panel this frame
+    bool mNdsBackdropDone = false;   // renderNds drew the backdrop of both stacked halves
     bool mNdsHadSecondary = false;// latched: a secondary panel has been seen (never flips back,
                                   // so a transient glFbo=0 during the boot handoff can't briefly
                                   // toggle a dual device into single-screen stacked mode)
