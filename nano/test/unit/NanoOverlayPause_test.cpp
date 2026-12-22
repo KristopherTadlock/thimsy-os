@@ -225,7 +225,7 @@ TEST(OverlayPauseRelease, EveryExitByItsFacts) {
         // Nano never held the game (the setting off, the launcher's wallpaper): nothing, on every exit.
         {"not held", false, false, true, true, Release::kNone},
         {"not held, kept", false, true, false, false, Release::kNone},
-        // Close Current App over RetroArch or DraStic, overlay-home or not: the Esc goes through first.
+        // Close Current App over RetroArch, overlay-home or not: the Esc goes through first.
         {"quit, a game", true, false, true, false, Release::kAbandonExitKey},
         // Close Game / Close App closes at once with no key and no Keep Running exemption (OA-80):
         // cleared after it has gone, the platform's stopping first.
@@ -298,7 +298,7 @@ std::vector<ProfilePause> shippedProfiles() {
     return {
         profile({"com.retroarch", "com.retroarch.aarch64"}, "retroarch_cmd", "appctl"),
         profile({"org.ppsspp.*"}, "sigstop", ""),
-        profile({"com.dsemu.drastic"}, "", ""),
+        profile({"com.seedlessds.app"}, "", ""),
         profile({"*"}, "appctl", "none"),
     };
 }
@@ -331,9 +331,9 @@ TEST(OverlayPauseProfiles, TheStarProfileIsTheLastResort) {
 TEST(OverlayPauseProfiles, AProfileWithoutPauseOrNoProfileIsTheDefault) {
     std::vector<ProfilePause> ps = shippedProfiles();
     ps.back().driver = "sigstop";   // a "*" profile that differs from the default
-    const Choice drastic = choiceForPackage(ps, "com.dsemu.drastic");
-    EXPECT_EQ(Driver::kAppCtl, drastic.first);   // its own profile wins over "*", with the default
-    EXPECT_EQ(Driver::kNone, drastic.fallback);
+    const Choice own = choiceForPackage(ps, "com.seedlessds.app");
+    EXPECT_EQ(Driver::kAppCtl, own.first);   // its own profile wins over "*", with the default
+    EXPECT_EQ(Driver::kNone, own.fallback);
     const Choice none = choiceForPackage({}, "com.example.game");
     EXPECT_EQ(Driver::kAppCtl, none.first);
     EXPECT_EQ(Driver::kNone, none.fallback);

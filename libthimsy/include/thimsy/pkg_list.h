@@ -55,12 +55,11 @@ inline bool pkgListHas(const PkgListGet& get, const std::string& base, const std
     return false;
 }
 
-// RetroArch and DraStic are never kept running behind the home: their package names
-// contain "retroarch" or "drastic", any case.
+// RetroArch is never kept running behind the home: its package names contain "retroarch", any case.
 inline bool neverKept(const std::string& pkg) {
     std::string low;
     for (char c : pkg) low += (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
-    return low.find("retroarch") != std::string::npos || low.find("drastic") != std::string::npos;
+    return low.find("retroarch") != std::string::npos;
 }
 
 }  // namespace thimsy

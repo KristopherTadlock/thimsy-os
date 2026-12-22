@@ -1,6 +1,6 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/thimsy-dexopt.sh b/frameworks/base/cmds/gammaos-nano/thimsy-dexopt.sh
 new file mode 100644
-index 00000000000..aae161013af
+index 00000000000..96dc40f8f6f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/thimsy-dexopt.sh
 @@ -0,0 +1,29 @@
@@ -16,7 +16,7 @@ index 00000000000..aae161013af
 +
 +SPEED="com.retroarch.aarch64 org.ppsspp.ppsspp com.flycast.emulator org.dolphinemu.dolphinemu
 +com.armsx2 org.azahar_emu.azahar org.vita3k.emulator org.mupen64plusae.v3.fzurita
-+org.scummvm.scummvm com.dsemu.drastic me.magnum.melondualds com.seedlessds.app com.rfandango.haku_x
++org.scummvm.scummvm me.magnum.melondualds com.seedlessds.app com.rfandango.haku_x
 +com.shatteredpixel.shatteredpixeldungeon"
 +
 +installed=$(pm list packages -3 2>/dev/null | sed 's/^package://')

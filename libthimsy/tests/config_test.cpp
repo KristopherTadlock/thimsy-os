@@ -669,6 +669,6 @@ TEST(PkgList, BaseAndContinuations) {
     const thimsy::PkgListGet always = [](const std::string&) { return std::string("x"); };
     EXPECT_EQ(thimsy::pkgListRead(always, base).size(), static_cast<size_t>(thimsy::kPkgListMaxParts + 1));
     EXPECT_TRUE(thimsy::neverKept("com.retroarch.aarch64"));
-    EXPECT_TRUE(thimsy::neverKept("com.dsemu.DraStic"));
+    EXPECT_TRUE(thimsy::neverKept("com.RetroArch.ra32"));
     EXPECT_FALSE(thimsy::neverKept("org.ppsspp.ppsspp"));
 }

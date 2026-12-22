@@ -55881,10 +55881,10 @@ index 00000000000..3bfa8b4dd25
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..c5e04c22ded
+index 00000000000..0f2719b05f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,667 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -55963,7 +55963,6 @@ index 00000000000..c5e04c22ded
 +        {"seedlessds", "com.seedlessds.app", false, "files/SeedlessDS/user", {"backup", "savestates"}},
 +        {"hakux", "com.rfandango.haku_x", false, "shared_prefs", {}},
 +        {"hakux", "com.rfandango.haku_x", false, "files/controllers.json", {}},
-+        {"drastic", "com.dsemu.drastic", false, "shared_prefs", {}},
 +    };
 +    return kItems;
 +}

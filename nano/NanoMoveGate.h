@@ -44,10 +44,10 @@ constexpr int64_t kQuietSlowMs = 120000;
 constexpr int64_t kCardWaitMs = 15000;
 
 // The packages whose files a move of emulator files or a settings sync touches: the emulators of
-// NanoSdMove.cpp's kGroupPkg and NanoEmuSync.cpp's items, .
+// NanoSdMove.cpp's kGroupPkg and NanoEmuSync.cpp's items.
 inline const std::vector<std::string>& emulatorPkgs() {
     static const std::vector<std::string> kPkgs = {
-        "com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator", "com.dsemu.drastic",
+        "com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator",
         "org.mupen64plusae.v3.fzurita", "com.armsx2", "org.scummvm.scummvm", "org.vita3k.emulator",
         "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "com.rfandango.haku_x", "com.seedlessds.app",
         "me.magnum.melondualds", "com.joeysretro.joey64"};
