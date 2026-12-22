@@ -12,6 +12,8 @@ tar -xzf yabasanshiro-src-1.20.55.tar.gz -C $W/src --strip-components=1
 cat > $W/recipe.mk <<MK
 SED := /bin/sed -i -e
 cmake-package :=
+TARGET_CFLAGS := -O2 -g0
+TARGET_CXXFLAGS := -O2 -g0
 THIMSY_GIT_SHA := $SHA
 DL_DIR := $W/dl
 include $P/yabasanshiro2.mk
