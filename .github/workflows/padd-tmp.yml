@@ -47,11 +47,9 @@ jobs:
           echo "=== goldens"
           tar cz -C linux/src/thimsy-padd/tests/traces $(cd linux/src/thimsy-padd/tests/traces && ls *.golden) | base64 -w 200
           echo "=== end goldens"
-      - name: uinput and uhid here
+      - name: The daemon on real devices
         if: always()
         run: |
-          uname -r; ls -l /dev/uinput /dev/uhid || true
-          sudo modprobe uinput; sudo modprobe uhid; sudo modprobe hid-generic; sudo modprobe evdev
-          find /lib/modules/$(uname -r) -name 'uinput*' -o -name 'uhid*' -o -name 'evdev*' -o -name 'hid-generic*' -o -name 'xpad*'
-          ls -l /dev/uinput /dev/uhid /dev/input || true
-          apt-cache policy linux-modules-extra-$(uname -r) | head -4
+          sudo modprobe uinput; sudo modprobe uhid; sudo modprobe hid-generic
+          ls ~/.cache/thimsy
+          sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$(ls $HOME/.cache/thimsy/*/rel/thimsy-prop | head -1)"
