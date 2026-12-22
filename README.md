@@ -2150,6 +2150,12 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   changed with `tools/arcade-inputs`, or build with `ALLOW_STALE=1`, which
   ships them with a warning. An arcade core kept from the base under
   `ALLOW_BUNDLED_CORES=1` is never the lock's build: its size only warns.
+- The libretro buildbot keeps only its latest build of each core, so a machine
+  without the locked nightlies in its cache can't download them again.
+  `scripts/shipped_cores.sh` takes the unpacked cores from a Thimsy image that
+  shipped them (its `/system/etc/retroarch.tar.zst`) into the cache, each
+  checked against `mods/retroarch-cores-shipped.lock`, and the build uses
+  them while the lock still names the same nightlies.
 - The Android Games helper is signed with `work/cache/nano/android-games.keystore`.
   When it is missing the build stops; `NEW_KEYSTORE=1` creates a new key,
   which devices with the old one won't take as an update.

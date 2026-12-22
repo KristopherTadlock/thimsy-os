@@ -28,6 +28,11 @@ APKS=(
 # first, to take the current ones; ALLOW_BUNDLED_CORES=1 lets a core that can't
 # be downloaded as locked keep the base image's copy.
 LOCK="$MODS/retroarch-cores.lock"
+# The same nightlies as a Thimsy image shipped them, unpacked: file, the locked zip's sha256, and
+# the unpacked file's own. The buildbot drops a nightly once it builds the next, so a machine
+# without the zips takes these instead (scripts/shipped_cores.sh puts them in the cache). A line
+# counts only while its zip is the lock's.
+SHIPPED="$MODS/retroarch-cores-shipped.lock"
 RA_DATA="data/data/com.retroarch.aarch64"
 # C-BIOS (2-clause BSD), the free MSX BIOS: blueMSX runs MSX cartridge games
 # with it when no MSX BIOS was installed. Disk games still need the real one.
@@ -111,6 +116,19 @@ fetch_locked() {
   cp "$cached" "$out"
 }
 
+# Copies what NAME unpacks to (a core's .so, info.zip's files as a tar) to OUT, from a Thimsy image's
+# own copy in the cache, checked against $SHIPPED. Fails when the zip is cached (it is used then), when
+# there is no copy, or when the copy isn't of the locked zip.
+shipped_copy() {
+  local name="$1" out="$2" zip sha
+  zip="$(awk -v f="$name" '$1 == f { print $2 }' "$LOCK")"
+  [[ -f "$SHIPPED" && -n "$zip" && ! -f "$CACHE/buildbot/$zip" ]] || return 1
+  sha="$(awk -v f="$name" -v z="$zip" '$1 == f && $2 == z { print $3 }' "$SHIPPED")"
+  [[ -n "$sha" && -f "$CACHE/shipped/$sha" ]] || return 1
+  echo "$sha  $CACHE/shipped/$sha" | sha256sum -c --quiet || return 1
+  cp "$CACHE/shipped/$sha" "$out"
+}
+
 updated=0
 kept_cores=()   # arcade or not: the cores kept from the base under ALLOW_BUNDLED_CORES (download failed)
 for core in "${wanted[@]}"; do
@@ -118,6 +136,11 @@ for core in "${wanted[@]}"; do
   if [[ "$(awk -v f="$core.zip" '$1 == f { print $2 }' "$LOCK")" == bundled ]]; then
     [[ -f "$so" ]] || { echo "unknown core ${core%_libretro_android.so}" >&2; exit 1; }
     echo "kept ${core%_libretro_android.so} (not on buildbot)"
+    continue
+  fi
+  if shipped_copy "$core.zip" "$work/cores/$core"; then
+    install -m 600 "$work/cores/$core" "$so"
+    updated=$((updated + 1))
     continue
   fi
   if ! fetch_locked "$core.zip" "$work/cores/$core.zip"; then
@@ -158,8 +181,13 @@ if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; th
   exit 1
 fi
 
-fetch_locked info.zip "$work/info.zip"
-unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
+if shipped_copy info.zip "$work/info.tar"; then
+  mkdir -p "$work/tree/$RA_DATA/info"
+  tar -xf "$work/info.tar" --no-same-owner -C "$work/tree/$RA_DATA/info"
+else
+  fetch_locked info.zip "$work/info.zip"
+  unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
+fi
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.
 rm -rf "$work/tree/sdcard/RetroArch/system/PPSSPP"
 if [[ -f "$cores_dir/ppsspp_libretro_android.so" ]]; then
