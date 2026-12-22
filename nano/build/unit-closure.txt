@@ -21,6 +21,7 @@ NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsH
 NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoCpuRaster.cpp	-
+NanoDebugGate_test	-	-
 NanoDeviceKeys_test	NanoJson.cpp NanoDeviceKeys.cpp	-
 NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
@@ -84,6 +85,7 @@ NanoSysInfo_test	-	-
 NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
 NanoTextWrap_test	NanoTextWrap.cpp	-
 NanoTouchMount_test	-	-
+NanoTouchViz_test	-	-
 NanoTouch_test	NanoTouch.cpp	-
 NanoTypec_test	NanoTypec.cpp	-
 NanoUsbGuard_test	NanoUsbGuard.cpp	-
@@ -95,6 +97,7 @@ NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoProxyKey_test	-	-
+NanoHudPark_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-

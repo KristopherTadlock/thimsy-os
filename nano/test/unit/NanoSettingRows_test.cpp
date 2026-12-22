@@ -73,3 +73,14 @@ TEST(SettingRows, OnlyTheLatestAirplaneToggleApplies) {
     EXPECT_FALSE(latest.current(first));   // superseded: applies nothing
     EXPECT_TRUE(latest.current(second));
 }
+
+// Stay Awake While Charging stores 7 for on, as the XMB row does, not 1 (AC only) (parity-13).
+TEST(SettingRows, StayAwakeStoresSeven) {
+    ToggleValues v = toggleValues("stay_on_while_plugged_in", "0");
+    EXPECT_STREQ(v.on, "7");
+    EXPECT_STREQ(v.off, "0");
+    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "1"));
+    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "7"));
+    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", "0"));
+    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", ""));
+}

@@ -38,6 +38,7 @@
 
 #include <climits>
 #include <cstdint>
+#include <string>
 
 namespace android {
 namespace nanoidle {
@@ -61,6 +62,9 @@ struct MenuState {
     bool appLaunched = false;      // a game or app in front (sys.gammaos.nano.app_launched)
     bool panelApp = false;         // Dual Screen: an app on the panel (Android's timeout applies)
     bool mediaPlaying = false;     // sys.gammaos.nano.media_playing (a video)
+    // Stay Awake While Charging is on and outside power is in (parity-13, OA-83 OQ-IDLE): the
+    // timer waits, and counts again from the moment the charger goes.
+    bool stayAwakeOnPower = false;
 };
 
 // Nano asks PowerManagerService to keep the screen on (sys.gammaos.nano.screen_hold). The press
@@ -79,7 +83,13 @@ inline bool holdScreen(const MenuState& s) {
 // home never sleeps the instant a long game, copy or video ends (reported 2026-09-22).
 inline bool pauseTimer(const MenuState& s) {
     return holdScreen(s) || s.launchInFlight || s.powerPress || s.setupWizard || s.drasticParked
-            || s.appLaunched || s.panelApp || s.mediaPlaying;
+            || s.appLaunched || s.panelApp || s.mediaPlaying || s.stayAwakeOnPower;
+}
+
+// Stay Awake While Charging (global stay_on_while_plugged_in) as a setting value: Android's bit
+// mask (1 AC, 2 USB, 4 wireless, 7 all) and Linux's stored value; anything but empty and "0" is on.
+inline bool stayAwakeSettingOn(const std::string& v) {
+    return !v.empty() && v != "0";
 }
 
 // Nano runs the timer itself for a home; PowerManagerService runs it for the resident overlay.

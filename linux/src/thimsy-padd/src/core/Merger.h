@@ -49,6 +49,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -61,6 +62,8 @@
 #include "core/Xform.h"
 
 namespace padd {
+
+class TriggerGate;  // core/TriggerGate.h
 
 struct SourceEvent {
     int source = -1;  // index into PadSpec::sources; anything else is ignored
@@ -153,6 +156,7 @@ class Merger {
  public:
     // mergeRoom: the layout has room for a merged external pad, and attachMerged works.
     Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps, bool mergeRoom = false);
+    ~Merger();  // gate_ is a TriggerGate, complete only in Merger.cpp
 
     const Layout& layout() const { return layout_; }
 
@@ -200,6 +204,12 @@ class Merger {
     // old code and pressed on its new one, so nothing is ever released on the wrong code.
     void setSwap(bool on, std::vector<OutEvent>* out);
     bool swap() const { return swap_; }
+    // A hotkey chord that takes the triggers started or ended (core/Chords.h's triggerChord,
+    // through the Router): an ABS_Z/ABS_RZ output it takes goes to rest, or comes back, in
+    // one batch (core/TriggerGate.h). With no trigger axes in the layout (both ARCs, where a
+    // merged pad's triggers are the BTN_TL2/BTN_TR2 keys the hook already withholds) the gate
+    // has no sides and this costs one branch.
+    void setTriggerChord(bool on, std::vector<OutEvent>* out);
     // The face-button source tag (core/PadClass.h: 1 Nintendo print, 2 Xbox); 0 sends none. Sets
     // layout().msc, so call it before the device is created.
     void setFaceTag(int tag);
@@ -254,6 +264,13 @@ class Merger {
     void rebuildAxisRoutes();
     bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
+    // The gate over the ABS_Z/ABS_RZ outputs, fed from a raw desired() state; and its block
+    // applied to one, which also holds an output at rest while the hook keeps that side's
+    // BTN_TL2/BTN_TR2 (withheld_). The gate's synthetic keys join physicalKeys(), so a
+    // trigger axis with no key driving it still fires the L2/R2 hotkeys, and a real BTN_TL2
+    // held at the same time is one press to the hook, let go when both are.
+    void gateUpdate(const std::vector<int32_t>& raw);
+    void gateApply(std::vector<int32_t>* target) const;
     std::set<uint16_t> physicalKeys() const;
     void noteEdges();
     std::vector<int32_t> neutral() const;
@@ -298,6 +315,9 @@ class Merger {
     KeyHook hook_;
     std::set<uint16_t> physical_;  // pad key targets held, suppressed or not (the hook's view)
     std::set<uint16_t> withheld_;  // pad key targets the hook keeps from the pad until released
+
+    std::unique_ptr<TriggerGate> gate_;  // over the layout's ABS_Z/ABS_RZ, when it has them
+    bool gateAdopt_[2] = {false, false};  // a merged pad attaching with a trigger held
 
     XformStage xform_;
     std::map<int, android::padxform::UserCal> userCal_;  // by output ABS_ code (kCalAxes)

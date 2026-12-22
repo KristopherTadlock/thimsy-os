@@ -272,6 +272,17 @@ class CommittedRecipes(unittest.TestCase):
         frag = (LINUX / "configs/fragments/features/yabasanshiro2.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_YABASANSHIRO2=y", frag)
 
+    def test_mupen64plus_ships_thimsy_autocfg_ahead_of_upstream(self):
+        # CU-PARITY-11 Part D: the install step prepends the Thimsy Gamepad section to
+        # upstream's InputAutoCfg.ini in /usr/share/mupen64plus, not a separate file.
+        mk = (LINUX / "package/mupen64plus/mupen64plus.mk").read_text(encoding="utf-8")
+        ini = LINUX / "package/mupen64plus/InputAutoCfg-thimsy.ini"
+        self.assertIn("[Thimsy Gamepad]", ini.read_text(encoding="utf-8"))
+        self.assertIn("$(MUPEN64PLUS_PKGDIR)/InputAutoCfg-thimsy.ini", mk)
+        self.assertIn("$(TARGET_DIR)/usr/share/mupen64plus/InputAutoCfg.ini", mk)
+        cat = mk.index("InputAutoCfg-thimsy.ini")
+        self.assertLess(cat, mk.index("InputAutoCfg.ini.thimsy"))
+
     def test_cores_extra_build_options(self):
         # CU-CORES: gpSP's arm64 dynarec, Beetle PSX HW's name and GLES renderer without Vulkan,
         # DoubleCherryGB's library name with the buildbot's capitals, bsnes' nall platform.
@@ -1867,6 +1878,46 @@ class Fragments(unittest.TestCase):
         self.assertTrue((LINUX / "board" / "rk3566" / "common" / "rootfs-overlay").is_dir())
         qemu = (LINUX / "configs" / "thimsy_qemu_aarch64_hw_defconfig").read_text(encoding="utf-8")
         self.assertIn("--family=qemu-aarch64-virt", qemu)
+
+
+class Parity12Markers(unittest.TestCase):
+    """parity-12: thimsy-nano installs the monitor-modes marker (MonitorModes.cpp
+    is Nano's); the charging-sounds marker ships with charging.wav in the overlay
+    (test_sounds.py)."""
+
+    def test_thimsy_nano_installs_monitor_modes(self):
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_NANO_MONITOR_MODES_MARKER", mk)
+        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/monitor-modes", mk)
+        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_MONITOR_MODES_MARKER", mk)
+
+
+class Parity13Markers(unittest.TestCase):
+    """parity-13: thimsy-nano installs the stay-awake and touch-viz markers."""
+
+    def test_thimsy_nano_installs_developer_options_markers(self):
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/stay-awake", mk)
+        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/touch-viz", mk)
+
+
+class Parity14Markers(unittest.TestCase):
+    """Parity-14: thimsy-session installs the usb-debugging marker (its Debug
+    module ships), and rk3566's kernel fragment has the NCM function."""
+
+    def test_session_installs_the_marker(self):
+        mk = (LINUX / "package/thimsy-session/thimsy-session.mk").read_text(encoding="utf-8")
+        self.assertIn("usr/share/thimsy/features/usb-debugging", mk)
+        self.assertIn("THIMSY_SESSION_POST_INSTALL_TARGET_HOOKS", mk)
+
+    def test_ncm_in_the_rk3566_fragment_and_pinned(self):
+        frag = (LINUX / "board/rk3566/linux.d/usb-debug.fragment").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_USB_CONFIGFS_NCM=y", frag.splitlines())
+        self.assertIn("CONFIG_USB_F_NCM=y", frag.splitlines())
+        pin = (LINUX / "tools/thimsy-import/kernel-critical.d/mtp.conf").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_USB_CONFIGFS_NCM=y", pin.splitlines())
+        bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_UDHCPD=y", bb.splitlines())
 
 
 if __name__ == "__main__":

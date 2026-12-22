@@ -10465,10 +10465,10 @@ index 00000000000..7b9c9ae8d68
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
 new file mode 100644
-index 00000000000..f1bd184cf13
+index 00000000000..e573eb0b74e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,29 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10495,14 +10495,15 @@ index 00000000000..f1bd184cf13
 +namespace nanoseam {
 +
 +void buttonMapPaths(android::bmap::ReaderPaths* /*out*/) {}
++bool axisTriggerHotkeys() { return false; }
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..07aad5f74ed
+index 00000000000..d0c3060f535
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,128 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10615,6 +10616,7 @@ index 00000000000..07aad5f74ed
 +        case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
 +        case Cap::ControlCenter:       // the overlay on the second panel's surface
 +        case Cap::AppOrientation:      // WindowManagerService reads force_orientation
++        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
 +            return true;
 +        case Cap::Count:
 +            return false;
@@ -10954,6 +10956,27 @@ index 00000000000..a7eae60db87
 +}
 +
 +}  // namespace controlcenter
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp
+new file mode 100644
+index 00000000000..f3cfb684cfa
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp
+@@ -0,0 +1,15 @@
++// Copyright (C) 2026 The Thimsy OS Project
++// SPDX-License-Identifier: Apache-2.0
++//
++// Android's debugging credential rule (platform/seams/Debug.h; parity-14):
++// adbd's per-computer question is the authorization, so Nano asks nothing.
++#include "platform/seams/Debug.h"
++
++namespace nanoseam {
++namespace debug {
++bool passwordSet() { return true; }
++bool setPassword(const std::string&) { return false; }
++const char* helpText(const char*) { return nullptr; }
++void setPasswordSetForTest(bool) {}
++}  // namespace debug
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
 new file mode 100644
@@ -13058,6 +13081,45 @@ index 00000000000..4aa6d74b980
 +}
 +
 +}  // namespace http
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp
+new file mode 100644
+index 00000000000..0139678dedd
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's HUD steps (platform/seams/Hud.h, parity-08): none. PhoneWindowManager draws its
++// NanoVolume window over apps, and the brightness window for the Anbernic + Volume chord; where
++// Nano is in front, Nano steps the level and draws its own slider. Nothing changes on Android:
++// with take() always false the parked bar (NanoHudPark.h) never leaves its idle state, so the
++// parked wait keeps its 250 ms, and hudShownTick returns on present() before reading anything.
++
++#include "platform/seams/Hud.h"
++
++namespace nanoseam {
++namespace hud {
++
++bool present() { return false; }
++
++bool take(Step* /*out*/) { return false; }
++
++}  // namespace hud
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/InputPolicy.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/InputPolicy.cpp
 new file mode 100644
@@ -16448,6 +16510,26 @@ index 00000000000..0904111ffe9
 +std::unique_ptr<nanoplat::SystemActions> createSystemActions();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/TouchViz.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/TouchViz.cpp
+new file mode 100644
+index 00000000000..ce0efe422ac
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/TouchViz.cpp
+@@ -0,0 +1,14 @@
++// Copyright (C) 2026 The Thimsy OS Project
++// SPDX-License-Identifier: Apache-2.0
++//
++// Android's Show Touches / Pointer Location (platform/seams/TouchViz.h;
++// parity-13): the framework's input pointer controller draws both, so Nano
++// never does.
++#include "platform/seams/TouchViz.h"
++
++namespace nanoseam {
++namespace touchviz {
++bool nanoDraws() { return false; }
++void setNanoDrawsForTest(bool) {}
++}  // namespace touchviz
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
 new file mode 100644
 index 00000000000..7503f8a92af
@@ -17137,10 +17219,10 @@ index 00000000000..745a199be6e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 new file mode 100644
-index 00000000000..c7124c77255
+index 00000000000..571ee7c65f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,57 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17186,6 +17268,16 @@ index 00000000000..c7124c77255
 +// The menu thread calls it once per opening of the map, never per frame. Linux's opens one evdev
 +// node (up to 32, event0 to event31, when player 1's key is unset) and reads one key; nothing blocks for long.
 +void buttonMapPaths(android::bmap::ReaderPaths* out);
++
++// Whether the hotkeys take L2 and R2 from a pad in hand whose triggers are axes only (no BTN_TL2 /
++// BTN_TR2, an Xbox pad), when no virtual pad stands in front of it (GamepadState::axisHotkeys).
++//   - Firmware: false. With gammapad off such a pad never gives PhoneWindowManager key 104/105, so
++//     its L2/R2 hotkeys cannot happen; with it on, the virtual pad's triggers count anyway.
++//   - Linux: true. padd's trigger gate gives every pad, a mirror too, the hotkeys' L2/R2 at half
++//     pull (linux/src/thimsy-padd core/TriggerGate.h; CU-PARITY-10).
++//   - Host: the firmware's.
++// A constant: no read, no file.
++bool axisTriggerHotkeys();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h
@@ -17356,6 +17448,54 @@ index 00000000000..d36e5e03dc2
 +void screenshot();
 +
 +}  // namespace controlcenter
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h
+new file mode 100644
+index 00000000000..d1a66c89446
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// USB / Wireless Debugging's credential rule (parity-14; FEATURE-GAPS S-21; NanoDebugGate.h).
++// On Android adbd asks per computer and per network and Nano asks nothing, so passwordSet() is
++// true and setPassword() is never called. On Linux both switches are SSH and refuse to turn on
++// while root's password is still the public default and no authorized key exists:
++//   - passwordSet() reads the session's answer (sys.thimsy.ssh.credential) without waiting; unset
++//     reads as no, so a switch stays off. Any thread.
++//   - setPassword() hands the keyboard's text to the session, which sets it as root through
++//     thimsy-ssh-passwd (Nano runs as nano and cannot write root's hash): a new 0600 file in
++//     Nano's own folder, then debug:set-password:<nonce>, waited on. Only the hash is kept; the
++//     text never reaches the store or a command line. Blocks: a worker thread only.
++//   - helpText() is the row's own description where it differs from Android's adb text, else
++//     nullptr.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace debug {
++
++bool passwordSet();
++bool setPassword(const std::string& text);
++const char* helpText(const char* label);   // "USB Debugging" / "Wireless Debugging", or nullptr
++void setPasswordSetForTest(bool on);       // the host's switch; a no-op elsewhere
++
++}  // namespace debug
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644
@@ -18144,6 +18284,72 @@ index 00000000000..c197397ebce
 +}
 +
 +}  // namespace http
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Hud.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Hud.h
+new file mode 100644
+index 00000000000..8df1746242f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Hud.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The volume and brightness bar over a game (parity-08): who stepped the level, for the parked
++// overlay's bar (NanoMenuRender.cpp's hudParkedTick).
++//
++//   firmware  PhoneWindowManager draws its own NanoVolume window over apps (and the brightness
++//             window for the chord), so there is never a step for Nano: present() is false and
++//             take() always false. Where Nano is in front it steps and draws its own slider, as
++//             before.
++//   linux     thimsy-session steps the volume and the brightness over a game and writes
++//             sys.thimsy.hud.volume (0-100) and sys.thimsy.hud.brightness (1-255, Nano's scale)
++//             at each step, then the kind's step count (sys.thimsy.hud.*.n), which moves even
++//             when a step at a limit rewrites the same level (linux/docs/session.md). take()
++//             reports each step once (platform/linux/HudKeys.h holds the rule).
++//   host      As Linux, from the same keys, which the headless scenarios write.
++//
++// Render thread only; nothing blocks (four key reads at most).
++#pragma once
++
++namespace nanoseam {
++namespace hud {
++
++// Linux's and the host's keys (thimsy-session's, linux/docs/session.md).
++constexpr const char* kVolumeKey = "sys.thimsy.hud.volume";          // 0-100
++constexpr const char* kBrightnessKey = "sys.thimsy.hud.brightness";  // 1-255, Nano's scale
++// Each kind's step count, written just after its level at every step.
++constexpr const char* kVolumeStepKey = "sys.thimsy.hud.volume.n";
++constexpr const char* kBrightnessStepKey = "sys.thimsy.hud.brightness.n";
++
++struct Step {
++    enum class Kind { Volume, Brightness };
++    Kind kind = Kind::Volume;
++    int value = 0;   // volume 0-100, brightness 1-255
++};
++
++// This platform steps the level outside Nano and wants Nano's bar over a game (Linux and the
++// host; never the firmware). The parked loop waits on the global serial only where this is true.
++bool present();
++
++// One step since the last call: volume before brightness when both stepped, the other on the
++// next call. The first call only records the keys' values, so a level left by an earlier game
++// shows no bar. false when nothing stepped.
++bool take(Step* out);
++
++}  // namespace hud
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h
 new file mode 100644
@@ -19906,6 +20112,48 @@ index 00000000000..9d8a92cdeea
 +std::string serviceProblem();
 +
 +}  // namespace syncthingpaths
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/TouchViz.h b/frameworks/base/cmds/gammaos-nano/platform/seams/TouchViz.h
+new file mode 100644
+index 00000000000..66d1995e8fe
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/TouchViz.h
+@@ -0,0 +1,36 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Show Touches and Pointer Location (parity-13; FEATURE-GAPS S-21): who draws
++// them. On Android the framework's input pointer controller draws both above
++// every window, so Nano must never draw them there. On Linux there is no
++// framework, so Nano draws them itself (NanoTouchViz.h): at the home, in its
++// menus and, through the parked overlay layer, over a running game. The host's
++// answer is settable, for the headless scenarios. Called on the render thread;
++// never blocks.
++#pragma once
++
++namespace nanoseam {
++namespace touchviz {
++
++// Nano draws Show Touches / Pointer Location itself (Linux, the host when set).
++bool nanoDraws();
++
++// The host's switch (a no-op on firmware and Linux).
++void setNanoDrawsForTest(bool on);
++
++}  // namespace touchviz
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
 new file mode 100644

@@ -208,8 +208,20 @@ save_default_mtu() {
 	printf '%s\n' "$m" > "$NET_RUN/mtu.$IFACE"
 }
 
+# Wireless Debugging's row shows only where Wi-Fi exists (parity-14):
+# sys.thimsy.net.wifi=1 when a wlan interface is there, else 0.
+publish_wifi_cap() {
+	_v=0
+	for _i in "$R"/sys/class/net/wlan*; do
+		[ -e "$_i" ] && _v=1
+	done
+	mkdir -p "$R/run/thimsy/props" 2>/dev/null
+	printf '%s' "$_v" > "$R/run/thimsy/props/sys.thimsy.net.wifi" 2>/dev/null || :
+}
+
 case ${1:-start} in
 start)
+	publish_wifi_cap
 	"$IP" link set lo up 2>/dev/null || thimsy_log $TAG "loopback not set up"
 	# The image's name, only while the kernel has none: thimsy-session's
 	# SystemName module sets it from System Name before rcD runs (W40-C9).

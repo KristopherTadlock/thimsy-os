@@ -1,0 +1,83 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+mirror event7 -> p2
+setup p2 name="Microsoft X-Box 360 pad" bus=0x03 vendor=0x045e product=0x028e version=276
+setup p2 phys="thimsy-padd/p2/x/usb-xhci-hcd.0.auto-1/input0"
+setup p2 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup p2 abs ABS_X -32768 32767 rest=0
+setup p2 abs ABS_Y -32768 32767 rest=0
+setup p2 abs ABS_Z 0 255 rest=0
+setup p2 abs ABS_RX -32768 32767 rest=0
+setup p2 abs ABS_RY -32768 32767 rest=0
+setup p2 abs ABS_RZ 0 255 rest=0
+setup p2 abs ABS_HAT0X -1 1 rest=0
+setup p2 abs ABS_HAT0Y -1 1 rest=0
+setup p2 msc MSC_SERIAL tag=2
+setup p2 ff FF_RUMBLE effects=16
+set sys.thimsy.padd.player.2="- 045e:028e Microsoft X-Box 360 pad"
+set sys.thimsy.padd.pads="0:2"
+100 game on
+110 set sys.thimsy.padd.fn="1"
+110 set sys.thimsy.padd.fn_hold="110"
+120 chord hotkey fast_forward player 2
+120 set sys.thimsy.padd.fn_hold="0"
+120 route fast_forward fallback: none
+140 set sys.thimsy.padd.fn="0"
+200 set sys.thimsy.padd.fn="1"
+200 set sys.thimsy.padd.fn_hold="200"
+210 chord hotkey rewind player 2
+210 set sys.thimsy.padd.fn_hold="0"
+210 route rewind fallback: none
+230 set sys.thimsy.padd.fn="0"
+300 p2 EV_ABS ABS_RZ 200
+300 p2 EV_SYN SYN_REPORT 0
+310 set sys.thimsy.padd.fn="1"
+320 p2 EV_ABS ABS_RZ 255
+320 p2 EV_SYN SYN_REPORT 0
+330 p2 EV_ABS ABS_RZ 0
+330 p2 EV_SYN SYN_REPORT 0
+340 chord hotkey fast_forward player 2
+340 route fast_forward fallback: none
+350 set sys.thimsy.padd.fn="0"
+400 p2 EV_ABS ABS_RZ 76
+400 p2 EV_SYN SYN_REPORT 0
+410 set sys.thimsy.padd.fn="1"
+410 set sys.thimsy.padd.fn_hold="410"
+410 p2 EV_ABS ABS_RZ 0
+410 p2 EV_SYN SYN_REPORT 0
+420 chord summon 1 player 2
+420 set sys.gammaos.nano.qs_summon="1"
+420 set sys.gammaos.nano.show_overlay="1"
+420 tap summon 1 player 2 seq 1
+420 set sys.thimsy.padd.fn="0"
+420 set sys.thimsy.padd.fn_hold="0"
+420 p2 EV_ABS ABS_RZ 76
+420 p2 EV_SYN SYN_REPORT 0
+430 p2 EV_ABS ABS_RZ 0
+430 p2 EV_SYN SYN_REPORT 0
+500 set sys.thimsy.padd.fn="1"
+500 set sys.thimsy.padd.fn_hold="500"
+510 chord hotkey fast_forward player 2
+510 set sys.thimsy.padd.fn_hold="0"
+510 route fast_forward fallback: none
+520 set sys.thimsy.padd.fn="0"
+550 p2 EV_ABS ABS_RZ 200
+550 p2 EV_SYN SYN_REPORT 0
+560 p2 EV_ABS ABS_RZ 0
+560 p2 EV_SYN SYN_REPORT 0
+600 chord hotkey fast_forward player 2
+600 set sys.thimsy.padd.fn="1"
+600 route fast_forward fallback: none
+620 set sys.thimsy.padd.fn="0"

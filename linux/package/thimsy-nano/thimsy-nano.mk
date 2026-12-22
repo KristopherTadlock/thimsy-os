@@ -106,4 +106,22 @@ define THIMSY_NANO_LED_FOLLOW_MARKER
 endef
 THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_LED_FOLLOW_MARKER
 
+# MonitorModes.cpp is part of Nano, so thimsy-nano installs its marker (parity-12). No row reads
+# Cap::MonitorModes: the External Display rows follow Cap::ExternalDisplay and the held mode.
+define THIMSY_NANO_MONITOR_MODES_MARKER
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/monitor-modes
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_MONITOR_MODES_MARKER
+
+# Stay Awake While Charging, Show Touches and Pointer Location are Nano's own (parity-13:
+# NanoIdlePolicy.h, NanoTouchViz.h), so thimsy-nano installs their markers. Cap::TouchViz also
+# needs the device's touch flag, so the touch rows hide where there is no touchscreen.
+define THIMSY_NANO_DEVELOPER_OPTIONS_MARKERS
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/stay-awake
+	touch $(TARGET_DIR)/usr/share/thimsy/features/touch-viz
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_DEVELOPER_OPTIONS_MARKERS
+
 $(eval $(cmake-package))

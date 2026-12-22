@@ -785,6 +785,7 @@ enum class Cap {
     // Linux: the app-orientation marker, installed by the package that turns the output (parity
     // plan item 20); until then the rows would store a choice nothing applies, so they hide.
     AppOrientation,
+    WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
     Count                // not a capability: how many there are
 };
 

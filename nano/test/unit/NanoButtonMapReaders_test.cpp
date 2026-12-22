@@ -3101,6 +3101,10 @@ ReaderPaths linuxPaths() {
     p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
     p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
     p.yabasanshiro2Keymap = "/storage/.config/yabasanshiro2/keymap_v2.json";
+    p.flycastHome = "/storage/.config/flycast";
+    p.flycastSystemMappings = "/etc/flycast/mappings";
+    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
+    p.m64DataDir = "/usr/share/mupen64plus";
     p.portsSystem = "ports";
     return p;
 }
@@ -3185,6 +3189,21 @@ TEST(ButtonMapLinux, AndroidPlacesReadNothingHere) {
     a.paths = linuxPaths();
     a.raConfig = kLinuxRaCfg;
     EXPECT_EQ(Source::kDefaults, readRetroArch(a, game("retroarch", "snes", "snes9x"), cat()).source);
+    // Flycast and Mupen64Plus (CU-PARITY-11): Linux's files under Android's places, and the
+    // Android apps' files under Linux's, are not read.
+    ReaderEnv f = linuxEnv("flycast");
+    f.paths = ReaderPaths();
+    EXPECT_EQ(Source::kDefaults, readFlycast(f, game("flycast", "dreamcast")).source);
+    ReaderEnv fa = env("flycast/cube");
+    fa.paths = linuxPaths();
+    EXPECT_EQ(Source::kDefaults, readFlycast(fa, game("flycast", "dreamcast")).source);
+    ReaderEnv m = linuxEnv("m64-auto");
+    m.paths = ReaderPaths();
+    EXPECT_EQ("M64Plus FZ", readM64PlusFz(m, game("mupen64plus-fz", "n64")).emulatorName);
+    ReaderEnv ma = env("m64/user");
+    ma.paths = linuxPaths();
+    ma.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
+    EXPECT_EQ(Source::kNotMapped, readM64PlusFz(ma, game("mupen64plus-fz", "n64")).source);
 }
 
 // A game remap in the "~/" remap folder, and a retroarch.cfg that names no joypad driver (the
@@ -3436,6 +3455,10 @@ TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
         {"ppsspp", game("ppsspp", "psp")},
         {"scummvm", game("scummvm", "scummvm")},
         {"drastic", game("drastic", "nds")},
+        {"flycast", game("flycast", "dreamcast")},
+        {"flycast-none", game("flycast", "dreamcast")},
+        {"m64-manual", game("mupen64plus-fz", "n64")},
+        {"m64-auto", game("mupen64plus-fz", "n64")},
         {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
         {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
     int checked = 0;
@@ -4136,4 +4159,172 @@ TEST(ButtonMapLinux, YabaSanshiro2Keymap) {
     rr = readEmulator(e, yabaGame(), cat());
     EXPECT_EQ(Source::kDefaults, rr.source);
     EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by YabaSanshiro 2, defaults shown"));
+}
+
+// Flycast on Linux (CU-PARITY-11): SDL_<pad>.cfg's joystick numbers through the pad in hand,
+// a hat bind, analog binds and the screenshot hotkey.
+TEST(ButtonMapLinux, FlycastSdlMapping) {
+    const ReaderEnv e = linuxEnv("flycast");
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ("Flycast", r.emulatorName);
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: SDL_Thimsy Gamepad.cfg"));
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("Right", m["btn-b"]);
+    EXPECT_EQ("Left", m["btn-x"]);
+    EXPECT_EQ("Top", m["btn-y"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("D-pad Up", m["dpad-up"]);
+    EXPECT_EQ("L2", m["btn-l"]);
+    EXPECT_EQ("R2", m["btn-r"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Home", h["Screenshot"]);
+    EXPECT_EQ("Select", h["Flycast menu"]);
+}
+
+// No mapping file: Flycast's SDL defaults. Thimsy Gamepad has no trigger axes, so L and R are
+// the L2/R2 keys and the shoulders are Z and C; Back is the menu, Guide is service.
+TEST(ButtonMapLinux, FlycastSdlDefaultsWithoutTriggerAxes) {
+    ReaderEnv e = linuxEnv("flycast-none");
+    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};   // merge room: no ABS_Z/ABS_RZ
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, r.source);
+    EXPECT_TRUE(hasNoteIn(r.notes, "Flycast's defaults for this pad"));
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("Right", m["btn-b"]);
+    EXPECT_EQ("Left", m["btn-x"]);
+    EXPECT_EQ("Top", m["btn-y"]);
+    EXPECT_EQ("L2", m["btn-l"]);   // BTN_TL2: the standard pad's L2 is a key too
+    EXPECT_EQ("R2", m["btn-r"]);   // BTN_TR2
+    EXPECT_EQ("L1", m["Z"]);
+    EXPECT_EQ("R1", m["C"]);
+    EXPECT_EQ("D-pad", m["dpad"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Select", h["Flycast menu"]);
+    EXPECT_EQ("Home", h["Service"]);
+}
+
+// The user's mappings folder wins over the package's system mappings; the system one is read
+// when the user has none. A per-game file beside it is noted, not resolved.
+TEST(ButtonMapLinux, FlycastSystemMappingsAfterUsers) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    const std::string user = "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad.cfg";
+    const std::string sys = "/etc/flycast/mappings/SDL_Thimsy Gamepad.cfg";
+    auto mapping = [](int button) {
+        return "[emulator]\nversion = 4\n[digital]\nbind0 = " + std::to_string(button) + ":btn_a\n";
+    };
+    writeFile(r + sys, mapping(1));
+    const PadModel pad = thimsyPad();
+    MapResult res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ(Source::kConfig, res.source);
+    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
+    writeFile(r + user, mapping(0));
+    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad-some_game.cfg", mapping(1));
+    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ("Bottom", rows(res, pad)["btn-a"]);
+    // The badge shows the first note: the mapping in use, then the per-game warning.
+    ASSERT_FALSE(res.notes.empty());
+    EXPECT_EQ("Mapping: SDL_Thimsy Gamepad.cfg", res.notes[0]);
+    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
+    // With no mapping of the user's or the system's, the defaults' note comes first.
+    unlink((r + user).c_str());
+    unlink((r + sys).c_str());
+    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, res.source);
+    ASSERT_FALSE(res.notes.empty());
+    EXPECT_EQ("Flycast's defaults for this pad", res.notes[0]);
+    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
+}
+
+// NAOMI and Atomiswave read the _arcade mapping file.
+TEST(ButtonMapLinux, FlycastArcadeName) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad_arcade.cfg",
+              "[emulator]\nversion = 4\n[digital]\nbind0 = 1:btn_a\n");
+    const PadModel pad = thimsyPad();
+    MapResult res = build(linuxEnvAt(r), game("flycast", "naomi"), pad, cat());
+    EXPECT_EQ(Source::kConfig, res.source);
+    EXPECT_TRUE(hasNoteIn(res.notes, "Mapping: SDL_Thimsy Gamepad_arcade.cfg"));
+    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
+    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, res.source);
+}
+
+// Mupen64Plus manual mode (CU-PARITY-11): the section's binds, a keyboard part beside a
+// button, and the CoreEvents joystick hotkeys.
+TEST(ButtonMapLinux, Mupen64plusManual) {
+    ReaderEnv e = linuxEnv("m64-manual");
+    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
+    EXPECT_EQ("Mupen64Plus", r.emulatorName);
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: mupen64plus.cfg"));
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("Left", m["btn-b"]);
+    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("D-pad", m["dpad"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    EXPECT_EQ("Right stick Right", m["c-right"]);
+    EXPECT_EQ("Right stick Left", m["c-left"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("L1", h["Save state"]);
+    EXPECT_EQ("Home", h["Quit game"]);
+}
+
+// Fully automatic: the Thimsy Gamepad section of InputAutoCfg.ini, not the cfg's stale section.
+TEST(ButtonMapLinux, Mupen64plusAutoFromInputAutoCfg) {
+    ReaderEnv e = linuxEnv("m64-auto");
+    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
+    EXPECT_EQ("Mupen64Plus", r.emulatorName);
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_TRUE(hasNoteIn(r.notes, "Profile: Thimsy Gamepad"));
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("Left", m["btn-b"]);
+    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
+    EXPECT_EQ("Right stick Up", m["c-up"]);
+}
+
+// No section matches (another OS's prefix does not): the keyboard has the controller.
+TEST(ButtonMapLinux, Mupen64plusNoProfileIsKeyboard) {
+    ReaderEnv e = linuxEnv("m64-nomatch");
+    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
+    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
+    EXPECT_EQ(Source::kNotMapped, rr.source);
+    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
+}
+
+// input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.
+TEST(ButtonMapLinux, Mupen64plusNameMatchRule) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.config/mupen64plus/mupen64plus.cfg",
+              "[Input-SDL-Control1]\nmode = 2\n");
+    writeFile(r + "/usr/share/mupen64plus/InputAutoCfg.ini",
+              "[Gamepad]\nA Button = \"button(1)\"\n"
+              "[Linux:gamepad THIMSY]\nA Button = \"button(0)\"\n"
+              "[Thimsy]\nA Button = \"button(2)\"\n"
+              "[Thimsy Gamepad Pro]\nA Button = \"button(3)\"\n");
+    ReaderEnv e = linuxEnvAt(r);
+    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
+    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
+    EXPECT_EQ(Source::kConfig, rr.source);
+    EXPECT_TRUE(hasNoteIn(rr.notes, "Profile: Linux:gamepad THIMSY"));
+    const PadModel pad = thimsyPad();
+    EXPECT_EQ("Bottom", rows(build(e, game("mupen64plus-fz", "n64"), pad, cat()), pad)["btn-a"]);
 }

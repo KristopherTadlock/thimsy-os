@@ -26,6 +26,7 @@
 #include <string>
 
 #include "compat_test_util.h"
+#include "platform/seams/ButtonMapPaths.h"
 
 namespace bm = nanolinux::buttonmap;
 
@@ -82,6 +83,12 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_EQ("ports", p.portsSystem);
 }
 
+// padd presses the hotkeys' L2/R2 for a pad whose triggers are axes only (CU-PARITY-10), so the map's
+// rows and the Button Map Button name them there.
+TEST(ButtonMapPaths, HotkeysTakeAxisOnlyTriggers) {
+    EXPECT_TRUE(nanoseam::axisTriggerHotkeys());
+}
+
 // A launcher with no default config folder still gets RetroArch's own: config/ beside the config.
 TEST(ButtonMapPaths, ConfigFolderFallsBackBesideTheConfig) {
     nanoplat::RetroArchFiles ra;
@@ -118,4 +125,60 @@ TEST(ButtonMapPaths, LaunchConfigBeforeTheDefault) {
     ra.launchConfig.clear();
     EXPECT_EQ("/storage/.config/retroarch/retroarch.cfg",
               bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro").raLaunchConfig);
+}
+
+// Flycast's and Mupen64Plus' places (CU-PARITY-11): from the definitions when they name them,
+// the layout's constants otherwise. The other standalones' places come from the definitions too.
+TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
+    nanoplat::RetroArchFiles ra;
+    ra.launchConfig = "/storage/.config/retroarch/retroarch.cfg";
+    std::vector<android::nanoemudefs::Definition> defs;
+    auto def = [&defs](const char* id) {
+        defs.push_back(android::nanoemudefs::Definition());
+        defs.back().id = id;
+        return &defs.back();
+    };
+    def("flycast")->configHome = "/home/games/flycast";
+    def("mupen64plus")->configMain = "/home/games/m64/mupen64plus.cfg";
+    defs.back().launch.push_back(android::nanoemudefs::LinuxLaunch());
+    defs.back().launch[0].argv = {"mupen64plus", "--datadir", "/opt/m64/data"};
+    def("ppsspp")->configHome = "/home/games/ppsspp";
+    def("scummvm")->configMain = "/home/games/scummvm.ini";
+    def("drastic")->configMain = "/home/games/drastic.cfg";
+    const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro", defs);
+    EXPECT_EQ("/home/games/flycast", p.flycastHome);
+    EXPECT_EQ("/etc/flycast/mappings", p.flycastSystemMappings);
+    EXPECT_EQ("/home/games/m64/mupen64plus.cfg", p.m64Cfg);
+    EXPECT_EQ("/opt/m64/data", p.m64DataDir);
+    EXPECT_EQ("/home/games/ppsspp", p.ppssppMemstick);
+    EXPECT_EQ("/home/games/scummvm.ini", p.scummvmIni);
+    EXPECT_EQ("/home/games/drastic.cfg", p.drasticCfg);
+    const android::bmap::ReaderPaths q = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
+    EXPECT_EQ("/storage/.config/flycast", q.flycastHome);
+    EXPECT_EQ("/etc/flycast/mappings", q.flycastSystemMappings);
+    EXPECT_EQ("/storage/.config/mupen64plus/mupen64plus.cfg", q.m64Cfg);
+    EXPECT_EQ("/usr/share/mupen64plus", q.m64DataDir);
+}
+
+// The pad in hand (CU-PARITY-11): bmap_dev naming a mirror picks that player's node; a merged
+// pad (no node), an unknown pad and no bmap_dev fall back to player 1's.
+TEST(ButtonMapPaths, NodeOfThePadInHand) {
+    const std::vector<std::string> players = {"- 5448:0001 Thimsy Gamepad",
+                                              "event9 045e:028e Microsoft X-Box 360 pad"};
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("045e:028e::Microsoft X-Box 360 pad", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("5448:0001::Thimsy Gamepad", players));   // merged: no node
+    EXPECT_EQ("", bm::nodeForBmapDev("1234:5678::Some Pad", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("", players));
+    // padd cuts a long name short in bmap_dev; the player value's name starts with it.
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("045e:028e::Microsoft X-Box 360", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("045e:028e::Microsoft X-Box 370 pad", players));
+}
+
+// No trigger axes in the usual layout: the shipped devices have none (merge room).
+TEST(ButtonMapPaths, UsualLayoutHasNoTriggerAxes) {
+    const bm::PadCodes p = bm::defaultPadCodes();
+    EXPECT_EQ(p.abs.end(), std::find(p.abs.begin(), p.abs.end(), ABS_Z));
+    EXPECT_EQ(p.abs.end(), std::find(p.abs.begin(), p.abs.end(), ABS_RZ));
+    EXPECT_NE(p.keys.end(), std::find(p.keys.begin(), p.keys.end(), BTN_TL2));
+    EXPECT_NE(p.keys.end(), std::find(p.keys.begin(), p.keys.end(), BTN_TR2));
 }

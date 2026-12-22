@@ -34,7 +34,9 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <setjmp.h>
+#include <sys/ioctl.h>   // the parked touchscreen's EVIOCG* (parity-13)
 #include <unistd.h>
 #include <vector>
 #include <thread>   // render-thread watchdog
@@ -53,6 +55,9 @@
 // instead of a full name lookup every frame. Mirrors the declaration NanoMenu.cpp
 // already carries. prop_info comes from <sys/system_properties.h> above.
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+// The global serial (libc.map.txt; the internal header too, as nano_rescue.cpp includes it):
+// hudShownTick reads the HUD keys only when it moved (parity-08, Linux only).
+extern "C" uint32_t __system_property_area_serial(void);
 #include <utils/Log.h>
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
@@ -86,7 +91,9 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
+#include "platform/seams/Hud.h"          // the bar over a game (parity-08)
 #include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
+#include "platform/seams/TouchViz.h"   // who draws Show Touches / Pointer Location (parity-13)
 #include "platform/seams/Panels.h"   // how many built-in panels, where the platform knows (CU-DUAL-PANEL-2)
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
@@ -5890,6 +5897,7 @@ void NanoMenu::renderCcPageDots() {
 void NanoMenu::renderTopFocusRing() {
     if (mFlingerSurfaceControl == nullptr || mSurface == EGL_NO_SURFACE) return;
     if (mBannerLayerShown) bannerLayerRelease(false);   // a parked banner's crop goes: the ring draws the whole layer
+    mHudPark.layerLost();   // the ring draws over a parked bar's frame: the bar comes back after it (parity-08)
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     glViewport(0, 0, mWidth, mHeight);
     {   // upload the overlay (identity) rotation to the draw programs so the ring lands upright
@@ -5914,6 +5922,270 @@ void NanoMenu::hideTopFocusRing() {
     mTopRingShown = false;
 }
 
+
+// Show Touches and Pointer Location (parity-13; NanoTouchViz.h): Nano draws them only where
+// the seam says so (Linux; on Android the framework does). At the home and in Nano's menus
+// touchVizFrame is called last in the frame, so the dots sit above every menu; over a running
+// game touchVizParkedTick draws them on the parked overlay layer.
+void NanoMenu::drawTouchViz() {
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    const bool show = mShowTouches.load();
+    const bool pointer = mPointerLocation.load();
+    if (!show && !pointer) return;
+    // 24 dp disc: dp here is the panel's short side over 360, as Android's density buckets.
+    const float dp = (float)std::min(mWidth, mHeight) / 360.0f;
+    const float radius = 12.0f * std::max(dp, 0.5f);
+    for (int slot = 0; slot < nanotouchviz::kMaxSlots; slot++) {
+        const nanotouchviz::Contact& c = mTouchViz.contact(slot);
+        if (!c.seen) continue;
+        if (pointer) {
+            // The trail as a polyline of thick segments, then a 1 px crosshair.
+            const auto& trail = c.trail;
+            for (size_t i = 1; i < trail.size(); i++) {
+                const float x0 = trail[i - 1].x, y0 = trail[i - 1].y;
+                const float x1 = trail[i].x, y1 = trail[i].y;
+                const float dx = x1 - x0, dy = y1 - y0;
+                const float len = std::sqrt(dx * dx + dy * dy);
+                if (len < 0.5f) continue;
+                const float nx = -dy / len * 0.5f, ny = dx / len * 0.5f;
+                drawTriangle(x0 + nx, y0 + ny, x0 - nx, y0 - ny, x1 + nx, y1 + ny,
+                             1.0f, 0.0f, 1.0f, 0.8f);
+                drawTriangle(x0 - nx, y0 - ny, x1 - nx, y1 - ny, x1 + nx, y1 + ny,
+                             1.0f, 0.0f, 1.0f, 0.8f);
+            }
+            if (c.down) {
+                drawQuad(0, c.y, (float)mWidth, 1.0f, 1.0f, 0.0f, 1.0f, 0.8f);
+                drawQuad(c.x, 0, 1.0f, (float)mHeight, 1.0f, 0.0f, 1.0f, 0.8f);
+            }
+        }
+        if (show) {
+            const float alpha = mTouchViz.showAlpha(slot, nowMs);
+            if (alpha <= 0.0f) continue;
+            constexpr int kSides = 16;
+            for (int i = 0; i < kSides; i++) {
+                const float a0 = (float)i / kSides * 6.2831853f;
+                const float a1 = (float)(i + 1) / kSides * 6.2831853f;
+                drawTriangle(c.x, c.y,
+                             c.x + radius * std::cos(a0), c.y + radius * std::sin(a0),
+                             c.x + radius * std::cos(a1), c.y + radius * std::sin(a1),
+                             1.0f, 1.0f, 1.0f, alpha);
+            }
+        }
+    }
+    if (pointer) {
+        // The bar across the top, in the theme's small font, as Android's stays on screen.
+        const float scale = std::max(0.6f, (float)std::min(mWidth, mHeight) / 720.0f);
+        const float barH = FONT_CHAR_H * scale + 6.0f;
+        drawQuad(0, 0, (float)mWidth, barH, 0.0f, 0.0f, 0.0f, 0.6f);
+        drawText(mTouchViz.barText().c_str(), 4.0f, 3.0f, scale, 1.0f, 1.0f, 1.0f, 1.0f);
+    }
+}
+
+void NanoMenu::touchVizFrame() {
+    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!mShowTouches.load() && !mPointerLocation.load()) return;
+    drawTouchViz();
+}
+
+// NanoTouchViz.h's EvdevBatch names the evdev codes itself (no kernel header in the model).
+static_assert(nanotouchviz::kEvSyn == EV_SYN && nanotouchviz::kEvKey == EV_KEY && nanotouchviz::kEvAbs == EV_ABS,
+              "EvdevBatch's event types");
+static_assert(nanotouchviz::kSynReport == SYN_REPORT && nanotouchviz::kSynDropped == SYN_DROPPED,
+              "EvdevBatch's SYN codes");
+static_assert(nanotouchviz::kBtnTouch == BTN_TOUCH && nanotouchviz::kAbsMtSlot == ABS_MT_SLOT &&
+              nanotouchviz::kAbsMtTouchMajor == ABS_MT_TOUCH_MAJOR &&
+              nanotouchviz::kAbsMtPositionX == ABS_MT_POSITION_X &&
+              nanotouchviz::kAbsMtPositionY == ABS_MT_POSITION_Y &&
+              nanotouchviz::kAbsMtTrackingId == ABS_MT_TRACKING_ID &&
+              nanotouchviz::kAbsMtPressure == ABS_MT_PRESSURE,
+              "EvdevBatch's touch codes");
+
+// The parked touchscreen: opened read-only without EVIOCGRAB, so the game still gets every
+// event (an evdev node delivers each event to every reader that has not grabbed it). A game
+// that grabs the touchscreen itself starves the dots (PARITY, CU-PARITY-13-2). The node is
+// searched for once per park; when none can be opened the search waits 5 s before the next.
+// Opened, its backlog is dropped and the contacts already down are read from the device.
+int NanoMenu::touchVizParkedFd() {
+    if (!nanoseam::touchviz::nanoDraws()) return -1;
+    if (!mShowTouches.load() && !mPointerLocation.load()) return -1;
+    if (mTouchVizFd >= 0) return mTouchVizFd;
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    if (mTouchVizScanMs != 0 && nowMs - mTouchVizScanMs < 5000) return -1;
+    DIR* dir = opendir("/dev/input");
+    if (!dir) { mTouchVizScanMs = nowMs > 0 ? nowMs : 1; return -1; }
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    while (dirent* e = readdir(dir)) {
+        if (strncmp(e->d_name, "event", 5) != 0) continue;
+        char path[64];
+        snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
+        const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        char name[128] = {};
+        ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+        unsigned long absBits[(ABS_CNT + kBits - 1) / kBits] = {};
+        unsigned long keyBits[(KEY_CNT + kBits - 1) / kBits] = {};
+        unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
+        const bool hasBits = ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absBits)), absBits) >= 0 &&
+                             ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0;
+        auto bit = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        // A touchscreen as pollInput's touchPanel takes one: direct, or at least not a pointer or a
+        // button pad (a pad's touchpad). The vendor joypad's "virtual_gamepad" is no touchscreen.
+        bool direct = true;
+        if (ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0)
+            direct = bit(props, INPUT_PROP_DIRECT) ||
+                     !(bit(props, INPUT_PROP_POINTER) || bit(props, INPUT_PROP_BUTTONPAD));
+        const bool isTouch = hasBits && bit(absBits, ABS_MT_POSITION_X) && bit(keyBits, BTN_TOUCH) && direct &&
+                             strcmp(name, "virtual_gamepad") != 0;
+        if (!isTouch) { close(fd); continue; }
+        struct input_absinfo ax {}, ay {};
+        if (mTouchMaxX <= mTouchMinX && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > ax.minimum) {
+            mTouchMinX = ax.minimum; mTouchMaxX = ax.maximum;
+        }
+        if (mTouchMaxY <= mTouchMinY && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum) {
+            mTouchMinY = ay.minimum; mTouchMaxY = ay.maximum;
+        }
+        mTouchVizFd = fd;
+        ALOGI("touch viz: parked reader on %s (%s), no grab", path, name);
+        break;
+    }
+    closedir(dir);
+    if (mTouchVizFd < 0) {
+        mTouchVizScanMs = nowMs > 0 ? nowMs : 1;
+        if (!mTouchVizScanLogged) {
+            mTouchVizScanLogged = true;
+            ALOGI("touch viz: no touchscreen node readable parked; dots over a game unavailable");
+        }
+        return -1;
+    }
+    mTouchVizScanMs = 0;
+    // What queued before this park is not drawn: read to EAGAIN and dropped, then the contacts down
+    // now come from the device.
+    mTouchVizParkedBatch.reset(mTouchViz, nowMs);
+    touchVizSetupBatch(mTouchVizFd, mTouchVizParkedBatch);
+    input_event drop[64];
+    while (read(mTouchVizFd, drop, sizeof(drop)) > 0) {}
+    if (touchVizReadDevice(mTouchVizFd, mTouchVizParkedBatch)) mTouchVizPending = true;
+    return mTouchVizFd;
+}
+
+// The parked reader goes: on a raise (the shown overlay reads the touchscreen through pollInput,
+// and an fd left open meanwhile would queue a backlog for the next park) and when both settings go
+// off. Its contacts are let go.
+void NanoMenu::touchVizParkedClose() {
+    if (mTouchVizParkedBatch.reset(mTouchViz, (int64_t)uptimeMillis())) mTouchVizPending = true;
+    if (mTouchVizFd >= 0) { close(mTouchVizFd); mTouchVizFd = -1; }
+    mTouchVizScanMs = 0;   // the next park searches at once
+}
+
+// The parked wait's timeout while the touchscreen is in it (NanoMenu.cpp's parked loop). Within a
+// frame (33 ms) of a parked draw the touchscreen stays out of the wait, so a moving finger (60 to
+// 120 reports a second) wakes the loop at most 30 times a second, not at every report; a summon
+// still wakes it at once. A change held back by that cap, or a disc fading, is drawn when the frame
+// is up; otherwise the wait is the loop's usual 250 ms.
+int NanoMenu::touchVizWaitMs(bool& withTouch) {
+    withTouch = true;
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    const int64_t since = nowMs - mTouchVizDrawMs;
+    const bool redraw = !mTouchVizBlocked && (mTouchVizPending || mTouchViz.fading(mShowTouches.load(), nowMs));
+    if (mTouchVizLayerShown && since >= 0 && since < kTouchVizFrameMs) {
+        withTouch = false;
+        return (int)(kTouchVizFrameMs - since);
+    }
+    return redraw ? 0 : 250;
+}
+
+void NanoMenu::touchVizParkedTick() {
+    if (!mOverlayMode || mOverlayShown) return;
+    if (!nanoseam::touchviz::nanoDraws()) return;
+    const bool show = mShowTouches.load();
+    const bool pointer = mPointerLocation.load();
+    if (!show && !pointer) {
+        if (mTouchVizLayerShown) bannerLayerRelease(true);
+        touchVizParkedClose();
+        mTouchVizPending = false;
+        return;
+    }
+    // Drain the touchscreen (no grab: the game keeps every event), a report at a time.
+    const int fd = touchVizParkedFd();
+    if (fd >= 0) {
+        input_event evs[64];
+        ssize_t n;
+        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); };
+        while ((n = read(fd, evs, sizeof(evs))) > 0) {
+            const int64_t nowMs = (int64_t)uptimeMillis();
+            for (ssize_t i = 0; i < n / (ssize_t)sizeof(input_event); i++) {
+                const input_event& ev = evs[i];
+                if (ev.type == EV_ABS || (ev.type == EV_KEY && ev.code == BTN_TOUCH))
+                    mTouchFromPointer = false;   // a real finger: touchMapRaw maps the digitizer, not the cursor
+                if (mTouchVizParkedBatch.feed(mTouchViz, ev.type, ev.code, ev.value, nowMs, map))
+                    mTouchVizPending = true;
+            }
+        }
+        const int err = n < 0 ? errno : 0;
+        if (err == ENODEV) {   // the touchscreen went: searched for again
+            ALOGI("touch viz: parked reader's device went");
+            touchVizParkedClose();
+        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizParkedBatch)) {
+            // A drop (SYN_DROPPED): the queue is read to its end, so the device's state is now's.
+            mTouchVizPending = true;
+        }
+    }
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    const bool bannerWanted = mBanner.up && mPromptOwner;
+    const bool barWanted = mHudPark.liveAt(nowMs);   // hudParkedTick, just before, has taken the steps
+    const bool wantLayer = mTouchViz.layerShown(show, pointer, nowMs) || bannerWanted || barWanted;
+    if (!wantLayer) {
+        if (mTouchVizLayerShown || mBannerLayerShown) bannerLayerRelease(true);
+        mTouchVizPending = false;
+        return;
+    }
+    // Something else has the layer or the screen: nothing is drawn, and the wait does not hurry for
+    // a held-back change (touchVizWaitMs), it is drawn once the layer can be had again.
+    mTouchVizBlocked = true;
+    if (mTopRingShown || !mDisplayShown || mSurface == EGL_NO_SURFACE) return;
+    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return;
+    mTouchVizBlocked = false;
+    // Drawn only when something changed: a report, the banner, a fading disc, or the layer newly
+    // wanted. Pointer Location's bar alone over a still game costs nothing per frame.
+    const int64_t bannerGen = bannerWanted ? mBanner.cur.gen : 0;
+    const bool needDraw = !mTouchVizLayerShown || mTouchVizPending || bannerGen != mTouchVizBannerGen ||
+                          mTouchViz.fading(show, nowMs);
+    if (!needDraw) return;
+    // 30 draws a second over a game at most (overlay.md 7.3); the wait wakes when the frame is up.
+    if (mTouchVizLayerShown && nowMs - mTouchVizDrawMs < kTouchVizFrameMs) return;
+    if (!nanoseam::overlaylayer::ready()) { mTouchVizBlocked = true; return; }
+    if (mUiOnPanel) uiToPanel(false);
+    eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
+    nanoTargetViewport(mWidth, mHeight);
+    {
+        const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
+        const GLint locs[] = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
+        for (int i = 0; i < 5; i++) { if (progs[i]) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); } }
+    }
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_BLEND);
+    if (bannerWanted) drawBanner();   // one shared parked frame
+    if (barWanted) drawParkedHudBars();
+    glEnable(GL_BLEND);
+    drawTouchViz();
+    glDisable(GL_BLEND);
+    nanoseam::overlaylayer::present(mDisplay, mSurface);
+    // The whole layer (no crop): the dots go anywhere. Shown with its first frame; after that the
+    // layer stays as it is, until something else takes it (a raise, the focus ring), which clears
+    // mTouchVizLayerShown (bannerLayerRelease, overlayHide), so the next frame shows it again.
+    nanoseam::overlaylayer::setCrop(0, 0, 0, 0,
+                                    mTouchVizLayerShown ? nanoseam::overlaylayer::Visibility::Keep
+                                                        : nanoseam::overlaylayer::Visibility::Show);
+    mTouchVizLayerShown = true;
+    mBannerLayerShown = true;   // the layer is ours now; bannerLayerRelease hides it
+    mBannerDrawnGen = bannerGen;
+    mTouchVizBannerGen = bannerGen;
+    mTouchVizPending = false;
+    mTouchVizDrawMs = nowMs;
+    if (barWanted) mHudPark.drawn(nowMs, bannerWanted, mBanner.cur.gen);
+}
+
 // A passive banner (an app's toast, a Nano notice) over an app, with the overlay parked
 // (NanoMenuPrompt.cpp, nano_systemui_plan.md 5.2.10): the layer is shown for the banner alone, with
 // no XMB, without show_overlay or drop_input, so the app keeps the controller and touch. One frame
@@ -5925,6 +6197,10 @@ void NanoMenu::hideTopFocusRing() {
 // about every 250 ms.
 void NanoMenu::bannerParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
+    // Show Touches / Pointer Location share the parked frame (parity-13): when either is on,
+    // touchVizParkedTick draws the banner and then the dots into the same buffer.
+    if (nanoseam::touchviz::nanoDraws() && (mShowTouches.load() || mPointerLocation.load()))
+        return;
     // The layer is the overlay layer seam's (CU-OVERLAY-SEAM): ready() is the layer's own word that it
     // exists, on every platform (Android: the same SurfaceControl as mFlingerSurfaceControl in overlay
     // mode; Linux: the plane hook's layer, which has no SurfaceControl, CU-W40-D3-4). Asked last: on
@@ -5952,13 +6228,25 @@ void NanoMenu::bannerParkedTick() {
 // The parked layer stops being the banner's: its crop goes (the overlay and the focus ring draw the
 // whole layer), hidden too when hide is set. Nothing when the banner does not have it.
 void NanoMenu::bannerLayerRelease(bool hide) {
+    // A live bar holds the layer too (parity-08): the banner's crop goes, the layer stays, and
+    // hudParkedTick redraws the bar without the banner. Not with the screens off, nor before the
+    // bar's first frame: the layer hides, and the bar's own frame shows it again while it is up.
+    if (hide && mDisplayShown && mHudPark.layerShown() &&
+        mHudPark.liveAt(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000)) hide = false;
     if (mBannerLayerShown && nanoseam::overlaylayer::ready()) {
         nanoseam::overlaylayer::setCrop(0, 0, 0, 0,   // empty: no crop
                                         hide ? nanoseam::overlaylayer::Visibility::Hide
                                              : nanoseam::overlaylayer::Visibility::Keep);
+        if (hide) mHudPark.layerLost();
     }
+    // The bar's last frame held the touch dots too (parity-13): a live bar is drawn without them.
+    if (mTouchVizLayerShown) mHudPark.redraw();
     mBannerLayerShown = false;
     mBannerDrawnGen = 0;
+    // The touch dots shared this layer (parity-13): whoever takes it now, their next parked frame
+    // shows it again (Visibility::Show), never Keep on a layer someone else hid.
+    mTouchVizLayerShown = false;
+    mTouchVizBannerGen = 0;
 }
 
 // Called from bannerParkedTick only, just after the seam's ready() (which, on Linux, bound the layer's
@@ -5996,6 +6284,151 @@ void NanoMenu::renderParkedBanner() {
                                                       : nanoseam::overlaylayer::Visibility::Show);
     mBannerLayerShown = true;
     mBannerDrawnGen = mBanner.cur.gen;
+}
+
+
+// The volume and brightness bar over a game (parity-08, platform/seams/Hud.h): the session steps
+// the level and writes sys.thimsy.hud.*; the parked overlay draws Nano's shared flat slider over
+// the game through the overlay layer seam, exactly as the banner does -- no raise, no pause, no
+// input lease, the game keeps running and keeps the pad. When it draws and when the bar goes is
+// mHudPark's (NanoHudPark.h): one frame per step, at most 30 a second, the bar up 1500 ms after the
+// last step (Nano's own 90 frames at 60 fps, NanoMenuSystem.cpp). The firmware's take() is always
+// false, so Android's parked overlay never draws here (PhoneWindowManager draws its window).
+void NanoMenu::hudApplyStep(int kind, int value) {
+    if (kind == 0) {
+        mMaxVolume = 20;
+        mVolume = value / 5;   // the index the session's mirror writes (persist.gammaos.nano.volume)
+        mShowVolumeBar = true;
+        mVolumeBarTimer = 90;
+    } else {
+        mBrightness = value;
+        mShowBrightnessBar = true;
+        mBrightnessBarTimer = 90;
+    }
+}
+
+// The shown overlay (the Quick Menu over a game): a session step sets the bar from the session's
+// level and its 90-frame timer, so the bar is right whether or not the overlay also read the
+// volume key device. render() draws it. Only in overlay mode: at the home Nano's own key handling
+// already sets the bar, and a step left from a game must not show there. Called every frame, so
+// the keys are read only when the store's global serial moved (seams/README.md: never from the
+// render loop at frame rate); the firmware has no steps and reads nothing.
+void NanoMenu::hudShownTick() {
+    if (!mOverlayMode || !mOverlayShown || !nanoseam::hud::present()) return;
+    static uint32_t sSeenSerial = 0;
+    const uint32_t serial = __system_property_area_serial();
+    if (serial == sSeenSerial) return;
+    sSeenSerial = serial;
+    nanoseam::hud::Step step;
+    while (nanoseam::hud::take(&step))
+        hudApplyStep(step.kind == nanoseam::hud::Step::Kind::Volume ? 0 : 1, step.value);
+}
+
+void NanoMenu::hudBarsOff() {
+    mShowVolumeBar = false;
+    mShowBrightnessBar = false;
+}
+
+// The parked loop's tick, right after bannerParkedTick: the session's steps, then what mHudPark
+// answers. A draw waits, still pending, while the focus ring has the layer, the screens are off, a
+// drastic-nano session runs or the layer cannot take a frame -- the banner's own gates.
+void NanoMenu::hudParkedTick() {
+    if (!mOverlayMode || mOverlayShown) return;
+    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
+    bool stepped = false;
+    nanoseam::hud::Step step;
+    while (nanoseam::hud::take(&step)) {
+        hudApplyStep(step.kind == nanoseam::hud::Step::Kind::Volume ? 0 : 1, step.value);
+        stepped = true;
+    }
+    // Show Touches / Pointer Location on (parity-13): the parked frame is touchVizParkedTick's, right
+    // after this, with the banner, the bars and the dots in it. A bar to draw or one whose time is over
+    // only asks for that frame; without anything left to show, that tick hides the layer.
+    if (nanoseam::touchviz::nanoDraws() && (mShowTouches.load() || mPointerLocation.load())) {
+        switch (mHudPark.tick(now, stepped, mBanner.up && mPromptOwner, mBanner.cur.gen)) {
+            case android::hudpark::Action::None:
+                return;
+            case android::hudpark::Action::Expire:
+                hudBarsOff();
+                break;
+            case android::hudpark::Action::Hide:
+            case android::hudpark::Action::RedrawBannerAlone:
+                hudBarsOff();
+                // The bar's frame was its own (the settings just came on) and the dots never took the
+                // layer: hidden here, and shown again by the frame below if there is one.
+                if (!mTouchVizLayerShown && nanoseam::overlaylayer::ready())
+                    nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Hide);
+                break;
+            case android::hudpark::Action::Draw:
+                break;
+        }
+        mTouchVizPending = true;
+        return;
+    }
+    const bool bannerNow = mBanner.up && mBannerLayerShown;
+    switch (mHudPark.tick(now, stepped, bannerNow, mBanner.cur.gen)) {
+        case android::hudpark::Action::None:
+            return;
+        case android::hudpark::Action::Expire:
+            hudBarsOff();
+            return;
+        case android::hudpark::Action::Hide:
+            hudBarsOff();
+            if (nanoseam::overlaylayer::ready())
+                nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Hide);
+            return;
+        case android::hudpark::Action::RedrawBannerAlone:
+            hudBarsOff();
+            // The banner's frame alone, cropped to it again (renderParkedBanner's own crop).
+            if (mSurface != EGL_NO_SURFACE && nanoseam::overlaylayer::ready()) renderParkedBanner();
+            return;
+        case android::hudpark::Action::Draw:
+            break;
+    }
+    if (mTopRingShown || mSurface == EGL_NO_SURFACE || !mDisplayShown) return;   // drawn when it can be
+    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return;
+    // Asked last, as bannerParkedTick does: on Linux it binds the layer's next target.
+    if (!nanoseam::overlaylayer::ready()) return;
+    // mUiOnPanel follows only as Nano draws: parked after a menu on the bottom panel, it still says
+    // the panel. The bar is the game's layer's: the UI's surface goes back to it, as for a banner.
+    if (mUiOnPanel) uiToPanel(false);
+    if (mUiOnPanel || mSurface == EGL_NO_SURFACE) return;
+    renderParkedHud();
+    mHudPark.drawn(now, bannerNow, mBanner.cur.gen);
+}
+
+// The bars in a parked frame (renderParkedHud's, or touchVizParkedTick's with the dots): the flat
+// slider in every theme, as the themed textures may have been dropped by overlayGpuPark. The
+// frame-counted timers are flags here, set high before the draw; mHudPark's deadline decides when
+// the bar goes.
+void NanoMenu::drawParkedHudBars() {
+    if (mShowVolumeBar) mVolumeBarTimer = 90;
+    if (mShowBrightnessBar) mBrightnessBarTimer = 90;
+    mHudParkedDraw = true;
+    renderBrightnessBar();   // brightness on top, as at the home (the volume slot stacks below it)
+    renderVolumeBar();
+    mHudParkedDraw = false;
+}
+
+// One parked frame, as renderParkedBanner draws: transparent, the banner too if one is up, then
+// the bars. Always shown, whole (the bar is not cropped): another owner
+// may have hidden the layer since the last frame (the Quick Menu's hide, the focus ring's), and
+// showing a shown layer is nothing on every platform.
+void NanoMenu::renderParkedHud() {
+    eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
+    nanoTargetViewport(mWidth, mHeight);
+    {
+        const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
+        const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
+        for (int i = 0; i < 5; i++) { if (progs[i]) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); } }
+    }
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (mBanner.up && mBannerLayerShown) drawBanner();
+    drawParkedHudBars();
+    nanoseam::overlaylayer::present(mDisplay, mSurface);
+    // Shown after its frame is drawn, never a stale one.
+    nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Show);
 }
 
 // Present one focus-ring frame on the BOTTOM secondary surface. Reused over the CC dashboard (already
@@ -6473,6 +6906,7 @@ void NanoMenu::render() {
     if (mOtaFlowActive) otaFlowTick();
     else if (!mBoardStopModel.empty()) boardStopTick();   // a card on the wrong device (Linux): say so, power off
     else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
+    debugGateTick();   // a debugging switch held for its password: write it once set (parity-14)
 
     // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/
     // names.json and bump sys.gammaos.nano.scrape_reload; pick that up without a restart.
@@ -7488,7 +7922,8 @@ void NanoMenu::render() {
 
     } // end !mXmbMode text menu
 
-    // Brightness bar overlay
+    // Brightness bar overlay (a session step over the shown menu sets it first, parity-08)
+    hudShownTick();
     renderBrightnessBar();
     renderVolumeBar();
     // GammaOS Nano: launch-busy toast (centred). Drawn before the top
@@ -7567,6 +8002,7 @@ void NanoMenu::render() {
     // still enabled and before the screenshot capture, so it sits on top of everything and is
     // captured in the sys.gammaos.nano.shot PPM. Self-hides after a few idle seconds.
     drawPointerCursor();
+    touchVizFrame();   // Show Touches / Pointer Location last, above every menu (parity-13)
 
     glDisable(GL_BLEND);
 

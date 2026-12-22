@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "Наклон нунчака (назад)",
  "Nunchuk tilt left": "Наклон нунчака (влево)",
  "Nunchuk tilt right": "Наклон нунчака (вправо)",
- "It is still running.": "Всё ещё работает."
+ "It is still running.": "Всё ещё работает.",
+ "Set an SSH password for root": "Задайте пароль SSH для root",
+ "The password was not set; debugging stays off": "Пароль не задан; отладка остаётся выключенной",
+ "Setting the password...": "Установка пароля...",
+ "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети."
 }

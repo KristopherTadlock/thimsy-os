@@ -110,6 +110,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
         case Cap::ControlCenter:       // the overlay on the second panel's surface
         case Cap::AppOrientation:      // WindowManagerService reads force_orientation
+        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
             return true;
         case Cap::Count:
             return false;

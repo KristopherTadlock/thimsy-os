@@ -1508,6 +1508,10 @@ void NanoMenu::overlayShow() {
     mCcRingDisp = -1;
     mTopRingShown = false;
     bannerLayerRelease(false);   // a parked banner's layer (and crop) is the overlay's now (NanoMenuRender.cpp)
+    mHudPark.raised();   // and a parked bar's (parity-08): the shown overlay draws its own bar, timed in frames
+    // The parked touchscreen reader goes (parity-13): the shown overlay reads the touchscreen through
+    // pollInput, and an fd left open would queue a backlog for the next park.
+    touchVizParkedClose();
     // Raising the full XMB/overlay ends any KEY_ALL_APPLICATIONS force-visible CC session: dropping back to
     // the app should not silently re-show the CC over it (the override is per-summon, not sticky).
     mCcForceVisible = false;
@@ -2231,6 +2235,21 @@ void NanoMenu::overlayHide() {
         nanoseam::overlaylayer::hide(secondaries.data(), secondaries.size());
         mNdsSecondaryShown = false;   // re-show on the next summon
         mTopRingShown = false;        // this hide also covers any focus-ring layer state
+        // And any parked banner's or touch dots' (parity-13): their next parked frame shows the layer
+        // again (Visibility::Show), never Keep on a layer this hid.
+        mBannerLayerShown = false;
+        mBannerDrawnGen = 0;
+        mTouchVizLayerShown = false;
+        mTouchVizBannerGen = 0;
+    }
+    // The shown overlay's touch dots (parity-13): pollInput stops reading the touchscreen while
+    // parked, so a finger still down at the hide would stay a disc over the game for good. Its
+    // contacts go; the parked reader reads what is down from the device when it opens. Empty where
+    // Nano does not draw them (Android).
+    if (!mTouchVizBatches.empty()) {
+        const int64_t hideMs = (int64_t)android::uptimeMillis();
+        for (auto& kv : mTouchVizBatches) kv.second.reset(mTouchViz, hideMs);
+        mTouchVizBatches.clear();
     }
     mOverlayShown = false;
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)

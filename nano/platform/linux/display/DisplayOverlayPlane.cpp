@@ -46,6 +46,7 @@
 #include <log/log.h>
 
 #include "../GamePause.h"
+#include "../Screenshot.h"
 #include "Display.h"
 #include "OverlayRgbFollow.h"
 
@@ -187,6 +188,21 @@ bool parseLine(const char* line, size_t len, Msg* out) {
         if (w.size() != 2 || !wordInt(w[1], overlayfollow::kSampleNMax, &m.n) || m.n < overlayfollow::kSampleNMin)
             return false;
         m.kind = Kind::Samples;
+    } else if (verb == "shot") {
+        if (w.size() == 4 && w[2] == "fail") {
+            if (!wordInt(w[1], 0x7fffffff, &m.shotId) ||
+                (w[3] != "no-frame" && w[3] != "no-context" && w[3] != "memfd"))
+                return false;
+            m.text = std::string(w[3]);
+        } else if (w.size() == 5) {
+            if (!wordInt(w[1], 0x7fffffff, &m.shotId) || !wordU32(w[2], &m.w) || !wordU32(w[3], &m.h) ||
+                !wordU32(w[4], &m.pitch) || m.w == 0 || m.h == 0 || m.w > 16384 || m.h > 16384 ||
+                m.pitch < m.w * 4u || m.pitch > 1048576u)
+                return false;
+        } else {
+            return false;
+        }
+        m.kind = Kind::Shot;
     } else if (verb == "target") {
         if (w.size() != 2 || (w[1] != "surface" && w[1] != "composition")) return false;
         m.text = std::string(w[1]);
@@ -239,6 +255,8 @@ std::string buffersLine(int first, int n, uint32_t format, uint64_t modifier, ui
 }
 
 std::string frameLine(int idx) { return "frame " + std::to_string(idx) + "\n"; }
+
+std::string shotLine(int id) { return "shot " + std::to_string(id) + "\n"; }
 
 Alpha renderForm(Path path, Alpha buffersForm, bool opaqueLayer) {
     if (opaqueLayer) return Alpha::Opaque;
@@ -740,6 +758,7 @@ void PlaneLayer::loseLocked(const char* why) {
     bufSize_ = Size();
     gen_++;
     hasFrozen_ = false;
+    shotPendingId_ = 0;   // parity-09: the hook that owed the picture is gone
     if (opts_.follow) opts_.follow->onLost();
     std::unique_ptr<Job> j(new Job());
     j->kind = Job::Kind::DropAll;
@@ -921,6 +940,30 @@ void PlaneLayer::onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t t,
             opts_.follow->onSamples(m.n, fds[0]);   // takes the fd
             fds.clear();
             break;
+        case Kind::Shot: {
+            if (m.shotId != shotPendingId_) {
+                ALOGW("overlay.sock: `shot %d` with %d pending: ignored", m.shotId, shotPendingId_);
+                break;
+            }
+            shotPendingId_ = 0;
+            if (!m.text.empty()) {
+                ALOGW("screenshot: the hook could not take it (%s)", m.text.c_str());
+                break;
+            }
+            if (fds.size() != 1) {
+                ALOGW("overlay.sock: `shot` with %zu fds: ignored", fds.size());
+                break;
+            }
+            const int fd = fds[0];
+            fds.clear();
+            if (opts_.shotSink) {
+                opts_.shotSink(fd, m.w, m.h, m.pitch);   // takes the fd; must not call back into the layer
+            } else {
+                ALOGW("screenshot: no writer for the hook's %ux%u picture", m.w, m.h);
+                close(fd);
+            }
+            break;
+        }
         case Kind::Unknown: break;
     }
 }
@@ -998,6 +1041,16 @@ void PlaneLayer::linkLoop() {
                     stage.push_back("path none no-hook");
                 } else {
                     const int left = static_cast<int>(deadline - t);
+                    timeoutMs = timeoutMs < 0 ? left : std::min(timeoutMs, left);
+                }
+            }
+            // A shot unanswered in kShotTimeoutMs is dropped (parity-09), logged only.
+            if (shotPendingId_ != 0) {
+                if (t >= shotDeadlineMs_) {
+                    ALOGW("screenshot: no answer in %d ms; the shot is dropped", kShotTimeoutMs);
+                    shotPendingId_ = 0;
+                } else {
+                    const int left = static_cast<int>(shotDeadlineMs_ - t);
                     timeoutMs = timeoutMs < 0 ? left : std::min(timeoutMs, left);
                 }
             }
@@ -1309,6 +1362,33 @@ bool PlaneLayer::sendVerb(const std::string& verb) {
     return true;
 }
 
+bool PlaneLayer::requestShot() {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!running_ || !connected_) {
+            ALOGW("screenshot: no hook to ask");
+            return false;
+        }
+        if (shotPendingId_ != 0) {
+            ALOGW("screenshot: shot %d is still pending; this tap is ignored", shotPendingId_);
+            return false;
+        }
+        shotPendingId_ = shotNextId_++;
+        if (shotNextId_ <= 0) shotNextId_ = 1;
+        shotDeadlineMs_ = now() + kShotTimeoutMs;
+        std::unique_ptr<Out> o(new Out());
+        o->line = shotLine(shotPendingId_);
+        outbox_.push_back(std::move(o));
+    }
+    wake();
+    return true;
+}
+
+bool PlaneLayer::shotPending() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return shotPendingId_ != 0;
+}
+
 void PlaneLayer::setActivity(bool shown, bool gated) {
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -1359,6 +1439,7 @@ GpuFactory gFactory;
 }  // namespace
 
 bool enableOverlayProcess(Options options, GpuFactory factory) {
+    if (!options.shotSink) options.shotSink = screenshot::saveAsync;   // parity-09's writer
     std::lock_guard<std::mutex> lock(gProcMu);
     if (gPlane != nullptr) return gPlane->started();
     PlaneLayer* plane = new PlaneLayer(std::move(options));
@@ -1369,6 +1450,11 @@ bool enableOverlayProcess(Options options, GpuFactory factory) {
     gPlane = plane;
     gFactory = std::move(factory);
     return true;
+}
+
+bool requestShot() {
+    PlaneLayer* plane = processPlane();
+    return plane != nullptr && plane->requestShot();
 }
 
 bool overlayProcess() {

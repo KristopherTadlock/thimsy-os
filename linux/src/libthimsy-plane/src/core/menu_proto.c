@@ -140,6 +140,26 @@ int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
             return 0;
         }
         m->kind = TP_MSG_SAMPLE;
+    } else if (word_is(&ws, 0, "shot")) {
+        if (ws.count == 2) { /* the request */
+            if (!word_int(&ws, 1, 0x7fffffff, &m->shot_id)) return 0;
+            m->kind = TP_MSG_SHOT;
+        } else if (ws.count == 4 && word_is(&ws, 2, "fail")) {
+            if (!word_int(&ws, 1, 0x7fffffff, &m->shot_id) ||
+                !(word_is(&ws, 3, "no-frame") || word_is(&ws, 3, "no-context") || word_is(&ws, 3, "memfd")))
+                return 0;
+            rest_text(&ws, 3, line, len, m);
+            m->kind = TP_MSG_SHOT_ANSWER;
+        } else if (ws.count == 5) {
+            if (!word_int(&ws, 1, 0x7fffffff, &m->shot_id) || !word_u32(&ws, 2, &m->w) ||
+                !word_u32(&ws, 3, &m->h) || !word_u32(&ws, 4, &m->shot_stride) || m->w == 0 || m->h == 0 ||
+                m->w > 16384 || m->h > 16384 || m->shot_stride < m->w * 4u || m->shot_stride > 1048576u)
+                return 0;
+            m->pitch = m->shot_stride;
+            m->kind = TP_MSG_SHOT_ANSWER;
+        } else {
+            return 0;
+        }
     } else if (word_is(&ws, 0, "samples")) {
         if (ws.count != 2 || !word_int(&ws, 1, TP_SAMPLE_N_MAX, &m->sample_n) || m->sample_n < TP_SAMPLE_N_MIN) return 0;
         m->kind = TP_MSG_SAMPLES;
@@ -274,6 +294,17 @@ int tp_proto_sample(char* out, size_t cap, int n, int fps, int prefx) {
 }
 
 int tp_proto_samples(char* out, size_t cap, int n) { return snprintf(out, cap, "samples %d\n", n); }
+
+int tp_proto_shot(char* out, size_t cap, int id) { return snprintf(out, cap, "shot %d\n", id); }
+
+int tp_proto_shot_answer(char* out, size_t cap, int id, uint32_t w, uint32_t h, uint32_t stride) {
+    return snprintf(out, cap, "shot %d %u %u %u\n", id, (unsigned)w, (unsigned)h, (unsigned)stride);
+}
+
+int tp_proto_shot_fail(char* out, size_t cap, int id, const char* why) {
+    if (why == NULL || (strcmp(why, "no-frame") != 0 && strcmp(why, "no-context") != 0)) why = "memfd";
+    return snprintf(out, cap, "shot %d fail %s\n", id, why);
+}
 
 /* ---- The shared samples ----------------------------------------------------------------------------- */
 

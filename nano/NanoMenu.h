@@ -40,12 +40,14 @@
 #include <unistd.h>
 
 #include "NanoFrameFlag.h"
+#include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
 #include "NanoTouch.h"
+#include "NanoTouchViz.h"   // Show Touches / Pointer Location model (parity-13)
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
 #include "NanoDisplayTarget.h"   // touchRoute, where the touchscreen's touches go
 #include "NanoAudio.h"
@@ -67,6 +69,7 @@
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
+#include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoCloseLabel.h"  // nanoclose::LiveFacts, closeLiveFacts's answer
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
@@ -780,6 +783,19 @@ private:
     // Wireless Debugging: true (and the notice is shown) when the switch may not turn on because no
     // Wi-Fi network is joined. KEY is the setting's key, VAL the value about to be written.
     bool adbWifiRefused(const char* key, const std::string& val);
+    // USB / Wireless Debugging's credential rule (parity-14; NanoDebugGate.h): turning either on
+    // with no password or key of the user's own opens the keyboard to set one, and APPLY (the
+    // switch's write) runs on the menu thread only once a worker has set it (debugGateTick). True
+    // when the gate took the toggle (nothing is written now). When it lets the write go, it first
+    // says that a copy in progress stops if USB Debugging changes during one (OLDVAL to VAL).
+    bool debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
+                             std::function<void()> apply);
+    // Each frame (one atomic load while no password is being set): the held write, or the notice
+    // that the password was not set.
+    void debugGateTick();
+    // The notice that USB Debugging's change stops a copy in progress (nanodebug::stopsTransfer).
+    void debugTransferNotice(const std::string& key, const std::string& oldVal, const std::string& newVal);
+    nanodebug::Gate mDebugGate;
     void forgetWifiNetwork(int savedNetId);
     // Manage dialog for an already-saved network: Connect / Change Password /
     // Forget (Disconnect when connected). Opened from handleWifiScreenSelect
@@ -3200,6 +3216,16 @@ private:
     // there, since it sees none of the home's d-pad, stick or touch motion), the boot intro and
     // its disclaimer included. Cached value in ms, -1 = Never, -2 = not read yet.
     std::atomic<int64_t> mIdleSleepTimeoutMs{-2};
+    // Developer Options (parity-13): Stay Awake While Charging, refreshed by idleSleepTick's 15 s
+    // worker where the home owns the timer; Show Touches and Pointer Location, read where Nano
+    // draws them (touchVizSettingsTick, once a second, parked too). A row's write sets them at once
+    // (noteDeveloperOptionWrite). Outside power is cached for a second (a sysfs read).
+    std::atomic<bool>    mStayAwakeSetting{false};
+    std::atomic<bool>    mShowTouches{false};
+    std::atomic<bool>    mPointerLocation{false};
+    bool                 mExternalPowerCached = false;
+    int64_t              mExternalPowerReadMs = 0;
+    void noteDeveloperOptionWrite(const std::string& key, const std::string& val);
     std::atomic<bool>    mIdleSleepReading{false};
     int64_t              mIdleSleepReadMs = 0;      // uptime of the last cache refresh
     bool                 mIdleDimmed = false;       // Nano's own timer dimmed the backlight
@@ -3951,7 +3977,51 @@ private:
     void renderBanner();                     // over Nano's screens (not over the Quick Menu)
     nanoprompt::Rect drawBanner();           // returns the box drawn
     void bannerParkedTick();                 // the overlay parked behind an app
+    // Show Touches / Pointer Location (parity-13, NanoTouchViz.h): drawn by Nano only where
+    // the seam says so (Linux; Android's framework draws them). touchVizFrame is last in a
+    // home/menu frame; touchVizParkedTick draws over a running game on the parked layer,
+    // sharing its frame with the banner, from a read-only, ungrabbed touchscreen fd.
+    nanotouchviz::Model mTouchViz;
+    // Home/menu: each touchscreen's events (pollInput) gathered a report at a time, by fd.
+    std::unordered_map<int, nanotouchviz::EvdevBatch> mTouchVizBatches;
+    nanotouchviz::EvdevBatch mTouchVizParkedBatch;   // the parked reader's
+    int      mTouchVizFd = -1;               // parked: the touchscreen, read-only, no grab
+    int64_t  mTouchVizScanMs = 0;            // the last failed search for it (retried every 5 s)
+    bool     mTouchVizScanLogged = false;
+    bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
+    bool     mTouchVizPending = false;       // a parked change not drawn yet (the 30/s cap)
+    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, a drastic session)
+    int64_t  mTouchVizBannerGen = 0;         // the banner in the last parked frame (0: none)
+    int64_t  mTouchVizDrawMs = 0;            // parked draws capped at 30/s
+    int64_t  mTouchVizSettingsMs = 0;        // the last read of the two settings
+    bool     mTouchVizActive = false;        // either setting was on at the last check
+    static constexpr int64_t kTouchVizFrameMs = 33;
+    void touchVizSettingsTick();             // the two settings, once a second, where Nano draws
+    void touchVizEvent(int fd, int type, int code, int value);   // pollInput: a touchscreen event
+    void touchVizFeed(int fd);               // home/menu: the report's contacts (SYN_REPORT)
+    void touchVizDropped(int fd);            // pollInput: SYN_DROPPED on fd
+    void touchVizResync(int fd);             // pollInput: the drop on fd read to its end
+    void touchVizGone(int fd);               // a removed device: its contacts are let go
+    void touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b);   // the panel's ranges and slots
+    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b
+    void touchVizFrame();                    // draw over the current frame
+    void drawTouchViz();                     // the discs / crosshairs / trails / bar
+    void touchVizParkedTick();               // over a game, next to bannerParkedTick
+    int  touchVizParkedFd();                 // the fd the parked wait also waits on, or -1
+    void touchVizParkedClose();              // the parked reader goes (raise, settings off)
+    int  touchVizWaitMs(bool& withTouch);    // the parked wait's timeout, and whether touch wakes it
     void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
+    // The volume/brightness bar over a game (parity-08, platform/seams/Hud.h): the parked overlay
+    // draws Nano's flat slider on the layer, as the banner does, for 1.5 s after the last step the
+    // session took. mHudPark decides when it draws and goes (NanoHudPark.h, unit-tested).
+    android::hudpark::Park mHudPark;
+    bool mHudParkedDraw = false;             // drawing the parked frame: the flat slider, every theme
+    void hudParkedTick();                    // NanoMenuRender.cpp, right after bannerParkedTick()
+    void renderParkedHud();                  // one parked frame: the banner (if up), then the bars
+    void drawParkedHudBars();                // the bars in it, or in touchVizParkedTick's frame
+    void hudShownTick();                     // the shown overlay: a session step sets the bar (90 frames)
+    void hudApplyStep(int kind, int value);  // 0 volume (0-100), 1 brightness (1-255): the bar's state
+    void hudBarsOff();                       // the parked bar's time is over: its flags cleared
     void bannerLayerRelease(bool hide);      // the parked layer is no longer the banner's
     bool quickMenuShowing() const;           // the Quick Menu is on screen (not a parked category)
     void bmapTick();

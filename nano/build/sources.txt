@@ -196,6 +196,8 @@ platform/firmware/Capabilities.cpp
 platform/firmware/Clock.cpp
 # platform/firmware/ControlCenter.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ControlCenter.cpp
+# platform/firmware/Debug.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Debug.cpp
 # platform/firmware/DeviceInfo.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/DeviceInfo.cpp
 # platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -218,6 +220,8 @@ platform/firmware/GamePause.cpp
 platform/firmware/HotkeyPaths.cpp
 # platform/firmware/Http.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Http.cpp
+# platform/firmware/Hud.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Hud.cpp
 # platform/firmware/InputPolicy.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/InputPolicy.cpp
 # platform/firmware/Keyboards.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -270,6 +274,8 @@ platform/firmware/StorePaths.cpp
 platform/firmware/SyncthingPaths.cpp
 # platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/SystemActions.cpp
+# platform/firmware/TouchViz.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/TouchViz.cpp
 # platform/firmware/Updater.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Updater.cpp
 # platform/firmware/UsbTransfer.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -463,6 +469,7 @@ test/unit/NanoCatalog_test.cpp
 test/unit/NanoCloseLabel_test.cpp
 test/unit/NanoConfirm_test.cpp
 test/unit/NanoCpuRaster_test.cpp
+test/unit/NanoDebugGate_test.cpp
 test/unit/NanoDeviceKeys_test.cpp
 test/unit/NanoDiscs_test.cpp
 test/unit/NanoDisplayColour_test.cpp
@@ -526,6 +533,7 @@ test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
 test/unit/NanoTextWrap_test.cpp
 test/unit/NanoTouchMount_test.cpp
+test/unit/NanoTouchViz_test.cpp
 test/unit/NanoTouch_test.cpp
 test/unit/NanoTypec_test.cpp
 test/unit/NanoUsbGuard_test.cpp

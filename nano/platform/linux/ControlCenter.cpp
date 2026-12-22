@@ -28,7 +28,12 @@
 //   named the bottom one. A name with a '/' or a leading '.' is not a backlight's and reads as "".
 // - The touch screens (DUAL-PANEL-b3, CU-DUAL-PANEL-7): device.json's panels.touch, by video port
 //   (ro.thimsy.device.panels.touch.<port>), each an evdev name, chosen as the backlights are.
-// - No screenshot yet.
+// - The Screenshot tile (parity-09): canScreenshot is true, as Android's is; screenshot() asks the
+//   overlay's plane connection for one picture of the game's panel (the hook's `shot`, written by
+//   Screenshot.cpp). The tile only shows over a hooked game on a two-panel device, so there is
+//   always a hook to ask; a tap while one is pending is ignored and logged by the plane. The seam
+//   header's "Linux has none yet" predates this: it is on the Android surface, so its text waits
+//   for the next reviewed change there (review of #130).
 
 #include "platform/seams/ControlCenter.h"
 
@@ -37,6 +42,7 @@
 #include <cutils/properties.h>
 
 #include "ControlKeys.h"
+#include "display/DisplayOverlayPlane.h"
 
 namespace nanoseam {
 namespace controlcenter {
@@ -113,9 +119,9 @@ std::string backlightName(bool bottom) { return panelName(bottom, backlightOf); 
 
 std::string touchName(bool bottom) { return panelName(bottom, touchOf); }
 
-bool canScreenshot() { return false; }
+bool canScreenshot() { return true; }
 
-void screenshot() {}
+void screenshot() { nanolinux::overlayplane::requestShot(); }
 
 }  // namespace controlcenter
 }  // namespace nanoseam
