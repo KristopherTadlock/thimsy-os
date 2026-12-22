@@ -18545,7 +18545,7 @@ index dcd7bbaf475..2ee0f884ab4 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..aefffaf5e79 100644
+index 88e7cae6699..02a0465a992 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -19223,7 +19223,7 @@ index 88e7cae6699..aefffaf5e79 100644
      // GammaOS Nano orientation control. orientationTick() runs on the ~0.5s
      // cadence in both the home and overlay processes; it computes a single
      // foreground-aware orientation token (nano's own setting when the menu or
-@@ -982,28 +1201,263 @@ private:
+@@ -982,41 +1201,300 @@ private:
      // screen" for it; "Don't ask again" adds it to persist.gammaos.nano.dualscreen_dismissed.
      void openDualScreenPrompt(const std::string& pkg);
      void pollDualScreenDetect();
@@ -19497,7 +19497,12 @@ index 88e7cae6699..aefffaf5e79 100644
      bool overlayLaunchPackage(const std::string& pkg);
      // In-game URL launch: start the chosen browser on the URL via ACTION_VIEW.
      bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
-@@ -1015,8 +1469,32 @@ private:
+                           const std::string& url);
+     // Shared overlay launch primitive: cleanly exit whatever is running (ESC +
+-    // save-state wait for RetroArch/DraStic, force-stop for other apps), then run
++    // save-state wait for RetroArch, force-stop for other apps), then run
+     // the prebuilt `am start ...` command for the new target. Tracks launch_app +
+     // app_launched=1 so the framework (RootWindowContainer / PhoneWindowManager)
      // detects the new app's exit and raises the overlay launcher again. Runs the
      // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
      // dismisses onto the new app once it resumes.
@@ -39585,7 +39590,7 @@ index 3f568ae08a5..632d36b4042 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..f49d83f13a2 100644
+index afbd4bb49c5..36723024aa2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -41726,7 +41731,7 @@ index afbd4bb49c5..f49d83f13a2 100644
  
      // Universal perf hint: request IPower FIXED_PERFORMANCE while the overlay
      // is up, in BOTH modes (init turns the prop into `cmd power
-@@ -925,19 +2324,42 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -925,24 +2324,47 @@ void NanoMenu::overlayApplyPresentMode() {
          property_set("sys.gammaos.nano.fixedperf", "1");
  }
  
@@ -41757,7 +41762,7 @@ index afbd4bb49c5..f49d83f13a2 100644
 +    // KEEPRUN (parity item 19): where the platform parks (Linux with Cap::KeepRunning), the kept app
 +    // is frozen behind the home by its stage and this overlay ends with the park; the home comes back
 +    // from the session. Its pause is let go as any kept app's is (a plain resume), so it comes back
-+    // ungated at its resume. RetroArch and DraStic are never kept (isGame), as Android's
++    // ungated at its resume. RetroArch is never kept (isGame), as Android's
 +    // nanoKeepAppAlive. An app that moved screens (keepApp) is not parked. An app the platform could
 +    // not park is closed below as at any quit: no home there comes up over a live app. The firmware
 +    // never parks (parks() false): Android's restart over the live app below.
@@ -41774,6 +41779,12 @@ index afbd4bb49c5..f49d83f13a2 100644
  
      if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
          // Overlay-home: quit == return to the overlay launcher. Keep the overlay
+         // shown and switch it to the opaque full-wallpaper XMB; clean-exit the app
+-        // behind it (ESC save-state for RetroArch/DraStic, force-stop otherwise).
++        // behind it (ESC save-state for RetroArch, force-stop otherwise).
+         // app_launched=0 + show_overlay=1 keeps the RWC overlay-launcher
+         // short-circuit active so the real launcher never appears.
+         mOverlayWallpaper = true;
 @@ -953,12 +2375,25 @@ void NanoMenu::overlayQuitToHome() {
          // the wave juddered (~34fps presented at a 59fps render loop).
          overlayApplyPresentMode();
@@ -41801,8 +41812,12 @@ index afbd4bb49c5..f49d83f13a2 100644
                      property_set("sys.gammaos.nano.qr_send_esc", "1");
                      for (int i = 0; i < 30 && overlaySignalPackage(p.c_str(), 0) > 0; i++)
                          usleep(100000);
-@@ -970,16 +2405,23 @@ void NanoMenu::overlayQuitToHome() {
-                 // grace above still gives RetroArch/DraStic their clean
+@@ -967,19 +2402,26 @@ void NanoMenu::overlayQuitToHome() {
+                 // that ignored the injected ESC (observed: RetroArch keeps
+                 // rendering at ~33fps behind the opaque launcher forever,
+                 // burning GPU/CPU the cold-boot menu never pays). The 3s ESC
+-                // grace above still gives RetroArch/DraStic their clean
++                // grace above still gives RetroArch its clean
                  // save-state exit when they do honor it.
                  if (!isGame && overlayHasForegroundService(p)) {
 +                    overlayPauseRelease(overlaypause::releaseCall(held, true, false, false),
@@ -42142,7 +42157,7 @@ index afbd4bb49c5..f49d83f13a2 100644
 +
 +// Close the app the overlay is sitting over before another launch takes the screen. What is done is
 +// NanoLaunchGuard's decision (host-tested), from what the app is and whether it ever drew a window:
-+//  - A game that responds (RetroArch / DraStic) is asked to quit itself through ESC and waited for,
++//  - A game that responds (RetroArch) is asked to quit itself through ESC and waited for,
 +//    so it saves its state; force-stop is the last resort for one that does not exit.
 +//  - An app that never drew a window (a launch that hung, bad content or a bad core: launchhang) has
 +//    nothing to save and would swallow the next start (the launch lands in its dead activity record),
@@ -42169,7 +42184,7 @@ index afbd4bb49c5..f49d83f13a2 100644
 +    in.old.running = !oldPids.empty() || !fromProps;
 +    in.old.escApp = guard::isEscApp(old);
 +    in.old.onPanel = !mPanelApp.empty() && old == mPanelApp;
-+    // RetroArch and DraStic are never kept by a foreground service; the list can keep them.
++    // RetroArch is never kept by a foreground service; the list can keep it.
 +    in.old.keepAlive = backgroundHas(old) || (!in.old.escApp && overlayHasForegroundService(old));
 +    const nanoseam::launchwatch::Signals watch = nanoseam::launchwatch::current();
 +    in.old.drew = guard::drewFrom(old, watch.app, watch.drawn, watch.startMs, (int64_t)elapsedRealtime());
@@ -42233,7 +42248,7 @@ index afbd4bb49c5..f49d83f13a2 100644
 -            volumeId = work.substr(0, sl1);
 -            size_t lastSl = work.rfind('/');
 -            relPath = (lastSl > sl1) ? work.substr(sl1 + 1, lastSl - sl1 - 1) : "";
-+    // CLEAN SELF-CLOSE (no force-stop): send ESC (RetroArch / DraStic save state then quit themselves),
++    // CLEAN SELF-CLOSE (no force-stop): send ESC (RetroArch saves its state, then quits itself),
 +    // and WAIT for the captured pids to ACTUALLY die via kill(pid,0). The old game closes itself cleanly
 +    // (saving state) and the new ROM launches only once it is truly gone. The death lands under
 +    // killing=1 so the AMS overlay hook ignores it.
@@ -43074,7 +43089,8 @@ index afbd4bb49c5..f49d83f13a2 100644
 +                ready = nanolaunchguard::launchReady(
 +                        watching, drawn,
 +                        nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg()));
-+            }
+             }
+-            // Ceiling is generous (12s): a RetroArch/DraStic clean-exit can take ~3s to
 +            // No window 30 s (kStartWatchMs) after the start command: the start hung (bad content or core, a broken state).
 +            // The app is stopped, the menu says so and works again; nothing waits on it.
 +            // The times count from the start command (0 until the worker has closed the old app and given it:
@@ -43085,8 +43101,8 @@ index afbd4bb49c5..f49d83f13a2 100644
 +            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart)) {
 +                overlayLaunchFailed(mOverlayLaunchTarget);
 +                return;
-             }
-             // Ceiling is generous (12s): a RetroArch/DraStic clean-exit can take ~3s to
++            }
++            // Ceiling is generous (12s): a RetroArch clean-exit can take ~3s to
              // save state and die, plus a settle, plus the new app's own resume, plus the
              // worker's post-launch confirm poll. The `ready` check (after killing clears)
 -            // dismisses the instant the new app is up; the ceiling is only a backstop.
@@ -43550,7 +43566,7 @@ index afbd4bb49c5..f49d83f13a2 100644
 +    // the same prime a RetroArch launch leaves qr_core stale from a prior game.
 +    // The boot resume dispatches on qr_core, so a stale qr_core makes the next
 +    // Restart resume the WRONG game on the WRONG runtime. Standalone apps
-+    // (PPSSPP, DraStic, WatermelonDS, etc.) have no Quick Resume: their prime
++    // (PPSSPP, WatermelonDS, etc.) have no Quick Resume: their prime
 +    // is cleared below.
      if (!standalone && mQuickResumeEnabled) {
          std::string corePath =

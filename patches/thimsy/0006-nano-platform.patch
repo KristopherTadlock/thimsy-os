@@ -18646,7 +18646,7 @@ index 00000000000..745a199be6e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 new file mode 100644
-index 00000000000..72016a6b0c4
+index 00000000000..2b8b1e060bd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 @@ -0,0 +1,57 @@
@@ -18690,7 +18690,7 @@ index 00000000000..72016a6b0c4
 +//     history beside that config, the cores the launcher loads
 +//     (/usr/lib/libretro, <core>_libretro.so) with their build commits, the udev joypad driver with
 +//     Thimsy Gamepad's keys and axes (player 1's event node), SDL's pads for the standalones, and
-+//     PPSSPP's, ScummVM's and DraStic's files and the Ports system (platform/linux/ButtonMapPaths.cpp).
++//     PPSSPP's and ScummVM's files and the Ports system (platform/linux/ButtonMapPaths.cpp).
 +//   - Host: the firmware's.
 +// The menu thread calls it once per opening of the map, never per frame. Linux's opens one evdev
 +// node (up to 32, event0 to event31, when player 1's key is unset) and reads one key; nothing blocks for long.

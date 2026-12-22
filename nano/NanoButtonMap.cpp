@@ -772,7 +772,7 @@ bool isBrowserPackage(const std::string& list, const std::string& pkg, const std
 std::string defaultSystemFor(const std::string& emulator) {
     static const std::pair<const char*, const char*> kFirst[] = {
         {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
-        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
+        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"},
         {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
         {"portmaster", "ports"},
         {"yabasanshiro2", "saturn"},
@@ -1867,7 +1867,7 @@ const std::vector<const char*>& uiStrings() {
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
         "Joey64's controls file could not be read", "%s's settings file could not be read",
-        "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
+        "Mapping: %s", "No reader for %s",
         "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
         "RetroPad layout (core not in the table)",
@@ -1880,9 +1880,9 @@ const std::vector<const char*>& uiStrings() {
         "Start", "Select", "Volume", "Hinge", "Another controller", "Move the pointer", "Left click", "Skip line",
         "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
         "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
-        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
+        "RetroArch menu", "Flycast menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
         "YabaSanshiro 2 menu", "Screenshot",
-        "Close game", "Close lid", "Swap screens", "Next screen layout", "Touch cursor",
+        "Close game", "Swap screens", "Next screen layout",
         // retropad.json's console controls and notes (printed letters and symbols stay as they are)
         "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",
         "(FDS) Insert/eject", "(VS) Coin", "(VS) Coin 1", "(VS) Coin 2", "(Famicom) Microphone",

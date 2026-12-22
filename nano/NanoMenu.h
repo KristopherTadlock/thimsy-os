@@ -1463,7 +1463,7 @@ private:
     bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                           const std::string& url);
     // Shared overlay launch primitive: cleanly exit whatever is running (ESC +
-    // save-state wait for RetroArch/DraStic, force-stop for other apps), then run
+    // save-state wait for RetroArch, force-stop for other apps), then run
     // the prebuilt `am start ...` command for the new target. Tracks launch_app +
     // app_launched=1 so the framework (RootWindowContainer / PhoneWindowManager)
     // detects the new app's exit and raises the overlay launcher again. Runs the

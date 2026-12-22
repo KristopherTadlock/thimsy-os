@@ -4703,7 +4703,7 @@ void NanoMenu::launchXmbGame() {
                     .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile)
                     .core(""));
 
-            // A standalone app (PPSSPP, DraStic, WatermelonDS, etc.) has no Quick Resume:
+            // A standalone app (PPSSPP, WatermelonDS, etc.) has no Quick Resume:
             // clear any stale prime so the next nano start does not auto-resume an
             // unrelated game.
             property_set("persist.gammaos.nano.qr_prepared", "0");
@@ -4871,7 +4871,7 @@ void NanoMenu::launchXmbGame() {
                 .game(sys.romDir, fullRomPath)
                 .core(""));
 
-        // A standalone app (PPSSPP, DraStic, WatermelonDS, etc.) has no Quick Resume:
+        // A standalone app (PPSSPP, WatermelonDS, etc.) has no Quick Resume:
         // clear any stale prime so the next nano start does not auto-resume an
         // unrelated game.
         property_set("persist.gammaos.nano.qr_prepared", "0");

@@ -78,7 +78,6 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_TRUE(p.sdlPads);
     EXPECT_EQ("/storage/.config/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/storage/.config/scummvm/scummvm.ini", p.scummvmIni);
-    EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/storage/.config/seedlessds", p.seedlessData);   // parity-17: SeedlessDS's definition's config.home
     EXPECT_EQ("/storage/.local/share/joey64/files", p.joey64Files);   // joey64.json's JOEY64_HOME + /files
@@ -146,7 +145,6 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     defs.back().launch[0].argv = {"mupen64plus", "--datadir", "/opt/m64/data"};
     def("ppsspp")->configHome = "/home/games/ppsspp";
     def("scummvm")->configMain = "/home/games/scummvm.ini";
-    def("drastic")->configMain = "/home/games/drastic.cfg";
     const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro", defs);
     EXPECT_EQ("/home/games/flycast", p.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", p.flycastSystemMappings);
@@ -154,7 +152,6 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     EXPECT_EQ("/opt/m64/data", p.m64DataDir);
     EXPECT_EQ("/home/games/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/home/games/scummvm.ini", p.scummvmIni);
-    EXPECT_EQ("/home/games/drastic.cfg", p.drasticCfg);
     const android::bmap::ReaderPaths q = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
     EXPECT_EQ("/storage/.config/flycast", q.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", q.flycastSystemMappings);

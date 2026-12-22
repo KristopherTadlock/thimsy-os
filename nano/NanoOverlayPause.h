@@ -297,7 +297,7 @@ enum class Release {
 // held: Hold::close() returned kAbandon (or, off the render thread, the microSD move's RetroArch stop
 // read NanoMenu's mGameHeldRetroArch at that moment). keptRunning: the app stays alive (Keep Running
 // in Background, a foreground service). exitKey: it is asked to quit through its exit key
-// (RetroArch's and DraStic's Esc). nextAppStarts: another app is started over it right after (a
+// (RetroArch's Esc). nextAppStarts: another app is started over it right after (a
 // launch from the overlay).
 //
 // A kept app with nothing started over it gets a plain resume: the overlay launcher (an SF layer) or

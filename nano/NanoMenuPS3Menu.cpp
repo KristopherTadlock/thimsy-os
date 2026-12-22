@@ -1165,8 +1165,7 @@ void NanoMenu::openHelpPage() {
         "the whole library. A free ScreenScraper account raises the daily download limit.\n\n"
         "Multi-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one "
         "entry per game and launches the .m3u. Subfolders are scanned automatically.\n\n"
-        "Saves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save "
-        "data and the firmware language come from the DraStic app's own settings.\n\n"
+        "Saves. Each emulator handles its own saves, not the launcher.\n\n"
         "Tip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to "
         "close.";
     if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
@@ -3183,7 +3182,7 @@ static bool dsLayoutConsole(const std::string& launchPkg, const std::string& rom
     bool known = false;
     *out = nanodsl::consoleOf(launchPkg, &known);
     if (known) return true;
-    if (!launchPkg.empty()) return false;   // another standalone emulator (DraStic ...)
+    if (!launchPkg.empty()) return false;   // another standalone emulator
     if (romDir == "nds") { *out = nanodsl::Console::kDs; return true; }
     if (romDir == "3ds") { *out = nanodsl::Console::k3ds; return true; }
     return false;
@@ -6439,7 +6438,7 @@ void NanoMenu::gsEditField(int field) {
         case GSF_NAME:    cur = sys.name;         prompt = "Display Name"; break;
         case GSF_SHORT:   cur = sys.shortname;    prompt = "Short Name"; break;
         case GSF_CORE:    cur = sys.coreSo;       prompt = "Core .so filename"; break;
-        case GSF_PACKAGE: cur = sys.packageName;  prompt = "Target package (e.g. com.dsemu.drastic)"; break;
+        case GSF_PACKAGE: cur = sys.packageName;  prompt = "Target package (e.g. org.ppsspp.ppsspp)"; break;
         case GSF_ARGS:    cur = sys.launchArgs;   prompt = "Launch args (am tokens)"; break;
         case GSF_INTENT:  cur = sys.launchIntent; prompt = "Intent template ({file.uri})"; break;
         case GSF_EXTS:    cur = sys.acceptExts;   prompt = "Extensions (comma-separated)"; break;

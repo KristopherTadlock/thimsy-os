@@ -336,7 +336,7 @@ struct Context {
     enum Kind : uint8_t { kNone, kGame, kBrowser };
     Kind kind = kNone;
     std::string systemId;     // "" when unknown
-    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "drastic" ..., "" for an
+    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "dolphin" ..., "" for an
                               // app with none (its console's drawing, no reader)
     std::string package;
     std::string core;         // RetroArch core basename ("snes9x"), else ""
@@ -482,7 +482,6 @@ struct ReaderPaths {
     bool sdlPads = false;
     std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
     std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
-    std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
     std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
                                       // button names); "": the Android app's keymap and codes
     std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
@@ -560,7 +559,7 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 // gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
 // other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
 // built-in pad as apps see it now.
-// The chords (Button Map, Switch Screen, drastic-nano's) take their wanted code from this model, not
+// The chords (Button Map, Switch Screen) take their wanted code from this model, not
 // from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
 // pad's codes, whichever of the slot's members pressed.
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);

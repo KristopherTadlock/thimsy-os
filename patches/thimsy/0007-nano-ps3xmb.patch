@@ -19265,7 +19265,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..a2b7f31d010 100644
+index 41460c4134e..7427fffbaa4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -19,9 +19,38 @@
@@ -19573,7 +19573,7 @@ index 41460c4134e..a2b7f31d010 100644
   "Select": "اختيار",
   "Select All": "اختيار الكل",
   "Select This Folder": "اختيار هذا المجلد",
-@@ -1451,10 +1514,9 @@
+@@ -1451,19 +1514,18 @@
   "System Language": "لغة النظام",
   "System Name": "اسم النظام",
   "System Settings": "إعدادات النظام",
@@ -19583,9 +19583,11 @@ index 41460c4134e..a2b7f31d010 100644
   "System app": "تطبيق النظام",
 - "THIS PRODUCT, CAREFULLY READ THE INSTRUCTION MANUAL.": "هذا المنتج، اقرأ دليل التعليمات بعناية.",
   "Target SDK": "SDK المستهدف",
-  "Target package (e.g. com.dsemu.drastic)": "الحزمة الهدف (مثل com.dsemu.drastic)",
+- "Target package (e.g. com.dsemu.drastic)": "الحزمة الهدف (مثل com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "الحزمة الهدف (مثل org.ppsspp.ppsspp)",
   "Targets": "الأهداف",
-@@ -1463,7 +1525,7 @@
+  "Teal": "أخضر مزرق",
+  "Test Stream": "بث تجريبي",
   "Testing the Internet connection.": "جاري اختبار الاتصال بالإنترنت.",
   "Testing...": "جاري الاختبار...",
   "Tests the Internet connection and displays the results.": "يختبر الاتصال بالإنترنت ويعرض النتائج.",
@@ -19671,15 +19673,17 @@ index 41460c4134e..a2b7f31d010 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1889,7 +1961,6 @@
+@@ -1888,9 +1960,6 @@
+  "Single Screen": "شاشة واحدة",
   "RetroAchievements username": "اسم مستخدم RetroAchievements",
   "RetroAchievements password": "كلمة مرور RetroAchievements",
-  "Move DraStic saves to the SD card?": "نقل حفظات DraStic إلى بطاقة SD؟",
+- "Move DraStic saves to the SD card?": "نقل حفظات DraStic إلى بطاقة SD؟",
 - "Move the DraStic app's saves and save states to /sdcard/drastic-nano?": "نقل حفظات وحالات حفظ تطبيق DraStic إلى /sdcard/drastic-nano؟",
-  "Import DraStic saves": "استيراد حفظات DraStic",
+- "Import DraStic saves": "استيراد حفظات DraStic",
   "Moved": "تم النقل",
   "Not now": "ليس الآن",
-@@ -1899,5 +1970,2178 @@
+  "save": "حفظ",
+@@ -1899,5 +1968,2172 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -20185,7 +20189,7 @@ index 41460c4134e..a2b7f31d010 100644
 + "Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.": "الألعاب التي أخفيتها باستخدام «إخفاء اللعبة» في خيارات اللعبة. لم يتم حذفها. اختر لعبة لإظهارها في قائمة ألعابها مرة أخرى.",
 + "Gamma EQ": "Gamma EQ",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "دليل Thimsy Nano السريع.\n\nالمظاهر. «مظهر الشاشة الرئيسية» (في «الإعدادات» ثم «إعدادات المظهر») يبدّل الشاشة الرئيسية بين Thimsy XMB وقائمة DSi وMinima. يؤدي التطبيق إلى إعادة تشغيل الشاشة الرئيسية.\n\nلون التمييز. «اللون» (في «إعدادات المظهر») يحدد لون التمييز لمظاهر الشاشة الرئيسية الثلاثة: Thimsy XMB وإطار قائمة DSi وMinima. اتركه على «أصلي» للحصول على اللون المميز لكل مظهر. كما أن لـ Minima «لون خلفية» ثابتا خاصا بها.\n\nالمجموعات. على أي لعبة اضغط زر الخيارات واختر «إضافة إلى مجموعة» لتجميع الألعاب عبر الأنظمة (مثل قائمة المفضلة). تظهر المجموعات ضمن «اللعبة».\n\nإخفاء أنظمة الألعاب. افتح «الإعدادات» ثم «إعدادات الألعاب» ثم «أنظمة الألعاب». يعرض كل نظام تشغيل أو إيقاف. اضغط X لإيقاف نظام فيختفي من قائمة الألعاب؛ وأعد تشغيله في أي وقت. لا حاجة إلى حذف ملفات ROM.\n\nإخفاء لعبة. على أي لعبة اضغط زر الخيارات واختر «إخفاء اللعبة». تختفي من كل القوائم لكن الملف يبقى. تسردها «الإعدادات» ثم «إعدادات الألعاب» ثم «الألعاب المخفية»؛ اختر لعبة لإظهارها مرة أخرى.\n\nصور الأغلفة. «الإعدادات» ثم «إعدادات الألعاب» ثم «كاشط الأغلفة» ينزّل صور الأغلفة. «استخراج كل الأنظمة» يعالج المكتبة بالكامل. حساب ScreenScraper المجاني يرفع حد التنزيل اليومي.\n\nالألعاب متعددة الأقراص. ضع الأقراص في مجلد واحد مع قائمة تشغيل .m3u. يعرض المشغّل إدخالا واحدا لكل لعبة ويشغّل ملف .m3u. تُفحص المجلدات الفرعية تلقائيا.\n\nملفات الحفظ. يتولى كل محاكٍ ملفات حفظه الخاصة، وليس المشغّل. في ألعاب DraStic DS تأتي بيانات الحفظ ولغة البرنامج الثابت من إعدادات تطبيق DraStic نفسه.\n\nنصيحة. اضغط يسارا أو يمينا (أعلى أو أسفل في XMB) للتنقل بين صفحات هذا الدليل. اضغط B أو Circle للإغلاق.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "دليل Thimsy Nano السريع.\n\nالمظاهر. «مظهر الشاشة الرئيسية» (في «الإعدادات» ثم «إعدادات المظهر») يبدّل الشاشة الرئيسية بين Thimsy XMB وقائمة DSi وMinima. يؤدي التطبيق إلى إعادة تشغيل الشاشة الرئيسية.\n\nلون التمييز. «اللون» (في «إعدادات المظهر») يحدد لون التمييز لمظاهر الشاشة الرئيسية الثلاثة: Thimsy XMB وإطار قائمة DSi وMinima. اتركه على «أصلي» للحصول على اللون المميز لكل مظهر. كما أن لـ Minima «لون خلفية» ثابتا خاصا بها.\n\nالمجموعات. على أي لعبة اضغط زر الخيارات واختر «إضافة إلى مجموعة» لتجميع الألعاب عبر الأنظمة (مثل قائمة المفضلة). تظهر المجموعات ضمن «اللعبة».\n\nإخفاء أنظمة الألعاب. افتح «الإعدادات» ثم «إعدادات الألعاب» ثم «أنظمة الألعاب». يعرض كل نظام تشغيل أو إيقاف. اضغط X لإيقاف نظام فيختفي من قائمة الألعاب؛ وأعد تشغيله في أي وقت. لا حاجة إلى حذف ملفات ROM.\n\nإخفاء لعبة. على أي لعبة اضغط زر الخيارات واختر «إخفاء اللعبة». تختفي من كل القوائم لكن الملف يبقى. تسردها «الإعدادات» ثم «إعدادات الألعاب» ثم «الألعاب المخفية»؛ اختر لعبة لإظهارها مرة أخرى.\n\nصور الأغلفة. «الإعدادات» ثم «إعدادات الألعاب» ثم «كاشط الأغلفة» ينزّل صور الأغلفة. «استخراج كل الأنظمة» يعالج المكتبة بالكامل. حساب ScreenScraper المجاني يرفع حد التنزيل اليومي.\n\nالألعاب متعددة الأقراص. ضع الأقراص في مجلد واحد مع قائمة تشغيل .m3u. يعرض المشغّل إدخالا واحدا لكل لعبة ويشغّل ملف .m3u. تُفحص المجلدات الفرعية تلقائيا.\n\nملفات الحفظ. يتولى كل محاكٍ ملفات حفظه الخاصة، وليس المشغّل.\n\nنصيحة. اضغط يسارا أو يمينا (أعلى أو أسفل في XMB) للتنقل بين صفحات هذا الدليل. اضغط B أو Circle للإغلاق.",
 + "Getting the date and time from the internet": "جاري الحصول على التاريخ والوقت من الإنترنت",
 + "Getting the menu ready": "جاري تجهيز القائمة",
 + "Give the share a name": "امنح المشاركة اسما",
@@ -20341,13 +20345,11 @@ index 41460c4134e..a2b7f31d010 100644
 + "Move Up": "تحريك لأعلى",
 + "Move completed.": "اكتمل النقل.",
 + "Move failed.": "فشل النقل.",
-+ "Move the DraStic app's saves and save states to %s?": "هل تريد نقل ملفات حفظ تطبيق DraStic وحالات الحفظ إلى %s؟",
 + "Moved: %d file (this game's files after exit)": "تم النقل: %d ملف (ملفات هذه اللعبة بعد الخروج)",
 + "Moved: %d files (this game's files after exit)": "تم النقل: %d ملفات (ملفات هذه اللعبة بعد الخروج)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "ينقل إعدادات المحاكي وملفات الحفظ والحالات إلى بطاقة microSD، ومعها الألعاب المثبتة في Vita3K. ملفات الحفظ الموجودة بجانب الألعاب تبقى في مكانها. لا يُستبدل أي شيء على البطاقة.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "ينقل مجلد ES-DE وقوائم الألعاب والمجموعات والمفضلة ووسائط الألعاب إلى بطاقة microSD. تصبح البطاقة بعدها تحمل النسخة الوحيدة. لا يُستبدل أي شيء عليها.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ينقل مجلد ES-DE وكل ما يحتفظ به Nano عن ألعابك (قوائم الألعاب والمجموعات والمفضلة والألعاب المخفية والعناوين وصور الأغلفة والوسائط الأخرى) إلى مجلد ES-DE على بطاقة microSD، لتحمل النسخة الوحيدة. يمكن لجهاز يشغّل ES-DE استخدام البطاقة كما هي. تبقى الملفات الموجودة على البطاقة.",
-+ "Moving DraStic saves...": "جاري نقل ملفات حفظ DraStic...",
 + "Moving was cancelled. Nothing was changed.": "تم إلغاء النقل. لم يتغير أي شيء.",
 + "Mulberry": "توت شامي",
 + "Mute": "كتم الصوت",
@@ -21330,7 +21332,6 @@ index 41460c4134e..a2b7f31d010 100644
 + "Macros not shown": "لا تُعرض وحدات الماكرو",
 + "Joey64's controls file could not be read": "تعذّرت قراءة ملف التحكم في Joey64",
 + "%s's settings file could not be read": "تعذّرت قراءة ملف إعدادات %s",
-+ "Mapping read from DraStic profile 1 (assumed)": "التعيين مقروء من ملف تعريف DraStic رقم 1 (مُفترض)",
 + "Mapping: %s": "التعيين: %s",
 + "No reader for %s": "تتعذر قراءة إعدادات %s",
 + "Older mapping file (%s), defaults shown": "ملف تعيين أقدم (%s)، تُعرض القيم الافتراضية",
@@ -21543,15 +21544,12 @@ index 41460c4134e..a2b7f31d010 100644
 + "Quit Flycast": "إنهاء Flycast",
 + "RetroArch menu": "قائمة RetroArch",
 + "Flycast menu": "قائمة Flycast",
-+ "DraStic menu": "قائمة DraStic",
 + "M64Plus menu": "قائمة M64Plus",
 + "hakuX menu": "قائمة hakuX",
 + "ScummVM menu": "قائمة ScummVM",
 + "Close game": "إغلاق اللعبة",
-+ "Close lid": "إغلاق الغطاء",
 + "Swap screens": "تبديل الشاشات",
 + "Next screen layout": "تخطيط الشاشة التالي",
-+ "Touch cursor": "مؤشر اللمس",
 + "Button Map Button": "زر خريطة الأزرار",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "يعرض %s + هذا الزر كيفية تعيين أزرار جهاز التحكم لديك إلى أزرار جهاز تحكم اللعبة. يعمل في الألعاب وفي القوائم، سواء كانت الاختصارات العامة مفعّلة أو متوقفة.",
 + "Bottom (B)": "أسفل (B)",
@@ -21861,10 +21859,10 @@ index 41460c4134e..a2b7f31d010 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..1bd1c18914c
+index 00000000000..1afde7cc076
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4147 @@
+@@ -0,0 +1,4139 @@
 +{
 + "External Controllers": "Eksterne controllere",
 + "Player Number": "Spillernummer",
@@ -22984,7 +22982,7 @@ index 00000000000..1bd1c18914c
 + "The password must be 8 to 63 characters": "Adgangskoden skal være på 8 til 63 tegn",
 + "Thimsy": "Thimsy",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Kort guide til Thimsy Nano.\n\nTemaer. Startskærmstema (i Indstillinger, Temaindstillinger) skifter startskærmen mellem Thimsy XMB, DSi Menu og Minima. Ved anvendelse genstarter startskærmen.\n\nAccentfarve. Farve (i Temaindstillinger) indstiller accenten for alle tre startskærmstemaer: Thimsy XMB, DSi Menu-designet og Minima. Lad den stå på Original for hvert temas egen farve. Minima har også sin egen ensfarvede Baggrundsfarve.\n\nSamlinger. Tryk på knappen Valg på et spil, og vælg Føj til samling for at gruppere spil på tværs af systemer (f.eks. en liste over favoritter). Samlinger vises under Spil.\n\nSkjul spilsystemer. Åbn Indstillinger, Spilindstillinger, Spilsystemer. Hvert system viser Til eller Fra. Tryk på X for at slå et Fra, så forsvinder det fra spillisten; slå det til igen når som helst. Du behøver ikke slette ROM'erne.\n\nSkjul et spil. Tryk på knappen Valg på et spil, og vælg Skjul spil. Det forsvinder fra alle lister, men filen bevares. Indstillinger, Spilindstillinger, Skjulte spil viser dem; vælg et for at vise det igen.\n\nBoxart. Indstillinger, Spilindstillinger, Boxart-scraper downloader coverbilleder. Scrape alle systemer tager hele biblioteket. En gratis ScreenScraper-konto hæver den daglige downloadgrænse.\n\nSpil med flere diske. Læg diskene i én mappe med en .m3u-afspilningsliste. Launcheren viser én post pr. spil og starter .m3u-filen. Undermapper scannes automatisk.\n\nGemte data. Hver emulator håndterer sine egne gemte data, ikke launcheren. For DraStic DS-spil kommer gemte data og firmwaresproget fra DraStic-appens egne indstillinger.\n\nTip. Tryk på Venstre eller Højre (Op eller Ned på XMB) for at bladre gennem denne guide. Tryk på B eller Circle for at lukke.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Kort guide til Thimsy Nano.\n\nTemaer. Startskærmstema (i Indstillinger, Temaindstillinger) skifter startskærmen mellem Thimsy XMB, DSi Menu og Minima. Ved anvendelse genstarter startskærmen.\n\nAccentfarve. Farve (i Temaindstillinger) indstiller accenten for alle tre startskærmstemaer: Thimsy XMB, DSi Menu-designet og Minima. Lad den stå på Original for hvert temas egen farve. Minima har også sin egen ensfarvede Baggrundsfarve.\n\nSamlinger. Tryk på knappen Valg på et spil, og vælg Føj til samling for at gruppere spil på tværs af systemer (f.eks. en liste over favoritter). Samlinger vises under Spil.\n\nSkjul spilsystemer. Åbn Indstillinger, Spilindstillinger, Spilsystemer. Hvert system viser Til eller Fra. Tryk på X for at slå et Fra, så forsvinder det fra spillisten; slå det til igen når som helst. Du behøver ikke slette ROM'erne.\n\nSkjul et spil. Tryk på knappen Valg på et spil, og vælg Skjul spil. Det forsvinder fra alle lister, men filen bevares. Indstillinger, Spilindstillinger, Skjulte spil viser dem; vælg et for at vise det igen.\n\nBoxart. Indstillinger, Spilindstillinger, Boxart-scraper downloader coverbilleder. Scrape alle systemer tager hele biblioteket. En gratis ScreenScraper-konto hæver den daglige downloadgrænse.\n\nSpil med flere diske. Læg diskene i én mappe med en .m3u-afspilningsliste. Launcheren viser én post pr. spil og starter .m3u-filen. Undermapper scannes automatisk.\n\nGemte data. Hver emulator håndterer sine egne gemte data, ikke launcheren.\n\nTip. Tryk på Venstre eller Højre (Op eller Ned på XMB) for at bladre gennem denne guide. Tryk på B eller Circle for at lukke.",
 + "Thimsy Toolbox": "Thimsy Toolbox",
 + "Gap (px)": "Mellemrum (px)",
 + "Gap Size": "Mellemrumsstørrelse",
@@ -23092,7 +23090,6 @@ index 00000000000..1bd1c18914c
 + "Import Date": "Importdato",
 + "Import Date (newest)": "Importdato (nyeste)",
 + "Import Date (oldest)": "Importdato (ældste)",
-+ "Import DraStic saves": "Importér DraStic-gemte data",
 + "Import Icon": "Importér ikon",
 + "In Frames": "I frames",
 + "In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.": "Hold %1$s-knappen nede i et spil, og tryk på en anden knap for at gemme, indlæse, spole frem eller tilbage. Et tryk på %1$s-knappen alene åbner stadig hurtigmenuen. Hold den nede alene i 3 sekunder for at lukke spillet.",
@@ -23324,19 +23321,16 @@ index 00000000000..1bd1c18914c
 + "Mouse Mode": "Musetilstand",
 + "Move": "Flyt",
 + "Move Down": "Flyt ned",
-+ "Move DraStic saves to the SD card?": "Flyt DraStic-gemte data til SD-kortet?",
 + "Move ES-DE to microSD": "Flyt ES-DE til microSD",
 + "Move Emulator Files to microSD": "Flyt emulatorfiler til microSD",
 + "Move Up": "Flyt op",
 + "Move completed.": "Flytning fuldført.",
 + "Move failed.": "Flytning mislykkedes.",
-+ "Move the DraStic app's saves and save states to %s?": "Flyt DraStic-appens gemte data og gemte tilstande til %s?",
 + "Moved: %d file (this game's files after exit)": "Flyttet: %d fil (dette spils filer efter afslutning)",
 + "Moved: %d files (this game's files after exit)": "Flyttet: %d filer (dette spils filer efter afslutning)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorindstillinger, gemte data og tilstande til microSD-kortet, sammen med Vita3K's installerede spil. Gemte data, der ligger ved siden af spillene, bliver, hvor de er. Intet på kortet overskrives.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Flytter ES-DE-mappen, spillister, samlinger, favoritter og spilmedier til microSD-kortet. Kortet har derefter den eneste kopi. Intet på det overskrives.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Flytter din ES-DE-mappe og alt, hvad Nano gemmer om dine spil (spillister, samlinger, favoritter, skjulte spil, titler, boxart og andre medier), til ES-DE-mappen på microSD-kortet, som derefter har den eneste kopi. En enhed med ES-DE kan bruge kortet, som det er. Filer, der allerede er på kortet, bevares.",
-+ "Moving DraStic saves...": "Flytter DraStic-gemte data...",
 + "Moving was cancelled. Nothing was changed.": "Flytningen blev annulleret. Intet blev ændret.",
 + "Mulberry": "Morbær",
 + "Multi-Display": "Flere skærme",
@@ -24240,7 +24234,7 @@ index 00000000000..1bd1c18914c
 + "TUE": "TIR",
 + "Tab": "Tab",
 + "Tap a row to change": "Tryk på en række for at ændre",
-+ "Target package (e.g. com.dsemu.drastic)": "Målpakke (f.eks. com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Målpakke (f.eks. org.ppsspp.ppsspp)",
 + "Targets": "Mål",
 + "Teal": "Blågrøn",
 + "Test Controller": "Test controller",
@@ -25483,7 +25477,6 @@ index 00000000000..1bd1c18914c
 + "Macros not shown": "Makroer vises ikke",
 + "Joey64's controls file could not be read": "Joey64s kontrolfil kunne ikke læses",
 + "%s's settings file could not be read": "Indstillingsfilen for %s kunne ikke læses",
-+ "Mapping read from DraStic profile 1 (assumed)": "Tildeling læst fra DraStic-profil 1 (antaget)",
 + "Mapping: %s": "Tildeling: %s",
 + "No reader for %s": "Kan ikke læse indstillinger fra %s",
 + "Older mapping file (%s), defaults shown": "Ældre tildelingsfil (%s), standarder vises",
@@ -25696,15 +25689,12 @@ index 00000000000..1bd1c18914c
 + "Quit Flycast": "Afslut Flycast",
 + "RetroArch menu": "RetroArch-menu",
 + "Flycast menu": "Flycast-menu",
-+ "DraStic menu": "DraStic-menu",
 + "M64Plus menu": "M64Plus-menu",
 + "hakuX menu": "hakuX-menu",
 + "ScummVM menu": "ScummVM-menu",
 + "Close game": "Luk spil",
-+ "Close lid": "Luk låg",
 + "Swap screens": "Byt skærme",
 + "Next screen layout": "Næste skærmlayout",
-+ "Touch cursor": "Berøringsmarkør",
 + "Button Map Button": "Knap til knaptildeling",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + denne knap viser, hvordan din controller svarer til spillets controller. Virker i spil og i menuerne, med Universelle genvejstaster til eller fra.",
 + "Bottom (B)": "Nederst (B)",
@@ -26013,7 +26003,7 @@ index 00000000000..1bd1c18914c
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..1312ce57374 100644
+index 807f860d69d..0b254210f37 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -19,9 +19,38 @@
@@ -26321,7 +26311,7 @@ index 807f860d69d..1312ce57374 100644
   "Select": "Auswählen",
   "Select All": "Alle auswählen",
   "Select This Folder": "Diesen Ordner auswählen",
-@@ -1449,10 +1512,9 @@
+@@ -1449,19 +1512,18 @@
   "System Language": "Systemsprache",
   "System Name": "Systemname",
   "System Settings": "Systemeinstellungen",
@@ -26331,9 +26321,11 @@ index 807f860d69d..1312ce57374 100644
   "System app": "System-App",
 - "THIS PRODUCT, CAREFULLY READ THE INSTRUCTION MANUAL.": "DIESES PRODUKT - LESEN SIE SORGFÄLTIG DAS BENUTZERHANDBUCH.",
   "Target SDK": "Ziel-SDK",
-  "Target package (e.g. com.dsemu.drastic)": "Zielpaket (z. B. com.dsemu.drastic)",
+- "Target package (e.g. com.dsemu.drastic)": "Zielpaket (z. B. com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Zielpaket (z. B. org.ppsspp.ppsspp)",
   "Targets": "Ziele",
-@@ -1461,7 +1523,7 @@
+  "Teal": "Blaugrün",
+  "Test Stream": "Test-Stream",
   "Testing the Internet connection.": "Internetverbindung wird getestet.",
   "Testing...": "Wird getestet...",
   "Tests the Internet connection and displays the results.": "Testet die Internetverbindung und zeigt die Ergebnisse an.",
@@ -26419,15 +26411,17 @@ index 807f860d69d..1312ce57374 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1887,7 +1959,6 @@
+@@ -1886,9 +1958,6 @@
+  "Single Screen": "Ein Bildschirm",
   "RetroAchievements username": "RetroAchievements-Benutzername",
   "RetroAchievements password": "RetroAchievements-Passwort",
-  "Move DraStic saves to the SD card?": "DraStic-Speicherdaten auf die SD-Karte verschieben?",
+- "Move DraStic saves to the SD card?": "DraStic-Speicherdaten auf die SD-Karte verschieben?",
 - "Move the DraStic app's saves and save states to /sdcard/drastic-nano?": "Speicherdaten und Spielstände der DraStic-App nach /sdcard/drastic-nano verschieben?",
-  "Import DraStic saves": "DraStic-Speicherdaten importieren",
+- "Import DraStic saves": "DraStic-Speicherdaten importieren",
   "Moved": "Verschoben",
   "Not now": "Nicht jetzt",
-@@ -1897,5 +1968,2180 @@
+  "save": "Speicherdatei",
+@@ -1897,5 +1966,2174 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -26933,7 +26927,7 @@ index 807f860d69d..1312ce57374 100644
 + "Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.": "Spiele, die Sie in den Optionen eines Spiels mit Spiel ausblenden ausgeblendet haben. Sie werden nicht gelöscht. Wählen Sie ein Spiel aus, um es wieder in seiner Spieleliste anzuzeigen.",
 + "Gamma EQ": "Gamma-EQ",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Thimsy Nano Kurzanleitung.\n\nDesigns. Mit Startbildschirm-Design (unter Einstellungen, Design-Einstellungen) wechseln Sie den Startbildschirm zwischen Thimsy XMB, DSi Menu und Minima. Beim Anwenden wird der Startbildschirm neu gestartet.\n\nAkzentfarbe. Farbe (unter Design-Einstellungen) legt die Akzentfarbe für alle drei Startbildschirm-Designs fest: Thimsy XMB, den DSi-Menürahmen und Minima. Auf Original lassen, um die typische Farbe jedes Designs zu behalten. Minima hat außerdem eine eigene einfarbige Hintergrundfarbe.\n\nSammlungen. Drücken Sie bei einem Spiel die Optionen-Taste und wählen Sie Zur Sammlung hinzufügen, um Spiele systemübergreifend zu gruppieren (zum Beispiel eine Favoritenliste). Sammlungen erscheinen unter Spiel.\n\nSpielsysteme ausblenden. Öffnen Sie Einstellungen, Spieleinstellungen, Spielsysteme. Jedes System zeigt Ein oder Aus. Drücken Sie X, um eines auszuschalten, dann verschwindet es aus der Spieleliste; schalten Sie es jederzeit wieder ein. Die ROMs müssen Sie nicht löschen.\n\nSpiel ausblenden. Drücken Sie bei einem Spiel die Optionen-Taste und wählen Sie Spiel ausblenden. Es verschwindet aus allen Listen, die Datei bleibt aber erhalten. Unter Einstellungen, Spieleinstellungen, Ausgeblendete Spiele sind sie aufgelistet; wählen Sie eines aus, um es wieder anzuzeigen.\n\nBoxart. Einstellungen, Spieleinstellungen, Boxart-Scraper lädt Cover-Bilder herunter. Alle Systeme scrapen verarbeitet die ganze Bibliothek. Ein kostenloses ScreenScraper-Konto erhöht das tägliche Download-Limit.\n\nMehrteilige Spiele. Legen Sie die Discs mit einer .m3u-Wiedergabeliste in einen Ordner. Der Launcher zeigt einen Eintrag pro Spiel an und startet die .m3u. Unterordner werden automatisch durchsucht.\n\nSpielstände. Jeder Emulator verwaltet seine eigenen Spielstände, nicht der Launcher. Bei DraStic-DS-Spielen stammen die Speicherdaten und die Firmware-Sprache aus den eigenen Einstellungen der DraStic-App.\n\nTipp. Drücken Sie Links oder Rechts (Oben oder Unten bei XMB), um durch diese Anleitung zu blättern. Drücken Sie B oder Circle zum Schließen.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Thimsy Nano Kurzanleitung.\n\nDesigns. Mit Startbildschirm-Design (unter Einstellungen, Design-Einstellungen) wechseln Sie den Startbildschirm zwischen Thimsy XMB, DSi Menu und Minima. Beim Anwenden wird der Startbildschirm neu gestartet.\n\nAkzentfarbe. Farbe (unter Design-Einstellungen) legt die Akzentfarbe für alle drei Startbildschirm-Designs fest: Thimsy XMB, den DSi-Menürahmen und Minima. Auf Original lassen, um die typische Farbe jedes Designs zu behalten. Minima hat außerdem eine eigene einfarbige Hintergrundfarbe.\n\nSammlungen. Drücken Sie bei einem Spiel die Optionen-Taste und wählen Sie Zur Sammlung hinzufügen, um Spiele systemübergreifend zu gruppieren (zum Beispiel eine Favoritenliste). Sammlungen erscheinen unter Spiel.\n\nSpielsysteme ausblenden. Öffnen Sie Einstellungen, Spieleinstellungen, Spielsysteme. Jedes System zeigt Ein oder Aus. Drücken Sie X, um eines auszuschalten, dann verschwindet es aus der Spieleliste; schalten Sie es jederzeit wieder ein. Die ROMs müssen Sie nicht löschen.\n\nSpiel ausblenden. Drücken Sie bei einem Spiel die Optionen-Taste und wählen Sie Spiel ausblenden. Es verschwindet aus allen Listen, die Datei bleibt aber erhalten. Unter Einstellungen, Spieleinstellungen, Ausgeblendete Spiele sind sie aufgelistet; wählen Sie eines aus, um es wieder anzuzeigen.\n\nBoxart. Einstellungen, Spieleinstellungen, Boxart-Scraper lädt Cover-Bilder herunter. Alle Systeme scrapen verarbeitet die ganze Bibliothek. Ein kostenloses ScreenScraper-Konto erhöht das tägliche Download-Limit.\n\nMehrteilige Spiele. Legen Sie die Discs mit einer .m3u-Wiedergabeliste in einen Ordner. Der Launcher zeigt einen Eintrag pro Spiel an und startet die .m3u. Unterordner werden automatisch durchsucht.\n\nSpielstände. Jeder Emulator verwaltet seine eigenen Spielstände, nicht der Launcher.\n\nTipp. Drücken Sie Links oder Rechts (Oben oder Unten bei XMB), um durch diese Anleitung zu blättern. Drücken Sie B oder Circle zum Schließen.",
 + "Getting the date and time from the internet": "Datum und Uhrzeit werden aus dem Internet abgerufen",
 + "Getting the menu ready": "Menü wird vorbereitet",
 + "Give the share a name": "Geben Sie der Freigabe einen Namen",
@@ -27089,13 +27083,11 @@ index 807f860d69d..1312ce57374 100644
 + "Move Up": "Nach oben",
 + "Move completed.": "Verschieben abgeschlossen.",
 + "Move failed.": "Verschieben fehlgeschlagen.",
-+ "Move the DraStic app's saves and save states to %s?": "Spielstände und gespeicherte Zustände der DraStic-App nach %s verschieben?",
 + "Moved: %d file (this game's files after exit)": "Verschoben: %d Datei (Dateien dieses Spiels nach dem Beenden)",
 + "Moved: %d files (this game's files after exit)": "Verschoben: %d Dateien (Dateien dieses Spiels nach dem Beenden)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Verschiebt Emulator-Einstellungen, Spielstände und Zustände auf die microSD-Karte, einschließlich der installierten Spiele von Vita3K. Spielstände neben den Spielen bleiben dort. Auf der Karte wird nichts überschrieben.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Verschiebt den ES-DE-Ordner, Spielelisten, Sammlungen, Favoriten und Spielmedien auf die microSD-Karte. Die Karte enthält dann die einzige Kopie. Auf der Karte wird nichts überschrieben.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Verschiebt Ihren ES-DE-Ordner und alles, was Nano über Ihre Spiele speichert (Spielelisten, Sammlungen, Favoriten, ausgeblendete Spiele, Titel, Boxart und andere Medien), in den ES-DE-Ordner auf der microSD-Karte, die dann die einzige Kopie enthält. Ein Gerät mit ES-DE kann die Karte unverändert verwenden. Dateien, die bereits auf der Karte sind, bleiben erhalten.",
-+ "Moving DraStic saves...": "DraStic-Spielstände werden verschoben...",
 + "Moving was cancelled. Nothing was changed.": "Das Verschieben wurde abgebrochen. Es wurde nichts geändert.",
 + "Mulberry": "Maulbeere",
 + "Mute": "Stumm",
@@ -28080,7 +28072,6 @@ index 807f860d69d..1312ce57374 100644
 + "Macros not shown": "Makros nicht angezeigt",
 + "Joey64's controls file could not be read": "Die Steuerungsdatei von Joey64 konnte nicht gelesen werden",
 + "%s's settings file could not be read": "Die Einstellungsdatei von %s konnte nicht gelesen werden",
-+ "Mapping read from DraStic profile 1 (assumed)": "Belegung aus DraStic-Profil 1 gelesen (angenommen)",
 + "Mapping: %s": "Belegung: %s",
 + "No reader for %s": "Einstellungen von %s nicht auslesbar",
 + "Older mapping file (%s), defaults shown": "Ältere Belegungsdatei (%s), Standardwerte angezeigt",
@@ -28293,15 +28284,12 @@ index 807f860d69d..1312ce57374 100644
 + "Quit Flycast": "Flycast beenden",
 + "RetroArch menu": "RetroArch-Menü",
 + "Flycast menu": "Flycast-Menü",
-+ "DraStic menu": "DraStic-Menü",
 + "M64Plus menu": "M64Plus-Menü",
 + "hakuX menu": "hakuX-Menü",
 + "ScummVM menu": "ScummVM-Menü",
 + "Close game": "Spiel schließen",
-+ "Close lid": "Deckel schließen",
 + "Swap screens": "Bildschirme tauschen",
 + "Next screen layout": "Nächstes Bildschirmlayout",
-+ "Touch cursor": "Touch-Cursor",
 + "Button Map Button": "Taste für Tastenbelegung",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + diese Taste zeigt, wie Ihr Controller den Tasten des Spiel-Controllers zugeordnet ist. Funktioniert in Spielen und in den Menüs, mit Universellen Hotkeys ein oder aus.",
 + "Bottom (B)": "Unten (B)",
@@ -28611,10 +28599,10 @@ index 807f860d69d..1312ce57374 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..6a4ccf4fffd
+index 00000000000..c17f09b8b5d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4147 @@
+@@ -0,0 +1,4139 @@
 +{
 + "External Controllers": "Εξωτερικά χειριστήρια",
 + "Player Number": "Αριθμός παίκτη",
@@ -29734,7 +29722,7 @@ index 00000000000..6a4ccf4fffd
 + "The password must be 8 to 63 characters": "Ο κωδικός πρέπει να έχει 8 έως 63 χαρακτήρες",
 + "Thimsy": "Thimsy",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Σύντομος οδηγός Thimsy Nano.\n\nΘέματα. Το Θέμα αρχικής (στις Ρυθμίσεις, Ρυθμίσεις θέματος) αλλάζει την αρχική οθόνη μεταξύ Thimsy XMB, DSi Menu και Minima. Η εφαρμογή επανεκκινεί την αρχική οθόνη.\n\nΧρώμα έμφασης. Το Χρώμα (στις Ρυθμίσεις θέματος) ορίζει το χρώμα έμφασης και για τα τρία θέματα: Thimsy XMB, το περίβλημα του DSi Menu και Minima. Αφήστε το στο Αρχικό για το χαρακτηριστικό χρώμα κάθε θέματος. Το Minima έχει και δικό του συμπαγές Χρώμα φόντου.\n\nΣυλλογές. Σε οποιοδήποτε παιχνίδι πατήστε το κουμπί Options και επιλέξτε Προσθήκη στη συλλογή για να ομαδοποιήσετε παιχνίδια από διάφορα συστήματα (π.χ. μια λίστα Αγαπημένων). Οι συλλογές εμφανίζονται στο Παιχνίδι.\n\nΑπόκρυψη συστημάτων παιχνιδιών. Ανοίξτε Ρυθμίσεις, Ρυθμίσεις παιχνιδιών, Συστήματα παιχνιδιών. Κάθε σύστημα δείχνει Ενεργό ή Ανενεργό. Πατήστε X για να απενεργοποιήσετε ένα και θα φύγει από τη λίστα Παιχνιδιών· ενεργοποιήστε το ξανά όποτε θέλετε. Δεν χρειάζεται να διαγράψετε τα ROM.\n\nΑπόκρυψη παιχνιδιού. Σε οποιοδήποτε παιχνίδι πατήστε το κουμπί Options και επιλέξτε Απόκρυψη παιχνιδιού. Φεύγει από όλες τις λίστες, αλλά το αρχείο διατηρείται. Οι Ρυθμίσεις, Ρυθμίσεις παιχνιδιών, Κρυμμένα παιχνίδια τα παραθέτουν· επιλέξτε ένα για να εμφανιστεί ξανά.\n\nΕξώφυλλα. Οι Ρυθμίσεις, Ρυθμίσεις παιχνιδιών, Λήψη εξωφύλλων κατεβάζουν εξώφυλλα. Η Λήψη για όλα τα συστήματα κάνει όλη τη βιβλιοθήκη. Ένας δωρεάν λογαριασμός ScreenScraper αυξάνει το ημερήσιο όριο λήψεων.\n\nΠαιχνίδια πολλών δίσκων. Βάλτε τους δίσκους σε έναν φάκελο με λίστα .m3u. Ο launcher δείχνει μία καταχώριση ανά παιχνίδι και εκκινεί το .m3u. Οι υποφάκελοι σαρώνονται αυτόματα.\n\nΑποθηκεύσεις. Κάθε εξομοιωτής διαχειρίζεται τις δικές του αποθηκεύσεις, όχι ο launcher. Για τα παιχνίδια DraStic DS, τα δεδομένα αποθήκευσης και η γλώσσα του firmware προέρχονται από τις ρυθμίσεις της ίδιας της εφαρμογής DraStic.\n\nΣυμβουλή. Πατήστε Αριστερά ή Δεξιά (Πάνω ή Κάτω στο XMB) για να περιηγηθείτε στον οδηγό. Πατήστε B ή Circle για κλείσιμο.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Σύντομος οδηγός Thimsy Nano.\n\nΘέματα. Το Θέμα αρχικής (στις Ρυθμίσεις, Ρυθμίσεις θέματος) αλλάζει την αρχική οθόνη μεταξύ Thimsy XMB, DSi Menu και Minima. Η εφαρμογή επανεκκινεί την αρχική οθόνη.\n\nΧρώμα έμφασης. Το Χρώμα (στις Ρυθμίσεις θέματος) ορίζει το χρώμα έμφασης και για τα τρία θέματα: Thimsy XMB, το περίβλημα του DSi Menu και Minima. Αφήστε το στο Αρχικό για το χαρακτηριστικό χρώμα κάθε θέματος. Το Minima έχει και δικό του συμπαγές Χρώμα φόντου.\n\nΣυλλογές. Σε οποιοδήποτε παιχνίδι πατήστε το κουμπί Options και επιλέξτε Προσθήκη στη συλλογή για να ομαδοποιήσετε παιχνίδια από διάφορα συστήματα (π.χ. μια λίστα Αγαπημένων). Οι συλλογές εμφανίζονται στο Παιχνίδι.\n\nΑπόκρυψη συστημάτων παιχνιδιών. Ανοίξτε Ρυθμίσεις, Ρυθμίσεις παιχνιδιών, Συστήματα παιχνιδιών. Κάθε σύστημα δείχνει Ενεργό ή Ανενεργό. Πατήστε X για να απενεργοποιήσετε ένα και θα φύγει από τη λίστα Παιχνιδιών· ενεργοποιήστε το ξανά όποτε θέλετε. Δεν χρειάζεται να διαγράψετε τα ROM.\n\nΑπόκρυψη παιχνιδιού. Σε οποιοδήποτε παιχνίδι πατήστε το κουμπί Options και επιλέξτε Απόκρυψη παιχνιδιού. Φεύγει από όλες τις λίστες, αλλά το αρχείο διατηρείται. Οι Ρυθμίσεις, Ρυθμίσεις παιχνιδιών, Κρυμμένα παιχνίδια τα παραθέτουν· επιλέξτε ένα για να εμφανιστεί ξανά.\n\nΕξώφυλλα. Οι Ρυθμίσεις, Ρυθμίσεις παιχνιδιών, Λήψη εξωφύλλων κατεβάζουν εξώφυλλα. Η Λήψη για όλα τα συστήματα κάνει όλη τη βιβλιοθήκη. Ένας δωρεάν λογαριασμός ScreenScraper αυξάνει το ημερήσιο όριο λήψεων.\n\nΠαιχνίδια πολλών δίσκων. Βάλτε τους δίσκους σε έναν φάκελο με λίστα .m3u. Ο launcher δείχνει μία καταχώριση ανά παιχνίδι και εκκινεί το .m3u. Οι υποφάκελοι σαρώνονται αυτόματα.\n\nΑποθηκεύσεις. Κάθε εξομοιωτής διαχειρίζεται τις δικές του αποθηκεύσεις, όχι ο launcher.\n\nΣυμβουλή. Πατήστε Αριστερά ή Δεξιά (Πάνω ή Κάτω στο XMB) για να περιηγηθείτε στον οδηγό. Πατήστε B ή Circle για κλείσιμο.",
 + "Thimsy Toolbox": "Thimsy Toolbox",
 + "Gap (px)": "Κενό (px)",
 + "Gap Size": "Μέγεθος κενού",
@@ -29842,7 +29830,6 @@ index 00000000000..6a4ccf4fffd
 + "Import Date": "Ημερομηνία εισαγωγής",
 + "Import Date (newest)": "Ημερομηνία εισαγωγής (νεότερα)",
 + "Import Date (oldest)": "Ημερομηνία εισαγωγής (παλαιότερα)",
-+ "Import DraStic saves": "Εισαγωγή αποθηκεύσεων DraStic",
 + "Import Icon": "Εισαγωγή εικονιδίου",
 + "In Frames": "Σε καρέ",
 + "In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.": "Σε ένα παιχνίδι, κρατήστε πατημένο το κουμπί %1$s και πατήστε άλλο κουμπί για αποθήκευση, φόρτωση, γρήγορη προώθηση ή επαναφορά πίσω. Το απλό πάτημα του κουμπιού %1$s ανοίγει ακόμη το Γρήγορο μενού. Κρατώντας το μόνο του για 3 δευτερόλεπτα κλείνει το παιχνίδι.",
@@ -30074,19 +30061,16 @@ index 00000000000..6a4ccf4fffd
 + "Mouse Mode": "Λειτουργία ποντικιού",
 + "Move": "Μετακίνηση",
 + "Move Down": "Μετακίνηση κάτω",
-+ "Move DraStic saves to the SD card?": "Να μετακινηθούν οι αποθηκεύσεις DraStic στην κάρτα SD;",
 + "Move ES-DE to microSD": "Μετακίνηση του ES-DE στην microSD",
 + "Move Emulator Files to microSD": "Μετακίνηση αρχείων εξομοιωτή στην microSD",
 + "Move Up": "Μετακίνηση πάνω",
 + "Move completed.": "Η μετακίνηση ολοκληρώθηκε.",
 + "Move failed.": "Η μετακίνηση απέτυχε.",
-+ "Move the DraStic app's saves and save states to %s?": "Να μετακινηθούν οι αποθηκεύσεις και οι αποθηκευμένες καταστάσεις της εφαρμογής DraStic στο %s;",
 + "Moved: %d file (this game's files after exit)": "Μετακινήθηκε: %d αρχείο (τα αρχεία αυτού του παιχνιδιού μετά την έξοδο)",
 + "Moved: %d files (this game's files after exit)": "Μετακινήθηκαν: %d αρχεία (τα αρχεία αυτού του παιχνιδιού μετά την έξοδο)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις καταστάσεις των εξομοιωτών στην κάρτα microSD, μαζί με τα εγκατεστημένα παιχνίδια του Vita3K. Οι αποθηκεύσεις δίπλα στα παιχνίδια μένουν εκεί. Τίποτα στην κάρτα δεν αντικαθίσταται.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Μετακινεί τον φάκελο ES-DE, τα gamelist, τις συλλογές, τα αγαπημένα και τα πολυμέσα παιχνιδιών στην κάρτα microSD. Η κάρτα τότε κρατά το μοναδικό αντίγραφο. Τίποτα σε αυτήν δεν αντικαθίσταται.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Μετακινεί τον φάκελο ES-DE και ό,τι κρατά το Nano για τα παιχνίδια σας (gamelist, συλλογές, αγαπημένα, κρυμμένα παιχνίδια, τίτλους, εξώφυλλα και άλλα πολυμέσα) στον φάκελο ES-DE στην κάρτα microSD, η οποία τότε κρατά το μοναδικό αντίγραφο. Μια συσκευή με ES-DE μπορεί να χρησιμοποιήσει την κάρτα ως έχει. Τα αρχεία που υπάρχουν ήδη στην κάρτα διατηρούνται.",
-+ "Moving DraStic saves...": "Μετακίνηση αποθηκεύσεων DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Η μετακίνηση ακυρώθηκε. Δεν άλλαξε τίποτα.",
 + "Mulberry": "Mulberry",
 + "Multi-Display": "Πολλαπλές οθόνες",
@@ -30990,7 +30974,7 @@ index 00000000000..6a4ccf4fffd
 + "TUE": "ΤΡΙ",
 + "Tab": "Tab",
 + "Tap a row to change": "Πατήστε μια γραμμή για αλλαγή",
-+ "Target package (e.g. com.dsemu.drastic)": "Πακέτο προορισμού (π.χ. com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Πακέτο προορισμού (π.χ. org.ppsspp.ppsspp)",
 + "Targets": "Στόχοι",
 + "Teal": "Πετρόλ",
 + "Test Controller": "Δοκιμή χειριστηρίου",
@@ -32233,7 +32217,6 @@ index 00000000000..6a4ccf4fffd
 + "Macros not shown": "Οι μακροεντολές δεν εμφανίζονται",
 + "Joey64's controls file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου χειρισμών του Joey64",
 + "%s's settings file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ρυθμίσεων του %s",
-+ "Mapping read from DraStic profile 1 (assumed)": "Αντιστοίχιση από το προφίλ 1 του DraStic (κατ' υπόθεση)",
 + "Mapping: %s": "Αντιστοίχιση: %s",
 + "No reader for %s": "Δεν είναι δυνατή η ανάγνωση των ρυθμίσεων του %s",
 + "Older mapping file (%s), defaults shown": "Παλαιότερο αρχείο αντιστοίχισης (%s), εμφανίζονται οι προεπιλογές",
@@ -32446,15 +32429,12 @@ index 00000000000..6a4ccf4fffd
 + "Quit Flycast": "Έξοδος από το Flycast",
 + "RetroArch menu": "Μενού RetroArch",
 + "Flycast menu": "Μενού Flycast",
-+ "DraStic menu": "Μενού DraStic",
 + "M64Plus menu": "Μενού M64Plus",
 + "hakuX menu": "Μενού hakuX",
 + "ScummVM menu": "Μενού ScummVM",
 + "Close game": "Κλείσιμο παιχνιδιού",
-+ "Close lid": "Κλείσιμο καπακιού",
 + "Swap screens": "Εναλλαγή οθονών",
 + "Next screen layout": "Επόμενη διάταξη οθόνης",
-+ "Touch cursor": "Δρομέας αφής",
 + "Button Map Button": "Κουμπί αντιστοίχισης κουμπιών",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "Το %s + αυτό το κουμπί δείχνει πώς αντιστοιχίζεται το χειριστήριό σας στο χειριστήριο του παιχνιδιού. Λειτουργεί στα παιχνίδια και στα μενού, με τις Καθολικές συντομεύσεις ενεργές ή ανενεργές.",
 + "Bottom (B)": "Κάτω (B)",
@@ -32763,7 +32743,7 @@ index 00000000000..6a4ccf4fffd
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..45d46d5257e 100644
+index 8735fdbe40f..4f71783986d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -19,9 +19,38 @@
@@ -33071,7 +33051,7 @@ index 8735fdbe40f..45d46d5257e 100644
   "Select": "Seleccionar",
   "Select All": "Seleccionar todo",
   "Select This Folder": "Seleccionar esta carpeta",
-@@ -1460,10 +1523,9 @@
+@@ -1460,19 +1523,18 @@
   "System Language": "Idioma del sistema",
   "System Name": "Nombre del sistema",
   "System Settings": "Configuración del sistema",
@@ -33081,9 +33061,11 @@ index 8735fdbe40f..45d46d5257e 100644
   "System app": "Aplicación del sistema",
 - "THIS PRODUCT, CAREFULLY READ THE INSTRUCTION MANUAL.": "ESTE PRODUCTO, LEA CUIDADOSAMENTE EL MANUAL DE INSTRUCCIONES.",
   "Target SDK": "SDK de destino",
-  "Target package (e.g. com.dsemu.drastic)": "Paquete destino (por ejemplo, com.dsemu.drastic)",
+- "Target package (e.g. com.dsemu.drastic)": "Paquete destino (por ejemplo, com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Paquete destino (por ejemplo, org.ppsspp.ppsspp)",
   "Targets": "Objetivos",
-@@ -1472,7 +1534,7 @@
+  "Teal": "Verde azulado",
+  "Test Stream": "Emisión de prueba",
   "Testing the Internet connection.": "Probando la conexión a Internet.",
   "Testing...": "Probando...",
   "Tests the Internet connection and displays the results.": "Prueba la conexión a Internet y muestra los resultados.",
@@ -33169,15 +33151,17 @@ index 8735fdbe40f..45d46d5257e 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1901,7 +1973,6 @@
+@@ -1900,9 +1972,6 @@
+  "Single Screen": "Una sola pantalla",
   "RetroAchievements username": "Usuario de RetroAchievements",
   "RetroAchievements password": "Contraseña de RetroAchievements",
-  "Move DraStic saves to the SD card?": "¿Mover los guardados de DraStic a la tarjeta SD?",
+- "Move DraStic saves to the SD card?": "¿Mover los guardados de DraStic a la tarjeta SD?",
 - "Move the DraStic app's saves and save states to /sdcard/drastic-nano?": "¿Mover los guardados y estados de la app DraStic a /sdcard/drastic-nano?",
-  "Import DraStic saves": "Importar guardados de DraStic",
+- "Import DraStic saves": "Importar guardados de DraStic",
   "Moved": "Movidos",
   "Not now": "Ahora no",
-@@ -1911,5 +1982,2166 @@
+  "save": "guardado",
+@@ -1911,5 +1980,2160 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -33679,7 +33663,7 @@ index 8735fdbe40f..45d46d5257e 100644
 + "Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.": "Juegos que has ocultado con Ocultar juego en las opciones de un juego. No se eliminan. Selecciona un juego para volver a mostrarlo en su lista de juegos.",
 + "Gamma EQ": "Gamma EQ",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Guía rápida de Thimsy Nano.\n\nTemas. Tema de inicio (en Configuración, Configuración de tema) cambia el inicio entre Thimsy XMB, DSi Menu y Minima. Al aplicarlo se reinicia la pantalla de inicio.\n\nColor de acento. Color (en Configuración de tema) establece el acento de los tres temas de inicio: Thimsy XMB, el marco de DSi Menu y Minima. Déjalo en Original para usar el color propio de cada tema. Minima también tiene su propio Color de fondo sólido.\n\nColecciones. En cualquier juego pulsa el botón Opciones y elige Añadir a colección para agrupar juegos de distintos sistemas (por ejemplo, una lista de Favoritos). Las colecciones aparecen en Juego.\n\nOcultar sistemas de juegos. Abre Configuración, Configuración de juegos, Sistemas de juegos. Cada sistema muestra Activado o Desactivado. Pulsa X para desactivar uno y desaparece de la lista de Juego; vuelve a activarlo cuando quieras. No hace falta eliminar las ROMs.\n\nOcultar un juego. En cualquier juego pulsa el botón Opciones y elige Ocultar juego. Desaparece de todas las listas, pero el archivo se conserva. Configuración, Configuración de juegos, Juegos ocultos los muestra; selecciona uno para volver a mostrarlo.\n\nCarátulas. Configuración, Configuración de juegos, Extractor de carátulas descarga las carátulas. Rastrear todos los sistemas procesa toda la biblioteca. Una cuenta gratuita de ScreenScraper aumenta el límite diario de descargas.\n\nJuegos de varios discos. Pon los discos en una carpeta con una lista .m3u. El lanzador muestra una entrada por juego y lanza el .m3u. Las subcarpetas se escanean automáticamente.\n\nPartidas guardadas. Cada emulador gestiona las suyas, no el lanzador. En los juegos de DS con DraStic, los datos guardados y el idioma del firmware vienen de la configuración propia de la app DraStic.\n\nConsejo. Pulsa Izquierda o Derecha (Arriba o Abajo en XMB) para pasar las páginas de esta guía. Pulsa B o Circle para cerrar.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Guía rápida de Thimsy Nano.\n\nTemas. Tema de inicio (en Configuración, Configuración de tema) cambia el inicio entre Thimsy XMB, DSi Menu y Minima. Al aplicarlo se reinicia la pantalla de inicio.\n\nColor de acento. Color (en Configuración de tema) establece el acento de los tres temas de inicio: Thimsy XMB, el marco de DSi Menu y Minima. Déjalo en Original para usar el color propio de cada tema. Minima también tiene su propio Color de fondo sólido.\n\nColecciones. En cualquier juego pulsa el botón Opciones y elige Añadir a colección para agrupar juegos de distintos sistemas (por ejemplo, una lista de Favoritos). Las colecciones aparecen en Juego.\n\nOcultar sistemas de juegos. Abre Configuración, Configuración de juegos, Sistemas de juegos. Cada sistema muestra Activado o Desactivado. Pulsa X para desactivar uno y desaparece de la lista de Juego; vuelve a activarlo cuando quieras. No hace falta eliminar las ROMs.\n\nOcultar un juego. En cualquier juego pulsa el botón Opciones y elige Ocultar juego. Desaparece de todas las listas, pero el archivo se conserva. Configuración, Configuración de juegos, Juegos ocultos los muestra; selecciona uno para volver a mostrarlo.\n\nCarátulas. Configuración, Configuración de juegos, Extractor de carátulas descarga las carátulas. Rastrear todos los sistemas procesa toda la biblioteca. Una cuenta gratuita de ScreenScraper aumenta el límite diario de descargas.\n\nJuegos de varios discos. Pon los discos en una carpeta con una lista .m3u. El lanzador muestra una entrada por juego y lanza el .m3u. Las subcarpetas se escanean automáticamente.\n\nPartidas guardadas. Cada emulador gestiona las suyas, no el lanzador.\n\nConsejo. Pulsa Izquierda o Derecha (Arriba o Abajo en XMB) para pasar las páginas de esta guía. Pulsa B o Circle para cerrar.",
 + "Getting the date and time from the internet": "Obteniendo la fecha y la hora de internet",
 + "Getting the menu ready": "Preparando el menú",
 + "Give the share a name": "Ponle un nombre al recurso compartido",
@@ -33832,13 +33816,11 @@ index 8735fdbe40f..45d46d5257e 100644
 + "Move Up": "Mover arriba",
 + "Move completed.": "Movimiento completado.",
 + "Move failed.": "Error al mover.",
-+ "Move the DraStic app's saves and save states to %s?": "¿Mover las partidas guardadas y los estados guardados de la app DraStic a %s?",
 + "Moved: %d file (this game's files after exit)": "Movido: %d archivo (archivos de este juego tras salir)",
 + "Moved: %d files (this game's files after exit)": "Movidos: %d archivos (archivos de este juego tras salir)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Mueve la configuración, las partidas guardadas y los estados de los emuladores a la tarjeta microSD, junto con los juegos instalados de Vita3K. Las partidas guardadas junto a los juegos se quedan allí. No se sobrescribe nada de la tarjeta.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Mueve la carpeta de ES-DE, las listas de juegos, las colecciones, los favoritos y los archivos multimedia de los juegos a la tarjeta microSD. La tarjeta pasa a tener la única copia. No se sobrescribe nada de la tarjeta.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Mueve tu carpeta de ES-DE y todo lo que Nano guarda sobre tus juegos (listas de juegos, colecciones, favoritos, juegos ocultos, títulos, carátulas y otros archivos multimedia) a la carpeta de ES-DE de la tarjeta microSD, que pasa a tener la única copia. Un dispositivo con ES-DE puede usar la tarjeta tal cual. Los archivos que ya estén en la tarjeta se conservan.",
-+ "Moving DraStic saves...": "Moviendo partidas guardadas de DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Se canceló el movimiento. No se cambió nada.",
 + "Mute": "Silenciar",
 + "NANO SETTINGS": "CONFIGURACIÓN DE NANO",
@@ -34816,7 +34798,6 @@ index 8735fdbe40f..45d46d5257e 100644
 + "Macros not shown": "No se muestran las macros",
 + "Joey64's controls file could not be read": "No se pudo leer el archivo de controles de Joey64",
 + "%s's settings file could not be read": "No se pudo leer el archivo de configuración de %s",
-+ "Mapping read from DraStic profile 1 (assumed)": "Asignación leída del perfil 1 de DraStic (supuesto)",
 + "Mapping: %s": "Asignación: %s",
 + "No reader for %s": "No se puede leer la configuración de %s",
 + "Older mapping file (%s), defaults shown": "Archivo de asignación antiguo (%s), se muestran los valores predeterminados",
@@ -35029,15 +35010,12 @@ index 8735fdbe40f..45d46d5257e 100644
 + "Quit Flycast": "Salir de Flycast",
 + "RetroArch menu": "Menú de RetroArch",
 + "Flycast menu": "Menú de Flycast",
-+ "DraStic menu": "Menú de DraStic",
 + "M64Plus menu": "Menú de M64Plus",
 + "hakuX menu": "Menú de hakuX",
 + "ScummVM menu": "Menú de ScummVM",
 + "Close game": "Cerrar juego",
-+ "Close lid": "Cerrar tapa",
 + "Swap screens": "Intercambiar pantallas",
 + "Next screen layout": "Siguiente disposición de pantalla",
-+ "Touch cursor": "Cursor táctil",
 + "Button Map Button": "Botón del mapa de botones",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + este botón muestra cómo se asigna tu mando a los botones del mando del juego. Funciona en los juegos y en los menús, con los Atajos universales activados o desactivados.",
 + "Bottom (B)": "Abajo (B)",
@@ -35347,10 +35325,10 @@ index 8735fdbe40f..45d46d5257e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..a22cad81153
+index 00000000000..ab6e2d93506
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4147 @@
+@@ -0,0 +1,4139 @@
 +{
 + "External Controllers": "Ulkoiset ohjaimet",
 + "Player Number": "Pelaajan numero",
@@ -36470,7 +36448,7 @@ index 00000000000..a22cad81153
 + "The password must be 8 to 63 characters": "Salasanan on oltava 8–63 merkkiä pitkä",
 + "Thimsy": "Thimsy",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Thimsy Nanon pikaopas.\n\nTeemat. Aloitusnäytön teema (Asetukset, Teema-asetukset) vaihtaa aloitusnäytön Thimsy XMB:n, DSi Menun ja Miniman välillä. Käyttöönotto käynnistää aloitusnäytön uudelleen.\n\nKorostusväri. Väri (Teema-asetuksissa) asettaa korostusvärin kaikille kolmelle aloitusnäytön teemalle: Thimsy XMB, DSi Menun kehys ja Minima. Jätä asetukseen Alkuperäinen, niin saat kunkin teeman oman värin. Minimalla on myös oma yksivärinen Taustaväri.\n\nKokoelmat. Paina minkä tahansa pelin kohdalla Options-painiketta ja valitse Lisää kokoelmaan ryhmitelläksesi pelejä järjestelmien yli (esimerkiksi Suosikit-lista). Kokoelmat näkyvät Pelin alla.\n\nPiilota pelijärjestelmiä. Avaa Asetukset, Peliasetukset, Pelijärjestelmät. Jokaisella järjestelmällä näkyy Päällä tai Pois. Paina X kytkeäksesi yhden Pois, jolloin se poistuu Peli-luettelosta; kytke se takaisin Päälle milloin tahansa. ROMeja ei tarvitse poistaa.\n\nPiilota peli. Paina minkä tahansa pelin kohdalla Options-painiketta ja valitse Piilota peli. Se poistuu kaikista luetteloista, mutta tiedosto säilyy. Asetukset, Peliasetukset, Piilotetut pelit listaa ne; valitse yksi näyttääksesi sen uudelleen.\n\nKansikuvat. Asetukset, Peliasetukset, Kansikuvahaku lataa kansikuvat. Hae kaikki järjestelmät hoitaa koko kirjaston. Ilmainen ScreenScraper-tili nostaa päivittäistä latausrajaa.\n\nUseamman levyn pelit. Laita levyt yhteen kansioon .m3u-soittolistan kanssa. Käynnistin näyttää yhden kohteen per peli ja käynnistää .m3u:n. Alikansiot skannataan automaattisesti.\n\nTallennukset. Jokainen emulaattori hoitaa omat tallennuksensa, ei käynnistin. DraStic DS -peleissä tallennustiedot ja laiteohjelmiston kieli tulevat DraStic-sovelluksen omista asetuksista.\n\nVinkki. Selaa opasta painamalla vasenta tai oikeaa (ylös tai alas XMB:ssä). Sulje painamalla B tai Circle.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Thimsy Nanon pikaopas.\n\nTeemat. Aloitusnäytön teema (Asetukset, Teema-asetukset) vaihtaa aloitusnäytön Thimsy XMB:n, DSi Menun ja Miniman välillä. Käyttöönotto käynnistää aloitusnäytön uudelleen.\n\nKorostusväri. Väri (Teema-asetuksissa) asettaa korostusvärin kaikille kolmelle aloitusnäytön teemalle: Thimsy XMB, DSi Menun kehys ja Minima. Jätä asetukseen Alkuperäinen, niin saat kunkin teeman oman värin. Minimalla on myös oma yksivärinen Taustaväri.\n\nKokoelmat. Paina minkä tahansa pelin kohdalla Options-painiketta ja valitse Lisää kokoelmaan ryhmitelläksesi pelejä järjestelmien yli (esimerkiksi Suosikit-lista). Kokoelmat näkyvät Pelin alla.\n\nPiilota pelijärjestelmiä. Avaa Asetukset, Peliasetukset, Pelijärjestelmät. Jokaisella järjestelmällä näkyy Päällä tai Pois. Paina X kytkeäksesi yhden Pois, jolloin se poistuu Peli-luettelosta; kytke se takaisin Päälle milloin tahansa. ROMeja ei tarvitse poistaa.\n\nPiilota peli. Paina minkä tahansa pelin kohdalla Options-painiketta ja valitse Piilota peli. Se poistuu kaikista luetteloista, mutta tiedosto säilyy. Asetukset, Peliasetukset, Piilotetut pelit listaa ne; valitse yksi näyttääksesi sen uudelleen.\n\nKansikuvat. Asetukset, Peliasetukset, Kansikuvahaku lataa kansikuvat. Hae kaikki järjestelmät hoitaa koko kirjaston. Ilmainen ScreenScraper-tili nostaa päivittäistä latausrajaa.\n\nUseamman levyn pelit. Laita levyt yhteen kansioon .m3u-soittolistan kanssa. Käynnistin näyttää yhden kohteen per peli ja käynnistää .m3u:n. Alikansiot skannataan automaattisesti.\n\nTallennukset. Jokainen emulaattori hoitaa omat tallennuksensa, ei käynnistin.\n\nVinkki. Selaa opasta painamalla vasenta tai oikeaa (ylös tai alas XMB:ssä). Sulje painamalla B tai Circle.",
 + "Thimsy Toolbox": "Thimsy-työkalupakki",
 + "Gap (px)": "Väli (px)",
 + "Gap Size": "Välin koko",
@@ -36578,7 +36556,6 @@ index 00000000000..a22cad81153
 + "Import Date": "Tuontipäivä",
 + "Import Date (newest)": "Tuontipäivä (uusin)",
 + "Import Date (oldest)": "Tuontipäivä (vanhin)",
-+ "Import DraStic saves": "Tuo DraStic-tallennukset",
 + "Import Icon": "Tuo kuvake",
 + "In Frames": "Kehyksinä",
 + "In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.": "Pidä pelissä %1$s-painiketta painettuna ja paina toista painiketta tallentaaksesi, ladataksesi, pikakelataksesi eteenpäin tai taaksepäin. %1$s-painikkeen painaminen yksinään avaa edelleen pikavalikon. Sen pitäminen painettuna yksinään 3 sekuntia sulkee pelin.",
@@ -36810,19 +36787,16 @@ index 00000000000..a22cad81153
 + "Mouse Mode": "Hiiritila",
 + "Move": "Siirrä",
 + "Move Down": "Siirrä alas",
-+ "Move DraStic saves to the SD card?": "Siirretäänkö DraStic-tallennukset SD-kortille?",
 + "Move ES-DE to microSD": "Siirrä ES-DE microSD-kortille",
 + "Move Emulator Files to microSD": "Siirrä emulaattoritiedostot microSD-kortille",
 + "Move Up": "Siirrä ylös",
 + "Move completed.": "Siirto valmis.",
 + "Move failed.": "Siirto epäonnistui.",
-+ "Move the DraStic app's saves and save states to %s?": "Siirretäänkö DraStic-sovelluksen tallennukset ja tallennustilat kohteeseen %s?",
 + "Moved: %d file (this game's files after exit)": "Siirretty: %d tiedosto (tämän pelin tiedostot poistumisen jälkeen)",
 + "Moved: %d files (this game's files after exit)": "Siirretty: %d tiedostoa (tämän pelin tiedostot poistumisen jälkeen)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Siirtää emulaattoriasetukset, tallennukset ja tallennustilat microSD-kortille, ja Vita3K:n asennetut pelit mukana. Pelien vieressä olevat tallennukset jäävät paikoilleen. Kortilla mitään ei korvata.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Siirtää ES-DE-kansion, pelilistat, kokoelmat, suosikit ja pelimedian microSD-kortille. Kortilla on sen jälkeen ainoa kopio. Kortilla mitään ei korvata.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Siirtää ES-DE-kansiosi ja kaiken, mitä Nano pitää peleistäsi (pelilistat, kokoelmat, suosikit, piilotetut pelit, nimet, kansikuvat ja muu media), microSD-kortin ES-DE-kansioon, jolla on sen jälkeen ainoa kopio. ES-DE:tä käyttävä laite voi käyttää korttia sellaisenaan. Kortilla jo olevat tiedostot säilyvät.",
-+ "Moving DraStic saves...": "Siirretään DraStic-tallennuksia...",
 + "Moving was cancelled. Nothing was changed.": "Siirto peruutettiin. Mitään ei muutettu.",
 + "Mulberry": "Mulperi",
 + "Multi-Display": "Moninäyttö",
@@ -37726,7 +37700,7 @@ index 00000000000..a22cad81153
 + "TUE": "TI",
 + "Tab": "Tab",
 + "Tap a row to change": "Muuta napauttamalla riviä",
-+ "Target package (e.g. com.dsemu.drastic)": "Kohdepaketti (esim. com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Kohdepaketti (esim. org.ppsspp.ppsspp)",
 + "Targets": "Kohteet",
 + "Teal": "Sinivihreä",
 + "Test Controller": "Testaa ohjain",
@@ -38969,7 +38943,6 @@ index 00000000000..a22cad81153
 + "Macros not shown": "Makroja ei näytetä",
 + "Joey64's controls file could not be read": "Joey64:n ohjaintiedostoa ei voitu lukea",
 + "%s's settings file could not be read": "Kohteen %s asetustiedostoa ei voitu lukea",
-+ "Mapping read from DraStic profile 1 (assumed)": "Määritys luettu DraStic-profiilista 1 (oletettu)",
 + "Mapping: %s": "Määritys: %s",
 + "No reader for %s": "Asetuksia ei voi lukea: %s",
 + "Older mapping file (%s), defaults shown": "Vanhempi määritystiedosto (%s), näytetään oletukset",
@@ -39182,15 +39155,12 @@ index 00000000000..a22cad81153
 + "Quit Flycast": "Lopeta Flycast",
 + "RetroArch menu": "RetroArch-valikko",
 + "Flycast menu": "Flycast-valikko",
-+ "DraStic menu": "DraStic-valikko",
 + "M64Plus menu": "M64Plus-valikko",
 + "hakuX menu": "hakuX-valikko",
 + "ScummVM menu": "ScummVM-valikko",
 + "Close game": "Sulje peli",
-+ "Close lid": "Sulje kansi",
 + "Swap screens": "Vaihda näytöt",
 + "Next screen layout": "Seuraava näytön asettelu",
-+ "Touch cursor": "Kosketuskohdistin",
 + "Button Map Button": "Painikekartan painike",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + tämä painike näyttää, miten ohjaimesi painikkeet vastaavat pelin ohjaimen painikkeita. Toimii peleissä ja valikoissa, Yleiset pikanäppäimet päällä tai pois.",
 + "Bottom (B)": "Ala (B)",
@@ -39499,7 +39469,7 @@ index 00000000000..a22cad81153
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..d2b0cf93447 100644
+index 0ced4d0cba7..f24bbf8fa20 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -19,9 +19,38 @@
@@ -39809,7 +39779,7 @@ index 0ced4d0cba7..d2b0cf93447 100644
   "Select": "Sélectionner",
   "Select All": "Tout sélectionner",
   "Select This Folder": "Sélectionner ce dossier",
-@@ -1449,10 +1512,9 @@
+@@ -1449,19 +1512,18 @@
   "System Language": "Langue du système",
   "System Name": "Nom du système",
   "System Settings": "Paramètres système",
@@ -39819,9 +39789,11 @@ index 0ced4d0cba7..d2b0cf93447 100644
   "System app": "Application système",
 - "THIS PRODUCT, CAREFULLY READ THE INSTRUCTION MANUAL.": "CE PRODUIT, LISEZ ATTENTIVEMENT LE MANUEL D'INSTRUCTION.",
   "Target SDK": "SDK cible",
-  "Target package (e.g. com.dsemu.drastic)": "Paquet cible (par exemple com.dsemu.drastic)",
+- "Target package (e.g. com.dsemu.drastic)": "Paquet cible (par exemple com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Paquet cible (par exemple org.ppsspp.ppsspp)",
   "Targets": "Cibles",
-@@ -1461,7 +1523,7 @@
+  "Teal": "Sarcelle",
+  "Test Stream": "Flux de test",
   "Testing the Internet connection.": "Test de la connexion Internet en cours.",
   "Testing...": "Test...",
   "Tests the Internet connection and displays the results.": "Teste la connexion Internet et affiche les résultats.",
@@ -39907,15 +39879,17 @@ index 0ced4d0cba7..d2b0cf93447 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1887,7 +1959,6 @@
+@@ -1886,9 +1958,6 @@
+  "Single Screen": "Un seul écran",
   "RetroAchievements username": "Nom d'utilisateur RetroAchievements",
   "RetroAchievements password": "Mot de passe RetroAchievements",
-  "Move DraStic saves to the SD card?": "Déplacer les sauvegardes DraStic vers la carte SD ?",
+- "Move DraStic saves to the SD card?": "Déplacer les sauvegardes DraStic vers la carte SD ?",
 - "Move the DraStic app's saves and save states to /sdcard/drastic-nano?": "Déplacer les sauvegardes et états de l'appli DraStic vers /sdcard/drastic-nano ?",
-  "Import DraStic saves": "Importer les sauvegardes DraStic",
+- "Import DraStic saves": "Importer les sauvegardes DraStic",
   "Moved": "Déplacés",
   "Not now": "Pas maintenant",
-@@ -1897,5 +1968,2180 @@
+  "save": "sauvegarde",
+@@ -1897,5 +1966,2174 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -40421,7 +40395,7 @@ index 0ced4d0cba7..d2b0cf93447 100644
 + "Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.": "Jeux que vous avez masqués avec Masquer le jeu dans les options d'un jeu. Ils ne sont pas supprimés. Sélectionnez un jeu pour l'afficher de nouveau dans sa liste de jeux.",
 + "Gamma EQ": "Égal. Gamma",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Guide rapide de Thimsy Nano.\n\nThèmes. Thème de l'accueil (dans Paramètres, Paramètres de thème) bascule l'accueil entre Thimsy XMB, DSi Menu et Minima. L'application redémarre l'écran d'accueil.\n\nCouleur d'accent. Couleur (dans Paramètres de thème) définit l'accent des trois thèmes d'accueil : Thimsy XMB, le cadre de DSi Menu et Minima. Laissez sur Original pour la couleur propre à chaque thème. Minima a aussi sa propre Couleur d'arrière-plan unie.\n\nCollections. Sur n'importe quel jeu, appuyez sur le bouton Options et choisissez Ajouter à une collection pour regrouper des jeux de plusieurs systèmes (par exemple une liste de Favoris). Les collections apparaissent sous Jeu.\n\nMasquer des systèmes de jeu. Ouvrez Paramètres, Paramètres de jeu, Systèmes de jeu. Chaque système indique Activé ou Désactivé. Appuyez sur X pour en désactiver un : il disparaît de la liste Jeu ; réactivez-le à tout moment. Inutile de supprimer les ROM.\n\nMasquer un jeu. Sur n'importe quel jeu, appuyez sur le bouton Options et choisissez Masquer le jeu. Il disparaît de toutes les listes, mais le fichier est conservé. Paramètres, Paramètres de jeu, Jeux masqués les liste ; sélectionnez-en un pour l'afficher de nouveau.\n\nJaquettes. Paramètres, Paramètres de jeu, Scraper de jaquettes télécharge les jaquettes. Récupérer tous les systèmes traite toute la bibliothèque. Un compte ScreenScraper gratuit augmente la limite quotidienne de téléchargements.\n\nJeux multi-disques. Placez les disques dans un dossier avec une liste de lecture .m3u. Le lanceur affiche une entrée par jeu et lance le .m3u. Les sous-dossiers sont analysés automatiquement.\n\nSauvegardes. Chaque émulateur gère ses propres sauvegardes, pas le lanceur. Pour les jeux DS sous DraStic, les données de sauvegarde et la langue du firmware viennent des paramètres propres à l'appli DraStic.\n\nAstuce. Appuyez sur Gauche ou Droite (Haut ou Bas sur XMB) pour parcourir ce guide. Appuyez sur B ou Circle pour fermer.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Guide rapide de Thimsy Nano.\n\nThèmes. Thème de l'accueil (dans Paramètres, Paramètres de thème) bascule l'accueil entre Thimsy XMB, DSi Menu et Minima. L'application redémarre l'écran d'accueil.\n\nCouleur d'accent. Couleur (dans Paramètres de thème) définit l'accent des trois thèmes d'accueil : Thimsy XMB, le cadre de DSi Menu et Minima. Laissez sur Original pour la couleur propre à chaque thème. Minima a aussi sa propre Couleur d'arrière-plan unie.\n\nCollections. Sur n'importe quel jeu, appuyez sur le bouton Options et choisissez Ajouter à une collection pour regrouper des jeux de plusieurs systèmes (par exemple une liste de Favoris). Les collections apparaissent sous Jeu.\n\nMasquer des systèmes de jeu. Ouvrez Paramètres, Paramètres de jeu, Systèmes de jeu. Chaque système indique Activé ou Désactivé. Appuyez sur X pour en désactiver un : il disparaît de la liste Jeu ; réactivez-le à tout moment. Inutile de supprimer les ROM.\n\nMasquer un jeu. Sur n'importe quel jeu, appuyez sur le bouton Options et choisissez Masquer le jeu. Il disparaît de toutes les listes, mais le fichier est conservé. Paramètres, Paramètres de jeu, Jeux masqués les liste ; sélectionnez-en un pour l'afficher de nouveau.\n\nJaquettes. Paramètres, Paramètres de jeu, Scraper de jaquettes télécharge les jaquettes. Récupérer tous les systèmes traite toute la bibliothèque. Un compte ScreenScraper gratuit augmente la limite quotidienne de téléchargements.\n\nJeux multi-disques. Placez les disques dans un dossier avec une liste de lecture .m3u. Le lanceur affiche une entrée par jeu et lance le .m3u. Les sous-dossiers sont analysés automatiquement.\n\nSauvegardes. Chaque émulateur gère ses propres sauvegardes, pas le lanceur.\n\nAstuce. Appuyez sur Gauche ou Droite (Haut ou Bas sur XMB) pour parcourir ce guide. Appuyez sur B ou Circle pour fermer.",
 + "Getting the date and time from the internet": "Récupération de la date et de l'heure depuis Internet",
 + "Getting the menu ready": "Préparation du menu",
 + "Give the share a name": "Donnez un nom au partage",
@@ -40577,13 +40551,11 @@ index 0ced4d0cba7..d2b0cf93447 100644
 + "Move Up": "Monter",
 + "Move completed.": "Déplacement terminé.",
 + "Move failed.": "Échec du déplacement.",
-+ "Move the DraStic app's saves and save states to %s?": "Déplacer les sauvegardes et les sauvegardes d'état de l'appli DraStic vers %s ?",
 + "Moved: %d file (this game's files after exit)": "Déplacé : %d fichier (fichiers de ce jeu après la sortie)",
 + "Moved: %d files (this game's files after exit)": "Déplacés : %d fichiers (fichiers de ce jeu après la sortie)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Déplace les paramètres, sauvegardes et sauvegardes d'état des émulateurs vers la carte microSD, avec les jeux installés de Vita3K. Les sauvegardes placées à côté des jeux restent où elles sont. Rien n'est écrasé sur la carte.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Déplace le dossier ES-DE, les listes de jeux, les collections, les favoris et les médias des jeux vers la carte microSD. La carte contient alors la seule copie. Rien n'y est écrasé.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Déplace votre dossier ES-DE et tout ce que Nano conserve sur vos jeux (listes de jeux, collections, favoris, jeux masqués, titres, jaquettes et autres médias) vers le dossier ES-DE de la carte microSD, qui contient alors la seule copie. Un appareil exécutant ES-DE peut utiliser la carte telle quelle. Les fichiers déjà présents sur la carte sont conservés.",
-+ "Moving DraStic saves...": "Déplacement des sauvegardes DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Le déplacement a été annulé. Rien n'a été modifié.",
 + "Mulberry": "Mûre",
 + "Mute": "Muet",
@@ -41568,7 +41540,6 @@ index 0ced4d0cba7..d2b0cf93447 100644
 + "Macros not shown": "Macros non affichées",
 + "Joey64's controls file could not be read": "Impossible de lire le fichier de commandes de Joey64",
 + "%s's settings file could not be read": "Impossible de lire le fichier de paramètres de %s",
-+ "Mapping read from DraStic profile 1 (assumed)": "Assignation lue depuis le profil DraStic 1 (supposé)",
 + "Mapping: %s": "Assignation : %s",
 + "No reader for %s": "Impossible de lire les paramètres de %s",
 + "Older mapping file (%s), defaults shown": "Ancien fichier d'assignation (%s), valeurs par défaut affichées",
@@ -41781,15 +41752,12 @@ index 0ced4d0cba7..d2b0cf93447 100644
 + "Quit Flycast": "Quitter Flycast",
 + "RetroArch menu": "Menu RetroArch",
 + "Flycast menu": "Menu Flycast",
-+ "DraStic menu": "Menu DraStic",
 + "M64Plus menu": "Menu M64Plus",
 + "hakuX menu": "Menu hakuX",
 + "ScummVM menu": "Menu ScummVM",
 + "Close game": "Fermer le jeu",
-+ "Close lid": "Fermer le clapet",
 + "Swap screens": "Inverser les écrans",
 + "Next screen layout": "Disposition des écrans suivante",
-+ "Touch cursor": "Curseur tactile",
 + "Button Map Button": "Bouton d'assignation des boutons",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + ce bouton montre comment votre manette correspond à celle du jeu. Fonctionne en jeu et dans les menus, avec les Raccourcis universels activés ou désactivés.",
 + "Bottom (B)": "Bas (B)",
@@ -42099,10 +42067,10 @@ index 0ced4d0cba7..d2b0cf93447 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..8ea01b6d1bc
+index 00000000000..fb8480d17f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4147 @@
+@@ -0,0 +1,4139 @@
 +{
 + "External Controllers": "בקרים חיצוניים",
 + "Player Number": "מספר שחקן",
@@ -43222,7 +43190,7 @@ index 00000000000..8ea01b6d1bc
 + "The password must be 8 to 63 characters": "הסיסמה חייבת להכיל 8 עד 63 תווים",
 + "Thimsy": "Thimsy",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "מדריך מהיר ל-Thimsy Nano.\n\nערכות נושא. \"ערכת נושא למסך הבית\" (בהגדרות, הגדרות ערכת נושא) מחליפה את מסך הבית בין Thimsy XMB, DSi Menu ו-Minima. ההחלה מפעילה מחדש את מסך הבית.\n\nצבע הדגשה. \"צבע\" (בהגדרות ערכת נושא) קובע את צבע ההדגשה לשלוש ערכות הנושא: Thimsy XMB, מסגרת DSi Menu ו-Minima. השאר על \"מקורי\" לצבע האופייני של כל ערכת נושא. ל-Minima יש גם \"צבע רקע\" אחיד משלה.\n\nאוספים. בכל משחק לחץ על לחצן Options ובחר \"הוסף לאוסף\" כדי לקבץ משחקים מכמה מערכות (למשל רשימת מועדפים). האוספים מופיעים תחת \"משחק\".\n\nהסתרת מערכות משחק. פתח הגדרות, הגדרות משחק, מערכות משחק. כל מערכת מציגה מופעל או כבוי. לחץ X כדי לכבות מערכת והיא תעזוב את רשימת המשחקים; אפשר להפעיל אותה שוב בכל עת. אין צורך למחוק את ה-ROMs.\n\nהסתרת משחק. בכל משחק לחץ על לחצן Options ובחר \"הסתר משחק\". הוא נעלם מכל הרשימות אבל הקובץ נשמר. בהגדרות, הגדרות משחק, \"משחקים מוסתרים\" מפורטים המשחקים; בחר אחד כדי להציג אותו שוב.\n\nאמנות קופסה. בהגדרות, הגדרות משחק, \"סקרייפר עטיפות\" מוריד אמנות עטיפה. \"סקרייפ לכל המערכות\" מטפל בכל הספרייה. חשבון ScreenScraper חינמי מעלה את מגבלת ההורדה היומית.\n\nמשחקים מרובי דיסקים. שים את הדיסקים בתיקייה אחת עם רשימת השמעה מסוג .m3u. המשגר מציג רשומה אחת לכל משחק ומפעיל את ה-.m3u. תיקיות משנה נסרקות אוטומטית.\n\nשמירות. כל אמולטור מטפל בשמירות שלו, לא המשגר. במשחקי DS ב-DraStic, נתוני השמירה ושפת הקושחה מגיעים מהגדרות האפליקציה DraStic עצמה.\n\nטיפ. לחץ שמאלה או ימינה (למעלה או למטה ב-XMB) כדי לדפדף במדריך. לחץ B או Circle לסגירה.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "מדריך מהיר ל-Thimsy Nano.\n\nערכות נושא. \"ערכת נושא למסך הבית\" (בהגדרות, הגדרות ערכת נושא) מחליפה את מסך הבית בין Thimsy XMB, DSi Menu ו-Minima. ההחלה מפעילה מחדש את מסך הבית.\n\nצבע הדגשה. \"צבע\" (בהגדרות ערכת נושא) קובע את צבע ההדגשה לשלוש ערכות הנושא: Thimsy XMB, מסגרת DSi Menu ו-Minima. השאר על \"מקורי\" לצבע האופייני של כל ערכת נושא. ל-Minima יש גם \"צבע רקע\" אחיד משלה.\n\nאוספים. בכל משחק לחץ על לחצן Options ובחר \"הוסף לאוסף\" כדי לקבץ משחקים מכמה מערכות (למשל רשימת מועדפים). האוספים מופיעים תחת \"משחק\".\n\nהסתרת מערכות משחק. פתח הגדרות, הגדרות משחק, מערכות משחק. כל מערכת מציגה מופעל או כבוי. לחץ X כדי לכבות מערכת והיא תעזוב את רשימת המשחקים; אפשר להפעיל אותה שוב בכל עת. אין צורך למחוק את ה-ROMs.\n\nהסתרת משחק. בכל משחק לחץ על לחצן Options ובחר \"הסתר משחק\". הוא נעלם מכל הרשימות אבל הקובץ נשמר. בהגדרות, הגדרות משחק, \"משחקים מוסתרים\" מפורטים המשחקים; בחר אחד כדי להציג אותו שוב.\n\nאמנות קופסה. בהגדרות, הגדרות משחק, \"סקרייפר עטיפות\" מוריד אמנות עטיפה. \"סקרייפ לכל המערכות\" מטפל בכל הספרייה. חשבון ScreenScraper חינמי מעלה את מגבלת ההורדה היומית.\n\nמשחקים מרובי דיסקים. שים את הדיסקים בתיקייה אחת עם רשימת השמעה מסוג .m3u. המשגר מציג רשומה אחת לכל משחק ומפעיל את ה-.m3u. תיקיות משנה נסרקות אוטומטית.\n\nשמירות. כל אמולטור מטפל בשמירות שלו, לא המשגר.\n\nטיפ. לחץ שמאלה או ימינה (למעלה או למטה ב-XMB) כדי לדפדף במדריך. לחץ B או Circle לסגירה.",
 + "Thimsy Toolbox": "ארגז הכלים של Thimsy",
 + "Gap (px)": "רווח (px)",
 + "Gap Size": "גודל הרווח",
@@ -43330,7 +43298,6 @@ index 00000000000..8ea01b6d1bc
 + "Import Date": "תאריך ייבוא",
 + "Import Date (newest)": "תאריך ייבוא (החדש ביותר)",
 + "Import Date (oldest)": "תאריך ייבוא (הישן ביותר)",
-+ "Import DraStic saves": "ייבא שמירות DraStic",
 + "Import Icon": "ייבא סמל",
 + "In Frames": "בפריימים",
 + "In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.": "במשחק, החזק את לחצן %1$s ולחץ על לחצן אחר כדי לשמור, לטעון, להריץ מהר קדימה או לאחור. לחיצה על לחצן %1$s לבדו עדיין פותחת את התפריט המהיר. החזקה שלו לבדו למשך 3 שניות סוגרת את המשחק.",
@@ -43562,19 +43529,16 @@ index 00000000000..8ea01b6d1bc
 + "Mouse Mode": "מצב עכבר",
 + "Move": "העבר",
 + "Move Down": "הזז למטה",
-+ "Move DraStic saves to the SD card?": "להעביר את שמירות DraStic לכרטיס SD?",
 + "Move ES-DE to microSD": "העבר את ES-DE ל-microSD",
 + "Move Emulator Files to microSD": "העבר את קובצי האמולטור ל-microSD",
 + "Move Up": "הזז למעלה",
 + "Move completed.": "ההעברה הושלמה.",
 + "Move failed.": "ההעברה נכשלה.",
-+ "Move the DraStic app's saves and save states to %s?": "להעביר את השמירות ואת מצבי השמירה של אפליקציית DraStic אל %s?",
 + "Moved: %d file (this game's files after exit)": "הועבר: %d קובץ (קבצי המשחק הזה לאחר היציאה)",
 + "Moved: %d files (this game's files after exit)": "הועברו: %d קבצים (קבצי המשחק הזה לאחר היציאה)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "מעביר את הגדרות האמולטורים, השמירות והמצבים לכרטיס microSD, וגם את המשחקים המותקנים של Vita3K. שמירות שנמצאות ליד המשחקים נשארות במקומן. שום דבר בכרטיס לא נדרס.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "מעביר את תיקיית ES-DE, רשימות המשחקים, האוספים, המועדפים ומדיית המשחקים לכרטיס microSD. הכרטיס יחזיק אז את העותק היחיד. שום דבר בו לא נדרס.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "מעביר את תיקיית ES-DE שלך ואת כל מה ש-Nano שומר על המשחקים שלך (רשימות משחקים, אוספים, מועדפים, משחקים מוסתרים, שמות, אמנות קופסה ומדיה אחרת) לתיקיית ES-DE בכרטיס microSD, שיחזיק אז את העותק היחיד. מכשיר שמריץ ES-DE יכול להשתמש בכרטיס כפי שהוא. קבצים שכבר בכרטיס נשמרים.",
-+ "Moving DraStic saves...": "מעביר שמירות DraStic...",
 + "Moving was cancelled. Nothing was changed.": "ההעברה בוטלה. דבר לא שונה.",
 + "Mulberry": "תות עץ",
 + "Multi-Display": "ריבוי תצוגות",
@@ -44478,7 +44442,7 @@ index 00000000000..8ea01b6d1bc
 + "TUE": "ג׳",
 + "Tab": "Tab",
 + "Tap a row to change": "הקש על שורה לשינוי",
-+ "Target package (e.g. com.dsemu.drastic)": "חבילת יעד (למשל com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "חבילת יעד (למשל org.ppsspp.ppsspp)",
 + "Targets": "יעדים",
 + "Teal": "טורקיז",
 + "Test Controller": "בדוק בקר",
@@ -45721,7 +45685,6 @@ index 00000000000..8ea01b6d1bc
 + "Macros not shown": "פקודות מאקרו אינן מוצגות",
 + "Joey64's controls file could not be read": "לא ניתן לקרוא את קובץ הפקדים של Joey64",
 + "%s's settings file could not be read": "לא ניתן לקרוא את קובץ ההגדרות של %s",
-+ "Mapping read from DraStic profile 1 (assumed)": "המיפוי נקרא מפרופיל 1 של DraStic (משוער)",
 + "Mapping: %s": "מיפוי: %s",
 + "No reader for %s": "לא ניתן לקרוא את ההגדרות של %s",
 + "Older mapping file (%s), defaults shown": "קובץ מיפוי ישן (%s), מוצגות ברירות המחדל",
@@ -45934,15 +45897,12 @@ index 00000000000..8ea01b6d1bc
 + "Quit Flycast": "יציאה מ-Flycast",
 + "RetroArch menu": "תפריט RetroArch",
 + "Flycast menu": "תפריט Flycast",
-+ "DraStic menu": "תפריט DraStic",
 + "M64Plus menu": "תפריט M64Plus",
 + "hakuX menu": "תפריט hakuX",
 + "ScummVM menu": "תפריט ScummVM",
 + "Close game": "סגירת המשחק",
-+ "Close lid": "סגור מכסה",
 + "Swap screens": "החלף מסכים",
 + "Next screen layout": "פריסת המסך הבאה",
-+ "Touch cursor": "סמן מגע",
 + "Button Map Button": "לחצן מפת הלחצנים",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + הלחצן הזה מציגים איך הבקר ממופה לבקר של המשחק. פועל במשחקים ובתפריטים, כשמקשי קיצור אוניברסליים מופעלים או כבויים.",
 + "Bottom (B)": "תחתון (B)",
@@ -46251,7 +46211,7 @@ index 00000000000..8ea01b6d1bc
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..c384d303dac 100644
+index fabc43cd0d8..d6ff4c1398c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -19,9 +19,38 @@
@@ -46559,7 +46519,7 @@ index fabc43cd0d8..c384d303dac 100644
   "Select": "Select",
   "Select All": "Seleziona tutto",
   "Select This Folder": "Seleziona questa cartella",
-@@ -1455,10 +1518,9 @@
+@@ -1455,19 +1518,18 @@
   "System Language": "Lingua Sistema",
   "System Name": "Nome Sistema",
   "System Settings": "Impostazioni Sistema",
@@ -46569,9 +46529,11 @@ index fabc43cd0d8..c384d303dac 100644
   "System app": "App di sistema",
 - "THIS PRODUCT, CAREFULLY READ THE INSTRUCTION MANUAL.": "QUESTO PRODOTTO, LEGGI ATTENTAMENTE IL MANUALE DI ISTRUZIONI.",
   "Target SDK": "SDK di destinazione",
-  "Target package (e.g. com.dsemu.drastic)": "Pacchetto di destinazione (ad es. com.dsemu.drastic)",
+- "Target package (e.g. com.dsemu.drastic)": "Pacchetto di destinazione (ad es. com.dsemu.drastic)",
++ "Target package (e.g. org.ppsspp.ppsspp)": "Pacchetto di destinazione (ad es. org.ppsspp.ppsspp)",
   "Targets": "Destinazioni",
-@@ -1467,7 +1529,7 @@
+  "Teal": "Blu-verde",
+  "Test Stream": "Stream di prova",
   "Testing the Internet connection.": "Verifica della connessione Internet in corso.",
   "Testing...": "Verifica in corso...",
   "Tests the Internet connection and displays the results.": "Verifica la connessione Internet e visualizza i risultati.",
@@ -46657,15 +46619,17 @@ index fabc43cd0d8..c384d303dac 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1894,7 +1966,6 @@
+@@ -1893,9 +1965,6 @@
+  "Single Screen": "Schermo singolo",
   "RetroAchievements username": "Nome utente RetroAchievements",
   "RetroAchievements password": "Password RetroAchievements",
-  "Move DraStic saves to the SD card?": "Spostare i salvataggi DraStic sulla scheda SD?",
+- "Move DraStic saves to the SD card?": "Spostare i salvataggi DraStic sulla scheda SD?",
 - "Move the DraStic app's saves and save states to /sdcard/drastic-nano?": "Spostare salvataggi e stati dell'app DraStic in /sdcard/drastic-nano?",
-  "Import DraStic saves": "Importa salvataggi DraStic",
+- "Import DraStic saves": "Importa salvataggi DraStic",
   "Moved": "Spostati",
   "Not now": "Non ora",
-@@ -1904,5 +1975,2173 @@
+  "save": "salvataggio",
+@@ -1904,5 +1973,2167 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -47168,7 +47132,7 @@ index fabc43cd0d8..c384d303dac 100644
 + "Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.": "Giochi che hai nascosto con Nascondi gioco nelle opzioni di un gioco. Non vengono eliminati. Seleziona un gioco per mostrarlo di nuovo nel suo elenco.",
 + "Gamma EQ": "Gamma EQ",
 + "Thimsy Nano": "Thimsy Nano",
-+ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save data and the firmware language come from the DraStic app's own settings.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Guida rapida Thimsy Nano.\n\nTemi. Tema della Home (in Impostazioni, Impostazioni Tema) alterna la Home tra Thimsy XMB, Menu DSi e Minima. L'applicazione riavvia la schermata Home.\n\nColore principale. Colore (in Impostazioni Tema) imposta il colore principale per tutti e tre i temi: Thimsy XMB, l'aspetto del Menu DSi e Minima. Lascialo su Originale per il colore tipico di ogni tema. Minima ha anche un proprio Colore sfondo tinta unita.\n\nRaccolte. Su qualsiasi gioco premi il pulsante Opzioni e scegli Aggiungi alla raccolta per raggruppare giochi di sistemi diversi (per esempio un elenco Preferiti). Le raccolte appaiono sotto Gioco.\n\nNascondere sistemi di gioco. Apri Impostazioni, Impostazioni Gioco, Sistemi di gioco. Ogni sistema mostra On o Off. Premi X per impostarne uno su Off e uscirà dall'elenco Gioco; riattivalo quando vuoi. Non serve eliminare le ROM.\n\nNascondere un gioco. Su qualsiasi gioco premi il pulsante Opzioni e scegli Nascondi gioco. Esce da tutti gli elenchi ma il file resta. In Impostazioni, Impostazioni Gioco, Giochi nascosti trovi quelli nascosti; selezionane uno per mostrarlo di nuovo.\n\nCopertine. Impostazioni, Impostazioni Gioco, Scraper copertine scarica le copertine. Elabora tutti i sistemi lavora su tutta la libreria. Un account ScreenScraper gratuito alza il limite giornaliero di download.\n\nGiochi multi-disco. Metti i dischi in una cartella con una playlist .m3u. Il launcher mostra una voce per gioco e avvia il .m3u. Le sottocartelle vengono scansionate automaticamente.\n\nSalvataggi. Ogni emulatore gestisce i propri salvataggi, non il launcher. Per i giochi DS con DraStic, i dati di salvataggio e la lingua del firmware provengono dalle impostazioni dell'app DraStic.\n\nSuggerimento. Premi Sinistra o Destra (Su o Giù su XMB) per scorrere questa guida. Premi B o Circle per chiudere.",
++ "Thimsy Nano Quick Guide.\n\nThemes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.\n\nAccent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. Minima also has its own solid Background Colour.\n\nCollections. On any game press the Options button and choose Add to Collection to group games across systems (for example a Favourites list). Collections appear under Game.\n\nHide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. Press X to turn one Off and it leaves the Game list; turn it back On any time. You do not need to delete the ROMs.\n\nHide a game. On any game press the Options button and choose Hide Game. It leaves every list but the file is kept. Settings, Game Settings, Hidden Games lists them; select one to show it again.\n\nBox art. Settings, Game Settings, Boxart Scraper downloads cover art. Scrape All Systems does the whole library. A free ScreenScraper account raises the daily download limit.\n\nMulti-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one entry per game and launches the .m3u. Subfolders are scanned automatically.\n\nSaves. Each emulator handles its own saves, not the launcher.\n\nTip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to close.": "Guida rapida Thimsy Nano.\n\nTemi. Tema della Home (in Impostazioni, Impostazioni Tema) alterna la Home tra Thimsy XMB, Menu DSi e Minima. L'applicazione riavvia la schermata Home.\n\nColore principale. Colore (in Impostazioni Tema) imposta il colore principale per tutti e tre i temi: Thimsy XMB, l'aspetto del Menu DSi e Minima. Lascialo su Originale per il colore tipico di ogni tema. Minima ha anche un proprio Colore sfondo tinta unita.\n\nRaccolte. Su qualsiasi gioco premi il pulsante Opzioni e scegli Aggiungi alla raccolta per raggruppare giochi di sistemi diversi (per esempio un elenco Preferiti). Le raccolte appaiono sotto Gioco.\n\nNascondere sistemi di gioco. Apri Impostazioni, Impostazioni Gioco, Sistemi di gioco. Ogni sistema mostra On o Off. Premi X per impostarne uno su Off e uscirà dall'elenco Gioco; riattivalo quando vuoi. Non serve eliminare le ROM.\n\nNascondere un gioco. Su qualsiasi gioco premi il pulsante Opzioni e scegli Nascondi gioco. Esce da tutti gli elenchi ma il file resta. In Impostazioni, Impostazioni Gioco, Giochi nascosti trovi quelli nascosti; selezionane uno per mostrarlo di nuovo.\n\nCopertine. Impostazioni, Impostazioni Gioco, Scraper copertine scarica le copertine. Elabora tutti i sistemi lavora su tutta la libreria. Un account ScreenScraper gratuito alza il limite giornaliero di download.\n\nGiochi multi-disco. Metti i dischi in una cartella con una playlist .m3u. Il launcher mostra una voce per gioco e avvia il .m3u. Le sottocartelle vengono scansionate automaticamente.\n\nSalvataggi. Ogni emulatore gestisce i propri salvataggi, non il launcher.\n\nSuggerimento. Premi Sinistra o Destra (Su o Giù su XMB) per scorrere questa guida. Premi B o Circle per chiudere.",
 + "Getting the date and time from the internet": "Recupero di data e ora da internet",
 + "Getting the menu ready": "Preparazione del menu",
 + "Give the share a name": "Dai un nome alla condivisione",
@@ -47322,13 +47286,11 @@ index fabc43cd0d8..c384d303dac 100644
 + "Move Up": "Sposta su",
 + "Move completed.": "Spostamento completato.",
 + "Move failed.": "Spostamento non riuscito.",
-+ "Move the DraStic app's saves and save states to %s?": "Spostare i salvataggi e gli stati salvati dell'app DraStic in %s?",
 + "Moved: %d file (this game's files after exit)": "Spostato: %d file (i file di questo gioco dopo l'uscita)",
 + "Moved: %d files (this game's files after exit)": "Spostati: %d file (i file di questo gioco dopo l'uscita)",
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Sposta impostazioni, salvataggi e stati degli emulatori sulla scheda microSD, insieme ai giochi installati di Vita3K. I salvataggi accanto ai giochi restano dove sono. Nulla sulla scheda viene sovrascritto.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Sposta la cartella ES-DE, le gamelist, le raccolte, i preferiti e i media dei giochi sulla scheda microSD. La scheda conterrà l'unica copia. Nulla sulla scheda viene sovrascritto.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Sposta la tua cartella ES-DE e tutto ciò che Nano conserva sui tuoi giochi (gamelist, raccolte, preferiti, giochi nascosti, titoli, copertine e altri media) nella cartella ES-DE sulla scheda microSD, che conterrà l'unica copia. Un dispositivo con ES-DE può usare la scheda così com'è. I file già presenti sulla scheda vengono mantenuti.",
-+ "Moving DraStic saves...": "Spostamento dei salvataggi DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Spostamento annullato. Non è stato modificato nulla.",
 + "Mulberry": "Gelso",
 + "Mute": "Muto",
@@ -48311,7 +48273,6 @@ index fabc43cd0d8..c384d303dac 100644
 + "Macros not shown": "Macro non mostrate",
 + "Joey64's controls file could not be read": "Impossibile leggere il file dei controlli di Joey64",
 + "%s's settings file could not be read": "Impossibile leggere il file delle impostazioni di %s",
-+ "Mapping read from DraStic profile 1 (assumed)": "Mappatura letta dal profilo 1 di DraStic (presunta)",
 + "Mapping: %s": "Mappatura: %s",
 + "No reader for %s": "Impossibile leggere le impostazioni di %s",
 + "Older mapping file (%s), defaults shown": "File di mappatura obsoleto (%s), mostrati i predefiniti",
@@ -48524,15 +48485,12 @@ index fabc43cd0d8..c384d303dac 100644
 + "Quit Flycast": "Esci da Flycast",
 + "RetroArch menu": "Menu RetroArch",
 + "Flycast menu": "Menu Flycast",
-+ "DraStic menu": "Menu DraStic",
 + "M64Plus menu": "Menu M64Plus",
 + "hakuX menu": "Menu hakuX",
 + "ScummVM menu": "Menu ScummVM",
 + "Close game": "Chiudi gioco",
-+ "Close lid": "Chiudi coperchio",
 + "Swap screens": "Scambia schermi",
 + "Next screen layout": "Layout schermo successivo",
-+ "Touch cursor": "Cursore touch",
 + "Button Map Button": "Pulsante Mappa pulsanti",
 + "%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.": "%s + questo pulsante mostra come il controller corrisponde al controller del gioco. Funziona nei giochi e nei menu, con Scorciatoie universali attive o disattivate.",
 + "Bottom (B)": "Inferiore (B)",

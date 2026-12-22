@@ -24403,10 +24403,10 @@ index b07b02c0759..fa6bfa336cb 100644
      void    release();                                        // stop and close the stream; the clip stays loaded and a later trigger reopens it
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBackHold.h b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
 new file mode 100644
-index 00000000000..96668b23f52
+index 00000000000..4f1699af2c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,97 @@
 +// Back held for 3 seconds always ends in Nano's menu (nano-144 backhold48, OWNER_DECISIONS_45.md
 +// backhold; HOTKEYS.md "Back held for 3 seconds always ends in Nano's menu"). Header only and plain
 +// C++, so Nano's host tests and Linux's thimsy-padd share one copy. Android decides the same thing in
@@ -24470,10 +24470,9 @@ index 00000000000..96668b23f52
 +}
 +
 +// ---- Linux's plan (thimsy-padd) ----
-+// The steps keep ThimsyBackHold's numbers. Linux has no such session, no system dialogs or
++// The steps keep ThimsyBackHold's numbers. Linux has no system dialogs or
 +// other apps' keyboards, and no home launch that a stop re-enters (the launch keys are the launcher's
-+// once read, platform/linux/Launcher.cpp), so it has no STEP_DRASTIC_EXIT, STEP_CLEAR_LAUNCH or
-+// STEP_CLOSE_DIALOGS. The game's quit is the hotkey profile's "quit" (the emulator's own quit key,
++// once read, platform/linux/Launcher.cpp), so it has no STEP_CLEAR_LAUNCH or STEP_CLOSE_DIALOGS. The game's quit is the hotkey profile's "quit" (the emulator's own quit key,
 +// then the stage's close), Android's ESC and stop in one.
 +enum Step { kRaiseNano = 4, kQuit = 5, kWatch = 7 };
 +
@@ -35587,7 +35586,7 @@ index 00000000000..802e6ba002d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..cf5ec28dafc
+index 00000000000..d733f4bee5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 @@ -0,0 +1,1960 @@
@@ -36365,7 +36364,7 @@ index 00000000000..cf5ec28dafc
 +std::string defaultSystemFor(const std::string& emulator) {
 +    static const std::pair<const char*, const char*> kFirst[] = {
 +        {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
-+        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
++        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"},
 +        {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
 +        {"portmaster", "ports"},
 +        {"yabasanshiro2", "saturn"},
@@ -37460,7 +37459,7 @@ index 00000000000..cf5ec28dafc
 +        "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
 +        "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
 +        "Joey64's controls file could not be read", "%s's settings file could not be read",
-+        "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
++        "Mapping: %s", "No reader for %s",
 +        "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
 +        "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
 +        "RetroPad layout (core not in the table)",
@@ -37473,9 +37472,9 @@ index 00000000000..cf5ec28dafc
 +        "Start", "Select", "Volume", "Hinge", "Another controller", "Move the pointer", "Left click", "Skip line",
 +        "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
 +        "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
-+        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
++        "RetroArch menu", "Flycast menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
 +        "YabaSanshiro 2 menu", "Screenshot",
-+        "Close game", "Close lid", "Swap screens", "Next screen layout", "Touch cursor",
++        "Close game", "Swap screens", "Next screen layout",
 +        // retropad.json's console controls and notes (printed letters and symbols stay as they are)
 +        "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",
 +        "(FDS) Insert/eject", "(VS) Coin", "(VS) Coin 1", "(VS) Coin 2", "(Famicom) Microphone",
@@ -37553,10 +37552,10 @@ index 00000000000..cf5ec28dafc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..fdd0893c551
+index 00000000000..3a72492f5c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,662 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37895,7 +37894,7 @@ index 00000000000..fdd0893c551
 +    enum Kind : uint8_t { kNone, kGame, kBrowser };
 +    Kind kind = kNone;
 +    std::string systemId;     // "" when unknown
-+    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "drastic" ..., "" for an
++    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "dolphin" ..., "" for an
 +                              // app with none (its console's drawing, no reader)
 +    std::string package;
 +    std::string core;         // RetroArch core basename ("snes9x"), else ""
@@ -38041,7 +38040,6 @@ index 00000000000..fdd0893c551
 +    bool sdlPads = false;
 +    std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
 +    std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
-+    std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
 +    std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
 +                                      // button names); "": the Android app's keymap and codes
 +    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
@@ -38119,7 +38117,7 @@ index 00000000000..fdd0893c551
 +// gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
 +// other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
 +// built-in pad as apps see it now.
-+// The chords (Button Map, Switch Screen, drastic-nano's) take their wanted code from this model, not
++// The chords (Button Map, Switch Screen) take their wanted code from this model, not
 +// from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
 +// pad's codes, whichever of the slot's members pressed.
 +PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
@@ -41406,10 +41404,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..81f1ec123f9
+index 00000000000..9ab269ed423
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4605 @@
+@@ -0,0 +1,4431 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44550,178 +44548,6 @@ index 00000000000..81f1ec123f9
 +}
 +
 +// ============================================================================================
-+// DraStic
-+// ============================================================================================
-+
-+namespace {
-+
-+// DraStic's action slots (its _KeyMapConfigs_ profile entries).
-+const char* dsAnchor(int a) {
-+    switch (a) {
-+        case 0: return "btn-x";
-+        case 1: return "btn-y";
-+        case 2: return "btn-b";
-+        case 3: return "btn-a";
-+        case 4: return "btn-r";
-+        case 5: return "btn-l";
-+        case 6: return "btn-start";
-+        case 7: return "btn-select";
-+        case 12: return "dpad-up";
-+        case 13: return "dpad-right";
-+        case 14: return "dpad-down";
-+        case 15: return "dpad-left";
-+    }
-+    return nullptr;
-+}
-+const char* dsHotkey(int a) {
-+    switch (a) {
-+        case 16: return "Swap screens";
-+        case 17: return "Fast forward";
-+        case 20: return "DraStic menu";
-+        case 28: return "Touch cursor";
-+        case 29: return "Save state";
-+        case 30: return "Load state";
-+        case 31: return "Close lid";
-+    }
-+    return nullptr;
-+}
-+const int kDsSeed[32] = {99, 100, 97, 96, 103, 102, 108, 109, -1, -1, -1, -1, 19, 22, 20, 21,
-+                         104, 105, -1, -1, 4, -1, -1, -1, -1, -1, -1, -1, 107, -1, -1, -1};
-+}  // namespace
-+
-+ReadResult readDrastic(const ReaderEnv& env, const Context&) {
-+    ReadResult res;
-+    res.emulatorName = "DraStic";
-+    res.console = "nds";
-+    std::string xml;
-+    static const char* const kDrasticPrefs = "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml";
-+    const bool have = readAppFile(env, kDrasticPrefs, &xml, appdef::kMaxSettingsFile);
-+    if (!have && settingsUnread(env, kDrasticPrefs)) return settingsUnreadResult(res, "DraStic");
-+    const Prefs p = have ? parsePrefs(xml) : Prefs();
-+    res.source = have ? Source::kConfig : Source::kDefaults;
-+    // Which of DraStic's profiles is active is not stored where Nano can read it.
-+    if (have) res.notes.push_back("Mapping read from DraStic profile 1 (assumed)");
-+    for (int a = 0; a < 32; a++) {
-+        const int code = p.getInt("_KeyMapConfigs_0_" + std::to_string(a), kDsSeed[a]);
-+        if (const char* id = dsAnchor(a)) {
-+            EmuBind* b = bindFor(&res.binds, id);
-+            if (code > 0) addIn(&b->in, Input::key(code));
-+        } else if (const char* h = dsHotkey(a)) {
-+            if (code > 0 && code != 4) res.hotkeys.push_back({h, {Input::key(code)}});
-+        }
-+    }
-+    return res;
-+}
-+
-+// ============================================================================================
-+// DraStic's Linux build (drastic.cfg; OA-67)
-+// ============================================================================================
-+
-+namespace {
-+
-+// DraStic's Linux build keeps its controls in drastic.cfg as "controls_a[CONTROL_INDEX_UP] = 273"
-+// (the first set: keyboard keys, SDL 1.2's key symbols) and "controls_b[CONTROL_INDEX_A] = 1024"
-+// (the second set: a joystick's). The encoding is read from configs players have published, not
-+// from a source (DraStic is closed): the Phase 0 check in TODO.md ("BMAP") confirms these constants
-+// against the build linux/package/drastic ships.
-+constexpr int kDrasticUnbound = 65535;
-+constexpr int kDrasticJoyButtonBase = 1024;   // 1024 + n: joystick button n, SDL's numbering
-+constexpr int kDrasticJoyAxisBase = 1152;     // 1152 + 2a: axis a's positive half; + 1: its negative
-+constexpr int kDrasticJoyEnd = 1152 + 2 * 32;
-+
-+struct DrasticSlot {
-+    const char* index;   // after CONTROL_INDEX_
-+    const char* anchor;  // a DS control, or
-+    const char* hotkey;  // DraStic's own action
-+};
-+const DrasticSlot kDrasticSlots[] = {
-+    {"UP", "dpad-up", nullptr}, {"DOWN", "dpad-down", nullptr}, {"LEFT", "dpad-left", nullptr},
-+    {"RIGHT", "dpad-right", nullptr}, {"A", "btn-a", nullptr}, {"B", "btn-b", nullptr}, {"X", "btn-x", nullptr},
-+    {"Y", "btn-y", nullptr}, {"L", "btn-l", nullptr}, {"R", "btn-r", nullptr}, {"START", "btn-start", nullptr},
-+    {"SELECT", "btn-select", nullptr}, {"HINGE", nullptr, "Close lid"}, {"TOUCH_CURSOR_PRESS", nullptr, "Touch cursor"},
-+    {"MENU", nullptr, "DraStic menu"}, {"SAVE_STATE", nullptr, "Save state"}, {"LOAD_STATE", nullptr, "Load state"},
-+    {"FAST_FORWARD", nullptr, "Fast forward"}, {"SWAP_SCREENS", nullptr, "Swap screens"}, {"QUIT", nullptr, "Quit game"}};
-+
-+// SDL 1.2's name for a key symbol, as a keyboard row says it ("Keyboard Up").
-+std::string drasticKeyName(int k) {
-+    if (k >= 'a' && k <= 'z') return std::string(1, (char)toupper(k));
-+    if (k >= '0' && k <= '9') return std::string(1, (char)k);
-+    if (k >= 282 && k <= 293) return "F" + std::to_string(k - 281);
-+    switch (k) {
-+        case 8: return "Backspace";
-+        case 9: return "Tab";
-+        case 13: return "Enter";
-+        case 27: return "Esc";
-+        case 32: return "Space";
-+        case 273: return "Up";
-+        case 274: return "Down";
-+        case 275: return "Right";
-+        case 276: return "Left";
-+        case 303: case 304: return "Shift";
-+        case 305: case 306: return "Ctrl";
-+        case 307: case 308: return "Alt";
-+    }
-+    return std::to_string(k);
-+}
-+
-+// One drastic.cfg value as the inputs that press it: a key off the pad, a button or an axis half of
-+// the pad DraStic reads (padButtonCode, padAxisCode: SDL numbers its joystick as the udev driver does).
-+std::vector<Input> drasticIn(const ReaderPaths& p, int v) {
-+    if (v < 0 || v == kDrasticUnbound) return {};
-+    if (v < kDrasticJoyButtonBase) return {Input::other("Keyboard " + drasticKeyName(v))};
-+    if (v < kDrasticJoyAxisBase) {
-+        const int code = padButtonCode(p, v - kDrasticJoyButtonBase);
-+        if (code < 0) return {};
-+        return {Input::evKey(code)};
-+    }
-+    if (v < kDrasticJoyEnd) {
-+        const int n = v - kDrasticJoyAxisBase;
-+        const int code = padAxisCode(p, n / 2);
-+        if (code < 0) return {};
-+        return {Input::evAbs(code, n % 2 ? -1 : 1)};
-+    }
-+    return {};
-+}
-+
-+}  // namespace
-+
-+ReadResult readDrasticCfg(const ReaderEnv& env, const Context&) {
-+    ReadResult res;
-+    res.emulatorName = "DraStic";
-+    res.console = "nds";
-+    std::string text;
-+    const bool have = !env.paths.drasticCfg.empty() && readAppFile(env, env.paths.drasticCfg, &text, 1u << 20);
-+    res.source = have ? Source::kConfig : Source::kDefaults;
-+    for (const auto& s : kDrasticSlots)
-+        if (s.anchor) bindFor(&res.binds, s.anchor);
-+    if (!have) return res;   // DraStic writes the file when its controls are first saved
-+    size_t n = 0;
-+    for (const std::string& raw : split(text, '\n', kMaxLines)) {
-+        if (++n > kMaxLines) break;
-+        const std::string line = trim(raw);
-+        const bool keyboard = line.compare(0, 11, "controls_a[") == 0;
-+        if (!keyboard && line.compare(0, 11, "controls_b[") != 0) continue;
-+        const size_t close = line.find(']', 11);
-+        const size_t eq = close == std::string::npos ? std::string::npos : line.find('=', close);
-+        if (eq == std::string::npos) continue;
-+        std::string index = trim(line.substr(11, close - 11));
-+        if (index.compare(0, 14, "CONTROL_INDEX_") == 0) index = index.substr(14);
-+        int v;
-+        if (!parseInt(line.substr(eq + 1), &v)) continue;
-+        for (const auto& s : kDrasticSlots) {
-+            if (index != s.index) continue;
-+            const std::vector<Input> ins = drasticIn(env.paths, v);
-+            if (s.anchor) {
-+                addAll(&bindFor(&res.binds, s.anchor)->in, ins);
-+            } else {
-+                for (const auto& in : ins) res.hotkeys.push_back({s.hotkey, {in}});
-+            }
-+        }
-+    }
-+    return res;
-+}
-+
-+// ============================================================================================
 +// PortMaster ports (Linux): the port's .gptk, gptokeyb's pad-to-keyboard map
 +// ============================================================================================
 +
@@ -45997,8 +45823,6 @@ index 00000000000..81f1ec123f9
 +    if (e == "armsx2") return readArmsx2(env, ctx);
 +    if (e == "vita3k") return readVita3k(env, ctx);
 +    if (e == "watermelonds") return readWatermelonDs(env, ctx);
-+    // DraStic: the Android app's preferences, or on Linux its own build's drastic.cfg (CU-BMAP).
-+    if (e == "drastic") return env.paths.drasticCfg.empty() ? readDrastic(env, ctx) : readDrasticCfg(env, ctx);
 +    if (e == "portmaster") return readPortMaster(env, ctx);
 +    if (e == "mupen64plus-fz") return readM64PlusFz(env, ctx);
 +    if (e == "scummvm") return readScummvm(env, ctx);
@@ -46017,10 +45841,10 @@ index 00000000000..81f1ec123f9
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..5041975368f
+index 00000000000..80d3cdb7dc1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,155 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46114,10 +45938,6 @@ index 00000000000..5041975368f
 +ReadResult readArmsx2(const ReaderEnv& env, const Context& ctx);
 +ReadResult readVita3k(const ReaderEnv& env, const Context& ctx);
 +ReadResult readWatermelonDs(const ReaderEnv& env, const Context& ctx);
-+ReadResult readDrastic(const ReaderEnv& env, const Context& ctx);
-+// DraStic's Linux build: env.paths.drasticCfg (controls_a[...] keyboard keys, controls_b[...] the
-+// joystick's buttons and axes through env.paths.padKeys and padAbs).
-+ReadResult readDrasticCfg(const ReaderEnv& env, const Context& ctx);
 +// A PortMaster port (Linux): ctx.romPath is its launch script; the .gptk gptokeyb is given there
 +// (else the first in the port's folder) says which key or mouse action each pad button sends.
 +ReadResult readPortMaster(const ReaderEnv& env, const Context& ctx);

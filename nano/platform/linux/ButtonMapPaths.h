@@ -15,8 +15,8 @@
  */
 
 // Linux's ButtonMapPaths (nano/platform/seams/ButtonMapPaths.h, CU-BMAP): where the button map's
-// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's, SeedlessDS's, Flycast's, Mupen64Plus' and the ports'
-// files on Thimsy Base, and the pad RetroArch, SDL and DraStic number their binds by. pathsFor is
+// readers find RetroArch's, PPSSPP's, ScummVM's, SeedlessDS's, Flycast's, Mupen64Plus' and the ports'
+// files on Thimsy Base, and the pad RetroArch and SDL number their binds by. pathsFor is
 // the pure part (tested by tests/buttonmappaths_test.cpp); padCodesAt and the seam's own function
 // read the device.
 //
@@ -40,7 +40,6 @@ namespace buttonmap {
 // The standalones' files with HOME=/storage (the definitions' config blocks).
 extern const char kPpssppMemstick[];   // /storage/.config/ppsspp (PSP/SYSTEM/controls.ini inside)
 extern const char kScummvmIni[];       // /storage/.config/scummvm/scummvm.ini
-extern const char kDrasticCfg[];       // /storage/.config/drastic/config/drastic.cfg
 extern const char kFlycastHome[];      // /storage/.config/flycast (emu.cfg, mappings/)
 extern const char kFlycastSystemMappings[];  // /etc/flycast/mappings (the package's)
 extern const char kM64Cfg[];           // /storage/.config/mupen64plus/mupen64plus.cfg
@@ -59,7 +58,7 @@ extern const char kCoreCommitDir[];
 // RetroArch's udev joypad driver, which Buildroot's RetroArch (--enable-udev) uses on KMS.
 extern const char kJoypadDriver[];
 
-// The pad RetroArch's udev driver, SDL and DraStic read as player 1: Thimsy Gamepad.
+// The pad RetroArch's udev driver and SDL read as player 1: Thimsy Gamepad.
 struct PadCodes {
     std::vector<int> keys;   // EV_KEY codes it declares, ascending
     std::vector<int> abs;    // EV_ABS codes it declares, ascending

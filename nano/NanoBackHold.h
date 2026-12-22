@@ -61,10 +61,9 @@ inline Fallback fallbackFor(int failedChecks) {
 }
 
 // ---- Linux's plan (thimsy-padd) ----
-// The steps keep ThimsyBackHold's numbers. Linux has no such session, no system dialogs or
+// The steps keep ThimsyBackHold's numbers. Linux has no system dialogs or
 // other apps' keyboards, and no home launch that a stop re-enters (the launch keys are the launcher's
-// once read, platform/linux/Launcher.cpp), so it has no STEP_DRASTIC_EXIT, STEP_CLEAR_LAUNCH or
-// STEP_CLOSE_DIALOGS. The game's quit is the hotkey profile's "quit" (the emulator's own quit key,
+// once read, platform/linux/Launcher.cpp), so it has no STEP_CLEAR_LAUNCH or STEP_CLOSE_DIALOGS. The game's quit is the hotkey profile's "quit" (the emulator's own quit key,
 // then the stage's close), Android's ESC and stop in one.
 enum Step { kRaiseNano = 4, kQuit = 5, kWatch = 7 };
 

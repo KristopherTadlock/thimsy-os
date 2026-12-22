@@ -590,7 +590,6 @@ std::vector<ProfileRef> profiles() {
         {"retroarch", {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"}},
         {"ppsspp", {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}},
         {"dolphin", {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"}},
-        {"drastic", {"com.dsemu.drastic"}},
         {"watermelonds", {"me.magnum.melondualds"}},
         {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}},
         {"fallback", {"*"}},
@@ -640,8 +639,8 @@ TEST(ButtonMapContext, NanoMenus) {
     EXPECT_EQ("psp", c.systemId);
 
     in = menus(ContextInputs::kFocusGame, "nds");
-    in.launchPkg = "com.dsemu.drastic";
-    EXPECT_EQ("drastic", resolveContext(in, catalog()).emulator);
+    in.launchPkg = "me.magnum.melondualds";
+    EXPECT_EQ("watermelonds", resolveContext(in, catalog()).emulator);
 }
 
 TEST(ButtonMapContext, NothingForAndroidGamesAppsAndSettings) {
@@ -696,7 +695,9 @@ TEST(ButtonMapContext, OverAnApp) {
     EXPECT_EQ(Context::kBrowser, resolveContext(over("net.slions.fulguris.debug"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over("com.shatteredpixel.shatteredpixeldungeon"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over(""), catalog()).kind);
-    EXPECT_EQ("drastic", resolveContext(over("com.dsemu.drastic"), catalog()).emulator);
+    EXPECT_EQ("watermelonds", resolveContext(over("me.magnum.melondualds"), catalog()).emulator);
+    // An app the user installed that no hotkey profile names has no map of its own.
+    EXPECT_EQ(Context::kNone, resolveContext(over("com.dsemu.drastic"), catalog()).kind);
     in = over("org.mozilla.firefox");
     in.browserPkgs = "org.mozilla.*, com.brave.browser";
     EXPECT_EQ(Context::kBrowser, resolveContext(in, catalog()).kind);

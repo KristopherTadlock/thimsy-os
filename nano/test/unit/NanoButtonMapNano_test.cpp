@@ -72,7 +72,6 @@ std::vector<ProfileRef> profiles() {
         {"retroarch", {"com.retroarch.aarch64"}},
         {"ppsspp", {"org.ppsspp.ppsspp"}},
         {"dolphin", {"org.dolphinemu.dolphinemu"}},
-        {"drastic", {"com.dsemu.drastic"}},
         {"fallback", {"*"}},
     };
 }

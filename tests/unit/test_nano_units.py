@@ -446,7 +446,6 @@ class HostTests(util.TestCase):
                      "ButtonMapRead.LinkOrFolderAtASettingsFileIsNoFile",
                      "ButtonMapXboxPad.PpssppDefaultsUseTheTriggerAxes",
                      "ButtonMapXboxPad.EmulatorsThatPressTheKeyFromTheAxis",
-                     "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys",
                      # bmapyaba53: YabaSanshiro 2's keymap_v2.json (build 52 had no reader for it), and the
                      # context over an app started outside Nano after a Nano launch of another game.
                      "ButtonMapYabaSanshiro2.OwnersBeetleLayout", "ButtonMapYabaSanshiro2.ByPositionThroughGammapad",
