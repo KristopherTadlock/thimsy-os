@@ -116,7 +116,7 @@ static int present(VkInstance inst, PFN_vkGetInstanceProcAddr gipa, VkSurfaceKHR
     crtc_is(caps.currentExtent.width, caps.currentExtent.height);
     g.dev = dev; g.sc = sc; g.sa = sa; g.sr = sr; g.fe = fe; g.pool = pool;
     /* Every queued picture shown: one that fails because its swapchain goes makes Mesa set the mode again. */
-    if (getenv("PROBE_SETTLE")) usleep(300000);
+    if (getenv("PROBE_SETTLE") && !getenv("PROBE_LATE")) usleep(300000);
     if (!getenv("PROBE_LATE")) finish(inst, gipa);
     return 0;
 }
