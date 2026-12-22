@@ -31,12 +31,17 @@
 // (FakeMenuFeed.h) gives one hide, and the game pause's events (FakeGamePause) pair with them.
 #pragma once
 
+#include <atomic>
+
 #include "platform/seams/OverlayLayer.h"
 
 namespace nanohost {
 
 // Whether the fake can make a layer (OverlayLayer.h available()). true by default, as on Android.
-void setOverlayLayerAvailable(bool available);
+// In the header, not FakeOverlayLayer.cpp: HostPlatform.cpp sets it from the config, and the programs of
+// check-headless-0 link that file without the fake layer, which needs eglSwapBuffers.
+inline std::atomic<bool> gOverlayLayerAvailable{true};
+inline void setOverlayLayerAvailable(bool available) { gOverlayLayerAvailable = available; }
 
 // The fake layer's state now (a copy).
 nanoseam::overlaylayer::Book overlayLayerBook();
