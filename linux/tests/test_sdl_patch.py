@@ -461,6 +461,16 @@ class RecipeTest(unittest.TestCase):
         self.assertFalse((LINUX / "package" / "thimsy-sdl2" / "thimsy-sdl2.hash").exists())
 
 
+class OutOfSourceTest(unittest.TestCase):
+    def test_sdl2_and_its_add_ons_build_outside_their_source(self):
+        # The first lines of their CMakeLists.txt stop an in-tree build, Buildroot's
+        # default for a CMake package (the first real build, CU-SEEDLESS-PIN-4).
+        for pkg in ("thimsy-sdl2", "thimsy-sdl2-image", "thimsy-sdl2-mixer", "thimsy-sdl2-ttf"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            var = pkg.upper().replace("-", "_") + "_SUPPORTS_IN_SOURCE_BUILD"
+            self.assertRegex(mk, r"(?m)^%s = NO$" % var, pkg)
+
+
 class FragmentTest(unittest.TestCase):
     def test_every_tier_and_no_buildroot_sdl2(self):
         frag = LINUX / "configs" / "fragments" / "features" / "sdl.fragment"
