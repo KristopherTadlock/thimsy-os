@@ -23,7 +23,7 @@ THIMSY_SDL3_INSTALL_STAGING = YES
 # libthimsy-plane: the hook SDL links (staging's /usr/lib/thimsy/libthimsy-plane.so).
 THIMSY_SDL3_DEPENDENCIES = host-pkgconf libdrm libegl libgles libgbm libthimsy-plane \
 	$(if $(BR2_PACKAGE_ALSA_LIB),alsa-lib) \
-	$(if $(BR2_PACKAGE_HAS_UDEV),udev)
+	$(if $(BR2_PACKAGE_HAS_LIBUDEV),libudev)
 
 THIMSY_SDL3_PATCH_DIR = $(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches/sdl3/$(THIMSY_SDL3_VERSION)
 define THIMSY_SDL3_APPLY_THIMSY_PATCHES
@@ -50,6 +50,8 @@ THIMSY_SDL3_THIMSY_LDFLAGS = -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,
 # SDL 3.4's CMake stops when neither X11 nor Wayland is found unless the build
 # says it is for the console (cmake/macros.cmake; found compiling W40-later-
 # keyboard, CU-KEYBOARD-9).
+# SDL_RPATH off, as Buildroot's own sdl2: on, SDL's pkg-config file tells every
+# program linked to SDL to look in the build's staging folder at run time.
 THIMSY_SDL3_SDL_OPTS = \
 	-DSDL_UNIX_CONSOLE_BUILD=ON \
 	-DSDL_SHARED=ON \
@@ -82,7 +84,8 @@ THIMSY_SDL3_SDL_OPTS = \
 	-DSDL_OSS=OFF \
 	-DSDL_LIBURING=OFF \
 	-DSDL_ALSA=$(if $(BR2_PACKAGE_ALSA_LIB),ON,OFF) \
-	-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_UDEV),ON,OFF)
+	-DSDL_RPATH=OFF \
+	-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_LIBUDEV),ON,OFF)
 THIMSY_SDL3_CONF_OPTS = \
 	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) $(THIMSY_SDL3_THIMSY_CFLAGS)" \
 	-DCMAKE_SHARED_LINKER_FLAGS="$(TARGET_LDFLAGS) -L$(STAGING_DIR)/usr/lib/thimsy $(THIMSY_SDL3_THIMSY_LDFLAGS) -Wl,-rpath,/usr/lib/thimsy" \

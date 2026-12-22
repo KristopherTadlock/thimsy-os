@@ -233,8 +233,8 @@ std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame);
 // /etc/group: name -> gid (core/Accounts.h).
 using session::parseGroupFile;
 
-// overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm and SDL_JOYSTICK_HIDAPI=0 for a kms
-// game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
+// overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm, SDL_JOYSTICK_HIDAPI=0 and
+// SDL_JOYSTICK_DISABLE_UDEV=1 for a kms game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
 // preload, and Thimsy's SDL2 ahead of it for sdl preload (the armhf copies for abi armhf), each
 // only when exists(path); and THIMSY_TURN_COPY=1 when the launch's rotation_mode is "hook" and the
 // hook is in the game (the plane hook then turns the game's frames on a portrait panel, ORIENT D4d,

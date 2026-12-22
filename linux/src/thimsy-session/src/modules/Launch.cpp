@@ -214,6 +214,9 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
     if (game.display == "wayland") return;   // O7's Stage sets its own
     env->set("SDL_VIDEODRIVER", "kmsdrm");
     env->set("SDL_JOYSTICK_HIDAPI", "0");
+    // SDL's udev monitor hears nothing from libudev-zero: with this it watches /dev/input itself, so
+    // a pad that joins or leaves during a game is noticed (CU-SEEDLESS-PIN-5).
+    env->set("SDL_JOYSTICK_DISABLE_UDEV", "1");
     if (withStage) {
         env->set("THIMSY_OVERLAY_SOCK", kOverlaySock);
         env->set("THIMSY_RESCUE_SOCK", kRescueSock);   // the stage runs thimsy-rescue beside the overlay

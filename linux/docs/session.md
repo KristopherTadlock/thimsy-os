@@ -680,8 +680,8 @@ among them), then the Wi-Fi network's proxy. **The proxy (W40-D15a, CU-W40-D15-1
 starts a game or `thimsy-nano-scrape`, it reads `persist.thimsy.net.proxy` and, for a proxy, sets
 `http_proxy`, `https_proxy` and `HTTPS_PROXY` to its URL and `no_proxy` and `NO_PROXY` to
 `localhost,127.0.0.1,::1`, by `nano/NanoProxyKey.h`'s rules (the ones Nano's own fetches use; never
-`HTTP_PROXY`). A program started before a network change keeps the proxy it started with. The Launch module's own contribution is `overlay.md` 4.2's: `SDL_VIDEODRIVER=kmsdrm`
-and `SDL_JOYSTICK_HIDAPI=0`; `THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock` while a stage runs the
+`HTTP_PROXY`). A program started before a network change keeps the proxy it started with. The Launch module's own contribution is `overlay.md` 4.2's: `SDL_VIDEODRIVER=kmsdrm`,
+`SDL_JOYSTICK_HIDAPI=0` and `SDL_JOYSTICK_DISABLE_UDEV=1`; `THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock` while a stage runs the
 game; for `hook: preload`, `/usr/lib/thimsy/libthimsy-plane.so` in `LD_PRELOAD`; for `sdl:
 preload`, Thimsy's `/usr/lib/libSDL2-2.0.so.0` ahead of it (`/usr/lib32/...` for `abi: armhf`); each
 library only when the file is there. `LD_PRELOAD` joins: the session's libraries go ahead of the
