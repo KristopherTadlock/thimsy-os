@@ -5,7 +5,7 @@
 
 Usage:
   gpu_pack.py --target DIR --work DIR [--out DIR] --driver NAME [--driver NAME ...]
-              [--mkfs PATH] [--epoch SECONDS] [--keep]
+              [--mkfs PATH] [--epoch SECONDS] [--strip COMMAND] [--keep]
 
 Decision D25: a tier's userland carries no GPU driver; each driver set is a
 separate EROFS image, gpu-<driver>.erofs. Card assembly (step G8,
@@ -20,7 +20,9 @@ the root image is made:
    --target. Symlinks are kept as symlinks.
 2. Each --driver gets --work/gpu-<driver>/, a copy of those files plus
    usr/share/thimsy/gpu.json: the driver's name, the environment the session
-   sets for it (DRIVER_ENV) and the file list.
+   sets for it (DRIVER_ENV) and the file list. --strip (Buildroot's own strip
+   command) runs on the libraries here, because Buildroot strips the target
+   only after its finalize hooks, when these files have left it.
 3. With --mkfs (mkfs.erofs) and --out, each tree becomes --out/gpu-<driver>.erofs,
    reproducibly (--epoch, all files owned by root).
 4. Unless --keep, the files are removed from --target, with the directories
@@ -41,6 +43,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -59,7 +62,8 @@ PATTERNS = (
     "usr/lib/libgbm.so*",
     "usr/lib/libglapi.so*",
     "usr/lib/libvulkan_*.so*",
-    "usr/share/vulkan/**",
+    # Not all of usr/share/vulkan: vulkan-headers puts 14 MB of registry there.
+    "usr/share/vulkan/icd.d/**",
     "usr/share/drirc.d/**",
     "usr/share/glvnd/**",
 )
@@ -138,6 +142,17 @@ def build_tree(target: str, files: List[str], tree: str, driver: str) -> None:
         f.write("\n")
 
 
+def strip_tree(command: List[str], tree: str, files: List[str]) -> None:
+    for rel in files:
+        path = os.path.join(tree, *rel.split("/"))
+        if os.path.islink(path):
+            continue
+        with open(path, "rb") as f:
+            elf = f.read(4) == b"\x7fELF"
+        if elf:
+            subprocess.run(command + [path], check=True)
+
+
 def make_image(mkfs: str, tree: str, image: str, epoch: Optional[str]) -> None:
     cmd = [mkfs, "-zlz4hc", "-C16384", "--all-root"]
     if epoch:
@@ -173,6 +188,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--driver", action="append", default=[], help="a driver set (repeatable)")
     ap.add_argument("--mkfs", help="mkfs.erofs to make the images with")
     ap.add_argument("--epoch", help="timestamp for the images (SOURCE_DATE_EPOCH)")
+    ap.add_argument("--strip", default="", help="the command that strips a library, with its options")
     ap.add_argument("--keep", action="store_true", help="leave the files in --target")
     args = ap.parse_args(argv)
 
@@ -196,6 +212,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if files:
         for d in drivers:
             build_tree(args.target, files, trees[d], d)
+            try:
+                strip_tree(shlex.split(args.strip), trees[d], files if args.strip else [])
+            except (OSError, subprocess.CalledProcessError) as e:
+                print("gpu_pack: stripping gpu-%s failed: %s" % (d, e), file=sys.stderr)
+                return 1
         print("gpu_pack: %d Mesa files into %s" % (len(files), ", ".join("gpu-%s" % d for d in drivers)))
     else:
         stale = [d for d in drivers
