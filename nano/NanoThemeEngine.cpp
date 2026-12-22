@@ -16,6 +16,7 @@
 #include "NanoEsdeThemeFallback.h"   // OA-37: a chosen set that is not installed
 #include "NanoEsdeSystemName.h"
 #include "NanoI18n.h"
+#include "NanoImageCap.h"      // the size limit of every decoded picture
 #include "NanoUtf8Case.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoScraper.h"       // cacheKey (the ES-DE return position)
@@ -1162,6 +1163,7 @@ bool esdeArtDecodeAid(const char* path, int boxW, int boxH, EsdeArtPixels* out) 
             }
         }
     }
+    if (!nanoimage::sizeOk(dw, dh)) { AImageDecoder_delete(dec); close(fd); return false; }
     const size_t stride = AImageDecoder_getMinimumStride(dec);
     std::vector<unsigned char> buf(stride * (size_t)dh);
     const int rc = AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size());
@@ -1178,8 +1180,8 @@ bool esdeArtDecodeAid(const char* path, int boxW, int boxH, EsdeArtPixels* out) 
 }
 
 bool esdeArtDecodeStb(const char* path, int boxW, int boxH, EsdeArtPixels* out) {
-    int w = 0, h = 0, n = 0;
-    unsigned char* px = stbi_load(path, &w, &h, &n, 4);
+    int w = 0, h = 0;
+    unsigned char* px = nanoimage::loadRgba(path, &w, &h);
     if (!px || w < 1 || h < 1) { if (px) stbi_image_free(px); return false; }
     std::vector<unsigned char> buf(px, px + (size_t)w * h * 4);
     stbi_image_free(px);
@@ -1202,7 +1204,7 @@ bool esdeArtDecodePng(const char* path, int boxW, int boxH, EsdeArtPixels* out) 
     png_read_info(png, info);
     const int w = (int)png_get_image_width(png, info), h = (int)png_get_image_height(png, info);
     const int color = png_get_color_type(png, info), depth = png_get_bit_depth(png, info);
-    if (w < 1 || h < 1) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return false; }
+    if (!nanoimage::sizeOk(w, h)) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return false; }
     if (depth == 16) png_set_strip_16(png);
     if (color == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
     if (color == PNG_COLOR_TYPE_GRAY && depth < 8) png_set_expand_gray_1_2_4_to_8(png);
@@ -1254,7 +1256,7 @@ bool esdeArtRasterSvgCpu(const std::string& path, int boxW, int boxH, EsdeArtPix
         if (f) {
             fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
             std::string txt;
-            if (sz > 0) { txt.resize((size_t)sz); if (fread(&txt[0], 1, (size_t)sz, f) != (size_t)sz) txt.clear(); }
+            if (sz > 0 && sz <= nanoimage::kMaxFileBytes) { txt.resize((size_t)sz); if (fread(&txt[0], 1, (size_t)sz, f) != (size_t)sz) txt.clear(); }
             fclose(f);
             size_t dp = txt.find("data:image/");
             size_t bp = dp == std::string::npos ? std::string::npos : txt.find("base64,", dp);
@@ -1263,9 +1265,8 @@ bool esdeArtRasterSvgCpu(const std::string& path, int boxW, int boxH, EsdeArtPix
                 size_t ep = txt.find_first_of("\"'", bp);
                 if (ep == std::string::npos) ep = txt.size();
                 std::vector<unsigned char> raw = esdeBase64Decode(txt.c_str() + bp, ep - bp);
-                int pw = 0, ph = 0, pn = 0;
-                unsigned char* px = raw.empty() ? nullptr
-                    : stbi_load_from_memory(raw.data(), (int)raw.size(), &pw, &ph, &pn, 4);
+                int pw = 0, ph = 0;
+                unsigned char* px = nanoimage::loadRgba(raw.data(), raw.size(), &pw, &ph);
                 if (px && pw > 0 && ph > 0) {
                     // Fit the SVG viewBox (the layout box the theme sized the icon to) into the target
                     // box; the embedded raster fills that viewBox via its <use> transform.
@@ -1273,8 +1274,9 @@ bool esdeArtRasterSvgCpu(const std::string& path, int boxW, int boxH, EsdeArtPix
                     if (sy < s) s = sy;
                     out->outW = std::max(1, (int)(img->width * s + 0.5f));
                     out->outH = std::max(1, (int)(img->height * s + 0.5f));
-                    out->rgba.assign(px, px + (size_t)pw * ph * 4);
-                    out->texW = pw; out->texH = ph;
+                    // At the size it is drawn, like the other pictures.
+                    esdeArtFinish(std::vector<unsigned char>(px, px + (size_t)pw * ph * 4), pw, ph, pw, ph,
+                                  out->outW, out->outH, out);
                     ok = true;
                 }
                 if (px) stbi_image_free(px);

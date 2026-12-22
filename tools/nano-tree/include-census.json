@@ -633,6 +633,11 @@
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
    ]
   },
+  "NanoImageCap.h": {
+   "includes": [
+    "nano:stb_image.h"
+   ]
+  },
   "NanoJson.cpp": {
    "includes": [
     "nano:NanoJson.h"
@@ -1764,6 +1769,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAppFiles.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
@@ -2160,6 +2166,7 @@
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
     "nano:NanoI18n.h",
+    "nano:NanoImageCap.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -6168,6 +6175,13 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoAtomicFile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAtomicFile.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoBidi_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6446,6 +6460,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoIdlePolicy.h"
+   ]
+  },
+  "test/unit/NanoImageCap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoImageCap.h"
    ]
   },
   "test/unit/NanoJson_test.cpp": {
@@ -10285,6 +10305,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAtomicFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoBidi_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10531,6 +10557,12 @@
    "needs": {}
   },
   "test/unit/NanoIdlePolicy_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoImageCap_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -11232,7 +11264,7 @@
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
    "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
-   "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
+   "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
   }
  },
  "not_stubbed": {
