@@ -143,6 +143,13 @@ class SurfaceUnit(unittest.TestCase):
         missing, _ = coverage({"Z.cpp", "V.cpp"}, [wave, other])
         self.assertEqual(missing, ["V.cpp"])
 
+    def test_review_ids(self):
+        """A commit that works through a pull request's review comments names it, PR<n>."""
+        fix = Commit("4" * 40, "Z\n\nandroid-surface: PR160 bounds in Z (review: same on Android)\n", {"Z.cpp"})
+        other = Commit("5" * 40, "V\n\nandroid-surface: PR V (review: same on Android)\n", {"V.cpp"})
+        missing, _ = coverage({"Z.cpp", "V.cpp"}, [fix, other])
+        self.assertEqual(missing, ["V.cpp"])
+
     def test_surface_joins(self):
         """G7-main: P.cpp reached the patch off the surface (G5) and joined it in an annotated
         commit; Q.cpp joined it in an unannotated one; R.cpp was changed bare while on it."""

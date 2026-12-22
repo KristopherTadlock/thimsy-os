@@ -228,7 +228,13 @@ TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
     // The user's: one of its own, one that takes an image definition's id.
     ASSERT_TRUE(writeFile(root + kUserDir + "/duck.json", R"({"schema": 1, "id": "duck", "name": "Duck",
       "kind": "standalone", "systems": ["psx"], "launch": {"linux": [{"id": "duck", "argv": ["/usr/bin/duck"]}]}})"));
-    ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json", kPpsspp));
+    ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json", R"({"schema": 1, "id": "ppsspp", "name": "My PPSSPP",
+      "kind": "standalone", "packages": ["my.ppsspp"], "systems": ["psp"],
+      "launch": {"linux": [{"id": "ppsspp", "argv": ["/usr/bin/my-ppsspp"]}]}})"));
+    // A second user file with that id, and one with the libretro frontend's: both refused.
+    ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp2.json", kPpsspp));
+    ASSERT_TRUE(writeFile(root + kUserDir + "/retroarch.json", R"({"schema": 1, "id": "retroarch", "name": "Mine",
+      "kind": "standalone", "systems": ["nes"], "launch": {"linux": [{"id": "ra", "argv": ["/usr/bin/duck"]}]}})"));
 
     defs::LoadOptions o;
     o.root = root;
@@ -239,10 +245,21 @@ TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
     EXPECT_EQ("retroarch", r.defs[1].id);
     EXPECT_EQ("duck", r.defs[2].id);
     EXPECT_EQ(defs::Origin::User, r.defs[2].origin);
-    EXPECT_EQ(std::string(defs::kImageDir) + "/ppsspp.json", r.defs[0].file);
-    ASSERT_EQ(2u, r.errors.size());   // broken.json, and the user's ppsspp.json
+    // The user's ppsspp is in the shipped one's place, and still found by the shipped one's package.
+    EXPECT_EQ("My PPSSPP", r.defs[0].name);
+    EXPECT_EQ(defs::Origin::User, r.defs[0].origin);
+    EXPECT_EQ(std::string(kUserDir) + "/ppsspp.json", r.defs[0].file);
+    EXPECT_EQ(std::string(defs::kImageDir) + "/ppsspp.json", r.defs[0].replaces);
+    EXPECT_EQ("my.ppsspp", r.defs[0].packages[0]);
+    EXPECT_EQ(&r.defs[0], defs::byPackage(r.defs, "org.ppsspp.ppsspp"));
+    EXPECT_EQ("", r.defs[2].replaces);
+    EXPECT_EQ(defs::Origin::Image, r.defs[1].origin);
+    EXPECT_EQ(&r.defs[1], defs::libretroFrontend(r.defs));
+    ASSERT_EQ(3u, r.errors.size());
     EXPECT_NE(std::string::npos, r.errors[0].find("broken.json"));
+    EXPECT_NE(std::string::npos, r.errors[1].find("ppsspp2.json"));
     EXPECT_NE(std::string::npos, r.errors[1].find("already defined"));
+    EXPECT_NE(std::string::npos, r.errors[2].find("cannot be replaced"));
 }
 
 TEST(NanoEmuDefs, SafeModeLoadsOnlyTheImagesAndNoPorts) {

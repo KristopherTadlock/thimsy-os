@@ -718,11 +718,29 @@ LoadResult load(const LoadOptions& options) {
             }
             // S-26b: safe mode sets the ports aside, wherever they come from.
             if (options.safeMode && def.kind == Kind::Port) continue;
+            def.file = file;
             if (!ids.insert(def.id).second) {
-                result.errors.push_back(file + ": id \"" + def.id + "\" is already defined");
+                Definition* old = nullptr;
+                for (Definition& have : result.defs)
+                    if (have.id == def.id) old = &have;
+                if (!old || origin != Origin::User || old->origin != Origin::Image) {
+                    result.errors.push_back(file + ": id \"" + def.id + "\" is already defined");
+                    continue;
+                }
+                bool frontend = false;
+                for (const LinuxLaunch& e : old->launch) frontend = frontend || e.frontendLibretro;
+                if (frontend) {
+                    result.errors.push_back(file + ": \"" + def.id +
+                                            "\" starts the libretro cores and cannot be replaced");
+                    continue;
+                }
+                def.replaces = old->file;
+                for (const std::string& p : old->packages)
+                    if (std::find(def.packages.begin(), def.packages.end(), p) == def.packages.end())
+                        def.packages.push_back(p);
+                *old = std::move(def);
                 continue;
             }
-            def.file = file;
             result.defs.push_back(std::move(def));
         }
     };

@@ -9,8 +9,9 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 
 - These are the shipped definitions. The Linux image installs them in
   `/usr/share/thimsy/emulators/` (package thimsy-emulators). A user's own
-  definitions go in `/storage/.config/thimsy/emulators/`; they never replace a
-  shipped one, and safe mode sets them aside with every port.
+  definitions go in `/storage/.config/thimsy/emulators/`; one with a
+  shipped id is used in the shipped one's place (never RetroArch's, which starts
+  the cores), and safe mode sets them all aside, with every port.
 - The Android build does not install these files yet. Android's hotkey profiles
   stay in `mods/hotkeys/`; the two merge when Android reads definitions
   (user_emulators_plan.md phase 1).
@@ -85,7 +86,8 @@ on ROCKNIX), and a definition beside the binary at
 A user definition runs a program under its own folder
 (`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
 (the session preloads the hook itself, `hook: preload`). A user definition's
-`defaults` are never read, so pick DraStic for Nintendo DS in Game Systems
+`defaults` are never read (one in a shipped definition's place keeps the
+shipped `defaults`), so pick DraStic for Nintendo DS in Game Systems
 once. With the `bios` target, Install Your Own BIOS Files puts the DS BIOS
 files in DraStic's `system/` folder. Thimsy's `drastic.cfg` seeding does not
 apply to this route: the program keeps its own settings under its config

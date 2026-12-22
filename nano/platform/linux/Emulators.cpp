@@ -119,6 +119,12 @@ bool parseDevices(const njson::Value& v, emudefs::Devices* out, std::string* why
     return true;
 }
 
+// The shipped file whose defaults and core options stand for a definition: its own, or the one a user
+// definition replaced. "" for a user definition of its own: those are never read.
+const std::string& shippedFile(const emudefs::Definition& def) {
+    return def.origin == emudefs::Origin::Image ? def.file : def.replaces;
+}
+
 // A default's devices block names this device. Stricter than visibleOn, where an unknown fact hides
 // nothing: a device-specific default applies only where the facts it names are known and match, so
 // a device whose family or memory is not known gets the plain default.
@@ -290,15 +296,16 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs
     std::vector<std::string> order;
     std::map<std::string, Pick> picks;
     for (const emudefs::Definition& def : defs) {
-        if (def.origin != emudefs::Origin::Image || !emudefs::visibleOn(def, facts)) continue;
+        const std::string& shipped = shippedFile(def);
+        if (shipped.empty() || !emudefs::visibleOn(def, facts)) continue;
         std::string text, error;
-        if (!readDefinitionFile(root + def.file, &text)) {
-            ALOGW("%s: cannot be read again for its defaults", def.file.c_str());
+        if (!readDefinitionFile(root + shipped, &text)) {
+            ALOGW("%s: cannot be read again for its defaults", shipped.c_str());
             continue;
         }
         std::vector<ImageDefault> list;
         if (!parseImageDefaults(text, def.kind, &list, &error)) {
-            ALOGW("%s: defaults refused: %s", def.file.c_str(), error.c_str());
+            ALOGW("%s: defaults refused: %s", shipped.c_str(), error.c_str());
             continue;
         }
         for (const ImageDefault& d : list) {
@@ -385,15 +392,16 @@ std::vector<nanoplat::CoreOptions> coreOptionsFor(const std::vector<emudefs::Def
     std::vector<nanoplat::CoreOptions> out;
     std::map<std::string, size_t> byCore;   // a core's name -> its place in out
     for (const emudefs::Definition& def : defs) {
-        if (def.origin != emudefs::Origin::Image || !emudefs::visibleOn(def, facts)) continue;
+        const std::string& shipped = shippedFile(def);
+        if (shipped.empty() || !emudefs::visibleOn(def, facts)) continue;
         std::string text, error;
-        if (!readDefinitionFile(root + def.file, &text)) {
-            ALOGW("%s: cannot be read again for its core options", def.file.c_str());
+        if (!readDefinitionFile(root + shipped, &text)) {
+            ALOGW("%s: cannot be read again for its core options", shipped.c_str());
             continue;
         }
         std::vector<CoreOptionsEntry> list;
         if (!parseCoreOptions(text, def.kind, &list, &error)) {
-            ALOGW("%s: core options refused: %s", def.file.c_str(), error.c_str());
+            ALOGW("%s: core options refused: %s", shipped.c_str(), error.c_str());
             continue;
         }
         std::vector<std::pair<std::string, std::string>> options;

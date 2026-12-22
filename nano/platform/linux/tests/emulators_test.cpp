@@ -904,6 +904,18 @@ TEST_F(DefinitionsTest, AUserDefinitionsDefaultsAreNotRead) {
     EXPECT_EQ(d.count("nes"), 1u);
 }
 
+// A user definition in a shipped one's place keeps the shipped one's defaults, and is what starts.
+TEST_F(DefinitionsTest, AReplacedDefinitionKeepsItsDefaults) {
+    define(emudefs::kImageDir, "ppsspp", kPpssppDefaults);
+    define(nanolinux::kUserDefinitionsDir, "ppsspp", R"({"schema": 1, "id": "ppsspp", "name": "Mine",
+      "kind": "standalone", "systems": ["psp"], "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/mine"]}]}})");
+    EXPECT_EQ(bySystem(make({"rk3566", 1024})->imageDefaults()).count("psp"), 0u);   // not installed
+    install("/usr/bin/mine");
+    auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    ASSERT_EQ(d.count("psp"), 1u);
+    EXPECT_EQ(d["psp"].package, "org.ppsspp.ppsspp");
+}
+
 TEST_F(DefinitionsTest, ImageDefaultsAreReadOnce) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
     installCore("fceumm");

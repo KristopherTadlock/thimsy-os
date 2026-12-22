@@ -127,6 +127,7 @@ struct Definition {
     std::string id;      // [a-z0-9][a-z0-9-]*, unique
     std::string name;
     std::string file;    // the file it came from
+    std::string replaces;   // a user definition in a shipped one's place: the shipped one's file
     Origin origin = Origin::Image;
     Kind kind = Kind::Standalone;
     std::vector<std::string> packages;    // the Android packages it stands for (systems.json's launchPkg)
@@ -171,8 +172,11 @@ struct LoadResult {
 bool parse(const std::string& text, Origin origin, Definition* out, std::string* error,
            const std::string& userDir = std::string());
 
-// Every *.json in the folders: a file that fails is left out and named in errors; a user definition
-// with the id of one already loaded is refused (a user file never replaces the image's).
+// Every *.json in the folders: a file that fails is left out and named in errors. A user definition
+// with a shipped one's id takes its place in the list (the owner, 2026-12-22; thimsy-session reads the
+// user's folder first too), and stands for the shipped one's packages as well, so what systems.json
+// already names still finds it. The libretro frontend is never replaced: a user definition cannot take
+// the core launches. Of two user definitions with one id, the first stays.
 LoadResult load(const LoadOptions& options);
 
 // Lookups ("" or no match: nullptr). byPackage also takes the definition's id, and "emu:<id>"
