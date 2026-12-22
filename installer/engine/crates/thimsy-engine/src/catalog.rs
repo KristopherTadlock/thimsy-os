@@ -11,6 +11,13 @@ use std::path::Path;
 
 include!(concat!(env!("OUT_DIR"), "/bundled_catalog.rs"));
 
+/// The values the text fields the engine and app match on may have.
+const STATUSES: &[&str] = &["candidate", "testing", "supported"];
+const SOURCE_KINDS: &[&str] = &["archive7z", "file"];
+const CONTAINER_FORMATS: &[&str] = &["pac"];
+const FLASH_METHODS: &[&str] = &["spd", "fastboot", "qdl", "spflash"];
+const UNLOCK_ROUTES: &[&str] = &["automated", "guided", "none"];
+
 /// A file of the official firmware's download, pinned by size and sha256.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -449,6 +456,9 @@ impl Catalog {
                 devices.push(
                     serde_yaml::from_str::<Device>(text).with_context(|| format!("in {name}"))?,
                 );
+            } else if !name.starts_with("i18n/") {
+                // A misplaced device or profile must not silently be missing.
+                bail!("{name} is not in a folder the catalog reads");
             }
         }
         let root = root.context("catalog.yaml is missing")?;
@@ -510,16 +520,39 @@ impl Catalog {
                 }
             }
         }
+        let mut profile_ids = std::collections::HashSet::new();
+        for p in &self.profiles {
+            if !profile_ids.insert(&p.id) {
+                bail!("duplicate profile {}", p.id);
+            }
+        }
+        // Checked here, not only once a build or a flash gets to the field.
+        let one_of = |d: &Device, what: &str, value: &str, known: &[&str]| -> Result<()> {
+            if !known.contains(&value) {
+                bail!(
+                    "device {}: {what} {value:?} is not one of {}",
+                    d.id,
+                    known.join(", ")
+                );
+            }
+            Ok(())
+        };
         let mut seen = std::collections::HashSet::new();
         let plain = |f: &str| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..";
         for d in &self.devices {
             if !seen.insert(&d.id) {
                 bail!("duplicate device {}", d.id);
             }
+            one_of(d, "status", &d.status, STATUSES)?;
+            one_of(d, "unlock route", &d.guides.unlock.route, UNLOCK_ROUTES)?;
             if !d.packages.is_empty() && d.source.is_none() {
                 bail!("device {} has packages but no source firmware", d.id);
             }
             if let Some(f) = &d.flash {
+                one_of(d, "flash method", &f.method, FLASH_METHODS)?;
+                if f.wait_seconds == 0 {
+                    bail!("device {}: flash wait_seconds must not be 0", d.id);
+                }
                 if !f.update.is_empty() && f.update_check.is_empty() {
                     bail!(
                         "device {}: update mode needs update_check (the entries an update relies on)",
@@ -611,6 +644,12 @@ impl Catalog {
                 }
             }
             if let Some(src) = &d.source {
+                one_of(d, "source kind", &src.kind, SOURCE_KINDS)?;
+                let format = &src.container.format;
+                one_of(d, "container format", format, CONTAINER_FORMATS)?;
+                if !plain(&src.contains) || src.parts.iter().any(|a| !plain(&a.file)) {
+                    bail!("device {}: source file names must be plain names", d.id);
+                }
                 for a in &src.parts {
                     if a.sha256.len() != 64 || !a.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
                         bail!("artifact {} has a malformed sha256", a.id);

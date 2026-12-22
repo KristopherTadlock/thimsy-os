@@ -131,6 +131,56 @@ fn rejects_malformed_catalogs() {
     assert!(Catalog::from_files(vec![("catalog.yaml".into(), old_root.into())]).is_err());
 }
 
+/// A typo in a field the engine matches on, or a file put in the wrong
+/// place, is refused when the catalog loads.
+#[test]
+fn unknown_values_and_misplaced_files_are_refused() {
+    let refused = |name: &str, text: &str, says: &str| {
+        let err = Catalog::from_files(files(&[(name, text)]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(says), "{err}");
+    };
+    for (good, bad, says) in [
+        ("status: candidate", "status: canidate", "status"),
+        ("route: none", "route: manual", "unlock route"),
+    ] {
+        assert!(DEV.contains(good));
+        refused("devices/d.yaml", &DEV.replace(good, bad), says);
+    }
+    for (flash, says) in [
+        ("{ method: sdp }", "flash method"),
+        ("{ method: spd, wait_seconds: 0 }", "wait_seconds"),
+    ] {
+        let text = format!("{DEV}flash: {flash}\n");
+        refused("devices/d.yaml", &text, says);
+    }
+    let sha = "0".repeat(64);
+    for (kind, contains, format, says) in [
+        ("zip", "f.pac", "pac", "source kind"),
+        ("file", "f.pac", "img", "container format"),
+        ("file", "../f.pac", "pac", "plain names"),
+    ] {
+        let text = format!(
+            "{DEV}source: {{ id: s, name: S, kind: {kind}, parts: [], contains: {contains}, \
+             container: {{ format: {format}, size: 1, sha256: \"{sha}\" }} }}\n"
+        );
+        refused("devices/d.yaml", &text, says);
+    }
+    refused("profiles/again.yaml", PROFILE, "duplicate profile heavy");
+    refused("d.yaml", DEV, "d.yaml is not in a folder");
+    // Translations are read elsewhere.
+    Catalog::from_files(files(&[("i18n/de.yaml", "\"a\": \"b\"\n")])).unwrap();
+}
+
+/// The version the app shows and the one packages' `min_installer` is
+/// checked against are raised together.
+#[test]
+fn the_catalog_has_the_installers_version() {
+    let c = Catalog::bundled().unwrap();
+    assert_eq!(c.root.version, crate::INSTALLER_VERSION);
+}
+
 #[test]
 fn loads_from_a_directory() {
     let dir = tempfile::tempdir().unwrap();
