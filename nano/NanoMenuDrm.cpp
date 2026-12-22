@@ -1658,10 +1658,8 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sCanvasTurnDeg = d;
     sCanvasW = canvasW;
     sCanvasH = canvasH;
-    // No turn and no panel flip: the identity the canvas has always drawn with. A flip alone still
-    // takes the home's matrix (drmBuildInstallMatrix carries it), as initShaders forces the matrix
-    // path for a flip at a 0-degree install; the scissors key off sDrmGlRotation too.
-    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;
+    // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
+    if (!android::canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
     float install[4];
     drmBuildInstallMatrix(install, d);
     android::canvasturn::canvasMatrix(install, sDrmRotMat);

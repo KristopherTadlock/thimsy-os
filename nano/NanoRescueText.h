@@ -18,9 +18,9 @@
 // (rescue/nano_rescue.cpp) and Linux's thimsy-rescue (platform/linux/rescue/rescue_main.cpp):
 // FreeType over the XMB and system fonts, read into memory at start-up (locked with the rest:
 // nothing is read from disk while a game has the system stalled), with Nano's translations
-// (NanoI18n); the built-in bitmap font in English when no font loads. The font and translation
-// paths are Android's; on Linux /system/etc and /system/fonts are links to the shipped assets
-// and fonts, so the same paths serve both.
+// (NanoI18n); the built-in bitmap font in English when no font loads. Which font files serve a
+// language is this file's rule; the folders they are in are the platform's, so each program names
+// its own (FontDirs, OA-4).
 
 #pragma once
 
@@ -40,9 +40,15 @@ struct Font {
     int index = 0;
 };
 
+// The folders the fonts are in, without a trailing '/'.
+struct FontDirs {
+    std::string xmb;      // Nano's own (ps3-rodin-regular.ttf)
+    std::string system;   // the system's (Roboto and the Noto faces)
+};
+
 // The fonts for a translation code ("en", "ja", "zh-tw", ...), best first: a code point is
 // drawn from the first face that has it.
-std::vector<Font> fontsFor(const std::string& lang);
+std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs);
 
 // persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code:
 // nano-rescue's reading of nanoInitLocaleFromSystem's rule (the language, iw/no spelled the
@@ -59,7 +65,7 @@ public:
     Text& operator=(const Text&) = delete;
 
     // The fonts for lang (fontsFor). false: none loaded, the bitmap font draws.
-    bool load(const std::string& lang);
+    bool load(const std::string& lang, const FontDirs& dirs);
     // The given fonts instead (tests, tools). false: none loaded.
     bool loadFonts(const std::vector<Font>& fonts);
     size_t faceCount() const;
@@ -81,7 +87,7 @@ private:
 // A locale change whole: its translations (i18nLoad) and its fonts (Text::load), for the
 // persist.sys.locale value given. Returns the translation code loaded, for the caller's log.
 // Call it only while the menu is down, on the thread that renders: it frees the old faces.
-std::string loadLocale(Text& text, const std::string& persistSysLocale);
+std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs);
 
 }  // namespace nanorescuetext
 }  // namespace android

@@ -5794,6 +5794,16 @@
     "shim:compat/include/utils/ThreadDefs.h"
    ]
   },
+  "test/host/headless/tests/drm_host_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/host/FakeDisplay.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
   "test/host/headless/tests/fake_appskb_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",

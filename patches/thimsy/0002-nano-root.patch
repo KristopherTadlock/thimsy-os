@@ -27130,10 +27130,10 @@ index 00000000000..26b0ed0c4db
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
 new file mode 100644
-index 00000000000..4d9d276c075
+index 00000000000..272197a1f20
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,179 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -27190,6 +27190,13 @@ index 00000000000..4d9d276c075
 +    out[1] = -install[1];
 +    out[2] = install[2];
 +    out[3] = -install[3];
++}
++
++// Whether a canvas takes that matrix at all: a turn, or a panel flip alone (drmBuildInstallMatrix
++// carries the flips, and the home forces its matrix path for a flip at a 0-degree install). With
++// neither it keeps the identity it has always drawn with, and no matrix path (sDrmGlRotation).
++inline bool takesCanvasMatrix(int deg, bool flipH, bool flipV) {
++    return normalized(deg) != 0 || flipH || flipV;
 +}
 +
 +// A panel flip key's value (persist.gammaos.nano.drm_flip_h/_v): on when it starts with 1, t, T, y
@@ -46946,10 +46953,10 @@ index fb225e75288..0cc7ed3bbec 100644
  } // namespace njson
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
-index 00000000000..c633415e674
+index 00000000000..0ef69932ca7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,629 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -47042,6 +47049,17 @@ index 00000000000..c633415e674
 +    const nanoseam::storage::Names& n = nanoseam::storage::names();
 +    if (startsWith(path, n.internalRaw)) return respelled(path, n.internalRaw, n.internalApp);
 +    if (startsWith(path, n.volumesRaw)) return respelled(path, n.volumesRaw, n.volumes);
++    return path;
++}
++
++std::string internalRawPath(const std::string& path) {
++    const nanoseam::storage::Names& n = nanoseam::storage::names();
++    const std::string raw(n.internalRaw, strlen(n.internalRaw) - 1);   // without its '/'
++    for (const char* name : n.internal) {
++        const size_t len = strlen(name) - 1;
++        if (path.compare(0, len, name, len) == 0 && (path.size() == len || path[len] == '/'))
++            return raw + path.substr(len);
++    }
 +    return path;
 +}
 +
@@ -47570,10 +47588,10 @@ index 00000000000..c633415e674
 +}  // namespace nanolaunch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.h b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
 new file mode 100644
-index 00000000000..570ea799ff7
+index 00000000000..8a74d2b5adc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,194 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -47615,6 +47633,10 @@ index 00000000000..570ea799ff7
 +// The path an app sees for a ROM: /data/media/0/... as /sdcard/..., /mnt/media_rw/<vol>/... as
 +// /storage/<vol>/...; anything else unchanged.
 +std::string appVisiblePath(const std::string& path);
++
++// The other way for internal storage: a path under any of its names, or the folder itself
++// (/sdcard, /storage/emulated/0), as /data/media/0/...; anything else unchanged.
++std::string internalRawPath(const std::string& path);
 +
 +// file:// URI for an absolute path: urlEncode per segment, '/' kept.
 +std::string fileUri(const std::string& path);
@@ -58898,7 +58920,7 @@ index 62e77314ccd..352f0a63160 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..d137c559e3d 100644
+index cecc918f549..eeddb23ba8f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -25,6 +25,7 @@
@@ -59870,7 +59892,7 @@ index cecc918f549..d137c559e3d 100644
  }
  
  // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
-@@ -1373,6 +1647,41 @@ void nanoSetOverlayRenderRotation(int rot) {
+@@ -1373,6 +1647,39 @@ void nanoSetOverlayRenderRotation(int rot) {
      sDrmGlRotation = (rot & 3) != 0;
  }
  
@@ -59885,10 +59907,8 @@ index cecc918f549..d137c559e3d 100644
 +    sCanvasTurnDeg = d;
 +    sCanvasW = canvasW;
 +    sCanvasH = canvasH;
-+    // No turn and no panel flip: the identity the canvas has always drawn with. A flip alone still
-+    // takes the home's matrix (drmBuildInstallMatrix carries it), as initShaders forces the matrix
-+    // path for a flip at a 0-degree install; the scissors key off sDrmGlRotation too.
-+    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;
++    // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
++    if (!android::canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
 +    float install[4];
 +    drmBuildInstallMatrix(install, d);
 +    android::canvasturn::canvasMatrix(install, sDrmRotMat);
@@ -59912,7 +59932,7 @@ index cecc918f549..d137c559e3d 100644
  // ---------------------------------------------------------------------------
  // Rendering helpers
  // ---------------------------------------------------------------------------
-@@ -2165,6 +2474,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2165,6 +2472,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
          }
      }
  
@@ -59924,7 +59944,7 @@ index cecc918f549..d137c559e3d 100644
      // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
      // its logical content matches what the PRIMARY CRTC is showing at
      // the same wall-clock moment.
-@@ -2254,7 +2568,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2254,7 +2566,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
      const bool primeActive = (prim.drmFbId != 0) &&
                               (!sec.ahb || sec.drmFbId != 0);
      const bool haveSecondary = (sec.ahb != nullptr);
@@ -59933,7 +59953,7 @@ index cecc918f549..d137c559e3d 100644
  
      // GPU fence wait. Two paths:
      //
-@@ -3070,6 +3384,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3070,6 +3382,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  
      int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
  
@@ -59945,7 +59965,7 @@ index cecc918f549..d137c559e3d 100644
      // Page flip each display
      for (auto& d : sDrmDisplays) {
          int idx = 1 - d.activeBuffer;
-@@ -3108,6 +3427,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3108,6 +3425,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  // Stop DRM direct rendering (HWC has taken over)
  void drmStop() {
      if (!sDrmActive) return;

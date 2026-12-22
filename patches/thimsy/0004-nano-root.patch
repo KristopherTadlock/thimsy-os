@@ -9812,10 +9812,10 @@ index 00000000000..90eddcc3215
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
 new file mode 100644
-index 00000000000..aba7a999112
+index 00000000000..7c21e6ecc04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,266 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9879,21 +9879,22 @@ index 00000000000..aba7a999112
 +
 +}  // namespace
 +
-+std::vector<Font> fontsFor(const std::string& lang) {
-+    std::vector<Font> fonts{{"/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", 0},
-+                            {"/system/fonts/Roboto-Regular.ttf", 0}};
++std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
++    std::vector<Font> fonts{{dirs.xmb + "/ps3-rodin-regular.ttf", 0},
++                            {dirs.system + "/Roboto-Regular.ttf", 0}};
 +    const std::vector<std::string> tags = subtags(lang);
 +    const std::string l = tags.empty() ? "" : tags[0];
 +    // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-+    if (l == "ja") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 0});
-+    else if (l == "ko") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 1});
++    const std::string cjk = dirs.system + "/NotoSansCJK-Regular.ttc";
++    if (l == "ja") fonts.push_back({cjk, 0});
++    else if (l == "ko") fonts.push_back({cjk, 1});
 +    else if (l == "zh" && (hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
 +                           hasSubtag(tags, "mo") || hasSubtag(tags, "hant")))
-+        fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 3});
-+    else if (l == "zh") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 2});
-+    else if (l == "ar") fonts.push_back({"/system/fonts/NotoNaskhArabic-Regular.ttf", 0});
-+    else if (l == "he" || l == "iw") fonts.push_back({"/system/fonts/NotoSansHebrew-Regular.ttf", 0});
-+    else if (l == "th") fonts.push_back({"/system/fonts/NotoSansThai-Regular.ttf", 0});
++        fonts.push_back({cjk, 3});
++    else if (l == "zh") fonts.push_back({cjk, 2});
++    else if (l == "ar") fonts.push_back({dirs.system + "/NotoNaskhArabic-Regular.ttf", 0});
++    else if (l == "he" || l == "iw") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
++    else if (l == "th") fonts.push_back({dirs.system + "/NotoSansThai-Regular.ttf", 0});
 +    return fonts;
 +}
 +
@@ -10037,7 +10038,9 @@ index 00000000000..aba7a999112
 +Text::Text() : mImpl(std::make_unique<Impl>()) {}
 +Text::~Text() = default;
 +
-+bool Text::load(const std::string& lang) { return loadFonts(fontsFor(lang)); }
++bool Text::load(const std::string& lang, const FontDirs& dirs) {
++    return loadFonts(fontsFor(lang, dirs));
++}
 +
 +bool Text::loadFonts(const std::vector<Font>& fonts) {
 +    mFt = mImpl->load(fonts);
@@ -10070,10 +10073,10 @@ index 00000000000..aba7a999112
 +    return mImpl->measure(utf8, pxHeight);
 +}
 +
-+std::string loadLocale(Text& text, const std::string& persistSysLocale) {
++std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
 +    const std::string lang = localeCode(persistSysLocale);
 +    i18nLoad(lang.c_str());
-+    text.load(lang);
++    text.load(lang, dirs);
 +    return lang;
 +}
 +
@@ -10081,10 +10084,10 @@ index 00000000000..aba7a999112
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.h b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
 new file mode 100644
-index 00000000000..5bc64a2b515
+index 00000000000..629b06284a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,93 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10105,9 +10108,9 @@ index 00000000000..5bc64a2b515
 +// (rescue/nano_rescue.cpp) and Linux's thimsy-rescue (platform/linux/rescue/rescue_main.cpp):
 +// FreeType over the XMB and system fonts, read into memory at start-up (locked with the rest:
 +// nothing is read from disk while a game has the system stalled), with Nano's translations
-+// (NanoI18n); the built-in bitmap font in English when no font loads. The font and translation
-+// paths are Android's; on Linux /system/etc and /system/fonts are links to the shipped assets
-+// and fonts, so the same paths serve both.
++// (NanoI18n); the built-in bitmap font in English when no font loads. Which font files serve a
++// language is this file's rule; the folders they are in are the platform's, so each program names
++// its own (FontDirs, OA-4).
 +
 +#pragma once
 +
@@ -10127,9 +10130,15 @@ index 00000000000..5bc64a2b515
 +    int index = 0;
 +};
 +
++// The folders the fonts are in, without a trailing '/'.
++struct FontDirs {
++    std::string xmb;      // Nano's own (ps3-rodin-regular.ttf)
++    std::string system;   // the system's (Roboto and the Noto faces)
++};
++
 +// The fonts for a translation code ("en", "ja", "zh-tw", ...), best first: a code point is
 +// drawn from the first face that has it.
-+std::vector<Font> fontsFor(const std::string& lang);
++std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs);
 +
 +// persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code:
 +// nano-rescue's reading of nanoInitLocaleFromSystem's rule (the language, iw/no spelled the
@@ -10146,7 +10155,7 @@ index 00000000000..5bc64a2b515
 +    Text& operator=(const Text&) = delete;
 +
 +    // The fonts for lang (fontsFor). false: none loaded, the bitmap font draws.
-+    bool load(const std::string& lang);
++    bool load(const std::string& lang, const FontDirs& dirs);
 +    // The given fonts instead (tests, tools). false: none loaded.
 +    bool loadFonts(const std::vector<Font>& fonts);
 +    size_t faceCount() const;
@@ -10168,7 +10177,7 @@ index 00000000000..5bc64a2b515
 +// A locale change whole: its translations (i18nLoad) and its fonts (Text::load), for the
 +// persist.sys.locale value given. Returns the translation code loaded, for the caller's log.
 +// Call it only while the menu is down, on the thread that renders: it frees the old faces.
-+std::string loadLocale(Text& text, const std::string& persistSysLocale);
++std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs);
 +
 +}  // namespace nanorescuetext
 +}  // namespace android
