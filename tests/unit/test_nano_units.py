@@ -156,7 +156,7 @@ PLAIN = {
                "test/unit/NanoPrompt_test.cpp"),
     # Multi-disc games (NanoDiscs): an .m3u's discs, RetroArch's disc index file (.ldci) and Nano's own
     # record of the disc each playlist last started on.
-    "discs": (("NanoJson.h", "NanoDiscs.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+    "discs": (("NanoAtomicFile.h", "NanoJson.h", "NanoDiscs.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
               ("NanoJson.cpp", "NanoDiscs.cpp"), "test/unit/NanoDiscs_test.cpp"),
     # The hotkey combo (NanoHotkeyCombo.h, a header only), on the cases PhoneWindowManager's resolver
     # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
@@ -190,7 +190,7 @@ PLAIN = {
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoAppFiles.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h",
-                     "NanoRaConfig.h",
+                     "NanoAtomicFile.h", "NanoRaConfig.h",
                      "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
                      "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
                      "test/fixtures/buttonmap/arcade/fbneo.tsv"),

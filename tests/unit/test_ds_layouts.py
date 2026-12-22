@@ -252,7 +252,7 @@ class Engine(util.TestCase):
 
 # ---------------------------------------------------------------- dslayout53: the screen profiles
 
-DS_HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoDsLayout.h", "test/unit/nano_test_fs.h",
+DS_HEADERS = ("NanoAtomicFile.h", "NanoJson.h", "NanoOwnedFiles.h", "NanoDsLayout.h", "test/unit/nano_test_fs.h",
               "test/unit/nano_test_util.h")
 DS_HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoDsLayout.cpp")
 DS_DATA = os.path.join(util.MODS, "ds-layouts")
