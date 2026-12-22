@@ -17,7 +17,7 @@ post-build runners:
     live there);
   * scripts that are run, not sourced, are executable in the git index;
   * the S and D scripts are exactly those of E.5, in that order, and
-    inittab points at rcS and rcK;
+    inittab holds its four entries and nothing else;
   * the synchronous part (rcS, S*, the library, the family hooks) starts no
     service, waits, scans or disk tool from FORBIDDEN_SYNC: plan 9.3 keeps
     rcS near 0.1 s. A line may allow one name with "# rcs-allow: NAME";
@@ -56,6 +56,8 @@ S_ORDER = ["S00base", "S01props", "S02padd", "S03modules", "S04board"]
 D_ORDER = ["D05family", "D10cards", "D15swap", "D20sound", "D30net", "D35bluetooth",
            "D40time", "D50ssh", "D60firstboot", "D62fwcheck"]
 RC_SCRIPTS = ["rcS", "rcD", "rcK"]
+INITTAB_ENTRIES = ["::sysinit:/etc/init.d/rcS", "::respawn:/usr/libexec/thimsy/session",
+                   "::shutdown:/etc/init.d/rcK", "::ctrlaltdel:/sbin/reboot"]
 
 # Programs the synchronous rcS path must not run (plan 9.3: nothing between
 # rcS and the first frame but /storage, the props and the pad).
@@ -345,13 +347,10 @@ def check_order(linux: Path, rep: Report) -> None:
         return
     entries = [l for l in tab.read_text(encoding="utf-8").splitlines()
                if l.strip() and not l.lstrip().startswith("#")]
-    for action, target in (("sysinit", "/etc/init.d/rcS"), ("shutdown", "/etc/init.d/rcK")):
-        if not any(e.split(":")[2:3] == [action] and e.split(":", 3)[3].split()[0] == target
-                   for e in entries if e.count(":") >= 3):
-            rep.problem(f"{INITTAB}: no '::{action}:{target}' entry")
-    sysinit = [e for e in entries if e.count(":") >= 3 and e.split(":")[2] == "sysinit"]
-    if len(sysinit) != 1:
-        rep.problem(f"{INITTAB}: {len(sysinit)} sysinit entries, expected 1 (rcS)")
+    # Nothing else: a console line here would be a root login in every release (the dev images' getty
+    # is 30-permissions.sh's), and only "respawn" brings the session back after a crash.
+    if entries != INITTAB_ENTRIES:
+        rep.problem(f"{INITTAB}: entries {entries}, expected {INITTAB_ENTRIES}")
 
 
 def git_modes(linux: Path) -> Optional[Dict[str, str]]:
