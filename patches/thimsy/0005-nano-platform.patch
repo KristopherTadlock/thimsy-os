@@ -3746,10 +3746,10 @@ index 00000000000..9440d075de2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/imagedecoder.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/imagedecoder.cpp
 new file mode 100644
-index 00000000000..52e55d5e4c8
+index 00000000000..a728dd192a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/imagedecoder.cpp
-@@ -0,0 +1,2312 @@
+@@ -0,0 +1,2317 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3857,6 +3857,8 @@ index 00000000000..52e55d5e4c8
 +static constexpr int32_t kDataSpaceSrgb = (1 << 16) | (2 << 22) | (1 << 27);
 +// The largest image decoded, in pixels (256 MiB of RGBA).
 +static constexpr int64_t kMaxPixels = int64_t(1) << 26;
++// The largest file read by AImageDecoder_createFromFd.
++static constexpr size_t kMaxFileBytes = size_t(1) << 30;
 +
 +struct AImageDecoderHeaderInfo {
 +    int32_t width = 0;
@@ -5842,7 +5844,10 @@ index 00000000000..52e55d5e4c8
 +    struct stat st;
 +    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
 +        const off_t here = lseek(fd, 0, SEEK_CUR);
-+        if (here >= 0 && here < st.st_size) bytes.reserve(size_t(st.st_size - here));
++        if (here >= 0 && here < st.st_size) {
++            if (uint64_t(st.st_size - here) > kMaxFileBytes) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
++            bytes.reserve(size_t(st.st_size - here));
++        }
 +    }
 +    uint8_t buf[65536];
 +    for (;;) {
@@ -5852,7 +5857,7 @@ index 00000000000..52e55d5e4c8
 +            return ANDROID_IMAGE_DECODER_SEEK_ERROR;
 +        }
 +        if (n == 0) break;
-+        if (bytes.size() + size_t(n) > (size_t(1) << 30)) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
++        if (bytes.size() + size_t(n) > kMaxFileBytes) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
 +        bytes.insert(bytes.end(), buf, buf + n);
 +    }
 +    if (bytes.empty()) return ANDROID_IMAGE_DECODER_INCOMPLETE;
@@ -9328,7 +9333,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..813b0330104 100644
+index 6ea9728fdc3..72c488736ec 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -9426,22 +9431,32 @@ index 6ea9728fdc3..813b0330104 100644
  - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
    for a ROM, resolved by path with storage-alias normalization. Art decode is async and
    the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
-@@ -114,7 +186,7 @@ delegate into them.
+@@ -113,8 +185,8 @@ delegate into them.
+ 
  ## Subsystem map
  
- The ~120 source files group into 15 subsystems (core + render, XMB visuals, media
+-The ~120 source files group into 15 subsystems (core + render, XMB visuals, media
 -players, demuxers, codecs, OSK, runners, scraper, net/shares/OTA, boot/chime, settings,
++The source files group into 15 subsystems (core + render, XMB visuals, media
 +players, demuxers, codecs, OSK, runners, scraper, net/shares/OTA, hardware audio, settings,
  file management, i18n/strings, support). See [SUBSYSTEMS.md](SUBSYSTEMS.md) for the full
  file-by-file index and per-subsystem docs.
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/README.md b/frameworks/base/cmds/gammaos-nano/docs/README.md
-index 6cf1e0b845d..d2b83fa248d 100644
+index 6cf1e0b845d..2b15e9d26fd 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/README.md
-@@ -7,8 +7,7 @@ A133 class, 1 GB RAM, Mali / Adreno / PowerVR GPUs).
+@@ -5,10 +5,14 @@ single-process C++ application that renders directly to the display (DRM/KMS or
+ SurfaceFlinger) using OpenGL ES 2.0, targeting low-end ARM64 handhelds (Allwinner
+ A133 class, 1 GB RAM, Mali / Adreno / PowerVR GPUs).
  
- It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima), a full media
+-It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima), a full media
++These documents describe the Android build. The same sources build Thimsy OS on Linux, through
++the seams in `nano/platform/`: see [docs/linux/IMPLEMENTATION.md](../../docs/linux/IMPLEMENTATION.md)
++and [docs/linux/DECISIONS.md](../../docs/linux/DECISIONS.md).
++
++It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima) and an engine for ES-DE
++themes, a full media
  suite (music, video, photos, internet radio, IPTV), game-system management with a
 -box-art scraper, emulator launching, an on-screen keyboard, network/share/OTA tools,
 -and a from-scratch cold-boot sequence.
@@ -9450,9 +9465,17 @@ index 6cf1e0b845d..d2b83fa248d 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..3467564d9dc 100644
+index 040ddf286f1..f72553f7409 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
+@@ -1,6 +1,6 @@
+ # Subsystems
+ 
+-The ~120 source files group into 15 subsystems. Each file has a single clear role.
++The source files group into 15 subsystems. Each file has a single clear role.
+ Deep-dive docs for individual subsystems live under `docs/` and are linked as they land.
+ 
+ ## Core menu + rendering infrastructure
 @@ -17,6 +17,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  - `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
  - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
@@ -9496,7 +9519,7 @@ index 040ddf286f1..3467564d9dc 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..e84cf6e8d2f 100644
+index 91b9957dbc6..95dbe595579 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 @@ -355,9 +355,13 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
@@ -9516,6 +9539,31 @@ index 91b9957dbc6..e84cf6e8d2f 100644
  - **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
    (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
    `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
+@@ -381,16 +385,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+ 
+ ## Module layout
+ 
+-New files under `frameworks/base/cmds/gammaos-nano/` (self-contained; the built-ins are
+-untouched):
++Self-contained in `nano/` (the built-ins are untouched):
+ 
+-- `NanoThemeEngine.h` / `NanoThemeEngine.cpp` - the engine object: load a theme set,
+-  hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
+-  the texture/rasterization caches. Exposes `renderEsde*` entry points the `render()`
+-  dispatch calls for the `mEsdeTheme` branch.
+-- `NanoThemeParser.cpp` - `theme.xml` + `capabilities.xml` parsing into the element model
+-  (tinyxml2), includes, variables, the element/property type tables (mirrored from ES-DE
+-  `sElementMap`), and validation.
++- `NanoThemeEngine.cpp` - the engine, as members of `NanoMenu` (declared in `NanoMenu.h`): load a
++  theme set, hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
++  the texture/rasterization caches. Has the `renderEsde*` entry points the `render()` dispatch
++  calls for the `mEsdeTheme` branch.
++- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - `theme.xml` + `capabilities.xml` parsing into the
++  element model (tinyxml2), includes, variables, the element/property type tables (mirrored from
++  ES-DE `sElementMap`), and validation.
+ - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
+   status, the coordinate model, and the theme-set install layout.
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
 index 7482c3c0a69..490daed4edf 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
@@ -13187,10 +13235,10 @@ index 00000000000..5eb1ee5cacb
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
 new file mode 100644
-index 00000000000..4aa6d74b980
+index 00000000000..1a8123e59c5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,359 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13408,13 +13456,6 @@ index 00000000000..4aa6d74b980
 +    return stat(path.c_str(), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
 +}
 +
-+// The scheme and host of a URL, for the log: a playlist URL the user typed may carry a token.
-+std::string urlHost(const std::string& url) {
-+    const size_t s = url.find("://");
-+    const size_t e = s == std::string::npos ? std::string::npos : url.find_first_of("/?#", s + 3);
-+    return e == std::string::npos ? url.substr(0, 64) : url.substr(0, e);
-+}
-+
 +// Waits for a program that writes `path` itself (or `partPath` first, then renames it), reporting
 +// the size of the file being written as progress, and stops it on a cancel or when that file
 +// passes maxBytes. A stop removes the file being written: `path`, or only `partPath`. With
@@ -13511,7 +13552,7 @@ index 00000000000..4aa6d74b980
 +    } else if (body) {
 +        body->swap(text);
 +    }
-+    if (!r.ok()) ALOGW("http: get %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
++    if (!r.ok()) ALOGW("http: get %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
 +    return r;
 +}
 +
@@ -13525,7 +13566,7 @@ index 00000000000..4aa6d74b980
 +    if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
 +    pump(&c, onChunk, maxBytes, cancel, &r);
 +    if (!r.ok() && r.status != Status::Cancelled) {
-+        ALOGW("http: stream %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
++        ALOGW("http: stream %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
 +    }
 +    return r;
 +}
@@ -13551,7 +13592,7 @@ index 00000000000..4aa6d74b980
 +        if (!spawn(curlArgv(req, path), true, req.diagLog, &c)) return r;
 +        watchFile(&c, path, "", progress, cancel, maxBytes, &r);
 +    }
-+    if (!r.ok()) ALOGW("http: download %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
++    if (!r.ok()) ALOGW("http: download %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
 +    return r;
 +}
 +
@@ -13736,10 +13777,10 @@ index 00000000000..048fd8fe11a
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp
 new file mode 100644
-index 00000000000..40eddc609e4
+index 00000000000..0c97b69c496
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,84 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13798,7 +13839,9 @@ index 00000000000..40eddc609e4
 +    std::string out = capture("ime enable " + q + " 2>&1; ime set " + q + " 2>&1", 1024);
 +    for (char& c : out) if (c == '\n') c = ' ';
 +    ALOGI("keyboard %s: %s", id.c_str(), out.c_str());
-+    return out.find("Unknown input method") == std::string::npos;
++    // "cmd: Can't find service: input_method": asked before system_server had it, so not chosen.
++    return out.find("Unknown input method") == std::string::npos &&
++           out.find("Can't find service") == std::string::npos;
 +}
 +
 +std::string currentLine() {
@@ -14147,10 +14190,10 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..0e0fbcc934b
+index 00000000000..a00a30064f3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
-@@ -0,0 +1,927 @@
+@@ -0,0 +1,912 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14205,26 +14248,11 @@ index 00000000000..0e0fbcc934b
 +
 +namespace {
 +
-+// popen() wrapper that caps total output at 16 KiB and total time at
-+// about 4 s so a hung service call can't freeze the worker thread or
-+// bloat memory. Returns the collected stdout; stderr is redirected
-+// into it because a lot of the `cmd` shell-outs mix warnings into
-+// stdout anyway.
++// The poll thread's shell-outs: runCmdUnlocked with 4 s, so a hung service call can't stop the poll
++// thread for good, and at most 16 KiB of its output.
 +std::string runCmdShellout(const char* command) {
-+    std::string out;
-+    out.reserve(1024);
-+    FILE* f = popen(command, "r");
-+    if (!f) return out;
-+    char buf[512];
-+    const size_t kMax = 16 * 1024;
-+    while (fgets(buf, sizeof(buf), f)) {
-+        out.append(buf);
-+        if (out.size() > kMax) {
-+            out.resize(kMax);
-+            break;
-+        }
-+    }
-+    pclose(f);
++    std::string out = runCmdUnlocked(command, 4);
++    if (out.size() > 16 * 1024) out.resize(16 * 1024);
 +    return out;
 +}
 +
@@ -15671,10 +15699,10 @@ index 00000000000..ab4b912037c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
 new file mode 100644
-index 00000000000..a5985aed41c
+index 00000000000..49ac590f0f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,339 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15928,15 +15956,18 @@ index 00000000000..a5985aed41c
 +            nanoThreadNormalPriority();
 +            for (;;) {
 +                const int lvl = sPending.exchange(-1);
-+                if (lvl < 0) break;
++                if (lvl < 0) {
++                    sRunning.store(false);
++                    // A level queued before the flag cleared started no worker of its own: take it,
++                    // unless a later call has started one.
++                    if (sPending.load() < 0 || sRunning.exchange(true)) break;
++                    continue;
++                }
 +                sPushed.store(lvl);
 +                char cmd[128];
 +                snprintf(cmd, sizeof(cmd), "settings put system screen_brightness %d 2>/dev/null", lvl);
 +                (void)system(cmd);
 +            }
-+            sRunning.store(false);
-+            // A level queued between the last exchange and the flag clear is picked up by the next
-+            // call (it sees sPending >= 0 and starts a new worker).
 +        }).detach();
 +    }
 +
@@ -16204,10 +16235,10 @@ index 00000000000..c43cc77f9a8
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp
 new file mode 100644
-index 00000000000..b69485098bb
+index 00000000000..533cc95d1bd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,166 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16268,14 +16299,15 @@ index 00000000000..b69485098bb
 +                                " 2>/dev/null";
 +        FILE* f = popen(cmd.c_str(), "r");
 +        if (!f) return def;
-+        char buf[256] = {};
-+        if (fgets(buf, sizeof(buf), f)) {
-+            size_t len = strlen(buf);
-+            while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r'))
-+                buf[--len] = '\0';
++        // The whole first line: a value can be longer than one buffer (a list of components).
++        std::string val;
++        char buf[256];
++        while (fgets(buf, sizeof(buf), f)) {
++            val += buf;
++            if (!val.empty() && val.back() == '\n') break;
 +        }
++        while (!val.empty() && (val.back() == '\n' || val.back() == '\r')) val.pop_back();
 +        pclose(f);
-+        std::string val(buf);
 +        if (val.empty() || val == "null") return def;
 +        return val;
 +    }
@@ -18624,10 +18656,10 @@ index 00000000000..d01d00c867e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
 new file mode 100644
-index 00000000000..c197397ebce
+index 00000000000..81d1b19523f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,255 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18842,6 +18874,16 @@ index 00000000000..c197397ebce
 +        if (same) return h.second;
 +    }
 +    return std::string();
++}
++
++// A URL's scheme and host, for a log line: a URL the user typed may carry a user name, a password or
++// a token.
++inline std::string urlForLog(const std::string& url) {
++    const size_t s = url.find("://");
++    if (s == std::string::npos) return "?";
++    const std::string rest = url.substr(s + 3, url.find_first_of("/?#", s + 3) - (s + 3));
++    const size_t at = rest.rfind('@');
++    return url.substr(0, s + 3) + (at == std::string::npos ? rest : rest.substr(at + 1));
 +}
 +
 +// Adds one header line (a raw line of the answer, CR LF stripped or not) to *headers: a status line

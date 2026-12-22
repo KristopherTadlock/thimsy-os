@@ -1,6 +1,6 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/thimsy-dexopt.sh b/frameworks/base/cmds/gammaos-nano/thimsy-dexopt.sh
 new file mode 100644
-index 00000000000..aae161013af
+index 00000000000..db6a48aec15
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/thimsy-dexopt.sh
 @@ -0,0 +1,29 @@
@@ -14,7 +14,7 @@ index 00000000000..aae161013af
 +[ -e /data/setupcompleted ] || exit 0
 +sleep 60
 +
-+SPEED="com.retroarch.aarch64 org.ppsspp.ppsspp com.flycast.emulator org.dolphinemu.dolphinemu
++SPEED="com.joeysretro.joey64 org.devmiyax.yabasanshioro2 com.retroarch.aarch64 org.ppsspp.ppsspp com.flycast.emulator org.dolphinemu.dolphinemu
 +com.armsx2 org.azahar_emu.azahar org.vita3k.emulator org.mupen64plusae.v3.fzurita
 +org.scummvm.scummvm com.dsemu.drastic me.magnum.melondualds com.seedlessds.app com.rfandango.haku_x
 +com.shatteredpixel.shatteredpixeldungeon"
