@@ -1,0 +1,3 @@
+# The photo screens' rules without a screen or a file (NanoPhotoRules.h).
+[test-unit]
+test/unit/NanoPhotoRules_test.cpp

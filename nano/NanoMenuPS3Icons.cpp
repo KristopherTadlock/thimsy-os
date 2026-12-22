@@ -819,7 +819,11 @@ void NanoMenu::mpDrainAlbumArt() {
                 // keeps all the cache bookkeeping on one thread.
                 if (!r.cacheFile.empty()) photoWriteCoverCache(r.cacheFile, r.px.data(), r.w, r.h);
             }
-            mPhotoCoverCache[r.photoIdx] = ptex;   // 0 = tried, none
+            // The library may have changed since it was asked for: another photo is in that place then.
+            if (r.photoIdx >= 0 && r.photoIdx < (int)mPhotos.size() && mPhotos[r.photoIdx].file == r.album
+                && !mPhotoCoverCache.count(r.photoIdx))
+                mPhotoCoverCache[r.photoIdx] = ptex;   // 0 = tried, none
+            else if (ptex) glDeleteTextures(1, &ptex);
             continue;
         }
         GLuint tex = 0;

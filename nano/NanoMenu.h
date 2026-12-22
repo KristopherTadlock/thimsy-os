@@ -3458,7 +3458,7 @@ private:
     bool   mWpVideoPick = false;                  // the wallpaper grid is picking a VIDEO (film-badge cells; select short-circuits)
     std::vector<int> mWpPickVidList;              // when mWpVideoPick: mVideos indices, parallel to mPhotoGridList
     void   openWallpaperPicker(int target);       // Theme Settings -> the Photos album grid in wallpaper-pick mode
-    void   wallpaperApplyPick(const std::string& file);  // write the chosen file to the target prop + reload + live
+    bool   wallpaperApplyPick(const std::string& file);  // write the chosen file to the target prop + reload + live; false: nothing changed
     void   clearWallpaper();                      // clear the active theme's wallpaper (both screens) + wave back on
     // Custom box art: a focused game's Triangle menu can pick any image and store it as that
     // game's cover in the scrape cache, so every theme (XMB / DSi / Minima / ES-DE) shows it.
@@ -6357,26 +6357,28 @@ private:
     // scan worker
     std::mutex mPhotoScanMutex;
     std::vector<PhotoItem> mPhotoScanResults;
-    bool mPhotoScanReady = false;
-    bool mPhotoScanRunning = false;
-    bool mPhotoScanPending = false;       // scan deferred until external storage is mounted
+    std::atomic<bool> mPhotoScanReady{false};
+    std::atomic<bool> mPhotoScanRunning{false};
+    std::atomic<bool> mPhotoScanPending{false};   // scan again: storage was not mounted yet, or folders changed during one
+    std::atomic<int64_t> mPhotoScanRetryAt{0};    // uptime ms before which a scan that found nothing is not repeated
     bool photoStorageReady() const;
     void photoRefresh();
     // persistence + lazy load
     int64_t photoConfigStamp() const;
     bool loadPhotoConfig();
-    void savePhotoConfig();
+    bool savePhotoConfig();               // false: not written
+    void photoLibraryChanged();           // mPhotos changed: drops what is kept by index into it
     void photoEnsureLoaded();
     void photoOnCatFocus();
     // scan
     void photoScanAsync();
-    void photoScanThreadFunc();
+    void photoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<PhotoItem>& cacheVec,
+                             bool forceReprobe);
     void photoDrainScanResults();
     // image decode (AImageDecoder scaled-on-decode; NanoMenuPhotos.cpp)
     static bool photoProbeDims(const std::string& path, int* w, int* h, int64_t* sz);
     GLuint photoDecodeTex(const std::string& path, int maxDim, int* outW, int* outH);
-    GLuint musicEmbeddedArt(const std::string& mp3path, int maxDim);   // ID3v2 APIC cover
-    // Same cover as pixels, for the art worker: GL belongs to the render thread.
+    // An MP3's ID3v2 APIC cover as pixels, for the art worker: GL belongs to the render thread.
     static bool musicEmbeddedArtPixels(const std::string& mp3path, int maxDim,
                                        int* outW, int* outH, std::vector<uint8_t>* out);
     // folder import (Search for Media Servers; mFolderPickTarget = 2)
@@ -6403,14 +6405,14 @@ private:
     int  mPhotoGridCursorPrev = -1;
     int  mPhotoGridFromPl = -1;           // playlist index if opened from a playlist, else -1
     std::map<int, GLuint> mPhotoThumbCache;   // photo idx -> thumbnail texture
-    std::map<int, float>  mPhotoThumbAR;      // photo idx -> thumbnail aspect (w/h)
     void openPhotoGrid(const std::vector<int>& list, const std::string& title, int fromPl);
     void closePhotoGrid();
     void photoGridNav(int dx, int dy);
     void photoGridSelect();
     void renderPhotoGrid();
-    GLuint photoThumb(int photoIdx);      // lazy thumbnail (maxDim ~256), cached
-    void photoThumbEvict();               // bound the thumb cache around the cursor
+    GLuint photoThumb(int photoIdx);      // thumbnail (maxDim ~256) from memory or the disk cache, else 0
+    void photoLoadThumbs(const std::vector<int>& need);   // the visible ones not loaded yet; decodes on the worker
+    void photoThumbEvict(const std::vector<int>& list, int first, int last);   // bound the thumb cache around these places
     void photoFreeThumbs();               // drop the whole thumb cache (on grid close)
     // Group-folder cover: a centre-square thumbnail of the group's first photo,
     // drawn as the column icon (like the Music album art / the web photo folders).
@@ -6454,14 +6456,16 @@ private:
     // thread (worker produces CPU RGBA); pvDrainDecodes uploads to GL on the render
     // thread each frame. Keeps slideshow/navigation at a locked 60fps and pre-decodes
     // direction-ahead neighbours so each advance is instant. (issue: viewer 60fps)
-    struct PvDecReq { int idx; std::string path; int maxDim; uint64_t gen; };
-    struct PvDecRes { int idx; int w; int h; uint64_t gen; std::vector<uint8_t> px; };
+    struct PvDecReq { int idx; std::string path; int maxDim; uint64_t gen;
+                      std::string thumbFile; };   // set: a thumbnail, saved there
+    struct PvDecRes { int idx; int w; int h; uint64_t gen; std::vector<uint8_t> px; bool thumb; };   // w 0: failed
     std::thread mPvDecThread;
     std::mutex mPvDecMutex;
     std::condition_variable mPvDecCv;
     std::deque<PvDecReq> mPvDecQueue;
     std::vector<PvDecRes> mPvDecDone;
     std::set<int> mPvDecInFlight;
+    std::set<int> mPhotoThumbWait;           // the same for thumbnails
     std::atomic<bool> mPvDecStop{false};
     std::atomic<bool> mPvDecStarted{false};
     std::atomic<int>  mPvFocusIdx{0};        // photo idx the worker decodes first
@@ -6471,6 +6475,7 @@ private:
     void pvDecodeThreadFunc();
     void pvRequestDecode(int photoIdx);
     void pvDrainDecodes();
+    void pvDropDecodes();
     void pvStartDecodeWorker();
     void pvStopDecodeWorker();               // stop + join (called from ~NanoMenu)
     void openPhotoViewer(const std::vector<int>& list, int idx);
@@ -6523,7 +6528,7 @@ private:
     void buildPhotoPlaylistsScreen(Ps3Level& out);
     void buildPhotoPlaylistGridList(int plIdx, std::vector<int>& out, std::string& title);
     void photoCreatePlaylist(const std::string& name);
-    void photoAddToPlaylist(int plIdx, const std::string& file);
+    bool photoAddToPlaylist(int plIdx, const std::string& file);   // false: not saved
     void photoRemoveFromPlaylist(int plIdx, const std::string& file);   // drop a photo from a playlist + save
     void photoMoveInPlaylist(int plIdx, const std::string& file, int dir); // reorder a photo within a playlist (dir -1/+1) + save
     void photoDeletePlaylist(int plIdx);   // erase a photo playlist (JSON-only) + save + rebuild

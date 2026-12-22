@@ -1468,10 +1468,13 @@
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
+    "nano:NanoImageCap.h",
     "nano:NanoJson.h",
+    "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoPhotoRules.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
     "shim:compat/include/android/rect.h",
@@ -1916,6 +1919,11 @@
   "NanoPadTransform.h": {
    "includes": [
     "nano:NanoPadRemap.h"
+   ]
+  },
+  "NanoPhotoRules.h": {
+   "includes": [
+    "nano:NanoJson.h"
    ]
   },
   "NanoPkgList.cpp": {
@@ -6734,6 +6742,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoPhotoRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPhotoRules.h"
+   ]
+  },
   "test/unit/NanoPowerHold_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10841,6 +10855,12 @@
    "needs": {}
   },
   "test/unit/NanoPadTransform_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPhotoRules_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
