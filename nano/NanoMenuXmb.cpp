@@ -52,6 +52,7 @@
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"       // Emulators: which cores and apps can run here (W8-EMU)
 #include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
+#include "NanoAtomicFile.h"   // the lists Nano keeps, replaced whole
 #include "NanoAppFiles.h"     // appdef::kMaxSettingsFile: retroarch.cfg read for the disc save and state folders
 #include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
 #include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
@@ -238,27 +239,6 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
 }
 
 namespace android {
-
-// A small file of Nano's written whole beside the old one and renamed over it, so a stop midway keeps
-// the old one. The temp file is this process's: the overlay and the home may save at once.
-static bool writeWhole(const std::string& path, const std::string& text) {
-    const std::string tmp = path + ".tmp." + std::to_string(getpid());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
-    if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp.c_str(), errno); return false; }
-    size_t off = 0;
-    bool ok = true;
-    while (ok && off < text.size()) {
-        const ssize_t w = write(fd, text.data() + off, text.size() - off);
-        if (w > 0) off += (size_t)w;
-        else if (w == 0 || errno != EINTR) ok = false;
-    }
-    fchmod(fd, 0644);
-    if (close(fd) != 0) ok = false;   // not fsync'ed: a heart pressed must not hold the frame
-    if (ok && rename(tmp.c_str(), path.c_str()) == 0) return true;
-    ALOGW("NanoMenu: writing %s failed (errno %d)", path.c_str(), errno);
-    unlink(tmp.c_str());
-    return false;
-}
 
 // The launch intent of a standalone emulator, for the launch handshake's "file"; false when it could not
 // be written whole: the file may then hold the last game's, which must not start.
@@ -1211,31 +1191,10 @@ bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list, const std:
     }
     std::string text = njson::serialize(root, true);
 
-    // Atomic write: temp file, fsync, rename over the target; re-own root:root
-    // 0600 (nano holds CHOWN/FOWNER): the scraper accounts are in it, and only Nano
-    // reads it. The temp file is this process's: the overlay and the home may save at once.
+    // Replaced whole; 0600: the scraper accounts are in it, and only Nano (root) reads it.
     const char* path = "/data/system/nano_systems.json";
-    const std::string tmpName = std::string(path) + ".tmp." + std::to_string(getpid());
-    const char* tmp = tmpName.c_str();
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) {
-        ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno);
-        return false;
-    }
-    (void)fchmod(fd, 0600);   // one left by an older build keeps its own mode
-    size_t off = 0;
-    bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
-    }
-    fsync(fd);
-    close(fd);
-    if (!ok) { unlink(tmp); ALOGW("NanoMenu: write of nano_systems.json failed"); return false; }
-    if (rename(tmp, path) != 0) {
-        ALOGW("NanoMenu: rename of nano_systems.json failed (errno %d)", errno);
-        unlink(tmp);
+    if (!atomicfile::writeFile(path, text, 0600)) {
+        ALOGW("NanoMenu: writing %s failed (errno %d)", path, errno);
         return false;
     }
     (void)chown(path, 0, 0);
@@ -1304,7 +1263,9 @@ bool NanoMenu::esdeKeptSystemsSave() {
     root.set("systems") = mEsdeKeptSystems;
     root.set("for") = njson::Value::makeString(mEsdeKeptFor);
     mEsdeKeptLoaded = true;
-    return writeWhole(kEsdeKeptSystems, njson::serialize(root, true));
+    if (atomicfile::writeFile(kEsdeKeptSystems, njson::serialize(root, true))) return true;
+    ALOGW("esde: writing %s failed (errno %d)", kEsdeKeptSystems, errno);
+    return false;
 }
 
 // OA-56: a system that is this device's own (deviceOnly, made while no card was in use) is never
@@ -2913,7 +2874,9 @@ void NanoMenu::saveCollections() {
         for (const auto& r : c.roms) text += r + "\n";
         text += "\n";
     }
-    writeWhole(kCollectionsFile, text);
+    // Not synced: a favourite changed must not hold the frame for the disk.
+    if (!atomicfile::writeFile(kCollectionsFile, text, 0644, atomicfile::Sync::None))
+        ALOGW("NanoMenu: writing %s failed (errno %d)", kCollectionsFile, errno);
 }
 
 // Resolve a stored ROM path to a live (system, rom) index so a collection game reuses the normal
@@ -3033,7 +2996,9 @@ static void loadPathList(const char* file, std::vector<std::string>& out) {
 static void savePathList(const char* file, const std::vector<std::string>& list) {
     std::string text;
     for (const auto& r : list) text += r + "\n";
-    writeWhole(file, text);
+    // Not synced: a favourite changed must not hold the frame for the disk.
+    if (!atomicfile::writeFile(file, text, 0644, atomicfile::Sync::None))
+        ALOGW("NanoMenu: writing %s failed (errno %d)", file, errno);
 }
 
 void NanoMenu::loadFavorites() {
