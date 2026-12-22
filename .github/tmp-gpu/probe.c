@@ -115,6 +115,8 @@ static int present(VkInstance inst, PFN_vkGetInstanceProcAddr gipa, VkSurfaceKHR
     if (getenv("PROBE_STATE")) { fflush(stdout); system("grep -h -E 'crtc=|fb=[1-9]|size=|src-pos|crtc-pos|allocated by|mode:' /sys/kernel/debug/dri/*/state | head -20"); }
     crtc_is(caps.currentExtent.width, caps.currentExtent.height);
     g.dev = dev; g.sc = sc; g.sa = sa; g.sr = sr; g.fe = fe; g.pool = pool;
+    /* Every queued picture shown: one that fails because its swapchain goes makes Mesa set the mode again. */
+    if (getenv("PROBE_SETTLE")) usleep(300000);
     if (!getenv("PROBE_LATE")) finish(inst, gipa);
     return 0;
 }
@@ -160,7 +162,7 @@ static int vulkan(int frames, int ww, int wh)
         SDL_ClearError();
         if (surface(w, inst, &s)) {
             SDL_GetWindowSize(w, &x, &y); SAY("VULKAN SURFACE, window %dx%d", x, y);
-            rc = present(inst, gipa, s, frames); vkDestroySurfaceKHR(inst, s, 0);
+            rc = present(inst, gipa, s, frames); if (!getenv("PROBE_LATE")) vkDestroySurfaceKHR(inst, s, 0);
             if (!rc && getenv("PROBE_TWICE")) {
                 s = 0; SAY("second surface, same instance");
                 if (surface(w, inst, &s)) { rc = present(inst, gipa, s, frames); vkDestroySurfaceKHR(inst, s, 0); }
@@ -175,7 +177,7 @@ static int vulkan(int frames, int ww, int wh)
             if (!rc && getenv("PROBE_LATE")) {
                 if (getenv("PROBE_LATE")[0] == 'q') SDL_Quit(); else SDL_DestroyWindow(w);
                 w = NULL; SAY("window gone, the swapchain alive"); usleep(100000);
-                finish(inst, gipa); SAY("swapchain gone");
+                finish(inst, gipa); vkDestroySurfaceKHR(inst, s, 0); SAY("swapchain gone");
             }
         } else SAY("NO VULKAN SURFACE: %s", SDL_GetError());
         vkDestroyInstance(inst, 0); SAY("instance gone");

@@ -14,7 +14,7 @@ t() { # name, expected line, then env and command
   if [ $rc -lt 128 ] && grep -qE "$want" /tmp/o; then echo "PASS $n: $(grep -E 'NO |RESULT' /tmp/o | tr '\n' ' ')"; else echo "FAIL $n (wanted $want): $(tail -3 /tmp/o | tr '\n' ' ')"; bad=1; fi
 }
 for v in 2 3; do P=/opt/t/probe$v
-  for o in aca abab agaga bgcgb aaa; do t "SDL$v one instance, windows $o" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_ONE=$o $P 10; done
+  for o in aca abab agaga bgcgb aaa; do t "SDL$v one instance, windows $o" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_SETTLE=1 PROBE_ONE=$o $P 10; t "SDL$v one instance, windows $o, unsettled" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_ONE=$o $P 10; done
   t "SDL$v window destroyed before its swapchain" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_LATE=w PROBE_ORDER=vgvg $P 10
   t "SDL$v SDL_Quit before the swapchain is destroyed" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_LATE=q PROBE_ORDER=vgvg $P 10
   t "SDL$v SDL_Quit, then only Vulkan again" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_LATE=q PROBE_ORDER=vvv $P 10
@@ -44,12 +44,12 @@ many() { # name, SDL version, then env
   for i in $(seq 1 25); do env LVP_TEST_ANY_CARD=1 "$@" timeout 40 /opt/t/probe$v 7 > /tmp/o 2>&1; rc=$?; if [ $rc = 124 ]; then h=$((h+1)); elif [ $rc -ge 128 ]; then c=$((c+1)); elif [ $rc != 0 ]; then o=$((o+1)); fi; done 2>/dev/null
   echo "runs SDL$v $n: 25, crashed $c, hung $h, failed $o"; [ $((c+h+o)) = 0 ] || bad=1
 }
-for v in 2 3; do for o in PROBE_ONE=aca PROBE_ONE=abab PROBE_ONE=agaga PROBE_LATE=w PROBE_LATE=q; do
-  echo "BEFORE THIS CHANGE, SDL$v $o: $( { env LD_LIBRARY_PATH=/opt/old/lib:/opt/t/lib LVP_TEST_ANY_CARD=1 $o timeout -k 2 20 /opt/t/probe$v 10; echo "exit $?"; } 2>&1 | grep -E 'CRTC|WRONG|FAIL|NO |gone|RESULT|exit' | tr '\n' ';')"
+for v in 2 3; do for o in PROBE_ONE=aca PROBE_ONE=abab PROBE_ONE=agaga PROBE_ONE=bgagb PROBE_LATE=w PROBE_LATE=q; do
+  echo "BEFORE THIS CHANGE, SDL$v $o: $( { env LD_LIBRARY_PATH=/opt/old/lib:/opt/t/lib LVP_TEST_ANY_CARD=1 PROBE_SETTLE=1 $o timeout -k 2 20 /opt/t/probe$v 10; echo "exit $?"; } 2>&1 | grep -E 'CRTC|WRONG|FAIL|NO |gone|RESULT|exit' | tr '\n' ';')"
 done; done
 for v in 2 3; do
   vg "one instance agaca" $v PROBE_ONE=agaca; vg "late window" $v PROBE_LATE=w PROBE_ORDER=vgvg; vg "late quit" $v PROBE_LATE=q PROBE_ORDER=vgvg
-  many "one instance, three sizes" $v PROBE_ONE=abcgab; many "late window" $v PROBE_LATE=w PROBE_ORDER=vgvg; many "late quit" $v PROBE_LATE=q PROBE_ORDER=vgvg
+  many "one instance, three sizes" $v PROBE_ONE=abcgab PROBE_SETTLE=1; many "late window" $v PROBE_LATE=w PROBE_ORDER=vgvg; many "late quit" $v PROBE_LATE=q PROBE_ORDER=vgvg
   vg "ggg" $v PROBE_ORDER=ggg; vg "gvgvg" $v PROBE_ORDER=gvgvg
   vg "ggg turned" $v PROBE_ORDER=ggg THIMSY_PANEL_ROTATION=90
   many "eleven GLES windows" $v PROBE_ORDER=ggggggggggg; many "GLES and Vulkan in turn" $v PROBE_ORDER=gvgvgvgvgvg
