@@ -19,9 +19,9 @@
 //   back_release      Back let go after held (devkeys::backRelease, nano/NanoDeviceKeysRules.h,
 //                     the one copy Android's Nano and padd compile): the rule, and Back through the layer
 // And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
-// tests/traces/players/plan_v1_cases.json through the Router (core/PadPlanV1.h);
-// and the drivers' code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json through the
-// hotkey layer and the mirror.
+// nano/test/fixtures/players/cases.json, the player slots' cases (nano/NanoPadMerge.h, which gammapad and
+// Nano's host tests run as well), through the Router; and the drivers' code families (OA-76 Q10):
+// nano/test/fixtures/padcodes/drivers.json through the hotkey layer and another player's device.
 // Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
 // alone: padd has no HOME key, and hears every edge of every pad. They are counted, not run.
 #include <linux/input.h>
@@ -38,13 +38,14 @@
 #include "NanoDeviceKeysRules.h"
 #include "core/Chords.h"
 #include "core/InputCodes.h"
-#include "core/Mirror.h"
+#include "core/Merger.h"
 #include "core/PadClass.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
 #include "core/Router.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
+#include "slots_host.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/json.h"
 
@@ -462,26 +463,23 @@ TEST(SharedCases, BackRelease) {
     EXPECT_GE(longPress, 1);
 }
 
-// ---- players and Merge Controllers: tests/traces/players/plan_v1_cases.json ----
+// ---- players and Merge Controllers: nano/test/fixtures/players/cases.json ----
 //
-// The cases of the plan before the player slots (core/PadPlanV1.h; the owner56-1 plan's are
-// nano/test/fixtures/players/cases.json, for the Router's move to it), through the daemon's Router:
-// the mirrors it asks the host to make and take away, the pads it merges into Thimsy Gamepad, the
-// numbers it gives and the keys it publishes (sys.thimsy.padd.pads among them). A case's "merge" step
-// is the player's row (persist.gammaos.gamepad.merge_external) and its "assign" step a request in
-// sys.thimsy.padd.assign as Nano's External Controllers sub-section writes it, each applied as a
-// store change wakes the daemon. Every case runs in each display mode, and with none set: merging
-// does not follow it (OA-77 F2). And the player LEDs (controls.md 4.12): after every step each
-// connected pad's LEDs were last asked to show its player, and only the pads whose player changed were
-// asked.
+// The player slots' cases through the daemon's Router: the numbers it gives, the devices it asks the host
+// for, and what it publishes (sys.thimsy.padd.pads, .player.<N>, .merged and the slots file). A case's "merge" step is
+// the player's row (persist.gammaos.gamepad.merge_external) and its "assign" step a request in
+// sys.thimsy.padd.assign as Nano's External Controllers sub-section writes it, each applied as a store
+// change wakes the daemon. A case's id 1 is the built-in controls, which are Thimsy Gamepad here; its key is
+// the pad's own address (uniq). Each case runs in each display mode, and with none set: merging does not
+// follow it (OA-77 F2). And the player LEDs (controls.md 4.12): after every step each pad's LEDs were last
+// asked to show its player, and only the pads whose player changed were asked.
+//
+// Not run here, as the Router cannot be put in that state from outside: the cases with no built-in controls
+// or with ones that come and go, and the plan's own bulk steps (arrive_boot, restore, remember, promote,
+// new_boot), which player_slots_test.cpp reaches through a scan, a restart and a boot. Nano's
+// NanoPadMerge_test runs every case on the plan itself.
 
 namespace {
-
-// tests/traces/players/plan_v1_cases.json: the plan padd still follows (core/PadPlanV1.h).
-std::string playersFile() {
-    const char* d = getenv("THIMSY_PADD_TRACES");
-    return std::string(d ? d : "traces") + "/players/plan_v1_cases.json";
-}
 
 const Value& players() {
     static Value doc;
@@ -489,162 +487,137 @@ const Value& players() {
     if (!loaded) {
         loaded = true;
         std::string text, err;
-        if (!thimsy::readFile(playersFile(), &text) || !thimsy::json::parse(text, &doc, &err)) {
+        if (!thimsy::readFile(fixturesDir() + "/players/cases.json", &text) || !thimsy::json::parse(text, &doc, &err)) {
             doc = Value();
         }
     }
     return doc;
 }
 
-class PlanHost : public RouterHost {
- public:
-    std::vector<std::string> calls;
-    std::map<std::string, std::string> store;
-    std::map<int, int> lit;  // pad id -> the player its LEDs were last asked to show
-    int lightCalls = 0;
+constexpr int kBuiltInCaseId = 1;
 
-    void padEvents(const std::vector<OutEvent>&) override {}
-    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
-    std::string get(const std::string& key) override {
-        auto it = store.find(key);
-        return it == store.end() ? std::string() : it->second;
+bool throughTheRouter(const Value& c) {
+    int n = 0;
+    for (const Value& st : c["steps"].elements()) {
+        const std::string what = st["do"].asString();
+        const bool own = what == "arrive" && st["built_in"].asBool();
+        if (own != (n == 0)) return false;
+        if (own && st["id"].asInt() != kBuiltInCaseId) return false;
+        if (what == "leave" && st["id"].asInt() == kBuiltInCaseId) return false;
+        if (what != "arrive" && what != "leave" && what != "assign" && what != "merge") return false;
+        ++n;
     }
-    void set(const std::string& key, const std::string& value) override { store[key] = value; }
-    void summonTap(int, int, int32_t) override {}
-    bool createMirror(int id, int player, std::string* eventNode) override {
-        calls.push_back("mirror " + std::to_string(id) + " " + std::to_string(player));
-        *eventNode = "event" + std::to_string(id);
-        return true;
-    }
-    void destroyMirror(int id, int player) override {
-        calls.push_back("unmirror " + std::to_string(id) + " " + std::to_string(player));
-    }
-    void mergedChanged(int id, bool on) override {
-        calls.push_back(std::string(on ? "merge " : "unmerge ") + std::to_string(id) + " 1");
-    }
-    void lights(int id, int player) override {
-        lit[id] = player;
-        ++lightCalls;
-    }
-};
-
-NodeInfo padNode(int id) {
-    NodeInfo n;
-    n.name = "Pad " + std::to_string(id);
-    n.bus = BUS_USB;
-    n.vendor = 0x1234;
-    n.product = id;
-    return n;
+    return n > 0;
 }
 
-PadSpec arcSpec() {
-    PadSpec s;
-    std::string err;
-    EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
-    return s;
+padd_test::Pad casePad(int id, const std::string& key) {
+    padd_test::Pad p = padd_test::btPad(key);
+    p.info.name = "Pad " + std::to_string(id);
+    p.info.vendor = 0x1234;
+    p.info.product = id;
+    return p;
 }
 
 }  // namespace
 
 TEST(SharedCases, PlayersThroughTheRouter) {
-    ASSERT_TRUE(players().isObject()) << playersFile();
-    int steps = 0;
+    ASSERT_TRUE(players().isObject()) << fixturesDir() << "/players/cases.json";
+    int steps = 0, cases = 0, left = 0;
     // The display mode Nano's External Display row writes (persist.gammaos.display.mode); none of
     // them may change a step's answer.
     for (const char* mode : {"", "docked", "dual", "mirror"}) {
         for (const Value& c : players()["cases"].elements()) {
+            if (!throughTheRouter(c)) {
+                ++left;
+                continue;
+            }
+            ++cases;
             const std::string name = c["name"].asString();
-            PlanHost host;
-            host.store["persist.gammaos.display.mode"] = mode;
-            Router router(arcSpec(), &host);
-            router.begin(0);  // merge on, as every case starts
-            router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
-            router.padReady("event1", 0);
-            SourceCaps caps;
-            caps.keys = {BTN_SOUTH, BTN_EAST};
+            padd_test::Bench b({{"persist.gammaos.display.mode", mode},
+                                {thimsy::padd::kMergeKey, c["merge"].isNull() || c["merge"].asBool() ? "1" : "0"}});
+            std::map<int, padd_test::Pad> pads;  // by the case's id, which is the host's too
             int n = 0;
             long seq = 0;
-            std::map<int, int> before;  // pad id -> its player before the step
+            std::map<int, int> shown;  // pad id -> the number its LEDs show; one that has to wait keeps it
             for (const Value& st : c["steps"].elements()) {
                 SCOPED_TRACE(name + " (display mode '" + mode + "'), step " + std::to_string(n++));
-                host.calls.clear();
-                host.lightCalls = 0;
+                b.host.lightCalls = 0;
                 const std::string what = st["do"].asString();
                 const int id = static_cast<int>(st["id"].asInt(-1));
-                if (what == "arrive") {
-                    router.padArrived(id, padNode(id), caps, 0);
+                if (what == "arrive" && id != kBuiltInCaseId) {
+                    padd_test::Pad& p = pads[id] = casePad(id, st["key"].asString());
+                    p.id = id;
+                    b.host.pads[id] = &p;
+                    b.router->padArrived(id, p.info, p.caps, 0);
                 } else if (what == "leave") {
-                    router.padLeft(id, 0);
+                    b.router->padLeft(id, 0);
+                    b.host.pads.erase(id);
+                    b.host.lit.erase(id);
+                    pads.erase(id);
+                    shown.erase(id);
                 } else if (what == "merge") {
-                    host.store[thimsy::padd::kMergeKey] = st["on"].asBool() ? "1" : "0";
-                    router.applySettings(0);
+                    b.merge(st["on"].asBool());
                 } else if (what == "assign") {
-                    // Nano names the pad by the handle the pads key gave it.
-                    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(
-                            ++seq, router.handleOf(id), static_cast<int>(st["player"].asInt()));
-                    router.applySettings(0);
-                } else {
-                    ADD_FAILURE() << "unknown step " << what;
+                    // Nano names the pad by the handle padd gave it.
+                    const int handle = id == kBuiltInCaseId ? Router::kBuiltInMember : b.router->handleOf(id);
+                    b.set(thimsy::padd::kAssignKey,
+                          thimsy::padd::assignValue(++seq, handle, static_cast<int>(st["player"].asInt())));
                 }
-                std::vector<std::string> want;
-                for (const Value& w : st["want"].elements()) {
-                    want.push_back(w[0].asString() + " " + std::to_string(w[1].asInt()) + " " +
-                                   std::to_string(w[2].asInt()));
-                }
-                EXPECT_EQ(host.calls, want);
-                // Every connected pad's player, and what the router published for it.
-                std::set<int> mirrored;
-                std::map<int, int> now;
-                std::vector<std::pair<int, int>> places;  // (player, id)
+                std::set<int> taken;
+                std::vector<thimsy::padd::PadPlace> places;
                 int changed = 0;
+                android::padslots::SlotsFile file;
+                ASSERT_TRUE(android::padslots::parseSlotsFile(b.host.slots, file)) << b.host.slots;
+                EXPECT_EQ(file.pads.size(), st["players"].size());
                 for (const Value& p : st["players"].elements()) {
                     const int pid = static_cast<int>(p[0].asInt());
                     const int player = static_cast<int>(p[1].asInt());
-                    EXPECT_EQ(router.playerOf(pid), player) << "pad " << pid;
-                    // Its LEDs show its player, merged (1) or its own number.
-                    EXPECT_EQ(host.lit.count(pid) ? host.lit[pid] : 0, player) << "pad " << pid << "'s LEDs";
-                    now[pid] = player;
-                    places.push_back({player, pid});
-                    auto was = before.find(pid);
-                    if (was == before.end() || was->second != player) ++changed;
-                    if (player == Players::kBuiltIn) continue;
-                    mirrored.insert(player);
-                    if (player <= kMaxPublishedPlayers) {
-                        EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(player)),
-                                  playerValue("event" + std::to_string(pid), 0x1234, pid, "Pad " + std::to_string(pid)));
+                    const int handle = pid == kBuiltInCaseId ? Router::kBuiltInMember : b.router->handleOf(pid);
+                    for (const android::padslots::SlotPadLine& l : file.pads) {
+                        if (l.memberId != handle) continue;
+                        EXPECT_EQ(l.player, player) << "pad " << pid;
+                        EXPECT_EQ(l.manual, p[2].asInt() != 0) << "pad " << pid;
+                        EXPECT_EQ(l.waiting, player == 0) << "pad " << pid;
+                        EXPECT_EQ(l.builtIn, pid == kBuiltInCaseId) << "pad " << pid;
                     }
+                    if (pid == kBuiltInCaseId) continue;
+                    EXPECT_EQ(b.router->playerOf(pid), player) << "pad " << pid;
+                    // Its LEDs show its player, merged (1) or its own number; waiting, nothing new.
+                    EXPECT_TRUE(player == 0 || (b.host.lit.count(pid) && b.host.lit[pid] == player)) << "pad " << pid;
+                    if (player > 0) places.push_back({handle, player});
+                    if (player > 0 && shown[pid] != player) ++changed;
+                    if (player > 0) shown[pid] = player;
+                    if (player > 1) taken.insert(player);
                 }
+                // On the home a player has a device while it has a pad.
+                EXPECT_EQ(b.host.devices, taken);
                 for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
-                    if (!mirrored.count(k)) {
-                        EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
-                    }
+                    EXPECT_EQ(b.host.get(kPlayerKeyPrefix + std::to_string(k)),
+                              taken.count(k) ? playerValue("event" + std::to_string(20 + k), kVendor, kPadProduct,
+                                                           "Thimsy Player " + std::to_string(k))
+                                             : std::string())
+                        << k;
                 }
                 // sys.thimsy.padd.pads: "<handle>:<player>", lowest player first, for Nano's sub-section.
-                std::sort(places.begin(), places.end());
-                std::string pads;
-                for (const auto& pl : places) {
-                    const int handle = router.handleOf(pl.second);
-                    EXPECT_GE(handle, 0) << "pad " << pl.second;
-                    pads += (pads.empty() ? "" : " ") + std::to_string(handle) + ":" + std::to_string(pl.first);
-                }
-                EXPECT_EQ(host.get(thimsy::padd::kPadsKey), pads);
+                std::sort(places.begin(), places.end(),
+                          [](const thimsy::padd::PadPlace& x, const thimsy::padd::PadPlace& y) {
+                              return std::make_pair(x.player, x.id) < std::make_pair(y.player, y.id);
+                          });
+                EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), thimsy::padd::padsValue(places));
                 // Only the pads whose player changed were lit (a pad gone is not).
-                EXPECT_EQ(host.lightCalls, changed);
-                // A pad that left and comes back is a new arrival: its LEDs are asked again.
-                for (const auto& b : before) {
-                    if (!now.count(b.first)) host.lit.erase(b.first);
-                }
-                before = now;
+                EXPECT_EQ(b.host.lightCalls, changed);
                 const int merged = static_cast<int>(st["merged"].asInt(-1));
-                EXPECT_EQ(router.mergedPad() ? *router.mergedPad() : -1, merged);
-                EXPECT_EQ(host.get(thimsy::padd::kMergedKey),
+                EXPECT_EQ(b.router->mergedPad() ? *b.router->mergedPad() : -1, merged);
+                EXPECT_EQ(b.host.get(thimsy::padd::kMergedKey),
                           merged < 0 ? std::string()
                                      : playerValue("", 0x1234, merged, "Pad " + std::to_string(merged)));
                 ++steps;
             }
         }
     }
-    EXPECT_GE(steps, 400);
+    EXPECT_GE(steps, 1000);
+    EXPECT_GE(cases, 4 * 39);
+    EXPECT_LE(left, 4 * 9);  // a new case padd cannot run is looked at, not lost
 }
 
 // The one Merge Controllers key and its default (on), as padd reads it before any pad is placed; the
@@ -653,78 +626,55 @@ TEST(SharedCases, PlayersThroughTheRouter) {
 TEST(SharedCases, TheMergeKey) {
     int run = 0;
     for (const Value& c : players()["merge_on"].elements()) {
-        PlanHost host;
-        host.store[thimsy::padd::kMergeKey] = c["value"].asString();
-        host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();
-        Router router(arcSpec(), &host);
-        router.begin(0);
-        EXPECT_EQ(router.merging(), c["want"].asBool()) << c["value"].asString();
+        padd_test::Bench b({{thimsy::padd::kMergeKey, c["value"].asString()},
+                            {"persist.gammaos.gamepad.merge", c["old_value"].asString()}});
+        EXPECT_EQ(b.router->merging(), c["want"].asBool()) << c["value"].asString();
         ++run;
     }
     EXPECT_GE(run, 10);
-    PlanHost host;
-    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, 0, 2);
-    Router router(arcSpec(), &host);
-    router.begin(0);
-    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
-    router.padReady("event1", 0);
-    SourceCaps caps;
-    caps.keys = {BTN_SOUTH, BTN_EAST};
-    router.padArrived(0, padNode(0), caps, 0);
-    router.padArrived(1, padNode(1), caps, 0);
-    router.applySettings(0);
-    EXPECT_EQ(router.playerOf(0), 1);
-    EXPECT_EQ(router.playerOf(1), 2);
-    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 1:2");
+    padd_test::Bench b({{thimsy::padd::kAssignKey, thimsy::padd::assignValue(1, 2, 9)}});
+    padd_test::Pad x = casePad(5, "aa"), y = casePad(6, "bb");
+    b.plug(&x);
+    b.plug(&y);
+    b.router->applySettings(0);
+    EXPECT_EQ(b.router->playerOf(x.id), 1);
+    EXPECT_EQ(b.router->playerOf(y.id), 2);
+    EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), "2:1 3:2");
 }
 
 // A pad's handle in sys.thimsy.padd.pads is never given again while padd runs: a pad that comes in
-// the id (the daemon's mirror slot) another pad left gets a new one, so Nano's request for the pad
-// that went, written before it saw the change, moves nobody. A padd started later gives other
-// handles than one started at boot.
+// the id (the daemon's place) another pad left gets a new one, so Nano's request for the pad that went,
+// written before it saw the change, moves nobody. A padd started later gives other handles than one
+// started at boot.
 TEST(SharedCases, AHandleIsNeverReused) {
-    PlanHost host;
-    Router router(arcSpec(), &host);
-    router.begin(0);
-    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
-    router.padReady("event1", 0);
-    SourceCaps caps;
-    caps.keys = {BTN_SOUTH, BTN_EAST};
-    router.padArrived(0, padNode(0), caps, 0);
-    router.padArrived(1, padNode(1), caps, 0);
-    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 1:2");
-    const int gone = router.handleOf(1);
-    // Pad 1 leaves and another pad comes in its id: a new handle, and the lowest free number, 2.
-    router.padLeft(1, 0);
-    EXPECT_EQ(router.handleOf(1), -1);
-    router.padArrived(1, padNode(1), caps, 0);
-    EXPECT_NE(router.handleOf(1), gone);
-    EXPECT_EQ(router.handleOf(1), 2);
-    EXPECT_EQ(router.playerOf(1), 2);
-    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 2:2");
+    padd_test::Bench b;
+    padd_test::Pad x = casePad(5, "aa"), y = casePad(6, "bb"), z = casePad(7, "cc");
+    b.plug(&x);
+    b.plug(&y);
+    EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), "2:1 3:2");
+    const int id = y.id, gone = b.router->handleOf(y.id);
+    b.unplug(&y);
+    EXPECT_EQ(b.router->handleOf(id), -1);
+    b.plug(&z);  // another pad in its id, and the lowest free number
+    EXPECT_EQ(z.id, id);
+    EXPECT_NE(b.router->handleOf(z.id), gone);
+    EXPECT_EQ(b.router->playerOf(z.id), 2);
+    EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), "2:1 4:2");
     // The request Nano wrote for the pad that went (to player 1): nothing changes.
-    host.calls.clear();
-    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, gone, 1);
-    router.applySettings(0);
-    EXPECT_TRUE(host.calls.empty());
-    EXPECT_EQ(router.playerOf(0), 1);
-    EXPECT_EQ(router.playerOf(1), 2);
-    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 2:2");
-    // The same request for the new pad's handle swaps the two.
-    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(2, router.handleOf(1), 1);
-    router.applySettings(0);
-    EXPECT_EQ(router.playerOf(1), 1);
-    EXPECT_EQ(router.playerOf(0), 2);
-    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "2:1 0:2");
+    b.host.clear();
+    b.set(thimsy::padd::kAssignKey, thimsy::padd::assignValue(1, gone, 1));
+    EXPECT_TRUE(b.host.calls.empty());
+    EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), "2:1 4:2");
+    // The same request with the new pad's handle: the two share player 1.
+    b.set(thimsy::padd::kAssignKey, thimsy::padd::assignValue(2, b.router->handleOf(z.id), 1));
+    EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), "2:1 4:1");
     // A padd started 5 s after boot: its handles start at 5000.
-    PlanHost later;
-    Router again(arcSpec(), &later);
-    again.begin(5000000000LL);
-    again.attachPad(std::vector<std::optional<SourceCaps>>(again.spec().sources.size()));
-    again.padReady("event1", 0);
-    again.padArrived(0, padNode(0), caps, 0);
-    EXPECT_EQ(again.handleOf(0), 5000);
-    EXPECT_EQ(later.get(thimsy::padd::kPadsKey), "5000:1");
+    padd_test::Bench later({}, /*start=*/false);
+    later.run(5000);
+    padd_test::Pad w = casePad(8, "dd");
+    later.plug(&w);
+    EXPECT_EQ(later.router->handleOf(w.id), 5000);
+    EXPECT_EQ(later.host.get(thimsy::padd::kPadsKey), "5000:1");
 }
 
 // ---- code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json ----
@@ -758,10 +708,13 @@ Phys positionNamed(const std::string& name) {
 
 // Every driver row through padd: its node's family (core/PadClass.h's padCodesOf), the hotkey layer
 // finding each of its buttons at its position (the Button Map Button set to that position, the Home
-// button its function button), and its mirror's ABXY Swap moving each face button to the code of the
-// position it swaps with, in its own codes.
+// button its function button), and Thimsy Gamepad, with the pad merged in and ABXY Swap on, sending each
+// face button as the position it swaps with, in gamepad.rst's codes.
 TEST(SharedCases, EveryDriversButtonsByPosition) {
     ASSERT_TRUE(drivers().isObject()) << fixturesDir() << "/padcodes/drivers.json";
+    PadSpec arc;
+    std::string err;
+    ASSERT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &arc, &err)) << err;
     int rows = 0;
     for (const Value& row : drivers()["rows"].elements()) {
         const std::string id = row["id"].asString();
@@ -811,27 +764,36 @@ TEST(SharedCases, EveryDriversButtonsByPosition) {
             EXPECT_EQ(fmt(shared[0]), "summon 3");
             EXPECT_EQ(shared[0].controller, 2);
         }
-        // Its mirror under ABXY Swap.
+        // Merged into player 1 under ABXY Swap.
         SourceCaps caps;
         for (const Value& k : row["keys"].elements()) caps.keys.insert(static_cast<uint16_t>(k.asInt()));
+        Merger one(arc, std::vector<std::optional<SourceCaps>>(arc.sources.size()), /*mergeRoom=*/true);
+        Merger m(one.layout());
+        m.setFaceTag(kTagXbox);
+        const int member = m.attachMember(caps, kTagXbox, fam);
+        std::vector<OutEvent> out;
+        m.setSwap(true, &out);
         for (Phys p : {Phys::South, Phys::East, Phys::North, Phys::West}) {
             const Phys to = android::bmap::swappedPhys(p);
-            if (!codes.count(p) || !codes.count(to)) continue;
-            Mirror m(caps, kTagXbox, fam);
-            std::vector<OutEvent> out;
-            m.setSwap(true, &out);
-            SourceEvent e;
-            e.type = EV_KEY;
-            e.code = codes[p];
-            e.value = 1;
-            m.process(e, &out);
-            e.type = EV_SYN;
-            e.code = SYN_REPORT;
-            e.value = 0;
-            m.process(e, &out);
-            EXPECT_EQ(padd_test::fmt(out),
-                      (padd_test::Strings{"pad MSC_SERIAL 2", "pad " + eventCodeName(EV_KEY, codes[to]) + " 1",
-                                          "pad SYN_REPORT 0"}));
+            if (!codes.count(p)) continue;
+            for (int32_t v : {1, 0}) {
+                out.clear();
+                SourceEvent e;
+                e.source = member;
+                e.type = EV_KEY;
+                e.code = codes[p];
+                e.value = v;
+                m.process(e, &out);
+                e.type = EV_SYN;
+                e.code = SYN_REPORT;
+                e.value = 0;
+                m.process(e, &out);
+                const uint16_t want = static_cast<uint16_t>(android::bmap::standardEvdevOf(to));
+                EXPECT_EQ(padd_test::fmt(out),
+                          (padd_test::Strings{"pad MSC_SERIAL 2",
+                                              "pad " + eventCodeName(EV_KEY, want) + " " + std::to_string(v),
+                                              "pad SYN_REPORT 0"}));
+            }
         }
         ++rows;
     }

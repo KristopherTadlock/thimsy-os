@@ -206,7 +206,7 @@ TEST(TriggerGate, ReleaseKeysLetsGoAndStaysQuietUntilAPull) {
 TEST(TriggerGate, AnAdoptedTriggerCountsAsHeldFromBefore) {
     TriggerGate g = xpad();
     chord(g, true);
-    g.adopt(kRight, 200);  // the mirror took the pad with R2 held, a chord already on
+    g.adopt(kRight, 200);  // the device took the pad with R2 held, a chord already on
     EXPECT_EQ(g.output(kRight), 200);
     EXPECT_FALSE(g.syntheticDown(kRight));  // unseen by the hook
     std::vector<KeyEdge> edges;

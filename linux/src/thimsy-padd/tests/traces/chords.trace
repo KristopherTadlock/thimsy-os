@@ -1,9 +1,10 @@
 # The hotkey layer (docs/linux/controls.md 6; overlay.md 5.2 and 5.3) on the ARC, whose function
-# button is adc-keys-home's key (BTN_MODE on the pad), with an external pad mirrored as player 2.
+# button is adc-keys-home's key (BTN_MODE on the pad), with an external pad as player 2, which
+# has none of it (OA-85): its buttons are the game's, and its guide button is sent nowhere.
 # On the home nothing is withheld. Over a game ("game 1") the function button and every key pressed
 # with it never reach the game; what the layer does is printed as "chord" lines.
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
-# Merge Controllers off (it is on by default, OA-77), so the external pad keeps a mirror of its own.
+# Merge Controllers off (it is on by default, OA-77), so the external pad is player 2.
 set persist.gammaos.gamepad.merge_external=0
 # Nano's menu reaches the game (sys.thimsy.overlay.path, overlay.md 4.5): the summons below open it.
 # Without it the tap asks for the game's own menu instead (chords-nostage.trace).
@@ -38,7 +39,8 @@ caps event7 abs ABS_HAT0Y -1 1
 650 event2 EV_SYN SYN_REPORT 0
 700 event3 EV_KEY BTN_BACK 0
 700 event3 EV_SYN SYN_REPORT 0
-# The function button on the built-in pad, Start on the external pad: Applications, from player 2.
+# The function button on the built-in pad, Start on player 2's pad: its game's Start, and no Applications.
+# The tap that follows is player 1's own: the Quick Menu.
 800 event3 EV_KEY BTN_BACK 1
 800 event3 EV_SYN SYN_REPORT 0
 900 event7 EV_KEY BTN_START 1
@@ -59,7 +61,7 @@ caps event7 abs ABS_HAT0Y -1 1
 1400 event3 EV_KEY BTN_BACK 0
 1400 event3 EV_SYN SYN_REPORT 0
 1450 swap 0
-# The external pad's guide button held 3 s on its own: quit. Its release opens nothing.
+# Player 2's guide button held 3 s on its own: nothing, on its device either.
 1500 event7 EV_KEY BTN_MODE 1
 1500 event7 EV_SYN SYN_REPORT 0
 4600 event7 EV_KEY BTN_MODE 0
@@ -87,7 +89,7 @@ caps event7 abs ABS_HAT0Y -1 1
 9300 event2 EV_SYN SYN_REPORT 0
 9310 event2 EV_KEY BTN_START 0
 9310 event2 EV_SYN SYN_REPORT 0
-# Start on one pad and Select on another is no combo: R1 reaches the game.
+# Start on player 1's pad and Select on player 2's is no combo: R1 reaches the game.
 9400 event2 EV_KEY BTN_START 1
 9400 event2 EV_SYN SYN_REPORT 0
 9450 event7 EV_KEY BTN_SELECT 1

@@ -21,8 +21,8 @@
 //     after the wake too, so the game never sees half a press. Sticks and the rest are dropped while
 //     armed and come back with their next move.
 //
-// Pure: events in, a verdict out. The Router asks for each source event, before the merger or a
-// mirror sees it.
+// Pure: events in, a verdict out. The Router asks for each source event, before a
+// merger sees it.
 #pragma once
 
 #include <cstdint>
@@ -37,7 +37,7 @@ namespace padd {
 class DockWake {
  public:
     enum class Verdict {
-        Pass,     // the merger or the mirror takes it as usual
+        Pass,     // the merger takes it as usual
         Drop,     // nobody sees it
         Wake,     // nobody sees it, and the session's "wake" is asked for now
     };

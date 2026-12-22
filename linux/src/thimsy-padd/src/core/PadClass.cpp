@@ -80,11 +80,10 @@ Classified classifyNode(const NodeClassInput& n, const std::vector<std::string>&
         c.why = "a virtual device (uinput: padd's own, a port's)";
         return c;
     }
-    // A mirror keeps its pad's bus (USB, Bluetooth), so when the path test cannot tell (realpath
-    // failed, an odd sysfs layout) its phys still does: padd never takes its own mirror.
+    // Whatever the bus and the path test say, padd never takes a device of its own.
     if (n.phys.compare(0, std::string(kPhysPrefix).size(), kPhysPrefix) == 0) {
-        c.reason = IgnoreReason::OwnMirror;
-        c.why = "padd's own mirror (its phys starts with thimsy-padd/)";
+        c.reason = IgnoreReason::OwnDevice;
+        c.why = "padd's own device (its phys starts with thimsy-padd/)";
         return c;
     }
     if (n.props.count(INPUT_PROP_ACCELEROMETER)) {
@@ -121,13 +120,6 @@ PadCodes padCodesOf(const NodeInfo& node) {
     return android::bmap::padCodesFor(node.bus, node.vendor, node.product, node.driver, node.phys);
 }
 
-std::string mirrorPhys(int player, const std::string& padPhys, PadCodes codes) {
-    std::string p = std::string(kPhysPrefix) + "p" + std::to_string(player);
-    const std::string token = android::bmap::padCodesToken(codes);
-    if (!token.empty()) p += "/" + token;
-    if (!padPhys.empty()) p += "/" + padPhys;
-    if (p.size() > 63) p.resize(63);
-    return p;
-}
+std::string playerPhys(int player) { return std::string(kPhysPrefix) + "p" + std::to_string(player); }
 
 }  // namespace padd

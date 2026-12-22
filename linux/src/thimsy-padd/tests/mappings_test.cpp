@@ -210,3 +210,17 @@ TEST(Mappings, Mupen64plusThimsySectionNamesTheIntendedCodes) {
     EXPECT_EQ(number("Y Axis", "axis"), a.at(ABS_Y));
     EXPECT_NE(text.find("DPad U = \"hat(0 Up)\""), std::string::npos);
 }
+
+// Players 2 to 16 share Thimsy Gamepad's identity, so SDL's one line is every player's; RetroArch finds its
+// autoconfig by name, so each has a file, the same but for the name.
+TEST(Mappings, EveryPlayersRetroArchFile) {
+    const std::string one = retroarchAutoconfig(arc());
+    EXPECT_NE(one.find("input_device = \"Thimsy Gamepad\"\n"), std::string::npos) << one;
+    std::string three = retroarchAutoconfig(arc(), playerDeviceName(3));
+    const size_t at = three.find("Thimsy Player 3");
+    ASSERT_NE(at, std::string::npos) << three;
+    for (size_t i = at; i != std::string::npos; i = three.find("Thimsy Player 3")) {
+        three.replace(i, std::string("Thimsy Player 3").size(), "Thimsy Gamepad");
+    }
+    EXPECT_EQ(three, one);
+}

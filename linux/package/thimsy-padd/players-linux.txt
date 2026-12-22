@@ -1,0 +1,8 @@
+# How many players the programs with no Android app of their own get on Thimsy Base (docs/linux/controls.md 4;
+# DECISIONS.md OA-85): the names Nano launches an app definition by, "emu:<mods/emulators id>". The
+# emulators' own rows are Android's (mods/gammapad/players.txt), which this file is appended to in the
+# image. A port, or any other program with no row, gets 16.
+# package or runner                          limit  options
+emu:joey64-app                               4      standby=4  # Joey64's library: the games started there
+emu:portmaster-gui                           1      menu
+emu:cog                                      1      menu       # the browser

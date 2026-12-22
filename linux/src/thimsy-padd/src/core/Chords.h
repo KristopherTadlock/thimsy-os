@@ -26,10 +26,9 @@
 // ThimsyHotkeyController (function + Start, the Button Map Button, the Quit Game Button's 1 s),
 // which both are held to through nano/test/fixtures/devkeys/cases.json's "chords" section.
 //
-// Its input is every padd device's key edges (Merger's and each Mirror's KeyHook), before ABXY Swap
-// and before withholding, each with its controller: kBuiltIn for Thimsy Gamepad (all built-in
-// source nodes count as one controller, as Android's nanoComboController does), the player number
-// for a mirror. It acts only while a game runs or the menu is shown. A game runs while the stage's
+// Its input is Thimsy Gamepad's key edges (its Merger's KeyHook), before ABXY Swap and before
+// withholding, with the controller kBuiltIn: all of player 1's pads count as one controller, as Android's
+// nanoComboController has them. Players 2 to 16 never reach it (core/Router.h). It acts only while a game runs or the menu is shown. A game runs while the stage's
 // pid is set (sys.thimsy.stage.pid, setGameRunning), or, with no stage, while the session's game pid
 // is (sys.thimsy.game.pid, ChordConfig::gameWithoutStage: C-7a). On the home nothing is withheld, so
 // Nano's own chords work as today. The menu shown with no game (intercept left on after the stage
@@ -231,8 +230,8 @@ class Chords {
     // change of fnUsed while the function button is held counts as a chord. A change of
     // gameWithoutStage that changes whether a game runs forgets every chord and timer.
     void setConfig(const ChordConfig& config);
-    // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf for a
-    // mirror's pad). Unset, and kBuiltIn (Thimsy Gamepad, whose merged pad Merger already gives by
+    // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf). Unset, and
+    // kBuiltIn (Thimsy Gamepad, whose external pads Merger already gives by
     // position): gamepad.rst's. Set it before the controller's first keys; controllerGone forgets it.
     void setControllerCodes(int controller, android::bmap::PadCodes codes);
     const ChordConfig& config() const { return cfg_; }
@@ -247,11 +246,11 @@ class Chords {
     // presses to keep from that device; the caller keeps their releases too. Runs tick() first.
     std::set<uint16_t> keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
                             std::vector<ChordAction>* out);
-    // The controller went away: forgets it. Call it before the device reports its releases (a
-    // Mirror's drop), so they count as the pad going, not as keys let go.
+    // The controller went away: forgets it. Call it before the device reports its
+    // releases, so they count as the pad going, not as keys let go.
     void controllerGone(int controller);
-    // Some of a controller's keys went without being let go (codes: the device's own): the merged pad
-    // left Thimsy Gamepad (unplugged, or moved to its own mirror) while the built-in controls stay.
+    // Some of a controller's keys went without being let go (codes: the device's own): an external pad
+    // left Thimsy Gamepad (unplugged, or another player's now) while the built-in controls stay.
     // Forgets them as controllerGone forgets a whole controller: a function button among them is no
     // tap, and a hold it started ends.
     void keysGone(int controller, const std::set<uint16_t>& codes);
@@ -266,7 +265,7 @@ class Chords {
     // Hotkeys on, and either a function button held and the system's (Toolbox's switch), or
     // the hotkey combo armed with Controller Bindings on. Android's triggerChordAllowed
     // exactly: Controller Bindings gates the combo's block, not the function button's. The
-    // Router tells every Merger and Mirror when this changes (core/TriggerGate.h).
+    // Router tells player 1's Merger when this changes (core/TriggerGate.h).
     bool triggerChord() const;
     // The function button's state last sent (a Function action), tests.
     bool functionShown() const { return fnShown_; }

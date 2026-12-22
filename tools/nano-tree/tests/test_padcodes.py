@@ -3,7 +3,7 @@ before any build runs the C++.
 
 nano/NanoPadStandard.h holds one table of codes per family (gamepad.rst's Standard, xpad's XInput, the
 Xbox One S pad's first Bluetooth firmware) and padCodesFor, which picks a pad's family. thimsy-padd's
-hotkey layer, mirrors and merged pad, and Nano's NanoAbxy.h, read every pad's top and left buttons by
+hotkey layer and every player's pads, and Nano's NanoAbxy.h, read every pad's top and left buttons by
 it. Its shared rows, nano/test/fixtures/padcodes/drivers.json, are run by Nano's NanoPadStandard_test
 and padd's shared_cases_test. This file checks what those cannot while builds are paused (OA-36):
 
@@ -13,8 +13,8 @@ and padd's shared_cases_test. This file checks what those cannot while builds ar
 - every row's SDL fields resolve, through SDL's Linux button numbering, to the codes the row gives
   (SDL_GameControllerDB's lines for those GUIDs, read 2026-12-01);
 - the header's tables and padCodesFor say what the rows say (the rule written out once more here);
-- padd and Nano use the families where they read codes (the mirror's swap, the hotkey layer, the
-  merged pad, the tap's pad record, NanoAbxy's reading).
+- padd and Nano use the families where they read codes (the hotkey layer, the routes of
+  every player's pads, the tap's pad record, NanoAbxy's reading).
 
 Fork-only: it never gates an Android build. Run with
 
@@ -335,15 +335,12 @@ class PadCodesTest(unittest.TestCase):
 
     def test_padd_and_nano_read_by_family(self):
         # Each reader goes through the shared family tables (by name, so a harmless refactor of the
-        # call around them does not fail this): padd's hotkey layer, mirror, merger, router, daemon
-        # and uinput phys; Nano's Linux input policy and NanoAbxy.
+        # call around them does not fail this): padd's hotkey layer, merger and router;
+        # Nano's Linux input policy and NanoAbxy.
         uses = {
             os.path.join(PADD, "src", "core", "Chords.cpp"): [r"\btoStandard\("],
-            os.path.join(PADD, "src", "core", "Mirror.cpp"): [r"\bevdevOf\(codes_", r"\bisFaceCode\(codes_"],
             os.path.join(PADD, "src", "core", "Merger.cpp"): [r"\bphysOf\(codes"],
-            os.path.join(PADD, "src", "core", "Router.cpp"): [r"\bsetControllerCodes\(", r"\bpadCodesOf\("],
-            os.path.join(PADD, "src", "main.cpp"): [r"\bpadCodesOf\("],
-            os.path.join(PADD, "src", "io", "UinputSink.cpp"): [r"\bmirrorPhys\([^;]*\bpadCodesOf\("],
+            os.path.join(PADD, "src", "core", "Router.cpp"): [r"\battachMember\([^;]*\bpadCodesOf\("],
             os.path.join(NANO, "platform", "linux", "InputPolicy.cpp"): [r"\bpadCodesFromNumber\("],
             ABXY: [r'#include "NanoPadStandard\.h"', r"\btoStandard\(", r"\bunswapWith\("],
         }

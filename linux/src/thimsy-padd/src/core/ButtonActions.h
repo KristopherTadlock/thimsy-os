@@ -25,8 +25,8 @@
 //   out as the stored code says, past the swap and the remap, so the game gets the button the editor
 //   read. Android's side of this is not in the tree (gammapad's rule reader): that it matches the
 //   code its virtual pad sends, which is what the editor stores there too, is this file's reading.
-// - Every pad's buttons are covered, as gammapad's one merged pad covers every pad on Android: each
-//   controller (Chords' numbering: Thimsy Gamepad, or a mirror's player) has its own presses. A button
+// - Player 1's buttons are covered, from every pad of player 1's (Thimsy Gamepad); no other player's reach
+//   this layer (core/Router.h). A button
 //   with a rule is kept from the game (withheld), press and release, while the actions act. An L2/R2
 //   rule on a pad whose triggers are axes only acts on the device's synthetic key (core/TriggerGate.h),
 //   at half travel, and the device holds that trigger axis at rest until it falls below three eighths.
@@ -93,8 +93,7 @@ class ButtonActions {
     void readRules(const Getter& get, const std::string& definition);
     const std::map<int, android::padactions::Rule>& rules() const { return rules_; }
 
-    // A controller's code family (Thimsy Gamepad: gamepad.rst, the default); a mirror's before its
-    // first keys.
+    // A controller's code family (Thimsy Gamepad: gamepad.rst, the default), before its first keys.
     void setControllerCodes(int controller, android::bmap::PadCodes codes) { codes_[controller] = codes; }
     android::bmap::PadCodes codesOf(int controller) const;
     // An edge's code in gammapad's space, and a gammapad-space gamepad button in the controller's codes.
