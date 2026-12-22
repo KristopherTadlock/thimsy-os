@@ -244,7 +244,7 @@ class AppState extends ChangeNotifier {
 
   List<DeviceInfo> get visibleDevices => [
     for (final d in catalog?.devices ?? const <DeviceInfo>[])
-      if (!worksHereOnly || d.worksOn(host)) d,
+      if (!worksHereOnly || (d.supported && d.worksOn(host))) d,
   ];
 
   /// Build and export only (this computer can't flash the device).
@@ -303,6 +303,10 @@ class AppState extends ChangeNotifier {
       imageSource == ImageSource.download || importFiles.isNotEmpty;
   bool deleteDownloads = false;
   SpaceInfo? space;
+
+  /// Bumped by each [checkSpace], and when the device, profile or workspace
+  /// changes: only the latest check writes the three below.
+  int _spaceGen = 0;
   bool spaceChecking = false;
   Object? spaceError;
   Timer? _spaceDebounce;
@@ -398,15 +402,17 @@ class AppState extends ChangeNotifier {
   /// preparation still needed itself, and reports any problem).
   bool get imagePreparing => preparingCurrent && prepareRun.running;
 
-  /// A build, unlock or install is running (or waiting to start): the
-  /// selection and the step rail are locked until it ends.
+  /// A build, unlock or install is running (or waiting to start), or space
+  /// is being freed: the selection and the step rail are locked until it
+  /// ends.
   bool get busy =>
       buildRun.running ||
       flashRun.running ||
       unlockRun.running ||
       cardRun.running ||
       storageRun.running ||
-      preseedBusy;
+      preseedBusy ||
+      cleanBusy;
 
   /// Set by [shutdown]: the app is closing, nothing new starts.
   bool _shutDown = false;
@@ -533,6 +539,10 @@ class AppState extends ChangeNotifier {
   bool preseedForce = false;
   bool preseedBusy = false;
   Future<void>? _preseedFuture;
+
+  /// How long closing the app waits for a preseed (one small file) before it
+  /// gives up on a card that no longer answers.
+  static const preseedCloseWait = Duration(seconds: 10);
   ResultEvent? preseedResult;
   ErrorEvent? preseedError;
   String? preseedLogPath;
@@ -603,7 +613,8 @@ class AppState extends ChangeNotifier {
     try {
       catalog = await engine.catalog();
     } catch (e) {
-      catalogError = e;
+      // A failed reload (for another language) keeps the list on screen.
+      if (catalog == null) catalogError = e;
     }
     notifyListeners();
   }
@@ -697,9 +708,13 @@ class AppState extends ChangeNotifier {
       error = e;
     }
     if (gen != _plansGen || deviceId != d) return;
-    plans
-      ..clear()
-      ..addAll(loaded);
+    // A failed reload keeps this device's plans: steps past Profile need
+    // the chosen one.
+    if (error == null || plans.isEmpty) {
+      plans
+        ..clear()
+        ..addAll(loaded);
+    }
     planError = error;
     if (error == null) {
       profileId ??= cat.profiles
@@ -733,8 +748,9 @@ class AppState extends ChangeNotifier {
   }
 
   void setWorkspace(String v) {
+    if (v.trim() != workspace.trim()) cleanItems = null;
     workspace = v;
-    space = null;
+    _dropSpace();
     notifyListeners();
     _spaceDebounce?.cancel();
     if (v.trim().isEmpty) return;
@@ -750,35 +766,40 @@ class AppState extends ChangeNotifier {
     if (workspace.trim().isNotEmpty) checkSpace();
   }
 
+  /// Forgets the last space check, and ignores one still running.
+  void _dropSpace() {
+    _spaceGen++;
+    space = null;
+    spaceChecking = false;
+    spaceError = null;
+  }
+
   /// Runs `space` for the current workspace. Returns null on failure.
   Future<SpaceInfo?> checkSpace() async {
     final d = deviceId, p = profileId, w = workspace.trim();
     if (d == null || p == null || w.isEmpty) return null;
+    final gen = ++_spaceGen;
     spaceChecking = true;
     spaceError = null;
     notifyListeners();
     try {
-      final picked = imports;
       final info = await engine.space(
         device: d,
         profile: p,
         workspace: w,
-        imports: picked,
+        imports: imports,
         deleteDownloads: deleteDownloads,
       );
-      if (workspace.trim() == w &&
-          deviceId == d &&
-          profileId == p &&
-          identical(imports, picked)) {
-        space = info;
-      }
+      if (gen == _spaceGen) space = info;
       return info;
     } catch (e) {
-      spaceError = e;
+      if (gen == _spaceGen) spaceError = e;
       return null;
     } finally {
-      spaceChecking = false;
-      notifyListeners();
+      if (gen == _spaceGen) {
+        spaceChecking = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1434,7 +1455,8 @@ class AppState extends ChangeNotifier {
 
   /// The app is closing: stops the install, build and unlock (waiting for
   /// each engine to be told) and the device watch, and starts nothing new.
-  /// Safe to call more than once.
+  /// A preseed is given [preseedCloseWait] to finish. Safe to call more than
+  /// once.
   Future<void> shutdown() async {
     _shutDown = true;
     _spaceDebounce?.cancel();
@@ -1445,31 +1467,38 @@ class AppState extends ChangeNotifier {
       _cardHandle,
       _storageHandle,
     ];
+    final preseed = _preseedFuture?.timeout(preseedCloseWait, onTimeout: () {});
     await Future.wait([
       for (final h in handles)
         if (h != null) h.cancel(),
       stopDetect(),
       _cancelPrepare(),
-      ?_preseedFuture,
+      ?preseed,
     ]);
   }
 
   /// Lists what can be removed (`clean --dry-run`). Clears the last
   /// clean's result unless [keepResult].
   Future<void> loadCleanItems({bool keepResult = false}) async {
-    if (workspace.trim().isEmpty) return;
+    final w = workspace.trim();
+    if (w.isEmpty) return;
     if (!keepResult) {
       freedBytes = null;
       cleanError = null;
       cleanRun.reset();
     }
+    var items = const <CleanItem>[];
+    ErrorEvent? error;
     try {
-      final r = await engine.clean(workspace: workspace.trim(), dryRun: true);
-      cleanItems = CleanItem.listFrom(r);
+      final r = await engine.clean(workspace: w, dryRun: true);
+      items = CleanItem.listFrom(r);
     } on EngineException catch (e) {
-      cleanItems = const [];
-      cleanError ??= e.event;
+      error = e.event;
     }
+    // Another folder was chosen meanwhile: this isn't its list.
+    if (workspace.trim() != w) return;
+    cleanItems = items;
+    cleanError ??= error;
     notifyListeners();
   }
 
@@ -1483,7 +1512,7 @@ class AppState extends ChangeNotifier {
   /// lists again. True when the engine removed them; otherwise
   /// [cleanError] says why and [freedBytes] is null.
   Future<bool> cleanPaths(List<String> paths) async {
-    if (cleanBusy || workspace.trim().isEmpty || paths.isEmpty) return false;
+    if (busy || workspace.trim().isEmpty || paths.isEmpty) return false;
     cleanBusy = true;
     cleanError = null;
     freedBytes = null;
@@ -1741,7 +1770,7 @@ class AppState extends ChangeNotifier {
     if (s.index <= WizardStep.build.index) {
       buildRun.reset();
       _builtDevice = _builtProfile = null;
-      space = null;
+      _dropSpace();
     }
     backedUp = false;
     unlockConfirmed = false;

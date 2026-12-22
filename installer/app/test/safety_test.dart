@@ -66,6 +66,37 @@ class ControlledEngine extends FakeEngine {
   /// Per device: `resolve` waits for it.
   final Map<String, Completer<void>> resolveGates = {};
 
+  /// `catalog` and `resolve` fail.
+  bool broken = false;
+  static const _brokenError = EngineException(
+    ErrorEvent(code: 'internal', message: 'the engine is broken'),
+  );
+
+  /// When set, `preseed` waits for it.
+  Completer<void>? preseedGate;
+
+  @override
+  Future<Catalog> catalog() async {
+    if (broken) throw _brokenError;
+    return super.catalog();
+  }
+
+  @override
+  Future<ResultEvent> preseed({
+    required String device,
+    required String profile,
+    required String root,
+    bool force = false,
+  }) async {
+    await preseedGate?.future;
+    return super.preseed(
+      device: device,
+      profile: profile,
+      root: root,
+      force: force,
+    );
+  }
+
   /// Flashes that fail (after their check stage) instead of working.
   int failFlashes = 0;
 
@@ -75,6 +106,7 @@ class ControlledEngine extends FakeEngine {
     required String profile,
     Map<String, String> overrides = const {},
   }) async {
+    if (broken) throw _brokenError;
     resolveLanguages.add(language);
     await resolveGates[device]?.future;
     return super.resolve(device: device, profile: profile);
@@ -910,6 +942,78 @@ void main() {
     expect(engine.resolveLanguages, hasLength(6));
     expect(engine.resolveLanguages.last, 'fr');
     expect(engine.calls.where((c) => c == 'catalog'), hasLength(3));
+  });
+
+  test('a failed language change keeps the list and the plans', () async {
+    final engine = ControlledEngine();
+    final s = await toBuild(engine);
+    engine.broken = true;
+    s.useEffectiveLocale(const Locale('de'));
+    await until(() => s.planError != null);
+    expect(s.planError, isNotNull);
+    expect(s.catalog, isNotNull);
+    expect(s.catalogError, isNull);
+    // The profile chosen earlier still has its plan.
+    expect(s.plans, hasLength(3));
+    expect(s.plan, isNotNull);
+    expect(s.canProceed(WizardStep.profile), isTrue);
+  });
+
+  test('an older space check never replaces a newer one', () async {
+    final engine = ControlledEngine();
+    final s = await toBuild(engine);
+    final gate = engine.spaceGate = Completer<void>();
+    final older = s.checkSpace();
+    engine.spaceGate = null;
+    s.setDeleteDownloads(true);
+    const need = FakeEngine.buildNeed - FakeEngine.downloadsBytes;
+    await until(() => s.space?.need == need);
+    expect(s.spaceChecking, isFalse);
+    gate.complete();
+    await older;
+    expect(s.space?.need, need);
+  });
+
+  test('while space is freed, nothing else starts', () async {
+    final engine = ControlledEngine();
+    final s = await toBuild(engine);
+    await s.loadCleanItems();
+    expect(s.cleanItems, isNotEmpty);
+    const path = '/ws/jobs/$cube-medium/work';
+    final cleaning = s.cleanPaths([path]);
+    expect(s.busy, isTrue);
+    expect(s.canGoTo(WizardStep.device), isFalse);
+    await s.startBuild();
+    expect(engine.calls.where((c) => c.startsWith('build')), isEmpty);
+    expect(await cleaning, isTrue);
+    expect(s.busy, isFalse);
+
+    // The list is one folder's: another folder starts without one.
+    final listing = s.loadCleanItems();
+    s.setWorkspace('/other');
+    await listing;
+    expect(s.cleanItems, isNull);
+    await s.shutdown();
+  });
+
+  testWidgets('closing does not wait for ever for a stuck preseed', (
+    tester,
+  ) async {
+    final engine = ControlledEngine()..preseedGate = Completer<void>();
+    final s = AppState(engine, onAndroid: false);
+    final loading = s.loadCatalog();
+    await tester.pump(const Duration(milliseconds: 1));
+    await loading;
+    await s.selectDevice('anbernic-rg-arc-d');
+    s.setPreseedRoot('/media/data');
+    unawaited(s.runPreseed());
+    expect(s.preseedBusy, isTrue);
+    var closed = false;
+    unawaited(s.shutdown().then((_) => closed = true));
+    await tester.pump(const Duration(seconds: 1));
+    expect(closed, isFalse);
+    await tester.pump(AppState.preseedCloseWait);
+    expect(closed, isTrue);
   });
 
   test('a driver check answer for another device is dropped', () async {

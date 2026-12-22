@@ -202,6 +202,25 @@ void main() {
     expect(shownDeviceIds(tester), hasLength(14));
   });
 
+  testWidgets('planned devices say so and are not offered as installable', (
+    tester,
+  ) async {
+    await start(tester);
+    // Not "Installs on Linux", although that is its planned route.
+    expect(key('unsupported-retroid-pocket-5'), findsOneWidget);
+    expect(key('unsupported-anbernic-rg-cube'), findsNothing);
+    expect(key('unsupported-anbernic-rg-arc-d'), findsNothing);
+    await tap(tester, key('works-here'));
+    expect(shownDeviceIds(tester), {
+      'anbernic-rg-cube',
+      'anbernic-rg-arc-d',
+      'anbernic-rg-arc-s',
+      'retroid-pocket-4-pro',
+      'anbernic-rg557',
+      'anbernic-rg406h',
+    });
+  });
+
   testWidgets('dropdown selects the device and highlights its card', (
     tester,
   ) async {

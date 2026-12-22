@@ -156,6 +156,7 @@ void main() {
       expect(d.id, rd['id']);
       expect(d.id, isNotEmpty);
       expect(d.name, isNotEmpty, reason: d.id);
+      expect(d.buildable, rd['buildable'], reason: d.id);
       expect(rd['support'], isA<Map>(), reason: d.id);
       expect(d.install, isNotEmpty, reason: '${d.id}: support.install');
       for (final v in d.install.values) {

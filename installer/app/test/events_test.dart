@@ -79,6 +79,7 @@ void main() {
             'support': {
               'install': {'macos': 'untested'},
             },
+            'buildable': false,
           },
         ],
         'profiles': [
@@ -95,6 +96,8 @@ void main() {
       final x = cat.devices.last;
       expect(x.installableOn('macos'), isTrue);
       expect(x.worksOn('macos'), isFalse);
+      expect(rg.supported, isTrue);
+      expect(x.supported, isFalse);
       expect(x.needsWindowsMessage, DeviceInfo.defaultHostMessage);
       expect(cat.profiles.single.available, isTrue);
     });

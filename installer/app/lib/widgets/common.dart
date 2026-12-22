@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:file_selector/file_selector.dart';
@@ -175,6 +177,10 @@ class RunView extends StatelessWidget {
   /// needs-Windows dialog (the Linux card job, where that dialog would
   /// name the wrong computer).
   final bool showUnsupportedHost;
+
+  /// How many log lines are shown, the last ones: they are laid out again
+  /// with every event. "Copy details" and the log file have them all.
+  static const shownLogLines = 500;
   const RunView(
     this.run, {
     super.key,
@@ -256,7 +262,9 @@ class RunView extends StatelessWidget {
               child: SingleChildScrollView(
                 reverse: true,
                 child: SelectableText(
-                  run.log.join('\n'),
+                  run.log
+                      .skip(max(0, run.log.length - shownLogLines))
+                      .join('\n'),
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                 ),

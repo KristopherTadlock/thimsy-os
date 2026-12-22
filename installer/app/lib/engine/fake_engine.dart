@@ -163,6 +163,7 @@ class FakeEngine extends Engine {
     'display': '480×640',
     'status': 'candidate',
     'linux': true,
+    'buildable': false,
     'linux_profiles': ['small', 'medium'],
     'linux_bl31_swap': true,
     'linux_min_card_bytes': 4294967296,
@@ -188,6 +189,7 @@ class FakeEngine extends Engine {
     'display': '480×640',
     'status': 'candidate',
     'linux': true,
+    'buildable': false,
     'linux_profiles': ['small'],
     'linux_bl31_swap': true,
     'linux_min_card_bytes': 4294967296,
@@ -257,6 +259,7 @@ class FakeEngine extends Engine {
     'soc': 'Allwinner A527',
     'display': '1280×720',
     'status': 'candidate',
+    'buildable': false,
     'support': {
       'build': 'none',
       'boot': 'none',
@@ -288,6 +291,7 @@ class FakeEngine extends Engine {
     'soc': soc,
     'display': display,
     'status': 'candidate',
+    'buildable': false,
     'support': {
       'build': 'none',
       'boot': 'none',
@@ -331,6 +335,7 @@ class FakeEngine extends Engine {
     'soc': 'Unisoc T618',
     'display': '640×480',
     'status': 'candidate',
+    'buildable': false,
     'support': {
       'build': 'none',
       'boot': 'none',
@@ -426,7 +431,10 @@ class FakeEngine extends Engine {
 
   Map<String, dynamic> _device(String id) => (_catalogJson['devices'] as List)
       .cast<Map<String, dynamic>>()
-      .firstWhere((d) => d['id'] == id, orElse: () => _rgCube);
+      .firstWhere(
+        (d) => d['id'] == id,
+        orElse: () => throw ArgumentError.value(id, 'device', 'unknown'),
+      );
 
   @override
   Future<Catalog> catalog() async {

@@ -431,6 +431,13 @@ class _DeviceCard extends StatelessWidget {
             text: device.linux ? l.badgeNeedsLinux : l.badgeNeedsWindows,
             color: scheme.error,
           )
+        : !device.supported
+        ? _Badge(
+            key: ValueKey('unsupported-${device.id}'),
+            icon: Icons.schedule,
+            text: l.statusCandidate,
+            color: scheme.onSurfaceVariant,
+          )
         : _Badge(
             icon: switch (support) {
               'automated' => Icons.check_circle,
@@ -446,7 +453,8 @@ class _DeviceCard extends StatelessWidget {
           );
     final status = switch (device.status) {
       'testing' => l.statusTesting,
-      'candidate' => l.statusCandidate,
+      // Unless the badge says so already.
+      'candidate' when needsWindows || device.supported => l.statusCandidate,
       _ => '',
     };
     return SizedBox(
