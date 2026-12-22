@@ -24,7 +24,7 @@ for s in "${all[@]}"; do
   stage $s && continue
   bad=1
   # The two programs do not need each other: one's failure still lets the other build.
-  case $s in *seedlessds*) ;; *) break ;; esac
+  case $s in *seedlessds*|*thimsy-session*) ;; *) break ;; esac
 done
 echo "Kconfig loops reported: $(cat "$REPORT"/stage-*.log | grep -c 'recursive dependency detected' || true)"
 cp "$THIMSY_BUILD_DIR/output-$T/.config" "$REPORT/config.txt"
