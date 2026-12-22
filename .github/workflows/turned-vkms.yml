@@ -47,6 +47,13 @@ jobs:
           ls -l /dev/dri /sys/class/drm; dpkg -l libegl-mesa0 | tail -1
       - name: Build the hook and the program
         run: make -C linux/src/libthimsy-plane -j4 O=/tmp/plane vkms-programs
+      - name: TEMP debug
+        run: |
+          sudo apt-get install -y -q gdb >/dev/null
+          for c in "/bin/true" "/usr/bin/timeout 5 /bin/true"; do
+            LD_PRELOAD=/tmp/plane/rel/libthimsy-plane.so $c; echo "plain $c: $?"
+            gdb -q -batch -ex "set exec-wrapper env LD_PRELOAD=/tmp/plane/rel/libthimsy-plane.so" -ex run -ex "bt 25" --args $c 2>&1 | tail -30
+          done
       - name: Every turn, by a plane and by the copy
         run: sudo make -C linux/src/libthimsy-plane O=/tmp/plane check-vkms
       - name: Pictures of failures
