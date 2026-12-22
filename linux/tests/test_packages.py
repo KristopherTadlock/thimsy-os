@@ -462,6 +462,17 @@ class CommittedRecipes(unittest.TestCase):
         lp.check_package_tool(rep, LINUX, Path(os.environ["THIMSY_BUILDROOT"]))
         self.assertEqual(rep.errors, [])
 
+    def test_retroarch_asks_for_the_libudev_the_image_has(self):
+        # libudev-zero sets HAS_LIBUDEV, not HAS_UDEV: with the latter, make
+        # defconfig dropped RetroArch and every core from each tier.
+        d = LINUX / "package" / "retroarch"
+        cfg = (d / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
+        self.assertNotIn("BR2_PACKAGE_HAS_UDEV", cfg)
+        deps = re.search(r"RETROARCH_DEPENDENCIES = ((?:.*\\\n)*.*)", (d / "retroarch.mk").read_text(encoding="utf-8"))
+        self.assertIn("libudev", deps.group(1).split())
+        self.assertNotIn("udev", deps.group(1).split())
+
 
 class BuildDirRule(unittest.TestCase):
     """hard_coded_build_dir on scratch recipes."""

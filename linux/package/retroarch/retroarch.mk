@@ -25,7 +25,7 @@ RETROARCH_DEPENDENCIES = \
 	libgbm \
 	libdrm \
 	alsa-lib \
-	udev \
+	libudev \
 	zlib \
 	libthimsy-plane
 
