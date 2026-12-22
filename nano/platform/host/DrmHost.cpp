@@ -299,6 +299,9 @@ void drmReleaseEarly() {
     nanohost::event("drm_release");
 }
 
+// The host's one display is the panel (no named output, as on the firmware).
+bool drmOnPlatformOutput() { return false; }
+
 double drmProbePrimaryRefreshHz() { return (double)nanohost::displayConfig().refreshHz; }
 
 int64_t drmLastGpuDoneUs() { return 0; }
@@ -507,7 +510,7 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sCanvasTurnDeg = d;
     sCanvasW = canvasW;
     sCanvasH = canvasH;
-    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;   // as NanoMenuDrm.cpp: a flip alone still flips
+    if (!canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
     float install[4];
     drmBuildInstallMatrix(install, d);
     canvasturn::canvasMatrix(install, sDrmRotMat);
