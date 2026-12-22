@@ -36658,10 +36658,10 @@ index 00000000000..97e8ef4c4e0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..2920c4e5d68
+index 00000000000..22c82a65310
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,453 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36689,16 +36689,16 @@ index 00000000000..2920c4e5d68
 +
 +namespace {
 +
-+// drmBuildInstallMatrix's cases (NanoMenuDrm.cpp): the rotated cases, the 0-degree install's PRIME
-+// y-flip, and the panel's flips on top (applyPanelFlips, as drmBuildInstallMatrix composes them).
++// The home's matrix on a panel installed at deg and drawn at its own turn (drmBuildInstallMatrix).
 +void install(int deg, float out[4], bool flipH = false, bool flipV = false) {
-+    switch (deg) {
-+        case 90:  out[0] = 0.0f;  out[1] = -1.0f; out[2] = 1.0f;  out[3] = 0.0f;  break;
-+        case 180: out[0] = -1.0f; out[1] = 0.0f;  out[2] = 0.0f;  out[3] = -1.0f; break;
-+        case 270: out[0] = 0.0f;  out[1] = 1.0f;  out[2] = -1.0f; out[3] = 0.0f;  break;
-+        default:  out[0] = 1.0f;  out[1] = -0.0f; out[2] = 0.0f;  out[3] = -1.0f; break;
-+    }
-+    ct::applyPanelFlips(out, flipH, flipV);
++    ct::installMatrix(deg, deg, flipH, flipV, out);
++}
++
++void expectMat(const float m[4], float a, float b, float c, float d, const char* what) {
++    EXPECT_FLOAT_EQ(m[0], a) << what;
++    EXPECT_FLOAT_EQ(m[1], b) << what;
++    EXPECT_FLOAT_EQ(m[2], c) << what;
++    EXPECT_FLOAT_EQ(m[3], d) << what;
 +}
 +
 +struct Ndc {
@@ -36815,14 +36815,116 @@ index 00000000000..2920c4e5d68
 +
 +// nanoSetCanvasTurn leaves the identity only with neither a turn nor a flip.
 +TEST(CanvasTurn, AFlipAloneTakesTheMatrix) {
-+    EXPECT_FALSE(ct::takesCanvasMatrix(0, false, false));
-+    EXPECT_FALSE(ct::takesCanvasMatrix(360, false, false));
-+    EXPECT_FALSE(ct::takesCanvasMatrix(45, false, false));   // not a turn
-+    EXPECT_TRUE(ct::takesCanvasMatrix(0, true, false));
-+    EXPECT_TRUE(ct::takesCanvasMatrix(0, false, true));
-+    EXPECT_TRUE(ct::takesCanvasMatrix(90, false, false));
-+    EXPECT_TRUE(ct::takesCanvasMatrix(180, false, false));
-+    EXPECT_TRUE(ct::takesCanvasMatrix(270, true, true));
++    EXPECT_FALSE(ct::takesCanvasMatrix(0, 0, false, false));
++    EXPECT_FALSE(ct::takesCanvasMatrix(360, 0, false, false));
++    EXPECT_FALSE(ct::takesCanvasMatrix(45, 45, false, false));   // no turns
++    EXPECT_TRUE(ct::takesCanvasMatrix(0, 0, true, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(0, 0, false, true));
++    EXPECT_TRUE(ct::takesCanvasMatrix(90, 0, false, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(180, 0, false, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(270, 0, true, true));
++    EXPECT_TRUE(ct::takesCanvasMatrix(0, 180, false, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(90, 270, false, false));   // they add up to none, drawn all the same
++    float m[4] = {5.0f, 5.0f, 5.0f, 5.0f};
++    EXPECT_FALSE(ct::canvasMatrixFor(0, 0, false, false, m));
++    expectMat(m, 5.0f, 5.0f, 5.0f, 5.0f, "left alone");
++}
++
++// drmBuildInstallMatrix, number by number (NanoMenuDrm.cpp, DrmHost.cpp): the turned installs, the
++// 0-degree install's PRIME y-flip, and a turned panel drawn at an effective 0 without it.
++TEST(CanvasTurn, InstallMatrixIsTheHomesNumbers) {
++    float m[4];
++    ct::installMatrix(0, 0, false, false, m);
++    expectMat(m, 1.0f, 0.0f, 0.0f, -1.0f, "0 on 0: the PRIME flip");
++    for (int panel : {0, 90, 180, 270}) {
++        ct::installMatrix(90, panel, false, false, m);
++        expectMat(m, 0.0f, -1.0f, 1.0f, 0.0f, "90");
++        ct::installMatrix(180, panel, false, false, m);
++        expectMat(m, -1.0f, 0.0f, 0.0f, -1.0f, "180");
++        ct::installMatrix(270, panel, false, false, m);
++        expectMat(m, 0.0f, 1.0f, -1.0f, 0.0f, "270");
++    }
++    for (int panel : {90, 180, 270}) {
++        ct::installMatrix(0, panel, false, false, m);
++        expectMat(m, 1.0f, 0.0f, 0.0f, 1.0f, "an effective 0 on a turned panel");
++        ct::installMatrix(360, panel, false, false, m);
++        expectMat(m, 1.0f, 0.0f, 0.0f, 1.0f, "360 is 0");
++    }
++    ct::installMatrix(90, 90, true, false, m);
++    expectMat(m, 0.0f, -1.0f, -1.0f, 0.0f, "90, flip_h");
++    ct::installMatrix(0, 0, false, true, m);
++    expectMat(m, 1.0f, 0.0f, 0.0f, 1.0f, "0, flip_v over the PRIME flip");
++}
++
++// The overlay over a game at a Screen Orientation turn (CU-GROUP-W40-7): at every panel rotation,
++// every turn and every flip, the copied canvas is the picture the home shows there (initShaders: the
++// install matrix with its flips, the row's turn before it).
++TEST(CanvasTurn, TheTurnedCanvasIsTheTurnedHomesPicture) {
++    const Ndc points[] = {{1.0f, 0.0f}, {0.0f, 1.0f}, {-0.5f, 0.75f}, {0.25f, -1.0f}};
++    for (int panel : {0, 90, 180, 270}) {
++        for (int turn : {0, 90, 180, 270}) {
++            for (int flips = 0; flips < 4; flips++) {
++                const bool flipH = flips & 1, flipV = flips & 2;
++                float home[4], canvas[4] = {1.0f, 0.0f, 0.0f, 1.0f};
++                install(panel, home, flipH, flipV);
++                ct::turnedFirst(home, turn, home);
++                ct::canvasMatrixFor(panel, turn, flipH, flipV, canvas);
++                for (const Ndc& p : points) {
++                    const Ndc a = times(home, p);
++                    const Ndc b = copied(times(canvas, p));
++                    EXPECT_FLOAT_EQ(a.x, b.x) << panel << "+" << turn << " flips " << flips;
++                    EXPECT_FLOAT_EQ(a.y, b.y) << panel << "+" << turn << " flips " << flips;
++                }
++            }
++        }
++    }
++    // The two that one matrix for the added turns got wrong, by hand.
++    float m[4];
++    ASSERT_TRUE(ct::canvasMatrixFor(0, 270, false, false, m));   // a landscape panel, Portrait
++    expectMat(m, 0.0f, 1.0f, -1.0f, 0.0f, "0+270");
++    ASSERT_TRUE(ct::canvasMatrixFor(90, 270, false, false, m));  // a portrait panel, Portrait
++    expectMat(m, 1.0f, 0.0f, 0.0f, -1.0f, "90+270");
++}
++
++// The effects on that canvas: a turn leaves each logical point the sampling the canvas has with none.
++TEST(CanvasTurn, EffectHalfTurnForACanvas) {
++    struct Row { int panel; bool half[4]; };   // at home turns 0, 90, 180, 270, no flips
++    const Row rows[] = {{0, {false, true, true, false}},
++                        {90, {false, true, true, false}},
++                        {180, {false, false, true, true}},
++                        {270, {false, true, true, false}}};
++    for (const Row& r : rows)
++        for (int h = 0; h < 4; h++)
++            EXPECT_EQ(ct::effectHalfTurnForCanvas(r.panel, h * 90, false, false), r.half[h])
++                    << r.panel << "+" << h * 90;
++
++    auto sample = [](const float m[4], int contentDeg, bool xFlip, bool yFlip, Ndc p) {
++        const Ndc t = times(m, p);
++        const float u = (t.x + 1.0f) / 2.0f, v = (t.y + 1.0f) / 2.0f;
++        float x = ct::swapsAxes(contentDeg) ? v : u;
++        float y = ct::swapsAxes(contentDeg) ? 1.0f - u : v;
++        if (xFlip) x = 1.0f - x;
++        if (yFlip) y = 1.0f - y;
++        return Ndc{x, y};
++    };
++    for (int panel : {0, 90, 180, 270}) {
++        for (int flips = 0; flips < 4; flips++) {
++            const bool flipH = flips & 1, flipV = flips & 2;
++            float base[4] = {1.0f, 0.0f, 0.0f, 1.0f};
++            ct::canvasMatrixFor(panel, 0, flipH, flipV, base);
++            for (int home : {90, 180, 270}) {
++                float m[4];
++                ASSERT_TRUE(ct::canvasMatrixFor(panel, home, flipH, flipV, m));
++                const bool half = ct::effectHalfTurnForCanvas(panel, home, flipH, flipV);
++                for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
++                    const Ndc want = sample(base, panel, flipH, flipV, p);
++                    const Ndc got = sample(m, ct::contentTurn(panel, home), flipH ^ half, flipV ^ half, p);
++                    EXPECT_FLOAT_EQ(got.x, want.x) << panel << "+" << home << " flips " << flips;
++                    EXPECT_FLOAT_EQ(got.y, want.y) << panel << "+" << home << " flips " << flips;
++                }
++            }
++        }
++    }
 +}
 +
 +// A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
@@ -36862,7 +36964,7 @@ index 00000000000..2920c4e5d68
 +}
 +
 +// The full-screen effects' half turn (CU-W40-D4-5). effectHalfTurn is the force-SurfaceFlinger
-+// branch's table (its q == 1 and q == 2). On the DRM-direct home the half turn is
++// branch's table (90 and 180). On the DRM-direct home the half turn is
 +// effectHalfTurnForHomeTurn's, and what it has to do is narrower than inverting the content
 +// turn: with no home turn the install angle's sampling is nano-144's own (swap alone, the PRIME
 +// and user flips XORed in), so a home turn must give every logical point the sampling the
@@ -36961,20 +37063,19 @@ index 00000000000..2920c4e5d68
 +    EXPECT_EQ(ct::contentTurn(45, 90), 90);     // no turn that is not a quarter
 +}
 +
-+// The rotation matrices are the install cases of initShaders and drmBuildInstallMatrix, less flips.
-+TEST(CanvasTurn, RotationMatrixIsTheInstallCases) {
-+    for (int deg : {90, 180, 270}) {
-+        float r[4], home[4];
-+        ct::rotationMatrix(deg, r);
-+        install(deg, home);   // a rotated install carries no PRIME flip
-+        for (int i = 0; i < 4; i++) EXPECT_FLOAT_EQ(r[i], home[i]) << deg << " " << i;
-+    }
-+    float id[4];
-+    ct::rotationMatrix(0, id);
-+    EXPECT_FLOAT_EQ(id[0], 1.0f);
-+    EXPECT_FLOAT_EQ(id[1], 0.0f);
-+    EXPECT_FLOAT_EQ(id[2], 0.0f);
-+    EXPECT_FLOAT_EQ(id[3], 1.0f);
++// The rotation matrices, number by number: initShaders' install cases and nanoSetOverlayRenderRotation's.
++TEST(CanvasTurn, RotationMatrixNumbers) {
++    float r[4];
++    ct::rotationMatrix(0, r);
++    expectMat(r, 1.0f, 0.0f, 0.0f, 1.0f, "0");
++    ct::rotationMatrix(90, r);
++    expectMat(r, 0.0f, -1.0f, 1.0f, 0.0f, "90");
++    ct::rotationMatrix(180, r);
++    expectMat(r, -1.0f, 0.0f, 0.0f, -1.0f, "180");
++    ct::rotationMatrix(270, r);
++    expectMat(r, 0.0f, 1.0f, -1.0f, 0.0f, "270");
++    ct::rotationMatrix(-90, r);
++    expectMat(r, 0.0f, 1.0f, -1.0f, 0.0f, "-90");
 +}
 +
 +// The home turned by the row: the logical point is turned first, then mapped by the panel's own
@@ -44518,12 +44619,12 @@ index 00000000000..a9d0525243c
 +    EXPECT_EQ("", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Holds, &usable));   // refuse
 +    EXPECT_FALSE(usable);
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
 new file mode 100644
-index 00000000000..0930363375d
+index 00000000000..4e4eb4637a8
 --- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,319 @@
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
+@@ -0,0 +1,102 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44540,65 +44641,30 @@ index 00000000000..0930363375d
 + * limitations under the License.
 + */
 +
-+#include "NanoEsdeSystemName.h"
-+#include "NanoJson.h"
++// The themes' art for the systems of Nano's catalog, looked up in the theme zips under the names
++// NanoEsdeSystemName_test.cpp tests. Apart from that file because it needs AOSP's libziparchive, which a
++// Linux host has not: there this program alone is skipped, and the names are tested.
 +
-+#include <dirent.h>
++#include "NanoEsdeSystemName.h"
++
 +#include <stdlib.h>
 +#include <unistd.h>
 +
-+#include <algorithm>
-+#include <cstring>
-+#include <fstream>
 +#include <set>
-+#include <sstream>
 +#include <string>
 +#include <vector>
 +
 +#include <gtest/gtest.h>
 +#include <ziparchive/zip_archive.h>
 +
-+#include "nano_test_util.h"
++#include "nano_test_catalog.h"
 +
 +using namespace android::esdesys;
-+namespace njson = android::njson;
++using nanotest::catalogPlatforms;
++using nanotest::dataDir;
++using nanotest::kNoEsdeSystem;
 +
 +namespace {
-+
-+// Catalog platforms ES-DE has no system for: themes look their art up under the platform id. Slate
-+// has none (it draws its default); the Thimsy build adds Colorful pictures for them.
-+const std::set<std::string> kNoEsdeSystem = {
-+    "advision", "apf", "atom", "cannonball", "cavestory", "chip8", "ebook", "elektor", "flashback", "idtech",
-+    "microvision", "moonlight", "namcops2", "pet", "pico", "quake2", "studio2", "varcade", "vc4000", "videos",
-+    "xcloud",
-+};
-+
-+std::string dataDir() {
-+    const std::string fx = nanotest::fixtureDir();
-+    return fx.substr(0, fx.size() - strlen("/test/fixtures"));
-+}
-+
-+// The uniqueId of every platform in Nano's emulator catalog.
-+std::vector<std::string> catalogPlatforms() {
-+    std::vector<std::string> out;
-+    const std::string dir = dataDir() + "/ps3xmb/daijishou";
-+    DIR* d = opendir(dir.c_str());
-+    if (!d) return out;
-+    for (dirent* e = readdir(d); e; e = readdir(d)) {
-+        const std::string n = e->d_name;
-+        if (n.size() <= 5 || n.compare(n.size() - 5, 5, ".json") != 0) continue;
-+        std::ifstream f(dir + "/" + n);
-+        std::stringstream ss;
-+        ss << f.rdbuf();
-+        njson::Value root;
-+        if (!njson::parse(ss.str(), &root) || !root.isObject()) continue;
-+        const njson::Value* pl = root.find("platform");
-+        if (pl && pl->isObject() && !pl->getString("uniqueId").empty()) out.push_back(pl->getString("uniqueId"));
-+    }
-+    closedir(d);
-+    std::sort(out.begin(), out.end());
-+    return out;
-+}
 +
 +// The member names of a zip, relative to the theme set (the folder holding capabilities.xml).
 +std::set<std::string> zipNames(const std::string& zip) {
@@ -44640,6 +44706,63 @@ index 00000000000..0930363375d
 +std::string colorfulArt(const std::string& sys) { return "_inc/systems/images/" + sys + ".webp"; }
 +
 +}  // namespace
++
++TEST(EsdeSystemArt, BundledSlateHasALogoForEveryCatalogPlatform) {
++    const std::set<std::string> names = zipNames(dataDir() + "/nano_esde_themes/slate-es-de.zip");
++    ASSERT_TRUE(names.count("capabilities.xml")) << "slate-es-de.zip not found under " << dataDir();
++    EXPECT_EQ(std::vector<std::string>(), platformsWithoutArt(names, slateLogo));
++}
++
++// Colorful ships in the thimsy build repo, not this tree: checked when the build cache is present
++// (or NANO_TEST_COLORFUL_ZIP names the zip). The build leaves out quake.webp (id Software art).
++TEST(EsdeSystemArt, ColorfulHasArtForEveryCatalogPlatform) {
++    std::string zip;
++    if (const char* env = getenv("NANO_TEST_COLORFUL_ZIP")) zip = env;
++    else if (const char* home = getenv("HOME"))
++        zip = std::string(home) +
++              "/thimsy/work/cache/nano/colorful-simplified-es-de-669e7f6a2de57c5ab69fd865e70d1cd357dbabbb.zip";
++    if (access(zip.c_str(), R_OK) != 0) GTEST_SKIP() << zip << " is not on this host";
++    std::set<std::string> names = zipNames(zip);
++    ASSERT_TRUE(names.count("capabilities.xml")) << zip;
++    names.erase(colorfulArt("quake"));
++    EXPECT_EQ(std::vector<std::string>({"quake"}), platformsWithoutArt(names, colorfulArt));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
+new file mode 100644
+index 00000000000..b8f1ab19e1b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
+@@ -0,0 +1,212 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoEsdeSystemName.h"
++
++#include <set>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "nano_test_catalog.h"
++
++using namespace android::esdesys;
++using nanotest::catalogPlatforms;
++using nanotest::dataDir;
++using nanotest::kNoEsdeSystem;
 +
 +TEST(EsdeSystemName, KnownNamesAndFolderAliases) {
 +    EXPECT_EQ("colecovision", esdeThemeSystemName("colecovision", "CV"));
@@ -44821,27 +44944,6 @@ index 00000000000..0930363375d
 +                                                 "or list it in kNoEsdeSystem";
 +    }
 +    for (const auto& uid : kNoEsdeSystem) EXPECT_TRUE(seen.count(uid)) << uid << " is not in the catalog";
-+}
-+
-+TEST(EsdeSystemName, BundledSlateHasALogoForEveryCatalogPlatform) {
-+    const std::set<std::string> names = zipNames(dataDir() + "/nano_esde_themes/slate-es-de.zip");
-+    ASSERT_TRUE(names.count("capabilities.xml")) << "slate-es-de.zip not found under " << dataDir();
-+    EXPECT_EQ(std::vector<std::string>(), platformsWithoutArt(names, slateLogo));
-+}
-+
-+// Colorful ships in the thimsy build repo, not this tree: checked when the build cache is present
-+// (or NANO_TEST_COLORFUL_ZIP names the zip). The build leaves out quake.webp (id Software art).
-+TEST(EsdeSystemName, ColorfulHasArtForEveryCatalogPlatform) {
-+    std::string zip;
-+    if (const char* env = getenv("NANO_TEST_COLORFUL_ZIP")) zip = env;
-+    else if (const char* home = getenv("HOME"))
-+        zip = std::string(home) +
-+              "/thimsy/work/cache/nano/colorful-simplified-es-de-669e7f6a2de57c5ab69fd865e70d1cd357dbabbb.zip";
-+    if (access(zip.c_str(), R_OK) != 0) GTEST_SKIP() << zip << " is not on this host";
-+    std::set<std::string> names = zipNames(zip);
-+    ASSERT_TRUE(names.count("capabilities.xml")) << zip;
-+    names.erase(colorfulArt("quake"));
-+    EXPECT_EQ(std::vector<std::string>({"quake"}), platformsWithoutArt(names, colorfulArt));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp
 new file mode 100644
@@ -48943,6 +49045,89 @@ index 00000000000..e51c67bca0c
 +    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
 +    EXPECT_EQ(toks.back(), "-ui simple");
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+new file mode 100644
+index 00000000000..ea326dab7a1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+@@ -0,0 +1,77 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoLocaleCode.h: persist.sys.locale to the code of Nano's translation file, for the menu, the
++// CPU Quick Menu and a game's LANG on Linux.
++
++#include "NanoLocaleCode.h"
++
++#include <gtest/gtest.h>
++
++using android::nanolocale::i18nCodeForLocale;
++using android::nanolocale::subtags;
++
++TEST(LocaleCode, TheLanguageIsTheFilesName) {
++    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
++    EXPECT_EQ(i18nCodeForLocale(""), "en");
++    EXPECT_EQ(i18nCodeForLocale("es-ES"), "es");
++    EXPECT_EQ(i18nCodeForLocale("es"), "es");
++    EXPECT_EQ(i18nCodeForLocale("pt-BR"), "pt");
++    EXPECT_EQ(i18nCodeForLocale("JA-JP"), "ja");
++    EXPECT_EQ(i18nCodeForLocale("es_ES"), "es");        // the POSIX spelling too
++    EXPECT_EQ(i18nCodeForLocale("id-ID"), "id");        // no translation: the caller shows English
++    EXPECT_EQ(i18nCodeForLocale("sr-Latn-RS"), "sr");
++}
++
++TEST(LocaleCode, AndroidsOlderSpellings) {
++    EXPECT_EQ(i18nCodeForLocale("iw-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("he-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("no-NO"), "nb");
++    EXPECT_EQ(i18nCodeForLocale("nb-NO"), "nb");
++}
++
++// Chinese: the script where one is written, else the region.
++TEST(LocaleCode, ChineseIsSplitByScriptThenRegion) {
++    EXPECT_EQ(i18nCodeForLocale("zh"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-SG"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-MO"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-CN"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-HK"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-MO"), "zh-cn");
++}
++
++// The code names a translation file: no path, no empty language.
++TEST(LocaleCode, OnlyAPlainLanguageComesThrough) {
++    EXPECT_EQ(i18nCodeForLocale("../../etc/passwd"), "en");
++    EXPECT_EQ(i18nCodeForLocale("-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("_ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("e-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("english-US"), "en");
++}
++
++TEST(LocaleCode, Subtags) {
++    EXPECT_EQ(subtags("zh-Hant-TW"), (std::vector<std::string>{"zh", "hant", "tw"}));
++    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
++    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
++    EXPECT_TRUE(subtags("").empty());
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
 new file mode 100644
 index 00000000000..30ad197bcea
@@ -48984,10 +49169,10 @@ index 00000000000..30ad197bcea
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
 new file mode 100644
-index 00000000000..e76e086c54a
+index 00000000000..ec7590b97e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
-@@ -0,0 +1,1070 @@
+@@ -0,0 +1,1084 @@
 +// M64Plus FZ's game library written by Nano (NanoM64Library, romseed53-3 option (b)): the ROM header and MD5
 +// as the app computes them in each byte order, zipped ROMs, Nano's cache, romInfoCache.cfg as the app reads
 +// it (fixtures from the owner's own file, build 52), the merge rules and the whole run on a scratch folder.
@@ -49333,6 +49518,20 @@ index 00000000000..e76e086c54a
 +    EXPECT_EQ("ROMs/n64/The Swoop 64.n64", f.rel);
 +    EXPECT_EQ(gameKey("/storage/emulated/0/ROMs/n64/The Swoop 64.n64"), gameKey(f));
 +    EXPECT_EQ(gameKey("/sdcard/roms/N64/the swoop 64.n64"), gameKey(f));
++}
++
++// One game, whichever of storage's names its path is under (platform/seams/StorageNames.h).
++TEST(M64GameKey, EveryNameOfAFolderIsOneKey) {
++    const std::string internal = gameKey("/storage/emulated/0/ROMs/n64/A.z64");
++    EXPECT_EQ("primary:roms/n64/a.z64", internal);
++    for (const char* p : {"/data/media/0/ROMs/n64/A.z64", "/sdcard/ROMs/n64/A.z64",
++                          "/storage/self/primary/ROMs/n64/A.z64"})
++        EXPECT_EQ(internal, gameKey(p)) << p;
++    const std::string card = gameKey("/storage/1A2B-3C4D/ROMs/n64/A.z64");
++    EXPECT_EQ("1a2b-3c4d:roms/n64/a.z64", card);
++    EXPECT_EQ(card, gameKey("/mnt/media_rw/1A2B-3C4D/ROMs/n64/A.z64"));
++    EXPECT_EQ("", gameKey("/mnt/media_rw/1A2B-3C4D"));   // a volume's root is no game
++    EXPECT_EQ("", gameKey("/sdcard"));
 +}
 +
 +TEST(M64Cfg, ValuesAndLinesTheReaderStopsAt) {
@@ -60348,10 +60547,10 @@ index 00000000000..d3c9907bf2e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
 new file mode 100644
-index 00000000000..16e72b33767
+index 00000000000..7c66d8fab80
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,145 @@
 +// The CPU Quick Menu's shared text (NanoRescueText.h): the locale rule and font choice both
 +// rescues load by, the bitmap fallback in English, and FreeType drawing a translation when a
 +// font is there to draw it with.
@@ -60395,29 +60594,6 @@ index 00000000000..16e72b33767
 +
 +}  // namespace
 +
-+TEST(RescueText, LocaleCodeIsNanoRescuesRule) {
-+    EXPECT_EQ(localeCode("en-US"), "en");
-+    EXPECT_EQ(localeCode(""), "en");
-+    EXPECT_EQ(localeCode("es-ES"), "es");
-+    EXPECT_EQ(localeCode("pt-BR"), "pt");
-+    EXPECT_EQ(localeCode("iw-IL"), "he");   // Android's older spellings
-+    EXPECT_EQ(localeCode("no-NO"), "nb");
-+    EXPECT_EQ(localeCode("zh-CN"), "zh-cn");
-+    EXPECT_EQ(localeCode("zh-TW"), "zh-tw");
-+    EXPECT_EQ(localeCode("zh-HK"), "zh-tw");
-+    EXPECT_EQ(localeCode("zh-Hant-TW"), "zh-tw");
-+    EXPECT_EQ(localeCode("JA-JP"), "ja");
-+    EXPECT_EQ(localeCode("es_ES"), "es");        // the POSIX spelling too
-+    EXPECT_EQ(localeCode("zh-Hans-CN"), "zh-cn");
-+    EXPECT_EQ(localeCode("zh-MO"), "zh-tw");
-+    EXPECT_EQ(localeCode("zh-Hant"), "zh-tw");
-+    // The code names a translation file: no path, no empty language.
-+    EXPECT_EQ(localeCode("../../etc/passwd"), "en");
-+    EXPECT_EQ(localeCode("-ES"), "en");
-+    EXPECT_EQ(localeCode("e-ES"), "en");
-+    EXPECT_EQ(localeCode("english-US"), "en");
-+}
-+
 +TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
 +    const std::vector<Font> en = fontsFor("en", kDirs);
 +    ASSERT_EQ(en.size(), 2u);
@@ -60438,6 +60614,7 @@ index 00000000000..16e72b33767
 +    EXPECT_EQ(fontsFor("iw", kDirs).back().path, "/sys/NotoSansHebrew-Regular.ttf");
 +    EXPECT_EQ(fontsFor("ZH-TW", kDirs).back().index, 3);
 +    EXPECT_EQ(fontsFor("zh-Hant", kDirs).back().index, 3);
++    EXPECT_EQ(fontsFor("zh-Hans-HK", kDirs).back().index, 2);   // the script wins over the region
 +    EXPECT_EQ(fontsFor("", kDirs).size(), 2u);
 +}
 +

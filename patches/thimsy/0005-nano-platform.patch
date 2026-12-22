@@ -16655,10 +16655,10 @@ index 00000000000..973a5fc1277
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/StorageNames.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorageNames.cpp
 new file mode 100644
-index 00000000000..e71b89a23a3
+index 00000000000..77092ae3d00
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorageNames.cpp
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,29 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16676,7 +16676,7 @@ index 00000000000..e71b89a23a3
 + */
 +
 +// The firmware's StorageNames (platform/seams/StorageNames.h; CU-W40-C1-6): Android's names for
-+// user storage, as NanoStorageNames.h held them (CU-W40-C1-2). The unit tests link this file, so
++// user storage (the seam's androidNames()). The unit tests link this file, so
 +// NanoLaunch_test, NanoLaunchDisk_test and NanoRomSeed_test keep respelling Android's spellings.
 +
 +#include "platform/seams/StorageNames.h"
@@ -16684,19 +16684,7 @@ index 00000000000..e71b89a23a3
 +namespace nanoseam {
 +namespace storage {
 +
-+const Names& names() {
-+    static const Names kNames = {
-+        "/data/media/0/",
-+        "/sdcard/",
-+        "/storage/emulated/0/",
-+        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"},
-+        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"},
-+        "/storage/",
-+        "/mnt/media_rw/",
-+        {"emulated", "self"},
-+    };
-+    return kNames;
-+}
++const Names& names() { return androidNames(); }
 +
 +}  // namespace storage
 +}  // namespace nanoseam
@@ -19357,10 +19345,10 @@ index 00000000000..b63ae65d038
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
-index 00000000000..b7effd409f1
+index 00000000000..28c16639be9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,239 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19450,8 +19438,11 @@ index 00000000000..b7effd409f1
 +    int turnDeg = 0;         // the quarter turn (0, 90, 180, 270) the layer's pixels reach the screen
 +                             // at: Nano lays out on the turned size and draws turned, as the DRM-direct
 +                             // home draws its panel (NanoCanvasTurn.h). Linux: the panel's rotation,
-+                             // since the hook's buffers are at the panel's own mode (ORIENT). Android
-+                             // and the host: 0 (SurfaceFlinger turns the layer).
++                             // since the hook's buffers are at the panel's own mode (ORIENT), and
++                             // homeTurnDeg. Android and the host: 0 (SurfaceFlinger turns the layer).
++    int homeTurnDeg = 0;     // the part of turnDeg that is the Screen Orientation row's: the matrix,
++                             // the touch and the effects take it apart from the panel's, as the home
++                             // does (CU-GROUP-W40-7). 0 where turnDeg is.
 +};
 +
 +// Whether this platform can make the layer at all. Android: true. Linux: true only in
@@ -20166,7 +20157,7 @@ index 00000000000..67f1bbdafef
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
 new file mode 100644
-index 00000000000..1a1d6e570eb
+index 00000000000..714111f80ae
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
 @@ -0,0 +1,83 @@
@@ -20201,7 +20192,7 @@ index 00000000000..1a1d6e570eb
 +//     (D60firstboot: the games drive, the pack-ins, the index), which runs at boot whether or
 +//     not the wizard is up. ready() is rcD having begun it (deferred-start), start() only notes
 +//     the time, done() is the boot's first drive scan having happened (the signal the drive list
-+//     waits for: the session's deferred-done key or rcD's breadcrumb), with no cap but a give-up
++//     waits for: the session's deferred-done key, not rcD's breadcrumb), with no cap but a give-up
 +//     300 s after deferred-start (or after start() when rcD never began), the provisioning marks
 +//     do nothing (there is no Android provisioning to mark), and the log is D60firstboot's
 +//     user-facing step lines.
@@ -20406,10 +20397,10 @@ index 00000000000..9dccbf0801c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorageNames.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorageNames.h
 new file mode 100644
-index 00000000000..2f5142eda1a
+index 00000000000..0904f119286
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorageNames.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,90 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20447,6 +20438,8 @@ index 00000000000..2f5142eda1a
 +//   The host (platform/host/StorageNames.cpp): the firmware's, so the host tests and scenarios
 +//     see Android's spellings, as the unit tests do through the firmware's file.
 +//
++// The list itself is written once, here (androidNames(), CU-GROUP-W40-5): all three return it.
++//
 +// Threads: any. names() returns a process-lifetime constant and reads nothing.
 +#pragma once
 +
@@ -20477,6 +20470,24 @@ index 00000000000..2f5142eda1a
 +};
 +
 +const Names& names();
++
++// Android's names, the list every platform returns today.
++inline const Names& androidNames() {
++    static const Names kNames = [] {
++        Names n;
++        n.internalRaw = "/data/media/0/";
++        n.internalApp = "/sdcard/";
++        n.internalStorage = "/storage/emulated/0/";
++        n.internal = {n.internalRaw, n.internalApp, n.internalStorage};
++        n.internalWithSelf = n.internal;
++        n.internalWithSelf.push_back("/storage/self/primary/");
++        n.volumes = "/storage/";
++        n.volumesRaw = "/mnt/media_rw/";
++        n.notVolumes = {"emulated", "self"};
++        return n;
++    }();
++    return kNames;
++}
 +
 +}  // namespace storage
 +}  // namespace nanoseam

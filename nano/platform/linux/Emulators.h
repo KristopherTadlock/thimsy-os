@@ -105,7 +105,8 @@ std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<android::nano
 // (/roms/ports, its scripts there and not below), named as the definition names itself, launched by
 // "emu:<id>". Nano adds each once (NanoMenu::platformSystemsAdd). Its gamelist is the one
 // thimsy-portmaster's gamelist-merge.py keeps beside the ports (/roms/ports/gamelist.xml), each
-// port's gameinfo.xml merged in, which Nano reads after ES-DE's (esdeEnsureGamelistLoaded).
+// port's gameinfo.xml merged in, which Nano reads before ES-DE's, whose entries win
+// (esdeEnsureGamelistLoaded).
 std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                          const android::nanoemudefs::DeviceFacts& facts,
                                                          const std::string& root = std::string());

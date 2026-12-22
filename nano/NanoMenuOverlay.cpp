@@ -4103,9 +4103,7 @@ void NanoMenu::overlayLaunchGame() {
         }
     } else {
         pkg = "com.retroarch.aarch64";
-        std::string rom = gameFile;                  // direct FUSE path for RetroArch
-        if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
-        else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
+        const std::string rom = nanolaunch::appVisiblePath(gameFile);   // direct FUSE path for RetroArch
         std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
         {   size_t pp = apk.find("package:");
             if (pp != std::string::npos) {

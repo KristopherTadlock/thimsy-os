@@ -45,7 +45,7 @@ the bare core would be. The names are in English in RetroArch; the overlay trans
     tools/arcade-core-wrap/docker-build.sh      # from the host; build.sh android in the hakuX image
 
 writes `out/arcade-wrap/mamearcade-names-thimsy<N>.so` (built twice and compared),
-`-source.tar.xz` (this folder, the two Nano files from `patches/thimsy/0001-thimsy.patch`,
+`-source.tar.xz` (this folder, the two Nano files from the Thimsy patch series (`patches/thimsy/series`),
 `mame.tsv` for the host test, the licence; its own `build.sh` builds from it in both modes, taking
 the Nano files it carries when there is no patch) and `-build-manifest.json` (the hashes, the NDK).
 Nothing is uploaded or pinned while the wrapper is not shipped. Bump `THIMSY_BUILD` when `wrap.cpp` or

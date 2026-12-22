@@ -3901,15 +3901,8 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
 NanoMenu::XmbRecentEntry NanoMenu::recentEntryFor(int sysIdx, int gameIdx) {
     const auto& sys = mXmbSystems[sysIdx];
     XmbRecentEntry e;
-    // roms[] contains full paths -- use directly, convert for app access
-    e.romPath = sys.roms[gameIdx];
-    if (e.romPath.find("/data/media/0/") == 0) {
-        e.romPath = "/sdcard/" + e.romPath.substr(14);
-    }
-    if (e.romPath.find("/mnt/media_rw/") == 0) {
-        // Convert raw SD path to FUSE path for app access
-        e.romPath = "/storage/" + e.romPath.substr(14);
-    }
+    // roms[] contains full paths -- use directly, as apps open them (a raw path to its FUSE one)
+    e.romPath = nanolaunch::appVisiblePath(sys.roms[gameIdx]);
     e.coreSo = sys.coreSo;
     e.launchPkg = sys.launchPkg;
     e.launchIntent = sys.launchIntent;
@@ -4849,13 +4842,7 @@ void NanoMenu::launchXmbGame() {
     }
     const auto& sys = *sysp;
 
-    std::string romPath = sys.roms[gameIdx];
-    if (romPath.find("/data/media/0/") == 0) {
-        romPath = "/sdcard/" + romPath.substr(14);
-    }
-    if (romPath.find("/mnt/media_rw/") == 0) {
-        romPath = "/storage/" + romPath.substr(14);
-    }
+    std::string romPath = nanolaunch::appVisiblePath(sys.roms[gameIdx]);
     // The library can be out of date (game deleted, or its card is not mounted). Check before
     // handing the path to an emulator, which would otherwise start and die on the missing file.
     if (!romLaunchExists(romPath)) {

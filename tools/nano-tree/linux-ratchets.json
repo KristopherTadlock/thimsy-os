@@ -47,12 +47,12 @@
     "total": 105
   },
   "android_paths": {
-    "/config": 13,
-    "/data": 354,
-    "/mnt": 67,
-    "/sdcard": 33,
-    "/storage": 171,
-    "/system": 82
+      "/config": 13,
+      "/data": 347,
+      "/mnt": 61,
+      "/sdcard": 26,
+      "/storage": 158,
+      "/system": 82
   },
   "device_literals": {
     "baseparameter": 7,

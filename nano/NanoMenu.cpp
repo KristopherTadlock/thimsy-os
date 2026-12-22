@@ -1074,7 +1074,8 @@ status_t NanoMenu::readyToRunSetup() {
                 // A turned layer (ORIENT): the Quick Menu is laid out on the turned size and drawn
                 // turned into the layer's targets, as the DRM-direct home draws its panel.
                 canvasturn::layoutSize(made.turnDeg, made.width, made.height, &mWidth, &mHeight);
-                nanoSetCanvasTurn(made.turnDeg, made.width, made.height);
+                nanoSetCanvasTurn(canvasturn::contentTurn(made.turnDeg, -made.homeTurnDeg),
+                                  made.homeTurnDeg, made.width, made.height);
                 ALOGD("NanoMenu: overlay layer with its own targets, %dx%d turned %d (laid out %dx%d, no SurfaceFlinger)",
                       made.width, made.height, made.turnDeg, mWidth, mHeight);
                 return NO_ERROR;
@@ -5667,7 +5668,12 @@ if (sRingPrimedCount >= 2) {
             }
             // Custom global shaders: the compile driver's thread, once storage (GammaShader, the cache,
             // the browser's roots) is there (Linux; once per process; W40-D6c).
-            if (mStorageReady) shaderCompileStart();
+            // Where none runs (Android), a preset changed outside the menu's pick takes its own saved
+            // values here (one property read; 9.6).
+            if (mStorageReady) {
+                shaderCompileStart();
+                shaderPresetWatch();
+            }
 
             // GammaOS Nano: the Display Settings brightness row writes nano's own backlight level
             // (persist.gammaos.nano.brightness), because nano drives the panel itself and only

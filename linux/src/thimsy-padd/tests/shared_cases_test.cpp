@@ -648,8 +648,8 @@ TEST(SharedCases, PlayersThroughTheRouter) {
 }
 
 // The one Merge Controllers key and its default (on), as padd reads it before any pad is placed; the
-// older persist.gammaos.gamepad.merge counts while it is unset (padmerge::mergeStored). A request already in sys.thimsy.padd.assign
-// when padd starts is not acted on.
+// older persist.gammaos.gamepad.merge counts while it is unset (padmerge::mergeStored). A request
+// already in sys.thimsy.padd.assign when padd starts is not acted on.
 TEST(SharedCases, TheMergeKey) {
     int run = 0;
     for (const Value& c : players()["merge_on"].elements()) {

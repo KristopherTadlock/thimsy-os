@@ -27,7 +27,8 @@ NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
-NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb ziparchive/zip_archive.h
+NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb ziparchive/zip_archive.h
+NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@ps3xmb
 NanoEsdeThemeFallback_test	-	-
 NanoEsdeTheme_test	NanoEsdeTheme.cpp	@nano_esde_themes tinyxml2.h ziparchive/zip_archive.h
 NanoFocus_test	-	-
@@ -42,6 +43,7 @@ NanoJson_test	NanoJson.cpp	-
 NanoLaunchDisk_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoLaunchGuard_test	-	-
 NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	@ps3xmb
+NanoLocaleCode_test	-	-
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-

@@ -87,8 +87,11 @@ struct Created {
     int turnDeg = 0;         // the quarter turn (0, 90, 180, 270) the layer's pixels reach the screen
                              // at: Nano lays out on the turned size and draws turned, as the DRM-direct
                              // home draws its panel (NanoCanvasTurn.h). Linux: the panel's rotation,
-                             // since the hook's buffers are at the panel's own mode (ORIENT). Android
-                             // and the host: 0 (SurfaceFlinger turns the layer).
+                             // since the hook's buffers are at the panel's own mode (ORIENT), and
+                             // homeTurnDeg. Android and the host: 0 (SurfaceFlinger turns the layer).
+    int homeTurnDeg = 0;     // the part of turnDeg that is the Screen Orientation row's: the matrix,
+                             // the touch and the effects take it apart from the panel's, as the home
+                             // does (CU-GROUP-W40-7). 0 where turnDeg is.
 };
 
 // Whether this platform can make the layer at all. Android: true. Linux: true only in

@@ -21,7 +21,8 @@ THIMSY_PADD_KEY(kPadShellKey, "sys.thimsy.padd.shell")
 THIMSY_PADD_KEY(kDockIdleKey, "sys.thimsy.dock.idle")
 THIMSY_PADD_WATCH(kDockIdleKey)
 // Nano's own screen-off: "1" while its home sleep loop (enterDrmSleep) holds the screen off, set
-// before it asks the session to sleep and cleared when it wakes. A session sleep at the home
+// before it asks the session to sleep and cleared when it wakes, or by the session once that Nano is
+// gone (a Nano that dies there clears nothing; CU-GROUP-W40-1). A session sleep at the home
 // (the Power key) leaves it "0": Nano is awake behind the blanked screen and no loop of its
 // reads a pad button as a wake, so padd's dock wake arms there instead. Not a setting.
 THIMSY_PADD_KEY(kNanoScreenOffKey, "sys.gammaos.nano.screenoff")

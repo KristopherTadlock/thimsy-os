@@ -515,7 +515,8 @@ private:
     // The platform systems' folders added once, kept in nano_systems.json ("platformAdded").
     std::set<std::string> mPlatformSystemsAdded;
     // W40-D10: each platform system's own gamelist.xml (PlatformSystem::gamelist), by its folder name
-    // in lower case, read after ES-DE's for the system of that folder (esdeEnsureGamelistLoaded).
+    // in lower case, read before ES-DE's, whose entries win, for the system of that folder
+    // (esdeEnsureGamelistLoaded).
     // Empty on Android: the firmware has no platform systems.
     std::unordered_map<std::string, std::string> mPlatformGamelists;
     std::string platformGamelistFor(int sysIdx) const;
@@ -4359,6 +4360,7 @@ private:
     void shaderRebuildOpenLevel();                    // rebuild the open GammaShader/Params level in place (keep cursor)
     void shaderMetaTick();                            // per-frame: pick up custom .shader_param_meta once SF publishes it
     void shaderCompileStart();                        // the custom-preset compile driver, where Nano launches it (W40-D6c)
+    void shaderPresetWatch();                         // no driver (Android): a preset changed by another route takes its saved values (9.6)
     void quickKillApps(bool includeForeground, overlaypause::Release release = overlaypause::Release::kNone);   // release: the game's pause, let go after the sweep
     void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
     void buildRecentSubmenu(Ps3Level& out);
@@ -7217,9 +7219,10 @@ private:
     void  threeFingerTap();
     float mPvPinchStartDist = 0.0f, mPvPinchStartZoom = 1.0f;
     bool  touchMapRaw(int rawX, int rawY, float& px, float& py);  // raw -> logical px
+    void  touchTuneLoad();                  // the calibration and the platform's mounting, once
     bool  mOskTouchTuneRead = false;
     bool  mOskTouchSwap = false, mOskTouchFlipX = false, mOskTouchFlipY = false;
-    nanotouch::DigitizerMount mDigitizerMount;   // the platform's, for the DRM-direct home (W40-C10)
+    nanotouch::DigitizerMount mDigitizerMount;   // the platform's, for the DRM-direct home and a canvas of Nano's own (W40-C10)
     // Touch gesture state shared by the media players' and Minima's hit-testers. Positions are
     // in logical pixels (post swap/flip), matching touchMapRaw's output.
     bool    mXmbTouchTracking = false;   // a finger-down gesture is being followed

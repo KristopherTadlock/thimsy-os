@@ -4161,12 +4161,7 @@ void NanoMenu::pollInput() {
                 // OSK and the XMB touch navigation, so read them once regardless of
                 // which is up - otherwise XMB touch before the OSK is ever opened would
                 // run with uncorrected axes on DRM-rotated/flipped panels.
-                if (!mOskTouchTuneRead) {
-                    mOskTouchSwap  = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_swap", false);
-                    mOskTouchFlipX = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipx", false);
-                    mOskTouchFlipY = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipy", false);
-                    mOskTouchTuneRead = true;
-                }
+                touchTuneLoad();
                 // Dual-screen SetupWizard: the bottom panel (the only touch digitizer on the RG DS) is
                 // fully released and drawn black while setup runs; the entire wizard - net wizard, OSK/IME,
                 // pickers - renders on the PRIMARY panel and is button/D-pad driven. Swallow all touch here
