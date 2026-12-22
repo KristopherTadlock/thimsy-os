@@ -21721,7 +21721,7 @@ index 166225b4864..d78040d3aa4 100644
  };
  #endif
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
-index d1b72700c49..7cfe250eada 100644
+index d1b72700c49..586980362f9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 @@ -15,16 +15,23 @@
@@ -21748,7 +21748,7 @@ index d1b72700c49..7cfe250eada 100644
  #include <utils/Log.h>
  
  namespace android {
-@@ -156,43 +163,243 @@ void NanoMenu::loadEmuCatalog() {
+@@ -156,43 +163,236 @@ void NanoMenu::loadEmuCatalog() {
      ALOGI("emucatalog: loaded %zu players from %s", mEmuCatalog.size(), base.c_str());
  }
  
@@ -21836,25 +21836,18 @@ index d1b72700c49..7cfe250eada 100644
 +    if (!nanoplat::get().emulators->autoAddTakesImageDefault())
 +        return ready.empty() ? fallback : ready[0];
 +    if (!mEmuDefaultsLoaded) loadEmuDefaults();
-+    // The defaults are keyed by the definitions' system names ("wonderswan"),
-+    // the catalog by its platform ids ("ws"): the same mapping emuPlatformFor uses.
-+    auto it = mEmuDefaults.find(uid);
-+    if (it == mEmuDefaults.end())
-+        it = std::find_if(mEmuDefaults.begin(), mEmuDefaults.end(), [&uid](const auto& d) {
-+            return esdesys::emuCatalogPlatformOf(d.first, uid);
-+        });
-+    if (it != mEmuDefaults.end()) {
-+        for (int ci : ready) {
-+            XmbSystem launch;
-+            applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
-+            const bool match = it->second.coreSo.empty()
-+                                   ? launch.launchType != XLT_LIBRETRO_CORE &&
-+                                         launch.packageName == it->second.package
-+                                   : launch.launchType == XLT_LIBRETRO_CORE &&
-+                                         launch.coreSo == it->second.coreSo;
-+            if (match) return ci;
-+        }
++    std::vector<nanosys::Player> players;
++    for (int ci : ready) {
++        XmbSystem launch;
++        applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
++        nanosys::Player p;
++        p.libretro = launch.launchType == XLT_LIBRETRO_CORE;
++        p.coreSo = launch.coreSo;
++        p.package = launch.packageName;
++        players.push_back(std::move(p));
 +    }
++    const int pick = nanosys::imageDefaultPlayer(mEmuDefaults, uid, players);
++    if (pick >= 0) return ready[pick];
 +    return ready.empty() ? fallback : ready[0];
 +}
 +
@@ -22010,7 +22003,7 @@ index d1b72700c49..7cfe250eada 100644
      mPs3Stack.push_back(lvl);
  
      // Animate the editor collapsing into the breadcrumb + the picker sliding in
-@@ -217,20 +424,33 @@ void NanoMenu::gsOpenEmulatorPicker() {
+@@ -217,20 +417,33 @@ void NanoMenu::gsOpenEmulatorPicker() {
  static const struct { const char* uid; const char* icon; } kPlatformIconMap[] = {
      { "3do", "The_3DO_Company_-_3DO" },   // 3DO
      { "3ds", "Nintendo_-_Nintendo_3DS" },   // Nintendo 3DS
@@ -22044,7 +22037,7 @@ index d1b72700c49..7cfe250eada 100644
      { "channelf", "Fairchild_-_Channel_F" },   // Fairchild Channel F
      { "chip8", "CHIP-8" },   // CHIP-8
      { "coleco", "Coleco_-_ColecoVision" },   // ColecoVision
-@@ -238,6 +458,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -238,6 +451,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "cps1", "Capcom_-_CP_System_I" },   // CP System I
      { "cps2", "Capcom_-_CP_System_II" },   // CP System II
      { "cps3", "Capcom_-_CP_System_III" },   // CP System III
@@ -22052,7 +22045,7 @@ index d1b72700c49..7cfe250eada 100644
      { "doom", "DOOM" },   // DOOM Game Engine
      { "dos", "DOS" },   // DOS
      { "dreamcast", "Sega_-_Dreamcast" },   // Dreamcast
-@@ -246,7 +467,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -246,7 +460,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "fbneo", "FBNeo_-_Arcade_Games" },   // Arcade (FinalBurn Neo)
      { "fds", "Nintendo_-_Family_Computer_Disk_System" },   // Famicom Disk System
      { "flashback", "Flashback" },   // Flashback Game Engine
@@ -22064,7 +22057,7 @@ index d1b72700c49..7cfe250eada 100644
      { "gamegear", "Sega_-_Game_Gear" },   // Sega Game Gear
      { "gb", "Nintendo_-_Game_Boy" },   // Nintendo - Game Boy
      { "gba", "Nintendo_-_Game_Boy_Advance" },   // Nintendo - Game Boy Advance
-@@ -254,22 +479,30 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -254,22 +472,30 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "gc", "Nintendo_-_GameCube" },   // Nintendo - GameCube
      { "genesis", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis
      { "genesismsu", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis - MSU
@@ -22096,7 +22089,7 @@ index d1b72700c49..7cfe250eada 100644
      { "nds", "Nintendo_-_Nintendo_DS" },   // Nintendo DS
      { "ndsi", "Nintendo_-_Nintendo_DSi" },   // Nintendo DSi
      { "neogeo", "SNK_-_Neo_Geo" },   // Neo Geo
-@@ -279,6 +512,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -279,6 +505,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "ngp", "SNK_-_Neo_Geo_Pocket" },   // NeoGeo Pocket
      { "ngpc", "SNK_-_Neo_Geo_Pocket_Color" },   // NeoGeo Pocket Color
      { "odyssey2", "Magnavox_-_Odyssey2" },   // Magnavox Odyssey 2
@@ -22104,7 +22097,7 @@ index d1b72700c49..7cfe250eada 100644
      { "palm", "Mobile_-_Palm_OS" },   // Palm OS
      { "pc88", "NEC_-_PC-8001_-_PC-8801" },   // NEC PC-88
      { "pc98", "NEC_-_PC-98" },   // NEC PC-98
-@@ -292,36 +526,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -292,36 +519,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "psp", "Sony_-_PlayStation_Portable" },   // PlayStation Portable
      { "pspminis", "Sony_-_PlayStation_Portable_PSN" },   // PlayStation Portable Minis
      { "psx", "Sony_-_PlayStation" },   // Sony PlayStation
@@ -22157,7 +22150,7 @@ index d1b72700c49..7cfe250eada 100644
      { "ws", "Bandai_-_WonderSwan" },   // WonderSwan
      { "wsc", "Bandai_-_WonderSwan_Color" },   // WonderSwan Color
      { "x1", "Sharp_-_X1" },   // Sharp X1
-@@ -396,6 +646,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -396,6 +639,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      int idx;
      if (adding) {
          idx = nano_makeUniqueSystem(mXmbSystems, e.platform, e.platformId);
@@ -22165,7 +22158,7 @@ index d1b72700c49..7cfe250eada 100644
          // Platform icon from the curated uniqueId map (the Daijishou display names do not match the
          // LibretroDB icon names); unmapped platforms fall back to a sanitized-name guess, then to the
          // generic cartridge inside resolveSystemIcon. Shared with the bulk auto-add path.
-@@ -407,14 +658,14 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -407,14 +651,14 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      }
      XmbSystem& s = mXmbSystems[idx];
      applyEmuEntryToSystem(s, e);
@@ -22183,7 +22176,7 @@ index d1b72700c49..7cfe250eada 100644
      saveSystemsConfig();
  
      if (adding) {
-@@ -429,4 +680,392 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -429,4 +673,393 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      buildPs3Cats();
  }
  
@@ -22491,9 +22484,10 @@ index d1b72700c49..7cfe250eada 100644
 +    return true;
 +}
 +
-+// OA-38 (W8-EMU-20): a system the emulator catalog made has no image default, so a launch whose
-+// emulator cannot run here starts the first of its platform's catalog emulators that can, in the
-+// emulator picker's order, as the systems heal picked one before store mode shared the systems.
++// OA-38 (W8-EMU-20): a system the emulator catalog made may have no image default (or one that
++// cannot run here either; emuApplyDefault is asked first), so a launch whose emulator cannot run here
++// starts the first of its platform's catalog emulators that can, in the emulator picker's order, as
++// the systems heal picked one before store mode shared the systems.
 +// Apps count as the platform counts catalog readiness (Android: the package list names
 +// them, none when it cannot be read; Linux: a runnable definition).
 +bool NanoMenu::emuApplyCatalogFirst(XmbSystem& s, const XmbSystem& sys) {
@@ -40174,10 +40168,10 @@ index 3402de01208..cbfa939b3e4 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..d6ea0dfead4
+index 00000000000..401e658113c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,749 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40423,50 +40417,9 @@ index 00000000000..d6ea0dfead4
 +    return offeredOf(pkg);
 +}
 +
-+// The settings file of a writer whose file the device finds (Flycast's emu.cfg, PPSSPP's ppsspp.ini, RetroArch's
-+// default config): "" when there is none.
++// The settings file of a writer: RetroArch's default config, found through the platform's launcher; every other
++// writer's is the platform's (the EmulatorPaths seam). "" when there is none.
 +std::string seedFileOf(const std::string& pkg) {
-+    // Linux's Flycast/PPSSPP files are their definitions' (the EmulatorPaths seam, SYNC54
-+    // slice 2); the firmware answers "" for both and the apps' own settings are read below.
-+    if (pkg == nanoromseed::kFlycastPkg || pkg == nanoromseed::kPpssppPkg) {
-+        const std::string seam = nanoseam::romSeedSettingsFile(pkg);
-+        if (!seam.empty()) return seam;
-+    }
-+    if (pkg == nanoromseed::kFlycastPkg) {
-+        // Flycast's emu.cfg is in its home folder (home_directory, on the card when the emulator
-+        // files are kept there), reached through the raw mount as RetroArch's config is. A file
-+        // that is not there yet is waited for, never made: Flycast writes it when it closes.
-+        // home_directory is Flycast's word (its own prefs): its folder is resolved and used
-+        // only on shared storage or a card's raw mount, so root edits no emu.cfg elsewhere
-+        // and follows no link Flycast planted on the way (review 52).
-+        std::string prefs;
-+        const std::string home = flycastHomeAt(std::string(), &prefs);
-+        if (home.empty()) return std::string();
-+        char real[PATH_MAX];
-+        if (realpath(nanora::raRawPath(home).c_str(), real) == nullptr) return std::string();
-+        const std::string r = nanora::raRawPath(real);
-+        // A volume's root itself (Flycast's home at the top of the storage) has no slash after it.
-+        const std::string rs = r + "/";
-+        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
-+        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;   // a volume in it
-+        if (!shared && !card) return std::string();
-+        return r + "/" + nanoromseed::kFlycastCfgName;
-+    }
-+    if (pkg == nanoromseed::kPpssppPkg) {
-+        // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt; "" for one picked through
-+        // Android, a content:// address Nano does not edit), resolved and used only on shared
-+        // storage or a card's raw mount, as Flycast's. Never made: PPSSPP writes it.
-+        const std::string stick = ppssppMemstickAt(std::string());
-+        if (stick.empty()) return std::string();
-+        char real[PATH_MAX];
-+        if (realpath(nanora::raRawPath(stick).c_str(), real) == nullptr) return std::string();
-+        const std::string r = nanora::raRawPath(real);
-+        const std::string rs = r + "/";
-+        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
-+        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;
-+        if (!shared && !card) return std::string();
-+        return r + nanoromseed::kPpssppIniRel;
-+    }
 +    if (pkg == nanoromseed::kRetroarchPkg) {
 +        // RetroArch's default config; the one its launches pass when that is another (its folder
 +        // on the card) is seedMoreFilesOf's (romseed53: build 52 seeded only the config launches
@@ -40477,8 +40430,8 @@ index 00000000000..d6ea0dfead4
 +        if (!f.ready || f.defaultConfig.empty()) return std::string();
 +        return f.raw ? f.raw(f.defaultConfig) : f.defaultConfig;
 +    }
-+    // A fixed settings file is the platform's (the EmulatorPaths seam): Android's /data/data/...
-+    // paths live in the firmware's table, Linux answers "" for the Android-only writers.
++    // Android's files, Flycast's home and PPSSPP's memory stick are the firmware's; Linux's are its
++    // definitions', and "" for the Android-only writers.
 +    return nanoseam::romSeedSettingsFile(pkg);
 +}
 +

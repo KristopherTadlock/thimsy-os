@@ -211,12 +211,12 @@ class Wiring(util.TestCase):
         cases execute in first_game_test.cpp (Launch*)."""
         src = shipped("NanoHotkeys.cpp")
         fn = function(src, "LaunchRun provisionForLaunch(")
-        early = fn.index("if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;")
+        early = fn.index("if (launchProfiles(profiles, pkg, {}, in.appRoots).empty()) return LaunchRun::kNoRules;")
         self.assertLess(early, fn.index("open(in.lockPath"))
         self.assertLess(fn.index("if (in.kept) return LaunchRun::kKept;"), fn.index("open(in.lockPath"))
         self.assertIn("nanora::raLockWithin(lock, in.waitMs)", fn)
         self.assertNotIn("flock(lock, LOCK_EX)", fn)
-        self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot)", fn)
+        self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoots)", fn)
         # The L3/R3 screen keys' state (dslayout53-8), read only when the app's rules run.
         self.assertIn("const ProvisionState state = !todo.empty() && in.state ? in.state() : ProvisionState();", fn)
         for heavy in ("raComboSyncLocked", "mameProfilesOnce", "triggerPinsLocked", "dolphinWiiLocked", "movedFolders()",
@@ -225,17 +225,17 @@ class Wiring(util.TestCase):
         self.assertIn('inline constexpr const char* kAppDataRoot = "/data/data/";', shipped("NanoHotkeys.h"))
         self.assertIn("int waitMs = 1000;", shipped("NanoHotkeys.h"))
         wrap = function(src, "void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept) {")
-        self.assertIn("in.appRoot = host.launchRoot;", wrap)   # SYNC54 slice 3 (Linux: /storage/.config/)
+        self.assertIn("in.appRoots = host.launchRoots;", wrap)   # SYNC54 slice 3 (Linux: the config homes)
         self.assertIn("host.androidSteps ? runningPackages()", wrap)
         self.assertIn("provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in)", wrap)
         # The platform's part comes from the HotkeyPaths seam in NanoHotkeysRun.cpp, which the unit
         # tests do not build (NanoHotkeys.cpp names no seam).
         self.assertNotIn("nanoseam::", src)
         run = shipped("NanoHotkeysRun.cpp")
-        self.assertIn("h.launchRoot = nanoseam::hotkeyLaunchRoot();", run)
+        self.assertIn("h.launchRoots = nanoseam::hotkeyLaunchRoots();", run)
         self.assertIn("h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };", run)
         self.assertIn("provisionBeforeLaunchWith(platformHost(), pkg, kept);", run)
-        self.assertIn("h.launchRoot = kAppDataRoot;", function(src, "Host nanoHost() {"))
+        self.assertIn("h.launchRoots = {kAppDataRoot};", function(src, "Host nanoHost() {"))
         self.assertIn("in.state = provisionState;", wrap)
         self.assertIn("if (ms >= 50) ALOGW(", wrap)
         # provision() and the launch run the same per-profile rules, hotkeys switch included.
@@ -243,7 +243,7 @@ class Wiring(util.TestCase):
         self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', rules)
         self.assertIn("provisionFile(real, rule, state);", rules)
         prov = function(src, "void provisionWith(const Host& host, const std::string& skipPkg) {")
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);", prov)
+        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);", prov)
         # ...and the background run leaves an app being launched alone (the launch mark).
         self.assertLess(prov.index("launchMarkCovers(mark, p, bootMs())"), prov.index("provisionProfileRules(p,"))
 

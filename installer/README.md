@@ -4,7 +4,9 @@ One app, start to finish, that installs Thimsy OS on a supported handheld:
 pick the device and a Light / Medium / Heavy profile, download the device's
 official GammaOS firmware and the Thimsy pieces, build the patched firmware on
 your computer, unlock the bootloader (first install only), and flash it over
-USB. Design: [`../universal_installer.md`](../universal_installer.md).
+USB. For the handhelds that run Thimsy Linux it makes a boot card instead,
+on a Linux computer (below). Design:
+[`../universal_installer.md`](../universal_installer.md).
 
 | Folder | What |
 |---|---|
@@ -14,6 +16,7 @@ USB. Design: [`../universal_installer.md`](../universal_installer.md).
 | `docs/engine-protocol.md` | The JSON Lines protocol between app and engine |
 | `tests/` | End-to-end test on real RG Cube firmware (`e2e.sh`), the published-firmware check (`verify-drafts.sh`) and a fake `spd_dump` |
 | `tools/make-thimsy-build.sh` | Turns a firmware from `scripts/build.sh` into the Thimsy package the installer takes (system image + patches + `pack.json`), checking the rebuild is byte-identical |
+| `tools/gen_systems.py` | Writes `catalog/systems.yaml` (the `ROMs/` folders and the extensions that place a ROM) from `mods/nano-systems.txt`; CI runs it with `--check` |
 | `tools/apply_pack.py` | Points a device's default package download at a new file name or release (rarely needed) |
 | `tools/spd_dump.patch` | Applied to `spd_dump` on every platform: FDL2's raw data writes and larger reads, progress during reads and writes, and the one-byte first message to FDL1. On the 32-bit Windows build it also opens the device through Unisoc's own driver (`Channel9.dll` the way Unisoc's tools use it, then Windows serial I/O done the same way) or WinUSB, and logs what Windows has for Unisoc USB devices |
 
@@ -30,6 +33,12 @@ USB. Design: [`../universal_installer.md`](../universal_installer.md).
 - Other devices are listed as candidates. Devices that need Windows-only
   vendor tools say so on other computers.
 - Android: shows a "later version" notice; no flashing from Android yet.
+- **Linux cards (RG ARC-D and ARC-S, candidates)**: written and tested on
+  files, not yet on a real card. The app writes a card image you already
+  have (none is published yet), on a Linux host only; prepares storage on a
+  mounted card (folders, pack-ins, your ROMs and BIOS) and saves the
+  first-start profile. It does not format a blank games drive, and the
+  unit's own BL31 is put in with `bl31`, not by the app.
 
 ## Engine
 
@@ -42,6 +51,12 @@ cargo build --release
 ./target/release/thimsy-installer space --device anbernic-rg-cube --profile heavy --workspace ~/thimsy-ws
 ./target/release/thimsy-installer build --device anbernic-rg-cube --profile heavy --workspace ~/thimsy-ws --import ~/Downloads
 ./target/release/thimsy-installer flash --job ~/thimsy-ws/jobs/anbernic-rg-cube-heavy --dry-run
+
+# Linux cards; --dry-run checks or previews and writes nothing
+./target/release/thimsy-installer sdcard-write --device anbernic-rg-arc-d --image thimsy-linux.img --drive /dev/sdX --confirm-size BYTES --dry-run --json
+./target/release/thimsy-installer storage --root /media/you/CARD --packins PACKINS --roms ~/ROMs --bios ~/BIOS --dry-run --json
+./target/release/thimsy-installer preseed --device anbernic-rg-arc-d --profile medium --root /media/you/DATA --json
+./target/release/thimsy-installer bl31 u-boot.itb --bl31 unit-uboot.img --out u-boot-unit.itb --json
 ```
 
 In Docker (the root README's "Building with Docker"), run these from

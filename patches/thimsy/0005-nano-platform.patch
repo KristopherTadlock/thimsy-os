@@ -11410,10 +11410,10 @@ index 00000000000..eb94aeb3f0c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 new file mode 100644
-index 00000000000..49966b23eee
+index 00000000000..f5de4a90a7f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,498 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11439,6 +11439,7 @@ index 00000000000..49966b23eee
 +#include <dirent.h>
 +#include <errno.h>
 +#include <fcntl.h>
++#include <limits.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -11461,6 +11462,7 @@ index 00000000000..49966b23eee
 +#include "NanoDisplayTargetSf.h"
 +#include "NanoDsLayout.h"
 +#include "NanoRaConfig.h"
++#include "NanoRomSeed.h"        // the writers' packages and file names (romSeedSettingsFile)
 +#include "NanoSdMove.h"         // runArgv (the DS layout step's restorecon)
 +#include "NanoMenuUtils.h"      // isPrimaryStorageReady, readSelfMounts (romSeedReady)
 +#include "NanoScummvmList.h"
@@ -11802,7 +11804,50 @@ index 00000000000..49966b23eee
 +            && android::nanosys::drivesServed("/mnt/media_rw", android::readSelfMounts()) && android::nanoNetBridgeUp();
 +}
 +
++// NanoMenu::splitFoldersHealTick's test, before the seam, unchanged.
++bool romFoldersReady() {
++    return android::isPrimaryStorageReady()
++            && android::nanosys::drivesServed("/mnt/media_rw", android::readSelfMounts());
++}
++
 +std::string romSeedSettingsFile(const std::string& package) {
++    namespace nanoromseed = android::nanoromseed;
++    namespace nanora = android::nanora;
++    if (package == nanoromseed::kFlycastPkg) {
++        // Flycast's emu.cfg is in its home folder (home_directory, on the card when the emulator
++        // files are kept there), reached through the raw mount as RetroArch's config is. A file
++        // that is not there yet is waited for, never made: Flycast writes it when it closes.
++        // home_directory is Flycast's word (its own prefs): its folder is resolved and used
++        // only on shared storage or a card's raw mount, so root edits no emu.cfg elsewhere
++        // and follows no link Flycast planted on the way (review 52).
++        std::string prefs;
++        const std::string home = android::flycastHomeAt(std::string(), &prefs);
++        if (home.empty()) return std::string();
++        char real[PATH_MAX];
++        if (realpath(nanora::raRawPath(home).c_str(), real) == nullptr) return std::string();
++        const std::string r = nanora::raRawPath(real);
++        // A volume's root itself (Flycast's home at the top of the storage) has no slash after it.
++        const std::string rs = r + "/";
++        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
++        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;   // a volume in it
++        if (!shared && !card) return std::string();
++        return r + "/" + nanoromseed::kFlycastCfgName;
++    }
++    if (package == nanoromseed::kPpssppPkg) {
++        // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt; "" for one picked through
++        // Android, a content:// address Nano does not edit), resolved and used only on shared
++        // storage or a card's raw mount, as Flycast's. Never made: PPSSPP writes it.
++        const std::string stick = android::ppssppMemstickAt(std::string());
++        if (stick.empty()) return std::string();
++        char real[PATH_MAX];
++        if (realpath(nanora::raRawPath(stick).c_str(), real) == nullptr) return std::string();
++        const std::string r = nanora::raRawPath(real);
++        const std::string rs = r + "/";
++        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
++        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;
++        if (!shared && !card) return std::string();
++        return r + nanoromseed::kPpssppIniRel;
++    }
 +    static const struct {
 +        const char* package;
 +        const char* file;
@@ -11869,10 +11914,10 @@ index 00000000000..49966b23eee
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
 new file mode 100644
-index 00000000000..56fa754ca7b
+index 00000000000..b3fb860af8c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,120 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11924,6 +11969,13 @@ index 00000000000..56fa754ca7b
 +        return inPackageList;
 +    }
 +    bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
++    // NanoMenu::splitFoldersHealTick's test before the seam, unchanged: the cores are in
++    // credential-encrypted storage.
++    bool choicesReady() override {
++        struct stat st;
++        return stat("/data/data/com.retroarch.aarch64/cores", &st) == 0 && S_ISDIR(st.st_mode)
++                && access("/data/system/packages.list", R_OK) == 0;
++    }
 +    std::vector<SystemEmulator> imageDefaults() override { return {}; }
 +    bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
 +    std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
@@ -13180,7 +13232,7 @@ index 00000000000..ec304c48cae
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
 new file mode 100644
-index 00000000000..e12948ceb1f
+index 00000000000..5eb1ee5cacb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
 @@ -0,0 +1,42 @@
@@ -13215,7 +13267,7 @@ index 00000000000..e12948ceb1f
 +
 +bool hotkeyAndroidEmulatorFiles() { return true; }
 +
-+const char* hotkeyLaunchRoot() { return "/data/data/"; }
++std::vector<std::string> hotkeyLaunchRoots() { return {"/data/data/"}; }
 +
 +// The /proc scan in NanoHotkeys.cpp names Android packages; nothing to add.
 +std::set<std::string> hotkeyRunningEmulators() { return {}; }
@@ -18203,10 +18255,10 @@ index 00000000000..1bb13942a1b
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..a5b963d6b9f
+index 00000000000..86bbe5b18be
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,178 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18325,22 +18377,24 @@ index 00000000000..a5b963d6b9f
 +bool romSeedInstalled(const std::string& package);
 +// Whether this platform has a seeding writer for `package` at all. False is cleanly
 +// inert (the seeding neither waits for nor retries its settings file); true with no
-+// settings file yet is waited for. Linux: RetroArch, Flycast and PPSSPP only --
-+// YabaSanshiro 2's Linux frontend has no game-folder list to seed (Nano is the
-+// library; CU-YABA2-LINUX-1), and the other Android writers have no Linux build.
-+// The firmware and the host: true (their writers are the Android ones).
++// settings file yet is waited for. Linux: RetroArch, and every package
++// romSeedSettingsFile names a file for (Flycast, PPSSPP, Joey64). YabaSanshiro 2's
++// Linux frontend and SeedlessDS's have no game-folder list (Nano is the library;
++// CU-YABA2-LINUX-1, CU-SEEDLESS-LINUX), and the other Android writers have no Linux
++// build. The firmware and the host: true (their writers are the Android ones).
 +bool romSeedWriterOnPlatform(const std::string& package);
 +// The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
-+// gives it); "" when this platform names none. The firmware's: the Android files the writer table
-+// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's, SeedlessDS's, Joey64's,
-+// M64Plus FZ's library and YabaSanshiro 2's), "" for RetroArch, Flycast and PPSSPP (the menu
-+// finds those through Launcher::retroarchFiles and the apps' own home/memstick settings).
++// gives it); "" when this platform names none, or it is not there to edit. The firmware's: the
++// Android files the writer table named before the seam (ARMSX2's, Dolphin's, Azahar's,
++// WatermelonDS's, SeedlessDS's, Joey64's, M64Plus FZ's library and YabaSanshiro 2's), and
++// Flycast's and PPSSPP's in the home and memory stick their own settings name.
 +// Linux (SYNC54 slice 2): the definition's config.main for the writers whose file format the
 +// Linux build shares -- Flycast's emu.cfg (Dreamcast.ContentPath) and PPSSPP's ppsspp.ini
-+// (PinnedPaths/CurrentDirectory) -- and "" for every other writer, so the Android-only
-+// writers (M64Plus FZ's library, SeedlessDS, Joey64, YabaSanshiro 2, ARMSX2, Dolphin,
-+// Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
-+// RetroArch stays "" (the menu's Launcher seam). The host: "".
++// (PinnedPaths/CurrentDirectory) -- and Joey64's launcher DataStore under its config.home
++// (CU-JOEY64-LINUX-5); "" for every other writer, so those are inert on
++// Linux: ARMSX2, Dolphin, Azahar and WatermelonDS have no Linux build, Mupen64Plus has no
++// library file like M64Plus FZ's, and the Linux SeedlessDS and YabaSanshiro 2 have no library.
++// RetroArch stays "" everywhere (the menu's, through Launcher::retroarchFiles). The host: "".
 +std::string romSeedSettingsFile(const std::string& package);
 +// CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
 +// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders_linux).
@@ -18350,7 +18404,8 @@ index 00000000000..a5b963d6b9f
 +// A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 +// app_metadata.xml, set before its settings so its first start does not reset them);
 +// "" when this platform has none. The firmware's: that Android file. Linux and the host:
-+// "" (no YabaSanshiro 2 package; SYNC54 slice 2 moved the literal out of shared code).
++// "" (YabaSanshiro 2's Linux frontend keeps no app_metadata.xml: its settings are
++// yabasanshiro2.ini).
 +std::string romSeedVersionNoteFile(const std::string& package);
 +// What the seeding waits for after a cold boot, where the home starts before storage is up: true
 +// once the folders it reads and the settings files it writes can be trusted. One look, no wait: the
@@ -18362,6 +18417,13 @@ index 00000000000..a5b963d6b9f
 +// its way (none being checked, none listed mounted before its mount shows); Linux has no storage
 +// service or bridge to wait for. The host's: false, as the firmware's test always was there.
 +bool romSeedReady();
++// The folders games are in can be trusted now: the drives this boot will have are mounted, so an
++// empty look means there are no games there, not that the storage is still coming. The split-off
++// folders heal (NanoMenuXmb.cpp splitFoldersHealTick), which runs once per config, waits for it.
++// The firmware's: its test before the seam (primary storage is served to apps and every drive under
++// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: false. One look, no
++// wait; the render thread asks, at most every two seconds and only until the heal is done.
++bool romFoldersReady();
 +
 +// ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
 +// The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is
@@ -18580,10 +18642,10 @@ index 00000000000..d0cc6bda34f
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
 new file mode 100644
-index 00000000000..48dec9f0062
+index 00000000000..d01d00c867e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,69 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18627,13 +18689,14 @@ index 00000000000..48dec9f0062
 +// firmware and host true, Linux false (its emulators are packages; slices 3/10 wire theirs).
 +bool hotkeyAndroidEmulatorFiles();
 +
-+// The root the launch-time provisioning run is kept to (NanoHotkeys.h provisionBeforeLaunch,
-+// SYNC54 slice 3): the launched emulator's own settings folder, so a first game already has
-+// its hotkeys and the launch never waits on shared storage or a card. Firmware and host:
-+// "/data/data/" (the app's private folder, NanoHotkeys.h kAppDataRoot). Linux:
-+// "/storage/.config/" (the definitions' config homes; the Linux overlays' rules all live
-+// there, mods/hotkeys/linux/). Any thread; reads nothing.
-+const char* hotkeyLaunchRoot();
++// The roots the launch-time provisioning run is kept to (NanoHotkeys.h provisionBeforeLaunch,
++// SYNC54 slice 3), each ending in "/": where the launched emulators keep their own settings, so a
++// first game already has its hotkeys and the launch never waits on shared storage or a card.
++// Firmware and host: "/data/data/" (the app's private folder, NanoHotkeys.h kAppDataRoot). Linux:
++// "/storage/.config/" and "/storage/.local/share/", where the definitions' config homes are
++// (Joey64's is in the second); test_hotkey_profiles.py holds the Linux overlays' rules
++// (mods/hotkeys/linux/) to them. Never empty. Any thread; reads nothing.
++std::vector<std::string> hotkeyLaunchRoots();
 +
 +// The emulators running now, by Nano's id for them, as the platform's launcher knows them
 +// (SYNC54 slice 3): the launch-time run unions this into its running set, so it never edits

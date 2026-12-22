@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -162,8 +163,20 @@ class ShippedProfiles(unittest.TestCase):
         self.assertIn("quick save slot 9", p["note"])
         self.assertNotIn("provision", p)
 
+    def test_every_rule_can_run_before_a_first_game(self):
+        # The launch-time run only takes rules under the HotkeyPaths seam's roots: a rule elsewhere
+        # (Joey64's, before the second root) would wait for the next background run.
+        with open(os.path.join(REPO, "nano", "platform", "linux", "HotkeyPaths.cpp"), encoding="utf-8") as f:
+            body = re.search(r"hotkeyLaunchRoots\(\) \{ return \{(.*?)\}; \}", f.read()).group(1)
+        roots = tuple(re.findall(r'"([^"]+)"', body))
+        self.assertTrue(roots and all(r.endswith("/") for r in roots), roots)
+        files = [(name, rule["file"]) for name, p in self.profiles.items() for rule in p.get("provision", [])]
+        self.assertIn(("joey64.json", "/storage/.local/share/joey64/files/video/all.json"), files)
+        for name, file in files:
+            self.assertTrue(file.startswith(roots), (name, file))
+
     def test_retroarch_cfg_is_made_before_the_first_game(self):
-        # Slice 3: the launch-time run (hotkeyLaunchRoot) can make retroarch.cfg with the
+        # Slice 3: the launch-time run (hotkeyLaunchRoots) can make retroarch.cfg with the
         # binds; a partial cfg is RetroArch's normal override form. Flycast's and PPSSPP's
         # files are deliberately not made (the shipped /etc mapping, PPSSPP's defaults).
         rule, = [r for r in self.profiles["retroarch.json"]["provision"] if r.get("mode") == "add"]

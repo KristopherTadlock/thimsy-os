@@ -43,6 +43,38 @@ int main() {
     assert(names[kYabaA] == "a" && names[kYabaB] == "b" && names[kYabaX] == "rightstick");
     assert(!yabaParseKeymap("{broken", names) && names[kYabaA] == "a");
     assert(!yabaParseKeymap("", names));
+    // Broken off partway: the defaults, not the part read (what Nano's Button Map shows).
+    assert(!yabaParseKeymap("{\"BUTTON_A\": \"b\", broken", names) && names[kYabaA] == "a");
+    assert(!yabaParseKeymap("{\"BUTTON_A\": \"b\"", names) && names[kYabaA] == "a");
+    // The 10 newest states of a game are kept.
+    auto states = [](int n) {   // s00.yss the newest: the time decides, not the name
+        std::vector<YabaStateFile> f;
+        for (int i = 0; i < n; i++) {
+            YabaStateFile s;
+            s.name = std::string("s") + char('0' + i / 10) + char('0' + i % 10) + ".yss";
+            s.mtime = 1000 - i;
+            f.push_back(s);
+        }
+        return f;
+    };
+    typedef std::vector<std::string> Names;
+    assert(yabaStatesToDrop({}, "s00.yss").empty());
+    assert(yabaStatesToDrop(states(9), "s00.yss").empty());
+    assert(yabaStatesToDrop(states(10), "s00.yss").empty());
+    assert(yabaStatesToDrop(states(11), "s00.yss") == Names{"s10.yss"});
+    assert((yabaStatesToDrop(states(13), "s00.yss") == Names{"s12.yss", "s11.yss", "s10.yss"}));
+    // The state just written stays although a clock that went back made it the oldest.
+    assert(yabaStatesToDrop(states(11), "s10.yss") == Names{"s09.yss"});
+    std::vector<YabaStateFile> same = states(12);
+    for (YabaStateFile& s : same) s.mtime = 5;
+    assert((yabaStatesToDrop(same, "s11.yss") == Names{"s00.yss", "s01.yss"}));
+    std::vector<YabaStateFile> mixed = states(10);   // what is no state is neither counted nor removed
+    for (const char* n : {"notes.txt", "yss", "x.yss.png"}) {
+        YabaStateFile s;
+        s.name = n;
+        mixed.push_back(s);
+    }
+    assert(yabaStatesToDrop(mixed, "s00.yss").empty());
     assert(yabaDefaultKeymapText().find("MENU") == std::string::npos);
     // A settings file holding bios= alone (the BIOS installer's) gets every other key,
     // its own line kept; a complete file is left as it is.

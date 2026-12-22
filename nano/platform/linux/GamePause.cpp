@@ -78,9 +78,9 @@ bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
     close(fd);
     if (!ok && logFailure) {
         if (e == EAGAIN || e == EWOULDBLOCK)
-            ALOGW("game pause: the stage at %s is busy; `%s` dropped, the game keeps running", path.c_str(), verb);
+            ALOGW("game pause: the stage at %s is busy; `%s` dropped", path.c_str(), verb);
         else
-            ALOGI("game pause: `%s` not sent to %s (%s); the game keeps running", verb, path.c_str(), strerror(e));
+            ALOGI("game pause: `%s` not sent to %s (%s)", verb, path.c_str(), strerror(e));
     }
     return ok;
 }
@@ -214,7 +214,10 @@ void LinuxGamePause::pause(const std::string& package, int pid, unsigned /*reaso
     std::lock_guard<std::mutex> lock(mu_);
     if (paused_) return;   // one pause for any set of reasons
     paused_ = send("pause");
-    if (!paused_) return;
+    if (!paused_) {
+        ALOGW("game pause: %s is not held; it keeps running under the menu", package.c_str());
+        return;
+    }
     package_ = package;
     pid_ = pid;
     gate(true);
@@ -235,6 +238,7 @@ void LinuxGamePause::resumeLocked() {
         // dropped `pause` keeps the game unheld. Clearing here would leave
         // a frozen game nothing thinks it holds.
         gate(true);
+        ALOGW("game pause: %s is not resumed; it stays held, and the next hide tries again", package_.c_str());
         return;
     }
     paused_ = false;

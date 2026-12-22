@@ -479,6 +479,40 @@ TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     EXPECT_EQ(l.scummvmExtraDefault, "");
 }
 
+// YabaSanshiro 2's BIOS folder and the settings file that names the BIOS come from one definition, the
+// first with the slot, wherever its files are; a definition with no settings file names none.
+TEST(BiosLayout, Yaba2sSettingsFileIsItsOwnDefinitions) {
+    auto def = [](const char* id, const char* home, const char* main, const char* slot) {
+        emudefs::Definition d;
+        d.id = id;
+        d.configHome = home;
+        d.configMain = main;
+        emudefs::BiosTarget t;
+        t.slot = slot;
+        t.dir = "{home}/bios";
+        d.bios.push_back(t);
+        return d;
+    };
+    const auto shipped = def("yabasanshiro2", "/storage/.config/yabasanshiro2",
+                             "/storage/.config/yabasanshiro2/yabasanshiro2.ini", "yabasanshiro2");
+    const auto moved = def("mine", "/storage/yaba", "/storage/yaba/conf/settings.ini", "yabasanshiro2");
+    const auto bare = def("bare", "/storage/yaba", "", "yabasanshiro2");
+    const auto other = def("other", "/storage/other", "/storage/other/o.ini", "flycast");
+    android::nanobios::Layout l;
+    l.yaba2Ini = "/left/over";
+    nanolinux::biosLayoutFor("", {other}, {"rk3566", 1024}, "", &l);
+    EXPECT_EQ(l.yaba2Ini, "");
+    nanolinux::biosLayoutFor("", {other, shipped}, {"rk3566", 1024}, "", &l);
+    EXPECT_EQ(l.slotDirs["yabasanshiro2"], "/storage/.config/yabasanshiro2/bios");
+    EXPECT_EQ(l.yaba2Ini, "/storage/.config/yabasanshiro2/yabasanshiro2.ini");
+    nanolinux::biosLayoutFor("", {moved, shipped}, {"rk3566", 1024}, "", &l);
+    EXPECT_EQ(l.slotDirs["yabasanshiro2"], "/storage/yaba/bios");
+    EXPECT_EQ(l.yaba2Ini, "/storage/yaba/conf/settings.ini");
+    nanolinux::biosLayoutFor("", {bare, shipped}, {"rk3566", 1024}, "", &l);
+    EXPECT_EQ(l.slotDirs["yabasanshiro2"], "/storage/yaba/bios");
+    EXPECT_EQ(l.yaba2Ini, "");   // never another definition's file
+}
+
 // Joey64's 64DD IPL (CU-JOEY64-LINUX-6): its data folder's bios/ on the card in use, else Joey64's own files/bios.
 TEST_F(DefinitionsTest, Joey64sBiosSlotWithAndWithoutACard) {
     define(emudefs::kImageDir, "joey64", kJoey64Def);
@@ -572,16 +606,42 @@ TEST(RomSeedSettingsFile, Joey64sDataStoreWithPlainFolders) {
     }
 }
 
-// Only the ROM-seeding writers whose files the Linux build shares run here (CU-YABA2-LINUX-1):
-// YabaSanshiro 2's writer is Android's app library, and Nano is the library on Linux, so seedersOf
-// leaves it out; every other Android writer is inert the same way.
-TEST(RomSeedWriterOnPlatform, RetroArchFlycastAndPpssppOnly) {
+// The writers that run here are RetroArch's and those romSeedSettingsFileFor names a file for (one
+// rule: a second list left Joey64 unseeded unless it was a system's player). YabaSanshiro 2's and
+// SeedlessDS's are the Android apps' libraries, and Nano is the library on Linux, so seedersOf leaves
+// them out; every other Android writer is inert the same way.
+TEST(RomSeedWriterOnPlatform, EveryWriterWithASettingsFileAndRetroArch) {
+    auto def = [](const char* id, std::vector<std::string> pkgs, const char* home, const std::string& main) {
+        emudefs::Definition d;
+        d.id = id;
+        d.packages = std::move(pkgs);
+        d.configHome = home;
+        d.configMain = main;
+        return d;
+    };
+    const std::vector<emudefs::Definition> defs = {
+        def("flycast", {"com.flycast.emulator"}, "/storage/.config/flycast", "/storage/.config/flycast/emu.cfg"),
+        def("ppsspp", {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}, "/storage/.config/ppsspp",
+            "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"),
+        def("joey64", {"com.joeysretro.joey64"}, "/storage/.local/share/joey64", ""),
+        def("yabasanshiro2", {"org.devmiyax.yabasanshioro2"}, "/storage/.config/yabasanshiro2",
+            "/storage/.config/yabasanshiro2/yaba.ini"),
+        def("seedlessds", {"com.seedlessds.app"}, "/storage/.local/share/seedlessds", ""),
+        def("mupen64plus", {"org.mupen64plusae.v3.fzurita"}, "/storage/.config/mupen64plus",
+            "/storage/.config/mupen64plus/mupen64plus.cfg"),
+    };
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
-                            "org.ppsspp.ppssppgold"})
-        EXPECT_TRUE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
-    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "org.dolphinemu.dolphinemu",
-                            "io.github.lime3ds.android", "org.mupen64plusae.v3.fzurita", ""})
-        EXPECT_FALSE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
+                            "org.ppsspp.ppssppgold", "com.joeysretro.joey64"})
+        EXPECT_TRUE(nanolinux::romSeedWriterOnPlatformFor(defs, pkg)) << pkg;
+    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.seedlessds.app", "com.dsemu.drastic",
+                            "org.dolphinemu.dolphinemu", "io.github.lime3ds.android",
+                            "org.mupen64plusae.v3.fzurita", ""})
+        EXPECT_FALSE(nanolinux::romSeedWriterOnPlatformFor(defs, pkg)) << pkg;
+    // No file, no writer: Joey64's root outside the data partition, and no definitions at all.
+    EXPECT_FALSE(nanolinux::romSeedWriterOnPlatformFor(
+        {def("joey64", {"com.joeysretro.joey64"}, "/etc/joey64", "")}, "com.joeysretro.joey64"));
+    EXPECT_TRUE(nanolinux::romSeedWriterOnPlatformFor({}, "com.retroarch.aarch64"));
+    EXPECT_FALSE(nanolinux::romSeedWriterOnPlatformFor({}, "com.flycast.emulator"));
 }
 
 TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
@@ -630,6 +690,7 @@ TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
     define(emudefs::kImageDir, "ppsspp", kPpssppDef);
     auto emus = make({"rk3566", 1024});
     EXPECT_FALSE(emus->catalogAppReady("org.ppsspp.ppsspp", false));   // defined, not installed
+    EXPECT_TRUE(emus->choicesReady());   // the definitions are read: that nothing runs is an answer
     install("/usr/bin/ppsspp");
     emus = make({"rk3566", 1024});
     EXPECT_TRUE(emus->catalogAppReady("org.ppsspp.ppsspp", false));
@@ -639,8 +700,9 @@ TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
 
 TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {
     // The image's defaults come from its definitions (CU-CORES-1); with none, there are none, and Nano
-    // seeds no store from this platform.
+    // seeds no store from this platform. Nor does a heal choose from nothing.
     EXPECT_TRUE(emus->imageDefaults().empty());
+    EXPECT_FALSE(emus->choicesReady());
 }
 
 // The definitions' "defaults" lists (CU-CORES-1) and the cores they hide (CU-CORES-5), in a scratch root.
@@ -1079,10 +1141,12 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     EXPECT_TRUE(nanoseam::romSeedReady());    // scanned, no drive: internal storage, ready
     publish(drive("checking"));
     EXPECT_FALSE(nanoseam::romSeedReady());   // the games drive is being checked
+    EXPECT_FALSE(nanoseam::romFoldersReady());
     publish(drive("mounted"));
     EXPECT_FALSE(nanoseam::romSeedReady());   // listed mounted, its mount not showing yet
     cardMounted = true;
     EXPECT_TRUE(nanoseam::romSeedReady());    // the games drive is mounted
+    EXPECT_TRUE(nanoseam::romFoldersReady());
     // None of Android's keys were set (ext_storage_ready, the bridge's generations).
     EXPECT_EQ(property_get_int32("sys.gammaos.nano.net_generation", 0), 0);
     EXPECT_FALSE(property_get_bool("sys.gammaos.nano.ext_storage_ready", false));

@@ -5434,10 +5434,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..1c4da8621e6
+index 00000000000..ca87ab34a2b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1192 @@
+@@ -0,0 +1,1211 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6492,6 +6492,7 @@ index 00000000000..1c4da8621e6
 +    env.layout.packagesList = "";
 +    env.layout.installed = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
 +    env.layout.slotDirs = {{"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}};
++    env.layout.yaba2Ini = "/storage/.config/yabasanshiro2/yabasanshiro2.ini";
 +    env.layout.allowedRoots = {"/storage"};
 +    env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
 +    env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
@@ -6553,6 +6554,24 @@ index 00000000000..1c4da8621e6
 +  put(ini, "bios=../../../etc/x.bin\n");
 +  install();
 +  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
++}
++
++TEST_F(SaturnLinuxE2e, TheLayoutsSettingsFileIsUsedWhereverItIs) {
++  fake("mpr-17933.bin", 55);
++  mkdirs(root + "/storage/yaba/conf");
++  env.layout.yaba2Ini = "/storage/yaba/conf/settings.ini";
++  const InstallProgress p = install();
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(root + "/storage/yaba/conf/settings.ini")) << allLines(p);
++  EXPECT_FALSE(exists(ini)) << allLines(p);
++}
++
++TEST_F(SaturnLinuxE2e, NoSettingsFileWritesNoSetting) {
++  const std::string eur = fake("mpr-17933.bin", 56);
++  env.layout.yaba2Ini.clear();
++  const InstallProgress p = install();
++  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << allLines(p);
++  EXPECT_FALSE(exists(ini)) << allLines(p);
++  EXPECT_FALSE(exists(root + "/data/data/org.devmiyax.yabasanshioro2")) << allLines(p);   // nor Android's
 +}
 +
 +// ---- Joey64's 64DD IPL (CU-JOEY64-LINUX-6): a layout-only slot ----
@@ -27857,10 +27876,10 @@ index 00000000000..36310affc2d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 new file mode 100644
-index 00000000000..c5006870636
+index 00000000000..8a8f140b20d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,371 @@
 +// The BIOS installer's path, ownership and space helpers, and root's reads and writes of an app's
 +// settings files (never through a link the app controls).
 +
@@ -28004,6 +28023,22 @@ index 00000000000..c5006870636
 +  EXPECT_EQ("[scummvm]\nsavepath=/x\nextrapath=/e\n[g]\n", iniMainSet("[scummvm]\nsavepath=/x\n[g]\n", "extrapath", "/e"));
 +  EXPECT_EQ("[scummvm]\nextrapath=/e\n[g]\na=1", iniMainSet("[g]\na=1", "extrapath", "/e"));
 +  EXPECT_EQ("[scummvm]\nextrapath=/e\n", iniMainSet("", "extrapath", "/e"));
++}
++
++TEST(BiosUtil, IniPlain) {
++  EXPECT_EQ("", iniPlainGet("", "bios"));
++  EXPECT_EQ("", iniPlainGet("filter=7\nbios=\n", "bios"));
++  EXPECT_EQ("a b.bin", iniPlainGet("filter=7\r\n bios = a b.bin \r\n", "bios"));
++  EXPECT_EQ("2.bin", iniPlainGet("bios=1.bin\nbios=2.bin", "bios"));   // the last one counts
++  EXPECT_EQ("", iniPlainGet("#bios=1.bin\n[bios=x]\nBIOS=2.bin\nbios\nbios2=3.bin\n", "bios"));
++  EXPECT_EQ("1.bin", iniPlainGet("[a]\nbios=1.bin\n", "bios"));   // a header does not hide a key
++  EXPECT_EQ("bios=x\n", iniPlainSet("", "bios", "x"));
++  EXPECT_EQ("filter=7\nbios=x\n", iniPlainSet("filter=7", "bios", "x"));
++  EXPECT_EQ("filter=7\nbios=x\nvolume=80\n", iniPlainSet("filter=7\nbios=\nvolume=80\n", "bios", "x"));
++  EXPECT_EQ("#bios=1\nbios=x\r\nvolume=80", iniPlainSet("#bios=1\n bios = 2 \r\nvolume=80", "bios", "x"));
++  // The line that counts is the one rewritten, so what was set is what is read.
++  EXPECT_EQ("bios=1\nbios=x\n", iniPlainSet("bios=1\nbios=2\n", "bios", "x"));
++  EXPECT_EQ("x", iniPlainGet(iniPlainSet("bios=1\nbios=2\n", "bios", "x"), "bios"));
 +}
 +
 +TEST(BiosUtil, PrefsBool) {
@@ -30296,10 +30331,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..3dc349226c9
+index 00000000000..96b594456fd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4813 @@
+@@ -0,0 +1,4874 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -34944,6 +34979,67 @@ index 00000000000..3dc349226c9
 +    rr = readEmulator(e, yabaGame(), cat());
 +    EXPECT_EQ(Source::kDefaults, rr.source);
 +    EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by YabaSanshiro 2, defaults shown"));
++}
++
++// The values the frontend takes (yaba_linux_config.h's yabaPadName) and what it plays for each.
++TEST(ButtonMapLinux, YabaSanshiro2KeymapValues) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    const ReaderEnv e = linuxEnvAt(r);
++    const std::string keymap = r + "/storage/.config/yabasanshiro2/keymap_v2.json";
++    const ReadResult defaults = readEmulator(e, yabaGame(), cat());
++    // No SDL name, another type, or a repeated key ending in one: the slot's default, or the last name.
++    writeFile(keymap, "{\"BUTTON_A\":\"zz\",\"BUTTON_B\":96,\"BUTTON_X\":\"y\",\"BUTTON_X\":\"zz\"}");
++    ReadResult rr = readEmulator(e, yabaGame(), cat());
++    EXPECT_EQ(Source::kConfig, rr.source);
++    EXPECT_EQ(bind(defaults, "btn-a")->in, bind(rr, "btn-a")->in);
++    EXPECT_EQ(bind(defaults, "btn-b")->in, bind(rr, "btn-b")->in);
++    EXPECT_EQ(bind(defaults, "btn-y")->in, bind(rr, "btn-x")->in);
++    // A stick on a button: its positive side. A name with no input on Thimsy Gamepad: none shown.
++    writeFile(keymap, "{\"BUTTON_A\":\"rightx\",\"BUTTON_B\":\"righty\",\"BUTTON_X\":\"leftx\","
++                      "\"BUTTON_Y\":\"lefty\",\"BUTTON_C\":\"paddle1\",\"BUTTON_Z\":\"touchpad\"}");
++    rr = readEmulator(e, yabaGame(), cat());
++    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x03, 1)}, bind(rr, "btn-a")->in);
++    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x04, 1)}, bind(rr, "btn-b")->in);
++    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x00, 1)}, bind(rr, "btn-x")->in);
++    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x01, 1)}, bind(rr, "btn-y")->in);
++    EXPECT_TRUE(bind(rr, "btn-c")->in.empty());
++    EXPECT_TRUE(bind(rr, "btn-z")->in.empty());
++}
++
++// bmapsize56 on the Linux builds' own files: read up to 16 MB, and one that is there but unread is
++// said to be, never shown as the defaults.
++TEST(ButtonMapLinux, SettingsFilesPastOneMegabyteAndUnread) {
++    {
++        nanotest::TempDir t("bmaplinux");
++        const std::string r = realDir(t);
++        const std::string keymap = r + "/storage/.config/yabasanshiro2/keymap_v2.json";
++        writeFile(keymap, "{\"BUTTON_A\":\"b\",\"BUTTON_B\":\"a\"}");
++        const ReadResult small = readEmulator(linuxEnvAt(r), yabaGame(), cat());
++        growPast(keymap, 2u << 20);
++        const ReadResult rr = readEmulator(linuxEnvAt(r), yabaGame(), cat());
++        EXPECT_EQ(Source::kConfig, rr.source);
++        EXPECT_EQ(bind(small, "btn-a")->in, bind(rr, "btn-a")->in);
++    }
++    const struct { const char* file; const char* emulator; const char* console; const char* name; } kUnread[] = {
++        {"/storage/.config/yabasanshiro2/keymap_v2.json", "yabasanshiro2", "saturn", "YabaSanshiro 2"},
++        {"/storage/.config/drastic/config/drastic.cfg", "drastic", "nds", "DraStic"},
++        {"/storage/.config/mupen64plus/mupen64plus.cfg", "mupen64plus-fz", "n64", "Mupen64Plus"},
++    };
++    for (const auto& c : kUnread) {
++        nanotest::TempDir t("bmaplinux");
++        const std::string r = realDir(t);
++        const std::string note = std::string(c.name) + "'s settings file could not be read";
++        ReadResult rr = readEmulator(linuxEnvAt(r), game(c.emulator, c.console), cat());
++        EXPECT_NE(Source::kUnknown, rr.source) << c.name;   // no file
++        EXPECT_FALSE(hasNoteIn(rr.notes, note.c_str())) << c.name;
++        pastTheLimit(r + c.file);
++        rr = readEmulator(linuxEnvAt(r), game(c.emulator, c.console), cat());
++        EXPECT_EQ(Source::kUnknown, rr.source) << c.name;
++        EXPECT_TRUE(rr.binds.empty()) << c.name;
++        ASSERT_FALSE(rr.notes.empty()) << c.name;
++        EXPECT_EQ(note, rr.notes[0]);
++    }
 +}
 +
 +// Flycast on Linux (CU-PARITY-11): SDL_<pad>.cfg's joystick numbers through the pad in hand,
