@@ -514,6 +514,10 @@ class CommittedRecipes(unittest.TestCase):
         mk = (LINUX / "gpl/package/thimsy-ffmpeg/thimsy-ffmpeg.mk").read_text(encoding="utf-8")
         branch = mk.split("else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)", 1)[1].split("\nelse", 1)[0]
         self.assertIn("--enable-avfilter", branch)
+        # FFmpeg 9.0 (libavcodec 63) has no V308, V408 or V410.
+        self.assertIn("THIMSY_FFMPEG_VERSION = 9.0\n", mk)
+        patch, = (LINUX / "gpl/patches/thimsy-gst1-libav").glob("*.patch")
+        self.assertIn("+#if LIBAVCODEC_VERSION_MAJOR < 63\n", patch.read_text(encoding="utf-8"))
 
     def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
         """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first

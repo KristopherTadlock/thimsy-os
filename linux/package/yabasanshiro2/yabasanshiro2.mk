@@ -57,7 +57,7 @@ YABASANSHIRO2_EXTRA_DOWNLOADS = \
 # SH-2 dynarec, GLES through EGL (USE_EGL: async rendering, as Android),
 # SDL sound, no Vulkan on Mali (decision D11), no OpenAL/OpenSL, no SSF
 # player. Option names read from yabause/src/CMakeLists.txt 2026-12-19;
-# checked at the first build (TODO.md YABA2-LINUX).
+# checked at the first build (docs/linux/TEST-PLAN.md YABA2-LINUX).
 YABASANSHIRO2_CONF_OPTS = \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DYAB_PORTS=thimsy \
