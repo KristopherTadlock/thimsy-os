@@ -1777,10 +1777,10 @@ index 00000000000..2d135afa0a3
 +#endif /* NANOCOMPAT_BIONIC_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h
 new file mode 100644
-index 00000000000..47ad4f6dd28
+index 00000000000..a157c324c44
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,96 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1866,6 +1866,10 @@ index 00000000000..47ad4f6dd28
 +// session starts Nano with both on it), the ring takes them over: lines are not also written to
 +// stderr, the size counts their writes, and each rotation moves them to the new half (dup2).
 +void setLogFile(const std::string& path, size_t maxBytes = 256 * 1024);
++// Ends the process now with `status`: stdio is flushed, and no static object is destroyed (as
++// Android's Nano, which never returns from main). Detached workers still run at the end of main, and
++// would read the platform's services and other globals while exit() destroys them.
++[[noreturn]] void endProcess(int status);
 +// Replaces stderr as the line sink (tests); nullptr restores stderr. The file above still gets
 +// every line. The sink gets the priority, the tag ("" for none) and one message (without the
 +// prefix; may contain newlines).
@@ -6441,10 +6445,10 @@ index 00000000000..b1bd5062b38
 +#endif  // NANO_MEDIA_FFMPEG
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp
 new file mode 100644
-index 00000000000..d8354180c31
+index 00000000000..f6a926badb6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,323 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6616,6 +6620,11 @@ index 00000000000..d8354180c31
 +}  // namespace
 +
 +void setLogMinPriority(int priority) { logState().minPriority.store(priority, std::memory_order_relaxed); }
++
++void endProcess(int status) {
++    ::fflush(nullptr);
++    ::_exit(status);
++}
 +
 +void setLogFile(const std::string& path, size_t maxBytes) {
 +    LogState& s = logState();

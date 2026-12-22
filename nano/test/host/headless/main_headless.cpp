@@ -45,6 +45,7 @@
 
 #include <cutils/properties.h>
 #include <log/log.h>
+#include <nanocompat/nanocompat.h>
 #include <utils/StrongPointer.h>
 #include <utils/ThreadDefs.h>
 
@@ -92,5 +93,6 @@ int main(int argc, char** argv) {
     ALOGI("nano-headless: NanoMenu running");
     const android::status_t st = nano->join();
     nanohost::event("exit", "\"code\":0,\"thread_status\":" + std::to_string((int)st));
-    return 0;
+    nano.clear();   // then the end, as main_linux.cpp
+    nanocompat::endProcess(0);
 }
