@@ -18,7 +18,7 @@ for s in 2 3; do
   cmake --build b$s -j"$(nproc)" >/dev/null 2>&1; cmake --install b$s >/dev/null
 done
 gcc -O1 -Wall "$HERE/hotplug.c" -o t2 -I s2/include/SDL2 -L s2/lib -lSDL2 -Wl,-rpath,"$W/s2/lib"
-gcc -O1 -Wall "$HERE/hotplug.c" -include SDL3/SDL.h -DSDL_h_ -o t3 -I s3/include -I s3/include/SDL3 -L s3/lib -lSDL3 -Wl,-rpath,"$W/s3/lib"
+gcc -O1 -Wall "$HERE/hotplug.c" -o t3 -I s3/include -I s3/include/SDL3 -L s3/lib -lSDL3 -Wl,-rpath,"$W/s3/lib"
 run() { echo "== SDL$1 $2 $3"; sudo env LD_LIBRARY_PATH="$W/u/lib" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $2 "./t$1" $3; }
 bad=0
 for s in 2 3; do

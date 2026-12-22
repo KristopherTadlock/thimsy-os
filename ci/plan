@@ -1,4 +1,4 @@
 hash=no
 fetch=no
 build=[]
-probe=["hotplug","licences"]
+probe=["hotplug"]
