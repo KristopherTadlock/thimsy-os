@@ -112,6 +112,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
 #include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
+#include "platform/seams/SetupInstall.h"   // the wizard's early provisioning mark (parity-01)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
 
@@ -238,9 +239,13 @@ NanoMenu::NanoMenu()
         sActiveEffectIdx = kNumActiveEffects - 1; // XMB
         mCurrentEffect = kActiveEffects[sActiveEffectIdx];
     }
+    // The platform's row capabilities (CU-ROWS), read once: the menus and a drawn frame use the copy.
+    mRowCaps = platformRowCaps();
     // Load Quick Resume toggle from persistent property
-    mQuickResumeEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+    // Game Settings > Quick Resume, only where the platform can do it (CU-ROWS-2: without
+    // Cap::QuickResume the stored switch is ignored, not rewritten; the firmware always can).
+    mQuickResumeEnabled = menurows::quickResumeOn(android::base::GetBoolProperty(
+            "persist.gammaos.nano.quick_resume", true), mRowCaps);
     // A boot card on a device it was not made for (Linux's enforced board check, CU-W40-D16-2):
     // nothing starts, Nano says so and powers off (boardStopTick). "" on Android and the host.
     mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
@@ -1548,8 +1553,9 @@ bool NanoMenu::threadLoop() {
     }
 
     // The constructor runs before persist props are loaded, so its read may be stale.
-    mQuickResumeEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+    // Game Settings > Quick Resume, only where the platform can do it (CU-ROWS-2).
+    mQuickResumeEnabled = menurows::quickResumeOn(android::base::GetBoolProperty(
+            "persist.gammaos.nano.quick_resume", true), mRowCaps);
     mXmbMode = android::base::GetBoolProperty(
             "persist.gammaos.nano.xmb_mode", false);
     // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes
@@ -3230,6 +3236,15 @@ if (sRingPrimedCount >= 2) {
             std::string qrCore = android::base::GetProperty(
                     "persist.gammaos.nano.qr_core", "");
 
+            // parity-07: a prime the platform does not allow (Linux: no graceful-close record,
+            // so its state may be older than the player left) is cleared and the home shows.
+            if (!nanoplat::get().boot->quickResumeAllowed()) {
+                ALOGW("Quick Resume: not allowed (no saved close), clearing qr_prepared");
+                property_set("persist.gammaos.nano.qr_prepared", "0");
+                qrRom.clear();
+                qrCore.clear();
+            }
+
             // If a prior NanoMenu instance already fired the handoff
             // (exited after setting do_launch=1), skip QR entirely.
             // Re-running QR after handoff confuses the relaunch
@@ -3329,8 +3344,10 @@ if (sRingPrimedCount >= 2) {
                     std::string cachedRom = cacheDir + "/rom/";
                     std::string romFile, coreFile;
 
-                    // Find cached ROM and core (match core from QR property)
-                    {
+                    // Find cached ROM and core (match core from QR property). No preview where
+                    // the platform has none (parity-07, Linux): romFile/coreFile stay empty and
+                    // the fallback splash below launches RetroArch.
+                    if (nanoplat::get().boot->quickResumePreview()) {
                         // Extract expected ROM basename from qrRom so we
                         // don't accidentally load a stale ROM left by a
                         // previous session (e.g. drastic nano caching an
@@ -3965,7 +3982,7 @@ if (sRingPrimedCount >= 2) {
                                     // conditions already true at entry) does not present
                                     // an undefined (black) SF window buffer.
                                     if (frame > 0 && bc[0] == '1'
-                                            && isQrRomStorageReady() && isRaConfigVolumeReady())
+                                            && nanoplat::get().boot->quickResumeReady(qrRom))
                                         break;
                                 }
                                 // Drain input; the splash is inert.
@@ -4015,6 +4032,12 @@ if (sRingPrimedCount >= 2) {
                                 usleep(16666);
                             }
                         }
+
+                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
+                        // savestate_auto_load to this launch only. Not handoff_fired, which
+                        // stays set for the whole boot.
+                        if (!nanoplat::get().boot->quickResumePreview())
+                            property_set("sys.thimsy.launch.resume", "1");
 
                         // Fire the DIRECT handoff exactly like the native
                         // path: handoff_fired stops a respawned nano from
@@ -4726,10 +4749,9 @@ if (sRingPrimedCount >= 2) {
                         // sees the marker and re-runs the wizard instead of trusting the
                         // half-written provisioning state.
                         property_set("persist.gammaos.nano.dp_wizard", "1");
-                        system("settings put global device_provisioned 1 "
-                               "2>/dev/null &");
-                        ALOGI("NanoMenu: setup wizard - set "
-                              "device_provisioned=1 at boot_completed");
+                        nanoseam::setupinstall::markProvisionedEarly();
+                        ALOGI("NanoMenu: setup wizard - early provisioning "
+                              "mark at boot_completed");
                     }
                 }
             } else if (elapsedRealtime() - bootCompletedDetectedMs

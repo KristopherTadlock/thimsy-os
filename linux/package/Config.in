@@ -75,7 +75,6 @@ menu "Emulators and programs"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/libretro-swanstation/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/libretro-yabasanshiro/Config.in"
 	endmenu
-	source "$BR2_EXTERNAL_THIMSY_PATH/package/drastic/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/flycast/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/glslang/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/ldacbt/Config.in"

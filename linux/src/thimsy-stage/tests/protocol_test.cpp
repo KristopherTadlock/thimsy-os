@@ -17,6 +17,10 @@ TEST(Protocol, EveryStageSockVerbParses) {
     EXPECT_EQ(parseVerb("resume rescue").kind, VerbKind::Resume);
     EXPECT_EQ(parseVerb("close").kind, VerbKind::Close);
     EXPECT_EQ(parseVerb("close now").kind, VerbKind::CloseNow);
+    EXPECT_EQ(parseVerb("close keep").kind, VerbKind::CloseKeep);
+    EXPECT_EQ(parseChannel("next").kind, ChanKind::Verb);
+    EXPECT_EQ(parseChannel("next").verb.kind, VerbKind::Next);
+    EXPECT_EQ(parseVerb("next").kind, VerbKind::Invalid);
     EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
     EXPECT_EQ(parseVerb("heartbeat off").kind, VerbKind::HeartbeatOff);
     EXPECT_EQ(parseVerb("overlay-reset").kind, VerbKind::OverlayReset);
@@ -101,6 +105,14 @@ TEST(Protocol, ChannelMessagesFromTheSession) {
     ASSERT_EQ(c.kind, ChanKind::Verb);
     EXPECT_EQ(c.verb.kind, VerbKind::CloseNow);
     EXPECT_EQ(parseChannel("pause").kind, ChanKind::Invalid);   // the session does not pause
+}
+
+TEST(Protocol, ClosedMessage) {
+    EXPECT_EQ(closedMessage("graceful"), "closed graceful");
+    EXPECT_EQ(closedMessage("term"), "closed term");
+    EXPECT_EQ(closedMessage("killed"), "closed killed");
+    EXPECT_EQ(closedMessage("now"), "");
+    EXPECT_EQ(closedMessage(""), "");
 }
 
 TEST(Protocol, SpawnMessageNamesItsFds) {

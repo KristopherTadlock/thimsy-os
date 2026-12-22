@@ -990,7 +990,7 @@ Cherry-pick order to nano-144 (after the AOSP job, gated by the AOSP build and t
 - **REV4-3:** The launcher writes sys.thimsy.game.pid when the child has started and clears it when it reaps it; the session also clears it when the game it watched ends, unless the key changed (linux-host-impls-2: quit, sleep's SIGSTOP and poweroff's TERM need it).
 - **REV4-4:** D60 re-adopts any complete exFAT at the games start (boot sector, allocation bitmap and up-case entries in the first root cluster), whatever its label or size (under 64 MiB with a warning). A read error creates nothing and retries next boot. Only a region with no exFAT, or one whose format was cut before the root directory, is formatted (linux-host-impls-4). This follows the owner's "always reversible and non-destructive" principle; the cost is that a second-hand card's old library is kept, not formatted, and the new owner formats it from a PC. For owner audit.
 - **REV4-5:** The image ships /etc/asound.conf: default is plug over a shared dmix on card ALSA_CARD, which the session sets from device.json audio.card_index (linux-host-impls-3).
-- Rejected: Quick Resume holding the preview on Linux (unreachable: LibretroRunner is firmware-only until Phase 5) and setenv("TZ") races (see G7-power-13).
+- Rejected: Quick Resume holding the preview on Linux (the preview is unreachable: LibretroRunner is firmware-only until Phase 5; corrected by parity-07: the fallback splash and relaunch were reachable, and are now the Linux resume, CU-QUICK-RESUME-5) and setenv("TZ") races (see G7-power-13).
 
 ### Integration fix
 
@@ -1045,7 +1045,7 @@ Two steps ran in parallel, each adversarially verified and repaired until clean:
 ### linux-ux. Launch delay, launch loops, sound card, Bluetooth userspace
 
 - **linux-ux-1/2:** The Linux launcher sets `sys.gammaos.nano.app_launched=1` for every launch Nano writes (including refused ones, since the menu ends either way), so threadLoop's exit path no longer waits about 10 s. Nano never clears it; thimsy-session writes 0 to app_launched and app_drawn when the watched game ends and before every Nano spawn with no game running.
-- **linux-ux-3:** Quick Resume's app_drawn holds are left alone (unreachable while LibretroRunner and DrasticRunner are stubs on Linux).
+- **linux-ux-3:** Quick Resume's app_drawn holds are left alone (the preview is unreachable while LibretroRunner and DrasticRunner are stubs on Linux; corrected by parity-07: the fallback splash and relaunch were reachable, CU-QUICK-RESUME-5).
 - **linux-ux-4:** releaseForChild on a panel the menu already stopped logs at info, not as a warning.
 - **linux-ux-5 (refined by REV5-f):** A launch-loop guard in the Supervisor: three quick cycles in a row are free, then the crash back-off; a crash leaves the count alone; a long cycle or restart-nano resets it.
 - **linux-ux-6/7:** thimsy-prop writes device.json's audio scalars (`ro.thimsy.device.audio.*`); D20sound waits for `card<audio.card_index>` and warns, not fails, on an id or index mismatch.
@@ -2399,7 +2399,7 @@ By Claude (autonomous; for owner audit). The catch-up plan's wave 3 package OVER
 - **CU-OVERLAY-NANO-9, `Cap::OverlayApps` in the overlay process.** Its Linux rule is the runtime key `sys.thimsy.overlay.process`, which `main_linux` writes before the platform starts: `1` with `--overlay`, `0` in the home (the two never run at once). No row reads the capability yet; OVERLAY-QM's rows can.
 - **CU-OVERLAY-NANO-10, the summon keys are accepted.** `sys.gammaos.nano.qs_summon=1` and `show_overlay=1` were refused (Android's rc starts the overlay service on them). padd mirrors them and the overlay reads them, so `controlkeys.d/overlay.inc` accepts them with no action, in every process (the home never runs during a game). The JSON twin is `control-keys.d/overlay.json`.
 - **CU-OVERLAY-NANO-11, one hook connection.** A new connection replaces the old one, whose hook lifts its gate and takes its plane down when its socket closes (2A.6); the new one is told the gate (`pause on`) and the menu (`show`) if they hold. Peers must run as the overlay's uid or as root (`SO_PEERCRED`); the socket file is 0600, and a stale socket an earlier overlay left is replaced. `--overlay` without `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK` exits 0: only the stage starts it (revises G9-17).
-- **CU-OVERLAY-NANO-12, the parked start is the shared one.** The plan asked for a parked start with no XMB load. On Android the overlay builds the XMB at readyToRun and parks it (`overlayGpuPark`, `overlayPageOutSelf`); a Linux-only skip would change one build's behaviour (OA-72), so Linux does the same, and the 60 MB parked budget (7.4) is check S7. The parked render thread waits on `show_overlay` (the shared 250 ms safety re-poll); the plane's link thread sleeps in `poll()` with no timeout. The overlay process does not install the launcher's launch handler: a launch from the overlay over a game is OVERLAY-QM's and KEEPRUN's.
+- **CU-OVERLAY-NANO-12, the parked start is the shared one.** The plan asked for a parked start with no XMB load. On Android the overlay builds the XMB at readyToRun and parks it (`overlayGpuPark`, `overlayPageOutSelf`); a Linux-only skip would change one build's behaviour (OA-72), so Linux does the same, and the 60 MB parked budget (7.4) is check S7. The parked render thread waits on `show_overlay` (the shared 250 ms safety re-poll); the plane's link thread sleeps in `poll()` with no timeout. The overlay process does not install the launcher's launch handler: a launch from the overlay over a game is OVERLAY-QM's and KEEPRUN's. *Superseded for the launch over a game by CU-PARITY-04: the overlay still installs no launch handler, and its worker starts the next game through the `OverlayLaunch` seam (`launcher::switchFromHandshake`).*
 - **CU-OVERLAY-NANO-13, the clock's reason stays with the menu's.** CU-STAGE-CORE-7 left open whether Linux sends `pause clock`. `LinuxGamePause` keeps one `pause` for any set of reasons (2A.8), so the stage sees reason `menu` for both; the PSP clock over a game is CLOCK-OVER-GAME's, which may split them.
 - **CU-OVERLAY-NANO-14, the pause's order is kept until Z8.** CU-STAGE-CORE-3 asked whether the gate should close only after RetroArch's `PAUSE_TOGGLE`. `pause` still goes to the stage and `pause on` to the hook right after it; check Z8 decides (TODO.md).
 - **CU-OVERLAY-NANO-15, AFBC buffers from GBM on the render node.** For VOP2's Cluster0 (`alloc`), Nano makes the set with `gbm_bo_create_with_modifiers` on the render node EGL uses (`EGL_EXT_device_drm_render_node`, else `renderD128`), one plane at offset 0, and answers `buffers` with their fds and layout. Whether Panfrost on the G52 makes an AFBC layout VOP2 scans out is check Z1.
@@ -2958,3 +2958,191 @@ The owner asked (2026-12-21) to merge the open pull requests and then do a full 
   mapping, shader, fast-forward) are owed -- see TEST-PLAN.
 - **CU-YABA2-LINUX-1, batch review (2026-12-21):** the frontend plays its pad from `keymap_v2.json` at every start (`yabaParseKeymap` in `yaba_linux_config.h`, pure and host-tested: a known SDL button or axis name replaces a slot's default, an unknown name, a number or a key it does not play keeps it), so the map the Button Map shows is the map in use; the frontend has no in-game menu, so the file has no MENU key and the Button Map shows no menu rows on Linux (Android's reader is unchanged). Each Saturn button is pressed while any slot on it is down, and a 3D pad trigger slot presses the trigger as the app's `onKeyDown` does. The settings file is completed at start (`yabaCompleteConfig`): one the BIOS installer made with `bios=` alone gets every other key at its default, its own lines kept. A new system's auto-add pick finds the image default under the definitions' system names (`wonderswan`, `mastersystem`) for the catalog's platform ids (`ws`, `master`) through `esdesys::emuCatalogAlias`, the map `emuPlatformFor` now shares, not only for Saturn. PARITY PA-209/PA-210 record Linux's YabaSanshiro 2 default as a deliberate difference from Android's Beetle Saturn (yaba2-2); TODO.md has a YABA2-LINUX section of the owed checks and the `saturnjp` question. *Tests:* `test_yabasanshiro2_linux` (keymap and settings completion), `ButtonMapLinux.YabaSanshiro2Keymap` (no menu rows), `EsdeSystemName.EmulatorCatalogAliases`, `RomSeedWriterOnPlatform` (Linux's writers; `seedersOf` drops the rest), and four `SaturnLinuxE2e` BIOS cases (missing settings file, unset, `bios=builtin` kept, a gone or path-like file replaced). *Cherry-pick audit:* the slice's commits that changed Android-surface files (NanoMenuPS3EmuCatalog.cpp, NanoMenuXmb.cpp, NanoMenu.h, NanoPlatform.h's new seams, the firmware Emulators/EmulatorPaths answers, NanoBiosWorker.cpp, NanoButtonMapReaders.cpp, NanoEmuDefs.cpp, NanoMenuRomSeed.cpp; among them 698d87f5 and eea1cc19) carry no `android-surface:` line; the PR #119 review-fix commit carries it and the cherry-pick flag for them, since history is not rewritten.
 - **CU-YABA2-LINUX-1, its config home is one of the game trees (batch CI, 2026-12-21).** The frontend runs as nano with HOME=/storage and writes `/storage/.config/yabasanshiro2` (settings, keymap, BIOS, saves, states), but `/storage/.config` is root's, so a game cannot make it: `S00base`'s first-boot tree now makes it and `nano_owner` gives it to nano beside the other standalone emulators' homes (`test_rcs`: every /storage path a definition names is in such a tree). Neither the tree stamp (`.tree-v2`) nor `OWNER_VERSION` is raised: no card from an image without this folder exists (the first Linux build has not been made), and both are read by the session as well.
+
+## PARITY-01 (2026-12-20): first-boot setup finishes on Linux
+
+Owner's rule (2026-12-20): where Android has a defined behaviour, Linux matches it; the design is `docs/linux/design/parity-01-first-boot-setup.md` (#122).
+
+- **CU-PARITY01-1, the installing step is a seam.** `nano/platform/seams/SetupInstall.h`: the firmware file is Android's setup.sh contract moved unchanged (the `persist.gammaos.setupwizard_*` keys, its log, the settings/locksettings provisioning commands; the lock clear now runs before the wizard's IME reset, which selects on a thread of its own, so nothing observable changes). Linux follows Android's split (review fix): `ready()` is rcD having begun the deferred boot work (`deferred-start`), bounded by the wizard's shared 120 s cap; `start()` starts nothing (D60firstboot does the work as root); `done()` waits, with no cap of the wizard's, for the signal the drive list waits for, the boot's first drive scan (`firstScanDoneIn` in `nano/platform/linux/BootMarks.h`, moved there from Volumes with `readDeferredMarks` and `kDeferredGiveUpSec`: the session's `sys.thimsy.boot.deferred_done`, or rcD's `deferred-done`), giving up 300 s after `deferred-start`, or after `start()` when rcD never began. So a slow first boot (mkfs, the pack-in copy, NTP) no longer ends the page while D60firstboot still works and skips the microSD and BIOS steps for want of the games drive. The page tails `/run/thimsy/boot/setup.log`. `advanceSetupStep()` is unchanged: the microSD step and its moves show on Linux as on Android (the owner's settled answer), and the page shows D60firstboot's step lines as Android's shows setup.sh's.
+- **CU-PARITY01-2, the keys on Linux.** `setup_done` is Nano's, erased by factory reset, never seeded (`persist-defaults.props` held free of it by a test); `dp_wizard` stays shared; `setupwizard_run=1` is refused and logged once (`controlkeys.d/setup.inc`); `device_provisioned` is nobody's. Ratchets: `spawners[system]` 35 to 29 (six sites leave shared code, not the design's two), `android_tool_literals` 85 to 79. The differences that remain are PARITY.md's PA-233.
+- *Tested:* `setup_install_test` (3 at first, 10 after the review fixes; uncompiled here, CI), `shellgate_test` (27), `controlkeys_test` (16), `volumes_test` (36), `test_control_keys.py` (11), `test_registries.py` (14), the D60 setup-log cases and the `setup_done` guard; the headless scenario `first_boot_setup.jsonl` is written (first-guess keys, TODO(G10), like the others). *Not run:* the Android build, nano-headless, and the device checks 1 to 7 of the design (fresh card, the Emulator files move, Restore Default Settings, power pull in Wi-Fi).
+
+## PARITY-02 (2026-12-20)
+
+Ship the full systems list on Linux (design #123; merges after #124).
+
+- CU-PARITY02-1: the Linux image's bundled `nano_systems.json` is generated
+  at build time from the same `mods/nano-systems.txt` as Android
+  (`scripts/nano_systems.py --linux`, run by `linux/build.sh`'s asset step
+  from HEAD's files against the export's catalog and icons), so the two
+  lists cannot drift. A system is kept only when a shipped emulator
+  definition lists its folder; each dropped system is printed for the build
+  log. The dropped set on HEAD is pinned by test: gc, wii, n3ds, xbox, ps2,
+  androidgames — exactly the systems no Linux emulator can run. RetroArch's
+  definition lists fds, pcenginecd and neogeo (defaults mesen,
+  mednafen_pce_fast, fbneo) so they are kept. Installed at
+  `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` (assets.list
+  BUILD_DATA), Nano's `kBundledSystems` through the `/system/etc` link.
+  Amends W7-THEME-8: the Linux build now makes `nano_systems.json` too, so
+  `check_system_art.py` could run on Linux later (not done here).
+- CU-PARITY02-2: existing installs keep their list; only fresh setup and
+  Restore Default Settings seed the full list (owner's decision). Seeded
+  systems take the image defaults' launch fields
+  (`nanosys::takeImageDefaults`, applied in `initXmbSystems` after
+  `seedEmuDefaults` and before `systemsWithoutEmuOff`, only when the
+  platform has defaults of its own), so Linux's GBA starts mgba, not
+  Android's gpsp player, and a system whose emulator is not installed
+  (#124's install-aware defaults) has no default and is disabled here
+  until the user picks one. The firmware list is empty, so Android keeps
+  the seed's fields exactly. The lookup of a system's stored default (its
+  ROM folder, else its id) is `nanosys::findImageDefault`, shared by
+  `takeImageDefaults` and `NanoMenu::emuDefaultFields` (review fix), so a
+  seeded system and one adopted from a card find the same default.
+  PARITY.md PA-234 records the list; PA-209 gains the three new defaults.
+- CU-PARITY02-3: interactions: Saturn stays off on devices without the
+  YabaSanshiro 2 standalone (#119) until it ships there; SeedlessDS (plan
+  item 17) becomes the DS default through its definition, no list change.
+  Device checks owed (TEST-PLAN.md, "parity-02"): fresh card lists the
+  35 kept systems plus Ports, pack-in systems show, GBA starts in mgba,
+  an uninstalled system is off, Restore Default Settings returns the same
+  list.
+
+## PARITY-03 (2026-12-20)
+
+Light-profile emulator set built in release images; defaults only to
+installed emulators (design #124, owner's decisions of 2026-12-20).
+
+- CU-PARITY03-1: `features/emulators-light.fragment` selects the light set in
+  every tier (FBNeo, MAME 2003 Plus, the Atari/Coleco/MSX/VB/NGP/PC
+  Engine/WonderSwan cores, fake08, opera, melondsds, PPSSPP, ScummVM);
+  `apps-v1.fragment`, which no target named, is removed — this supersedes
+  CU-CORES-12's note that it was no target's. Left out by the owner's
+  decision: the full current MAME (`mamearcade`; arcade is FBNeo + MAME 2003
+  Plus), the `flycast` and `mupen64plus_next` cores (the standalones are
+  already in the image; no libretro core that only duplicates a standalone
+  ships), and `yabasanshiro` (Saturn is the YabaSanshiro 2 standalone, #119).
+  Their packages stay in the tree, unselected. Medium/Large/Ultra profiles
+  are out of scope.
+- CU-PARITY03-2: image defaults name only installed emulators
+  (`imageDefaultsFor`): a core default needs its `_libretro.so` present,
+  non-empty and not hidden on the device; a standalone default needs its
+  program installed and executable. Ordering among installed candidates:
+  device-specific, then RetroArch's definition, then definition order — so
+  N64 and Dreamcast/Naomi/Atomiswave, which now carry standalone defaults
+  beside the unshipped cores' defaults, fall to Mupen64Plus and Flycast.
+  This replaces OA-67/CU-CORES-2's core defaults for those systems. A system
+  with no installed candidate gets no default and is off until the user
+  picks an emulator (parity-02). Stored defaults are not rewritten.
+- CU-PARITY03-3: DraStic is not shipped: package, fragment and definition
+  removed (no grant to redistribute it). The interim DS default is the
+  melonDS DS core in `retroarch.json` until SeedlessDS ships (plan item 17);
+  that PR removes the melondsds default in the same change that adds
+  `seedlessds.json`. The user-supplied DraStic route is documented in
+  `mods/emulators/README.md` (its definition starts DraStic in
+  `/storage/.config/drastic`, where it reads `config/` and `system/`). The
+  DraStic Data and Cheats Folder rows show only for an image definition of
+  DraStic (`drasticFolderRowsFor`, `origin` Image): with none shipped they
+  are hidden, a user-supplied DraStic included, since only the removed
+  `drastic-run` linked DraStic's folders to the rows' choices. This
+  supersedes CU-EMU-DEFS-7's "while DraStic's definition is installed".
+- CU-PARITY03-4: pin sources owed at G10, recorded here so they are not
+  rediscovered: `MUPEN64PLUS_GLIDEN64_VERSION` pins a GLideN64 release tag
+  chosen with the Mupen64Plus 2.6.0 parts (no `TODO` after G10), and
+  `libretro-melondsds` pins an upstream release tag — an exception to I10,
+  since Android does not build it, so it cannot come from the I10 lock.
+  Filling package pins/hashes generally stays G10 first-build work.
+- CU-PARITY03-5: the light set adds roughly 124 MB of known core sizes
+  before EROFS compression (FBNeo 65.8 MB, MAME 2003 Plus 39.5 MB, the rest
+  small), plus PPSSPP/ScummVM/melondsds unmeasured, against the 1 GiB RK3566
+  root slot. The first build measures the root and records it in
+  `docs/linux/firmware-sizes.md`; that and the design's device checks
+  (pack-ins start, DS frame rate, no `drastic` under `/usr/share`) are owed.
+- CU-PARITY03-6, the light set's cores are pinned (batch parity-1, 2026-12-21;
+  amends BUILD-2 and CU-PARITY03-4). On linux-next BUILD-2 pinned the 14
+  cores a target built and let `apps-v1.fragment`'s stay pending; with the
+  light set in every tier, 29 cores are built, and `test_packages.py`'s
+  `test_every_core_a_target_selects_is_pinned` holds them all. The 13 new
+  ones with an Android nightly (a5200, bluemsx, fbneo, gearcoleco,
+  mame2003_plus, the Beetle Lynx/NGP/PCE Fast/VB/WonderSwan cores, opera,
+  prosystem, stella) are pinned by BUILD-2's rule (`core_sources.py --resolve
+  --at 2026-12-05T05:00:00Z`): FBNeo's master had 4 commits between 05:00 and
+  09:00 UTC that morning, so its pin (`72481e64`) may be behind Android's
+  binary, as BUILD-2 says of Beetle PSX HW; the others had none. fake08 is
+  bundled in Android's base image, so no binary names a commit: the same
+  rule's commit (`814991a2`) is written by hand with the source
+  `fake08_libretro_android.so.zip@bundled~at:2026-12-05T05:00:00Z`, which
+  `core_sources.py` keeps (`test_a_commit_chosen_by_hand_for_a_bundled_core_is_kept`).
+  melonDS DS is pinned outside the lock to its newest release, v1.4.0
+  (`f394adba`, 2026-09-27; CU-PARITY03-4). Each recipe has a hash file with
+  placeholder lines for its tarball and licence files (every licence file
+  was checked at its commit). Still owed for the first build: melonDS DS's
+  CMake FetchContent dependencies as pinned `_EXTRA_DOWNLOADS` (the recipe's
+  TODO(G10)), and the hashes (`pin_hashes.py`). GLideN64 is BUILD-2's
+  master-head pin (`a04081ad`), not the release tag CU-PARITY03-4 named.
+
+## CU-PARITY-04 (2026-12-20): a launch from the Quick Menu over a game, as on Android
+
+Owner (2026-12-20, the parity plan's item 4): launch directly from the Quick Menu, matching Android's
+`overlayLaunchGame` sequence, not through the home; picking the running game relaunches it and picking
+the running app resumes it, as on Android. Design: `design/parity-04-overlay-launch.md`; `overlay.md`
+4.4 ("Switch"), 5.4 and 9.1. On both builds (OA-72), shared code first (OA-73). This supersedes the last
+sentence of CU-OVERLAY-NANO-12 and the confinement to the Quick Menu that `overlay.md` 5.4 planned for v1.
+
+- **CU-PARITY-04-1, the sequence stays shared; the close, the start, the give-up and the watch's facts are a
+  seam.** `nano/platform/seams/OverlayLaunch.h`: `closeForSwitch`, `start`, `giveUp`, `startedDrawn` and
+  `startedInFront`. The firmware's file holds the code it replaced, unchanged (`Shared`, so the shared
+  `overlayCloseRunningApp` runs; `system(amCmd)`; the detached force-stop; `win_drawn_pkg` and the resumed
+  package compared to the target). Linux: the stage's `close keep`, `launcher::switchFromHandshake`, the
+  stage's `close now`, and the stage's and the session's keys. The host is scripted and records each call.
+- **CU-PARITY-04-2, the gate opens once the stage took the close.** A game held for the menu is gated at the
+  hook and reads neither RetroArch's `QUIT` nor `SIGTERM`, so the ladder would end in `cgroup.kill` with no
+  save. Linux's `closeForSwitch` calls `GamePause::stopping` (`pause off`, no `resume`) after the stage
+  answered `close keep` and before it waits for Between, as Android's close lets the game through before its
+  stop. A refused `close keep` sends the game nothing and leaves the gate closed.
+- **CU-PARITY-04-3, a refused switch keeps the game held.** The launch lets go of the menu's hold record and
+  of the app under the overlay before its worker runs; a refused close (`Refused`, Linux only) takes both
+  back on the menu thread (`overlaySwitchRefused`), so Close Game still names the game and the menu's close
+  resumes it. "The game did not start / It is still running." is shown, translated in every language.
+- **CU-PARITY-04-4, the start watch reads the stage on Linux.** No package is ever drawn or in front on
+  Linux, so Android's comparisons would never end the watch, and every switch would be given up after 30 s.
+  Linux's `startedDrawn` is true when `sys.thimsy.game.drawn` names the running definition with a game pid
+  set (the stage clears drawn between games); `startedInFront` when a game pid is set for the definition the
+  switch started. The worker's wait before it clears `killing` uses `startedInFront` too.
+- **CU-PARITY-04-5, the stage's Between and status 4; the session's `next` and the notice.** `close keep`
+  runs `close`'s ladder and, when the game is gone, enters Between instead of finishing (the overlay and the
+  rescue kept; drawn, start, path and layout cleared; `between` on the channel; a 20 s timer). In Between,
+  the overlay's exit, a `close`, a `close now`, SIGTERM or the timer end the launch with status 4, and the
+  session then starts the home with the `launch_failed` notice. `next` (session to stage) re-reads
+  `launch.json` and spawns the next game; a `next` outside Between is answered `next-failed not-between`
+  before anything of the running game is touched. The session's `<seq>:next` is accepted only in Between.
+- **CU-PARITY-04-6, padd reads the profiles once per game.** The launch's key stays the stage's pid, as before;
+  the hotkey profiles are read again once when a switch's next game's pid appears under the same stage.
+- **The difference that stays** (`PARITY.md`): the panel is dark from the old game's exit to the new game's
+  first frame, where Android keeps the menu's fade up through the hand-off. Device check 6 measures it.
+
+## CU-POWERHOLD (2026-12-20): the power hold opens the menu (parity plan item 5)
+
+- **CU-POWERHOLD-1 (0.5 s, PhoneWindowManager's).** The session owns the power key on Linux as PhoneWindowManager does on a standard Android home, so its long press is PhoneWindowManager's: AOSP's `config_globalActionsKeyTimeout`, about 0.5 s (`KeyConfig::longPressMs = 500`), at the home and over a game alike. The grabbing home's and drastic-nano's 1.5 s holds are theirs, not this one's. This revises CU-SESSION-POWER-2's 3 s (and G3b-11's note of it): a release before 500 ms still sleeps, the wake press is still dropped, and OA-17's 7 s / 12 s / 60 s rules are unchanged. The long press now fires while Nano **or a game** is in front (`KeyMachine::longAction`): over a game the home Nano has exited for the launch and the overlay is the stage's child, so `gameRunning` is what says Nano can answer. With neither, it does nothing, as before.
+- **CU-POWERHOLD-2 (the count, taken once).** The session keeps bumping `sys.thimsy.key.power_long` and logs who should act (`home`, `overlay`, or `nobody: overlay path none`). Nano reads it through the new non-pure `nanoplat::Power::takePowerHold()`: Linux's `Power` reports each new value once and its first call only records the value it finds, so a count left from before Nano started opens nothing; the host fake reads the same keys, so a scenario drives it with `set_prop`. The firmware keeps the default `false` and no firmware file changed: on Android PhoneWindowManager sends the `powermenu` nav hook at the home and toggles the overlay itself over an app. At the home a taken hold opens Quick Menu > Power, as the nav hook does (dropped over a pop-up; no menu where `mPs3Xmb` is false, so not in the setup wizard or the boot screens). In the overlay it toggles: not shown, it raises as a power hold (`show_overlay` with no summon code, so the Quick Menu's landing row, the game paused); shown over a game, it hides whatever overlay is up and resumes; shown as the home, Quick Menu > Power. The parked overlay loop wakes every 250 ms, so a hold reaches it within that; parity plan item 8 may later remove the wait.
+- **CU-POWERHOLD-3 (let go on shutdown).** With the menu up the game is paused at 0.5 s; at 7 s the session sets `sys.thimsy.shutdown_started` and asks the stage to close the game (QUIT / SIGTERM), which a game held in the hook's gate cannot read. So the overlay, through the new non-pure `nanoplat::Power::shutdownStarted()` (Linux: that key is `1`; the firmware's default `false`, its shutdown going through `prepareShutdown`), lets a held game go with `prepareShutdown`'s release call and hides, without starting a shutdown of its own; a power hold is not taken while a shutdown is under way, so the menu does not come back up during it.
+- **CU-POWERHOLD-4 (no control key).** No `controlkeys.d/powerlong.inc` is added: the count is the session's key, read by Nano, not written by it, and Nano's `show_overlay` writes are already accepted (`"1"` as Reset in `overlay.inc`, `"0"` a plain store, as is `qs_summon` `"0"`). *Tests:* `key_machine_test` (499 ms sleeps, 500 ms fires while held, game-only and neither, the wake press still dropped), the session e2e (`test_08` 600 ms / 300 ms, `test_08b` over a stand-in game), Linux `power_test` and host `fake_power_test` (first call records, each change once, `shutdownStarted` follows the key), the `overlay_power_hold` scenario (stale count, raise, second hold hides, shutdown lets go; not run, nano-headless does not build in every environment), and `tests/unit/test_power_hold.py` for the home/overlay wiring. *Not run:* the device checks (hold at the home and over a game, second hold, popup and wizard, 7 s save, sleep/wake) on an RG ARC.
+
+## CU-ROWS (parity plan item 6, 2026-12-20): rows show only where their backend is in the image
+
+The owner's parity plan of 2026-12-20 (item 6; design `docs/linux/design/parity-06-hide-unbacked-rows.md`): Quick Resume, Keep Running in Background, per-app Screen Orientation, Internet Browser / Internet Search and Slide Behaviour each show exactly when their backend is in the image, and on Android exactly as before (the firmware answers true for every Cap used). No backend or marker is installed here; items 7, 18, 19 and 20 install theirs with their code.
+
+- **CU-ROWS-1, `Cap::AppOrientation` and its marker.** Per-app Screen Orientation had no Cap. It is appended before `Count` ("the system turns an app's output to the orientation Nano picks for it"): true on the firmware (WindowManagerService reads `sys.gammaos.nano.force_orientation`), `marker("app-orientation")` on Linux with owner text "ORIENT: per-app output rotation (plan item 20)", named on the host, and a row in IMPLEMENTATION.md B.9. Quick Menu > Display over a game and an app's options ask it; `appOrientSet` and `orientationTick` are unchanged, so item 20's backend reads the same file and key.
+- **CU-ROWS-2, the existing Caps are asked where their rows are.** Quick Resume (Game Settings through `ps3FeatureRowAvailable`, Quick Menu > Device, and the R1 toggle) asks `Cap::QuickResume`; Keep Running's `addKeepAlive` returns at once without `Cap::KeepRunning`, and `backgroundHas` answers false then, so a stale `background_pkgs` from an Android card never leaves a game running on an image that cannot keep one; Internet Browser, Internet Search and Default Browser ask `Cap::WebBrowser` (Default Browser stays hidden on Linux by its unsupported binding regardless; whether it shows with one browser is item 18's), and `launchUrl` and the search-engine chooser return at once without it. Without `Cap::QuickResume` the stored switch (`persist.gammaos.nano.quick_resume`, on by default) is ignored, not rewritten: `mQuickResumeEnabled` is the stored switch and the Cap at both loads and the settings restore, and the shutdown's re-affirm asks the same, so no launch primes a resume, the boot resume does not run, and the legacy home's corner indicator is not drawn; the user's choice comes back once the marker is installed. The decisions are `nano/NanoMenuRowRules.h`'s (header only, plain C++), which the menus fill from the platform once at construction (`mRowCaps`, so a drawn frame asks no Cap), held case by case by `nano/test/unit/menu_rows_caps_test.cpp`; the platform's answers reach `RowCaps` through `menurows::rowCapsFrom`, which the headless `fake_settings_test` runs with each Cap false.
+- **CU-ROWS-3, an empty Network column, and Slide Behaviour.** A static data category whose rows were all removed by the platform checks (`ps3DataRowAvailable`, an unsupported binding, an empty submenu) — not by the user's Home Categories choices or the theme, and never a category with runtime rows (Game, the media libraries) — is not pushed by `buildPs3Cats` and not listed by `buildCatOrderList`; its `mCatOrder` entry and place are kept, the anti-lockout and last-visible rules do not count it as a column, and reordering steps over it. Today only Network can end up so. Slide Behaviour returns `!no_slide && has(Cap::SlideSwitch)`: on Android `no_slide` decides as before; on Linux it follows device.json's `slide` block and padd's marker, so it is hidden on the ARC (assumed to have no slide switch; a hardware probe is a later follow-up, and padd has no slide code yet — FEATURE-GAPS T-7). The stale "until that lands they are unset" comment in `platform/linux/Capabilities.cpp` is dropped: thimsy-prop derives `ro.thimsy.device.slide` from a `slide` block.
+
+## Quick Resume (parity-07, 2026-12-20)
+
+By Claude (autonomous; for owner audit). Plan item 7 of the Linux parity plan of 2026-12-20: `docs/linux/design/parity-07-quick-resume.md`, with the owner's answers; PARITY.md PA-235, FEATURE-GAPS.md Q-10.
+
+- **CU-QUICK-RESUME-1, the Cap gate.** `mQuickResumeEnabled` is the toggle and `has(Cap::QuickResume)`, at both of its reads and at the three toggles. `prepareShutdown` re-arms on a fresh read of `persist.gammaos.nano.quick_resume` and the Cap, not on `mQuickResumeEnabled`: the resident overlay, which runs `prepareShutdown` for Quick Menu > Power, keeps the flag from its own start, so a stale flag there would re-arm a game the user had turned Quick Resume off for (review fix). The RetroArch package installs the `quick-resume` marker, so an image without RetroArch never primes or resumes. The firmware answers true for the Cap, so Android is unchanged.
+- **CU-QUICK-RESUME-2, auto save and load are RetroArch's.** The Launcher's append config sets `savestate_auto_save` to `true` when Quick Resume is on and `savestate_auto_load` to `true` only for the one resume launch, and to `false` otherwise: both keys at every launch, because the image's `retroarch.cfg` has `config_save_on_exit` and a value kept there from one launch would hold for the next (LIBRARY-FORMAT.md 4.17); a kept auto load would load an older state at a normal launch (review fix). Normal quits with Quick Resume on write the state too; it is loaded only at a resume.
+- **CU-QUICK-RESUME-3, the stage reports the close.** After a `close` from the session, the stage sends `closed graceful|term|killed` on the launch channel before it exits; `close now` sends none. The step reported is the one the game's main process ended in: RetroArch's exit on QUIT comes before the cgroup empties, and the stage's sweep-up `cgroup.kill` of what is left is not how the game ended (review fix: `StageCore::gameExited` keeps the step before `Ladder::mainExited` moves on). Only graceful saved.
+- **CU-QUICK-RESUME-4, the session disarms.** At a launch's end, before Nano returns: no shutdown writes `qr_prepared=0` (Android's RootWindowContainer rule); a shutdown close writes `persist.thimsy.qr.closed=graceful` and leaves the prime armed only when it ended graceful and Nano's Launcher gave the launch RetroArch's auto save (`sys.thimsy.launch.autosave=1`, written by the Launcher as each launch starts), else `qr_prepared=0`. The auto save condition is a review fix: a game launched with Quick Resume off, which Quick Resume was turned on for mid-game, has its prime re-armed by `prepareShutdown` with another game's ROM, and its close saved nothing. The Launcher clears the record at every launch, a refused one too. Never resume an older state than the player left (the owner, 2026-12-20); this fixes the stale relaunch. The session reads what the stage sent before it handles the stage's exit (the two come from one `epoll_wait` in no set order), and a power-off or reboot that closed the game through the stage goes on only once the launch has ended, not when the game alone has, so the record is in `persist.props` before the flush and `sync` (`Session::closeWaitsForLaunch_`; still at most the 7 s wait) (review fixes). Not added: RootWindowContainer's `sys.gammaos.nano.killing` guard. On Android it keeps the old app's exit from disarming the new game's prime during an overlay launch; on Linux a switch from the Quick Menu stays inside one launch (parity-04: `close keep`, then `next`), so the session's end-of-launch disarm never runs between the two games, and a launch that ends in the switch's failure has no new game to resume; a `killing` left at "1" by an overlay killed mid-switch would instead stop every later disarm.
+- **CU-QUICK-RESUME-5, no boot preview.** `nanoplat::Boot` answers preview/allowed/ready: firmware true/true/Android's gates (moved); Linux false/only with the graceful record/boot completed and the ROM's drive mounted. The shared fallback splash waits at most 1800 frames, then launches anyway, with no message, as Android. The host's fake boot answers as the firmware unless a scenario asks for Linux's (`boot.quick_resume`, HostConfig `quick_resume_boot`).
+- **CU-QUICK-RESUME-6, the one-shot flag.** Before the handoff the Linux branch writes `sys.thimsy.launch.resume=1`, before `retroarchConfigFile()`, so the remap and the commit stay next to each other; the Launcher reads and clears it. `handoff_fired` is not reused: it stays set for the whole boot.
+- *Tests:* stage `protocol_test` (`ClosedMessage`), `stage_core_test` (`SessionCloseReportsClosedGracefulTermKilled`, `SessionCloseReportsTheStepTheMainProcessEndedIn`), the stage e2e (`test_a_session_close_retroarch_quits_on_reports_closed_graceful`, `test_a_session_close_now_reports_nothing`); session `launch_test` (`LaunchChannel.Messages`, the `QuickResumeTest` cases: a normal end, graceful, term, killed, no report, no auto save, the report read when the stage's exit is handled first), `launch_e2e.py` (`APowerOffWaitsForTheStagesReport`); `launcher_test` (`TheAppendConfigQuickResume`, `QuickResumeAtEachLaunch`), `boot_test` (`QuickResumeAnswers`); headless `fake_boot_test` and the scenarios `quick_resume_linux.jsonl`, `quick_resume_stale.jsonl`, `quick_resume_cap_off.jsonl` and `launch_game.jsonl`'s home restart. *Not run:* on a device (the design's checks 1 to 10); RetroArch's auto save on QUIT from stdin is assumed, not seen.

@@ -43,6 +43,13 @@
 //   about Nano's own screen timeout; on Linux Nano's home is the only timer and reads the same holds
 //   itself (idleSleepTick's MenuState), and over a game the screen never times out (DECISIONS.md
 //   W37-screen-1), so there is no one to tell.
+// - takePowerHold: thimsy-session owns the power key and bumps sys.thimsy.key.power_long at
+//   PhoneWindowManager's 0.5 s long press (parity plan item 5); each new count is reported once,
+//   and the first call only records the count it finds, so a hold from before this Nano started
+//   opens nothing. shutdownStarted: the session's sys.thimsy.shutdown_started is "1" (its 7 s
+//   hold, before it closes the game), so the overlay can let the game go to save. Both are asked
+//   every menu frame and read their key only when its serial moves (SessionKeyWatch.h, shared with
+//   the host's fake).
 // - fileTransferActive: Nano's sys.gammaos.nano.mtp_active is "1" (kTransferActiveKey: files
 //   moving, as on Android) while the session's sys.thimsy.usb.state is "connected" (kUsbStateKey;
 //   mtp_plan.md 4.2). Nano's

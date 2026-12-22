@@ -125,6 +125,82 @@ TEST(StageCore, CloseRunsTheLadderAndThawsASleepingGameFirst) {
     EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
 }
 
+// parity-07: a `close` from the session reports how it ended, before the stage exits.
+TEST(StageCore, SessionCloseReportsClosedGracefulTermKilled) {
+    {   // ended in the Graceful step
+        Running r(true);
+        r.channel(0, "close");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // ended after SIGTERM
+        Running r(true);
+        r.channel(0, "close");
+        r.core.onTick(3100);
+        Acts a = r.core.cgroupEmptied(3200);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    }
+    {   // ended after the kill
+        Running r(true);
+        r.channel(0, "close");
+        r.core.onTick(3100);
+        r.core.onTick(6200);
+        Acts a = r.core.cgroupEmptied(6300);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed killed"), 1);
+    }
+    {   // close now sends none, from the session or not
+        Running r(true);
+        r.channel(0, "close now");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+    }
+    {   // a close not from the session sends none
+        Running r(true);
+        r.verb(0, "close");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+    }
+}
+
+// parity-07: RetroArch quits on QUIT. Its main process's exit (the pidfd) comes before the cgroup
+// empties, and the ladder then kills what is left of the cgroup: the report is still the step the
+// game ended in, not that sweep-up kill.
+TEST(StageCore, SessionCloseReportsTheStepTheMainProcessEndedIn) {
+    {   // ended on QUIT
+        Running r(true);
+        r.channel(0, "close");
+        Acts k = r.core.gameExited(100);
+        EXPECT_EQ(count(k, ActKind::CgroupKill), 1);   // the sweep-up
+        EXPECT_EQ(count(k, ActKind::ChannelSend), 0);   // nothing until the cgroup is empty
+        Acts a = r.core.cgroupEmptied(150);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed killed"), 0);
+    }
+    {   // ended on the SIGTERM
+        Running r(true);
+        r.channel(0, "close");
+        r.core.onTick(3100);
+        r.core.gameExited(3200);
+        Acts a = r.core.cgroupEmptied(3250);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    }
+    {   // no cgroup: the main process's exit ends the launch at once
+        StageSetup setup = setupFor(true);
+        setup.haveCgroup = false;
+        Running r(true, setup, true);
+        r.channel(0, "close");
+        Acts a = r.core.gameExited(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // the game had ended before the session's close: nothing to report
+        Running r(true);
+        r.core.gameExited(50);
+        r.channel(60, "close");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+    }
+}
+
 TEST(StageCore, ACloseBeforeTheSpawnWaitsForIt) {
     StageCore c(StageConfig(), setupFor(false));
     c.start(0);
@@ -690,4 +766,159 @@ TEST(StageCore, TheExitClearsTheLaunchGuardKeys) {
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "");
     ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "");
+}
+
+// ---- Parity item 4: close keep, Between, next ----
+
+namespace {
+Running betweenStage(bool retroarch = true) {
+    Running r(retroarch);
+    r.verb(0, "pause");
+    r.verb(100, "close keep");
+    r.core.gameExited(200);
+    r.core.cgroupEmptied(300);
+    return r;
+}
+}  // namespace
+
+TEST(StageCore, CloseKeepRunsTheSaveLadderAndKeepsTheOverlay) {
+    Running r(true);
+    Acts a = r.verb(0, "close keep");
+    EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+    a = r.core.onTick(3000);
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    a = r.core.onTick(6000);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
+    r.core.gameExited(6100);
+    a = r.core.cgroupEmptied(6200);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "between"), 1);
+}
+
+TEST(StageCore, BetweenClearsDrawnAndStartMs) {
+    Running r(true);
+    r.verb(0, "path a");
+    EXPECT_TRUE(r.core.drawn());
+    r.verb(100, "close keep");
+    r.core.gameExited(200);
+    Acts a = r.core.cgroupEmptied(300);
+    EXPECT_FALSE(r.core.drawn());
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "");
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "");
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyOverlayPath), 1);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyOverlayLayout), 1);
+    EXPECT_NE(r.reply(400, "status").find("state=between"), std::string::npos);
+}
+
+TEST(StageCore, NextReadsTheNewLaunchAndSpawns) {
+    Running r = betweenStage(true);
+    LaunchInfo info;
+    info.definition = "ppsspp";
+    info.kind = "standalone";
+    info.display = "kms";
+    Acts a = r.core.nextGame(1000, info, 9999);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Starting);
+    EXPECT_EQ(count(a, ActKind::SpawnGame), 1);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "9999");
+    EXPECT_EQ(r.core.ladder().step(), Ladder::Step::Idle);
+    r.core.gameSpawned(1100, 200);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Running);
+    // The new game's close is SIGTERM, not RetroArch QUIT: ladder/runstate were reset.
+    a = r.verb(1200, "close");
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 0);
+}
+
+TEST(StageCore, NextTakesTheNewRotation) {
+    Running r = betweenStage(false);
+    LaunchInfo info;
+    info.definition = "ppsspp";
+    info.kind = "standalone";
+    info.rotation = 90;
+    r.core.nextGame(1000, info, 0);
+    EXPECT_EQ(r.core.launch().rotation, 90);
+}
+
+TEST(StageCore, NextWithAnotherDisplayModeIsRefused) {
+    Running r = betweenStage(false);
+    LaunchInfo info;
+    info.definition = "x";
+    info.display = "wayland";
+    Acts a = r.core.nextGame(1000, info, 0);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "next-failed display"), 1);
+    EXPECT_EQ(count(a, ActKind::SpawnGame), 0);
+}
+
+TEST(StageCore, OverlayExitInBetweenEndsTheLaunchWithStatus4) {
+    Running r = betweenStage(false);
+    Acts a = r.core.overlayExited(1000);
+    EXPECT_EQ(count(a, ActKind::Exit, kExitSwitchFailed), 1);
+    EXPECT_EQ(count(a, ActKind::StartOverlay), 0);
+}
+
+// The old game's ladder ended with it: its unkillable deadline (Killed + 10 s) does not fire in
+// Between, so only the 20 s switch timer ends a switch that never got its next game.
+TEST(StageCore, BetweenOutlivesTheOldGamesKillDeadline) {
+    Running r = betweenStage(false);
+    Acts a = r.core.onTick(200 + 10000 + 1);
+    EXPECT_EQ(count(a, ActKind::Exit), 0);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+    a = r.core.onTick(300 + 15000);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+}
+
+TEST(StageCore, BetweenTimerEndsTheLaunch) {
+    Running r = betweenStage(false);
+    Acts a = r.core.onTick(300 + 20000);
+    // Overlay still runs: SIGTERM first, exit after it goes.
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
+    a = r.core.overlayExited(300 + 20100);
+    EXPECT_EQ(count(a, ActKind::Exit, kExitSwitchFailed), 1);
+}
+
+TEST(StageCore, CloseKeepWithNoGameIsRefused) {
+    StageCore c(StageConfig(), setupFor(false));
+    c.start(0);
+    EXPECT_EQ(c.verb(0, parseVerb("close keep"), false).reply, "error no game");
+    Running r = betweenStage(false);
+    EXPECT_EQ(r.reply(1000, "close keep"), "error no game");
+    EXPECT_EQ(r.reply(1000, "pause"), "error no game");
+}
+
+TEST(StageCore, NextWhileRunningIsRefusedAndLeavesTheGame) {
+    // The shell asks the core first (Stage::onNext): a `next` outside Between reads no launch.json and
+    // touches neither the game's pipes nor its ladder.
+    Running r(true);
+    LaunchInfo info;
+    info.definition = "ppsspp";
+    info.kind = "standalone";
+    Acts a = r.core.nextGame(100, info, 0);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "next-failed not-between"), 1);
+    EXPECT_EQ(count(a, ActKind::SpawnGame), 0);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Running);
+    EXPECT_EQ(r.core.launch().definition, "retroarch");
+    EXPECT_FALSE(r.core.between());
+    // The running game still closes as RetroArch, with QUIT.
+    a = r.verb(200, "close");
+    EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+}
+
+TEST(StageCore, CloseKeepSendsQuitAndHoldsNoReasonForTheGate) {
+    // The overlay opens the hook's gate (GamePause::stopping) once the stage took `close keep`: the
+    // stage's part is the save ladder's QUIT with the menu's reason dropped, and no PAUSE_TOGGLE back
+    // (RetroArch quits paused), so the QUIT queued on its stdin is read as soon as the gate opens.
+    Running r(true);
+    r.verb(0, "pause");
+    Acts a = r.verb(100, "close keep");
+    ASSERT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    EXPECT_EQ(r.reply(150, "status").find("reasons=menu"), std::string::npos);
+    EXPECT_EQ(r.reply(160, "close keep"), "error no game");   // a second one while the ladder runs
 }

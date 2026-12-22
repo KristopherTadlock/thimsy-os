@@ -628,13 +628,14 @@ A derived key is written only when the block yields it; a block that is absent w
 | `PadTransforms` | marker `pad-transforms` | PADD-XFORM |
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |
 | `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b2 and the overlay's DUAL-1b3, CU-DUAL-6, -13) |
-| `QuickResume` | marker `quick-resume` | STAGE-2: thimsy-stage's record and relaunch |
+| `QuickResume` | marker `quick-resume` | QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7) |
 | `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack (the marker moves into it with `bt_pack.py`'s `EXTRA`; CU-AUDIO-BT-10) |
 | `KeepRunning` | marker `keep-running` | KEEPRUN |
 | `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |
 | `BatterySaver` | never | Android's own battery saver; Linux's power is Performance Mode's profiles (W40-C9, the owner's settings split; CU-W40-C9-1) |
 | `SecondScreenApps` | never | DUAL-2b: an app on Dual Screen's second screen and its moves (Move to Other Screen, Open on Monitor / Built-in Screen) wait for the session's lease re-target, after OQ-LEASES' device check (CU-DUAL-15) |
 | `ControlCenter` | device key `panels` (two) and runtime key `sys.thimsy.display.panels_split` | DUAL-PANEL-b3: the Control Center on the bottom panel over a game, which the overlay lights on that panel's lease through the second screen seam (CU-DUAL-PANEL-7); the session writes the key while it has split the two panels (CU-DUAL-PANEL-5). Its tiles' platform calls are behind the `ControlCenter` seam (CU-DUAL-PANEL-6); without the key its rows hide and it never opens (CU-DUAL-PANEL-3) |
+| `AppOrientation` | marker `app-orientation` | ORIENT: per-app output rotation (parity plan item 20); until its package installs the marker, Quick Menu > Display over a game and an app's options hide Screen Orientation (item 6, CU-ROWS-1) |
 
 **The row gates (step 7).** Routed through the menus' availability functions, so no other menu code changes: `ps3QuickActionAvailable` (Quick Menu > Notifications on `Cap::Notifications`, Quick Menu > Device > Performance Mode on `Cap::CpuProfiles`, Gamepad Settings > Button Mapping > Edit Button Mappings (App) on `Cap::AppButtonMappings`, through `gpAct` and the two Quick Menu builders), `ps3FeatureRowAvailable` (System Settings > Restore Default Settings on `Cap::FactoryReset`, the Game category's Applications on `Cap::Applications`), and the ES-DE menu's APPLICATIONS row on `Cap::Applications` (`NanoMenuEsdeMenu.cpp`'s `esdeAppsRowShown`; the rows after it move up). The Settings tree's Factory Reset was already on `Cap::FactoryReset` (`settingsActionAvailable`). On Android every one of them answers true, so nothing changes there.
 

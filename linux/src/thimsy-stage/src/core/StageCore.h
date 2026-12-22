@@ -51,6 +51,7 @@ namespace stage {
 
 constexpr const char* kKeyStageDisplay = "sys.thimsy.stage.display";
 constexpr const char* kKeyOverlayPath = "sys.thimsy.overlay.path";
+constexpr const char* kKeyOverlayLayout = "sys.thimsy.overlay.layout";
 // Written by thimsy-rescue (NanoRescueCore's setRescueActive) and read by the overlay; the stage only
 // clears it when no rescue can (at start, and when the rescue exits with its menu up).
 constexpr const char* kKeyRescueActive = "sys.gammaos.nano.rescue_active";
@@ -72,6 +73,7 @@ constexpr const char* kNoHookWhy = "no-hook";
 constexpr int kExitDone = 0;
 constexpr int kExitSpawnFailed = 1;
 constexpr int kExitUnkillable = 3;
+constexpr int kExitSwitchFailed = 4;  // a switch after the old game closed did not start the new one
 
 struct StageConfig {
     LadderConfig ladder;
@@ -80,6 +82,7 @@ struct StageConfig {
     Ms heartbeatMs = 2000;
     Ms overlayStopMs = 1000;
     Ms unplugMs = 2000;
+    Ms betweenMs = 20000;  // Between: how long a switch may take before the launch ends (status 4)
 };
 
 struct StageSetup {
@@ -94,7 +97,7 @@ struct StageSetup {
 
 class StageCore {
  public:
-    enum class GameState { Starting, Running, Ending, Gone };
+    enum class GameState { Starting, Running, Ending, Between, Gone };
 
     StageCore(StageConfig config, StageSetup setup);
 
@@ -105,6 +108,11 @@ class StageCore {
     Acts gameExited(Ms now);
     // cgroup.events says populated 0.
     Acts cgroupEmptied(Ms now);
+    // The session's `next` in Between, with launch.json re-read by the shell (bootMs: its start
+    // time for kKeyGameStartMs, 0 to leave it). Refuses only a different display mode.
+    Acts nextGame(Ms now, const LaunchInfo& info, long long bootMs);
+    bool between() const { return state_ == GameState::Between; }
+    const LaunchInfo& launch() const { return setup_.launch; }
     // The overlay's fork: pid > 0, or a failure (pid <= 0).
     Acts overlayStarted(Ms now, int pid);
     Acts overlayExited(Ms now);
@@ -158,6 +166,8 @@ class StageCore {
     bool stopChildren(Ms now, Acts* out);
     Acts close(Ms now);
     Acts closeNow(Ms now);
+    Acts closeKeep(Ms now);
+    Acts enterBetween(Ms now);
     // The launch is over (or given up): stop the overlay and the rescue, then exit with status.
     Acts finish(Ms now, int status);
     Acts exitNow();
@@ -178,6 +188,13 @@ class StageCore {
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
     bool drawn_ = false;            // the game's first frame was reported (kKeyGameDrawn)
+    bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
+    bool switched_ = false;         // a switch's next game: its spawn failure is status 4
+    Ms betweenUntil_ = kNever;      // Between's deadline
+    bool sessionClose_ = false;     // a `close` from the session: finish() reports `closed <how>`
+    // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
+    // kill), else when the cgroup emptied (finish).
+    Ladder::Step closedStep_ = Ladder::Step::Idle;
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
     Ms exitAt_ = kNever;            // exit even if a child's exit never shows

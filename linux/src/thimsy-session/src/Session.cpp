@@ -198,7 +198,12 @@ class Session : public Services {
         // game's group signalled here. Returns how long the shutdown waits for the game.
         closeGame_ = [this](int pgid) -> Ms {
             const Ms wait = modules_.closeGame(/*now=*/false);
-            if (wait > 0) return wait;
+            if (wait > 0) {
+                // The stage's close: the shutdown also waits for the launch's end (parity-07), when
+                // the Launch module has read the stage's `closed` report and recorded Quick Resume.
+                closeWaitsForLaunch_ = true;
+                return wait;
+            }
             runSup(sup_.quitGame(monoNow(), pgid));
             return kGameCloseWaitMs;
         };
@@ -384,6 +389,11 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
+    // The shutdown's close went to the stage (closeGame_): it goes on only once the launch has ended
+    // (launchEnded), not when the game alone has, since the stage reports how the close ended after
+    // the game is gone and the Launch module writes Quick Resume's record from it at the launch's end
+    // (parity-07). shutdownWaitUntil_ still caps the wait.
+    bool closeWaitsForLaunch_ = false;
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
     // SIGKILL 3 s later. Returns how long the shutdown waits for the game.
@@ -556,6 +566,7 @@ std::string Session::holdNanoForLaunch() {
 void Session::cancelLaunch() { sup_.cancelLaunch(); }
 
 void Session::launchEnded() {
+    closeWaitsForLaunch_ = false;
     clearAppState("the launch ended");
     runSup(sup_.launchEnded(monoNow()));
 }
@@ -1543,9 +1554,19 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 // KEY_SLEEP (a button action's Sleep, CU-W40-D5-7): a sleep, never a wake.
                 if (!dozing_) doSleep();
                 break;
-            case KeyAction::PowerLongPress:
+            case KeyAction::PowerLongPress: {
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
+                // Who should act on the count (parity plan item 5): the home Nano opens Quick
+                // Menu > Power, the overlay over a game toggles the Quick Menu, and a game whose
+                // overlay path is none has no Nano menu to show.
+                const std::string overlayPath = store_->get("sys.thimsy.overlay.path");
+                const char* who = sup_.nanoRunning() ? "home"
+                                  : overlayPath.rfind("none", 0) == 0
+                                      ? "nobody: overlay path none"
+                                      : "overlay";
+                log(std::string("key: power long press for ") + who);
                 break;
+            }
             case KeyAction::VolumeUp: stepVolume(+1); break;
             case KeyAction::VolumeDown: stepVolume(-1); break;
             case KeyAction::BrightnessUp: stepBrightnessKey(+1); break;
@@ -1744,6 +1765,7 @@ void Session::power(Verb v, const std::string& why) {
 
 void Session::finishShutdown() {
     shutdownWaiting_ = false;
+    closeWaitsForLaunch_ = false;
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
@@ -2206,7 +2228,7 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0) {
+        if (gamePgid() <= 0 && !closeWaitsForLaunch_) {
             log("the game has ended: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {

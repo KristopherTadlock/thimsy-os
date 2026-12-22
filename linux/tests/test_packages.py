@@ -89,7 +89,9 @@ class CommittedRecipes(unittest.TestCase):
             self.skipTest("the source lock exists; the cores are checked against it")
         joined = "\n".join(self.report.pending)
         self.assertIn("retroarch-cores.src.lock does not exist yet", joined)
-        self.assertIn("33 cores", joined)
+        # Every core but the Linux-pinned ones, which wait on their own line (CU-PARITY03-4).
+        self.assertIn("%d cores" % (33 - len(lp.LINUX_PINNED_CORES)), joined)
+        self.assertIn("libretro-melondsds: _VERSION is TODO (Linux-pinned, CU-PARITY03-4)", joined)
         code, _, _ = quiet(lp.main, ["-q", "--strict"])
         self.assertEqual(code, 1)
         code, _, _ = quiet(lp.main, ["-q"])
@@ -137,11 +139,14 @@ class CommittedRecipes(unittest.TestCase):
                 r = lp.Recipe(d / (d.name + ".mk"))
                 recipes[lp.core_name(d.name, r)] = lp.site_repository(r.vars[lp.prefix_of(d.name) + "_SITE"])
         self.assertEqual(recipes, {k: v[0] for k, v in cs.LINUX_CORES.items()})
+        # The cores pinned outside the source lock are the same in both tools (CU-PARITY03-4).
+        self.assertEqual(set(cs.LINUX_PINNED), lp.LINUX_PINNED_CORES)
 
     def test_every_core_a_target_selects_is_pinned(self):
         # BUILD-2: a core a target builds needs a real commit (TODO stops the download) and a
-        # hash file with a line for that commit's tarball; the cores no target selects
-        # (apps-v1.fragment) may stay pending in the lock.
+        # hash file with a line for that commit's tarball. Since parity-03 every tier builds the
+        # light set (features/emulators-light.fragment): 29 cores. A Linux-pinned core
+        # (LINUX_PINNED_CORES, CU-PARITY03-4) has no lock line; its commit is checked alone.
         sys.path.insert(0, str(LINUX / "tools"))
         try:
             import defconfig
@@ -153,7 +158,7 @@ class CommittedRecipes(unittest.TestCase):
             m = tree.build_merge(name)
             selected |= {s[len("BR2_PACKAGE_"):] for s in m.settings
                          if s.startswith("BR2_PACKAGE_LIBRETRO_") and m.is_y(s)}
-        self.assertEqual(len(selected), 14, sorted(selected))
+        self.assertEqual(len(selected), 29, sorted(selected))
         lock = lp.read_src_lock(REPO / "mods" / "retroarch-cores.src.lock")
         for d in lp.package_dirs(LINUX):
             if not d.name.startswith("libretro-") or lp.prefix_of(d.name) not in selected:
@@ -162,7 +167,8 @@ class CommittedRecipes(unittest.TestCase):
                 r = lp.Recipe(d / (d.name + ".mk"))
                 v = r.vars[lp.prefix_of(d.name) + "_VERSION"]
                 self.assertRegex(v, r"^[0-9a-f]{40}$")
-                self.assertEqual(lock[lp.core_name(d.name, r)][1], v)
+                if lp.core_name(d.name, r) not in lp.LINUX_PINNED_CORES:
+                    self.assertEqual(lock[lp.core_name(d.name, r)][1], v)
                 git = r.vars.get(lp.prefix_of(d.name) + "_SITE_METHOD") == "git"
                 want = "%s-%s%s.tar.gz" % (d.name, v, "-git4" if git else "")
                 self.assertIn(want, (d / (d.name + ".hash")).read_text(encoding="utf-8"))
@@ -778,6 +784,53 @@ class ScratchLint(unittest.TestCase):
         self.add("libretro-snes9x", mk=git_mk,
                  hash_text="sha256  %s  libretro-snes9x-%s-git4.tar.gz\n" % ("2" * 64, full))
         self.assertEqual(self.lint().errors, [])
+
+    def melondsds_mk(self, version):
+        return textwrap.dedent("""\
+            ################################################################################
+            #
+            # libretro-melondsds
+            #
+            ################################################################################
+
+            LIBRETRO_MELONDSDS_VERSION = {v}
+            LIBRETRO_MELONDSDS_SITE = https://github.com/JesseTG/melonds-ds.git
+            LIBRETRO_MELONDSDS_SITE_METHOD = git
+            LIBRETRO_MELONDSDS_LICENSE = GPL-3.0
+            LIBRETRO_MELONDSDS_LICENSE_FILES = LICENSE
+
+            $(eval $(libretro-cmake-core-package))
+            """).format(v=version)
+
+    def test_a_linux_pinned_core_needs_no_lock_line(self):
+        # CU-PARITY03-4: melonDS DS is pinned to an upstream release tag's commit in its recipe; a
+        # source lock without it is no error, and the core is never pending once pinned.
+        full = "c" * 40
+        self.write("mods/retroarch-cores.src.lock",
+                   "# x\nsnes9x  https://github.com/libretro/snes9x  %s  snes9x.zip@00\n" % ("a" * 40))
+        self.add("libretro-melondsds", mk=self.melondsds_mk(full),
+                 hash_text="sha256  %s  libretro-melondsds-%s-git4.tar.gz\n" % ("1" * 64, full))
+        rep = self.lint()
+        self.assertEqual((rep.errors, rep.pending), ([], []))
+        # --sync-cores leaves it alone.
+        code, _, _ = quiet(lp.sync_cores, self.linux, self.dir)
+        self.assertEqual(code, 0)
+        self.assertIn("_VERSION = %s" % full,
+                      (self.linux / "package/libretro-melondsds/libretro-melondsds.mk").read_text(encoding="utf-8"))
+
+    def test_a_linux_pinned_core_waits_while_todo(self):
+        for lock in (None, "# x\n"):
+            if lock is not None:
+                self.write("mods/retroarch-cores.src.lock", lock)
+            self.add("libretro-melondsds", mk=self.melondsds_mk("TODO"), hash_text=None)
+            rep = self.lint()
+            self.assertEqual(rep.errors, [], lock)
+            self.assertIn("libretro-melondsds: _VERSION is TODO (Linux-pinned, CU-PARITY03-4)", rep.pending, lock)
+            self.assertNotIn("cores have no commit", "\n".join(rep.pending), lock)
+
+    def test_a_linux_pinned_core_needs_a_full_commit(self):
+        self.add("libretro-melondsds", mk=self.melondsds_mk("1.2.0"), hash_text=None)
+        self.assertIn("is not a full commit", "\n".join(self.lint().errors))
 
     def test_core_missing_from_lock(self):
         self.write("mods/retroarch-cores.src.lock", "# empty\n")

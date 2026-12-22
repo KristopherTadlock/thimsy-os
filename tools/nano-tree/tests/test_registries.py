@@ -220,6 +220,7 @@ class Capabilities(unittest.TestCase):
                           ("PadActionLaunch", 'marker("pad-actions")'),
                           ("PerAppPadActions", 'marker("pad-actions")'),
                           ("SecondScreenApps", "never()"),
+                          ("AppOrientation", 'marker("app-orientation")'),
                           ("ControlCenter", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")'),
                           ("DualStack", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")')):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)

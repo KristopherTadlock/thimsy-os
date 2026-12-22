@@ -89,6 +89,13 @@ constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
 constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
+// Quick Resume (parity-07): Nano's prime, and the record that its state was saved at the close.
+constexpr const char* kKeyQrPrepared = "persist.gammaos.nano.qr_prepared";
+constexpr const char* kKeyQrClosed = "persist.thimsy.qr.closed";
+// "1" when Nano's Launcher gave this launch RetroArch's auto save (Quick Resume on, a RetroArch
+// launch; nano/platform/linux/Launcher.cpp), "0" otherwise; only then can a graceful close save.
+constexpr const char* kKeyLaunchAutosave = "sys.thimsy.launch.autosave";
+constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
 
 // ---- Users, limits and times -------------------------------------------------------------------
 
@@ -198,9 +205,10 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //
 // The same wire format as thimsy-stage's src/core/Protocol.h (STAGE-CORE): one ASCII message per
 // SOCK_SEQPACKET packet, a trailing "\n" ignored.
-//   stage -> session   hello <version> | spawn [stdin] [stdout] [stderr] (one SCM_RIGHTS fd per name,
+//   stage -> session   hello <version> | between | next-failed <why> | spawn [stdin] [stdout] [stderr] (fds
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
-//                      thaw-failed sleep <why>
+//                      thaw-failed sleep <why> | closed graceful | closed term | closed killed
+//                      (how the session's `close` ended; `close now` sends none)
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
 //                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep |
 //                      close | close now (the session's power-off or reboot, Module::closeGame)
@@ -215,14 +223,14 @@ constexpr const char* kCloseNowVerb = "close now";
 constexpr Ms kStageCloseWaitMs = 7000;
 constexpr Ms kStageCloseNowWaitMs = 1000;
 
-enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Invalid };
+enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Invalid };
 
 struct ChanIn {
     ChanKind kind = ChanKind::Invalid;
     int version = 0;   // Hello
     // Spawn: the names in order ("stdin", "stdout", "stderr"; each at most once).
     std::vector<std::string> names;
-    std::string why;   // FreezeFailed, ThawFailed; Invalid: what was wrong
+    std::string why;   // FreezeFailed, ThawFailed, NextFailed; Invalid: what was wrong; Closed: graceful|term|killed
 };
 
 ChanIn parseChannel(std::string_view packet);

@@ -68,6 +68,13 @@ bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err)
             }
         }
     }
+    if (const json::Value* r = doc.find("rotation")) {
+        if (!r->isNull()) {
+            if (!r->isInt() || (r->asInt() != 0 && r->asInt() != 90 && r->asInt() != 180 && r->asInt() != 270))
+                return fail(err, "launch.json: \"rotation\" must be 0, 90, 180 or 270");
+            info.rotation = static_cast<int>(r->asInt());
+        }
+    }
     if (const json::Value* t = doc.find("first_frame_timeout_s")) {
         if (!t->isNull()) {
             if (!t->isInt() || t->asInt() < 1 || t->asInt() > 600)

@@ -1,3 +1,881 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadLights.h b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
+new file mode 100644
+index 00000000000..7233ae2b7e1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
+@@ -0,0 +1,329 @@
++// Player LEDs and lightbars (docs/linux/controls.md 4.12; the owner's OA-76 Q7): each external pad's
++// LEDs show its player number, the number nano/NanoPadMerge.h's PlayerPlan gives it, so the pad merged
++// into player 1 shows 1 and every other pad its own 2 to N. Header only, plain C++ with POSIX file
++// reads and writes, so thimsy-padd on Linux and gammapad on Android (the one owner of the numbers on
++// each build) light pads by one rule (OA-72, OA-73), held to the same cases
++// (test/fixtures/padlights/cases.json).
++//
++// The kernel drivers expose a pad's lights as LED class devices (<device>/leds/<name>/brightness), and
++// each driver sets them from its own counter when the pad is probed, which knows nothing of Thimsy's
++// numbers. These are the drivers and names this header knows (from the drivers' sources, torvalds/linux
++// master, 2026-11-30):
++//   xpad (Xbox 360 wired and wireless only; CONFIG_JOYSTICK_XPAD_LEDS): one LED "xpad<N>" on the USB
++//     device, whose brightness is a ring command: 6 to 9 light quadrant 1 to 4 steadily.
++//   hid-playstation DualSense: five "<input dev>:white:player-1..5" (0 or 1) and a multicolor lightbar
++//     "<input dev>:rgb:indicator" (multi_intensity "r g b", brightness 0-255), on the HID device. The
++//     driver centres the number across the five, as the PS5 does.
++//   hid-playstation DualShock 4 (and hid-sony's before 5.12, and hid-sony's Move): a lightbar as
++//     "<dev>:red", ":green", ":blue" (0-255) and ":global" (the bar on or off).
++//   hid-nintendo (Switch Pro, Joy-Con, the Online pads; Switch 2 pads on the input device): four
++//     "<dev>:green:player-1..4" (0 or 1); a Pro Controller or right Joy-Con also has its home LED named
++//     "<dev>:blue:player-5", which is not a player LED (its colour is not player-1's).
++//   hid-sony Sixaxis (DualShock 3): four "<dev>::sony1..4" (0 or 1).
++// Xbox One and Series pads (xpad, hid-microsoft over Bluetooth) have no LED the kernel exposes.
++//
++// Android 14 does none of this by itself: EventHub's controller LEDs need key layout "led" lines no
++// pad's layout has, and a PlayerIdLight is composed only from names like "sony1", never "player-1",
++// and only an app's LightsManager call drives it (controls.md 4.12). So on Android gammapad writes
++// the same sysfs files with this header (TODO.md, AOSP job).
++#pragma once
++
++#include <dirent.h>
++#include <limits.h>
++#include <stdlib.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace android {
++namespace padlights {
++
++// ---- the patterns (each driver's own table, so a pad looks as its console shows that number) ----
++
++// xpad's ring: player n is brightness 6 + (n - 1) % 4 (the "1/top-left on" to "4/bottom-right on"
++// commands; xpad_send_led_command).
++inline constexpr int kXpadRingFirst = 6;
++// The DualSense's five LEDs, left to right, for players 1 to 5 (hid-playstation's player_ids, centred
++// like the PS5); player n uses row (n - 1) % 5.
++inline constexpr unsigned char kPs5Bar[5][5] = {
++    {0, 0, 1, 0, 0},
++    {0, 1, 0, 1, 0},
++    {1, 0, 1, 0, 1},
++    {1, 1, 0, 1, 1},
++    {1, 1, 1, 1, 1},
++};
++// Nintendo's four LEDs (hid-nintendo's joycon_player_led_patterns, the Switch's own table); player n
++// uses row (n - 1) % 8.
++inline constexpr unsigned char kNintendoBar[8][4] = {
++    {1, 0, 0, 0}, {1, 1, 0, 0}, {1, 1, 1, 0}, {1, 1, 1, 1},
++    {1, 0, 0, 1}, {1, 0, 1, 0}, {1, 0, 1, 1}, {0, 1, 1, 0},
++};
++// The DualShock 3's four LEDs (hid-sony's sixaxis_leds, the PS3's own); player n uses row (n - 1) % 10.
++inline constexpr unsigned char kPs3Bar[10][4] = {
++    {1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 0, 0, 1},
++    {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 0, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 1},
++};
++// A lightbar's colour, red green blue (hid-playstation's player_colors, the PS4's own: blue, red,
++// green, pink); player n uses row (n - 1) % 4. The DualSense's bar takes the same colours.
++inline constexpr unsigned char kLightbar[4][3] = {
++    {0x00, 0x00, 0x40},
++    {0x40, 0x00, 0x00},
++    {0x00, 0x40, 0x00},
++    {0x20, 0x00, 0x20},
++};
++// A multicolor lightbar's brightness while it shows a colour (hid-playstation's max_brightness).
++inline constexpr int kRgbBrightness = 255;
++
++// ---- one pad's LEDs ----
++
++enum class Bar { None, Ps5, Nintendo, Ps3 };
++
++struct LedSet {
++    std::string ring;                       // xpad's "xpad<N>"
++    int rings = 0;                          // xpad LEDs seen; more than one cannot be told apart
++    Bar bar = Bar::None;
++    std::vector<std::string> barLeds;       // the player LEDs, first (left) to last
++    std::string red, green, blue, global;   // a lightbar as three LEDs and its switch
++    std::string rgb;                        // a multicolor lightbar
++    bool empty() const { return ring.empty() && barLeds.empty() && red.empty() && rgb.empty(); }
++};
++
++// One file to write: <leds dir>/<led>/<file>.
++struct LedWrite {
++    std::string led;
++    std::string file;  // "brightness" or "multi_intensity"
++    std::string value;
++    bool operator==(const LedWrite& o) const { return led == o.led && file == o.file && value == o.value; }
++};
++
++// An LED class name's last two ':' fields: "input8:white:player-1" is colour "white", function
++// "player-1"; "input8:red" is colour "input8", function "red"; "0005:054C:0268.0001::sony1" is colour
++// "", function "sony1". A name without ':' has both empty.
++inline void splitLedName(std::string_view name, std::string_view* colour, std::string_view* function) {
++    *colour = {};
++    *function = {};
++    const size_t last = name.rfind(':');
++    if (last == std::string_view::npos) return;
++    *function = name.substr(last + 1);
++    const size_t prev = last == 0 ? std::string_view::npos : name.rfind(':', last - 1);
++    *colour = prev == std::string_view::npos ? name.substr(0, last) : name.substr(prev + 1, last - prev - 1);
++}
++
++// "<word><digits>" with the digits' value, or -1: ("player-", "player-3") gives 3.
++inline int numberAfter(std::string_view prefix, std::string_view s) {
++    if (s.size() <= prefix.size() || s.compare(0, prefix.size(), prefix) != 0) return -1;
++    int n = 0;
++    for (size_t i = prefix.size(); i < s.size(); ++i) {
++        if (s[i] < '0' || s[i] > '9' || n > 1000) return -1;
++        n = n * 10 + (s[i] - '0');
++    }
++    return n;
++}
++
++// Sorts one leds directory's names into the lights it knows; anything else (a keyboard's capslock,
++// a mute LED, another driver's) is left out. A bar needs every one of its LEDs, all one colour.
++inline LedSet classifyLeds(const std::vector<std::string>& names) {
++    LedSet s;
++    std::string barColour;
++    bool barColourSet = false;
++    std::vector<std::string> player(6), sony(5);
++    for (const std::string& name : names) {
++        if (numberAfter("xpad", name) >= 0) {
++            ++s.rings;
++            s.ring = name;
++            continue;
++        }
++        std::string_view colour, function;
++        splitLedName(name, &colour, &function);
++        if (function == "player-1") {
++            barColour = std::string(colour);
++            barColourSet = true;
++        }
++        const int k = numberAfter("player-", function);
++        if (k >= 1 && k <= 5) player[k] = name;
++        const int j = numberAfter("sony", function);
++        if (j >= 1 && j <= 4 && colour.empty()) sony[j] = name;
++        if (function == "red") s.red = name;
++        else if (function == "green") s.green = name;
++        else if (function == "blue") s.blue = name;
++        else if (function == "global") s.global = name;
++        else if (function == "indicator" && colour == "rgb") s.rgb = name;
++    }
++    if (s.rings != 1) s.ring.clear();  // a wireless receiver's several pads: which is which is not known
++    // Player LEDs of player-1's colour: five is the DualSense's bar, four Nintendo's (a blue player-5
++    // beside four green ones is a home LED).
++    auto sameColour = [&](int k) {
++        if (player[k].empty()) return false;
++        std::string_view c, f;
++        splitLedName(player[k], &c, &f);
++        return c == barColour;
++    };
++    if (barColourSet && sameColour(1) && sameColour(2) && sameColour(3) && sameColour(4)) {
++        s.bar = sameColour(5) ? Bar::Ps5 : Bar::Nintendo;
++        for (int k = 1; k <= (s.bar == Bar::Ps5 ? 5 : 4); ++k) s.barLeds.push_back(player[k]);
++    } else if (!sony[1].empty() && !sony[2].empty() && !sony[3].empty() && !sony[4].empty()) {
++        s.bar = Bar::Ps3;
++        for (int k = 1; k <= 4; ++k) s.barLeds.push_back(sony[k]);
++    }
++    if (s.red.empty() || s.green.empty() || s.blue.empty()) {  // a lightbar needs all three colours
++        s.red.clear();
++        s.green.clear();
++        s.blue.clear();
++        s.global.clear();
++    }
++    return s;
++}
++
++// What to write so the pad shows player (1 or more; anything less writes nothing). In order: the ring,
++// the player LEDs left to right, a three-LED lightbar's colours and then its switch, a multicolor
++// lightbar's colour and then its brightness.
++inline std::vector<LedWrite> ledWrites(const LedSet& s, int player) {
++    std::vector<LedWrite> out;
++    if (player < 1) return out;
++    const int i = player - 1;
++    if (!s.ring.empty()) out.push_back({s.ring, "brightness", std::to_string(kXpadRingFirst + i % 4)});
++    for (size_t k = 0; k < s.barLeds.size(); ++k) {
++        int on = 0;
++        if (s.bar == Bar::Ps5) on = kPs5Bar[i % 5][k];
++        else if (s.bar == Bar::Nintendo) on = kNintendoBar[i % 8][k];
++        else if (s.bar == Bar::Ps3) on = kPs3Bar[i % 10][k];
++        out.push_back({s.barLeds[k], "brightness", on ? "1" : "0"});
++    }
++    const unsigned char* c = kLightbar[i % 4];
++    if (!s.red.empty()) {
++        out.push_back({s.red, "brightness", std::to_string(c[0])});
++        out.push_back({s.green, "brightness", std::to_string(c[1])});
++        out.push_back({s.blue, "brightness", std::to_string(c[2])});
++        if (!s.global.empty()) out.push_back({s.global, "brightness", "1"});
++    }
++    if (!s.rgb.empty()) {
++        out.push_back({s.rgb, "multi_intensity",
++                       std::to_string(c[0]) + " " + std::to_string(c[1]) + " " + std::to_string(c[2])});
++        out.push_back({s.rgb, "brightness", std::to_string(kRgbBrightness)});
++    }
++    return out;
++}
++
++// ---- where a pad's LEDs are ----
++
++inline bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'); }
++
++// A HID device's sysfs name: "0005:054C:0CE6.0003" (bus:vendor:product.instance, hex).
++inline bool isHidDeviceName(std::string_view n) {
++    if (n.size() != 19 || n[4] != ':' || n[9] != ':' || n[14] != '.') return false;
++    for (size_t i = 0; i < n.size(); ++i) {
++        if (i == 4 || i == 9 || i == 14) continue;
++        if (!isHex(n[i])) return false;
++    }
++    return true;
++}
++
++// A USB device's sysfs name: "1-1", "3-1.4.2" (bus-port[.port...]); not an interface ("1-1:1.0"), not
++// a root hub ("usb1").
++inline bool isUsbDeviceName(std::string_view n) {
++    const size_t dash = n.find('-');
++    if (n.empty() || dash == 0 || dash == std::string_view::npos || dash + 1 >= n.size()) return false;
++    for (char c : n) {
++        if (!((c >= '0' && c <= '9') || c == '-' || c == '.')) return false;
++    }
++    return true;
++}
++
++// The directories whose leds/ may hold a pad's LEDs, nearest first, from its event node's real sysfs
++// path (/sys/devices/.../inputN/eventM): the input device, then each parent up to and including the
++// pad's own HID device or USB device, never past /sys/devices and never more than six. The first
++// leds/ with names classifyLeds knows is the pad's (as EventHub looks for the first leds/ going up),
++// so a hub's or another device's LEDs are never reached.
++inline std::vector<std::string> ledSearchDirs(std::string_view eventSysPath) {
++    std::vector<std::string> out;
++    std::string p(eventSysPath);
++    while (p.size() > 1 && p.back() == '/') p.pop_back();
++    size_t cut = p.rfind('/');
++    if (cut == std::string::npos || cut == 0) return out;
++    p.resize(cut);  // the input device
++    while (out.size() < 6 && p.size() > 1 && p != "/sys/devices" && p != "/sys") {
++        out.push_back(p);
++        cut = p.rfind('/');
++        const std::string_view base = std::string_view(p).substr(cut == std::string::npos ? 0 : cut + 1);
++        if (isHidDeviceName(base) || isUsbDeviceName(base)) break;
++        if (cut == std::string::npos || cut == 0) break;
++        p.resize(cut);
++    }
++    return out;
++}
++
++// ---- the sysfs side (root on both builds: padd, gammapad) ----
++
++// The names in dir, sorted; empty when it cannot be read.
++inline std::vector<std::string> listNames(const std::string& dir) {
++    std::vector<std::string> out;
++    DIR* d = opendir(dir.c_str());
++    if (!d) return out;
++    while (struct dirent* e = readdir(d)) {
++        const std::string n = e->d_name;
++        if (n != "." && n != "..") out.push_back(n);
++    }
++    closedir(d);
++    std::sort(out.begin(), out.end());
++    return out;
++}
++
++// The real sysfs path of an event node ("event8") under sysDir (normally /sys): its
++// class/input/eventN link resolved; "" when it cannot be.
++inline std::string eventSysPath(const std::string& sysDir, const std::string& event) {
++    char real[PATH_MAX];
++    if (!realpath((sysDir + "/class/input/" + event).c_str(), real)) return "";
++    return real;
++}
++
++// The pad's LEDs, from its event node's real sysfs path; *ledsDir: the leds/ directory they are in.
++// Empty when it has none (an Xbox One pad, a pad whose driver registers none, a kernel built without
++// them).
++inline LedSet findLeds(const std::string& eventSysPathText, std::string* ledsDir) {
++    for (const std::string& dir : ledSearchDirs(eventSysPathText)) {
++        const std::string leds = dir + "/leds";
++        LedSet s = classifyLeds(listNames(leds));
++        if (s.empty()) continue;
++        if (ledsDir) *ledsDir = leds;
++        return s;
++    }
++    if (ledsDir) ledsDir->clear();
++    return LedSet{};
++}
++
++// Writes the files; returns how many writes failed (0: all done). *firstError: the first failure's
++// path. A pad gone midway fails its writes, which does no harm.
++inline int writeLeds(const std::string& ledsDir, const std::vector<LedWrite>& writes, std::string* firstError) {
++    int failed = 0;
++    for (const LedWrite& w : writes) {
++        const std::string path = ledsDir + "/" + w.led + "/" + w.file;
++        bool ok = false;
++        if (FILE* f = fopen(path.c_str(), "w")) {
++            ok = fputs(w.value.c_str(), f) >= 0;
++            ok = (fclose(f) == 0) && ok;
++        }
++        if (!ok) {
++            if (failed == 0 && firstError) *firstError = path;
++            ++failed;
++        }
++    }
++    return failed;
++}
++
++// Lights a pad as player: finds its LEDs and writes them. Returns the writes made (empty: the pad has
++// no LEDs this header knows); *failed: how many of them failed.
++inline std::vector<LedWrite> showPlayer(const std::string& eventSysPathText, int player, int* failed,
++                                        std::string* firstError) {
++    std::string dir;
++    const LedSet s = findLeds(eventSysPathText, &dir);
++    std::vector<LedWrite> w = ledWrites(s, player);
++    const int f = w.empty() ? 0 : writeLeds(dir, w, firstError);
++    if (failed) *failed = f;
++    return w;
++}
++
++}  // namespace padlights
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
+new file mode 100644
+index 00000000000..2534a8fad15
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
+@@ -0,0 +1,256 @@
++// Merge Controllers and player numbers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1 and
++// OA-77): which pads are player 1, and which player every other pad is. Header only and plain C++, so
++// Nano (the External Controllers sub-section, the legacy Settings tree's Gamepad > External
++// Controllers page (OA-77; the owner's 2026-12-06 answer) and their Merge Controllers row),
++// thimsy-padd on Linux and gammapad on Android share one rule (OA-72, OA-73), held to the same cases
++// (test/fixtures/players/cases.json).
++//
++// The owner (OA-76 Q1): "only the first controller is player 1 along with the built in controls. The
++// rest are players 2 - N." And (OA-77): "The numbers should be assigned once", "Merging happens any
++// time a controller is attached", and the numbers can be reassigned in an External Controllers
++// sub-section of the Quick Menu's controller section. So:
++//   - Merge Controllers on (the default, in every display mode: handheld, Docked, Dual Screen and
++//     Mirror alike): the built-in controls and one external controller together are player 1 (both
++//     drive player 1's one pad); every other external controller is its own player, 2 and up.
++//   - Merge Controllers off: the built-in controls are player 1 alone, and every external controller
++//     is its own player from 2.
++//   - Numbers are assigned once: a controller takes its number when it connects and keeps it until it
++//     disconnects. Nothing renumbers on its own: unplugging player 1's controller promotes nobody, and
++//     unplugging any other leaves a gap. A freed number stays free until a controller connects, which
++//     takes the lowest free number: 1 too, with merge on and no external controller holding it (so a
++//     pad plugged back in returns to player 1), else the lowest of 2 or more.
++//   - Reassignment (the External Controllers sub-section; reassigned and PlayerPlan::assign): the
++//     player gives a controller any number from 1 (merge on) or 2 (merge off) to kMaxPlayers. A
++//     number another controller holds is swapped: that one takes the chosen controller's old number.
++//     It lasts while the controller stays connected; a controller that reconnects is a new arrival.
++//   - Merge turned off: the controller that was player 1 takes the lowest free number of 2 or more;
++//     nobody else moves. Merge turned on: the controller that was player 1 when it was turned off, if
++//     it is still connected, else the earliest connected one, joins player 1, and its own number is
++//     freed; nobody else moves.
++//   - A moved controller is an Unmirror (or Unmerge) of its old place then a Mirror (or Merge) of its
++//     new one, so the caller recreates its own device (padd: its mirror, with the number in its phys;
++//     gammapad, after the AOSP job: its virtual device). Every place is given up before any is taken,
++//     so a Mirror's number is always free when it comes.
++// The Merge Controllers setting is one key, kMergeKey, on unless set to 0 (OA-77 F3). OA-76's
++// persist.gammaos.gamepad.merge.docked and .handheld were never shipped and are gone; the older
++// persist.gammaos.gamepad.merge (the row gammapad only logged) stays retired: nothing reads it, so a
++// value an older build left there does not count.
++#pragma once
++
++#include <algorithm>
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace android {
++namespace padmerge {
++
++// Merge Controllers ("1" on, "0" off; unset: on). Name proposed (OA-77 F3), after the External
++// Controllers sub-section it lives in.
++inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
++inline constexpr bool kMergeDefault = true;
++// The highest number the External Controllers sub-section offers: thimsy-padd publishes this many
++// players' keys (thimsy/padd_protocol.h's kMaxPublishedPlayers, which padd checks it against). A
++// controller that arrives past it still takes the next number.
++inline constexpr int kMaxPlayers = 8;
++
++// A stored switch: 1/0, true/false, on/off, yes/no, y/n; anything else (unset) is def.
++inline bool boolValue(std::string_view v, bool def) {
++    if (v == "0" || v == "n" || v == "no" || v == "false" || v == "off") return false;
++    if (v == "1" || v == "y" || v == "yes" || v == "true" || v == "on") return true;
++    return def;
++}
++
++// Whether the pads merge now. get: a store read (the key's value, "" when unset).
++template <class Get>
++bool mergeOn(Get&& get) {
++    return boolValue(std::string(get(std::string(kMergeKey))), kMergeDefault);
++}
++
++// The lowest number the External Controllers sub-section offers: 1 with merge on (joined with the
++// built-in controls), 2 with it off (the built-in controls are player 1 alone).
++inline int firstChoice(bool merge) { return merge ? 1 : 2; }
++
++// A reassignment: players holds every connected external controller's number (its id, the caller's
++// handle, to its number; 1 for the one joined with the built-in controls). Returns the numbers after
++// `id` takes `player`, the controller that held `player` (if any) taking id's old number. Nothing
++// (no change) for an unknown id, a number outside firstChoice(merge) to kMaxPlayers, or the number
++// it has. Pure: PlayerPlan::assign makes its changes from it, and Nano shows its answer at once.
++inline std::optional<std::map<int, int>> reassigned(const std::map<int, int>& players, int id, int player,
++                                                     bool merge) {
++    auto self = players.find(id);
++    if (self == players.end() || player < firstChoice(merge) || player > kMaxPlayers) return std::nullopt;
++    const int old = self->second;
++    if (old == player) return std::nullopt;
++    std::map<int, int> out = players;
++    for (auto& p : out) {
++        if (p.second == player) p.second = old;
++    }
++    out[id] = player;
++    return out;
++}
++
++// The players of the external pads, as pads come, go, are reassigned and the switch changes. An
++// external pad is known by the caller's id (any int; padd: its slot, gammapad: its fd). Pure.
++class PlayerPlan {
++ public:
++    static constexpr int kBuiltIn = 1;  // the built-in pad's number, and the merged pad's
++
++    // What the caller does, in the order given: Mirror gives the pad its own player (padd: its mirror,
++    // with the number in its phys); Unmirror takes it away; Merge feeds the pad into player 1's pad
++    // (padd: Thimsy Gamepad; gammapad: its virtual pad); Unmerge takes it out again.
++    struct Change {
++        enum class Kind { Mirror, Unmirror, Merge, Unmerge };
++        Kind kind = Kind::Mirror;
++        int id = -1;
++        int player = 0;  // Mirror, Unmirror: the pad's own number; Merge, Unmerge: kBuiltIn
++        bool operator==(const Change& o) const { return kind == o.kind && id == o.id && player == o.player; }
++    };
++
++    bool merge() const { return merge_; }
++    // The merged pad, if any.
++    std::optional<int> merged() const { return merged_; }
++    // A pad's player: kBuiltIn for the merged pad, its own number otherwise, 0 for an unknown id.
++    int playerOf(int id) const {
++        if (merged_ && *merged_ == id) return kBuiltIn;
++        auto it = number_.find(id);
++        return it == number_.end() ? 0 : it->second;
++    }
++    // The pads connected, earliest first.
++    const std::vector<int>& order() const { return order_; }
++    bool has(int id) const { return std::find(order_.begin(), order_.end(), id) != order_.end(); }
++    // Every connected pad's player (id to number), as reassigned takes them.
++    std::map<int, int> players() const {
++        std::map<int, int> out = number_;
++        if (merged_) out[*merged_] = kBuiltIn;
++        return out;
++    }
++
++    // A pad connected: the lowest free number, player 1 included while merge is on and no pad is
++    // merged. An id already known changes nothing.
++    std::vector<Change> arrive(int id) {
++        std::vector<Change> out;
++        if (has(id)) return out;
++        order_.push_back(id);
++        if (merge_ && !merged_) {
++            merged_ = id;
++            out.push_back({Change::Kind::Merge, id, kBuiltIn});
++        } else {
++            const int n = lowestFree();
++            number_[id] = n;
++            out.push_back({Change::Kind::Mirror, id, n});
++        }
++        return out;
++    }
++
++    // A pad went away (unplugged, or its node failed): its place is free. Nobody else moves.
++    std::vector<Change> leave(int id) {
++        std::vector<Change> out;
++        auto at = std::find(order_.begin(), order_.end(), id);
++        if (at == order_.end()) return out;
++        order_.erase(at);
++        if (lastMerged_ && *lastMerged_ == id) lastMerged_.reset();
++        if (merged_ && *merged_ == id) {
++            merged_.reset();
++            out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
++            return out;
++        }
++        auto it = number_.find(id);
++        if (it != number_.end()) {
++            out.push_back({Change::Kind::Unmirror, id, it->second});
++            number_.erase(it);
++        }
++        return out;
++    }
++
++    // Merge Controllers turned on or off (the player's row). Off: the merged pad takes the lowest free
++    // number of 2 or more. On: the pad that was merged when it was turned off, if still connected,
++    // else the earliest connected pad, is merged and frees its number. Nobody else moves.
++    std::vector<Change> setMerge(bool on) {
++        std::vector<Change> out;
++        if (on == merge_) return out;
++        merge_ = on;
++        if (on) {
++            if (order_.empty()) return out;
++            const int id = lastMerged_ && has(*lastMerged_) ? *lastMerged_ : order_.front();
++            lastMerged_.reset();
++            auto it = number_.find(id);
++            if (it != number_.end()) {
++                out.push_back({Change::Kind::Unmirror, id, it->second});
++                number_.erase(it);
++            }
++            merged_ = id;
++            out.push_back({Change::Kind::Merge, id, kBuiltIn});
++        } else if (merged_) {
++            const int id = *merged_;
++            merged_.reset();
++            lastMerged_ = id;
++            out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
++            const int n = lowestFree();
++            number_[id] = n;
++            out.push_back({Change::Kind::Mirror, id, n});
++        }
++        return out;
++    }
++
++    // The player gives pad `id` the number `player` (reassigned's rule): the pad that held it takes
++    // id's old number. Both give up their places first (id's first), then take their new ones (id's
++    // first). Nothing for a reassignment the rule refuses.
++    std::vector<Change> assign(int id, int player) {
++        std::vector<Change> out;
++        const std::map<int, int> before = players();
++        if (!reassigned(before, id, player, merge_)) return out;
++        const int old = before.at(id);
++        std::optional<int> other;  // the pad that held `player`
++        for (const auto& p : before) {
++            if (p.first != id && p.second == player) other = p.first;
++        }
++        auto giveUp = [&](int pad, int number) {
++            if (number == kBuiltIn) {
++                merged_.reset();
++                out.push_back({Change::Kind::Unmerge, pad, kBuiltIn});
++            } else {
++                number_.erase(pad);
++                out.push_back({Change::Kind::Unmirror, pad, number});
++            }
++        };
++        auto take = [&](int pad, int number) {
++            if (number == kBuiltIn) {
++                merged_ = pad;
++                out.push_back({Change::Kind::Merge, pad, kBuiltIn});
++            } else {
++                number_[pad] = number;
++                out.push_back({Change::Kind::Mirror, pad, number});
++            }
++        };
++        giveUp(id, old);
++        if (other) giveUp(*other, player);
++        take(id, player);
++        if (other) take(*other, old);
++        return out;
++    }
++
++    // The lowest number of 2 or more no pad has.
++    int lowestFree() const {
++        int n = kBuiltIn + 1;
++        for (;;) {
++            bool taken = false;
++            for (const auto& p : number_) taken = taken || p.second == n;
++            if (!taken) return n;
++            ++n;
++        }
++    }
++
++ private:
++    bool merge_ = kMergeDefault;
++    std::vector<int> order_;         // connected pads, earliest first
++    std::map<int, int> number_;      // an unmerged pad's own number (2 or more)
++    std::optional<int> merged_;      // the pad merged into player 1, while merge_ is on
++    std::optional<int> lastMerged_;  // the pad merged when merge was last turned off, while connected
++};
++
++}  // namespace padmerge
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
+new file mode 100644
+index 00000000000..59f26f5e6cb
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
+@@ -0,0 +1,275 @@
++/* SPDX-License-Identifier: Apache-2.0 OR MIT
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * The pad remap settings as strings: Button Remap and Axis Remap (remap_btn, remap_axis), Button
++ * Combo Map (combo_map), Axis to Button (axis_btn), Button to Trigger Axis (btn_axis) and the
++ * Passthrough Blacklist (blacklist_pass). gammapad reads them on Android; thimsy-padd on Linux
++ * (docs/linux/controls.md P-49, 11.8). One parser and one writer, so Nano's editors, padd and gammapad
++ * read a value the same way (OA-72, OA-73). NanoPadTransform.h applies them.
++ *
++ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Header only,
++ * plain C++17, no kernel or Android headers, no global state.
++ *
++ * The codes are evdev numbers in gammapad's virtual pad's space, the one Nano's pickers list
++ * (NanoMenuPS3Menu.cpp's kGpButtons and kGpAxes): its face buttons are the XInput family's (304 the
++ * bottom, 305 the right, 307 the left, 308 the top: "X (West)" is 0x133), its other buttons
++ * gamepad.rst's (310 L1 to 318 R3, 312 and 313 L2 and R2 as keys), its axes ABS_X and ABS_Y (left
++ * stick), ABS_RX and ABS_RY (right stick), ABS_Z and ABS_RZ (the triggers), ABS_GAS and ABS_BRAKE
++ * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). padd turns its own
++ * gamepad.rst codes into this space before it applies a rule (NanoPadTransform.h's ruleFromStandard).
++ *
++ * The formats are the ones Nano's editors write and gammapad's README names:
++ *   remap_btn, remap_axis   "SRC:DST,SRC:DST"            decimal or 0x hex; a rule per source
++ *   combo_map               "B1+B2=EMIT,..."             both held: EMIT instead of the two
++ *   axis_btn                "AXIS:BTN:ON:OFF[:h|b],..."  the button down at ON percent of the axis's
++ *                                                        travel, up below OFF; h hides the axis from
++ *                                                        games, b keeps it ("2:312:80:60:h")
++ *   btn_axis                "BTN:AXIS[:VALUE[:KEEP]],..." the button held sets the axis to VALUE
++ *                                                        (32767 by default, full travel); KEEP 1 also
++ *                                                        keeps the button ("312:10,313:9")
++ *   blacklist_pass          "CODE,CODE,..."              buttons games never get
++ * A malformed entry is skipped; the rest of the value still applies.
++ */
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace padremap {
++
++// Button Combo Map: the second button of a combo counts only when it goes down within this long of
++// the first (either order). gammapad's own window for its button chords (BrowserMode.cpp's
++// COMBO_WINDOW_MS, 200 ms, the same as NanoHotkeyCombo.h's kWindowMs). Guess: InputTransformer.cpp's
++// combo window is not in the patch; this is the value gammapad uses elsewhere.
++inline constexpr int kComboWindowMs = 200;
++
++// The value's comma-separated entries, empty ones left out.
++inline std::vector<std::string> splitList(const std::string& s, char sep = ',') {
++    std::vector<std::string> out;
++    size_t i = 0;
++    while (i <= s.size()) {
++        size_t e = s.find(sep, i);
++        if (e == std::string::npos) e = s.size();
++        if (e > i) out.push_back(s.substr(i, e - i));
++        i = e + 1;
++    }
++    return out;
++}
++
++// A whole number (decimal, or 0x hex; leading spaces allowed), as strtol with base 0 reads it; false
++// when tok has no digits or has anything after them but spaces.
++inline bool parseCode(const std::string& tok, long* out) {
++    const char* p = tok.c_str();
++    char* end = nullptr;
++    const long v = std::strtol(p, &end, 0);
++    if (end == p) return false;
++    while (*end == ' ' || *end == '\t') ++end;
++    if (*end != 0) return false;
++    *out = v;
++    return true;
++}
++
++// ---- remap_btn and remap_axis ----
++
++// The number a remap entry's side starts with: C's strtol with base 0, so leading spaces and a sign
++// are allowed, 0x is hex and a leading 0 octal, and reading stops at the first other character (0
++// when there is no number at all).
++inline long leadingNumber(const char* text) {
++    return std::strtol(text, nullptr, 0);
++}
++
++// "src:dst,src:dst" into a map of source to target, written from the format above (this header's
++// own code, not taken from Nano's editor). The rules: an entry without ':' is skipped; each side is
++// its leadingNumber; a source below 0 is skipped, and a source of 0 counts only when the entry
++// starts with the digit 0 (ABS_X is axis 0, while "abc" also reads 0); the target is kept as read,
++// negative ones too; a later entry for a source replaces an earlier one. These are the results Nano's
++// editor gave too (NanoMenuPS3Menu.cpp's gpParseRemap, which MENU-A replaced with this function), and
++// cases.json's "remap" cases hold them (I5: DECISIONS.md CU-PADD-XFORM-11).
++inline std::map<int, int> parseRemap(const std::string& s) {
++    std::map<int, int> rules;
++    for (const std::string& entry : splitList(s)) {
++        const size_t sep = entry.find(':');
++        if (sep == std::string::npos) continue;
++        const long source = leadingNumber(entry.c_str());
++        const bool zeroWritten = entry.front() == '0';
++        if (source < 0 || (source == 0 && !zeroWritten)) continue;
++        rules[static_cast<int>(source)] = static_cast<int>(leadingNumber(entry.c_str() + sep + 1));
++    }
++    return rules;
++}
++
++// The map back to "src:dst,..." in decimal, sources in ascending order. A rule that changes nothing
++// is not written: a negative target (Nano's "Default") or a target equal to its source.
++inline std::string serializeRemap(const std::map<int, int>& rules) {
++    std::vector<std::string> parts;
++    for (const auto& [source, target] : rules) {
++        if (target >= 0 && target != source) parts.push_back(std::to_string(source) + ":" + std::to_string(target));
++    }
++    std::string out;
++    for (size_t i = 0; i < parts.size(); ++i) out += (i ? "," : "") + parts[i];
++    return out;
++}
++
++// ---- combo_map ----
++
++struct Combo {
++    int first = 0;
++    int second = 0;
++    int emit = 0;
++    bool operator==(const Combo& o) const { return first == o.first && second == o.second && emit == o.emit; }
++};
++
++// "b1+b2=emit,...": each part a code above 0, the two buttons different. Malformed entries are skipped.
++inline std::vector<Combo> parseCombos(const std::string& s) {
++    std::vector<Combo> out;
++    for (const std::string& e : splitList(s)) {
++        const size_t plus = e.find('+');
++        const size_t eq = e.find('=');
++        if (plus == std::string::npos || eq == std::string::npos || eq < plus) continue;
++        long a = 0, b = 0, c = 0;
++        if (!parseCode(e.substr(0, plus), &a) || !parseCode(e.substr(plus + 1, eq - plus - 1), &b) ||
++            !parseCode(e.substr(eq + 1), &c)) {
++            continue;
++        }
++        if (a <= 0 || b <= 0 || c <= 0 || a == b) continue;
++        out.push_back({static_cast<int>(a), static_cast<int>(b), static_cast<int>(c)});
++    }
++    return out;
++}
++
++inline std::string serializeCombos(const std::vector<Combo>& combos) {
++    std::string out;
++    for (const Combo& c : combos) {
++        if (!out.empty()) out += ',';
++        out += std::to_string(c.first) + "+" + std::to_string(c.second) + "=" + std::to_string(c.emit);
++    }
++    return out;
++}
++
++// ---- blacklist_pass ----
++
++// "code,code,...": codes above 0; anything else is skipped.
++inline std::set<int> parseCodeList(const std::string& s) {
++    std::set<int> out;
++    for (const std::string& e : splitList(s)) {
++        long v = 0;
++        if (parseCode(e, &v) && v > 0) out.insert(static_cast<int>(v));
++    }
++    return out;
++}
++
++inline std::string serializeCodeList(const std::set<int>& codes) {
++    std::string out;
++    for (int c : codes) {
++        if (!out.empty()) out += ',';
++        out += std::to_string(c);
++    }
++    return out;
++}
++
++// ---- axis_btn ----
++
++struct AxisButton {
++    int axis = 0;
++    int button = 0;
++    // Percent of the axis's travel from rest: the button goes down at on and up below off. A negative
++    // on measures the travel towards the axis's minimum (a stick pushed left or up); off is then read
++    // as a distance the same way. Guess: gammapad's README shows only positive values (triggers).
++    int on = 50;
++    int off = 40;
++    bool keepAxis = false;  // b: games still get the axis; h (the default): it rests for games
++    bool operator==(const AxisButton& o) const {
++        return axis == o.axis && button == o.button && on == o.on && off == o.off && keepAxis == o.keepAxis;
++    }
++};
++
++// "axis:btn:on:off[:h|b]". The thresholds default to 50 and 40 when left out (guess: Nano's editor
++// always writes them); on is clamped to -100..100 and off to 0..|on| in on's direction. The mode
++// defaults to h, the README example's (guess for a value written without it).
++inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
++    std::vector<AxisButton> out;
++    for (const std::string& e : splitList(s)) {
++        const std::vector<std::string> f = splitList(e, ':');
++        if (f.size() < 2 || f.size() > 5) continue;
++        long axis = 0, button = 0, on = 50, off = 0;
++        if (!parseCode(f[0], &axis) || !parseCode(f[1], &button) || axis < 0 || button <= 0) continue;
++        if (f.size() >= 3 && !parseCode(f[2], &on)) continue;
++        if (f.size() >= 4 && !parseCode(f[3], &off)) continue;
++        AxisButton r;
++        r.axis = static_cast<int>(axis);
++        r.button = static_cast<int>(button);
++        r.on = static_cast<int>(on < -100 ? -100 : on > 100 ? 100 : on);
++        if (r.on == 0) r.on = 1;  // a button down at rest would never come up
++        const long mag = r.on < 0 ? -r.on : r.on;
++        long offMag = f.size() < 4 ? mag * 4 / 5 : (off < 0 ? -off : off);
++        if (offMag > mag) offMag = mag;
++        r.off = static_cast<int>(offMag);
++        if (f.size() == 5) {
++            if (f[4] == "b") r.keepAxis = true;
++            else if (f[4] != "h") continue;
++        }
++        out.push_back(r);
++    }
++    return out;
++}
++
++inline std::string serializeAxisButtons(const std::vector<AxisButton>& rules) {
++    std::string out;
++    for (const AxisButton& r : rules) {
++        if (!out.empty()) out += ',';
++        out += std::to_string(r.axis) + ":" + std::to_string(r.button) + ":" + std::to_string(r.on) + ":" +
++               std::to_string(r.off) + ":" + (r.keepAxis ? "b" : "h");
++    }
++    return out;
++}
++
++// ---- btn_axis ----
++
++struct ButtonAxis {
++    int button = 0;
++    int axis = 0;
++    int32_t value = 32767;  // gammapad's full travel; padd scales it to each axis's range
++    bool keepButton = false;
++    bool operator==(const ButtonAxis& o) const {
++        return button == o.button && axis == o.axis && value == o.value && keepButton == o.keepButton;
++    }
++};
++
++// "btn:axis[:value[:keep]]": the value is clamped to -32768..32767; keep is 0 or 1.
++inline std::vector<ButtonAxis> parseButtonAxes(const std::string& s) {
++    std::vector<ButtonAxis> out;
++    for (const std::string& e : splitList(s)) {
++        const std::vector<std::string> f = splitList(e, ':');
++        if (f.size() < 2 || f.size() > 4) continue;
++        long button = 0, axis = 0, value = 32767, keep = 0;
++        if (!parseCode(f[0], &button) || !parseCode(f[1], &axis) || button <= 0 || axis < 0) continue;
++        if (f.size() >= 3 && !parseCode(f[2], &value)) continue;
++        if (f.size() == 4 && (!parseCode(f[3], &keep) || (keep != 0 && keep != 1))) continue;
++        ButtonAxis r;
++        r.button = static_cast<int>(button);
++        r.axis = static_cast<int>(axis);
++        r.value = static_cast<int32_t>(value < -32768 ? -32768 : value > 32767 ? 32767 : value);
++        r.keepButton = keep == 1;
++        out.push_back(r);
++    }
++    return out;
++}
++
++inline std::string serializeButtonAxes(const std::vector<ButtonAxis>& rules) {
++    std::string out;
++    for (const ButtonAxis& r : rules) {
++        if (!out.empty()) out += ',';
++        out += std::to_string(r.button) + ":" + std::to_string(r.axis);
++        if (r.value != 32767 || r.keepButton) out += ":" + std::to_string(r.value);
++        if (r.keepButton) out += ":1";
++    }
++    return out;
++}
++
++}  // namespace padremap
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
 new file mode 100644
 index 00000000000..52b5cbcf92e
@@ -1111,10 +1989,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..eb0ab077857
+index 00000000000..c527dceeea0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1062 @@
+@@ -0,0 +1,1098 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1466,6 +2344,21 @@ index 00000000000..eb0ab077857
 +    // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
 +    // one key (Linux two while connected).
 +    virtual bool fileTransferActive() = 0;
++
++    // The power hold (parity plan item 5). On Android PhoneWindowManager owns the power button
++    // on a standard home: at the home it sends the "powermenu" nav hook, over an app it toggles
++    // the overlay, and Nano's own path runs only on a home that grabs every input device. So the
++    // firmware keeps these defaults and shared code acts only when a platform answers true.
++    // Linux's session owns the power key as PhoneWindowManager does and bumps
++    // sys.thimsy.key.power_long at its 0.5 s long press; takePowerHold() reports each new count
++    // once (the first call only records it, so a count left from before Nano started opens
++    // nothing). The home opens Quick Menu > Power on it; the overlay toggles the Quick Menu.
++    virtual bool takePowerHold() { return false; }
++    // A shutdown the platform started is under way (Linux: sys.thimsy.shutdown_started, set by
++    // thimsy-session's 7 s hold before it closes the game): the overlay lets go of a game it
++    // holds so the game can save on its close. The firmware's shutdown goes through
++    // prepareShutdown, which releases the game itself.
++    virtual bool shutdownStarted() { return false; }
 +};
 +// --- end Power -----------------------------------------------------------------------------------
 +
@@ -1738,6 +2631,21 @@ index 00000000000..eb0ab077857
 +    // Android's AudioService, which unmutes the streams). A platform whose output needs no such
 +    // service (Linux: ALSA, opened directly) answers true.
 +    virtual bool soundSystemReady() = 0;
++
++    // Quick Resume at boot (parity-07; NanoMenu.cpp's boot resume). Render thread, non-blocking.
++    // quickResumePreview: run the cached core in Nano as a playable preview before the handoff
++    // (the firmware: yes; Linux: no, LibretroRunner is firmware-only, so the splash alone shows).
++    virtual bool quickResumePreview() = 0;
++    // quickResumeAllowed: the armed prime may resume. The firmware: always. Linux: only when
++    // persist.thimsy.qr.closed is "graceful" (the session recorded that this arm's state was
++    // saved at the close), so a forced power-off, a close that did not save, and a prime left
++    // by an older image never resume an older state; Nano clears qr_prepared and stays home.
++    virtual bool quickResumeAllowed() = 0;
++    // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
++    // isQrRomStorageReady() && isRaConfigVolumeReady() (today's gates, moved). Linux:
++    // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
++    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
++    virtual bool quickResumeReady(const std::string& rom) = 0;
 +};
 +// --- end Boot ------------------------------------------------------------------------------------
 +
@@ -1866,6 +2774,12 @@ index 00000000000..eb0ab077857
 +    // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
 +    // DECISIONS.md CU-DUAL-PANEL-3).
 +    ControlCenter,
++    // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
++    // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
++    // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
++    // Linux: the app-orientation marker, installed by the package that turns the output (parity
++    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
++    AppOrientation,
 +    Count                // not a capability: how many there are
 +};
 +
@@ -2177,6 +3091,70 @@ index 00000000000..eb0ab077857
 +Platform& get();
 +
 +}  // namespace nanoplat
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
+new file mode 100644
+index 00000000000..4f8d6a947d0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What a power hold the platform reports (nanoplat::Power::takePowerHold, parity plan item 5) does,
++// at the home and over a game. Pure: no property read and no platform call, so the host unit tests
++// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks homeAction,
++// NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
++//
++// The rules are Android's: PhoneWindowManager toggles the overlay over an app on a power hold, and
++// on the overlay or wallpaper home it sends the "powermenu" nav hook, which opens Quick Menu > Power
++// when the menu is on screen. On Android the firmware's Power never reports a hold (PhoneWindowManager
++// does this work), so these run only where a platform's power owner reports one (Linux's session).
++#pragma once
++
++namespace android {
++namespace powerhold {
++
++// What the overlay does with a taken hold.
++enum class OverlayAct {
++    None,       // nothing: no hold, a shutdown under way, or a pop-up / no menu on the home
++    Raise,      // not shown: raise as a power hold (show_overlay with no summon code)
++    Hide,       // shown over a game: hide whatever overlay is up and resume the game
++    PowerMenu,  // shown as the home (the wallpaper): Quick Menu > Power, as at the home
++};
++
++// taken: the platform reported a new hold this poll. shutdown: the platform's shutdown is under way
++// (the hold is dropped, the game is being let go). shown: the overlay is up. wallpaper: it is up as
++// the home, no game behind it. promptUp: a Nano pop-up is up (a hold is dropped, as scripted nav is).
++// menuOn: the XMB menu is on screen (mPs3Xmb; false on the setup wizard and the boot screens).
++inline OverlayAct overlayAction(bool taken, bool shutdown, bool shown, bool wallpaper, bool promptUp,
++                                bool menuOn) {
++    if (!taken || shutdown) return OverlayAct::None;
++    if (!shown) return OverlayAct::Raise;
++    if (wallpaper) return (!promptUp && menuOn) ? OverlayAct::PowerMenu : OverlayAct::None;
++    return OverlayAct::Hide;
++}
++
++// Whether the home opens Quick Menu > Power on a taken hold. overlayMode: this Nano is the overlay
++// (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
++inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
++    return taken && !overlayMode && !promptUp && menuOn;
++}
++
++}  // namespace powerhold
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp
 new file mode 100644
 index 00000000000..f6546056999
@@ -18869,10 +19847,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..04a40d53598
+index 00000000000..b17cfc57292
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,630 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19461,6 +20439,34 @@ index 00000000000..04a40d53598
 +    return next;
 +}
 +
++std::map<std::string, ImageDefault>::const_iterator findImageDefault(
++    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id) {
++    auto it = defaults.find(romDir);
++    if (it == defaults.end()) it = defaults.find(id);
++    return it;
++}
++
++void takeImageDefaults(std::vector<SeededLaunch>* systems,
++                       const std::map<std::string, ImageDefault>& defaults) {
++    for (SeededLaunch& s : *systems) {
++        const auto it = findImageDefault(defaults, s.romDir, s.id);
++        if (it == defaults.end()) continue;
++        if (!it->second.coreSo.empty()) {
++            s.libretro = true;
++            s.coreSo = it->second.coreSo;
++            s.packageName.clear();
++            s.launchPkg.clear();
++            s.launchIntent.clear();
++        } else {
++            s.libretro = false;
++            s.coreSo.clear();
++            s.packageName = s.launchPkg = it->second.package;
++            s.launchIntent = it->second.intent;
++        }
++        s.launchArgs.clear();   // the seed player's arguments belong to its emulator
++    }
++}
++
 +FileLock::FileLock(const std::string& path) {
 +    mFd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (mFd < 0) return;
@@ -19477,10 +20483,10 @@ index 00000000000..04a40d53598
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..a55b9512039
+index 00000000000..8b8426652d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,324 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19505,6 +20511,7 @@ index 00000000000..a55b9512039
 +
 +#include <cstddef>
 +#include <functional>
++#include <map>
 +#include <string>
 +#include <utility>
 +#include <vector>
@@ -19612,6 +20619,43 @@ index 00000000000..a55b9512039
 +// platform, one that chose the folder or a folder around it). Platforms in order of first appearance.
 +std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
 +                                      const std::vector<std::string>& platformIds);
++
++// The image's default emulator for a system (OA-38's store entry): a RetroArch
++// core, or an app package with its intent template. NanoMenu's store
++// (nano_emu_defaults.json, mEmuDefaults) holds these.
++struct ImageDefault {
++    std::string coreSo;
++    std::string package;
++    std::string intent;
++};
++
++// The default stored for a system: by its ROM folder, else by its id (the
++// store's keys, OA-38); defaults.end() when there is none. The one lookup
++// takeImageDefaults and NanoMenu::emuDefaultFields both make, so a seeded
++// system and a system adopted from a card find the same default.
++std::map<std::string, ImageDefault>::const_iterator findImageDefault(
++    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
++
++// A seeded system's launch fields, as takeImageDefaults rewrites them.
++struct SeededLaunch {
++    std::string id;
++    std::string romDir;
++    bool libretro = true;   // launchType is libretro-core (else custom-package)
++    std::string coreSo;
++    std::string packageName;
++    std::string launchPkg;
++    std::string launchIntent;
++    std::string launchArgs;
++};
++
++// parity-02: seeded systems start with the image's default emulator, not the
++// seed file's player (Android's list seeds GBA with gpsp where Linux's light
++// default is mgba). Each system with a default (findImageDefault) takes its launch fields and clears launchArgs; a
++// system with no default is unchanged (systemsWithoutEmuOff then disables it
++// here). The caller runs this only when the platform has defaults of its own,
++// so Android keeps the seed's fields exactly.
++void takeImageDefaults(std::vector<SeededLaunch>* systems,
++                       const std::map<std::string, ImageDefault>& defaults);
 +
 +// One of a platform's players in Nano's emulator catalog (ps3xmb/daijishou), as it launches.
 +struct Player {

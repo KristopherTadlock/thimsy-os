@@ -37,6 +37,7 @@
 #include <log/log.h>
 
 #include "ControlKeys.h"
+#include "SessionKeyWatch.h"  // takePowerHold, shutdownStarted: read on a serial change
 #include "display/Display.h"  // display::kBacklightKey (DISPLAY-2), a constant only
 
 namespace nanolinux {
@@ -49,6 +50,8 @@ namespace {
 
 const char kSupplyDir[] = "/sys/class/power_supply";
 const char kBrightnessKey[] = "persist.gammaos.nano.brightness";
+const char kPowerLongKey[] = "sys.thimsy.key.power_long";        // thimsy-session's hold count
+const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";  // its 7 s shutdown, under way
 
 std::string trimmed(const std::string& s) {
     size_t b = 0, e = s.size();
@@ -175,6 +178,12 @@ class LinuxPower : public nanoplat::Power {
     void setScreenHold(bool /*overlay*/, bool /*hold*/) override {}
     void setOwnTimeout(bool /*own*/) override {}
 
+    // The session's power-hold count, taken once per change, and its shutdown flag (Power.h). Every
+    // menu frame: each reads its key only when the key's serial moves (SessionKeyWatch.h).
+    bool takePowerHold() override { return powerHold_.take(); }
+
+    bool shutdownStarted() override { return shutdownStarted_.on(); }
+
     // Every menu frame: the transfer key is read only while a computer is connected, so an
     // unplugged handheld reads one key, as before OA-81.
     bool fileTransferActive() override {
@@ -189,6 +198,8 @@ class LinuxPower : public nanoplat::Power {
  private:
     Options options_;
     int rangeMax_ = 0;  // backlightRangeMax, read at the first brightness
+    sessionkeys::CountWatch powerHold_{kPowerLongKey};               // takePowerHold
+    sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};    // shutdownStarted
 };
 
 }  // namespace

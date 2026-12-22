@@ -1,0 +1,6 @@
+# parity-01: the SetupInstall seam's Linux implementation and the host's fake. Its firmware
+# file is Android.bp's platform/firmware/*.cpp glob; the header is nano/platform/seams/.
+[linux]
+platform/linux/SetupInstall.cpp
+[host]
+platform/host/SetupInstall.cpp

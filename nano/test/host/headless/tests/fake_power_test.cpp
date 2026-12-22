@@ -21,7 +21,9 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <gtest/gtest.h>
+#include <nanocompat/nanocompat.h>
 
 #include "headless_test_util.h"
 #include "platform/host/FakePower.h"
@@ -151,4 +153,56 @@ TEST(FakeActions, RecordsEachCall) {
     std::unique_ptr<nanoplat::SystemActions> b = createFakeActions();
     EXPECT_TRUE(actionsRecord().empty());
     ASSERT_TRUE(openEvents(""));
+}
+
+namespace {
+
+// The session's keys live in the property store: each case gets its own, as nano-headless's jail
+// gives Nano one (with none, every key reads as its default and a write is refused).
+class FakePowerKeys : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        nanocompat::InitOptions o;
+        o.persistFile = dir / "persist.props";
+        o.runDir = dir / "run";
+        o.watch = false;
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(o, &err)) << err;
+    }
+    headless_test::TmpDir dir;
+};
+
+}  // namespace
+
+// Parity plan item 5: the fake follows the session's keys as Linux's does.
+TEST_F(FakePowerKeys, PowerHoldAndShutdownFollowTheSessionKeys) {
+    setFakePowerHoldCount(3);
+    setFakeShutdownStarted(false);
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    EXPECT_FALSE(p->takePowerHold());  // the first call only records the count
+    EXPECT_FALSE(p->takePowerHold());
+    setFakePowerHoldCount(4);
+    EXPECT_TRUE(p->takePowerHold());
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_EQ(powerRecord().powerHolds, 1);
+    EXPECT_FALSE(p->shutdownStarted());
+    setFakeShutdownStarted(true);
+    EXPECT_TRUE(p->shutdownStarted());
+    setFakeShutdownStarted(false);
+    EXPECT_FALSE(p->shutdownStarted());
+}
+
+// A count the session has not written yet (no key when Nano starts): its first write is a hold, and
+// writing the same count again (a serial move with no new value) is not.
+TEST_F(FakePowerKeys, APowerHoldCountCreatedLaterIsAHold) {
+    property_set("sys.thimsy.key.power_long", "");
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    const int before = powerRecord().powerHolds;
+    EXPECT_FALSE(p->takePowerHold());  // records "" (no count)
+    EXPECT_FALSE(p->takePowerHold());
+    setFakePowerHoldCount(1);
+    EXPECT_TRUE(p->takePowerHold());
+    setFakePowerHoldCount(1);
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_EQ(powerRecord().powerHolds, before + 1);
 }

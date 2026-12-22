@@ -586,6 +586,34 @@ LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::st
     return next;
 }
 
+std::map<std::string, ImageDefault>::const_iterator findImageDefault(
+    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id) {
+    auto it = defaults.find(romDir);
+    if (it == defaults.end()) it = defaults.find(id);
+    return it;
+}
+
+void takeImageDefaults(std::vector<SeededLaunch>* systems,
+                       const std::map<std::string, ImageDefault>& defaults) {
+    for (SeededLaunch& s : *systems) {
+        const auto it = findImageDefault(defaults, s.romDir, s.id);
+        if (it == defaults.end()) continue;
+        if (!it->second.coreSo.empty()) {
+            s.libretro = true;
+            s.coreSo = it->second.coreSo;
+            s.packageName.clear();
+            s.launchPkg.clear();
+            s.launchIntent.clear();
+        } else {
+            s.libretro = false;
+            s.coreSo.clear();
+            s.packageName = s.launchPkg = it->second.package;
+            s.launchIntent = it->second.intent;
+        }
+        s.launchArgs.clear();   // the seed player's arguments belong to its emulator
+    }
+}
+
 FileLock::FileLock(const std::string& path) {
     mFd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (mFd < 0) return;

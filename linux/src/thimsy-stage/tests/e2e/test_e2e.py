@@ -177,9 +177,12 @@ class Stage:
         else:
             self.chan.send(text.encode())
 
-    def spawn(self):
-        hello, _ = self.recv()
-        self.test.assertEqual(hello, "hello 1")
+    def spawn(self, hello=True):
+        """Plays the session at a spawn: the launch's first (after "hello 1"), or, with hello False, a
+        switch's next game (parity item 4), whose kind self.retroarch says."""
+        if hello:
+            hello_msg, _ = self.recv()
+            self.test.assertEqual(hello_msg, "hello 1")
         msg, fds = self.recv()
         names = msg.split()[1:]
         self.test.assertEqual(msg.split()[0], "spawn")
@@ -205,6 +208,25 @@ class Stage:
         self.send("spawned %d" % self.game.pid, [pidfd])
         os.close(pidfd)
         wait_for(lambda: "state=running" in self.verb("status"), what="state=running")
+
+    def recv_until(self, wanted: str, timeout=5.0) -> str:
+        """The channel's packets until one that is `wanted`, closing any fds that came with the others."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            msg, fds = self.recv()
+            for fd in fds:
+                os.close(fd)
+            if msg == wanted:
+                return msg
+        raise AssertionError("timed out waiting for %r on the channel" % wanted)
+
+    def write_launch(self, retroarch: bool, definition: str, display: str = "kms") -> None:
+        """launch.json for a switch's next game, as Nano's Linux launcher writes it before `next`."""
+        launch = {"definition": definition, "kind": "retroarch" if retroarch else "standalone",
+                  "rom": "/storage/roms/x/b.bin", "output": "DSI-1", "display": display}
+        with open(self.launch + ".tmp", "w") as f:
+            json.dump(launch, f)
+        os.rename(self.launch + ".tmp", self.launch)
 
     def verb(self, text: str) -> str:
         c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -479,6 +501,51 @@ class StageE2E(unittest.TestCase):
         s.kill_game_as_the_kernel()
         self.assertEqual(s.wait_exit(), 0)
 
+    def test_a_session_close_retroarch_quits_on_reports_closed_graceful(self):
+        """parity-07: the session's `close` on the launch channel; RetroArch quits on QUIT (its main
+        process ends first, then the stage sweeps the cgroup), and the stage sends `closed graceful`
+        on the channel before it exits."""
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.send("close")
+        wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="the sweep-up kill")
+        s.kill_game_as_the_kernel()
+        got = []
+        while True:
+            try:
+                msg, fds = s.recv()
+            except (socket.timeout, OSError):
+                break
+            for fd in fds:
+                os.close(fd)
+            if not msg:
+                break
+            got.append(msg)
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual([m for m in got if m.startswith("closed")], ["closed graceful"])
+
+    def test_a_session_close_now_reports_nothing(self):
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.send("close now")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        got = []
+        while True:
+            try:
+                msg, fds = s.recv()
+            except (socket.timeout, OSError):
+                break
+            for fd in fds:
+                os.close(fd)
+            if not msg:
+                break
+            got.append(msg)
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual([m for m in got if m.startswith("closed")], [])
+
     def test_sigterm_to_the_stage_closes_the_game(self):
         s = self.start()
         s.spawn()
@@ -525,6 +592,65 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(s.wait_exit(), 0)
         self.assertEqual(s.key("sys.thimsy.game.drawn"), "")
         self.assertEqual(s.key("sys.thimsy.game.start_ms"), "")
+
+    # ---- parity item 4: close keep, Between, next ----
+
+    def test_close_keep_and_next_start_the_next_game_under_the_same_stage(self):
+        s = self.start(retroarch=True)
+        wait_for(lambda: s.overlay_pid_list(), what="the overlay")
+        s.spawn()
+        overlay = s.overlay_pid_list()
+        self.assertEqual(s.verb("path a"), "ok")
+        wait_for(lambda: s.key("sys.thimsy.game.drawn") == "retroarch", what="the drawn key")
+        self.assertEqual(s.verb("close keep"), "ok")
+        wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")   # the save ladder's first step
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        s.recv_until("between")
+        self.assertIn("state=between", s.verb("status"))
+        self.assertEqual(s.key("sys.thimsy.game.drawn"), "")
+        self.assertEqual(s.proc.poll(), None)            # the launch goes on
+        self.assertEqual(s.overlay_pid_list(), overlay)  # the same overlay, kept and not restarted
+        os.kill(overlay[0], 0)
+        # The next game: another definition and kind, read from launch.json at `next`.
+        s.write_launch(retroarch=False, definition="ppsspp")
+        s.retroarch = False
+        open(s.game_log, "w").close()
+        s.send("next")
+        s.spawn(hello=False)
+        self.assertEqual(s.verb("path a"), "ok")
+        wait_for(lambda: s.key("sys.thimsy.game.drawn") == "ppsspp", what="the next game's drawn key")
+        self.assertEqual(s.overlay_pid_list(), overlay)
+        # Its close is the standalone ladder (SIGTERM), and it ends the launch as usual.
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_next_while_a_game_runs_is_refused_and_leaves_it_alone(self):
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.write_launch(retroarch=False, definition="ppsspp")
+        s.send("next")
+        s.recv_until("next-failed not-between")
+        self.assertIn("state=running", s.verb("status"))
+        # RetroArch's pipes are still the stage's: a command reaches the game.
+        self.assertEqual(s.verb("ra SAVE_STATE"), "ok")
+        wait_for(lambda: "cmd SAVE_STATE" in s.game_events(), what="SAVE_STATE through the kept pipe")
+        self.assertIsNone(s.game.poll())
+
+    def test_a_close_between_games_ends_the_switch_with_status_4(self):
+        s = self.start(retroarch=True)
+        s.spawn()
+        self.assertEqual(s.verb("close keep"), "ok")
+        wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        s.recv_until("between")
+        self.assertEqual(s.verb("close"), "ok")   # in Between, a close ends the launch at once
+        self.assertEqual(s.wait_exit(timeout=10), 4)
 
 
 if __name__ == "__main__":

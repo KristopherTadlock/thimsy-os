@@ -5,10 +5,10 @@
   "kind": "retroarch",
   "packages": ["com.retroarch.aarch64", "com.retroarch"],
   "systems": [
-    "nes", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "megadrive", "mastersystem", "gamegear",
+    "nes", "fds", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "megadrive", "mastersystem", "gamegear",
     "segacd", "sega32x", "psx", "dreamcast", "ngp", "ngpc", "pico8", "pcengine", "atari2600", "atari5200",
     "atari7800", "atarilynx", "colecovision", "msx", "virtualboy", "wonderswan", "wonderswancolor", "3do",
-    "saturn", "fbneo", "arcade", "mame", "naomi", "atomiswave"
+    "saturn", "fbneo", "neogeo", "arcade", "mame", "naomi", "atomiswave", "pcenginecd"
   ],
   "extensions": "core_info",
   "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
@@ -35,6 +35,7 @@
   },
   "defaults": [
     {"system": "nes", "core": "fceumm"},
+    {"system": "fds", "core": "mesen"},
     {"system": "snes", "core": "snes9x"},
     {"system": "gb", "core": "sameboy"},
     {"system": "gbc", "core": "sameboy"},
@@ -56,6 +57,8 @@
     {"system": "ngp", "core": "mednafen_ngp"},
     {"system": "ngpc", "core": "mednafen_ngp"},
     {"system": "pcengine", "core": "mednafen_pce_fast"},
+    {"system": "pcenginecd", "core": "mednafen_pce_fast"},
+    {"system": "neogeo", "core": "fbneo"},
     {"system": "atari2600", "core": "stella"},
     {"system": "atari5200", "core": "a5200"},
     {"system": "atari7800", "core": "prosystem"},
@@ -66,10 +69,11 @@
     {"system": "wonderswan", "core": "mednafen_wswan"},
     {"system": "wonderswancolor", "core": "mednafen_wswan"},
     {"system": "pico8", "core": "fake08"},
-    {"system": "3do", "core": "opera"}
+    {"system": "3do", "core": "opera"},
+    {"system": "nds", "core": "melondsds"}
   ],
   "notes": [
-    "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is DraStic's (drastic.json), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
+    "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is the melondsds core's until SeedlessDS lands (parity-03 interim; DraStic is not shipped), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
     "saturn's Linux default is the YabaSanshiro 2 standalone (yabasanshiro2.json, CU-YABA2-LINUX-1) on every family; Beetle Saturn (mednafen-saturn.json, strong families) and the yabasanshiro core stay picks. Android's Saturn default is unchanged (Beetle where it shows, yaba2-2).",
     "Phase 0 measurements may add a device-specific default here (CU-CORES-3): gpsp for gba on rk3326 if mgba is short of full speed there.",
     "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",

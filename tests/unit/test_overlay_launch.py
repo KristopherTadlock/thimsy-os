@@ -1,0 +1,149 @@
+"""Parity item 4 (docs/linux/design/parity-04-overlay-launch.md): a launch from the Quick Menu over a
+game, on Linux as on Android.
+
+The sequence stays in Nano's shared code (NanoMenuOverlay.cpp); the old game's close, the new one's
+start, the give-up and the start watch's two facts are the platform's (platform/seams/OverlayLaunch.h).
+These source pins hold the wiring no host run reaches: Android's side is the code it replaced,
+unchanged; Linux's never runs a shell command for the start; a refused switch takes the menu's hold
+back; and the stage, the session and padd keep their halves. The behaviour itself is tested by
+nano/platform/linux/tests/overlay_launch_test.cpp, the stage's and the session's tests, and the
+headless scenario nano/test/host/scenarios/overlay_launch_switch.jsonl.
+"""
+import os
+
+from tests import util
+
+
+def read(*parts):
+    return util.slurp(os.path.join(util.ROOT, *parts), text=True)
+
+
+def body(text, signature):
+    """A function's body: from its signature to the first closing brace at column 0."""
+    at = text.index(signature)
+    return text[at:text.index("\n}\n", at) + 3]
+
+
+class SharedSequence(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.overlay = read("nano", "NanoMenuOverlay.cpp")
+        cls.worker = body(cls.overlay, "void NanoMenu::overlayLaunchCommand(")
+
+    def test_the_close_and_the_start_are_the_platforms(self):
+        w = self.worker
+        close = w.index("switch (nanoseam::overlaylaunch::closeForSwitch(&closeWhy)) {")
+        shared = w.index("case nanoseam::overlaylaunch::Closed::Shared:\n"
+                         "                    overlayCloseRunningApp(old, pkg, oldFromProps, held);\n", close)
+        start = w.index("if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)) {")
+        self.assertLess(close, shared)
+        self.assertLess(shared, start)
+        # The shared steps between them keep Android's order: the disc settle, the remap, the sync.
+        self.assertLess(shared, w.index("discSettle(discIndex, true)"))
+        self.assertLess(w.index("discSettle(discIndex, true)"),
+                        w.index("if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);"))
+        self.assertLess(w.index("emuSettingsSyncLaunch(pkg);"), start)
+        self.assertNotIn("system(finalCmd.c_str())", self.overlay)
+
+    def test_gone_clears_the_pause_and_ended_starts_nothing(self):
+        w = self.worker
+        gone = w[w.index("case nanoseam::overlaylaunch::Closed::Gone:"):
+                 w.index("case nanoseam::overlaylaunch::Closed::Refused:")]
+        self.assertIn("overlayPauseRelease(overlaypause::releaseCall(held, false, false, true));", gone)
+        ended = w[w.index("case nanoseam::overlaylaunch::Closed::Ended:"):]
+        ended = ended[:ended.index("return;") + 7]
+        self.assertIn('property_set("sys.gammaos.nano.killing", "0");', ended)
+        self.assertIn("if (mLaunchGen.load() == launchGen) {", ended)
+
+    def test_a_refused_switch_keeps_the_game_held_under_the_menu(self):
+        w = self.worker
+        refused = w[w.index("case nanoseam::overlaylaunch::Closed::Refused:"):
+                    w.index("case nanoseam::overlaylaunch::Closed::Ended:")]
+        self.assertIn("overlaySwitchRefused(game, held, old);", refused)
+        self.assertIn("return;", refused)
+        post = body(self.overlay, "void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old) {")
+        # The flag goes last: the poll that sees it sees the rest.
+        self.assertLess(post.index("mSwitchRefusedHeld = held;"), post.index("mSwitchRefused = true;"))
+        self.assertLess(post.index("mSwitchRefusedOld = old;"), post.index("mSwitchRefused = true;"))
+        poll = self.overlay[self.overlay.index("    if (mSwitchRefused.exchange(false)) {"):]
+        poll = poll[:poll.index("\n    }\n")]
+        # The app under the overlay and the menu's hold again, so Close Game and the menu's close work.
+        self.assertIn("if (mOverlayPausedPkg.empty()) mOverlayPausedPkg = mSwitchRefusedOld;", poll)
+        self.assertIn("if (mSwitchRefusedHeld.exchange(false)) overlayGameHold(overlaypause::kReasonMenu, true);", poll)
+        self.assertLess(poll.index("overlayGameHold("), poll.index("showXmbMessage("))
+        self.assertIn('trDyn("It is still running.")', poll)
+
+    def test_the_start_watch_reads_the_platforms_facts(self):
+        o = self.overlay
+        self.assertIn("if (watching) drawn = nanoseam::overlaylaunch::startedDrawn(mOverlayLaunchTarget);", o)
+        self.assertIn("nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg())", o)
+        # The worker's wait for the new app in front, before it lets go of killing, too.
+        self.assertIn("if (pkg.empty() || nanoseam::overlaylaunch::startedInFront(pkg, overlayResolveForegroundPkg())) break;",
+                      self.worker)
+        self.assertIn("nanoseam::overlaylaunch::giveUp(pkg);", body(o, "void NanoMenu::overlayLaunchFailed("))
+
+    def test_the_banner_names_the_failed_switch(self):
+        self.assertIn('if (b.key == "launch_failed") return trDyn("The game did not start");',
+                      read("nano", "NanoMenuPrompt.cpp"))
+
+
+class Platforms(util.TestCase):
+    def test_android_keeps_its_code(self):
+        s = read("nano", "platform", "firmware", "OverlayLaunch.cpp")
+        self.assertIn("Closed closeForSwitch(std::string* /*why*/) { return Closed::Shared; }", s)
+        self.assertIn("    system(amCmd.c_str());\n    return true;\n", s)
+        self.assertIn("        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();\n", s)
+        self.assertIn("bool startedDrawn(const std::string& pkg) { return nanoseam::launchwatch::drawn() == pkg; }", s)
+        self.assertIn("    return resolvedForeground == pkg;\n", s)
+
+    def test_linux_closes_through_the_stage_and_opens_the_gate_after_it_took_the_close(self):
+        s = read("nano", "platform", "linux", "OverlayLaunch.cpp")
+        close = body(s, "Closed closeForSwitch(std::string* why) {")
+        keep = close.index('stageRequest(path, "close keep", &reply)')
+        refused = close.index('if (reply.compare(0, 5, "error") == 0) {')
+        stopping = close.index("nanoplat::get().pause->stopping();")
+        self.assertLess(keep, refused)
+        self.assertLess(refused, stopping)   # a refused switch leaves the gate closed
+        self.assertLess(stopping, close.index('stageRequest(path, "status", &status)'))
+        self.assertIn('"state=between"', close)
+        self.assertIn('"state=gone"', close)
+
+    def test_linux_never_starts_through_a_shell(self):
+        s = read("nano", "platform", "linux", "OverlayLaunch.cpp")
+        self.assertIn("nanolinux::launcher::switchFromHandshake(why)", body(s, "bool start("))
+        self.assertIn('"close now"', body(s, "void giveUp("))
+        for shell in ("am start", "system(", "popen(", "cmd package"):
+            self.assertNotIn(shell, s)
+
+    def test_linux_watches_the_stage_and_session_keys(self):
+        s = read("nano", "platform", "linux", "OverlayLaunch.cpp")
+        drawn = body(s, "bool startedDrawn(")
+        self.assertIn("kGamePidKey", drawn)
+        self.assertIn("nanoseam::launchwatch::drawn() == def", drawn)
+        front = body(s, "bool startedInFront(")
+        self.assertIn("startedDefinition()", front)
+        self.assertIn("kGamePidKey", front)
+
+
+class LinuxServices(util.TestCase):
+    def test_the_stage_keeps_the_overlay_between_games(self):
+        core = read("linux", "src", "thimsy-stage", "src", "core", "StageCore.h")
+        self.assertIn("GameState { Starting, Running, Ending, Between, Gone }", core)
+        self.assertIn("constexpr int kExitSwitchFailed = 4;", core)
+        stage = read("linux", "src", "thimsy-stage", "src", "Stage.cpp")
+        on_next = body(stage, "void Stage::onNext() {")
+        # A `next` outside Between touches nothing of the running game.
+        self.assertLess(on_next.index("if (!core_->between()) {"), on_next.index("readFile(opts_.launchFile"))
+        self.assertLess(on_next.index("if (!core_->between()) {"), on_next.index("resetGamePipes();"))
+
+    def test_the_session_takes_next_and_writes_the_notice(self):
+        s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")
+        self.assertIn('d.verb("next");', s)
+        self.assertIn('writeNanoNotice(ctx, "launch_failed", "")', s)
+
+    def test_padd_reads_the_profiles_once_per_game(self):
+        s = read("linux", "src", "thimsy-padd", "src", "core", "Router.cpp")
+        follow = body(s, "void Router::followGame() {")
+        # The launch stays the stage's; the profiles are read again for a switch's next game.
+        self.assertIn('const std::string launch = !stagePid.empty() ? "stage " + stagePid', follow)
+        self.assertIn("gamePid != profilesGame_", follow)

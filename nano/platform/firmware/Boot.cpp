@@ -40,6 +40,7 @@
 #include <utils/String16.h>
 
 #include "Boot.h"
+#include "NanoMenuUtils.h"   // isQrRomStorageReady, isRaConfigVolumeReady (quickResumeReady)
 #include "NanoPlatform.h"
 
 namespace android {
@@ -216,6 +217,12 @@ class FirmwareBoot : public nanoplat::Boot {
     bool soundSystemReady() override {
         auto audioUp = []() { return defaultServiceManager()->checkService(String16("audio")) != nullptr; };
         return audioUp();
+    }
+
+    bool quickResumePreview() override { return true; }
+    bool quickResumeAllowed() override { return true; }
+    bool quickResumeReady(const std::string&) override {
+        return isQrRomStorageReady() && isRaConfigVolumeReady();
     }
 };
 

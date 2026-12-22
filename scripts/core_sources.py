@@ -12,7 +12,8 @@ build "at the commit the lock pins" (linux_handheld_plan.md 6.2) without this fi
 core's zip from the build cache (<cache>/emulators/buildbot/<sha256>, where
 scripts/refresh_cores.sh puts it), finds the git hash the core embeds in its version
 string (retro_get_system_info's library_version usually ends in the short hash the
-buildbot built), and writes one line per core:
+buildbot built), and writes one line per core, except the cores pinned in their
+recipe to an upstream release tag (LINUX_PINNED, CU-PARITY03-4):
 
   core  repository  commit  source
 
@@ -117,6 +118,12 @@ LINUX_CORES: Dict[str, Tuple[str, Optional[str]]] = {
 NIGHTLY_BRANCHES: Dict[str, str] = {
     "sameboy": "libretro",
 }
+
+# Cores Android does not build that the Linux image pins in their recipe to an upstream release
+# tag's commit, outside decision I10 (CU-PARITY03-4): no line is written for them, and
+# linux/tools/lint_packages.py (its LINUX_PINNED_CORES, kept equal by test_packages) checks their
+# _VERSION without the lock.
+LINUX_PINNED = frozenset({"melondsds"})
 
 HEADER = """\
 # The source commit of each libretro core the Linux image builds (decision I10), read
@@ -246,6 +253,8 @@ def compute(lock: Dict[str, Tuple[str, Optional[str]]], cache: str,
     rows = []
     buildbot = os.path.join(cache, "emulators", "buildbot")
     for core in sorted(LINUX_CORES):
+        if core in LINUX_PINNED:
+            continue   # pinned in its recipe (CU-PARITY03-4)
         repo, zip_name = LINUX_CORES[core]
         if zip_name is None:
             commit, source = "pending:not-in-android-build", "-"

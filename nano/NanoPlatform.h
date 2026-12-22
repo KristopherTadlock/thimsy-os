@@ -349,6 +349,21 @@ class Power {
     // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
     // one key (Linux two while connected).
     virtual bool fileTransferActive() = 0;
+
+    // The power hold (parity plan item 5). On Android PhoneWindowManager owns the power button
+    // on a standard home: at the home it sends the "powermenu" nav hook, over an app it toggles
+    // the overlay, and Nano's own path runs only on a home that grabs every input device. So the
+    // firmware keeps these defaults and shared code acts only when a platform answers true.
+    // Linux's session owns the power key as PhoneWindowManager does and bumps
+    // sys.thimsy.key.power_long at its 0.5 s long press; takePowerHold() reports each new count
+    // once (the first call only records it, so a count left from before Nano started opens
+    // nothing). The home opens Quick Menu > Power on it; the overlay toggles the Quick Menu.
+    virtual bool takePowerHold() { return false; }
+    // A shutdown the platform started is under way (Linux: sys.thimsy.shutdown_started, set by
+    // thimsy-session's 7 s hold before it closes the game): the overlay lets go of a game it
+    // holds so the game can save on its close. The firmware's shutdown goes through
+    // prepareShutdown, which releases the game itself.
+    virtual bool shutdownStarted() { return false; }
 };
 // --- end Power -----------------------------------------------------------------------------------
 
@@ -621,6 +636,21 @@ class Boot {
     // Android's AudioService, which unmutes the streams). A platform whose output needs no such
     // service (Linux: ALSA, opened directly) answers true.
     virtual bool soundSystemReady() = 0;
+
+    // Quick Resume at boot (parity-07; NanoMenu.cpp's boot resume). Render thread, non-blocking.
+    // quickResumePreview: run the cached core in Nano as a playable preview before the handoff
+    // (the firmware: yes; Linux: no, LibretroRunner is firmware-only, so the splash alone shows).
+    virtual bool quickResumePreview() = 0;
+    // quickResumeAllowed: the armed prime may resume. The firmware: always. Linux: only when
+    // persist.thimsy.qr.closed is "graceful" (the session recorded that this arm's state was
+    // saved at the close), so a forced power-off, a close that did not save, and a prime left
+    // by an older image never resume an older state; Nano clears qr_prepared and stays home.
+    virtual bool quickResumeAllowed() = 0;
+    // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
+    // isQrRomStorageReady() && isRaConfigVolumeReady() (today's gates, moved). Linux:
+    // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
+    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
+    virtual bool quickResumeReady(const std::string& rom) = 0;
 };
 // --- end Boot ------------------------------------------------------------------------------------
 
@@ -749,6 +779,12 @@ enum class Cap {
     // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
     // DECISIONS.md CU-DUAL-PANEL-3).
     ControlCenter,
+    // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
+    // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
+    // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
+    // Linux: the app-orientation marker, installed by the package that turns the output (parity
+    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
+    AppOrientation,
     Count                // not a capability: how many there are
 };
 

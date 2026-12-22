@@ -96,8 +96,7 @@ constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 // The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
 // key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
 // registries" has the same table. The device keys (fan, leds, touch, accelerometer, slide, panels) are
-// not device.json scalars: thimsy-prop boot derives each from its block (REG-BUILD's thimsy-prop
-// change, B.9 "Device keys"), and until that lands they are unset and the caps false.
+// not device.json scalars: thimsy-prop boot derives each from its block (B.9 "Device keys").
 constexpr Rule kRules[] = {
     // Android's own apps, services and boot modes: Linux has no counterpart to offer.
     {Cap::OverlayApps, runtimeKey("sys.thimsy.overlay.process"), kNone, "OVERLAY-NANO: the overlay process (main_linux --overlay writes it)"},
@@ -163,7 +162,7 @@ constexpr Rule kRules[] = {
     {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM"},
     {Cap::PadActions, marker("pad-actions"), kNone, "PADD-ACTIONS"},
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
-    {Cap::QuickResume, marker("quick-resume"), kNone, "STAGE-2: thimsy-stage's record and relaunch"},
+    {Cap::QuickResume, marker("quick-resume"), kNone, "QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7)"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
     {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
@@ -174,6 +173,7 @@ constexpr Rule kRules[] = {
     {Cap::PerAppPadActions, marker("pad-actions"), kNone, "PADD-ACTIONS: the picker lists the emulator definitions (CU-W40-D5-6)"},
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
     {Cap::ControlCenter, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-b3: the session splits the two panels at a game's launch, the overlay draws on the bottom one's lease (CU-DUAL-PANEL-5, -7)"},
+    {Cap::AppOrientation, marker("app-orientation"), kNone, "ORIENT: per-app output rotation (plan item 20)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

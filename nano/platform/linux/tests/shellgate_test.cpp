@@ -246,6 +246,30 @@ TEST_F(ShellGateTest, AndroidToolsAreRefused) {
     }
 }
 
+// Parity item 4: the overlay worker's Android start commands, were they to reach the gate on Linux. The
+// worker gives them to nanoseam::overlaylaunch::start, whose Linux side ignores them (the launcher's
+// switchFromHandshake; overlay_launch_test checks that nothing reaches the gate from it), so these
+// refusals are the gate's own guard for that, not a path the switch takes.
+TEST_F(ShellGateTest, TheOverlayWorkersAndroidStartsAreRefused) {
+    const char* retroarch =
+        "am start --display 0 -n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture "
+        "-e ROM '/storage/1234-ABCD/ROMs/snes/a.sfc' -e LIBRETRO /x/snes9x_libretro_android.so";
+    Decision d = classifyCommand(retroarch);
+    EXPECT_EQ(d.verdict, Verdict::Refuse);
+    EXPECT_EQ(d.shape, std::string("am start"));
+    // overlayLaunchPackage's resolve-then-start for an app from Applications.
+    const char* app =
+        "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+        "-c android.intent.category.LAUNCHER 'org.ppsspp.ppsspp' 2>/dev/null | tail -1); "
+        "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
+    d = classifyCommand(app);
+    EXPECT_EQ(d.verdict, Verdict::Refuse);
+    // Run, each is refused as a missing program is, and nothing runs.
+    EXPECT_EQ(WEXITSTATUS(system(retroarch)), 127);
+    EXPECT_EQ(WEXITSTATUS(system(app)), 127);
+    EXPECT_EQ(refusalCount(), 2u);
+}
+
 // The Linux programs Nano's shared code used to reach with Android arguments (audit defect 3), and the
 // SELinux tools whose "success" was a lie.
 TEST_F(ShellGateTest, AndroidShapedLinuxToolsAreRefused) {
@@ -650,9 +674,6 @@ const char* const kSharedShellCommands[] = {
     // Android settings and system UI.
     "settings get global x",                                                               // SettingsTree:845
     "settings put global x 1",                                                             // SettingsTree:877
-    "ime reset",                                                                           // SetupWizard:209
-    "locksettings clear --old 1234",                                                       // SetupWizard:212
-    "settings put global device_provisioned 1 &",                                          // NanoMenu:4729
     "ime enable com.x/.Ime; ime set com.x/.Ime",                                           // Overlay:1513
     "settings get system font_scale",                                                      // Render:6259
     "cmd uimode night yes",                                                                // PS3Menu:12772
@@ -734,7 +755,6 @@ TEST_F(ShellGateTest, TheAuditedSharedCommandsAreDecidedAsReviewed) {
         "dumpsys activity",  "dumpsys notification",
         "gammaos-net bt",    "gammaos-net usb",
         "gammaos-net wifi",  "ime enable",
-        "ime reset",         "locksettings clear",
         "mkdir",             "pm enable",
         "pm list",           "pm path",
         "restorecon",        "screencap",

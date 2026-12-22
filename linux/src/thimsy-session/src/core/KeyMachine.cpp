@@ -27,9 +27,11 @@ const char* toString(KeyAction a) {
 KeyMachine::KeyMachine(KeyConfig config) : config_(std::move(config)) {}
 
 void KeyMachine::longAction(const KeyContext& ctx, std::vector<KeyAction>* out) const {
-    // With Nano not running the long press does nothing more: a hold of 7 s is PowerWatch's orderly
-    // shutdown (OA-17), which replaced the power-off at 3 s.
-    if (ctx.nanoRunning) out->push_back(KeyAction::PowerLongPress);
+    // With neither Nano nor a game in front the long press does nothing more: a hold of 7 s is
+    // PowerWatch's orderly shutdown (OA-17), which replaced the power-off at 3 s. Over a game the
+    // home Nano has exited for the launch and the overlay is the stage's child, so gameRunning is
+    // what says Nano's overlay can answer (parity plan item 5).
+    if (ctx.nanoRunning || ctx.gameRunning) out->push_back(KeyAction::PowerLongPress);
 }
 
 void KeyMachine::volumeKey(int dir, const KeyContext& ctx, std::vector<KeyAction>* out) const {

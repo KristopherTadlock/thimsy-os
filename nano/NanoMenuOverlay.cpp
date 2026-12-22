@@ -58,6 +58,7 @@
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoOverlayPause.h"
 #include "NanoOverlayRaise.h"
+#include "NanoPowerHold.h"     // overlayAction: the power hold over a game (parity plan item 5)
 #include "NanoPlatform.h"     // GamePause: the game's pause under the overlays
 #include "NanoScreenChoice.h"
 #include "NanoMoveApp.h"      // Move to Other Screen: system_server's task move
@@ -68,6 +69,7 @@
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
+#include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
 
@@ -2864,14 +2866,23 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     property_set("sys.gammaos.nano.launch_app", "");
     property_set("sys.gammaos.nano.launch_start_ms", "");
     property_set("sys.gammaos.nano.win_drawn_pkg", "");
-    if (nanolaunch::isValidPackageName(pkg)) {
-        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
-    }
+    nanoseam::overlaylaunch::giveUp(pkg);
     overlayStayAsLauncher("launch failed");
     property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
     showXmbMessage(trDyn(game ? "The game did not start" : "The app did not start"),
                    trDyn("It was stopped. You can try again."), 300);
     mDisplayDirty = true;
+}
+
+void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old) {
+    // Worker thread: post to the menu thread (overlayPoll consumes it). Nothing was closed and the
+    // platform's pause still holds the game (Linux: the stage's reason menu and the hook's gate), but
+    // overlayLaunchCommand let go of the menu's hold record and of the app under the overlay: the poll
+    // takes both again. The flag is set last, so the poll that sees it sees the rest.
+    mSwitchRefusedOld = old;
+    mSwitchRefusedGame = game;
+    mSwitchRefusedHeld = held;
+    mSwitchRefused = true;
 }
 
 void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,
@@ -2955,7 +2966,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
 
     // Do the (possibly slow) clean exit + launch off the render thread so the XMB
     // keeps animating during the handoff.
-        std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,
+    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,
                  goHomeAtStart, launchGen, dolphin, dolphinRom, dolphinSystem]() {
         // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
         // its startHome handling while killing=1, so force-stopping the old app
@@ -2964,7 +2975,35 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // uses. Cleared only once the new app is actually the resumed activity.
         property_set("sys.gammaos.nano.killing", "1");
 
-        overlayCloseRunningApp(old, pkg, oldFromProps, held);
+        {
+            std::string closeWhy;
+            switch (nanoseam::overlaylaunch::closeForSwitch(&closeWhy)) {
+                case nanoseam::overlaylaunch::Closed::Shared:
+                    overlayCloseRunningApp(old, pkg, oldFromProps, held);
+                    break;
+                case nanoseam::overlaylaunch::Closed::Gone:
+                    overlayPauseRelease(overlaypause::releaseCall(held, false, false, true));
+                    break;
+                case nanoseam::overlaylaunch::Closed::Refused:
+                    ALOGW("overlay: switch to %s refused: %s", pkg.c_str(), closeWhy.c_str());
+                    property_set("sys.gammaos.nano.killing", "0");
+                    overlaySwitchRefused(game, held, old);
+                    return;
+                case nanoseam::overlaylaunch::Closed::Ended:
+                    if (mLaunchGen.load() == launchGen) {
+                        property_set("service.bootanim.nano_retroarch", "0");
+                        property_set("sys.gammaos.nano.launch_intent", "");
+                        setLaunchRomPath("");
+                        property_set("sys.gammaos.nano.launch_core", "");
+                        property_set("sys.gammaos.nano.app_launched", "0");
+                        property_set("sys.gammaos.nano.launch_app", "");
+                        property_set("sys.gammaos.nano.launch_start_ms", "");
+                        property_set("sys.gammaos.nano.win_drawn_pkg", "");
+                        property_set("sys.gammaos.nano.killing", "0");
+                    }
+                    return;
+            }
+        }
         // review50: Back held 3 s while the old app was closing (an ESC save waits up to 10 s) ended this
         // launch (go_home cleared the pending launch and its watch): the new app is not started behind
         // Nano's menu, unwatched and never shown. Checked before the disc settle, so a launch given up moves
@@ -3083,7 +3122,20 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             }
             mOverlayLaunchWatch = cold;   // before the time, so a poll that sees the time sees the watch
             mOverlayLaunchStartedMs = uptimeMillis();
-            system(finalCmd.c_str());
+            std::string startWhy;
+            if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)) {
+                ALOGW("overlay: launch of %s did not start: %s", pkg.c_str(), startWhy.c_str());
+                if (mLaunchGen.load() == launchGen) {
+                    property_set("sys.gammaos.nano.app_launched", "0");
+                    property_set("sys.gammaos.nano.launch_app", "");
+                    property_set("sys.gammaos.nano.launch_start_ms", "");
+                    property_set("sys.gammaos.nano.win_drawn_pkg", "");
+                    property_set("service.bootanim.nano_retroarch", "0");
+                    setLaunchRomPath("");
+                    property_set("sys.gammaos.nano.killing", "0");
+                }
+                return;
+            }
         }
         ALOGI("overlay: launched %s", pkg.c_str());
 
@@ -3092,7 +3144,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // dying and the new one registering.
         for (int i = 0; i < 40; i++) {
             usleep(100000);
-            if (pkg.empty() || overlayResolveForegroundPkg() == pkg) break;
+            if (pkg.empty() || nanoseam::overlaylaunch::startedInFront(pkg, overlayResolveForegroundPkg())) break;
         }
         property_set("sys.gammaos.nano.killing", "0");
     }).detach();
@@ -3438,6 +3490,18 @@ void NanoMenu::overlayOskPoll() {
 
 void NanoMenu::overlayPoll() {
     promptPoll();   // Nano mode's pop-ups, parked or not (NanoMenuPrompt.cpp)
+    // Parity item 5, before the launch/killing early returns below: a shutdown releases a held
+    // game even mid-launch. Read once per poll (Linux reads the key only when its serial moves);
+    // a power hold taken during a shutdown, a launch or a kill is dropped, not saved to toggle
+    // later (overlayAction below, and the early-return branches take and drop it).
+    nanoplat::Power& power = *nanoplat::get().power;
+    const bool shuttingDown = power.shutdownStarted();
+    if (shuttingDown && mOverlayShown && !mOverlayWallpaper) {
+        ALOGI("overlay: shutdown started, letting the game go so it can save");
+        overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
+        property_set("sys.gammaos.nano.show_overlay", "0");
+        overlayHide();
+    }
     overlayOskPoll();
     overlayTouchOnlyReconcile();
     // Thimsy: Back held 3 s asks for Nano's menu on top with nothing open on it (go_home, a number
@@ -3471,6 +3535,19 @@ void NanoMenu::overlayPoll() {
         }
     }
     if (mGoHomePending) overlayGoHomeStep();
+    if (mSwitchRefused.exchange(false)) {
+        mOverlayLaunchPending = false;
+        mOverlayLaunchWatch = false;
+        mOverlayLaunchTarget.clear();
+        // The game is still under the menu, as it was: the app under the overlay again, unless another
+        // launch has named one since, and the menu's hold again (the platform is still paused, so
+        // nothing is sent; Linux's pause returns early), so the menu's close resumes it.
+        if (mOverlayPausedPkg.empty()) mOverlayPausedPkg = mSwitchRefusedOld;
+        if (mSwitchRefusedHeld.exchange(false)) overlayGameHold(overlaypause::kReasonMenu, true);
+        showXmbMessage(trDyn(mSwitchRefusedGame.load() ? "The game did not start" : "The app did not start"),
+                       trDyn("It is still running."), 300);
+        mDisplayDirty = true;
+    }
     // Deferred dismiss after launching another app from the overlay: hold the
     // overlay layer up (it occludes the dying old app / black) until the new app
     // is the resumed activity, or a safety timeout. Throttle the ActivityManager
@@ -3511,13 +3588,16 @@ void NanoMenu::overlayPoll() {
             // resumed one from the moment it is created, drawn or not (a hung start sits there for good),
             // so the foreground package alone does not say it is up: it must have drawn its first window
             // (win_drawn_pkg, written by system_server; LaunchWatch.h's drawn). One property read, while watched.
+            // The two facts are the platform's (OverlayLaunch.h: Android's keys as before; Linux's stage
+            // and session keys, as no package is ever drawn or in front there); the rule stays shared.
             const bool watching = mOverlayLaunchWatch.load();
             bool drawn = !watching;
-            if (watching) drawn = nanoseam::launchwatch::drawn() == mOverlayLaunchTarget;
+            if (watching) drawn = nanoseam::overlaylaunch::startedDrawn(mOverlayLaunchTarget);
             if (!switchInProgress && el > 250 && (now - mOverlayLaunchLastCheckMs) > 300) {
                 mOverlayLaunchLastCheckMs = now;
-                ready = nanolaunchguard::launchReady(watching, drawn,
-                                                     overlayResolveForegroundPkg() == mOverlayLaunchTarget);
+                ready = nanolaunchguard::launchReady(
+                        watching, drawn,
+                        nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg()));
             }
             // No window 30 s (kStartWatchMs) after the start command: the start hung (bad content or core, a broken state).
             // The app is stopped, the menu says so and works again; nothing waits on it.
@@ -3525,6 +3605,7 @@ void NanoMenu::overlayPoll() {
             // that can take 10+ s with an ESC wait, and is not the new app's time).
             const int64_t startedAt = mOverlayLaunchStartedMs.load();
             const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;
+            (void)power.takePowerHold();   // parity item 5: a hold during a launch is dropped
             if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart)) {
                 overlayLaunchFailed(mOverlayLaunchTarget);
                 return;
@@ -3568,9 +3649,33 @@ void NanoMenu::overlayPoll() {
             // Thimsy: not while the overlay's own Close is killing the app: it stays up as the
             // launcher, as for a launch (the dying, frozen app would show for up to 1.5 s).
             if (mOverlayShown && !mOverlayCloseKilling) overlayHide();
+            (void)power.takePowerHold();   // parity item 5: a hold during a kill is dropped
             return;
         }
         mOverlayCloseKilling = false;
+    }
+
+    // The power hold and the platform's shutdown (parity plan item 5; Linux only, through
+    // nanoplat::Power: the firmware answers false to both, PhoneWindowManager toggles the
+    // overlay itself there and prepareShutdown releases the game).
+    // Android's toggle (NanoPowerHold.h): not shown, raise as a power hold (show_overlay with no
+    // summon code, so overlayShow below lands on the Quick Menu's landing row and holds the game);
+    // shown over a game, hide whatever overlay is up and resume it; shown as the home, Quick
+    // Menu > Power, as at the home.
+    switch (powerhold::overlayAction(power.takePowerHold(), shuttingDown, mOverlayShown, mOverlayWallpaper,
+                                     mPromptUp, mPs3Xmb)) {
+        case powerhold::OverlayAct::Raise:
+            property_set("sys.gammaos.nano.qs_summon", "0");
+            property_set("sys.gammaos.nano.show_overlay", "1");
+            break;
+        case powerhold::OverlayAct::Hide:
+            property_set("sys.gammaos.nano.show_overlay", "0");
+            break;
+        case powerhold::OverlayAct::PowerMenu:
+            openQuickPowerMenu();
+            break;
+        case powerhold::OverlayAct::None:
+            break;
     }
 
     char v[PROPERTY_VALUE_MAX] = {};

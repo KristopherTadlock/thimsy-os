@@ -62,7 +62,8 @@ Daijishou's platform definitions). DATA lists them with their licences
 THEME_DATA does the same for the Colorful theme that linux/build.sh prepares
 with scripts/colorful_theme.sh, as Android does (decision OA-1): its XML, its
 README (the licence, credits and Thimsy's changes) and the licence texts the
-script adds.
+script adds. BUILD_DATA is for files linux/build.sh itself writes into the
+export before the filter (the game systems list, parity-02).
 
 That theme carries one of this project's console pictures under the name of a
 theme file REPLACED denies (quake.webp, mods/console-pictures). For each such
@@ -145,6 +146,11 @@ THEME_DATA: Tuple[Tuple[str, str], ...] = (
     (COLORFUL + "/_inc/fonts/Barlow-OFL.txt", "data: Barlow Semi Condensed's licence (OFL-1.1)"),
     (COLORFUL + "/_inc/systems/THIMSY-PICTURES-LICENSE.txt",
      "data: the console pictures' sources and licences (mods/console-pictures/LICENSE)"),
+)
+# Files linux/build.sh writes into the export before the filter, as
+# (installed pattern, why).
+BUILD_DATA: Tuple[Tuple[str, str], ...] = (
+    ("gammaos/nano_systems.json", "data: the build's game systems (Apache-2.0)"),
 )
 # This project's files that the prepared theme installs, as (folder in the
 # repository, installed folder): one whose installed path a deny line names
@@ -482,6 +488,8 @@ def generate(assets_text: str, mapper: Mapper,
     for src, why in DATA:
         entries.append(Entry("keep", mapper.nano_path(src), why))
     for pattern, why in THEME_DATA:
+        entries.append(Entry("keep", pattern, why))
+    for pattern, why in BUILD_DATA:
         entries.append(Entry("keep", pattern, why))
     for pattern, by in REPLACED:
         entries.append(Entry("deny", pattern, "ASSETS.md, Changes since the audit: replaced by " + by))

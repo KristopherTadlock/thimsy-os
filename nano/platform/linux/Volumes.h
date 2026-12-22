@@ -52,6 +52,7 @@
 #include <string_view>
 #include <vector>
 
+#include "BootMarks.h"
 #include "NanoPlatform.h"
 
 namespace nanolinux {
@@ -146,27 +147,13 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // the list already holds what they announced. rcD's own deferred-done breadcrumb (in
 // /run/thimsy/boot, with deferred-start before the first deferred script; lib.sh's thimsy_mark,
 // stamped with the seconds since boot) is written before the session's loop has read that event,
-// so it alone does not count; the breadcrumbs remain for the give-up below. They stay for the
+// so it alone does not count; the breadcrumbs remain for the give-up. They stay for the
 // boot, so a later Nano finds them there; a session started again scans by itself and sets the
 // key only once the breadcrumb is there (or an earlier session already set it), watching for it
 // while an earlier session's rcD may still be running.
-struct DeferredMarks {
-    bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
-    bool done = false;       // deferred-done is there (rcD finished; the session may not have read yet)
-    bool sessionDone = false;  // sys.thimsy.boot.deferred_done is "1": rcD reaped, waiting events read
-    double startedAt = -1;   // deferred-start's stamp; below 0 when it is not there or holds no number
-    double now = 0;          // the seconds since boot now
-};
-
-// How long after deferred-start a missing deferred-done is waited for: an rcD that was killed, or
-// hangs in a script, must not hold the seeding up for the whole boot.
-constexpr double kDeferredGiveUpSec = 300;
-
-// The first scan has happened: the session's key says so (sessionDone). Also, so that nothing
-// waits for a signal that cannot come: when the folder is missing (no init of Thimsy's writes
-// breadcrumbs here, and no session of Thimsy's sets the key), and when rcD started more than
-// kDeferredGiveUpSec ago (killed, or hung, or a session that died before it could reap it).
-bool firstScanDoneIn(const DeferredMarks& m);
+// DeferredMarks, readDeferredMarks, kDeferredGiveUpSec and firstScanDoneIn (the first scan has
+// happened, or will not be waited for) are BootMarks.h's: the setup wizard's installing step waits
+// for the same signal (SetupInstall, parity-01).
 
 // The first scan has happened (firstScanDoneIn, from VolumesOptions' bootMarksDir), the session's
 // list could be read (the newest, as every answer here) and drivesSettledIn says so. false while
@@ -181,7 +168,7 @@ struct VolumesOptions {
     // Whether `path`, a mounted drive's folder, really is a mount: by default its st_dev differs
     // from storageDir's. Tests replace it.
     std::function<bool(const std::string& path)> isMount;
-    // rcD's breadcrumbs (DeferredMarks above), and the seconds since boot they are stamped with: by
+    // rcD's breadcrumbs (BootMarks.h's DeferredMarks), and the seconds since boot they are stamped with: by
     // default CLOCK_BOOTTIME, the clock /proc/uptime shows. Tests replace both.
     std::string bootMarksDir = "/run/thimsy/boot";
     std::function<double()> uptime;

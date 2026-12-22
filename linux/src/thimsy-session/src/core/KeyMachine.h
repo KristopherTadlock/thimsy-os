@@ -6,8 +6,9 @@
 // CLOCK_MONOTONIC stamps and the loop's clock.
 //
 //   power  short press (released before longPressMs): sleep.
-//          long press (held for longPressMs): goes to Nano (its power menu) when Nano is running;
-//          nothing when it is not. The action fires when the time is reached, while the key is
+//          long press (held for longPressMs): goes to Nano when Nano or a game is in front (at the
+//          home its power menu; over a game the overlay's Quick Menu, toggled); nothing when
+//          neither is. The action fires when the time is reached, while the key is
 //          still held; the release then does nothing. Longer holds are PowerWatch's (OA-17, 7 s
 //          orderly shutdown, core/PowerWatch.h), which replaced the immediate power-off at 3 s
 //          with Nano not running (FlipBase's pwrkeyd idea) in SESSION-POWER.
@@ -49,7 +50,7 @@ struct KeyEvent {
 
 enum class KeyAction {
     Sleep,
-    PowerLongPress,  // Nano is running: a long press for its power menu
+    PowerLongPress,  // Nano or a game is in front: a long press for Nano (power menu / Quick Menu)
     VolumeUp,
     VolumeDown,
     BrightnessUp,    // function + Volume Up (C-9b), or KEY_BRIGHTNESSUP
@@ -61,7 +62,12 @@ enum class KeyAction {
 const char* toString(KeyAction a);
 
 struct KeyConfig {
-    Ms longPressMs = 3000;
+    // PhoneWindowManager's power long press on Android (AOSP's config_globalActionsKeyTimeout,
+    // about 0.5 s; nano-144 does not change it): the session owns the power key on Linux as
+    // PhoneWindowManager does on a standard Android home, so the hold is Android's, at the home
+    // and over a game alike. The grabbing home's and drastic-nano's 1.5 s holds are theirs, not
+    // this one's (parity plan item 5, DECISIONS.md CU-POWERHOLD-1).
+    Ms longPressMs = 500;
     Ms resumeIgnoreMs = 1000;
 };
 
@@ -92,7 +98,7 @@ class KeyMachine {
     bool powerHeld() const { return powerDown_; }
 
  private:
-    // The long press's action, if any (Nano running: its power menu).
+    // The long press's action, if any (Nano or a game in front: Nano's power menu / Quick Menu).
     void longAction(const KeyContext& ctx, std::vector<KeyAction>* out) const;
     void volumeKey(int dir, const KeyContext& ctx, std::vector<KeyAction>* out) const;
 

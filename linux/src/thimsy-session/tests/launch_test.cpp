@@ -238,7 +238,12 @@ class FakeServices : public Services {
         return "";
     }
     void cancelLaunch() override { ++cancels; }
-    void launchEnded() override { ++ended; }
+    void launchEnded() override {
+        ++ended;
+        // What the home that starts next would read (parity-07: the prime is settled before).
+        qrPreparedAtEnd = store_->get("persist.gammaos.nano.qr_prepared");
+        qrClosedAtEnd = store_->get("persist.thimsy.qr.closed");
+    }
     bool watchFd(int fd) override {
         watched.insert(fd);
         return true;
@@ -270,6 +275,15 @@ class FakeServices : public Services {
     }
     // Reaps a child the module killed itself (SIGKILL to its group) and reports it.
     void reportKilled(pid_t pid) { endChild(pid, 0); }
+    // Reports an exit code (the fake child is killed and reaped first).
+    void endChildCode(pid_t pid, int code) {
+        reapChild(pid, SIGKILL);
+        auto it = exits.find(pid);
+        if (it == exits.end()) return;
+        Services::ExitFn fn = it->second;
+        exits.erase(it);
+        if (fn) fn(pid, code << 8);
+    }
 
     bool logged(const std::string& part) const {
         for (const std::string& l : logs) {
@@ -291,6 +305,7 @@ class FakeServices : public Services {
     std::map<pid_t, ExitFn> exits;
     std::set<int> watched;
     std::vector<std::string> logs, requests, answers;
+    std::string qrPreparedAtEnd = "<none>", qrClosedAtEnd = "<none>";
 
  private:
     int reapChild(pid_t pid, int sig = SIGKILL) {
@@ -719,6 +734,13 @@ TEST(LaunchChannel, Messages) {
     EXPECT_EQ(m.why, "no cgroup here");
     EXPECT_EQ(launch::parseChannel("thaw-failed sleep x").kind, launch::ChanKind::ThawFailed);
     EXPECT_EQ(launch::parseChannel("frozen").kind, launch::ChanKind::Invalid);
+    m = launch::parseChannel("closed graceful");
+    EXPECT_EQ(m.kind, launch::ChanKind::Closed);
+    EXPECT_EQ(m.why, "graceful");
+    EXPECT_EQ(launch::parseChannel("closed term").why, "term");
+    EXPECT_EQ(launch::parseChannel("closed killed").why, "killed");
+    EXPECT_EQ(launch::parseChannel("closed now").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("closed").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::parseChannel("").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::parseChannel("hello x").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::exitedMessage(77, 3 << 8), "exited 77 code 3");
@@ -1138,4 +1160,272 @@ TEST_F(LaunchTest, LeftoversAtStartAndTheSessionStopping) {
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
     services.reportKilled(game);
     host.reset();
+}
+
+
+// ---- Parity item 4: next in the same launch -----------------------------------------------------
+
+namespace {
+// Stage + first game running; returns {stage, game, channel}.
+struct SwitchFixture {
+    pid_t stage = 0, game = 0;
+    int chan = -1;
+};
+}  // namespace
+
+TEST_F(LaunchTest, NextStartsTheNewGameInTheSameLaunch) {
+    installStage();
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    const pid_t game = services.spawnedPids[1];
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game));
+    // Old game gone, stage between.
+    services.endChild(game, SIGTERM);
+    EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
+    ASSERT_TRUE(stageSend("between"));
+    host->fdReady(chan);
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");
+    // New launch.json: ppsspp standalone.
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL", "/r/a.iso"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.spawned[2].argv[0], "/usr/bin/PPSSPPSDL");
+    const pid_t game2 = services.spawnedPids[2];
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game2));
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game2));
+    EXPECT_EQ(key("sys.thimsy.game.definition"), "ppsspp");
+    EXPECT_TRUE(isDir(cg("/launch-1/game")));  // same launch
+    EXPECT_EQ(services.ended, 0);
+    services.endChild(game2, SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+}
+
+TEST_F(LaunchTest, NextBeforeBetweenIsRefused) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    EXPECT_EQ(send("2:next"), "error:not between games");
+    // The running game is not closed by a stray next.
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    services.endChild(services.spawnedPids[0], SIGTERM);
+}
+
+TEST_F(LaunchTest, NextWithARefusedDefinitionEndsTheLaunch) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    services.endChild(game, SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"definition": "nosuch", "argv": ["/a"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(services.answers.back(), "2:error:no definition nosuch");
+    EXPECT_EQ(stageRecv(), "close");  // in Between, the launch ends
+    services.endChildCode(stage, 4);
+    EXPECT_EQ(services.ended, 1);
+}
+
+TEST_F(LaunchTest, Status4StartsTheHomeWithTheLaunchFailedNotice) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    services.endChild(game, SIGTERM);
+    stageRecv();
+    services.endChildCode(stage, 4);
+    EXPECT_EQ(services.ended, 1);
+    const std::string toast =
+        readAt(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
+    EXPECT_NE(toast.find("\"key\":\"launch_failed\""), std::string::npos) << toast;
+    EXPECT_NE(key("sys.gammaos.prompt.toast"), "");
+}
+
+TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    services.endChild(game, SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    // The spawn and the freeze answer are queued; the sleep step waits for the spawn first.
+    stageSend("spawn");
+    stageSend("frozen sleep");
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    // spawned + freeze sleep were sent (order: spawned, then freeze).
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(services.spawnedPids[2]));
+    EXPECT_EQ(stageRecv(), "freeze sleep");
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+}
+
+// ---- Quick Resume's disarm and record (parity-07) ------------------------------------------------
+
+namespace {
+
+struct QrCase {
+    bool shutdown = false;          // sys.thimsy.shutdown_started=1 before the launch ends
+    std::string autosave = "1";     // sys.thimsy.launch.autosave, as Nano's Launcher wrote it
+    std::string closed;             // the stage's `closed <how>` ("" for none)
+    bool readBeforeExit = true;     // the session reads it before the stage's exit is handled
+};
+
+}  // namespace
+
+class QuickResumeTest : public LaunchTest {
+ protected:
+    // A launch through the stage, armed as Nano arms it; then the game and the stage end as `c` says.
+    void run(const QrCase& c) {
+        installStage();
+        startHost();
+        services.store().set("persist.gammaos.nano.qr_prepared", "1");
+        services.store().set("persist.thimsy.qr.closed", "");
+        services.store().set("sys.thimsy.launch.autosave", c.autosave);
+        ASSERT_EQ(send("1:launch"), "");
+        host->launchReady();
+        const int chan = sessionEnd();
+        ASSERT_GE(chan, 0);
+        ASSERT_TRUE(stageSend("hello 1"));
+        ASSERT_TRUE(stageSend("spawn"));
+        host->fdReady(chan);
+        ASSERT_EQ(services.spawnedPids.size(), 2u);
+        const pid_t stage = services.spawnedPids[0];
+        const pid_t game = services.spawnedPids[1];
+        EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game));
+        if (c.shutdown) {
+            services.store().set("sys.thimsy.shutdown_started", "1");
+            EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+            EXPECT_EQ(stageRecv(), "close");
+        }
+        services.endChild(game, SIGTERM);
+        EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
+        if (!c.closed.empty()) {
+            ASSERT_TRUE(stageSend("closed " + c.closed));
+            if (c.readBeforeExit) host->fdReady(chan);
+        }
+        services.endChild(stage, SIGTERM);   // the stage exits; the launch ends
+        EXPECT_EQ(services.ended, 1);
+    }
+    std::string qrPrepared() { return key("persist.gammaos.nano.qr_prepared"); }
+    std::string qrClosed() { return key("persist.thimsy.qr.closed"); }
+};
+
+TEST_F(QuickResumeTest, ANormalEndDisarms) {
+    QrCase c;
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+    EXPECT_EQ(services.qrPreparedAtEnd, "0");   // before the home starts again
+    EXPECT_EQ(key("sys.thimsy.launch.autosave"), "");
+}
+
+TEST_F(QuickResumeTest, AGracefulShutdownCloseKeepsThePrimeAndRecordsIt) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "graceful");
+    EXPECT_EQ(services.qrPreparedAtEnd, "1");
+    EXPECT_EQ(services.qrClosedAtEnd, "graceful");
+    EXPECT_TRUE(services.logged("the stage closed the game: graceful"));
+}
+
+TEST_F(QuickResumeTest, AShutdownCloseEndedBySigtermDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "term";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+    EXPECT_EQ(services.qrPreparedAtEnd, "0");
+}
+
+TEST_F(QuickResumeTest, AShutdownCloseEndedByTheKillDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "killed";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+TEST_F(QuickResumeTest, AShutdownWithNoReportDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// A graceful close of a launch Nano gave no auto save (Quick Resume off when it started, or not
+// RetroArch): its state was not saved, so a prime re-armed later (prepareShutdown) is disarmed.
+TEST_F(QuickResumeTest, AGracefulCloseWithoutAutoSaveDisarms) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful";
+    c.autosave = "0";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// The stage's last packet and its exit come from one epoll_wait in no set order: the packet still
+// queued when the exit is handled is read first.
+TEST_F(QuickResumeTest, TheReportIsReadWhenTheStagesExitIsHandledFirst) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful";
+    c.readBeforeExit = false;
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "graceful");
 }

@@ -19265,7 +19265,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..d1bae62fe61 100644
+index 41460c4134e..bfe20eeb4db 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -19640,7 +19640,7 @@ index 41460c4134e..d1bae62fe61 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1943,2178 @@
+@@ -1899,5 +1943,2179 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21818,14 +21818,15 @@ index 41460c4134e..d1bae62fe61 100644
 + "Nunchuk tilt forward": "إمالة Nunchuk (للأمام)",
 + "Nunchuk tilt back": "إمالة Nunchuk (للخلف)",
 + "Nunchuk tilt left": "إمالة Nunchuk (لليسار)",
-+ "Nunchuk tilt right": "إمالة Nunchuk (لليمين)"
++ "Nunchuk tilt right": "إمالة Nunchuk (لليمين)",
++ "It is still running.": "لا يزال قيد التشغيل."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..aac250bfc1a
+index 00000000000..8ab778b68d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4121 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -25944,10 +25945,11 @@ index 00000000000..aac250bfc1a
 + "Nunchuk tilt forward": "Vip Nunchuk (frem)",
 + "Nunchuk tilt back": "Vip Nunchuk (tilbage)",
 + "Nunchuk tilt left": "Vip Nunchuk (venstre)",
-+ "Nunchuk tilt right": "Vip Nunchuk (højre)"
++ "Nunchuk tilt right": "Vip Nunchuk (højre)",
++ "It is still running.": "Det kører stadig."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..94eb4ad1daf 100644
+index 807f860d69d..d8313bd7040 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -26322,7 +26324,7 @@ index 807f860d69d..94eb4ad1daf 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1941,2180 @@
+@@ -1897,5 +1941,2181 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -28502,14 +28504,15 @@ index 807f860d69d..94eb4ad1daf 100644
 + "Nunchuk tilt forward": "Nunchuk neigen (vorwärts)",
 + "Nunchuk tilt back": "Nunchuk neigen (zurück)",
 + "Nunchuk tilt left": "Nunchuk neigen (links)",
-+ "Nunchuk tilt right": "Nunchuk neigen (rechts)"
++ "Nunchuk tilt right": "Nunchuk neigen (rechts)",
++ "It is still running.": "Es läuft noch."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..14489487826
+index 00000000000..f630a160004
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4121 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -32628,10 +32631,11 @@ index 00000000000..14489487826
 + "Nunchuk tilt forward": "Κλίση Nunchuk (μπροστά)",
 + "Nunchuk tilt back": "Κλίση Nunchuk (πίσω)",
 + "Nunchuk tilt left": "Κλίση Nunchuk (αριστερά)",
-+ "Nunchuk tilt right": "Κλίση Nunchuk (δεξιά)"
++ "Nunchuk tilt right": "Κλίση Nunchuk (δεξιά)",
++ "It is still running.": "Εξακολουθεί να εκτελείται."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..bdcdc542d29 100644
+index 8735fdbe40f..742ac0d2709 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -33006,7 +33010,7 @@ index 8735fdbe40f..bdcdc542d29 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1955,2166 @@
+@@ -1911,5 +1955,2167 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -35172,14 +35176,15 @@ index 8735fdbe40f..bdcdc542d29 100644
 + "Nunchuk tilt forward": "Inclinar Nunchuk (adelante)",
 + "Nunchuk tilt back": "Inclinar Nunchuk (atrás)",
 + "Nunchuk tilt left": "Inclinar Nunchuk (izquierda)",
-+ "Nunchuk tilt right": "Inclinar Nunchuk (derecha)"
++ "Nunchuk tilt right": "Inclinar Nunchuk (derecha)",
++ "It is still running.": "Sigue en ejecución."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..faec658f0b9
+index 00000000000..935d79398c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4121 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -39298,10 +39303,11 @@ index 00000000000..faec658f0b9
 + "Nunchuk tilt forward": "Nunchukin kallistus (eteen)",
 + "Nunchuk tilt back": "Nunchukin kallistus (taakse)",
 + "Nunchuk tilt left": "Nunchukin kallistus (vasemmalle)",
-+ "Nunchuk tilt right": "Nunchukin kallistus (oikealle)"
++ "Nunchuk tilt right": "Nunchukin kallistus (oikealle)",
++ "It is still running.": "Se on yhä käynnissä."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..7b7b8dbe6f1 100644
+index 0ced4d0cba7..35518c38c1b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -39678,7 +39684,7 @@ index 0ced4d0cba7..7b7b8dbe6f1 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1941,2180 @@
+@@ -1897,5 +1941,2181 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -41858,14 +41864,15 @@ index 0ced4d0cba7..7b7b8dbe6f1 100644
 + "Nunchuk tilt forward": "Incliner le Nunchuk (avant)",
 + "Nunchuk tilt back": "Incliner le Nunchuk (arrière)",
 + "Nunchuk tilt left": "Incliner le Nunchuk (gauche)",
-+ "Nunchuk tilt right": "Incliner le Nunchuk (droite)"
++ "Nunchuk tilt right": "Incliner le Nunchuk (droite)",
++ "It is still running.": "Toujours en cours d'exécution."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..f46c6c55fd0
+index 00000000000..33f19878889
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4120 @@
+@@ -0,0 +1,4121 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -45984,10 +45991,11 @@ index 00000000000..f46c6c55fd0
 + "Nunchuk tilt forward": "הטיית Nunchuk (קדימה)",
 + "Nunchuk tilt back": "הטיית Nunchuk (אחורה)",
 + "Nunchuk tilt left": "הטיית Nunchuk (שמאלה)",
-+ "Nunchuk tilt right": "הטיית Nunchuk (ימינה)"
++ "Nunchuk tilt right": "הטיית Nunchuk (ימינה)",
++ "It is still running.": "עדיין פועל."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..13aaed8fd18 100644
+index fabc43cd0d8..ac06291a038 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -46362,7 +46370,7 @@ index fabc43cd0d8..13aaed8fd18 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1948,2173 @@
+@@ -1904,5 +1948,2174 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -48535,5 +48543,6 @@ index fabc43cd0d8..13aaed8fd18 100644
 + "Nunchuk tilt forward": "Inclina Nunchuk (avanti)",
 + "Nunchuk tilt back": "Inclina Nunchuk (indietro)",
 + "Nunchuk tilt left": "Inclina Nunchuk (sinistra)",
-+ "Nunchuk tilt right": "Inclina Nunchuk (destra)"
++ "Nunchuk tilt right": "Inclina Nunchuk (destra)",
++ "It is still running.": "È ancora in esecuzione."
  }

@@ -726,6 +726,7 @@
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/SecondScreen.h",
+    "nano:platform/seams/SetupInstall.h",
     "nano:platform/seams/Updater.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -773,6 +774,7 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
+    "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
     "nano:NanoMoveGate.h",
@@ -983,6 +985,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPowerHold.h",
     "nano:NanoScreenCal.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Dock.h",
@@ -1169,6 +1172,7 @@
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPowerHold.h",
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
@@ -1176,6 +1180,7 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/OverlayLaunch.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/SecondScreen.h",
     "shim:compat/include/cutils/properties.h",
@@ -1606,6 +1611,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoSetupTzLookup.h",
     "nano:platform/seams/Keyboards.h",
+    "nano:platform/seams/SetupInstall.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -2413,6 +2419,7 @@
   "platform/firmware/Boot.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Boot.h",
     "shim:compat/include/cutils/properties.h",
@@ -2629,6 +2636,14 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/OverlayLaunch.cpp": {
+   "includes": [
+    "nano:NanoLaunch.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/OverlayLaunch.h"
+   ]
+  },
   "platform/firmware/OverlayLayerSf.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -2735,6 +2750,14 @@
   "platform/firmware/Settings.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/firmware/SetupInstall.cpp": {
+   "includes": [
+    "nano:NanoMenuUtils.h",
+    "nano:platform/seams/SetupInstall.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "platform/firmware/ShaderCompile.cpp": {
@@ -2881,6 +2904,7 @@
    "includes": [
     "nano:platform/host/FakeBoot.h",
     "nano:platform/host/HostControl.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -3037,7 +3061,9 @@
   "platform/host/FakePower.cpp": {
    "includes": [
     "nano:platform/host/FakePower.h",
-    "nano:platform/host/HostControl.h"
+    "nano:platform/host/HostControl.h",
+    "nano:platform/linux/SessionKeyWatch.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/FakePower.h": {
@@ -3156,6 +3182,14 @@
     "nano:platform/seams/MonitorModes.h"
    ]
   },
+  "platform/host/OverlayLaunch.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/OverlayLaunch.h",
+    "shim:compat/include/android-base/properties.h"
+   ]
+  },
   "platform/host/PadOpen.cpp": {
    "includes": [
     "nano:platform/linux/PadOpenKey.h",
@@ -3182,6 +3216,12 @@
   "platform/host/SecondScreen.cpp": {
    "includes": [
     "nano:platform/seams/SecondScreen.h"
+   ]
+  },
+  "platform/host/SetupInstall.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/SetupInstall.h"
    ]
   },
   "platform/host/ShaderCompile.cpp": {
@@ -3279,7 +3319,9 @@
   },
   "platform/linux/Boot.cpp": {
    "includes": [
+    "nano:NanoPlatform.h",
     "nano:platform/linux/Boot.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -3349,9 +3391,9 @@
     "nano:platform/linux/controlkeys.d/dock-wake.inc",
     "nano:platform/linux/controlkeys.d/ota.inc",
     "nano:platform/linux/controlkeys.d/overlay.inc",
+    "nano:platform/linux/controlkeys.d/setup.inc",
     "nano:platform/linux/controlkeys.d/sys.inc",
-    "optional:controlkeys.d/powerlong.inc",
-    "optional:controlkeys.d/setup.inc"
+    "optional:controlkeys.d/powerlong.inc"
    ]
   },
   "platform/linux/DeviceInfo.cpp": {
@@ -3508,11 +3550,13 @@
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/ShellGate.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/Launcher.h": {
@@ -3574,6 +3618,18 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/OverlayLaunch.cpp": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/Launcher.h",
+    "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/OverlayLaunch.h",
+    "shim:compat/include/android-base/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/OverlayLayer.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3627,6 +3683,7 @@
    "includes": [
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Power.h",
+    "nano:platform/linux/SessionKeyWatch.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3673,6 +3730,12 @@
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
+  "platform/linux/SessionKeyWatch.h": {
+   "includes": [
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/sys/system_properties.h"
+   ]
+  },
   "platform/linux/Settings.cpp": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
@@ -3714,6 +3777,15 @@
   "platform/linux/Settings.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/SetupInstall.cpp": {
+   "includes": [
+    "nano:platform/linux/BootMarks.h",
+    "nano:platform/linux/SetupInstall.h",
+    "nano:platform/seams/SetupInstall.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/ShaderCompile.cpp": {
@@ -3819,6 +3891,7 @@
   "platform/linux/Volumes.cpp": {
    "includes": [
     "libthimsy:thimsy/json.h",
+    "nano:platform/linux/BootMarks.h",
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Volumes.h",
     "shim:compat/include/cutils/properties.h",
@@ -3828,7 +3901,8 @@
   },
   "platform/linux/Volumes.h": {
    "includes": [
-    "nano:NanoPlatform.h"
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/BootMarks.h"
    ]
   },
   "platform/linux/WifiConfig.cpp": {
@@ -4270,6 +4344,7 @@
    "includes": [
     "missing:Boot.h",
     "missing:compat_test_util.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -4475,6 +4550,18 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/overlay_launch_test.cpp": {
+   "includes": [
+    "missing:ControlKeys.h",
+    "missing:Launcher.h",
+    "missing:ShellGate.h",
+    "missing:compat_test_util.h",
+    "nano:NanoLaunchCommit.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/OverlayLaunch.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/overlay_plane_test.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -4668,6 +4755,17 @@
     "missing:Capabilities.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/setup_install_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:BootMarks.h",
+    "missing:SetupInstall.h",
+    "missing:ShellGate.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/SetupInstall.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5478,6 +5576,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Boot.h",
     "nano:platform/host/FakeBoot.h",
+    "nano:platform/host/HostConfig.h",
     "nano:platform/host/HostControl.h",
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h",
@@ -5587,12 +5686,15 @@
     "gtest:gtest/gtest.h",
     "nano:platform/host/FakePower.h",
     "nano:platform/host/HostControl.h",
-    "nano:test/host/headless/tests/headless_test_util.h"
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "test/host/headless/tests/fake_settings_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoMenuRowRules.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:platform/firmware/Capabilities.h",
@@ -6225,6 +6327,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoPowerHold_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPowerHold.h"
+   ]
+  },
   "test/unit/NanoPrompt_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6524,6 +6632,12 @@
     "nano:NanoMenuSysRules.h",
     "nano:NanoPadTransform.h",
     "nano:platform/seams/PerfMode.h"
+   ]
+  },
+  "test/unit/menu_rows_caps_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuRowRules.h"
    ]
   },
   "test/unit/nano_test_fs.h": {
@@ -9247,6 +9361,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/OverlayLaunch.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/OverlayLayerSf.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9350,6 +9470,12 @@
    "needs": {}
   },
   "platform/firmware/Settings.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/SetupInstall.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -10154,6 +10280,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoPowerHold_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoPrompt_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10400,6 +10532,12 @@
    ],
    "needs": {}
   },
+  "test/unit/menu_rows_caps_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "tools/nano_buttonmap.cpp": {
    "modules": [
     "nano-buttonmap"
@@ -10578,6 +10716,7 @@
    "platform/firmware/MenuFeed.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/MonitorModes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/OverlayLaunch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PadOpen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Panels.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
@@ -10589,6 +10728,7 @@
    "platform/firmware/RgbFollow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SetupInstall.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorageNames.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

@@ -104,6 +104,7 @@ store's limit of 91 bytes.
 | `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM 3 s later, `cgroup.kill` 3 s after that), waited for at most 7 s (STAGE-2, W40-D1); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
+| `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). Takes no argument. | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
@@ -152,7 +153,7 @@ listed under System modules.
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
 | `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's slider. |
-| `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
+| `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
@@ -162,6 +163,9 @@ listed under System modules.
 | `sys.thimsy.padd.fn_hold` | thimsy-padd (CU-W40-D13-4) | The CLOCK_MONOTONIC ms a clean function-button hold over a game began, `0` when it ends or a chord ends it. thimsy-rescue times it for PLAN D5's 2 s no-summon take-over (`overlay.md` 8.1); the session does not read it. |
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
+| `persist.thimsy.qr.closed` | session (Launch) | `graceful` when a shutdown close saved the game (the stage's `closed graceful`, for a launch whose `sys.thimsy.launch.autosave` is `1`), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4). Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
+| `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
+| `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). For the lock sounds, unset as on is a deviation from the plan's default 0, awaiting the owner (with the OQ-LOCKSOUNDS Cube check; DECISIONS.md CU-SESSION-POWER-8). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
@@ -504,8 +508,8 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 
 | Input | Does |
 |---|---|
-| Power, released before 3 s | Sleep. |
-| Power, held 3 s | Nano running: `sys.thimsy.key.power_long`. Nano not running: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 3 s, while the key is still held. |
+| Power, released before 0.5 s | Sleep. |
+| Power, held 0.5 s | Nano or a game in front: `sys.thimsy.key.power_long` (PhoneWindowManager's long press; parity plan item 5). Neither: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 0.5 s, while the key is still held. |
 | Power, held 7 s | Whatever is in front: the orderly shutdown (the `poweroff` request's steps, the game closed first). At the deadline the session reads the key's state from the kernel (`EVIOCGKEY`), so a release it missed ends the hold. |
 | Power, held 12 s with no shutdown under way | Power off at once, without waiting for the game. |
 | 60 s after a shutdown that followed a 7 s hold began | If the device still runs: sync, every block-backed mount remounted read-only, power off from the kernel. A process the session forks when the shutdown is seen under way does it, so a stuck session cannot keep it from happening; on fake hardware it only writes `/run/thimsy/session/emergency`. |
@@ -611,8 +615,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs` as nano, the stdio the stage passed (stdin, stdout, stderr; a
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
-   with the game's pidfd. One game per launch: a second `spawn` is answered `spawn-failed`. A stage
-   that asks for no game within 15 s is ended.
+   with the game's pidfd. One game at a time: a second `spawn` is answered `spawn-failed` unless a
+   switch (below) asked for it. A stage that asks for no game within 15 s is ended.
 6. When the game exits, the session (its parent) sends `exited <pid> code <n>` or `exited <pid>
    signal <n>` and clears `sys.thimsy.game.pid`. The stage then ends the launch its way and exits.
 7. When the stage exits, the session writes `cgroup.kill` on `launch-<n>` (each process the cgroups
@@ -622,6 +626,25 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    still there after 10 s is logged to the kernel log with their pids; the session keeps waiting
    (every second), since Nano cannot show the home while the game holds the card, and the long power
    hold (OA-17) is the way out (`overlay.md` 8, "Game is unkillable").
+
+**A switch (parity item 4).** From the Quick Menu over a game, the overlay asks the stage
+`close keep` (its save ladder, keeping the overlay); when the game is gone the stage enters
+`Between`, sends `between` on the launch channel, clears `sys.thimsy.game.drawn`/`.start_ms` and
+`sys.thimsy.overlay.path`/`.layout`, and starts a 20 s timer. The overlay then writes a new
+`launch.json` and sends `<seq>:next`, accepted only in `Between`: the session checks it as in step 1,
+sends `next` to the stage (which re-reads `launch.json`, takes definition/kind/output/rotation,
+refuses only a different `display` with `next-failed display`, and sends `spawn` with new pipes),
+forks the new game into the same `launch-<n>/game` cgroup, writes
+`sys.thimsy.game.definition`/`.pid`, and answers `<seq>:ok` after `spawned`. A refused `next` in
+`Between` is answered `<seq>:error:<why>` and the session sends the stage `close`; a `next` outside
+`Between` is answered `<seq>:error:not between games` and changes nothing (the stage, asked `next`
+outside `Between` on its channel, answers `next-failed not-between` before it reads or touches
+anything). Once the stage took `close keep`, the overlay opens the hook's gate (`pause off`, no
+`resume`), so a game held for the menu reads its `QUIT` or `SIGTERM` and saves. In `Between`, an
+overlay exit, `close`, `close now` or the timer ends the launch with stage status **4**; step 7 then
+also writes the `launch_failed` Nano notice ("The game did not start"), and the launch-loop rules
+count it as one launch. A sleep while `Between` waits until `spawned` or the launch's end (at most
+the 20 s timer); a power-off closes the launch as today.
 
 **With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
 session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/nano/game.log`

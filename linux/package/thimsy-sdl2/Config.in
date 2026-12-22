@@ -10,9 +10,10 @@ config BR2_PACKAGE_THIMSY_SDL2
 	select BR2_PACKAGE_LIBTHIMSY_PLANE
 	help
 	  Thimsy's libSDL2-2.0.so.0, for the standalone emulators
-	  (PPSSPP, ScummVM, DraStic), the dev images' test programs,
-	  and the ports whose bundled SDL2 a launch replaces through
-	  LD_PRELOAD ("sdl: preload", docs/linux/overlay.md 3.3). It
+	  (PPSSPP, ScummVM, Flycast, Mupen64Plus), the dev images'
+	  test programs, and the ports whose bundled SDL2 a launch
+	  replaces through LD_PRELOAD ("sdl: preload",
+	  docs/linux/overlay.md 3.3). It
 	  carries the plane hook and the rotation contract, as
 	  thimsy-sdl3 does (DECISIONS.md CU-SDL-PATCH).
 

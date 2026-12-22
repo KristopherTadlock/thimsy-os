@@ -59,6 +59,7 @@ NanoPadActions_test	-	-
 NanoPadLights_test	NanoJson.cpp	-
 NanoPadMerge_test	NanoJson.cpp	-
 NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoPowerHold_test	-	-
 NanoPrompt_test	NanoJson.cpp NanoTextWrap.cpp NanoPrompt.cpp	-
 NanoProvisionFile_test	NanoJson.cpp NanoOwnedFiles.cpp NanoProvisionFile.cpp	-
 NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	openssl/evp.h openssl/sha.h zlib.h
@@ -99,6 +100,7 @@ menu_a_remap_test	-	-
 menu_a_sys_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
+menu_rows_caps_test	-	-
 NanoSetupTzLookup_test	-	-
 NanoAppLaunch_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoButtonLabelEdit_test	NanoButtonLabelEdit.cpp	-

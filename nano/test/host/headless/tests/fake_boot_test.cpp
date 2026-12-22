@@ -39,6 +39,7 @@
 #include "headless_test_util.h"
 #include "platform/firmware/Boot.h"
 #include "platform/host/FakeBoot.h"
+#include "platform/host/HostConfig.h"
 #include "platform/host/HostControl.h"
 
 using namespace nanohost;
@@ -139,6 +140,42 @@ TEST_F(BootTest, FakeHandOverReportsAndExits) {
     close(fds[1]);
 }
 
+// parity-07: Quick Resume at boot. The fake answers as the firmware unless the config says "linux".
+TEST_F(BootTest, FakeQuickResumeAnswersTheFirmwaresByDefault) {
+    std::unique_ptr<nanoplat::Boot> boot = createFakeBoot(true);
+    EXPECT_TRUE(boot->quickResumePreview());
+    EXPECT_TRUE(boot->quickResumeAllowed());   // no record needed
+    EXPECT_TRUE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.sfc"));
+    const BootRecord r = bootRecord();
+    EXPECT_EQ(r.qrPreviewChecks, 1);
+    EXPECT_EQ(r.qrAllowedChecks, 1);
+    EXPECT_EQ(r.qrReadyChecks, 1);
+}
+
+TEST_F(BootTest, FakeQuickResumeAnswersLinuxsWhenAsked) {
+    std::unique_ptr<nanoplat::Boot> boot = createFakeBoot(true, /*linuxQuickResume=*/true);
+    EXPECT_FALSE(boot->quickResumePreview());
+    EXPECT_FALSE(boot->quickResumeAllowed());   // no record of a saved close
+    ASSERT_EQ(property_set("persist.thimsy.qr.closed", "term"), 0);
+    EXPECT_FALSE(boot->quickResumeAllowed());
+    ASSERT_EQ(property_set("persist.thimsy.qr.closed", "graceful"), 0);
+    EXPECT_TRUE(boot->quickResumeAllowed());
+    EXPECT_TRUE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.sfc"));
+}
+
+TEST(HostConfigQuickResume, ParsesTheBootsAnswers) {
+    HostConfig c;
+    std::string err;
+    ASSERT_TRUE(parseHostConfig("{}", &c, &err)) << err;
+    EXPECT_FALSE(c.linuxQuickResume);
+    ASSERT_TRUE(parseHostConfig(R"({"quick_resume_boot": "linux"})", &c, &err)) << err;
+    EXPECT_TRUE(c.linuxQuickResume);
+    ASSERT_TRUE(parseHostConfig(R"({"quick_resume_boot": "firmware"})", &c, &err)) << err;
+    EXPECT_FALSE(c.linuxQuickResume);
+    EXPECT_FALSE(parseHostConfig(R"({"quick_resume_boot": "android"})", &c, &err));
+    EXPECT_FALSE(parseHostConfig(R"({"quick_resume_boot": true})", &c, &err));
+}
+
 // --- The firmware's moved code ------------------------------------------------------------------
 
 TEST_F(BootTest, FirmwareRunsNanoWhenSkipNanoIsZero) {
@@ -185,6 +222,14 @@ TEST_F(BootTest, FirmwareWaitsForPersistentProperties) {
     const int64_t ms = elapsedMs(t0);
     EXPECT_GE(ms, 1900);
     EXPECT_LT(ms, 6000);
+}
+
+// parity-07: the firmware previews and always allows the resume (Android unchanged); its readiness
+// is today's two gates, moved (isQrRomStorageReady needs Android's /storage/emulated/0/Android).
+TEST_F(BootTest, FirmwareQuickResumeIsAndroids) {
+    std::unique_ptr<nanoplat::Boot> boot = nanofirmware::createBoot();
+    EXPECT_TRUE(boot->quickResumePreview());
+    EXPECT_TRUE(boot->quickResumeAllowed());
 }
 
 TEST_F(BootTest, FirmwareSoundSystemIsAndroidsAudioService) {

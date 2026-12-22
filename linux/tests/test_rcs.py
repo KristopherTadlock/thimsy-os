@@ -3835,6 +3835,31 @@ class TestD60PackIns(D60Case):
         log = self.w.boot_log()
         self.assertLess(log.index("retyping entry 6 basic data"), log.index("Nano's box art index lists"))
 
+    SETUP_LOG = "run/thimsy/boot/setup.log"
+
+    def test_the_setup_log_lists_the_steps(self) -> None:
+        # parity-01: the wizard's "Configuring Thimsy..." page tails these lines, as
+        # Android's tails setup.sh's step lines.
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.w.read(self.SETUP_LOG).splitlines(), [
+            "Preparing the games drive.", "Copying the pack-in games.",
+            "Listing the pack-in games.", "The games drive is ready."])
+        self.assertEqual(os.stat(str(self.w.root / self.SETUP_LOG)).st_mode & 0o777, 0o644)
+
+    def test_a_boot_with_nothing_to_do_writes_only_ready(self) -> None:
+        # Entry 6 already basic data, as after a factory reset.
+        self.w.run(self.D60, "start")
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.w.read(self.SETUP_LOG).splitlines(),
+                         ["The games drive is ready."])
+
+    def test_a_mount_failure_still_writes_ready(self) -> None:
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "mount-exfat"})
+        lines = self.w.read(self.SETUP_LOG).splitlines()
+        self.assertEqual(lines[-1], "The games drive is ready.")
+        self.assertNotIn("Listing the pack-in games.", lines)
+
     def test_no_pack_ins_no_mount(self) -> None:
         shutil.rmtree(str(self.w.root / "usr/share/thimsy/pack-ins"))
         self.w.run(self.D60, "start")

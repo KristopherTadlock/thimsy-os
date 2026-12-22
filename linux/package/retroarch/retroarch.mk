@@ -214,6 +214,10 @@ define RETROARCH_INSTALL_TARGET_CMDS
 	$(if $(BR2_PACKAGE_RETROARCH_SLANG),$(call RETROARCH_INSTALL_SHADER_SET,$(RETROARCH_SLANG_SHADERS),shaders_slang))
 	$(RETROARCH_INSTALL_THIMSY_PRESETS)
 	$(RETROARCH_INSTALL_THIMSY_SLANG_PRESETS)
+	# Quick Resume (parity-07): Cap::QuickResume's marker, with RetroArch, so an image without
+	# RetroArch never primes or resumes (nano/platform/linux/Capabilities.cpp).
+	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/quick-resume
 endef
 
 $(eval $(generic-package))

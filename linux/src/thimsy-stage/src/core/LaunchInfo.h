@@ -14,6 +14,7 @@
 //                           default "retroarch" for kind retroarch or an argv[0] named retroarch
 //   "first_frame_timeout_s" how long the hook has to reach the game (4.5; default 10)
 //   "output"                the connector the game runs on (also the stage's --output)
+//   "rotation"              0, 90, 180 or 270 (the panel turn; a switch takes the new one)
 // Unknown fields are ignored, so the launcher may add more.
 #pragma once
 
@@ -32,6 +33,7 @@ struct LaunchInfo {
     std::string close;
     int firstFrameTimeoutS = 10;
     std::string output;
+    int rotation = 0;
 
     // The graceful step is RetroArch's QUIT on its stdin (and the stage makes the command pipes).
     bool retroarch() const;

@@ -286,6 +286,12 @@ class SharedWithAndroid(unittest.TestCase):
             self.assertLessEqual(len(line.split("=", 1)[1].encode("utf-8")), 91, line)
         self.assertEqual(self.WANT["persist.gammaos.nano.esde.themeset"], script_var("THEME"))
 
+    def test_setup_done_is_never_seeded(self) -> None:
+        # parity-01: persist-defaults.props is this file installed; seeding setup_done
+        # would skip the first-boot wizard on every fresh Linux install.
+        self.assertNotIn("persist.gammaos.nano.setup_done",
+                         PROPS.read_text(encoding="utf-8"))
+
     def test_android_writes_the_same_lines(self) -> None:
         mod = MOD.read_text(encoding="utf-8")
         self.assertIn('source "$MODS/../scripts/colorful_theme.sh"', mod)

@@ -232,6 +232,8 @@ platform/firmware/MenuFeed.cpp
 platform/firmware/MonitorModes.cpp
 # platform/firmware/Network.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Network.cpp
+# platform/firmware/OverlayLaunch.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/OverlayLaunch.cpp
 # platform/firmware/OverlayLayerSf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/OverlayLayerSf.cpp
 # platform/firmware/PadOpen.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -254,6 +256,8 @@ platform/firmware/RgbFollow.cpp
 platform/firmware/SecondScreen.cpp
 # platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Settings.cpp
+# platform/firmware/SetupInstall.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/SetupInstall.cpp
 # platform/firmware/ShaderCompile.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ShaderCompile.cpp
 # platform/firmware/ShareSecrets.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -497,6 +501,7 @@ test/unit/NanoPadActions_test.cpp
 test/unit/NanoPadLights_test.cpp
 test/unit/NanoPadMerge_test.cpp
 test/unit/NanoPadStandard_test.cpp
+test/unit/NanoPowerHold_test.cpp
 test/unit/NanoPrompt_test.cpp
 test/unit/NanoProvisionFile_test.cpp
 test/unit/NanoRaConfig_test.cpp

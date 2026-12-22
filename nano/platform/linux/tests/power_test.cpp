@@ -348,3 +348,40 @@ TEST_F(PowerTest, FileTransferIsTheSessionsTransferWhileConnected) {
     EXPECT_FALSE(nanolinux::power::transferHoldsScreen("unplugged", "1"));
     EXPECT_FALSE(nanolinux::power::transferHoldsScreen("", ""));
 }
+
+// Parity plan item 5: the session's power-hold count is taken once per change, and a count left
+// from before this Nano started opens nothing; shutdownStarted follows the session's key.
+TEST_F(PowerTest, PowerHoldCountIsTakenOncePerChange) {
+    ASSERT_EQ(property_set("sys.thimsy.key.power_long", "7"), 0);
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    EXPECT_FALSE(p->takePowerHold());  // the first call only records the count it finds
+    EXPECT_FALSE(p->takePowerHold());  // unchanged
+    ASSERT_EQ(property_set("sys.thimsy.key.power_long", "8"), 0);
+    EXPECT_TRUE(p->takePowerHold());   // a new hold, once
+    EXPECT_FALSE(p->takePowerHold());
+    ASSERT_EQ(property_set("sys.thimsy.key.power_long", "9"), 0);
+    EXPECT_TRUE(p->takePowerHold());
+    // A fresh Nano (a new object) with the count already there takes nothing from it.
+    std::unique_ptr<nanoplat::Power> q = nanolinux::power::create();
+    EXPECT_FALSE(q->takePowerHold());
+    EXPECT_FALSE(p->shutdownStarted());
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "1"), 0);
+    EXPECT_TRUE(p->shutdownStarted());
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "0"), 0);
+    EXPECT_FALSE(p->shutdownStarted());
+}
+
+// No count when this Nano starts (the session writes the key at its first long press): the key's
+// first value is a hold. A shutdown flag that is not there is off, and is read again when it moves.
+TEST_F(PowerTest, PowerHoldCountCreatedAfterTheStartIsAHold) {
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    EXPECT_FALSE(p->takePowerHold());  // no key: records "" (no count)
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_FALSE(p->shutdownStarted());
+    ASSERT_EQ(property_set("sys.thimsy.key.power_long", "1"), 0);
+    EXPECT_TRUE(p->takePowerHold());
+    EXPECT_FALSE(p->takePowerHold());
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "1"), 0);
+    EXPECT_TRUE(p->shutdownStarted());
+    EXPECT_TRUE(p->shutdownStarted());  // unchanged: the cached answer
+}

@@ -13,6 +13,7 @@
 //   resume [menu|clock|rescue] remove it
 //   close                     the close ladder (section 8): QUIT or SIGTERM, then SIGTERM, then cgroup.kill
 //   close now                 Close Game / Close App (OA-80): cgroup.kill at once, no QUIT, key or SIGTERM
+//   close keep                the save ladder of close, keeping the overlay for a switch (parity item 4)
 //   ra <COMMAND>              one RetroArch command on its stdin (RetroArch games only)
 //   heartbeat                 the overlay's, every 500 ms while the menu is shown (guard 2)
 //   heartbeat off             the menu is hidden: the watchdog stops
@@ -32,11 +33,19 @@
 //                                                   without stdout its stdout is the stderr fd
 //                     "frozen sleep" | "freeze-failed sleep <why>"   the answer to freeze sleep
 //                     "thawed sleep" | "thaw-failed sleep <why>"     the answer to thaw sleep
+//                     "closed graceful" | "closed term" | "closed killed"
+//                                                   how a `close` from the session ended (the ladder
+//                                                   step the game ended in; parity-07 Quick Resume:
+//                                                   only graceful saved), sent before the stage exits;
+//                                                   `close now` sends none
 //   session -> stage  "spawned <pid>"               (+ the game's pidfd, or no fd: the stage opens one)
 //                     "spawn-failed <why>"
 //                     "exited <pid> code <n>" | "exited <pid> signal <n>"
 //                     "freeze sleep" | "thaw sleep"
 //                     "close" | "close now"         the session closes the game (power, STAGE-2)
+//                     "next"                      start the new game launch.json names (Between only)
+//   stage -> session  "between"                   the old game is gone, the overlay kept (a switch)
+//                     "next-failed <why>"         next refused (e.g. display); the stage stays Between
 #pragma once
 
 #include <string>
@@ -65,6 +74,8 @@ enum class VerbKind {
     Resume,
     Close,
     CloseNow,
+    CloseKeep,
+    Next,  // the launch channel only
     Ra,
     Heartbeat,
     HeartbeatOff,
@@ -115,6 +126,9 @@ constexpr const char* kHello = "hello 1";
 
 // "spawn stdin stdout stderr", naming the fds that follow in order.
 std::string spawnMessage(bool stdinPipe, bool stdoutPipe, bool stderrPipe);
+
+// "closed <how>" for how "graceful", "term" or "killed"; "" for anything else.
+std::string closedMessage(std::string_view how);
 
 }  // namespace stage
 }  // namespace thimsy

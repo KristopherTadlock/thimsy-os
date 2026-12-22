@@ -81,6 +81,7 @@
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
+#include "NanoMenuRowRules.h" // rows shown only where their backend is in the image (CU-ROWS)
 
 namespace nanoplat {
 struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
@@ -189,6 +190,11 @@ class NanoMenu : public Thread, public IBinder::DeathRecipient {
 public:
     NanoMenu();
     virtual ~NanoMenu();
+
+    // The platform's answers for NanoMenuRowRules.h's rows (nanoplat::get(); CU-ROWS). The firmware
+    // answers true for all of them; Linux from its backend packages' markers, read once when the
+    // capabilities object is made, so the menu caches them in mRowCaps at construction.
+    static menurows::RowCaps platformRowCaps();
 
     // Shared volume/brightness HUD adapter (see NanoSliderHud.h).
     friend struct NanoMenuSliderBackend;
@@ -508,6 +514,7 @@ private:
     std::unordered_map<std::string, std::string> mPlatformGamelists;
     std::string platformGamelistFor(int sysIdx) const;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
+    void seededSystemsTakeImageDefaults();   // parity-02: seeded systems take the image defaults' launch fields
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
     // nano_systems.json (-1 when absent) and the stamp of this process's last
@@ -1465,6 +1472,11 @@ private:
     void overlayCloseRunningApp(const std::string& old, const std::string& next = "", bool fromProps = false,
                                 bool held = false);
     void overlayLaunchFailed(const std::string& pkg);   // a launch that drew no window: stopped, said, menu back
+    // Parity item 4: a switch the platform refused before anything was closed (Linux: the stage took
+    // no `close keep`). The worker posts it; overlayPoll says so, makes `old` the app under the overlay
+    // again (Close Game's and the pause's target) and takes the menu's hold again when the launch had
+    // let it go (held), so the menu's close resumes the game still under it.
+    void overlaySwitchRefused(bool game, bool held, const std::string& old);
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
     // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
@@ -1495,6 +1507,10 @@ private:
     // is given up if no window is drawn kStartWatchMs after its start command (overlayLaunchFailed).
     std::atomic<bool> mOverlayLaunchWatch{false};
     std::atomic<int64_t> mOverlayLaunchStartedMs{0};   // uptimeMillis() of that start command
+    std::atomic<bool> mSwitchRefused{false};
+    std::atomic<bool> mSwitchRefusedGame{false};
+    std::atomic<bool> mSwitchRefusedHeld{false};   // the launch had let go of the menu's hold
+    std::string mSwitchRefusedOld;   // the app under the overlay; written before mSwitchRefused, read after
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     bool mGoHomePending = false;         // a go_home request is not answered yet
     std::string mGoHomeSeq;              // its number, which home_ack answers
@@ -1771,8 +1787,11 @@ private:
     float mEffectTime;
     Particle mParticles[MAX_PARTICLES];
 
-    // Quick Resume
+    // Quick Resume: the stored switch where the platform has it (menurows::quickResumeOn, CU-ROWS-2)
     bool mQuickResumeEnabled;
+    // The platform's row capabilities, cached at construction (platformRowCaps), so a drawn frame
+    // (the legacy home's Quick Resume indicator) makes no capability call.
+    menurows::RowCaps mRowCaps;
 
     // XMB mode
     bool mXmbMode;
@@ -4308,7 +4327,7 @@ private:
     // OA-38: a launch whose emulator cannot run here starts with this platform's image default for
     // its system instead, for that launch only; the pick is kept. The defaults are the device's store
     // (nano_emu_defaults.json, keyed by the system's ROM folder or id), read once.
-    struct EmuDefault { std::string coreSo, package, intent; };
+    using EmuDefault = nanosys::ImageDefault;   // {coreSo, package, intent}; looked up by nanosys::findImageDefault
     std::map<std::string, EmuDefault> mEmuDefaults;
     bool mEmuDefaultsLoaded = false;
     void loadEmuDefaults();

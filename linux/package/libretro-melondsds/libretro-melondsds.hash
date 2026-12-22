@@ -1,0 +1,8 @@
+# TODO(G10): the hashes are filled in at the first download (linux/build.sh
+# --fetch, then linux/tools/pin_hashes.py, BUILD-4). With
+# BR2_DOWNLOAD_FORCE_CHECK_HASHES a real build refuses these files until
+# then, and linux/tools/lint_packages.py reports the package as pending.
+# A git site: Buildroot packs the clone, submodules included, as the -git4 tarball.
+# One line per file:
+# sha256  <hash>  libretro-melondsds-f394adbacb5722ee97c1b37c8064da9a25818310-git4.tar.gz
+# sha256  <hash>  LICENSE

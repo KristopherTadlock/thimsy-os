@@ -36,6 +36,7 @@ const char* toString(StageCore::GameState s) {
         case StageCore::GameState::Starting: return "starting";
         case StageCore::GameState::Running: return "running";
         case StageCore::GameState::Ending: return "ending";
+        case StageCore::GameState::Between: return "between";
         case StageCore::GameState::Gone: return "gone";
     }
     return "?";
@@ -136,6 +137,14 @@ Acts StageCore::overlayExited(Ms now) {
     if (stopping_) {
         overlay_.exited(now, false);
         return childrenGone() ? exitNow() : Acts();
+    }
+    if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
+        // The switch's menu is gone: nothing can start the new game, so the launch ends and the
+        // session starts the home with the launch_failed notice (status 4). No respawn.
+        overlay_.exited(now, deliberate);
+        Acts out{Act::log("the overlay exited between games: the switch failed")};
+        append(&out, finish(now, kExitSwitchFailed));
+        return out;
     }
     Acts out;
     watchdog_.disarm();
@@ -249,15 +258,23 @@ Acts StageCore::gameSpawned(Ms now, int pid) {
 Acts StageCore::spawnFailed(Ms now, const std::string& why) {
     if (done_ || state_ != GameState::Starting) return {};
     Acts out{Act::log("the session could not start the game: " + why)};
-    append(&out, finish(now, kExitSpawnFailed));
+    append(&out, finish(now, switched_ ? kExitSwitchFailed : kExitSpawnFailed));
     return out;
 }
 
 Acts StageCore::gameExited(Ms now) {
     if (done_ || mainExited_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
+    if (state_ == GameState::Between) return {};
     mainExited_ = true;
+    // parity-07: the step the game's main process ended in, before mainExited() moves the ladder on
+    // to sweep up what is left of the cgroup (that kill is not how the game ended).
+    closedStep_ = ladder_.step();
     if (!setup_.haveCgroup) {
         Acts out = ladder_.mainExited(now);
+        if (keepOverlay_) {
+            append(&out, enterBetween(now));
+            return out;
+        }
         append(&out, finish(now, exitStatus_));
         return out;
     }
@@ -266,13 +283,72 @@ Acts StageCore::gameExited(Ms now) {
 }
 
 Acts StageCore::cgroupEmptied(Ms now) {
-    if (done_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
+    if (done_ || state_ == GameState::Starting || state_ == GameState::Gone ||
+        state_ == GameState::Between)
+        return {};
     Acts out{Act::log("the game's cgroup is empty")};
+    if (keepOverlay_) {
+        append(&out, enterBetween(now));
+        return out;
+    }
     append(&out, finish(now, exitStatus_));
     return out;
 }
 
+Acts StageCore::enterBetween(Ms now) {
+    keepOverlay_ = false;
+    // The old game is gone (its cgroup emptied, or its main process ended with no cgroup): its
+    // ladder is over. Left in Killed, its unkillable deadline (10 s) would fire in Between and end
+    // the launch as unkillable (status 3) before the 20 s switch timer; nextGame resets it.
+    ladder_.finished();
+    state_ = GameState::Between;
+    betweenUntil_ = now + config_.betweenMs;
+    gamePid_ = 0;
+    mainExited_ = false;
+    drawn_ = false;
+    path_ = "unknown";
+    pathWhy_.clear();
+    Acts out = runState_.dropHolds(false);
+    out.push_back(Act::log("between games: the overlay is kept for the switch"));
+    out.push_back(Act::setKey(kKeyGameDrawn, ""));
+    out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    out.push_back(Act::setKey(kKeyOverlayPath, ""));
+    out.push_back(Act::setKey(kKeyOverlayLayout, ""));
+    out.push_back(Act::channel("between"));
+    return out;
+}
+
+Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
+    if (done_ || state_ != GameState::Between) return {Act::channel("next-failed not-between")};
+    if (info.display != setup_.display) {
+        return {Act::log("next refused: display " + info.display + ", the launch is " + setup_.display),
+                Act::channel("next-failed display")};
+    }
+    setup_.launch = info;
+    if (bootMs > 0) setup_.bootMs = bootMs;
+    switched_ = true;
+    betweenUntil_ = kNever;
+    state_ = GameState::Starting;
+    gamePid_ = 0;
+    mainExited_ = false;
+    drawn_ = false;
+    path_ = "unknown";
+    pathWhy_.clear();
+    ladder_.reset(info.retroarch());
+    runState_.resetForNext(info.retroarch());
+    unplug_.reset(isExternalConnector(info.output));
+    Acts out{Act::log("next game: " + info.definition + " (rotation " + std::to_string(info.rotation) + ")")};
+    out.push_back(Act::setKey(kKeyGameDrawn, ""));
+    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
+    out.push_back(Act::setKey(kKeyOverlayPath, ""));
+    out.push_back(Act::setKey(kKeyOverlayLayout, ""));
+    out.push_back(Act::spawnGame());
+    return out;
+}
+
 Acts StageCore::close(Ms now) {
+    if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
+    keepOverlay_ = false;
     switch (state_) {
         case GameState::Starting:
             if (pending_ == Pending::None) pending_ = Pending::Close;
@@ -288,6 +364,10 @@ Acts StageCore::close(Ms now) {
 }
 
 Acts StageCore::closeNow(Ms now) {
+    if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
+    // giveUp after a switch start that never drew: home with the launch_failed notice (status 4).
+    if (switched_ && !drawn_) exitStatus_ = kExitSwitchFailed;
+    keepOverlay_ = false;
     switch (state_) {
         case GameState::Starting:
             pending_ = Pending::CloseNow;
@@ -303,17 +383,44 @@ Acts StageCore::closeNow(Ms now) {
     }
 }
 
+Acts StageCore::closeKeep(Ms now) {
+    // Only a running game with no close already under way can be switched away from.
+    if (state_ != GameState::Running || ladder_.running()) return {};
+    keepOverlay_ = true;
+    Acts out = runState_.dropHolds(true);
+    append(&out, ladder_.close(now));
+    return out;
+}
+
 Acts StageCore::finish(Ms now, int status) {
     if (stopping_ || done_) return {};
     exitStatus_ = status;
+    betweenUntil_ = kNever;
+    keepOverlay_ = false;
     state_ = GameState::Gone;
     stopping_ = true;
+    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
     if (status != kExitUnkillable) ladder_.finished();
     runState_.dropHolds(false);
     watchdog_.disarm();
     overlay_.stop();
     rescue_.stop();
     Acts out;
+    if (sessionClose_) {
+        // parity-07: report how the session's close ended (the ladder step the game's main process
+        // ended in, read before the sweep-up kill and before finished() resets it): Graceful ->
+        // graceful, Term -> term, Killed/GaveUp -> killed; Idle/Done send nothing.
+        const char* how = nullptr;
+        switch (closedStep_) {
+            case Ladder::Step::Graceful: how = "graceful"; break;
+            case Ladder::Step::Term: how = "term"; break;
+            case Ladder::Step::Killed:
+            case Ladder::Step::GaveUp: how = "killed"; break;
+            default: break;
+        }
+        if (how) out.push_back(Act::channel(closedMessage(how)));
+        sessionClose_ = false;
+    }
     if (stopChildren(now, &out)) return out;
     if (!childrenGone()) {   // a fork's result is still to come (overlayStarted, rescueStarted)
         exitAt_ = now + config_.overlayStopMs;
@@ -351,7 +458,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
     }
     switch (v.kind) {
         case VerbKind::Pause:
-            if (state_ == GameState::Gone || state_ == GameState::Ending) {
+            if (state_ == GameState::Gone || state_ == GameState::Ending || state_ == GameState::Between) {
                 a.reply = "error no game";
                 break;
             }
@@ -361,10 +468,23 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = runState_.remove(now, v.reason);
             break;
         case VerbKind::Close:
+            if (fromChannel) sessionClose_ = true;   // parity-07: report how it ended
             a.acts = close(now);
             break;
         case VerbKind::CloseNow:
+            sessionClose_ = false;   // `close now` sends no `closed` (it does not save)
             a.acts = closeNow(now);
+            break;
+        case VerbKind::CloseKeep:
+            if (state_ != GameState::Running || ladder_.running()) {
+                a.reply = "error no game";
+                break;
+            }
+            a.acts = closeKeep(now);
+            break;
+        case VerbKind::Next:
+            // The shell re-reads launch.json and calls nextGame(); the verb alone starts nothing.
+            a.reply = "error next needs launch.json";
             break;
         case VerbKind::Ra:
             if (!setup_.launch.retroarch()) {
@@ -385,12 +505,18 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             watchdog_.disarm();
             break;
         case VerbKind::OverlayReset:
+            if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
+                // No respawn between games (overlayExited): a reset ends the switch the same way.
+                a.acts = finish(now, kExitSwitchFailed);
+                break;
+            }
             a.acts = resetOverlay(now, "overlay-reset");
             break;
         case VerbKind::RescueActive:
             a.acts = setRescueActive(v.arg == "1");
             break;
         case VerbKind::Path:
+            if (state_ == GameState::Between) break;  // no game: nothing drew
             // The hook connects at the game's first flip, so its first `path` is the game's first
             // frame: the launch guard's "drew" (C3). The overlay's own no-hook report is not.
             if (!drawn_ && !(v.arg == "none" && v.why == kNoHookWhy)) {
@@ -455,6 +581,11 @@ Acts StageCore::terminate(Ms now) {
         append(&out, finish(now, exitStatus_));
         return out;
     }
+    if (state_ == GameState::Between) {
+        Acts out{Act::log("SIGTERM between games: the switch ends")};
+        append(&out, finish(now, kExitSwitchFailed));
+        return out;
+    }
     if (terminations_ == 1) {
         Acts out{Act::log("SIGTERM: closing the game")};
         append(&out, close(now));
@@ -490,10 +621,21 @@ Acts StageCore::onTick(Ms now) {
         return out;
     }
     append(&out, runState_.onTick(now));
-    if (watchdog_.due(now)) append(&out, resetOverlay(now, "no heartbeat for 2 s while the menu is shown"));
+    if (state_ == GameState::Between && now >= betweenUntil_) {
+        out.push_back(Act::log("between games for 20 s: the switch failed"));
+        append(&out, finish(now, kExitSwitchFailed));
+        return out;
+    }
+    if (watchdog_.due(now)) {
+        if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
+            append(&out, finish(now, kExitSwitchFailed));
+            return out;
+        }
+        append(&out, resetOverlay(now, "no heartbeat for 2 s while the menu is shown"));
+    }
     if (overlay_.due(now)) append(&out, startOverlay(now));
     if (rescue_.due(now)) append(&out, startRescue(now));
-    if (unplug_.fire(now)) {
+    if (state_ != GameState::Between && unplug_.fire(now)) {
         out.push_back(Act::log("the game's output has been disconnected for 2 s: closing the game"));
         append(&out, close(now));
     }
@@ -503,7 +645,7 @@ Acts StageCore::onTick(Ms now) {
 Ms StageCore::nextDeadline() const {
     if (done_) return kNever;
     if (stopping_) return earliest(overlayStopAt_, exitAt_);
-    Ms d = ladder_.nextDeadline();
+    Ms d = earliest(ladder_.nextDeadline(), betweenUntil_);
     d = earliest(d, runState_.nextDeadline());
     d = earliest(d, watchdog_.nextDeadline());
     d = earliest(d, overlay_.nextDeadline());

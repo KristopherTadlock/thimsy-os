@@ -142,6 +142,14 @@ class ScenarioFormat(util.TestCase):
         steps = nano_scenario.load(os.path.join(SCENARIOS, "overlay_parked_banner.jsonl"))
         self.assertEqual([s["_kind"] for s in steps].count("expect_no_event"), 4)
 
+        # parity-07's (docs/linux/design/parity-07-quick-resume.md, Testing): the Linux branch of the
+        # boot resume, a prime with no saved close, no Quick Resume without the Cap, and the home
+        # coming back after a game without starting it again.
+        self.assertIn("expect_launch", kinds["quick_resume_linux.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_stale.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_cap_off.jsonl"])
+        self.assertIn("expect_no_launch", kinds["launch_game.jsonl"])
+
     def test_scenario_selection(self):
         # A THIMSY_SCENARIO typo, or no scenarios where the mode requires them, fails rather
         # than passing with nothing played (tests/run.sh scenarios).
@@ -206,6 +214,15 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"feed": [{"event": [1, 2]}]}',
             '{"boot": {}}\n{"feed": [{"event": [70000, 1, 1]}]}',
             '{"boot": {}}\n{"feed": [{"key": "A"}]}',
+            '{"boot": {}}\n{"expect_order": [{"ev": "sys"}]}',              # parity item 4: two or more
+            '{"boot": {}}\n{"expect_order": {"ev": "sys"}}',
+            '{"boot": {}}\n{"expect_order": [{"ev": "sys"}, {"call": "x"}]}',  # each needs "ev"
+            '{"boot": {}}\n{"expect_no_event": [{"ev": "sys"}]}',
+            '{"boot": {}}\n{"expect_no_event": {"call": "x"}}',
+            '{"boot": {"quick_resume": "android"}}',                # parity-07: firmware or linux
+            '{"boot": {"quick_resume": true}}',
+            '{"boot": {}}\n{"expect_no_launch": false}',
+            '{"boot": {"caps": {"QuickResume": "no"}}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -280,6 +297,15 @@ class ScenarioFormat(util.TestCase):
                          {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False})
         boot = nano_scenario.parse('{"boot": {"caps": {"CustomShaders": false}}}')[0]["boot"]
         self.assertEqual(nano_scenario.host_config(boot)["caps"], {"CustomShaders": False})
+        # parity-07: the fake boot's Quick Resume answers, the firmware's unless the scenario says
+        # "linux"; and Cap::QuickResume by its name.
+        self.assertNotIn("quick_resume_boot", nano_scenario.host_config({}))
+        boot = nano_scenario.parse('{"boot": {"quick_resume": "firmware"}}')[0]["boot"]
+        self.assertNotIn("quick_resume_boot", nano_scenario.host_config(boot))
+        boot = nano_scenario.parse('{"boot": {"quick_resume": "linux", "caps": {"QuickResume": false}}}')[0]["boot"]
+        cfg = nano_scenario.host_config(boot)
+        self.assertEqual(cfg["quick_resume_boot"], "linux")
+        self.assertEqual(cfg["caps"], {"QuickResume": False})
 
     def test_shader_settings(self):
         """expect_shader against thimsy-shade-settings' output (libthimsy-shade/tools)."""
@@ -777,6 +803,32 @@ class RunnerChecks(util.TestCase):
                              {"ev": "start"}])
         run.do({"_kind": "expect_no_event", "_where": "t:3",
                 "expect_no_event": {"ev": "pause", "op": "pause"}})
+
+    def test_events_in_order(self):
+        """Parity item 4: expect_order finds its events in that order in the current process, each
+        after the one before, and the next expect_order looks only past the last one it matched."""
+        close = {"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}
+        start = {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}
+        run = self.run_over([{"ev": "start"}, dict(start), {"ev": "sys", "call": "x"}, dict(close)])
+        run.start_index = 0
+        self.assertIsNone(run._in_order([close, {"ev": "sys", "call": "x"}]))   # x came before the close
+        self.assertEqual(run._in_order([start, close]), (1, 3))
+        self.assertIsNone(run._in_order([close, start]))
+        run.events.all.append(dict(start))
+        self.assertEqual(run._in_order([close, start]), (3, 4))
+        run.order_from = 5                            # an expect_order matched up to there
+        self.assertIsNone(run._in_order([close, start]))
+        run.events.all += [dict(close), dict(start)]
+        self.assertEqual(run._in_order([close, start]), (5, 6))
+        # expect_no_event looks from the first event the last expect_order matched.
+        run.do({"_kind": "expect_order", "_where": "t", "expect_order": [close, start], "within_ms": 100})
+        self.assertEqual((run.order_mark, run.order_from), (5, 7))
+        run.do({"_kind": "expect_no_event", "_where": "t", "expect_no_event": {"ev": "sys", "call": "x"}})
+        with self.assertRaises(nano_scenario.ScenarioFailure):
+            run.do({"_kind": "expect_no_event", "_where": "t", "expect_no_event": start})
+        # Partial fields match, as expect's event does.
+        self.assertTrue(nano_scenario.event_matches(dict(close, extra=1), {"ev": "sys"}))
+        self.assertFalse(nano_scenario.event_matches(close, {"ev": "sys", "call": "y"}))
 
     def test_exit_statuses_and_sanitizer_reports(self):
         run = self.run_over([{"ev": "start"}])

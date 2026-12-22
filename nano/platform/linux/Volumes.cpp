@@ -39,6 +39,7 @@
 #include <nanocompat/nanocompat.h>
 #include <thimsy/json.h>
 
+#include "BootMarks.h"
 #include "ControlKeys.h"
 
 namespace nanolinux {
@@ -83,30 +84,6 @@ bool stDevDiffers(const std::string& storageDir, const std::string& path) {
 bool writableDir(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && access(path.c_str(), W_OK) == 0;
-}
-
-double bootSeconds() {
-    struct timespec t;
-    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0;
-    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
-}
-
-// rcD's breadcrumbs in `dir` as they are now (Volumes.h's DeferredMarks), and the session's key.
-DeferredMarks readDeferredMarks(const std::string& dir, double now, bool sessionDone) {
-    DeferredMarks m;
-    m.now = now;
-    m.sessionDone = sessionDone;
-    struct stat st;
-    m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-    if (!m.folder) return m;
-    m.done = access((dir + "/deferred-done").c_str(), F_OK) == 0;
-    std::string text, err;
-    if (!m.done && readText(dir + "/deferred-start", &text, &err)) {
-        char* end = nullptr;
-        const double at = strtod(text.c_str(), &end);
-        if (end != text.c_str() && at >= 0) m.startedAt = at;
-    }
-    return m;
 }
 
 std::string lastComponent(const std::string& path) {
@@ -242,7 +219,7 @@ class LinuxVolumes : public nanoplat::Volumes {
         return v.state == "mounted" && !v.id.empty() && !v.path.empty() && opt_.isMount(v.path);
     }
 
-    // Volumes.h's firstScanDoneIn over the breadcrumbs as they are now; once true, true for good (a
+    // BootMarks.h's firstScanDoneIn over the breadcrumbs as they are now; once true, true for good (a
     // scan does not un-happen, and the breadcrumbs stay for the boot).
     bool firstScanDone() {
         std::lock_guard<std::mutex> lock(mu_);
@@ -432,11 +409,6 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
     for (const VolumeEntry& v : list)
         if (v.state == "checking" || (v.state == "mounted" && !inUse(v))) return false;
     return true;
-}
-
-bool firstScanDoneIn(const DeferredMarks& m) {
-    if (m.sessionDone || !m.folder) return true;
-    return m.startedAt >= 0 && m.now - m.startedAt > kDeferredGiveUpSec;
 }
 
 bool drivesSettled(nanoplat::Volumes& volumes) {

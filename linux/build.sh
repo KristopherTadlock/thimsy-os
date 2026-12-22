@@ -390,6 +390,7 @@ step archive "nano_tree.py export-assets, filtered by package/thimsy-data/assets
 step theme "scripts/colorful_theme.sh prepare (HEAD's, downloads in dl/colorful-theme) into the export before the filter, Slate removed, and mods/nano-theme.props as .thimsy-defaults/ (OA-1)"
 step arcade "mods/buttonmap-arcade's tables and FinalBurn Neo's licence (HEAD's) into the export's nano_xmb/buttonmap/arcade/ before the filter (W37-arcade)"
 step sound "scripts/boot_sound.sh fetch (HEAD's, download in dl/boot-sound) into the export's nano_xmb/audio/esde_boot.mp3 before the filter (W40-D9a)"
+step systems "scripts/nano_systems.py --linux (HEAD's) writes the export's gammaos/nano_systems.json before the filter (parity-02)"
 if [ "$dry" = 0 ]; then
   [ -f "$REPO/tools/nano-tree/nano_tree.py" ] ||
     die 1 "tools/nano-tree/nano_tree.py is missing (step G0); cannot export the assets"
@@ -432,6 +433,23 @@ if [ "$dry" = 0 ]; then
     die 1 "the ES-DE startup sound could not be fetched (scripts/boot_sound.sh)"
   mkdir -p "$assets/export/nano_xmb/audio"
   cp "$sound" "$assets/export/nano_xmb/audio/esde_boot.mp3"
+  # The game systems list (parity-02): Android's mods/nano-systems.txt through
+  # HEAD's scripts/nano_systems.py --linux, keeping the systems a shipped
+  # emulator definition lists, so a fresh Linux home lists the same systems
+  # as Android minus what Linux cannot run. The catalog and icons are the
+  # export's; the script, the list and the definitions are HEAD's, so the
+  # file follows the commit being built. Installed at
+  # /usr/share/thimsy/system/etc/gammaos/nano_systems.json (assets.list),
+  # which /system/etc links to: Nano's kBundledSystems.
+  git -C "$REPO" archive -o "$assets/systems-src.tar" HEAD \
+    scripts/nano_systems.py mods/nano-systems.txt mods/emulators
+  mkdir -p "$assets/systems-src" "$assets/export/gammaos"
+  tar -xf "$assets/systems-src.tar" -C "$assets/systems-src"
+  "$PY" -I "$assets/systems-src/scripts/nano_systems.py" --linux "$assets/systems-src/mods/emulators" \
+    "$assets/systems-src/mods/nano-systems.txt" "$assets/export/nano_xmb/daijishou" \
+    "$assets/export/nano_xmb/icons_retroarch" - - "$assets/export/gammaos/nano_systems.json" ||
+    die 1 "the game systems list could not be written (scripts/nano_systems.py --linux)"
+  rm -rf "$assets/systems-src" "$assets/systems-src.tar"
   # The licence texts legal-info saves with the package (thimsy-data.mk's
   # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md and NOTICE.
   mkdir -p "$assets/licences"

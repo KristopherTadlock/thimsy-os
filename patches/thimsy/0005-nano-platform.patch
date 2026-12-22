@@ -10134,10 +10134,10 @@ index 00000000000..ef347bf5f20
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
 new file mode 100644
-index 00000000000..337db7f0d8c
+index 00000000000..178f3f81baf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,234 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -10180,6 +10180,7 @@ index 00000000000..337db7f0d8c
 +#include <utils/String16.h>
 +
 +#include "Boot.h"
++#include "NanoMenuUtils.h"   // isQrRomStorageReady, isRaConfigVolumeReady (quickResumeReady)
 +#include "NanoPlatform.h"
 +
 +namespace android {
@@ -10357,6 +10358,12 @@ index 00000000000..337db7f0d8c
 +        auto audioUp = []() { return defaultServiceManager()->checkService(String16("audio")) != nullptr; };
 +        return audioUp();
 +    }
++
++    bool quickResumePreview() override { return true; }
++    bool quickResumeAllowed() override { return true; }
++    bool quickResumeReady(const std::string&) override {
++        return isQrRomStorageReady() && isRaConfigVolumeReady();
++    }
 +};
 +
 +}  // namespace
@@ -10492,10 +10499,10 @@ index 00000000000..f1bd184cf13
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..dbf20ed3dce
+index 00000000000..07aad5f74ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,127 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10607,6 +10614,7 @@ index 00000000000..dbf20ed3dce
 +        case Cap::PerAppPadActions:    // the app in front's rules
 +        case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
 +        case Cap::ControlCenter:       // the overlay on the second panel's surface
++        case Cap::AppOrientation:      // WindowManagerService reads force_orientation
 +            return true;
 +        case Cap::Count:
 +            return false;
@@ -14568,6 +14576,67 @@ index 00000000000..8e83c66bb65
 +std::unique_ptr<nanoplat::Network> createNetwork();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
+new file mode 100644
+index 00000000000..a72aaf3c889
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
+@@ -0,0 +1,55 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's OverlayLaunch (platform/seams/OverlayLaunch.h): Android's behaviour, unchanged.
++
++#include "platform/seams/OverlayLaunch.h"
++
++#include <stdlib.h>
++
++#include <string>
++#include <thread>
++
++#include "NanoLaunch.h"  // isValidPackageName
++#include "platform/seams/Apps.h"
++#include "platform/seams/LaunchWatch.h"
++
++namespace nanoseam {
++namespace overlaylaunch {
++
++Closed closeForSwitch(std::string* /*why*/) { return Closed::Shared; }
++
++bool start(const std::string& /*pkg*/, const std::string& amCmd, std::string* /*why*/) {
++    system(amCmd.c_str());
++    return true;
++}
++
++void giveUp(const std::string& pkg) {
++    if (nanolaunch::isValidPackageName(pkg)) {
++        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
++    }
++}
++
++// The overlay poll's and the worker's comparisons, moved unchanged: system_server's win_drawn_pkg,
++// and the resumed package.
++bool startedDrawn(const std::string& pkg) { return nanoseam::launchwatch::drawn() == pkg; }
++
++bool startedInFront(const std::string& pkg, const std::string& resolvedForeground) {
++    return resolvedForeground == pkg;
++}
++
++}  // namespace overlaylaunch
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
 new file mode 100644
 index 00000000000..a31bab2117d
@@ -15801,6 +15870,101 @@ index 00000000000..37f2c1eb537
 +std::unique_ptr<nanoplat::Settings> createSettings();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp
+new file mode 100644
+index 00000000000..597c809350a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp
+@@ -0,0 +1,89 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's SetupInstall (platform/seams/SetupInstall.h; parity-01): the setup wizard's
++// Android contract as NanoMenuSetupWizard.cpp and NanoMenu.cpp ran it before the seam, moved
++// here unchanged: setup.sh's trigger keys, its log, and the provisioning commands.
++
++#define LOG_TAG "NanoSetupInstall"
++
++#include "platform/seams/SetupInstall.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#include <string>
++
++#include <cutils/properties.h>
++#include <utils/Log.h>
++
++#include "NanoMenuUtils.h"   // isPrimaryStorageReady
++
++namespace nanoseam {
++namespace setupinstall {
++
++void reset() {
++    property_set("persist.gammaos.setupwizard_done", "0");
++    property_set("persist.gammaos.setupwizard_exit_code", "0");
++    property_set("persist.gammaos.setupwizard_run", "0");
++}
++
++bool ready() {
++    char bd[PROPERTY_VALUE_MAX] = {};
++    property_get("sys.boot_completed", bd, "0");
++    return strcmp(bd, "1") == 0 && android::isPrimaryStorageReady();
++}
++
++void start() {
++    // The 0-to-1 edge matches the init trigger that starts setup.sh.
++    property_set("persist.gammaos.setupwizard_run", "0");
++    property_set("persist.gammaos.setupwizard_run", "1");
++}
++
++bool done() {
++    char done[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.gammaos.setupwizard_done", done, "0");
++    return strcmp(done, "1") == 0;
++}
++
++std::string logPath() {
++    return "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
++}
++
++void markProvisioned() {
++    // Order matters: DEVICE_PROVISIONED first (triggers AMS's watchDeviceProvisioning()
++    // ContentObserver, which mirrors it to persist.sys.device_provisioned), then
++    // USER_SETUP_COMPLETE (unblocks permission grants and storage), synchronously so the
++    // framework processes each change before the next one lands.
++    (void)system("settings put global device_provisioned 1 2>/dev/null");
++    (void)system("settings put secure user_setup_complete 1 2>/dev/null");
++    (void)system("settings put secure tv_user_setup_complete 1 2>/dev/null");
++    // Show the OSK even when a controller is misdetected as a hardware keyboard. (The IME
++    // reset and re-select stay in the wizard after this returns: they are the Keyboards
++    // seam's, and selectDefaultIme runs on a thread of its own, so the lock clear below
++    // was never strictly ordered against the re-select.)
++    (void)system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
++    // Disable lockscreen (no swipe to unlock).
++    (void)system("locksettings clear --old \"\" 2>/dev/null");
++}
++
++void markProvisionedEarly() {
++    (void)system("settings put global device_provisioned 1 2>/dev/null &");
++    ALOGI("setup wizard - set device_provisioned=1 at boot_completed");
++}
++
++}  // namespace setupinstall
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ShaderCompile.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ShaderCompile.cpp
 new file mode 100644
 index 00000000000..71f1a51d72e
@@ -18272,6 +18436,83 @@ index 00000000000..fa479754596
 +
 +}  // namespace monitormodes
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
+new file mode 100644
+index 00000000000..0291f02ed1b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
+@@ -0,0 +1,71 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// OverlayLaunch: launching another game/app from the Quick Menu over a running one (parity item 4).
++// The shared sequence (checks, Recently Played, commitLaunch, disc settle, arcade remap, emulator
++// settings sync, fade hold, start watch) stays in NanoMenuOverlay.cpp; only the old game's close,
++// the new one's start and the two facts the start watch judges it by are the platform's.
++//
++//   Android (platform/firmware/OverlayLaunch.cpp): closeForSwitch answers Shared, so the shared
++//     overlayCloseRunningApp runs as before; start is system(amCmd), moved unchanged; giveUp is the
++//     detached apps::forceStop thread overlayLaunchFailed ran; startedDrawn and startedInFront are
++//     the comparisons the shared code made (launchwatch::drawn(), system_server's win_drawn_pkg, and
++//     the resumed package against the target).
++//   Linux (platform/linux/OverlayLaunch.cpp): closeForSwitch asks thimsy-stage `close keep`; once
++//     the stage took it, the held game is let through to its QUIT or SIGTERM (GamePause::stopping:
++//     the hook's gate opens; a gated game reads neither), then `status` is polled until
++//     state=between (Gone). Refused on an error or no stage (nothing was sent to the game, which
++//     stays held); Ended when the stage finishes instead. start is launcher::switchFromHandshake
++//     (amCmd ignored); giveUp sends stage `close now`, so the launch ends and the home starts with
++//     the launch_failed notice. No package is ever drawn or in front on Linux, so the start watch
++//     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
++//     game pid set (the stage clears drawn between games), in front when a game pid is set for the
++//     definition the switch started.
++//   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
++//     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
++//     and records each call; startedDrawn and startedInFront answer as the firmware's, from the
++//     host's property store (win_drawn_pkg), with sys.thimsy.host.overlay_launch_front standing in
++//     for the resumed package, which the host's dumpsys never names.
++//
++// Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, start up to ~5 s);
++// giveUp on the poll thread and does not block; startedDrawn and startedInFront read a few
++// properties and never block (the poll thread while a start is watched, and the worker).
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace overlaylaunch {
++
++enum class Closed {
++    Shared,   // run the shared overlayCloseRunningApp (Android)
++    Gone,     // the old game is gone, the overlay kept (Linux Between)
++    Refused,  // nothing was closed; the old game still runs held
++    Ended,    // the launch/stage ended instead; this process ends with it
++};
++
++Closed closeForSwitch(std::string* why);
++bool start(const std::string& pkg, const std::string& amCmd, std::string* why);
++void giveUp(const std::string& pkg);
++
++// The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's
++// launchReady and startFailed judge them; the rule stays shared): it has drawn its first frame, and
++// it is the one in front. resolvedForeground is the shared overlayResolveForegroundPkg().
++bool startedDrawn(const std::string& pkg);
++bool startedInFront(const std::string& pkg, const std::string& resolvedForeground);
++
++}  // namespace overlaylaunch
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
 index 00000000000..b7effd409f1
@@ -19080,6 +19321,95 @@ index 00000000000..67f1bbdafef
 +void release();
 +
 +}  // namespace secondscreen
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
+new file mode 100644
+index 00000000000..1a1d6e570eb
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
+@@ -0,0 +1,83 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// SetupInstall: the first-boot setup wizard's "Configuring Thimsy..." step and the provisioning
++// marks around it (parity-01, docs/linux/design/parity-01-first-boot-setup.md). The shared wizard
++// (NanoMenuSetupWizard.cpp) waits for ready(), calls start(), tails logPath() and polls done();
++// finishSetupWizard() and the boot_completed handler call markProvisioned() and
++// markProvisionedEarly().
++//
++// Each platform:
++//   Android (platform/firmware/SetupInstall.cpp): GammaOS's setup.sh contract, moved unchanged:
++//     the persist.gammaos.setupwizard_* keys (the 0-to-1 edge on _run starts the setup.sh init
++//     service, which writes _done at its end), readiness as sys.boot_completed plus primary
++//     storage served, setup.sh's log, and the settings/locksettings provisioning commands.
++//   Linux (platform/linux/SetupInstall.cpp): the first-boot work is root's deferred boot work
++//     (D60firstboot: the games drive, the pack-ins, the index), which runs at boot whether or
++//     not the wizard is up. ready() is rcD having begun it (deferred-start), start() only notes
++//     the time, done() is the boot's first drive scan having happened (the signal the drive list
++//     waits for: the session's deferred-done key or rcD's breadcrumb), with no cap but a give-up
++//     300 s after deferred-start (or after start() when rcD never began), the provisioning marks
++//     do nothing (there is no Android provisioning to mark), and the log is D60firstboot's
++//     user-facing step lines.
++//   The host (platform/host/SetupInstall.cpp): ready and done at once, the log at
++//     /run/thimsy/boot/setup.log in the jail (or $NANO_HOST_SETUP_LOG), every call recorded
++//     (FakeSys.h), so a scenario can drive the whole wizard.
++//
++// Threads: reset() and markProvisionedEarly() on the render thread, ready()/start()/done() on
++// the wizard's log thread, markProvisioned() on a worker thread. None blocks except
++// markProvisioned() on Android (its commands run in order, as they did in the wizard).
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace setupinstall {
++
++// Clears any previous run's state before the wizard's installing step (Android: setupwizard_done,
++// _exit_code and _run to 0; Linux: forgets an earlier start(); the host only records the call).
++void reset();
++
++// The platform's first-boot work may be started (Android: boot completed and primary storage
++// served, so setup.sh's /sdcard writes land on the real mount; Linux: rcD has begun the deferred
++// boot work). The wizard waits for this, bounded by its shared 120 s cap, then starts anyway.
++bool ready();
++
++// Starts the install step (Android: the setupwizard_run 0-to-1 edge that fires setup.sh;
++// Linux: nothing, D60firstboot already did the work as root).
++void start();
++
++// The install step has finished (Android: setupwizard_done is 1; Linux: start() has run and the
++// boot's first drive scan has happened, or the deferred boot work is given up on). The wizard
++// polls this with no cap of its own.
++bool done();
++
++// The step log the installing page tails from its start, one user-facing line per step; ""
++// when there is none to tail.
++std::string logPath();
++
++// Marks the device provisioned at the wizard's finish (Android: the settings and locksettings
++// commands, in their old order; Linux: nothing, setup_done is Nano's own mark). May block:
++// worker thread only.
++void markProvisioned();
++
++// The early provisioning mark while the wizard is still up (Android: device_provisioned=1 in
++// the background at boot_completed, so framework services initialize; Linux: nothing). The
++// shared dp_wizard marker beside it stays in the wizard's code on both builds.
++void markProvisionedEarly();
++
++}  // namespace setupinstall
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ShaderCompile.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ShaderCompile.h
 new file mode 100644

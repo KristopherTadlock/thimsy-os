@@ -82,12 +82,13 @@ class TestSourceLock(util.TestCase):
     def test_writes_every_linux_core(self):
         self.assertEqual(self.run_main(), 0)
         rows = self.rows()
-        self.assertEqual(sorted(rows), sorted(cs.LINUX_CORES))
+        self.assertEqual(sorted(rows), sorted(set(cs.LINUX_CORES) - cs.LINUX_PINNED))
         self.assertEqual(rows["snes9x"], ("https://github.com/libretro/snes9x", "short:abc1234",
                                           "snes9x_libretro_android.so.zip@" + self.snes_sha))
         self.assertEqual(rows["mgba"][1], "pending:not-in-cache")
         self.assertEqual(rows["fake08"][1], "pending:bundled")
-        self.assertEqual(rows["melondsds"][1], "pending:not-in-android-build")
+        self.assertEqual(rows["yabasanshiro"][1], "pending:not-in-android-build")
+        self.assertNotIn("melondsds", rows)   # Linux-pinned: no line (CU-PARITY03-4)
         self.assertEqual(rows["flycast"][1], "pending:not-in-lock")
         with open(self.out, encoding="utf-8") as f:
             text = f.read()
@@ -103,6 +104,21 @@ class TestSourceLock(util.TestCase):
             f.write(text)
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.rows()["snes9x"][1], full)
+
+    def test_a_commit_chosen_by_hand_for_a_bundled_core_is_kept(self):
+        # Batch parity-1: fake08 is the base image's bundled core on Android, so no binary names
+        # its commit; the one chosen by hand (the branch head at the nightlies' hour, written
+        # with an "~at:" source) stays while Android's lock still bundles it.
+        full = "8" * 40
+        self.assertEqual(self.run_main(), 0)
+        with open(self.out, encoding="utf-8") as f:
+            text = f.read()
+        text = text.replace("pending:bundled", full).replace(
+            "fake08_libretro_android.so.zip@bundled", "fake08_libretro_android.so.zip@bundled~at:2026-12-05T05:00:00Z")
+        with open(self.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.rows()["fake08"][1:], (full, "fake08_libretro_android.so.zip@bundled~at:2026-12-05T05:00:00Z"))
 
     def test_drops_a_commit_whose_source_changed(self):
         self.assertEqual(self.run_main(), 0)
@@ -163,7 +179,7 @@ class TestSourceLock(util.TestCase):
         # BUILD-2: no binary in the cache, so the commit is the head of the branch the buildbot
         # builds at the hour the nightly was built; SameBoy's branch is upstream's libretro one.
         self.add_lock_line("sameboy_libretro_android.so.zip  %s  https://example.invalid/g.zip" % ("1" * 64))
-        calls = self.run_at("mgba", "sameboy", "snes9x", "fake08", "melondsds")
+        calls = self.run_at("mgba", "sameboy", "snes9x", "fake08", "yabasanshiro")
         self.assertEqual(calls, [
             ("https://github.com/libretro/mgba", None, "2026-12-05T05:00:00Z"),
             ("https://github.com/LIJI32/SameBoy", "libretro", "2026-12-05T05:00:00Z"),
@@ -175,7 +191,8 @@ class TestSourceLock(util.TestCase):
         # Read from the binary, bundled, or not Android's: never looked up by time.
         self.assertEqual(rows["snes9x"][1], "short:abc1234")
         self.assertEqual(rows["fake08"][1], "pending:bundled")
-        self.assertEqual(rows["melondsds"][1], "pending:not-in-android-build")
+        self.assertEqual(rows["yabasanshiro"][1], "pending:not-in-android-build")
+        self.assertNotIn("melondsds", rows)   # Linux-pinned: never in the lock
         # Only the cores named: a5200 stays pending.
         self.assertEqual(rows["bsnes"][1], "pending:not-in-lock")
 
@@ -267,4 +284,4 @@ class TestRealCache(util.TestCase):
         out = self.path("src.lock")
         self.assertEqual(quiet_main(["--cache", util.TEST_CACHE, "--out", out]), 0)
         rows = cs.read_src_lock(out)
-        self.assertEqual(sorted(rows), sorted(cs.LINUX_CORES))
+        self.assertEqual(sorted(rows), sorted(set(cs.LINUX_CORES) - cs.LINUX_PINNED))

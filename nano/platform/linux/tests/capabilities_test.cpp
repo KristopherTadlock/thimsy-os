@@ -73,12 +73,21 @@ class CapabilityRulesTest : public ::testing::Test {
 };
 
 TEST_F(CapabilityRulesTest, MarkerFiles) {
+    // The rows of parity plan item 6 follow these markers: Quick Resume, Keep Running in
+    // Background, the browser and per-app Screen Orientation show only with their backend's.
     EXPECT_FALSE(nanolinux::caps::create()->has(Cap::QuickResume));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::WebBrowser));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::AppOrientation));
     ASSERT_TRUE(touch(features + "/quick-resume"));
     ASSERT_TRUE(touch(features + "/keep-running"));
+    ASSERT_TRUE(touch(features + "/web-browser"));
+    ASSERT_TRUE(touch(features + "/app-orientation"));
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_TRUE(caps->has(Cap::QuickResume));
     EXPECT_TRUE(caps->has(Cap::KeepRunning));
+    EXPECT_TRUE(caps->has(Cap::WebBrowser));
+    EXPECT_TRUE(caps->has(Cap::AppOrientation));
     EXPECT_FALSE(caps->has(Cap::BluetoothAudio));   // its own marker
     // Read once, when made: a marker installed later needs a new object (a new image).
     ASSERT_TRUE(touch(features + "/bluetooth-audio"));

@@ -45,6 +45,8 @@ class Ladder {
     Acts mainExited(Ms now);
     // The cgroup emptied (or, with no cgroup, the main process ended): the ladder is over.
     void finished();
+    // A switch's next game: idle again, with its own graceful step.
+    void reset(bool retroarchStdin) { retroarchStdin_ = retroarchStdin; step_ = Step::Idle; deadline_ = kNever; }
 
     Acts onTick(Ms now);
     Ms nextDeadline() const { return deadline_; }

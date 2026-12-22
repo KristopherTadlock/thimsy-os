@@ -117,6 +117,15 @@ extern const char kAppendFile[];
 // rotation, whose emulator turns its own picture (W40-D2e).
 extern const char kSdlRotateVar[];
 extern const char kAutoconfigDir[];
+// Quick Resume (parity-07; docs/linux/DECISIONS.md CU-QUICK-RESUME): Game Settings > Quick Resume;
+// the one-shot flag the boot resume writes before its hand-off (read and cleared by the launch it
+// starts, which alone gets savestate_auto_load); the session's record that the last close saved the
+// game (cleared at every launch, refused ones included); and whether this launch auto-saves ("1" or
+// "0", written as it starts, read by the session's record; linux/docs/session.md).
+extern const char kQuickResumeKey[];
+extern const char kLaunchResumeKey[];
+extern const char kQrClosedKey[];
+extern const char kLaunchAutosaveKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
 // Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
 // Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
@@ -155,9 +164,18 @@ struct Options {
     // Sends a thimsy-session request; empty: controlkeys::sessionRequest (the one sequence every
     // request of Nano's shares).
     std::function<void(const std::string& verb)> sessionRequest;
+    // switchFromHandshake's answer wait: sends verb, true on "<seq>:ok". Empty: with sessionRequest
+    // set (tests) it is called and taken as ok; else the real request/done keys are watched.
+    std::function<bool(const std::string& verb, std::string* error)> sessionRequestAndWait;
+    // One stage.sock verb for a failed switch ("close"); empty: GamePause's sendStageVerb.
+    std::function<bool(const std::string& verb)> stageVerb;
+    std::string stagePath;  // "" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock
     // The lock every provisioning run takes before it writes an emulator's settings ("": the
     // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
     std::string provisionLock;
+    // Whether the platform can Quick Resume (parity-07); empty: the installed platform's
+    // Cap::QuickResume.
+    std::function<bool()> quickResumeCap;
 };
 
 // RetroArch's Android package: a package launch of it, or of no package (launch_app "", which Nano
@@ -267,6 +285,8 @@ struct LaunchPlan {
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
     bool retroarch = false;           // RetroArch: the append config is written
+    bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
+    bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
     std::string rom;                  // the content ("" for none)
     std::string system;               // the ROM folder's system id
     std::string core;                 // RetroArch's core name ("snes9x"), else ""
@@ -279,6 +299,8 @@ struct PlanContext {
     std::string appendPath;           // {append}: <runDir>/ra-append.cfg
     std::string cardRoot;             // {card}: the card in use, "" for none
     android::nanoemudefs::DeviceFacts facts;
+    bool quickResume = false;         // parity-07: mQuickResumeEnabled, as the Launcher read it
+    bool resumeLoad = false;          // parity-07: sys.thimsy.launch.resume was 1 (one-shot)
 };
 
 // The launch for `request`:
@@ -432,6 +454,10 @@ class LinuxLauncher : public nanoplat::Launcher {
     virtual Leave startAndLeave(int* pid, std::string* error) = 0;
     // How this launcher starts a launch (Options::start with Auto resolved).
     virtual Start start() const = 0;
+    // Parity item 4: start the committed launch as the running launch's next game (the overlay
+    // worker, after close keep). launch() + prepareRun + launch.json as handOff, but "next" and
+    // wait for its answer; any failure sends stage "close" and returns false.
+    virtual bool switchFromHandshake(std::string* error) = 0;
 };
 
 // `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
@@ -444,6 +470,8 @@ LinuxLauncher* linuxLauncher();
 // commit(); else LinuxLauncher::requestFor, then launch(); a launch that can't be queued is logged.
 // Either way kAppLaunchedKey is then "1" (Nano's launch site ends the menu, and Nano exits).
 void launchFromHandshake(const controlkeys::LaunchRequest& handshake);
+// The installed launcher's switchFromHandshake; false when it is not Linux's.
+bool switchFromHandshake(std::string* error);
 
 // Polls `launcher` every pollMs until its child has ended; the child's end, or nullopt when there
 // was no child.
