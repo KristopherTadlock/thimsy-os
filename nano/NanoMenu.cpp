@@ -414,14 +414,15 @@ void NanoMenu::monitorOutputTick() {
     mMonitorFresh = false;
 }
 
-// A start that fails (no EGL, no display from SurfaceFlinger) leaves the process up with no render loop:
-// main() sits in joinThreadPool: a black screen until a reboot. The USB-C thread readyToRunSetup may have
-// started would also keep the USB-C lock, and the other Nano could not take the USB port, MTP and the
-// dock over. Such a start ends the process instead (init starts it again).
+// A start that fails (no EGL, no display from SurfaceFlinger) would leave the process up with no render
+// loop, main() sitting in joinThreadPool with the display and, once readyToRunSetup's USB-C thread runs,
+// the USB-C lock: the other Nano could not take the USB port, MTP and the dock over. Such a start ends the
+// process instead. Init starts the overlay again, and Linux's session the home; Android's home is a oneshot
+// service and stays down until something starts it.
 status_t NanoMenu::readyToRun() {
     const status_t r = readyToRunSetup();
     if (r != NO_ERROR) {
-        ALOGE("NanoMenu: start failed (%d); exiting so init starts Nano again", (int)r);
+        ALOGE("NanoMenu: start failed (%d); exiting", (int)r);
         _exit(1);
     }
     return r;
