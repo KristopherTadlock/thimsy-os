@@ -118,6 +118,9 @@ THIMSY_FFMPEG_CONF_OPTS += \
 	--enable-muxer=null \
 	$(addprefix --enable-encoder=,wrapped_avframe pcm_s16le) \
 	--enable-protocol=pipe
+else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)
+# The browser's gst-libav does not configure without libavfilter.
+THIMSY_FFMPEG_CONF_OPTS += --disable-programs --enable-avfilter
 else
 THIMSY_FFMPEG_CONF_OPTS += --disable-programs --disable-avfilter
 endif
