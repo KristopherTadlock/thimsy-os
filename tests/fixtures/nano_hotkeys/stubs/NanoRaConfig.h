@@ -46,6 +46,7 @@ inline int raMakeDirLike(const std::string& path) {
     if (stat(path.c_str(), &st) == 0) return S_ISDIR(st.st_mode) ? 0 : ENOTDIR;
     return mkdir(path.c_str(), 0771) == 0 ? 0 : errno;
 }
+inline int raEditFile(const std::string&, const std::function<bool(std::string*)>&) { return ENOENT; }
 inline int raReplaceFile(const std::string& path, const std::string& text,
                          const std::function<bool(bool exists, const std::string& current)>& may) {
     struct stat st;

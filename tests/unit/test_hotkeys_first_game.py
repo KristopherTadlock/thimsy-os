@@ -223,7 +223,7 @@ class Wiring(util.TestCase):
                       "raLaunchConfigNow"):
             self.assertNotIn(heavy, fn)
         self.assertIn('inline constexpr const char* kAppDataRoot = "/data/data/";', shipped("NanoHotkeys.h"))
-        self.assertIn("int waitMs = 500;", shipped("NanoHotkeys.h"))
+        self.assertIn("int waitMs = 1000;", shipped("NanoHotkeys.h"))
         wrap = function(src, "void provisionBeforeLaunch(const std::string& pkg, bool kept) {")
         self.assertIn("in.running = runningPackages;", wrap)
         self.assertIn("in.state = provisionState;", wrap)

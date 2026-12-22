@@ -135,8 +135,8 @@ class LaunchPathsWriteTheSession(unittest.TestCase):
         ack = function_text(self.input_cpp, "void NanoMenu::appSessionAckThenFire(")
         self.assertIn("std::thread(", ack)
         self.assertLess(ack.index("std::thread("), ack.index("appSessionWait("))
-        # No gammapad to answer (slots_gen never published): nothing is waited for.
-        self.assertLess(ack.index("kSlotsGenProp"), ack.index("std::thread("))
+        # No gammapad to answer: nothing is waited for (test_padmerge56_fix_r7_nano runs it).
+        self.assertLess(ack.index("!appSessionAnswered()"), ack.index("std::thread("))
         # The held start is released by whichever comes first: the worker, the exit, the end of the loop.
         # (pollInput's exit branch, right before it asks the loop to end.)
         exit_branch = self.input_cpp.split("fireHeldLaunchTrigger();   // review X1: a start still waiting", 1)[1][:200]
