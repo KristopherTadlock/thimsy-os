@@ -1128,7 +1128,8 @@ std::string raJoin(const std::vector<std::string>& v) {
     return out;
 }
 
-// RetroArch has a process (running, or still closing). Read from /proc, no program run.
+// RetroArch has a process (running, or still closing): the Android app's, or Linux's program.
+// Read from /proc, no program run.
 bool raProcessRunning() {
     DIR* d = opendir("/proc");
     if (!d) return false;
@@ -1147,6 +1148,8 @@ bool raProcessRunning() {
         if (n <= 0) continue;
         static const char kPkg[] = "com.retroarch.aarch64";   // "<package>" or "<package>:<process>"
         found = strncmp(cmd, kPkg, sizeof(kPkg) - 1) == 0 && (cmd[sizeof(kPkg) - 1] == '\0' || cmd[sizeof(kPkg) - 1] == ':');
+        const char* slash = strrchr(cmd, '/');   // cmd ends at the program's own name
+        found = found || strcmp(slash ? slash + 1 : cmd, "retroarch") == 0;
     }
     closedir(d);
     return found;

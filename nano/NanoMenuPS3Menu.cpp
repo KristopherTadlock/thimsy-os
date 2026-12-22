@@ -38,6 +38,7 @@
 #include "NanoVideo.h"
 #include "NanoMenuPS3Globe.h"
 #include "NanoMenuPS3Data.h"
+#include "NanoAtomicFile.h"  // saving nano_categories.json
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
 #include "NanoOrientToken.h" // orienttoken::targetPackage: the row over a ROM game (parity item 20)
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
@@ -1767,27 +1768,8 @@ void NanoMenu::saveCatOrder() {
     std::string text = njson::serialize(root, true);
 
     const std::string path = catOrderPath();
-    // This process's own name: the home and the overlay may save at the same moment.
-    const std::string tmp = path + ".tmp" + std::to_string(getpid());
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        ALOGW("NanoMenu: cannot write %s (errno %d)", tmp.c_str(), errno);
-        settingNotSaved(std::string());
-        return;
-    }
-    size_t off = 0;
-    bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w < 0 && errno == EINTR) continue;
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
-    }
-    if (fsync(fd) != 0) ok = false;
-    if (close(fd) != 0) ok = false;
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+    if (!atomicfile::writeFile(path, text)) {
         ALOGW("NanoMenu: saving nano_categories.json failed (errno %d)", errno);
-        unlink(tmp.c_str());
         settingNotSaved(std::string());
         return;
     }

@@ -251,8 +251,9 @@ void NanoMenu::buildSettingsTree() {
              "15000:15 seconds,30000:30 seconds,60000:1 minute,"
              "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
              "1800000:30 minutes,-1:Never");
-      b.toggle("dark_theme", "Dark Theme",
-               SettingSource::kSecure, "ui_night_mode", "2");
+      // A list, as the XMB row: Android's values are 1 (off) and 2 (on), not a toggle's 0 and 1.
+      b.list("dark_theme", "Dark Theme",
+             SettingSource::kSecure, "ui_night_mode", "1", "1:Off,2:On");
       // Screen Orientation is the single control for accelerometer_rotation (its
       // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
       // controls on the same key desync (Auto-Rotate On silently overrides a fixed
@@ -644,7 +645,7 @@ void NanoMenu::buildSettingsTree() {
         b.text("rgb_brightness", "LED Brightness",
                SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
         b.toggle("rgb_scale", "Scale with Display Brightness",
-                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "false");
+                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
         b.toggle("rgb_fade", "Fade Enable",
                  SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
         b.text("rgb_fade_fps", "Fade FPS",

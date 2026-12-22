@@ -1366,6 +1366,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:libpng:png.h",
     "nano:NanoArcadeRemap.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoCloseLabel.h",
@@ -6201,6 +6202,13 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoAtomicFile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAtomicFile.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoBidi_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10325,6 +10333,12 @@
    "needs": {}
   },
   "test/unit/NanoArcadeRemap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoAtomicFile_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
