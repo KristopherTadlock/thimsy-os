@@ -30,13 +30,22 @@ for v in 2 3; do P=/opt/t/probe$v
   t "SDL$v no Vulkan driver" 'RESULT vulkan=1 gles=0|RESULT vulkan=2 gles=0' VK_DRIVER_FILES=/nonexistent.json $P 5
   t "SDL$v no Vulkan loader" 'RESULT vulkan=2 gles=0' SDL_VULKAN_LIBRARY=/nonexistent.so $P 5
 done
-echo "== valgrind"
-for o in g vg gvgvg; do for v in 2 3; do
-  LP_NATIVE_VECTOR_WIDTH=128 LVP_TEST_ANY_CARD=1 PROBE_ORDER=$o timeout 900 valgrind --error-exitcode=77 --num-callers=30 --error-limit=no --undef-value-errors=no /opt/t/probe$v 3 > /tmp/o 2>&1; echo "valgrind SDL$v $o: exit $?, $(grep 'ERROR SUMMARY' /tmp/o)"
-  grep -v MESA-LOADER /tmp/o | grep -A45 -m3 'Invalid \|Process terminating' | head -140
-done; done
-echo "== how often each order crashes, of 40"
-for o in ggggggggggg vvvvv gvgvgvgvgvg; do for v in 2 3; do n=0; for i in $(seq 1 40); do
-  LVP_TEST_ANY_CARD=1 PROBE_ORDER=$o timeout 100 /opt/t/probe$v 7 > /tmp/o 2>&1; [ $? -ge 128 ] && n=$((n+1))
-done; echo "SDL$v $o: $n crashes"; done; done
+vg() { # name, SDL version, then env
+  local n=$1 v=$2; shift 2
+  env LP_NATIVE_VECTOR_WIDTH=128 LVP_TEST_ANY_CARD=1 "$@" timeout 600 valgrind --error-exitcode=77 --num-callers=30 --error-limit=no --undef-value-errors=no /opt/t/probe$v 3 > /tmp/o 2>&1; local rc=$?
+  echo "valgrind SDL$v $n: exit $rc, $(grep 'ERROR SUMMARY' /tmp/o)"; [ $rc = 0 ] || { bad=1; grep -v MESA-LOADER /tmp/o | grep -A45 -m3 'Invalid \|Process terminating' | head -100; }
+}
+many() { # name, SDL version, then env
+  local n=$1 v=$2 c=0 h=0 o=0 i rc; shift 2
+  for i in $(seq 1 25); do env LVP_TEST_ANY_CARD=1 "$@" timeout 40 /opt/t/probe$v 7 > /tmp/o 2>&1; rc=$?; if [ $rc = 124 ]; then h=$((h+1)); elif [ $rc -ge 128 ]; then c=$((c+1)); elif [ $rc != 0 ]; then o=$((o+1)); fi; done 2>/dev/null
+  echo "runs SDL$v $n: 25, crashed $c, hung $h, failed $o"; [ $((c+h+o)) = 0 ] || bad=1
+}
+for v in 2 3; do
+  vg "ggg" $v PROBE_ORDER=ggg; vg "gvgvg" $v PROBE_ORDER=gvgvg
+  vg "ggg turned" $v PROBE_ORDER=ggg THIMSY_PANEL_ROTATION=90
+  many "eleven GLES windows" $v PROBE_ORDER=ggggggggggg; many "GLES and Vulkan in turn" $v PROBE_ORDER=gvgvgvgvgvg
+  many "GLES windows, turned" $v PROBE_ORDER=ggggg THIMSY_PANEL_ROTATION=90
+done
+vg "ggg legacy KMS" 3 PROBE_ORDER=ggg SDL_KMSDRM_ATOMIC=0; vg "gvgvg legacy KMS" 3 PROBE_ORDER=gvgvg SDL_KMSDRM_ATOMIC=0
+many "eleven GLES windows, legacy KMS" 3 PROBE_ORDER=ggggggggggg SDL_KMSDRM_ATOMIC=0
 exit $bad
