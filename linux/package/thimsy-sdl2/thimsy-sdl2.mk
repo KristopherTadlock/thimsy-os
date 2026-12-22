@@ -78,6 +78,8 @@ THIMSY_SDL2_POST_PATCH_HOOKS += THIMSY_SDL2_APPLY_THIMSY_PATCHES
 # VK_KHR_display: Joey64's parallel-RDP, D11's amendment CU-JOEY64-LINUX-9).
 # SDL 2 has no Vulkan SDL_Renderer, so SDL_Renderer still picks only the GLES
 # one the patches turn, and SDL opens the loader at run time: no DT_NEEDED.
+# SDL_RPATH off, as Buildroot's own sdl2: on, SDL's pkg-config file tells every
+# program linked to SDL to look in the build's staging folder at run time.
 THIMSY_SDL2_THIMSY_CFLAGS = -DSDL_THIMSY=1
 THIMSY_SDL2_THIMSY_LDFLAGS = -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,--pop-state
 THIMSY_SDL2_SDL_OPTS = \
@@ -105,6 +107,7 @@ THIMSY_SDL2_SDL_OPTS = \
 	-DSDL_SNDIO=OFF \
 	-DSDL_OSS=OFF \
 	-DSDL_ALSA=$(if $(BR2_PACKAGE_ALSA_LIB),ON,OFF) \
+	-DSDL_RPATH=OFF \
 	-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_LIBUDEV),ON,OFF)
 THIMSY_SDL2_CONF_OPTS = \
 	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) $(THIMSY_SDL2_THIMSY_CFLAGS)" \

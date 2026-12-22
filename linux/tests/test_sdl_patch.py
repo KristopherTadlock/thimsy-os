@@ -470,6 +470,13 @@ class OutOfSourceTest(unittest.TestCase):
             var = pkg.upper().replace("-", "_") + "_SUPPORTS_IN_SOURCE_BUILD"
             self.assertRegex(mk, r"(?m)^%s = NO$" % var, pkg)
 
+    def test_no_run_path_to_the_build_folder(self):
+        # SDL_RPATH (on by default) puts -Wl,-rpath,<staging>/usr/lib in sdl2.pc and
+        # sdl3.pc: SeedlessDS came out of the first build with that RUNPATH.
+        for pkg in ("thimsy-sdl2", "thimsy-sdl3"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertRegex(mk, r"(?m)^\t-DSDL_RPATH=OFF \\$", pkg)
+
 
 class FragmentTest(unittest.TestCase):
     def test_every_tier_and_no_buildroot_sdl2(self):
