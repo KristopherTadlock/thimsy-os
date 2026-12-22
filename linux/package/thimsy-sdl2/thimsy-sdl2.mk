@@ -31,6 +31,8 @@ THIMSY_SDL2_LICENSE_FILES = LICENSE.txt
 THIMSY_SDL2_CPE_ID_VENDOR = libsdl
 THIMSY_SDL2_CPE_ID_PRODUCT = simple_directmedia_layer
 THIMSY_SDL2_INSTALL_STAGING = YES
+# SDL 2's CMakeLists.txt stops an in-tree build, which is Buildroot's default.
+THIMSY_SDL2_SUPPORTS_IN_SOURCE_BUILD = NO
 
 ifeq ($(BR2_PACKAGE_THIMSY_SDL2_COMPAT),y)
 

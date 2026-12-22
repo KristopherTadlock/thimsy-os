@@ -440,6 +440,12 @@ class CommittedRecipes(unittest.TestCase):
             mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertIn(tag + " tag's commit", mk, pkg)
 
+    def test_sdl2_builds_outside_its_source(self):
+        # SDL 2's CMakeLists.txt stops an in-tree build, Buildroot's default for a CMake package (the
+        # first real build of the recipe, GitHub Actions, 2026-12-22).
+        r = lp.Recipe(LINUX / "package/thimsy-sdl2/thimsy-sdl2.mk")
+        self.assertEqual(r.vars["THIMSY_SDL2_SUPPORTS_IN_SOURCE_BUILD"], "NO")
+
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
         # at (its recipe says which and when), not to a tag: the exact
