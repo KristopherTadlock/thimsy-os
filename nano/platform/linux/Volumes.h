@@ -170,11 +170,11 @@ struct VolumesOptions {
     std::function<bool(const std::string& path)> isMount;
     // rcD's breadcrumbs (BootMarks.h's DeferredMarks), and the seconds since boot they are stamped with: by
     // default CLOCK_BOOTTIME, the clock /proc/uptime shows. Tests replace both.
-    std::string bootMarksDir = "/run/thimsy/boot";
+    std::string bootMarksDir = thimsy::bootmarks::kDir;
     std::function<double()> uptime;
     // The session's deferred-done key (DeferredMarks' sessionDone), read through the property
     // store by default. Tests replace it.
-    std::string deferredDoneKey = "sys.thimsy.boot.deferred_done";
+    std::string deferredDoneKey = thimsy::bootmarks::kDeferredDoneKey;
     std::function<bool()> sessionDeferredDone;
 };
 

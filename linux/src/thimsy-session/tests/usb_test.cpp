@@ -6,7 +6,8 @@
 // a bind; the UDC's state makes it connected; drives that come and go while connected are bound and
 // told to the responder, a full queue is tried again; unplug, the responder's end, sleep and
 // usb:transfer:on; an eject that lets the slot go first, or finds it busy; a connection a session
-// before left, adopted.
+// before left, adopted; a gadget that is not there yet, looked for a while and at each event.
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <memory>
@@ -134,6 +135,17 @@ struct UsbRig : Rig {
         mod = m.get();
         start(std::move(m));
     }
+    // The module on a board whose controller is not there yet (`udc` false: the port in host role, a
+    // late probe) or whose gadget cannot be made yet (`prepare` false).
+    void startUnsupported(bool udc = false, bool prepare = true) {
+        svc.setDevice(kArc);
+        std::unique_ptr<FakeUsbIo> owned(new FakeUsbIo(&svc));
+        owned->udcPresent = udc;
+        owned->prepareOk = prepare;
+        io = owned.get();
+        start(std::unique_ptr<Module>(new UsbModule(std::move(owned))));
+        ASSERT_EQ(key(usb::kSupportedKey), "0");
+    }
     std::string key(const char* k) { return svc.store().get(k); }
     void volumes(const std::string& list) {
         svc.write(usb::kVolumesJson, "{\"version\":1,\"volumes\":[" + list + "]}");
@@ -237,6 +249,99 @@ TEST(UsbModule, ALateUdcBecomesSupportedOnTheRetryTimer) {
     EXPECT_EQ(r.key(usb::kSupportedKey), "0");   // not yet: no busy retry
     r.advance(1);
     EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+}
+
+// The other moments the decision is made again. None of these moves the clock, so the retry timer is
+// not what makes them pass.
+TEST(UsbModule, ALateUdcBecomesSupportedOnNanosRequest) {
+    UsbRig r;
+    r.startUnsupported();
+    EXPECT_EQ(r.ask("1:usb:transfer:on"), "error:unsupported");
+    r.io->udcPresent = true;
+    EXPECT_EQ(r.ask("2:usb:transfer:on"), "ok");
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+}
+
+TEST(UsbModule, ALateUdcBecomesSupportedOnNanosFirstFrame) {
+    UsbRig r;
+    r.startUnsupported();
+    r.io->udcPresent = true;
+    r.volumes(vol("9602-C755", "sd", true));   // not a moment of its own: it comes often at boot
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");
+    r.setKey(usb::kFirstFrameKey, "1");
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+    // The frame also made the connection ready: a computer gets one, with the drive already read.
+    r.cable("USB=1\nSDP=1\n");
+    EXPECT_EQ(r.svc.spawned.size(), 1u);
+    EXPECT_TRUE(r.io->count("bindslot 0 /storage/9602-C755"));
+}
+
+TEST(UsbModule, ALateUdcBecomesSupportedOnTheWake) {
+    UsbRig r;
+    r.startUnsupported();
+    r.io->udcPresent = true;
+    r.sleepSteps(SleepPhase::PreSuspend);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+}
+
+// CU-GROUP-W40-2: the timer looks for a minute after the start or an event, then the module costs
+// nothing until the next event; a controller that comes later sends one.
+TEST(UsbModule, AnAbsentUdcIsLookedForAMinuteThenWaitedFor) {
+    UsbRig r;
+    r.startUnsupported();
+    for (int i = 0; i < usb::kSupportedRetries; ++i) {
+        ASSERT_NE(r.host->nextDeadline(), kNever) << i;
+        r.advance(usb::kSupportedRetryMs);
+    }
+    EXPECT_EQ(r.host->nextDeadline(), kNever);
+    r.io->udcPresent = true;
+    r.advance(usb::kSupportedRetryMs * 10);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");
+    Uevent ev;
+    ev.action = "add";
+    ev.subsystem = "udc";
+    r.host->uevent(ev);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+}
+
+TEST(UsbModule, AnEventOpensANewMinuteOfLooks) {
+    UsbRig r;
+    r.startUnsupported(true, false);
+    r.advance(usb::kSupportedRetryMs);
+    for (int i = 0; i < usb::kSupportedRetries; ++i) r.advance(usb::kSupportedRetryMs);
+    ASSERT_EQ(r.host->nextDeadline(), kNever);
+    EXPECT_EQ(r.ask("1:usb:transfer:on"), "error:unsupported");
+    r.io->prepareOk = true;   // the gadget can be made a moment after the request: no uevent says so
+    EXPECT_NE(r.host->nextDeadline(), kNever);
+    r.advance(usb::kSupportedRetryMs);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+}
+
+// A look that finds nothing new writes nothing: each write wakes every reader of the props folder.
+TEST(UsbModule, ALookThatFindsNothingNewWritesNoKey) {
+    UsbRig r;
+    r.startUnsupported();
+    const std::string file = r.svc.root() + "/run/thimsy/props/" + usb::kSupportedKey;
+    struct stat before, after;
+    ASSERT_EQ(stat(file.c_str(), &before), 0);
+    r.advance(usb::kSupportedRetryMs);
+    ASSERT_EQ(stat(file.c_str(), &after), 0);
+    EXPECT_EQ(before.st_ino, after.st_ino);   // a write is a new file renamed over the old one
+}
+
+// USB Debugging turned on while there is no gadget: kept for when there is one, and the timer that
+// looks for it stays armed (run() would find no deadline and cancel it).
+TEST(UsbModule, UsbDebuggingWhileUnsupportedKeepsTheLooks) {
+    UsbRig r;
+    r.startUnsupported();
+    r.setKey(usb::kDebugKey, "1");
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "off");
+    r.io->udcPresent = true;
+    r.advance(usb::kSupportedRetryMs);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "waiting");
 }
 
 TEST(UsbModule, NoGadgetBlockIsNotRetried) {

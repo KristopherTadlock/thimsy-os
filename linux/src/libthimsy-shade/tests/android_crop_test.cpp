@@ -3,7 +3,7 @@
 //
 // Android's own crop factors held to tests/fixtures/crop_scale_cases.txt (make check-crop). The
 // Makefile extracts frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
-// and the ThimsyShaderTarget.h it includes from patches/thimsy/0001-thimsy.patch (header-only; they
+// and the ThimsyShaderTarget.h it includes from the Thimsy patch series (patches/thimsy/series; header-only; they
 // need only the standard library and android-base/properties.h, stubbed in tests/android_stub/) and
 // compiles this file against them, so gammaCropScale itself, not a transcription, must give each
 // row. The shared nano/shade pg_crop_scale, which the pixel grid's planning uses on Linux

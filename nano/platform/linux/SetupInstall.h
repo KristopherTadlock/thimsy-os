@@ -33,17 +33,19 @@
 #include <functional>
 #include <string>
 
+#include <thimsy/boot_marks.h>
+
 namespace nanolinux {
 
 struct SetupInstallOptions {
     // rcD's breadcrumbs and D60firstboot's step log (setup.log) beside them.
-    std::string bootDir = "/run/thimsy/boot";
+    std::string bootDir = thimsy::bootmarks::kDir;
     // The seconds since boot the breadcrumbs are stamped with: by default BootMarks.h's
     // bootSeconds (CLOCK_BOOTTIME). Tests replace it.
     std::function<double()> uptime;
     // The session's deferred-done key (DeferredMarks' sessionDone), read through the property
     // store by default ("1" is done). Tests replace it.
-    std::string deferredDoneKey = "sys.thimsy.boot.deferred_done";
+    std::string deferredDoneKey = thimsy::bootmarks::kDeferredDoneKey;
     std::function<bool()> sessionDeferredDone;
 };
 

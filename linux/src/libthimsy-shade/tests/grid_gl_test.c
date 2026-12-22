@@ -4,7 +4,7 @@
  * The pixel grid's GPU passes (src/gl/grid_gl.c) on Mesa's llvmpipe, against Android's C++ reference
  * (make check-gl; the GL half of test 12.9, TODO "Pixel grid, left from W37-shade"). The Makefile
  * builds tests/fixtures/pixel_grid/dump_reference.cpp with ThimsyPixelGrid.cpp taken from
- * patches/thimsy/0001-thimsy.patch (nano-144's, with 3ba12d96's grids under 1.5 texels per pixel),
+ * the Thimsy patch series, patches/thimsy/series (nano-144's, with 3ba12d96's grids under 1.5 texels per pixel),
  * runs it in THIMSY_GRID_DUMPS, and this test reads the five cases it writes (case_bilinear,
  * case_nearest, case_fine, case_mixed, case_vonly): the frame, Pass A's profiles and raw lines, the
  * plan, Pass B's native image (from the tap tables in case_fine and case_mixed).

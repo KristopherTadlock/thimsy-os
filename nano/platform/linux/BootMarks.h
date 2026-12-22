@@ -30,6 +30,8 @@
 
 #include <string>
 
+#include <thimsy/boot_marks.h>
+
 namespace nanolinux {
 
 struct DeferredMarks {
@@ -41,8 +43,9 @@ struct DeferredMarks {
 };
 
 // How long after deferred-start a missing deferred-done is waited for: an rcD that was killed, or
-// hangs in a script, must not hold the drive list or the setup wizard up for the whole boot.
-constexpr double kDeferredGiveUpSec = 300;
+// hangs in a script, must not hold the drive list or the setup wizard up for the whole boot. The
+// session gives its key up by the same number (libthimsy's thimsy/boot_marks.h).
+using thimsy::bootmarks::kDeferredGiveUpSec;
 
 // The seconds since boot: CLOCK_BOOTTIME, the clock /proc/uptime shows and the breadcrumbs are
 // stamped with; 0 when it cannot be read.
@@ -61,9 +64,9 @@ inline DeferredMarks readDeferredMarks(const std::string& dir, double now, bool 
     struct stat st;
     m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     if (!m.folder) return m;
-    m.done = access((dir + "/deferred-done").c_str(), F_OK) == 0;
+    m.done = access((dir + "/" + thimsy::bootmarks::kDeferredDone).c_str(), F_OK) == 0;
     if (!m.done) {
-        const int fd = ::open((dir + "/deferred-start").c_str(), O_RDONLY | O_CLOEXEC);
+        const int fd = ::open((dir + "/" + thimsy::bootmarks::kDeferredStart).c_str(), O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {
             char buf[64] = {};
             const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);

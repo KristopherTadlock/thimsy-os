@@ -20,7 +20,6 @@
 #include "NanoRescueText.h"
 
 #include <algorithm>
-#include <cctype>
 #include <fstream>
 
 #include <ft2build.h>
@@ -28,78 +27,25 @@
 
 #include "NanoBidi.h"
 #include "NanoI18n.h"
+#include "NanoLocaleCode.h"
 
 namespace android {
 namespace nanorescuetext {
 
-namespace {
-
-std::string lowerAscii(std::string v) {
-    for (char& c : v) c = (char)tolower((unsigned char)c);
-    return v;
-}
-
-// The subtags of a locale, lower-cased ("zh-Hant-TW" -> zh, hant, tw;
-// "es_ES" -> es, es). Empty subtags are dropped.
-std::vector<std::string> subtags(const std::string& locale) {
-    std::vector<std::string> out;
-    size_t at = 0;
-    while (at <= locale.size()) {
-        const size_t sep = locale.find_first_of("-_", at);
-        const std::string part = lowerAscii(
-            locale.substr(at, sep == std::string::npos ? sep : sep - at));
-        if (!part.empty()) out.push_back(part);
-        if (sep == std::string::npos) break;
-        at = sep + 1;
-    }
-    return out;
-}
-
-bool hasSubtag(const std::vector<std::string>& tags, const char* want) {
-    return std::find(tags.begin(), tags.end(), want) != tags.end();
-}
-
-}  // namespace
-
 std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
     std::vector<Font> fonts{{dirs.xmb + "/ps3-rodin-regular.ttf", 0},
                             {dirs.system + "/Roboto-Regular.ttf", 0}};
-    const std::vector<std::string> tags = subtags(lang);
-    const std::string l = tags.empty() ? "" : tags[0];
+    const std::string l = nanolocale::i18nCodeForLocale(lang);   // however the caller spells it
     // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
     const std::string cjk = dirs.system + "/NotoSansCJK-Regular.ttc";
     if (l == "ja") fonts.push_back({cjk, 0});
     else if (l == "ko") fonts.push_back({cjk, 1});
-    else if (l == "zh" && (hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
-                           hasSubtag(tags, "mo") || hasSubtag(tags, "hant")))
-        fonts.push_back({cjk, 3});
-    else if (l == "zh") fonts.push_back({cjk, 2});
+    else if (l == "zh-tw") fonts.push_back({cjk, 3});
+    else if (l == "zh-cn") fonts.push_back({cjk, 2});
     else if (l == "ar") fonts.push_back({dirs.system + "/NotoNaskhArabic-Regular.ttf", 0});
-    else if (l == "he" || l == "iw") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
+    else if (l == "he") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
     else if (l == "th") fonts.push_back({dirs.system + "/NotoSansThai-Regular.ttf", 0});
     return fonts;
-}
-
-std::string localeCode(const std::string& persistSysLocale) {
-    if (!persistSysLocale.empty() &&
-        (persistSysLocale[0] == '-' || persistSysLocale[0] == '_'))
-        return "en";   // a region with no language names no language
-    const std::vector<std::string> tags = subtags(persistSysLocale);
-    std::string lang = tags.empty() ? "" : tags[0];
-    // The code names a translation file (i18nLoad): only a plain language
-    // code may through, never a path. Anything else is English, as an
-    // unknown language is in nanoInitLocaleFromSystem.
-    if (lang.size() < 2 || lang.size() > 3 ||
-        lang.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos)
-        return "en";
-    if (lang == "iw") lang = "he";   // Android's older spellings
-    if (lang == "no") lang = "nb";
-    if (lang == "zh") {
-        const bool tw = hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
-                        hasSubtag(tags, "mo") || hasSubtag(tags, "hant");
-        return tw ? "zh-tw" : "zh-cn";
-    }
-    return lang;
 }
 
 struct Text::Impl {
@@ -256,7 +202,7 @@ int Text::measure(const std::string& utf8, int pxHeight) {
 }
 
 std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
-    const std::string lang = localeCode(persistSysLocale);
+    const std::string lang = nanolocale::i18nCodeForLocale(persistSysLocale);
     i18nLoad(lang.c_str());
     text.load(lang, dirs);
     return lang;

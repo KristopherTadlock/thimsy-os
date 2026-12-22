@@ -144,7 +144,7 @@ listed under System modules.
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot reached Nano's first frame, `rolled-back:<version>` after one that never did; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
-| `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, the wake, every 5 s), so it can turn `1` without a session restart (USB file transfer, below). |
+| `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
 | `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch reads its `io_thread`'s byte count while `state` reads `connected` (W40-D8e, OA-81). |
@@ -166,6 +166,7 @@ listed under System modules.
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `persist.thimsy.qr.closed` | session (Launch) | `graceful` when a shutdown close saved the game (the stage's `closed graceful`, for a launch whose `sys.thimsy.launch.autosave` is `1`), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4). Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
+| `persist.thimsy.retroarch.turned` | Nano (Launcher) | `1` once a RetroArch launch was turned on this device: from then on an unturned launch writes RetroArch's three widget keys on, because a turned one may have saved them off (DECISIONS.md CU-GROUP-W40-8). The session does not read it. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
@@ -569,7 +570,8 @@ docked Cube up: the screen off and the game stopped, no suspend, so a controller
 this, `sys.thimsy.dock.idle` is `1`. Under a game, padd sends the request `wake` for a button or the
 d-pad (never a stick, at most once per 2 s), and the game gets none of that press. At the home padd
 does the same, except while Nano is in its own sleep loop (`sys.gammaos.nano.screenoff` is `1`, set
-before Nano asks the session to sleep): that loop reads the buttons and wakes, and its
+before Nano asks the session to sleep, and put back to `0` by the session when that Nano is gone, so
+a Nano that dies asleep does not leave the pads without a wake): that loop reads the buttons and wakes, and its
 `sys.gammaos.nano.dowake=1` is the same `wake` (its control keys' row). A session sleep at the home
 (the Power key) has no such loop, so padd's wake is the one a button gets there. `wake` ends the doze with the screen on, as Power does; a Power press under
 way when it comes is that wake's press, as after a resume, so its release does not doze again (Nano's
@@ -1465,8 +1467,9 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   for good (device.json does not change under a running session). No `/sys/class/udc/<udc>` yet --
   the port in host role at boot, a controller probing late -- or a gadget that could not be made
   yet: `supported=0` for now, and the decision is made again on a udc/extcon uevent, on Nano's
-  first frame, on the wake, on a `usb:transfer:on` request and every 5 s, so File Transfer appears
-  when the hardware does, without a session restart. Otherwise it clears what a session before it left (the UDC unbound, a `umtprd` named
+  first frame, on the wake, on a `usb:transfer:on` request, and every 5 s for a minute after the
+  start and after each of those (then only on the next of them, so a board with no such port is not
+  polled for good), so File Transfer appears when the hardware does, without a session restart. Otherwise it clears what a session before it left (the UDC unbound, a `umtprd` named
   in `/run/thimsy/usb/umtprd.pid` sent SIGTERM, the slot binds detached), mounts configfs if needed and makes `/sys/kernel/config/usb_gadget/thimsy`: vendor
   `0x1d6b`, product `0x0100`, manufacturer `Thimsy`, product string the `device.json` model,
   a serial number hashed from the unit's serial (`/run/thimsy/unit-serial`, else the device tree's),

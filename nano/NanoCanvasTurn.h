@@ -18,10 +18,10 @@
 // the screen at a quarter turn, as the Linux overlay's do (the plane hook shows its buffers at the
 // game's mode, the panel's own, so a 480x640 portrait panel gets a 480x640 canvas). Nano lays the
 // Quick Menu out on the turned size, landscape, and draws it turned into the canvas, as the
-// DRM-direct home draws its panel (drmBuildInstallMatrix), the panel's flip correction included
+// DRM-direct home draws its panel (installMatrix, turnedFirst), the panel's flip correction included
 // (persist.gammaos.nano.drm_flip_h/_v, read by the home's splash and by the overlay's startScanout).
-// The arithmetic is here, shared by the render paths (NanoMenuDrm.cpp, the host's DrmHost.cpp) and
-// the tests.
+// The arithmetic is here, shared by the render paths (NanoMenuDrm.cpp, NanoMenuShaders.cpp, the
+// host's DrmHost.cpp, Linux's SecondScreen.cpp) and the tests.
 
 #pragma once
 
@@ -44,6 +44,49 @@ inline void layoutSize(int deg, int canvasW, int canvasH, int* w, int* h) {
     *h = swap ? canvasW : canvasH;
 }
 
+// A turn's rotation matrix (column-major mat2), what every matrix below starts from: 90 maps NDC
+// (x, y) to (y, -x).
+inline void rotationMatrix(int deg, float out[4]) {
+    switch (normalized(deg)) {
+    case 90:  out[0] =  0.0f; out[1] = -1.0f; out[2] =  1.0f; out[3] =  0.0f; break;
+    case 180: out[0] = -1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] = -1.0f; break;
+    case 270: out[0] =  0.0f; out[1] =  1.0f; out[2] = -1.0f; out[3] =  0.0f; break;
+    default:  out[0] =  1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] =  1.0f; break;
+    }
+}
+
+// The panel's flip correction on a column-major mat2, composed on the left as initShaders and
+// drmBuildInstallMatrix do: flip_h mirrors left and right (row 0 negated), flip_v top and bottom
+// (row 1 negated).
+inline void applyPanelFlips(float m[4], bool flipH, bool flipV) {
+    if (flipH) { m[0] = -m[0]; m[2] = -m[2]; }
+    if (flipV) { m[1] = -m[1]; m[3] = -m[3]; }
+}
+
+// The DRM-direct home's logical-to-panel matrix for a picture turned by deg on a panel installed at
+// installDeg (drmBuildInstallMatrix). The PRIME scanout y-flip is a property of the panel's
+// physical install, not of the turn: a panel installed at 0 and drawn at 0 takes it. A rotated
+// panel turned to an effective 0 by a user's Display Rotation must not, or that one orientation comes
+// out mirrored while every other one is right.
+inline void installMatrix(int deg, int installDeg, bool flipH, bool flipV, float out[4]) {
+    rotationMatrix(deg, out);
+    if (normalized(deg) == 0 && normalized(installDeg) == 0) { out[1] = -out[1]; out[3] = -out[3]; }
+    applyPanelFlips(out, flipH, flipV);
+}
+
+// The home's matrix with the Screen Orientation turn (W40-D4b): the logical picture is turned by deg
+// first, then mapped to the panel by `panel`, the home's own matrix (install, PRIME Y-flip and the
+// user flips, as each device has it). out = panel * R(deg); out may be panel.
+inline void turnedFirst(const float panel[4], int deg, float out[4]) {
+    float r[4];
+    rotationMatrix(deg, r);
+    const float m[4] = { panel[0], panel[1], panel[2], panel[3] };
+    out[0] = m[0] * r[0] + m[2] * r[1];
+    out[1] = m[1] * r[0] + m[3] * r[1];
+    out[2] = m[0] * r[2] + m[2] * r[3];
+    out[3] = m[1] * r[2] + m[3] * r[3];
+}
+
 // The matrix a turned canvas is drawn with, from the DRM-direct home's install matrix for the same
 // turn (column-major mat2, drmBuildInstallMatrix): that matrix writes a frame the scanout reads top
 // row first, so it holds a y-flip, where a canvas shows upright as a GL frame does (the Linux plane
@@ -56,11 +99,26 @@ inline void canvasMatrix(const float install[4], float out[4]) {
     out[3] = -install[3];
 }
 
-// Whether a canvas takes that matrix at all: a turn, or a panel flip alone (drmBuildInstallMatrix
-// carries the flips, and the home forces its matrix path for a flip at a 0-degree install). With
-// neither it keeps the identity it has always drawn with, and no matrix path (sDrmGlRotation).
-inline bool takesCanvasMatrix(int deg, bool flipH, bool flipV) {
-    return normalized(deg) != 0 || flipH || flipV;
+// Whether a canvas takes a matrix at all: the panel's turn, the Screen Orientation row's (even where
+// the two add up to none: the home draws that with a matrix too), or a panel flip alone (the home forces
+// its matrix path for a flip at a 0-degree install). With none of them it keeps the identity it has
+// always drawn with, and no matrix path (sDrmGlRotation).
+inline bool takesCanvasMatrix(int panelDeg, int homeTurnDeg, bool flipH, bool flipV) {
+    return normalized(panelDeg) != 0 || normalized(homeTurnDeg) != 0 || flipH || flipV;
+}
+
+// The matrix of a canvas over a panel turned by panelDeg, the Screen Orientation row turning Nano by
+// homeTurnDeg on top (CU-GROUP-W40-7): the home's own order, the turn first and then the panel's
+// install matrix with its flips, so the picture is the home's at every pair of turns. One matrix for the
+// two turns added up is not that: a flip mirrors the panel's axes, not the turned picture's, and
+// 90 + 270 is not a panel installed at 0. False, and out left alone, when it takes none.
+inline bool canvasMatrixFor(int panelDeg, int homeTurnDeg, bool flipH, bool flipV, float out[4]) {
+    if (!takesCanvasMatrix(panelDeg, homeTurnDeg, flipH, flipV)) return false;
+    float home[4];
+    installMatrix(panelDeg, panelDeg, flipH, flipV, home);
+    turnedFirst(home, homeTurnDeg, home);
+    canvasMatrix(home, out);
+    return true;
 }
 
 // A panel flip key's value (persist.gammaos.nano.drm_flip_h/_v): on when it starts with 1, t, T, y
@@ -68,14 +126,6 @@ inline bool takesCanvasMatrix(int deg, bool flipH, bool flipV) {
 inline bool panelFlipOn(const std::string& value) {
     return !value.empty() && (value[0] == '1' || value[0] == 't' || value[0] == 'T' ||
                               value[0] == 'y' || value[0] == 'Y');
-}
-
-// The panel's flip correction on a column-major mat2, composed on the left as initShaders and
-// drmBuildInstallMatrix do: flip_h mirrors left and right (row 0 negated), flip_v top and bottom
-// (row 1 negated).
-inline void applyPanelFlips(float m[4], bool flipH, bool flipV) {
-    if (flipH) { m[0] = -m[0]; m[2] = -m[2]; }
-    if (flipV) { m[1] = -m[1]; m[3] = -m[3]; }
 }
 
 // The fragment-space turn the full-screen effects sample with on a turned canvas (NanoMenuEffects.cpp):
@@ -88,7 +138,7 @@ inline bool swapsAxes(int deg) {
 // The other half of that fragment-space turn (NanoMenuEffects.cpp): coordSwap alone samples a
 // quarter turn the other way, so a 90-degree turn needs the half turn (both axis flips) on top of
 // the swap, and a 180-degree turn is the half turn alone; 0 and 270 need neither. This is the
-// force-SurfaceFlinger branch's table (its q == 1 and q == 2), device-verified there.
+// force-SurfaceFlinger branch's table, device-verified there.
 inline bool effectHalfTurn(int deg) {
     const int d = normalized(deg);
     return d == 90 || d == 180;
@@ -115,6 +165,17 @@ inline bool effectHalfTurnForHomeTurn(int installDeg, int homeTurnDeg, bool prim
     return effectHalfTurn(reversed ? -home : home);
 }
 
+// The same for a canvas (canvasMatrixFor; CU-GROUP-W40-7). Its matrix is the home's with the scanout
+// y-flip taken out of the 0-degree install's and so put into every other's (canvasMatrix), and no
+// uYFlip goes with it: here a turned panel is what reverses the sense.
+inline bool effectHalfTurnForCanvas(int panelDeg, int homeTurnDeg, bool flipH, bool flipV) {
+    const int panel = normalized(panelDeg);
+    const int home = normalized(homeTurnDeg);
+    if (home == 0) return false;
+    const bool reversed = swapsAxes(panel) ^ flipH ^ flipV ^ (panel != 0);
+    return effectHalfTurn(reversed ? -home : home);
+}
+
 // The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
 // turn added to the panel's own: the turns Android's WindowManager gives a display whose natural
 // orientation is landscape (DisplayRotation: landscape 0, seascape 180, portrait 270, upside-down
@@ -125,30 +186,6 @@ inline int homeTurnFor(const std::string& token) {
     if (token == "portrait") return 270;
     if (token == "rev_portrait") return 90;
     return 0;
-}
-
-// A turn's rotation matrix (column-major mat2), the install cases' of initShaders and
-// drmBuildInstallMatrix without their flips: 90 maps NDC (x, y) to (y, -x).
-inline void rotationMatrix(int deg, float out[4]) {
-    switch (normalized(deg)) {
-    case 90:  out[0] =  0.0f; out[1] = -1.0f; out[2] =  1.0f; out[3] =  0.0f; break;
-    case 180: out[0] = -1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] = -1.0f; break;
-    case 270: out[0] =  0.0f; out[1] =  1.0f; out[2] = -1.0f; out[3] =  0.0f; break;
-    default:  out[0] =  1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] =  1.0f; break;
-    }
-}
-
-// The home's matrix with the Screen Orientation turn (W40-D4b): the logical picture is turned by deg
-// first, then mapped to the panel by `panel`, the home's own matrix (install, PRIME Y-flip and the
-// user flips, as each device has it). out = panel * R(deg); out may be panel.
-inline void turnedFirst(const float panel[4], int deg, float out[4]) {
-    float r[4];
-    rotationMatrix(deg, r);
-    const float m[4] = { panel[0], panel[1], panel[2], panel[3] };
-    out[0] = m[0] * r[0] + m[2] * r[1];
-    out[1] = m[1] * r[0] + m[3] * r[1];
-    out[2] = m[0] * r[2] + m[2] * r[3];
-    out[3] = m[1] * r[2] + m[3] * r[3];
 }
 
 // The turn the home draws with: the panel's install rotation and the user's turn on top.
