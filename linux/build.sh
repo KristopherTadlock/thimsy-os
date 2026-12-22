@@ -659,14 +659,14 @@ docker run --rm --platform "$PLATFORM" \
     printf "sha=%s\nversion=%s\ntarget=%s\npublish=%s\ndirty=%s\n" "$THIMSY_GIT_SHA" \
       "$THIMSY_VERSION" "$TARGET" "$PUBLISH" "$THIMSY_DIRTY" >"$O/images/$STAMP_NAME"
   fi
-  # What an earlier build left there (another version's files) goes first; the
-  # logs stay. --publish emptied it before this run.
+  # What an earlier build left there under another version's or device's name
+  # goes first; the copy replaces the rest. --publish emptied it before this run.
   if [ -n "${THIMSY_DEVICES:-}" ]; then
     for d in $THIMSY_DEVICES; do
       rm -rf "/images/cards/$d" /images/thimsy-linux-*"-$d.update.tar"
     done
   elif [ "$PUBLISH" = 0 ]; then
-    find /images -mindepth 1 -maxdepth 1 ! -name "*.log" -exec rm -rf {} +
+    rm -rf /images/cards /images/legal-info /images/thimsy-linux-*.update.tar /images/thimsy-*.img*
   fi
   cp -r --sparse=never "$O"/images/. /images/
   [ ! -d "$O/legal-info" ] || cp -r "$O/legal-info" /images/
