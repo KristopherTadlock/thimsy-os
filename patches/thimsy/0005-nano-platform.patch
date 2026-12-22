@@ -2762,10 +2762,10 @@ index 00000000000..057c1ed782d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/utils/Thread.h b/frameworks/base/cmds/gammaos-nano/compat/include/utils/Thread.h
 new file mode 100644
-index 00000000000..550590d3096
+index 00000000000..72812016046
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/include/utils/Thread.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,108 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2793,7 +2793,9 @@ index 00000000000..550590d3096
 +//     priority other than PRIORITY_DEFAULT is applied with setpriority() on the new thread, so
 +//     PRIORITY_DISPLAY is nice -4 (a failure, e.g. without CAP_SYS_NICE, is logged once).
 +//   - requestExit() only sets the flag; requestExitAndWait() and join() wait for the thread and
-+//     return WOULD_BLOCK when called from it.
++//     return WOULD_BLOCK when called from it. They return once the thread has dropped its reference
++//     too, which Android's do not promise: main drops the menu after join() and counts on ~NanoMenu
++//     having run (main_linux.cpp).
 +#pragma once
 +
 +#include <pthread.h>
@@ -2802,6 +2804,7 @@ index 00000000000..550590d3096
 +
 +#include <atomic>
 +#include <condition_variable>
++#include <memory>
 +#include <mutex>
 +
 +#include <utils/Errors.h>
@@ -2827,10 +2830,12 @@ index 00000000000..550590d3096
 +    // and becomes the status that join() returns.
 +    virtual status_t readyToRun();
 +
-+    // requestExit(), then waits for the thread to end. WOULD_BLOCK from the thread itself.
++    // requestExit(), then waits as join(). WOULD_BLOCK from the thread itself.
 +    status_t requestExitAndWait();
 +
-+    // Waits for the thread to end, without asking it to. WOULD_BLOCK from the thread itself.
++    // Waits for the thread to end, without asking it to, and for it to drop its reference (Android's
++    // may still hold it): the caller's own reference is then the last one, and dropping it destroys
++    // the object there and then. WOULD_BLOCK from the thread itself.
 +    status_t join();
 +
 +    bool isRunning() const;
@@ -2843,6 +2848,10 @@ index 00000000000..550590d3096
 +    bool exitPending() const;
 +
 + private:
++    // One run's end: set once the thread has dropped its reference. Its own object, because that
++    // reference may be the last one to this.
++    struct End;
++
 +    // Runs repeatedly while it returns true and no exit is pending.
 +    virtual bool threadLoop() = 0;
 +
@@ -2858,6 +2867,7 @@ index 00000000000..550590d3096
 +    std::atomic<bool> mExitPending;
 +    bool mRunning;
 +    sp<Thread> mHoldSelf;
++    std::shared_ptr<End> mEnd;   // guarded by mLock; the last run's
 +    pthread_t mThread;
 +    bool mHaveThread;
 +    pid_t mTid;
@@ -3247,10 +3257,10 @@ index 00000000000..2f0921d6fcd
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/Thread.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/Thread.cpp
 new file mode 100644
-index 00000000000..cbf8853843e
+index 00000000000..73e58aca6c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/Thread.cpp
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,245 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3317,6 +3327,31 @@ index 00000000000..cbf8853843e
 +
 +}  // namespace
 +
++struct Thread::End {
++    std::mutex mu;
++    std::condition_variable cv;
++    bool done = false;
++    pthread_t thread{};       // the run's own thread, once it has started
++    bool started = false;
++
++    void begin() {
++        std::lock_guard<std::mutex> lock(mu);
++        thread = pthread_self();
++        started = true;
++    }
++    void finish() {
++        std::lock_guard<std::mutex> lock(mu);
++        done = true;
++        cv.notify_all();
++    }
++    // Not from the run's own thread: a destructor its last reference runs there may join.
++    void wait() {
++        std::unique_lock<std::mutex> lock(mu);
++        if (started && pthread_equal(thread, pthread_self())) return;
++        cv.wait(lock, [this] { return done; });
++    }
++};
++
 +Thread::Thread(bool /*canCallJava*/)
 +    : mStatus(OK), mExitPending(false), mRunning(false), mThread(), mHaveThread(false), mTid(-1) {}
 +
@@ -3337,6 +3372,7 @@ index 00000000000..cbf8853843e
 +    // The thread's strong reference to us, taken over by the thread itself.
 +    mHoldSelf = this;
 +    mRunning = true;
++    mEnd = std::make_shared<End>();
 +
 +    StartArgs* args = new StartArgs{this, name ? name : "", priority};
 +    pthread_attr_t attr;
@@ -3349,6 +3385,7 @@ index 00000000000..cbf8853843e
 +    if (err != 0) {
 +        delete args;
 +        mRunning = false;
++        mEnd.reset();
 +        dropAfterUnlock = std::move(mHoldSelf);  // destroyed after `lock`, which is declared later
 +        ALOGE("run(%s): pthread_create: %s", name ? name : "", strerror(err));
 +        return UNKNOWN_ERROR;
@@ -3365,13 +3402,16 @@ index 00000000000..cbf8853843e
 +    applyPriority(args->priority);
 +    delete args;
 +
++    std::shared_ptr<End> end;
 +    sp<Thread> strong;
 +    {
 +        std::lock_guard<std::mutex> lock(self->mLock);
 +        self->mTid = currentTid();
 +        strong = self->mHoldSelf;   // run() has returned or is about to: it holds mLock
 +        self->mHoldSelf.clear();
++        end = self->mEnd;
 +    }
++    end->begin();
 +    wp<Thread> weak(strong);
 +
 +    bool first = true;
@@ -3408,6 +3448,8 @@ index 00000000000..cbf8853843e
 +        strong = weak.promote();
 +    } while (strong != nullptr);
 +
++    strong.clear();   // the last one when nobody waits: the object goes here
++    end->finish();
 +    return nullptr;
 +}
 +
@@ -3428,7 +3470,11 @@ index 00000000000..cbf8853843e
 +    mThreadExitedCondition.wait(lock, [this] { return !mRunning; });
 +    // Like Android: the flag is cleared again, so the Thread can be run() again.
 +    mExitPending.store(false);
-+    return mStatus;
++    const status_t status = mStatus;
++    const std::shared_ptr<End> end = mEnd;
++    lock.unlock();
++    if (end) end->wait();
++    return status;
 +}
 +
 +status_t Thread::join() {
@@ -3440,7 +3486,11 @@ index 00000000000..cbf8853843e
 +        return WOULD_BLOCK;
 +    }
 +    mThreadExitedCondition.wait(lock, [this] { return !mRunning; });
-+    return mStatus;
++    const status_t status = mStatus;
++    const std::shared_ptr<End> end = mEnd;
++    lock.unlock();
++    if (end) end->wait();
++    return status;
 +}
 +
 +bool Thread::isRunning() const {
