@@ -24,6 +24,22 @@ Terms: **Phase 0** is the first hands-on look at a unit (the ARC-D first); a **b
   - dual screen: the game on the monitor pauses and the built-in screen's app is not covered (`am start` has no `--display` yet);
   - summon-to-first-frame of the map stays within its budget, and `getprop aaudio.mmap_policy` per SoC (only for the opt-in `sigstop`).
 
+### Analog triggers in hotkey chords (parity-10, #131): host-tested, device checks open
+
+On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
+
+- [ ] Merge Controllers off. Connect an Xbox 360 or Xbox One pad (xpad) as player 2. In RetroArch with a racing game, hold the pad's guide button and pull R2: fast forward toggles; the car does not accelerate.
+- [ ] Same with L2: rewind (with rewind on) and no brake.
+- [ ] Hold R2 halfway (past 50%), then press guide: the car keeps accelerating, no hotkey runs; let R2 go below about 37% and pull again with guide held: fast forward, no acceleration.
+- [ ] Rest R2 at about 30%, press guide: the car stops accelerating during the chord, resumes on guide release.
+- [ ] A DualSense as player 2: the first and third checks behave the same.
+- [ ] Press guide and pull R2 fully at the same moment, several times: fast forward each time, never acceleration.
+- [ ] A DualSense as player 2: press guide and pull R2 fully at the same moment, then ease R2 back slowly with guide held: fast forward, and no acceleration at any point.
+- [ ] A Custom Button Action rule on R2 (a keyboard key): on the Xbox pad as player 2, pulling R2 past halfway fires the action and the car does not accelerate until R2 is let go.
+- [ ] Hold Select + Start (the combo armed), let go of Start only, keep Select held, pull R2: the car accelerates (the chord ended with Start).
+- [ ] Pull the pad's USB cable while R2 is held, reconnect: the Start + Select combo and function chords still work.
+- [ ] Merge Controllers on with one Xbox pad: the first and third checks on player 1 behave as before this change (regression check).
+
 ## Emulators
 
 ### Per-device emulator picks (per_device_config_plan.md phase 2, step/w11-picks): done except what needs the device id

@@ -355,6 +355,17 @@ class Router {
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
+    // The trigger chord (core/Chords.h's triggerChord) to the Merger and every Mirror, on a
+    // change only. Called after the batch that changed it has been emitted (runActions,
+    // setIntercept), never from inside a device's flush: the hook runs there, and a device
+    // flushed again from inside it would show a key the hook is about to withhold. A trigger
+    // pulled in the same batch as the function button reaches the hook as a chord press
+    // (Chords takes function presses first) and is kept, and a device holds a trigger axis at
+    // rest while the hook keeps its L2/R2 key (Mirror::desired, Merger::gateApply), and the
+    // chord, once on, claims that trigger (TriggerGate::claim, in setTriggerChord). So the game
+    // never reads that pull, as on Android, where xpad reports the buttons before the axes in
+    // each packet and gammapad gates each event in order, the chord already on at the axis.
+    void propagateTriggerChord();
     // Back held 3 s: backhold::plan's steps (the overlay up, go_home sent, the game quit), and the
     // watch on its answer: kCheckMs later, unanswered, the request once more, then the recovery.
     void goHome(bool quitSent);
@@ -423,6 +434,7 @@ class Router {
     int nextHandle_ = 0;
     int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
     Chords chords_;
+    bool triggerChord_ = false;  // the last triggerChord() told to the devices
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
