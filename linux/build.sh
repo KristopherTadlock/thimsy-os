@@ -567,7 +567,7 @@ docker run --rm --platform "$PLATFORM" \
   apt-get -qq update >/dev/null
   apt-get -qq install -y --no-install-recommends build-essential file wget cpio unzip \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
-    cmake >/dev/null
+    cmake bsdextrautils >/dev/null
   B="/build/buildroot-$BR_VERSION"
   [ -d "$B" ] || tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build
   O="/build/$OUT_NAME"

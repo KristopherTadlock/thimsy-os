@@ -5,7 +5,8 @@
 ################################################################################
 
 # The picodrive core (IMPLEMENTATION.md E.3), built by package/libretro/libretro.mk.
-# Its CPU cores and sound chips are git submodules.
+# Its CPU cores and sound chips are git submodules. gpl/patches/libretro-picodrive
+# lets its MP3 decoder build with Buildroot's large-file flags.
 
 # The commit of mods/retroarch-cores.src.lock (decision I10): the head of the
 # branch libretro's buildbot built Android's 2026-12-05 nightly of this core
