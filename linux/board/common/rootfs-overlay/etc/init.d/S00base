@@ -467,6 +467,26 @@ persist_files() {
 # rename in it, which needs the folder writable, and the sticky bit keeps nano
 # from renaming root's ssh/ and home/ (whose keys bind_home trusts).
 
+# RetroArch's first settings file (CU-FIRST-IMAGE-3): the image's, only when there
+# is none, looked at on every boot (after a factory reset, or once the user has
+# deleted it). It keeps saves and states beside the game and writes in-game
+# saves every 10 s, as on Android; with no file RetroArch would keep them in its
+# own folder on this partition, where another device never sees them. A name that
+# is there, a link too, is the user's. The folder is nano's, but nothing runs as
+# nano yet; the copy goes under another name first, so a power cut leaves no half
+# file.
+retroarch_config() {
+	_d=$R/storage/.config/retroarch
+	_s=$R/usr/share/thimsy/retroarch.cfg
+	[ -f "$_s" ] && [ -d "$_d" ] && [ ! -L "$_d" ] || return 0
+	[ ! -e "$_d/retroarch.cfg" ] && [ ! -L "$_d/retroarch.cfg" ] || return 0
+	rm -rf "$_d/.retroarch.cfg.new"
+	cp "$_s" "$_d/.retroarch.cfg.new" && chmod 0644 "$_d/.retroarch.cfg.new" &&
+		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$_d/.retroarch.cfg.new" &&
+		mv "$_d/.retroarch.cfg.new" "$_d/retroarch.cfg" || return 1
+	thimsy_log $TAG "RetroArch's first settings file made"
+}
+
 # Root's names in the config folder (CU-REVIEW-48, what CU-REVIEW-2 left):
 # wifi/ and bluetooth/ (D30net's network list and D35bluetooth's pairings,
 # 0700), root/ (0700), ssh/ (D50ssh's host key and password hash, 0700)
@@ -663,6 +683,7 @@ start)
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	android_folder || thimsy_warn $TAG "/storage/emulated/0/Android is not made: Nano starts no game"
 	nano_owner || thimsy_warn $TAG "Nano's trees on /storage stay root's"
+	retroarch_config || thimsy_warn $TAG "RetroArch's first settings file is not made: its saves stay on this partition"
 	config_names || thimsy_warn $TAG "root's names in the config folder were not all made"
 	old_names || thimsy_warn $TAG "an earlier image's names in the config folder were not all removed"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"

@@ -253,6 +253,9 @@ define RETROARCH_INSTALL_TARGET_CMDS
 	touch $(TARGET_DIR)/usr/share/thimsy/features/quick-resume
 	$(RETROARCH_INSTALL_THIMSY_SHADERS)
 	$(RETROARCH_INSTALL_THIMSY_SLANG_SHADERS)
+	# The first settings file, which S00base copies where there is none (CU-FIRST-IMAGE-3).
+	$(INSTALL) -D -m 0644 $(RETROARCH_PKGDIR)/retroarch-default.cfg \
+		$(TARGET_DIR)/usr/share/thimsy/retroarch.cfg
 endef
 
 $(eval $(generic-package))
