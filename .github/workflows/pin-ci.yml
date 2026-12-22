@@ -21,12 +21,29 @@ jobs:
       hash: ${{ steps.p.outputs.hash }}
       fetch: ${{ steps.p.outputs.fetch }}
       build: ${{ steps.p.outputs.build }}
+      probe: ${{ steps.p.outputs.probe }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - id: p
         run: cat ci/plan | tee -a "$GITHUB_OUTPUT"
+
+  probe:
+    needs: plan
+    if: needs.plan.outputs.probe != '[]'
+    name: Probe ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ${{ fromJSON(needs.plan.outputs.probe) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/${{ matrix.what }}.sh
 
   hash:
     needs: plan
