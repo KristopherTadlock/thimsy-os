@@ -379,6 +379,14 @@ NanoMenu::~NanoMenu() {
     // already in force by this point.
     mpStopArtWorker();
     fbStopWorker();
+    // The detached workers waiting on this object's condition variables: ended before those go, which
+    // on Linux waits for the last waiter (NanoWorkerExit.h). Idle ones end at once; one in the middle
+    // of a job is given 300 ms and ends with the process.
+    mWorkerExit.quit();
+    NanoWorkerExit::wake(mMediaWriteMutex, mMediaWriteCv);
+    NanoWorkerExit::wake(mMpAudioMutex, mMpAudioCv);
+    NanoWorkerExit::wake(mNdsBannerMu, mNdsBannerCv);
+    if (!mWorkerExit.waitEnded(300)) ALOGW("NanoMenu: a background worker is still busy; leaving it");
     // Stop the PSP live-app capture worker (detached; join-free). Signal + bounded
     // wait so it is out of its binder call before the rest of teardown / stopProcess.
     // Bounded because the listener wait is bounded; can never deadlock.

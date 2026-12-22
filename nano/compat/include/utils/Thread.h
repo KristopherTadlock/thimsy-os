@@ -25,7 +25,9 @@
 //     priority other than PRIORITY_DEFAULT is applied with setpriority() on the new thread, so
 //     PRIORITY_DISPLAY is nice -4 (a failure, e.g. without CAP_SYS_NICE, is logged once).
 //   - requestExit() only sets the flag; requestExitAndWait() and join() wait for the thread and
-//     return WOULD_BLOCK when called from it.
+//     return WOULD_BLOCK when called from it. They return once the thread has dropped its reference
+//     too, which Android's do not promise: main drops the menu after join() and counts on ~NanoMenu
+//     having run (main_linux.cpp).
 #pragma once
 
 #include <pthread.h>
@@ -34,6 +36,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 
 #include <utils/Errors.h>
@@ -59,10 +62,12 @@ class Thread : virtual public RefBase {
     // and becomes the status that join() returns.
     virtual status_t readyToRun();
 
-    // requestExit(), then waits for the thread to end. WOULD_BLOCK from the thread itself.
+    // requestExit(), then waits as join(). WOULD_BLOCK from the thread itself.
     status_t requestExitAndWait();
 
-    // Waits for the thread to end, without asking it to. WOULD_BLOCK from the thread itself.
+    // Waits for the thread to end, without asking it to, and for it to drop its reference (Android's
+    // may still hold it): the caller's own reference is then the last one, and dropping it destroys
+    // the object there and then. WOULD_BLOCK from the thread itself.
     status_t join();
 
     bool isRunning() const;
@@ -75,6 +80,10 @@ class Thread : virtual public RefBase {
     bool exitPending() const;
 
  private:
+    // One run's end: set once the thread has dropped its reference. Its own object, because that
+    // reference may be the last one to this.
+    struct End;
+
     // Runs repeatedly while it returns true and no exit is pending.
     virtual bool threadLoop() = 0;
 
@@ -90,6 +99,7 @@ class Thread : virtual public RefBase {
     std::atomic<bool> mExitPending;
     bool mRunning;
     sp<Thread> mHoldSelf;
+    std::shared_ptr<End> mEnd;   // guarded by mLock; the last run's
     pthread_t mThread;
     bool mHaveThread;
     pid_t mTid;

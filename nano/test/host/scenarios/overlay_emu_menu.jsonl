@@ -6,11 +6,7 @@
 # {"ev":"sys","call":"game-menu menu"}). Choosing the row closes the Quick Menu (one hide, the game
 # resumed) and asks for the action once.
 # Rows over the game: Close Game, Power (the landing row, D11), Button Map, SeedlessDS Menu, ...
-# TODO(G10): nano-headless does not build in every environment yet (AOSP libziparchive), and this
-# scenario has not run: its waits and the two Down presses (the Button Map row may or may not sit
-# between Power and this row on the host) are first guesses, fixed from the first run's events, as
-# overlay_quick_menu.jsonl's.
-{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.gammaos.gamepad.fg_pkg": "com.seedlessds.app", "sys.gammaos.nano.launch_app": "com.seedlessds.app", "sys.gammaos.nano.launch_rom": "/storage/1234-ABCD/ROMs/nds/Game.nds", "sys.gammaos.nano.app_launched": "1"}, "files": {"/system/etc/gammaos/hotkeys/seedlessds.json": "{\"id\": \"seedlessds\", \"name\": \"SeedlessDS\", \"packages\": [\"com.seedlessds.app\"], \"actions\": {\"quit\": {\"driver\": \"exit\"}, \"menu\": {\"driver\": \"key\", \"key\": \"ESCAPE\"}}, \"menu_row\": true}\n", "/storage/1234-ABCD/ROMs/nds/Game.nds": "nds"}}}
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.gammaos.gamepad.fg_pkg": "com.seedlessds.app", "sys.gammaos.nano.launch_app": "com.seedlessds.app", "sys.gammaos.nano.launch_rom": "/storage/1234-ABCD/ROMs/nds/Game.nds", "sys.gammaos.nano.app_launched": "1"}, "files": {"/data/system/gammaos/hotkeys/seedlessds.json": "{\"id\": \"seedlessds\", \"name\": \"SeedlessDS\", \"packages\": [\"com.seedlessds.app\"], \"actions\": {\"quit\": {\"driver\": \"exit\"}, \"menu\": {\"driver\": \"key\", \"key\": \"ESCAPE\"}}, \"menu_row\": true}\n", "/storage/1234-ABCD/ROMs/nds/Game.nds": "nds"}}}
 {"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
 {"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
@@ -23,7 +19,7 @@
 {"wait_ms": 200}
 {"feed": [{"press": "A"}], "note": "the row"}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000, "note": "the Quick Menu closes first"}
-{"expect": {"event": {"ev": "pause", "op": "resume"}}, "within_ms": 5000, "note": "the game resumes"}
+{"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.seedlessds.app"}}, "within_ms": 5000, "note": "the game resumes"}
 {"expect": {"event": {"ev": "sys", "call": "game-menu menu"}}, "within_ms": 5000, "note": "then the game's menu action, once"}
 {"expect": {"event": {"ev": "input", "op": "silence", "on": false}}, "within_ms": 5000}
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}

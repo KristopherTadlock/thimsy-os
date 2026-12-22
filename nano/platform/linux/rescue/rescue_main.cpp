@@ -54,6 +54,10 @@ namespace {
 // watcher to wake the loop, as Android's does).
 constexpr int kIdleMs = 100;
 
+// The folders of the text's fonts (NanoRescueText.h FontDirs): Android's names, which the image
+// carries as links to the shipped assets and fonts.
+const android::nanorescuetext::FontDirs kFontDirs = {"/system/etc/nano_xmb/fonts", "/system/fonts"};
+
 }  // namespace
 
 int main() {
@@ -82,7 +86,7 @@ int main() {
     // translations are in locked memory while a game has the system stalled.
     android::nanorescuetext::Text text;
     std::string locale = opt.prop("persist.sys.locale");   // "" is Nano's default, en-US
-    const std::string lang = android::nanorescuetext::loadLocale(text, locale);
+    const std::string lang = android::nanorescuetext::loadLocale(text, locale, kFontDirs);
     ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
     nrc::Core core(clock, surface, env, actions, text,
                    [&text](const char* key) { return text.translate(key); });
@@ -116,7 +120,7 @@ int main() {
             const std::string loc = opt.prop("persist.sys.locale");
             if (loc != locale) {   // cleared is en-US again, as nano-rescue reads it
                 locale = loc;
-                const std::string lang = android::nanorescuetext::loadLocale(text, locale);
+                const std::string lang = android::nanorescuetext::loadLocale(text, locale, kFontDirs);
                 ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
             }
         }
