@@ -16512,10 +16512,10 @@ index 00000000000..7239ad9d222
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..f194baf958a
+index 00000000000..e4f0e9720c5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1876 @@
+@@ -0,0 +1,1893 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17264,9 +17264,11 @@ index 00000000000..f194baf958a
 +    return nanopkg::packageMatches(entry, pkg);   // the one copy, shared with the game pause
 +}
 +
-+bool isBrowserPackage(const std::string& list, const std::string& pkg) {
++bool isBrowserPackage(const std::string& list, const std::string& pkg, const std::string& defaults) {
 +    if (pkg.empty()) return false;
-+    const std::string l = list.empty() ? "com.brave.browser,net.slions.fulguris.*" : list;
++    const std::string l = !list.empty() ? list
++                          : !defaults.empty() ? defaults
++                                              : "com.brave.browser,net.slions.fulguris.*";
 +    size_t i = 0;
 +    while (i <= l.size()) {
 +        size_t e = l.find(',', i);
@@ -17323,12 +17325,16 @@ index 00000000000..f194baf958a
 +
 +Context resolveContext(const ContextInputs& in, const Catalog& cat) {
 +    Context c;
++    c.browserTabs = in.browserTabs;
++    c.browserNoBookmarks = in.browserNoBookmarks;
 +    if (!triggerOpens(in.trigger, in.where)) return c;
 +    if (in.where == Where::kNanoMenus) {
 +        if (in.focus == ContextInputs::kFocusAppRow) {
-+            if (isBrowserPackage(in.browserPkgs, in.appPkg)) {
++            if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
 +                c.kind = Context::kBrowser;
 +                c.browserPkg = c.package = in.appPkg;
++                auto it = in.browserLabels.find(in.appPkg);
++                if (it != in.browserLabels.end()) c.browserLabel = it->second;
 +            }
 +            return c;
 +        }
@@ -17380,9 +17386,11 @@ index 00000000000..f194baf958a
 +        return c;
 +    }
 +    if (in.fgPkg.empty()) return c;
-+    if (isBrowserPackage(in.browserPkgs, in.fgPkg)) {
++    if (isBrowserPackage(in.browserPkgs, in.fgPkg, in.defaultBrowserPkgs)) {
 +        c.kind = Context::kBrowser;
 +        c.browserPkg = c.package = in.fgPkg;
++        auto it = in.browserLabels.find(in.fgPkg);
++        if (it != in.browserLabels.end()) c.browserLabel = it->second;
 +        return c;
 +    }
 +    c.emulator = emulatorForPackage(in.profiles, in.fgPkg);
@@ -17729,7 +17737,8 @@ index 00000000000..f194baf958a
 +    if (ctx.kind == Context::kBrowser) {
 +        r.console = "browser";
 +        r.consoleName = "Browser Controls";
-+        r.emulatorName = ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
++        r.emulatorName = !ctx.browserLabel.empty()                            ? ctx.browserLabel
++                         : ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
 +                         : ctx.browserPkg == "com.brave.browser"           ? "Brave"
 +                                                                           : ctx.browserPkg;
 +        r.source = Source::kConfig;
@@ -17757,6 +17766,14 @@ index 00000000000..f194baf958a
 +            Row row;
 +            row.consoleName = b.action;
 +            if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
++            // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
++            // on any Linux device. Greyed, with the reason, rather than hidden or lying.
++            const bool tabRow = b.control == "BTN_TL" || b.control == "BTN_TR" ||
++                                b.control == "BTN_THUMBL" || b.control == "BTN_THUMBR" ||
++                                b.control == "BTN_SELECT+BTN_TL" || b.control == "BTN_SELECT+BTN_TR";
++            const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
++            if (tabRow && !ctx.browserTabs) { row.dim = true; row.note = "Not on this device"; }
++            if (bookmarkRow && ctx.browserNoBookmarks) { row.dim = true; row.note = "Not in this browser"; }
 +            // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
 +            std::string rest = b.control;
 +            if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -18394,10 +18411,10 @@ index 00000000000..f194baf958a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..6647d596f08
+index 00000000000..2f3a6c4d2e3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,628 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18713,7 +18730,13 @@ index 00000000000..6647d596f08
 +    bool historyNewer = false; // content_history.lpl's newest entry is newer than the launch
 +    std::string historyCore, historyPath;
 +    // Both.
-+    std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = gammapad's default)
++    std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = the platform default)
++    // That default: "" is gammapad's (Brave, Fulguris); a platform that lists its browsers itself
++    // (Emulators::browsers, Linux) passes their packages, comma-separated, and their names.
++    std::string defaultBrowserPkgs;
++    std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
++    bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
++    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
 +    std::vector<ProfileRef> profiles;
 +    // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
 +    // profile is emulator "portmaster". "" (Android): none is.
@@ -18737,6 +18760,9 @@ index 00000000000..6647d596f08
 +    // multi-system core's drawing system (systemId: the core's first system once RetroArch's history is
 +    // newer than the launch, "genesis" for a Game Gear game) is not the game's. "" = systemId.
 +    std::string keySystem;
++    std::string browserLabel;   // the platform's name for browserPkg ("" = Brave/Fulguris by package)
++    bool browserTabs = true;
++    bool browserNoBookmarks = false;
 +};
 +Context resolveContext(const ContextInputs& in, const Catalog& cat);
 +// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard and
@@ -18755,7 +18781,8 @@ index 00000000000..6647d596f08
 +std::string coreSystem(const CoreMap& cm, const std::string& systemId);
 +std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
 +bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
-+bool isBrowserPackage(const std::string& list, const std::string& pkg);
++bool isBrowserPackage(const std::string& list, const std::string& pkg,
++                      const std::string& defaults = std::string());
 +std::string defaultSystemFor(const std::string& emulator);   // ppsspp -> psp ...
 +// RetroArch's content_history.lpl: its newest entry. False when malformed or empty.
 +struct HistoryEntry { std::string path, corePath, coreName; };
@@ -18770,7 +18797,8 @@ index 00000000000..6647d596f08
 +    std::string offPad;       // bound to what this pad does not have ("Keyboard F2")
 +    std::string keys;         // a chord, as its buttons' labels ("Select + L1"); "" = phys
 +    std::string note;
-+    bool dim = false;         // bound to what this handheld lacks (a motion sensor): shown greyed
++    bool dim = false;         // shown greyed: bound to what this handheld lacks (a motion sensor), or the
++                              // action is not on this device or browser (CU-BROWSER)
 +    // Per-game labels (wiibmap53, NanoButtonLabels.h): the row's stable id (never shown: a Dolphin key
 +    // "Buttons/A", "Shake", an arcade "button2", else the anchor id or "name:<English name>"), other ids
 +    // that are the same control ("Classic/Triggers/L-Analog"), Thimsy's shipped label for it (an arcade
@@ -19959,7 +19987,7 @@ index 00000000000..0147ea8d58a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..126250a6ca1
+index 00000000000..b5a58fcfa8b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 @@ -0,0 +1,1504 @@
@@ -20099,7 +20127,7 @@ index 00000000000..126250a6ca1
 +        sr.anchor = row.consoleId;
 +        sr.console = row.consoleName;
 +        sr.keys = bmap::rowKeys(row, pad);
-+        sr.dim = (row.unbound() && row.keys.empty()) || row.dim;
++        sr.dim = row.dim || (row.unbound() && row.keys.empty());
 +        sr.label = row.label();
 +        sr.labelUser = !row.labelUser.empty();
 +        sr.labelDefault = row.labelDefault;
@@ -35166,10 +35194,10 @@ index 00000000000..98e574cc099
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..fd181c59d9d
+index 00000000000..5932b1f3d6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,910 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35264,7 +35292,10 @@ index 00000000000..fd181c59d9d
 +}
 +
 +// The placeholders of a template, each checked; false with *why for an unknown one or a stray brace.
-+bool checkPlaceholders(const std::string& s, std::string* why) {
++// allowUrl: s is a browser definition's argv item, where {url} may stand alone as the whole item
++// (CU-BROWSER); a {url} inside a larger item, or anywhere else, is refused like an unknown name.
++bool checkPlaceholders(const std::string& s, std::string* why, bool allowUrl = false) {
++    if (allowUrl && s == "{url}") return true;
 +    size_t pos = 0;
 +    while (pos < s.size()) {
 +        const size_t open = s.find_first_of("{}", pos);
@@ -35464,7 +35495,7 @@ index 00000000000..fd181c59d9d
 +}
 +
 +bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, const std::string& userDir,
-+                LinuxLaunch* out, std::string* why) {
++                bool browser, LinuxLaunch* out, std::string* why) {
 +    if (!e.isObject()) {
 +        *why = "a launch.linux entry is not an object";
 +        return false;
@@ -35508,7 +35539,7 @@ index 00000000000..fd181c59d9d
 +        }
 +    }
 +    for (const std::string& t : out->argv)
-+        if (!checkPlaceholders(t, why)) {
++        if (!checkPlaceholders(t, why, browser)) {
 +            *why = where + *why;
 +            return false;
 +        }
@@ -35746,6 +35777,12 @@ index 00000000000..fd181c59d9d
 +    else if (kind == "app") out->kind = Kind::App;
 +    else return fail("kind \"" + kind + "\" is not retroarch, standalone, port or app");
 +
++    if (const njson::Value* b = root.find("browser")) {
++        if (!b->isBool()) return fail("'browser' is not true or false");
++        out->browser = b->b;
++        if (out->browser && out->kind != Kind::App) return fail("only a definition of kind app is a browser");
++    }
++
 +    if (!readStrings(root, "packages", &out->packages, &why, 16)) return fail(why);
 +    for (const std::string& p : out->packages)
 +        if (!validPackage(p)) return fail("package \"" + p + "\" is not a package name");
@@ -35827,7 +35864,7 @@ index 00000000000..fd181c59d9d
 +        bool frontend = false;
 +        for (const njson::Value& e : linuxList->arr) {
 +            LinuxLaunch entry;
-+            if (!parseEntry(e, origin, out->id, userDir, &entry, &why)) return fail(why);
++            if (!parseEntry(e, origin, out->id, userDir, out->browser, &entry, &why)) return fail(why);
 +            if (!ids.insert(entry.id).second) return fail("launch.linux id \"" + entry.id + "\" is there twice");
 +            if (entry.frontendLibretro) {
 +                if (frontend) return fail("two launch.linux entries are the libretro frontend");
@@ -35970,6 +36007,7 @@ index 00000000000..fd181c59d9d
 +             std::string* error) {
 +    argv->clear();
 +    for (const std::string& t : entry.argv) {
++        if (t == "{url}" && !vars.count("url")) continue;   // no page: the item goes (CU-BROWSER)
 +        std::string v;
 +        if (!expand(t, vars, &v, error)) return false;
 +        argv->push_back(v);
@@ -36072,10 +36110,10 @@ index 00000000000..fd181c59d9d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..6bdbcc7c2a7
+index 00000000000..ec00bc3f6de
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,227 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36219,6 +36257,8 @@ index 00000000000..6bdbcc7c2a7
 +    std::map<std::string, std::string> folders;   // named folders ("data", "cheats") with their defaults
 +    std::vector<BiosTarget> bios;
 +    Devices devices;
++    bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
++                           // and its argv may hold {url} as a whole item (CU-BROWSER)
 +    std::vector<LinuxLaunch> launch;
 +};
 +
@@ -36271,7 +36311,9 @@ index 00000000000..6bdbcc7c2a7
 +             std::string* error);
 +// The placeholders an argv or env value may use: the game's (file.path, file.dir, file.name,
 +// file.stem, file.content), the core's (core.path), the definition's (home, config, append) and the
-+// card's (card).
++// card's (card). A browser definition's argv may also hold {url} as a whole item: the page to open,
++// one argument, dropped by argvFor when the launch has no URL (CU-BROWSER). knownPlaceholder does
++// not name it: everywhere else {url} is refused.
 +bool knownPlaceholder(const std::string& name);
 +
 +// A core's file name from an entry's template ("{core}_libretro.so" + "snes9x").
@@ -47979,6 +48021,73 @@ index 00000000000..7d4d21ad102
 +}
 +
 +}  // namespace nanolaunchguard
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoLowMem.h b/frameworks/base/cmds/gammaos-nano/NanoLowMem.h
+new file mode 100644
+index 00000000000..a4056c2e7d0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoLowMem.h
+@@ -0,0 +1,61 @@
++// The low-memory rule (parity item 18, BROWSER; docs/linux/DECISIONS.md CU-BROWSER): a device whose
++// MemTotal is at or below Android's cutoff is a low-memory device. Android's setup installs Fulguris
++// there instead of Brave (mods/15-update-apps.sh LOW_MEM_KB); Linux's browser shows one page there
++// (no tabs) and Keep Running does not keep apps there (parity item 19). MemTotal is read at run
++// time from /proc/meminfo, never taken from device.json's ram_mb, which is a catalogue figure (the
++// ARC-S's is marked a guess). Header only and plain C++, so Nano, thimsy-padd and the host tests
++// share one copy; Cog's patch 0001 (cog-browser.h) carries the same number in C, held to this one
++// and to mods/15-update-apps.sh by linux/tests/test_cog_patches.py (test_lowmem_constant_agrees).
++#pragma once
++
++#include <stdlib.h>
++#include <string.h>
++
++#include <string>
++
++namespace android {
++namespace lowmem {
++
++// Android's LOW_MEM_KB (mods/15-update-apps.sh): at or below it, low memory.
++constexpr long kLowMemKb = 1300000;
++
++namespace detail {
++// The kB value of meminfo's "<name>: 123 kB" line, or -1 when the line is missing or its number
++// does not parse whole. The name must start a line, as the kernel writes it.
++inline long meminfoKb(const std::string& text, const char* name) {
++    const size_t nameLen = strlen(name);
++    size_t pos = 0;
++    while (pos < text.size()) {
++        size_t eol = text.find('\n', pos);
++        if (eol == std::string::npos) eol = text.size();
++        if (eol - pos > nameLen && text.compare(pos, nameLen, name) == 0 && text[pos + nameLen] == ':') {
++            const char* p = text.c_str() + pos + nameLen + 1;
++            const char* end = text.c_str() + eol;
++            while (p < end && (*p == ' ' || *p == '\t')) p++;
++            if (p >= end || *p < '0' || *p > '9') return -1;
++            long value = 0;
++            while (p < end && *p >= '0' && *p <= '9') {
++                if (value > (1L << 40)) return -1;   // no device has this; a corrupt file
++                value = value * 10 + (*p - '0');
++                p++;
++            }
++            while (p < end && (*p == ' ' || *p == '\t')) p++;
++            if (end - p != 2 || p[0] != 'k' || p[1] != 'B') return -1;
++            return value;
++        }
++        pos = eol + 1;
++    }
++    return -1;
++}
++}  // namespace detail
++
++// /proc/meminfo's MemTotal in kB, or -1 when it cannot be read from `text`.
++inline long memTotalKb(const std::string& text) { return detail::meminfoKb(text, "MemTotal"); }
++// /proc/meminfo's MemAvailable in kB, or -1 likewise (the browser's tab discarding reads it).
++inline long memAvailableKb(const std::string& text) { return detail::meminfoKb(text, "MemAvailable"); }
++
++// At or below the cutoff. An unreadable MemTotal (-1) counts as low: the safe side is one page.
++inline bool lowMemory(long memTotalKbValue) { return memTotalKbValue <= kLowMemKb; }
++
++}  // namespace lowmem
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoM64Library.cpp b/frameworks/base/cmds/gammaos-nano/NanoM64Library.cpp
 new file mode 100644
 index 00000000000..93be74bc0fc
@@ -53180,7 +53289,7 @@ index dcd7bbaf475..c8415b70adf 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..44e0814f4ef 100644
+index 88e7cae6699..11d87de9258 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -56622,7 +56731,7 @@ index 88e7cae6699..44e0814f4ef 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6907,7 @@ private:
+@@ -5029,16 +6907,24 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -56632,7 +56741,11 @@ index 88e7cae6699..44e0814f4ef 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5039,6 +6916,12 @@ private:
+     bool tryOpenSearchEngineChooser();   // X/Triangle: Internet Search -> engine chooser, Internet Browser -> Go to URL
+     void launchUrl(const std::string& url);
++    // The VIEW hand-off for browser activity comp opening url, written to the launch intent file
++    // (launchUrl's and the overlay's URL launches); false when the file could not be written.
++    static bool writeUrlIntent(const std::string& comp, const std::string& url);
      void startDateTimeWizard(int mode);   // 0 = Set via Internet, 1 = Set Manually (reuses net-wizard UI)
      void wizEnter(int id, int dir);       // push/go to a screen
      void wizConfirm();                    // X / Enter
@@ -56645,7 +56758,7 @@ index 88e7cae6699..44e0814f4ef 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5053,7 +6936,6 @@ private:
+@@ -5053,7 +6939,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -56653,7 +56766,7 @@ index 88e7cae6699..44e0814f4ef 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6968,7 @@ private:
+@@ -5086,6 +6971,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -56661,7 +56774,7 @@ index 88e7cae6699..44e0814f4ef 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5124,6 +7007,8 @@ private:
+@@ -5124,6 +7010,8 @@ private:
      bool mSettingsValuesDirty;
      mutable std::mutex mSettingsValueMutex;
      std::unordered_map<int, std::string> mSettingsValueCache;
@@ -56670,7 +56783,7 @@ index 88e7cae6699..44e0814f4ef 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5168,6 +7053,7 @@ private:
+@@ -5168,6 +7056,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -56678,7 +56791,7 @@ index 88e7cae6699..44e0814f4ef 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7062,90 @@ private:
+@@ -5176,35 +7065,90 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -56785,7 +56898,7 @@ index 88e7cae6699..44e0814f4ef 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7170,11 @@ private:
+@@ -5229,7 +7173,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -56797,7 +56910,7 @@ index 88e7cae6699..44e0814f4ef 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7184,9 @@ private:
+@@ -5239,7 +7187,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -56808,7 +56921,7 @@ index 88e7cae6699..44e0814f4ef 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5400,6 +7347,35 @@ private:
+@@ -5400,6 +7350,35 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -56844,7 +56957,7 @@ index 88e7cae6699..44e0814f4ef 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +7401,164 @@ private:
+@@ -5425,6 +7404,164 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -57168,10 +57281,10 @@ index 00000000000..8355a9b36d0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..84dfffb33e8
+index 00000000000..29a6c1426d3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1485 @@
+@@ -0,0 +1,1505 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -57198,6 +57311,7 @@ index 00000000000..84dfffb33e8
 +
 +#include "NanoMenu.h"
 +#include "NanoAbxy.h"
++#include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 +
 +#include <GLES2/gl2.h>
 +#include <fcntl.h>
@@ -57604,6 +57718,23 @@ index 00000000000..84dfffb33e8
 +    return h;
 +}
 +
++// The browser rows' platform part (CU-BROWSER). A platform that lists its browsers itself (Linux:
++// the runnable browser definitions, Cog among them) gives the default browser packages and their
++// names, and those browsers have no bookmarks; the firmware lists none, so gammapad's default
++// (Brave, Fulguris) and their bookmark rows stay. Tabs follow Cap::BrowserTabs (the firmware: on).
++static void browserInputs(bmap::ContextInputs* in) {
++    nanoplat::Platform& platform = nanoplat::get();
++    if (const auto browsers = platform.emulators->browsers()) {
++        for (const nanoplat::BrowserApp& b : *browsers) {
++            if (!in->defaultBrowserPkgs.empty()) in->defaultBrowserPkgs += ',';
++            in->defaultBrowserPkgs += b.package;
++            in->browserLabels[b.package] = b.label;
++        }
++        in->browserNoBookmarks = true;
++    }
++    in->browserTabs = platform.has(nanoplat::Cap::BrowserTabs);
++}
++
 +// The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
 +// raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
 +static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPlaces& places,
@@ -57635,6 +57766,7 @@ index 00000000000..84dfffb33e8
 +    const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
 +    bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
 +    in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
++    browserInputs(&in);
 +    in.profiles = profileRefs(profiles);
 +    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
 +    const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
@@ -57807,6 +57939,7 @@ index 00000000000..84dfffb33e8
 +        in.portsSystem = places.paths.portsSystem;
 +    }
 +    in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
++    browserInputs(&in);
 +    in.profiles = profileRefs(profiles);
 +    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
 +    const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
@@ -59766,120 +59899,3 @@ index cecc918f549..d137c559e3d 100644
      sDrmActive = false;
      // GammaOS: release the SurfaceFlinger composition gate now that HWC
      // owns the display again. Mirrors the set at drmEarlySplash().
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-index 599bb83a06f..350815a1a37 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-@@ -150,16 +150,27 @@ extern int sDrmFd;
- extern std::vector<DrmDisplay> sDrmDisplays;
- extern bool sDrmActive;
- extern int sDrmRotationDeg;
-+// The user's turn of the DRM-direct home on top of the install rotation (the Screen Orientation row,
-+// NanoCanvasTurn.h homeTurnFor; ORIENT W40-D4b). A platform sets it before readyToRun (Linux's
-+// Display); 0 where the platform turns the home another way (Android: WindowManager) or not at all.
-+extern int sDrmHomeTurnDeg;
-+// The turn the DRM-direct home draws with: sDrmRotationDeg and sDrmHomeTurnDeg (canvasturn::contentTurn).
-+// sDrmRotationDeg alone stays the panel's install, which the PRIME y-flip rule reads.
-+int drmContentTurnDeg();
- extern bool sDrmZeroCopy;
- extern bool sDrmGlRotation;
- extern bool sDrmYFlipForPrime;
- // User-requested orientation correction for panels that scan out mirrored
- // relative to the logical image. Read from persist.gammaos.nano.drm_flip_h
--// and persist.gammaos.nano.drm_flip_v at boot by drmEarlySplash(). Applied
--// to sDrmRotMat in initShaders() so vertex-space rendering is pre-flipped
--// before PRIME scanout, and surfaced to fragment-space FX/XMB shaders via
--// uXFlip and the composed uYFlip so procedural wallpapers stay consistent
--// with the corrected vertex orientation. Defaults false (no-op).
-+// and persist.gammaos.nano.drm_flip_v by drmReadFlipProps(): at boot by
-+// drmEarlySplash() for the home, and at startScanout by the Linux overlay
-+// process, which never splashes (its canvas over a game is flipped as the
-+// home is, nanoSetCanvasTurn). Applied to sDrmRotMat in initShaders() so
-+// vertex-space rendering is pre-flipped before PRIME scanout, and surfaced
-+// to fragment-space FX/XMB shaders via uXFlip and the composed uYFlip so
-+// procedural wallpapers stay consistent with the corrected vertex
-+// orientation. Defaults false (no-op); cleared where a monitor is shown
-+// instead of the panel (the flips correct the panel, never a monitor).
- extern bool sDrmFlipH;
- extern bool sDrmFlipV;
- extern bool sDrmVblankBroken;
-@@ -238,6 +249,48 @@ extern int sRingPrimedCount;
- extern int sDrmPrimaryIdx;
- extern int64_t sDrmRescanDeadlineNs;
- 
-+// The platform's output (DISP-OUT, Linux's Docked; the firmware never sets these, so external
-+// connectors stay Android's and drmEarlySplash behaves as before). sDrmPlatformOutput: the platform
-+// names Nano's output. Then sDrmOutputConnector is the connector Nano shows on alone, an external one
-+// (HDMI) included, every other CRTC turned off once it is lit; 0 means the panels, and a CRTC an
-+// external connector still drives (Nano's own docked picture from before) is turned off first.
-+// sDrmOutputModePick, when set, returns the index of the output's mode in the connector's list (-1:
-+// the mode the connector marks preferred, else its first).
-+extern bool sDrmPlatformOutput;
-+extern uint32_t sDrmOutputConnector;
-+extern int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count);
-+// Nano's primary display is the platform's output connector (always false for the firmware).
-+bool drmOnPlatformOutput();
-+// The platform's panel refresh pick (DISPLAY-2, S-25b; set only while sDrmPlatformOutput, never by
-+// the firmware): when set, drmTryAddDisplay hands it a panel connector's modes and the mode it is
-+// about to light, and lights the one whose index it returns instead (-1: the mode as it is).
-+extern int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
-+                                const struct drm_mode_modeinfo* current);
-+// The platform's frame hook (DISPLAY-2; never set by the firmware): called on the render thread at
-+// each present (drmFlipRingSlot and drmPushFrame), after the last flip has landed or been queued a
-+// frame earlier and before the next commit, so a blocking property commit it makes (the CRTC's
-+// colour) waits for that flip and never races it. It must cost nothing when it has nothing to do:
-+// no key or file read (the Linux display checks one atomic flag).
-+extern void (*sDrmPlatformFrameHook)();
-+// The platform's stop hook (DUAL-1b2, CU-DUAL-9; never set by the firmware): called on the render thread
-+// at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
-+// and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
-+extern void (*sDrmPlatformStopHook)();
-+// The platform's two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1; never set by the firmware, which
-+// reads Android's properties). sDrmPanelMainPortHook: the video port (the CRTC's index on the card)
-+// of the panel that takes the menus, in place of persist.gammaos.nano.primary_display (-1: none
-+// named, the first). sDrmPanelMountTurnHook: the degrees the panel on video port `port` is mounted
-+// turned, in place of persist.gsf.rot.<port> (0: none). Asked for ports 0 to 3; one panel is
-+// half-turned, the lowest port with a turn (sDrmSecondaryRotDeg and sDrmVp1DisplayIdx are then that
-+// port's, where the firmware's are always port 1's).
-+extern int (*sDrmPanelMainPortHook)();
-+extern int (*sDrmPanelMountTurnHook)(int port);
-+// The platform's displays-changed hook (never set by the firmware): called on the main loop after
-+// drmRescanDisplays lights a panel that came up late in the boot window, so the platform can
-+// publish what is lit now (Linux: sys.thimsy.display.panel_main, which the splash wrote when only
-+// one panel was up and nothing rewrote until the next take-back).
-+extern void (*sDrmDisplaysChangedHook)();
-+
- // ---------------------------------------------------------------------------
- // DRM function declarations
- // ---------------------------------------------------------------------------
-@@ -251,6 +304,10 @@ void drmPaceWithoutVsync();
- bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out);
- bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stage);
- void drmRescanDisplays();
-+// Read the panel's flip keys (persist.gammaos.nano.drm_flip_h/_v) into sDrmFlipH/sDrmFlipV, as
-+// drmEarlySplash does for the home. The overlay process, which starts no splash, calls it at
-+// startScanout when its canvas is on the panel (Linux's Display; the host's fake display).
-+void drmReadFlipProps();
- void drmEarlySplash(int existingFd = -1);
- // Tear down everything drmEarlySplash() set up: RMFB the dumb buffer fb_ids,
- // DROP_MASTER, close the DRM fd, clear sDrmActive/sDrmDisplays/sDrmZeroCopy,
-@@ -334,6 +391,19 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
- // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
- // DRM-direct. See the definition in NanoMenuDrm.cpp.
- void nanoSetOverlayRenderRotation(int rot);
-+// A canvas Nano draws turned (NanoCanvasTurn.h; the Linux overlay over a portrait panel, ORIENT): its
-+// turn (0, 90, 180, 270) and its size. A turn, or a panel flip with no turn, sets sDrmRotMat to the
-+// home's install matrix for it (less the scanout y-flip, the flips included) and sDrmGlRotation; 0
-+// with no flip leaves the matrix alone. No-op DRM-direct.
-+void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
-+// The turn of what Nano draws into: the DRM-direct home's (drmContentTurnDeg), else a turned canvas's
-+// (0 when neither turns).
-+int nanoTargetTurnDeg();
-+// Whether what Nano draws into is turned: the DRM-direct home's GL rotation, or a turned canvas.
-+bool nanoTargetTurned();
-+// The frame's viewport: the target's own size when it is turned (the DRM zero-copy AHB, a turned
-+// canvas), else the layout's (logicalW x logicalH).
-+void nanoTargetViewport(int logicalW, int logicalH);
- // Re-commit the modeset + reset flip bookkeeping after a kernel
- // suspend/resume cycle (resume re-enables the CRTCs with no planes; every
- // legacy page flip then EBUSYs forever). Call once at the wake point, on

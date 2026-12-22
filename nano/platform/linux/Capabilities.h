@@ -29,7 +29,9 @@
 //     count of at least 2;
 //   - a runtime key (sys.thimsy.*), "1" while the system offers the feature;
 //   - the family hook offering an action (its "# thimsy-hook-actions:" line);
-//   - the global shaders shipped (W26-shaders).
+//   - the global shaders shipped (W26-shaders);
+//   - MemTotal above a cutoff (memAbove: the low-memory rule, NanoLowMem.h; THIMSY_MEMINFO
+//     points at another meminfo for tests, as THIMSY_PLANE_LIB does for the hook).
 // Defines, markers, device keys, the hook and the shaders are read once, when create() makes the
 // object: what the image ships does not change while Nano runs. A runtime key is read then and kept
 // up to date by a property observer, so has() never reads a key or a file.
@@ -65,11 +67,13 @@ enum class Source {
     RuntimeKey,    // the key <name> is "1" (or "true")
     HookAction,    // the family hook's "# thimsy-hook-actions:" line lists <name>
     Shaders,       // globalShadersShipped()
+    MemAbove,      // /proc/meminfo's MemTotal is above `threshold` kB (NanoLowMem.h)
 };
 struct Condition {
     Source source;
     const char* name;   // the define, marker, device key part, runtime key or hook action; "" otherwise
     bool defined;       // Source::Define: whether this build defines it
+    long threshold = 0; // Source::MemAbove: the cutoff in kB, exclusive
 };
 struct Rule {
     nanoplat::Cap cap;

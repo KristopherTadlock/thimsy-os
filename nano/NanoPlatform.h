@@ -727,6 +727,8 @@ enum class Cap {
     SpeakerEq,           // the speaker equaliser (GammaEQ)
     AirplaneMode,        // airplane mode: every radio off, then back as it was
     WebBrowser,          // a web browser Nano can open a page in
+    BrowserTabs,         // the browser has tabs (both Android browsers do; Linux: Cog above the
+                         // low-memory cutoff, NanoLowMem.h: one page at or below it)
     ScreenMap,           // touch-to-buttons screen mapping
     MouseMode,           // the stick as a mouse pointer
     CpuQuickMenu,        // the CPU fallback Quick Menu, drawn without the GPU
@@ -864,6 +866,13 @@ struct ListedApp {
     std::string label;    // its name in the list
 };
 
+// A browser the platform lists itself (CU-BROWSER): nano_browsers.txt's three fields.
+struct BrowserApp {
+    std::string package;    // "emu:<id>" on Linux
+    std::string label;      // its name in Default Browser
+    std::string component;  // "emu:<id>/<entry>": what launchUrl hands the URL launch
+};
+
 // A system the platform's own software adds to Nano's list (W40-D10, CU-W40-D10-2): Linux's PortMaster
 // ports, the PortMaster playlist, as the firmware's build adds Android Games (nano-systems.txt). Nano
 // adds it once, on this device only (deviceOnly), when no system has its folder name; the user may
@@ -925,6 +934,12 @@ class Emulators {
     // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
     // Games itself; on Linux the PortMaster playlist while a port definition can run here.
     virtual std::vector<PlatformSystem> platformSystems() = 0;
+    // The platform lists the browsers itself (CU-BROWSER): Linux writes nano_browsers.txt from the
+    // runnable browser definitions, so launchUrl never asks Android for the default browser and
+    // takes the first listed when none is picked. False on the firmware (Android resolves it).
+    virtual bool listsBrowsers() { return false; }
+    // The browsers it lists, for writing that file: nullopt where Nano lists them itself.
+    virtual std::optional<std::vector<BrowserApp>> browsers() { return std::nullopt; }
 };
 // --- end Emulators -------------------------------------------------------------------------------
 // --- GamePause (W28-android-pause, W35) ----------------------------------------------------------

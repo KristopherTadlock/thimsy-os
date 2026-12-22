@@ -274,6 +274,46 @@ TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     EXPECT_TRUE(make({"rk3566", 1024}, true)->platformSystems().empty());
 }
 
+TEST_F(DefinitionsTest, BrowsersListTheRunnableBrowserDefinitions) {
+    // CU-BROWSER: nano_browsers.txt's lines, and the generation bump a running Nano re-reads by
+    // (a property, so this test has a store of its own).
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
+    const char* kCogDef = R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
+      "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"]}]}})";
+    define(emudefs::kImageDir, "cog", kCogDef);
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    install("/usr/bin/ppsspp");
+    auto emus = make({"rk3566", 2048});
+    EXPECT_TRUE(emus->listsBrowsers());
+    std::optional<std::vector<nanoplat::BrowserApp>> browsers = emus->browsers();
+    ASSERT_TRUE(browsers.has_value());
+    EXPECT_TRUE(browsers->empty());   // cog-start is not installed: no browser row's target
+    mkdirs(root + "/usr/libexec/thimsy");
+    install("/usr/libexec/thimsy/cog-start");
+    emus = make({"rk3566", 2048});
+    browsers = emus->browsers();
+    ASSERT_TRUE(browsers.has_value());
+    ASSERT_EQ(browsers->size(), 1u);
+    EXPECT_EQ((*browsers)[0].package, "emu:cog");
+    EXPECT_EQ((*browsers)[0].label, "Cog");
+    EXPECT_EQ((*browsers)[0].component, "emu:cog/browser");
+    const std::string file = root + "/data/system/nano_browsers.txt";
+    property_set("sys.gammaos.nano.browsers_generation", "7");
+    ASSERT_TRUE(nanolinux::publishBrowserList(*browsers, file));
+    FILE* f = fopen(file.c_str(), "rb");
+    ASSERT_TRUE(f != nullptr);
+    char buf[256] = {};
+    const size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    EXPECT_EQ(std::string(buf, n), "emu:cog|Cog|emu:cog/browser\n");
+    char gen[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.browsers_generation", gen, "");
+    EXPECT_EQ(std::string(gen), "8");
+    ASSERT_TRUE(nanolinux::publishBrowserList({}, file));   // none: an empty file, still a bump
+    property_get("sys.gammaos.nano.browsers_generation", gen, "");
+    EXPECT_EQ(std::string(gen), "9");
+}
+
 TEST_F(EmulatorsTest, NoAppDefinitionsListsNoApplications) {
     std::optional<std::vector<nanoplat::ListedApp>> apps = emus->applications();
     ASSERT_TRUE(apps.has_value());   // Linux lists its own, never Android's packages

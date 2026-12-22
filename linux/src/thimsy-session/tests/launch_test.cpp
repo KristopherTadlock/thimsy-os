@@ -578,31 +578,48 @@ TEST(LaunchSpec, TheDefinitionDecidesTheKindAndOnlyAPortGetsToBeOne) {
     s.definition = "x";
     std::string err;
     // The kind comes from the definition; hook defaults by kind.
-    EXPECT_TRUE(launch::checkAgainstDefinition(&s, "standalone", false, &err)) << err;
+    EXPECT_TRUE(launch::checkAgainstDefinition(&s, "standalone", false, false, &err)) << err;
     EXPECT_EQ(s.kind, "standalone");
     EXPECT_EQ(s.hook, "preload");
     launch::Spec ra;
     ra.definition = "retroarch";
     ra.kind = "retroarch";
-    EXPECT_TRUE(launch::checkAgainstDefinition(&ra, "", false, &err));
+    EXPECT_TRUE(launch::checkAgainstDefinition(&ra, "", false, false, &err));
     EXPECT_EQ(ra.hook, "linked");
     // A launch.json that calls itself a port is not one unless its definition says so (OA-45).
     launch::Spec p;
     p.definition = "fake";
     p.kind = "port";
-    EXPECT_FALSE(launch::checkAgainstDefinition(&p, "", false, &err));
+    EXPECT_FALSE(launch::checkAgainstDefinition(&p, "", false, false, &err));
     p.kind = "port";
-    EXPECT_FALSE(launch::checkAgainstDefinition(&p, "standalone", false, &err));
+    EXPECT_FALSE(launch::checkAgainstDefinition(&p, "standalone", false, false, &err));
     p.kind = "port";
-    EXPECT_TRUE(launch::checkAgainstDefinition(&p, "port", false, &err));
+    EXPECT_TRUE(launch::checkAgainstDefinition(&p, "port", false, false, &err));
     p.kind = "port";
-    EXPECT_FALSE(launch::checkAgainstDefinition(&p, "port", true, &err));   // safe mode: no ports
+    EXPECT_FALSE(launch::checkAgainstDefinition(&p, "port", false, true, &err));   // safe mode: no ports
     EXPECT_EQ(err, "safe mode starts no ports");
     launch::Spec u;
     u.definition = "x";
-    EXPECT_FALSE(launch::checkAgainstDefinition(&u, "", false, &err));   // no kind anywhere
+    EXPECT_FALSE(launch::checkAgainstDefinition(&u, "", false, false, &err));   // no kind anywhere
     u.kind = "applet";
-    EXPECT_FALSE(launch::checkAgainstDefinition(&u, "", false, &err));
+    EXPECT_FALSE(launch::checkAgainstDefinition(&u, "", false, false, &err));
+    // CU-BROWSER: only the definition, and only an app, makes a launch a browser.
+    launch::Spec b;
+    b.definition = "cog";
+    EXPECT_TRUE(launch::checkAgainstDefinition(&b, "app", true, false, &err)) << err;
+    EXPECT_TRUE(b.browser);
+    launch::Spec nb;
+    nb.definition = "cog";
+    nb.extra["browser"] = "1";   // launch.json's word alone never does
+    EXPECT_TRUE(launch::checkAgainstDefinition(&nb, "app", false, false, &err)) << err;
+    EXPECT_FALSE(nb.browser);
+    launch::Spec sb;
+    sb.definition = "x";
+    EXPECT_TRUE(launch::checkAgainstDefinition(&sb, "standalone", true, false, &err)) << err;
+    EXPECT_FALSE(sb.browser);
+    // The game's info follows the definition too: launch.json's "browser" field is not copied.
+    EXPECT_EQ(launch::gameInfoOf(nb).extra.count("browser"), 0u);
+    EXPECT_EQ(launch::gameInfoOf(b).extra.at("browser"), "1");
     EXPECT_EQ(launch::definitionDirs(false).size(), 2u);
     EXPECT_EQ(launch::definitionDirs(false)[0], launch::kUserDefinitions);
     ASSERT_EQ(launch::definitionDirs(true).size(), 1u);

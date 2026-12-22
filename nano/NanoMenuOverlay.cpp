@@ -3190,6 +3190,9 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         commitLaunch(LaunchTuple()
                 .romPath("")
                 .core(""));
+        // Where the platform lists the browsers, a page opened before (overlayLaunchUrl) is not this
+        // app's: the browser started from Applications restores its own tabs (CU-BROWSER).
+        if (nanoplat::get().emulators->listsBrowsers()) commitLaunch(LaunchTuple().intent(""));
     }
     // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
     // component and start it with `am start` rather than `monkey` - monkey cannot take
@@ -3211,6 +3214,18 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                                 const std::string& url) {
     if (pkg.empty() || url.empty()) return false;
     if (biosWorkerBusy()) { showLaunchBusyToast(); return true; }   // a BIOS install runs
+    if (nanoplat::get().emulators->listsBrowsers()) {
+        // CU-BROWSER: the URL goes in the intent file, as the home launch writes it, and the
+        // launch itself is the overlay's start seam (parity item 4): its worker commits the
+        // package, and the Linux launcher reads the page from the file. No am command exists here.
+        // The game's ROM and core are not the browser's (as overlayLaunchPackage).
+        commitLaunch(LaunchTuple()
+                .romPath("")
+                .core("")
+                .intent(writeUrlIntent(comp, url) ? "file" : ""));
+        overlayLaunchCommand(pkg, "");
+        return true;
+    }
     std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
     if (!comp.empty()) cmd += " -n " + overlayShq(comp);
     else               cmd += " " + overlayShq(pkg);

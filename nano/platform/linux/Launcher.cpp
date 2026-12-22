@@ -57,6 +57,7 @@
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
+#include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "ShellGate.h"        // platformExecve
 #include "display/Display.h"  // the docked keys (DISP-OUT)
 
@@ -266,7 +267,9 @@ bool solePlaceholder(const std::string& t, std::string* name) {
 }
 
 // The placeholders left out with no game, or no core (Launcher.h planFor).
-bool droppable(const std::string& name) { return startsWith(name, "file.") || name == "core.path"; }
+bool droppable(const std::string& name) {
+    return startsWith(name, "file.") || name == "core.path" || name == "url";   // {url}: no page
+}
 
 bool usesPlaceholder(const emudefs::LinuxLaunch& e, const char* token) {
     for (const std::string& a : e.argv)
@@ -672,6 +675,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         c.resumeLoad = getProp(kLaunchResumeKey) == "1";
         if (c.resumeLoad) property_set(kLaunchResumeKey, "");
         property_set(kQrClosedKey, "");
+        c.searchEngine = getProp("persist.gammaos.nano.search_engine");
         return c;
     }
 
@@ -1025,6 +1029,44 @@ std::string coreName(const std::string& corePath) {
 
 // ---- The launch, from the definitions ----
 
+// The page a browser launch opens (CU-BROWSER): the intent file's -d value, split as
+// parseAmIntent splits it (tabs when present, else spaces), checked: http, https or about, at
+// most 8 KB, no control characters. "" with *error when the file or the URL will not do; the URL
+// is one argv argument, never a shell's.
+std::string browserUrl(const std::string& intentFile, std::string* error) {
+    FILE* f = fopen(intentFile.c_str(), "rb");
+    if (!f) { *error = "the browser launch has no intent file (" + intentFile + ")"; return std::string(); }
+    std::string text;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+        text.append(buf, n);
+        if (text.size() > 16384) break;
+    }
+    fclose(f);
+    std::vector<std::string> tokens;
+    const char sep = text.find('\t') != std::string::npos ? '\t' : ' ';
+    for (size_t i = 0; i <= text.size();) {
+        const size_t j = text.find(sep, i);
+        tokens.push_back(text.substr(i, j == std::string::npos ? j : j - i));
+        if (j == std::string::npos) break;
+        i = j + 1;
+    }
+    std::string url;
+    for (size_t i = 0; i + 1 < tokens.size(); i++)
+        if (tokens[i] == "-d") url = tokens[i + 1];
+    while (!url.empty() && (url.back() == '\n' || url.back() == '\r')) url.pop_back();
+    const bool scheme = startsWith(url, "http://") || startsWith(url, "https://") ||
+                        startsWith(url, "about:");
+    bool control = false;
+    for (unsigned char c : url) control = control || c < 0x20 || c == 0x7f;
+    if (!scheme || url.size() > 8192 || control) {
+        *error = "the browser launch's URL is refused (http, https or about, at most 8 KB, no controls)";
+        return std::string();
+    }
+    return url;
+}
+
 bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::Definition>& defs,
              const PlanContext& context, LaunchPlan* plan, std::string* error) {
     *plan = LaunchPlan();
@@ -1077,6 +1119,12 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
             return fail(error, "the definition " + def->id + " names no core file for " + core);
         plan->corePath = def->coreDir + "/" + file;
         vars["core.path"] = plan->corePath;
+    }
+    if (def->browser && request.intent == "file") {
+        std::string why;
+        const std::string url = browserUrl(context.intentFile, &why);
+        if (url.empty()) return fail(error, def->id + ": " + why);
+        vars["url"] = url;
     }
     const std::string& rom = request.rom;
     if (!rom.empty()) {
@@ -1167,6 +1215,15 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->exitKey = entry->exitKey;
     plan->rotationMode = rotationMode;
     plan->sdl = entry->sdl;
+    plan->browser = def->browser;
+    if (def->browser) {
+        // The address bar searches Nano's engine and a new tab opens its home (CU-BROWSER).
+        // cog-start turns Cog's output by THIMSY_PANEL_ROTATION, which the session passes every
+        // game with the hook from launch.json's rotation (launchRotation: 0 on a monitor).
+        const android::nanosearch::Engine& engine = android::nanosearch::engineFor(context.searchEngine.c_str());
+        plan->env.emplace_back("THIMSY_SEARCH_URL", engine.query);
+        plan->env.emplace_back("THIMSY_HOME_URL", engine.home);
+    }
     plan->retroarch = isRetroarch;
     plan->quickResume = context.quickResume;
     plan->resumeLoad = context.resumeLoad;
@@ -1184,6 +1241,9 @@ bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std
     context.appendPath = options.runDir + "/" + kAppendFile;
     if (options.cardRoot) context.cardRoot = options.cardRoot();
     context.facts = options.facts ? *options.facts : deviceFacts();
+    char engine[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.search_engine", engine, "");
+    context.searchEngine = engine;
     LaunchPlan plan;
     if (!planFor(request, definitionsOf(options), context, &plan, error)) return false;
     *argv = plan.argv;
@@ -1372,6 +1432,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     if (!plan.core.empty()) v.set("core") = njson::Value::makeString(plan.core);
     if (!plan.package.empty()) v.set("package") = njson::Value::makeString(plan.package);
     v.set("entry") = njson::Value::makeString(plan.entry);
+    if (plan.browser) v.set("browser") = njson::Value::makeString("1");   // CU-BROWSER
     // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): the session leases such a game both panels.
     if (!facts.docked && !plan.package.empty() &&
         std::find(facts.dualStack.begin(), facts.dualStack.end(), plan.package) != facts.dualStack.end())

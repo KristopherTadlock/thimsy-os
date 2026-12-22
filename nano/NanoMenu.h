@@ -6913,6 +6913,9 @@ private:
     void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
     bool tryOpenSearchEngineChooser();   // X/Triangle: Internet Search -> engine chooser, Internet Browser -> Go to URL
     void launchUrl(const std::string& url);
+    // The VIEW hand-off for browser activity comp opening url, written to the launch intent file
+    // (launchUrl's and the overlay's URL launches); false when the file could not be written.
+    static bool writeUrlIntent(const std::string& comp, const std::string& url);
     void startDateTimeWizard(int mode);   // 0 = Set via Internet, 1 = Set Manually (reuses net-wizard UI)
     void wizEnter(int id, int dir);       // push/go to a screen
     void wizConfirm();                    // X / Enter

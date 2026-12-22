@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Thimsy OS contributors
+#
+# cog-start: the browser's start (CU-BROWSER). cog.json runs this with the
+# page to open as one argument, or none from Applications (Cog then restores
+# its tabs, or opens the search engine's home). HOME is /storage (the
+# definition's env); the data and cache folders are Cog's under it, and the
+# cookie jar persists there. THIMSY_PANEL_ROTATION (degrees: the session's,
+# from launch.json's rotation, so 0 on a monitor) becomes the GLES renderer's
+# rotation parameter (quarter turns), so Cog turns its own picture and touch. A private session bus when dbus-run-session
+# is in the image (the sandbox's xdg-dbus-proxy wants one); without it Cog
+# runs directly, as on a tier whose dbus is in the Bluetooth pack.
+set -eu
+export XDG_DATA_HOME="${XDG_DATA_HOME:-/storage/.local/share}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/storage/.cache}"
+mkdir -p "$XDG_DATA_HOME/cog" "$XDG_CACHE_HOME/cog"
+rotation=$(( ${THIMSY_PANEL_ROTATION:-0} / 90 ))
+set -- cog --platform=drm \
+	--platform-params="renderer=gles,rotation=$rotation" \
+	--cookie-jar="$XDG_DATA_HOME/cog/cookies.txt" "$@"
+if command -v dbus-run-session >/dev/null 2>&1; then
+	exec dbus-run-session -- "$@"
+fi
+exec "$@"

@@ -343,6 +343,22 @@ class CommittedTree(unittest.TestCase):
                 self.assertTrue(m.is_y("BR2_PACKAGE_LIBUDEV_ZERO"))
                 self.assertEqual(m.is_y("BR2_PACKAGE_THIMSY_FFMPEG_TOOLS"), "dev" in t.fragments)
 
+    def test_every_tier_builds_the_web_browser(self):
+        # CU-BROWSER (parity item 18): features/web-browser.fragment puts WPE WebKit and Cog into
+        # every tier's build-time defconfig. Cog depends on (does not select) thimsy-wpewebkit, so
+        # both must be set or Kconfig drops Cog; the media go through thimsy-gst1-libav on
+        # thimsy-ffmpeg, never Buildroot's ffmpeg.
+        tiers = [t for t in self.tree.targets.values() if t.kind == "tier"]
+        self.assertTrue(tiers)
+        for t in tiers:
+            m = self.tree.build_merge(t.name)
+            with self.subTest(target=t.name):
+                self.assertEqual(m.errors, [])
+                for sym in ("BR2_PACKAGE_THIMSY_WPEWEBKIT", "BR2_PACKAGE_THIMSY_COG",
+                            "BR2_PACKAGE_THIMSY_GST1_LIBAV"):
+                    self.assertTrue(m.is_y(sym), sym)
+                self.assertFalse(m.is_y("BR2_PACKAGE_FFMPEG"))
+
     def test_release_targets_are_their_dev_twins_with_release(self):
         for tier in ("v8_0", "v8_2"):
             dev, rel = self.tree.targets["thimsy_" + tier], self.tree.targets["thimsy_%s_release" % tier]

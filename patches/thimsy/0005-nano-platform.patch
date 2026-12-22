@@ -10505,10 +10505,10 @@ index 00000000000..e573eb0b74e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..d0c3060f535
+index 00000000000..000e454676c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,129 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10593,6 +10593,7 @@ index 00000000000..d0c3060f535
 +        case Cap::SpeakerEq:
 +        case Cap::AirplaneMode:
 +        case Cap::WebBrowser:
++        case Cap::BrowserTabs:   // Brave and Fulguris both have tabs
 +        case Cap::ScreenMap:
 +        case Cap::MouseMode:
 +        case Cap::CpuQuickMenu:

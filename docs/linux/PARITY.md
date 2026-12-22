@@ -261,6 +261,26 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 
 **Black Frame Insertion's tuning rows (parity item 15, 2026-12-21).** Linux ports BFI's Enable, Mode and Black Floor (PA-241). The other 22 keys stay unsupported on Linux, so their rows hide and a value stored on Android is never half-applied: Settings > BFI's Preset, Pattern, Polarity Period (ms), Subframe Enable, Subframe Phase Step, Subframe Cadence Min, Seam Brightness and Seam Follow Brightness (8), and all 14 rows of Settings > BFI Flip Transition (`persist.gammaos.bfi.flip.*`). Their meaning is defined by GammaOS's SurfaceFlinger code, which this repository does not carry; they wait until someone reads that source. Android's engine also knows a Mode `re` that Nano's list does not offer. Dual-Stack Display's stacked view runs without BFI on Linux (one picture on two CRTCs; the hook does not black the lower panel).
 
+**A web browser (BROWSER, parity item 18, 2026-12-20, written, not built or run on a device).**
+Android's Internet Browser/Search/Default Browser launch Brave (Fulguris on low-memory devices);
+Linux now has the same rows over WPE WebKit with Cog, tabs above the 1300000 kB MemTotal cutoff
+and one page at or below it, padd's BrowserMode for the pad, and Nano's keyboard in text fields
+(CU-BROWSER). The rows show only on images carrying the browser. Nano's keyboard opens on the
+field's text and Ctrl+L on the current address, as Android's apps prefill it
+(`thimsy_plane_osk_open_text`). Left: the first Buildroot build and its root size, the device
+checks. Over a game, Internet Browser, Internet Search and Go to URL replace the game with the
+browser through item 4's overlay launch seam, as on Android. Differences that stay:
+
+- No bookmarks, history or downloads in Cog: Y and a Select tap send nothing, and their Button Map
+  rows are greyed "Not in this browser" (Android: Ctrl+D, or Ctrl+B in Fulguris, and
+  Ctrl+Shift+B). Downloads are refused with a message.
+- Tabs are limited: at most 8 open and 3 loaded; older tabs are discarded (address, title and
+  scroll kept) and reload when shown, and MemAvailable under 200 MB discards more. Brave and
+  Fulguris set no such limits. At or below the low-memory cutoff there is one page, no tabs
+  (Android puts Fulguris there, which has tabs).
+- Default Browser's "System default" is the first listed browser: Linux has no system default to
+  ask.
+
 ## 3. Exceptions: one build keeps a different behaviour
 
 | Behaviour | Which build differs | Why | Recorded |

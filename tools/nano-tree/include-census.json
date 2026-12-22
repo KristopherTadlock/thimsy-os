@@ -850,6 +850,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoOwnedFiles.h",
+    "nano:NanoPlatform.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -1392,6 +1393,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoSearchEngines.h",
     "nano:NanoSettingRows.h",
     "nano:NanoShadeCompile.h",
     "nano:NanoTextWrap.h",
@@ -3426,6 +3428,7 @@
   },
   "platform/linux/Capabilities.cpp": {
    "includes": [
+    "nano:NanoLowMem.h",
     "nano:platform/linux/Capabilities.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/nanocompat/nanocompat.h"
@@ -3652,6 +3655,7 @@
     "nano:NanoPkgList.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
+    "nano:NanoSearchEngines.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
@@ -3858,6 +3862,7 @@
    ],
    "conditional": [
     "nano:platform/linux/settings.d/bfi.inc",
+    "nano:platform/linux/settings.d/browser.inc",
     "nano:platform/linux/settings.d/colour.inc",
     "nano:platform/linux/settings.d/display.inc",
     "nano:platform/linux/settings.d/eq.inc",
@@ -4802,6 +4807,14 @@
    ]
   },
   "platform/linux/tests/settings_bfi_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_browser_test.cpp": {
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
@@ -6373,6 +6386,12 @@
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoLowMem_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLowMem.h"
    ]
   },
   "test/unit/NanoM64Library_test.cpp": {
@@ -10405,6 +10424,12 @@
    "needs": {}
   },
   "test/unit/NanoLaunch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoLowMem_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

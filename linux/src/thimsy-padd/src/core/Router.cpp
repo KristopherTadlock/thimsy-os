@@ -34,6 +34,7 @@ static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad i
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 
 void Router::emitPad(std::vector<OutEvent> evs) {
+    browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
 }
@@ -45,21 +46,38 @@ void Router::updateMouse() {
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
     }
     // A launch in front: the stage's pid, else the game's (followGame), as the hotkey router has it.
-    const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty();
+    const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
+                    !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on == mouse_.active()) return;
     std::vector<OutEvent> out;
-    if (on) host_->mouseDevice(true);
+    // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
+    if (on && !browser_.active()) host_->mouseDevice(true);
     mouse_.setActive(on, now_, &out);
     if (!out.empty()) host_->padEvents(out);
-    if (!on) host_->mouseDevice(false);
+    if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");
+}
+
+void Router::updateBrowser() {
+    // On while the browser is in front and Controller Bindings is on; steps aside under Nano's
+    // overlay/keyboard (the intercept lease). The mouse device is shared with Mouse Mode.
+    const bool on = padReady_ && browserInFront_ && chords_.config().bindings && !intercept_ &&
+                    !hot_.launch().empty();
+    if (on == browser_.active()) return;
+    std::vector<OutEvent> out;
+    if (on && !mouse_.active()) host_->mouseDevice(true);
+    browser_.setActive(on, now_, &out);
+    if (!out.empty()) host_->padEvents(out);
+    if (!on && !mouse_.active()) host_->mouseDevice(false);
+    host_->route(on ? "browser mode on" : "browser mode off");
+    if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
 }
 
 KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s) on player 1's pad, before anything takes the keys.
         if (controller == Chords::kBuiltIn) {
-            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty(), now_);
+            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty() && !browserInFront_, now_);
         }
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
@@ -88,6 +106,7 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
     // has no right stick.
     mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
+    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0, browserLowMemory_);
     return merger_->layout();
 }
 
@@ -482,6 +501,9 @@ void Router::applySettings(int64_t nowNs) {
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
+    browser_.setConfig(mouseConfigFrom(get));
+    browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
+    browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
     if (bindings_ && !chords_.config().bindings && mouseWanted_) {
         mouseWanted_ = false;
@@ -529,6 +551,7 @@ void Router::tick(int64_t nowNs) {
     {
         std::vector<OutEvent> out;
         mouse_.tick(nowNs, &out);  // the pointer's step (Dev::Mouse only)
+        browser_.tick(nowNs, &out);
         if (!out.empty()) host_->padEvents(out);
     }
     checkGoHome();
@@ -558,7 +581,7 @@ bool Router::twoFingerTap(int64_t nowNs) {
 int64_t Router::nextDeadlineNs() const {
     int64_t next = -1;
     for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), buttons_.nextDeadlineNs(), goHomeCheckAt_,
-                       mouse_.nextDeadlineNs()}) {
+                       mouse_.nextDeadlineNs(), browser_.nextDeadlineNs()}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
     for (const PadTap& t : padTaps_) {
@@ -881,6 +904,7 @@ void Router::runActions() {
     // Start+Select LED: only a change is written, and nothing while the setting is off.
     std::string startSelect;
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
+    updateBrowser();
     updateMouse();
     host_->deadline(nextDeadlineNs());
 }

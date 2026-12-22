@@ -51,6 +51,7 @@
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
 #include "NanoPlatform.h" // nanoplat::Cap: the Power submenu's reboot modes (W6-caps), the Global Shaders rows (W26-shaders)
+#include "NanoSearchEngines.h"  // nanosearch: the Internet Search engines (CU-BROWSER)
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
 #include <utils/SystemClock.h>  // android::uptimeMillis() for touch-gesture timing (long-press, tap, velocity)
 #include <utils/Timers.h>       // systemTime()
@@ -992,9 +993,8 @@ static bool ps3FeatureRowAvailable(const char* name) {
     // (Cap::QuickResume; Linux: the quick-resume marker its backend installs, parity plan item 7).
     // Without it the switch would toggle a key nothing acts on.
     // The Network column's browser rows open a page in the platform's browser (Cap::WebBrowser;
-    // Linux: the web-browser marker, parity plan item 18). Default Browser is also bound to a
-    // setting Linux does not support yet, so it stays hidden there either way; item 18 decides
-    // whether it shows with one browser. (menurows::featureRowShown, CU-ROWS-1.)
+    // Linux: the web-browser marker thimsy-cog installs, CU-BROWSER). Default Browser's setting is
+    // supported behind the same Cap (settings.d/browser.inc). (menurows::featureRowShown, CU-ROWS-1.)
     return menurows::featureRowShown(name, NanoMenu::platformRowCaps());
 }
 
@@ -6544,23 +6544,11 @@ void NanoMenu::ps3XmbBumperSkip(int dir) {
 // Opens a URL in the user's browser (see launchUrl). The browser is a separate app, so
 // nano holds nothing browser-related when it is not open (zero idle cost). The search
 // engine is a persisted prop, default Google.
-struct NanoSearchEngine { const char* key; const char* label; const char* query; const char* home; };
-static const NanoSearchEngine kNanoSearchEngines[] = {
-    { "google",     "Google",     "https://www.google.com/search?q=%s",           "https://www.google.com"     },
-    { "bing",       "Bing",       "https://www.bing.com/search?q=%s",             "https://www.bing.com"       },
-    { "duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s",                 "https://duckduckgo.com"     },
-    { "brave",      "Brave",      "https://search.brave.com/search?q=%s",         "https://search.brave.com"   },
-    { "startpage",  "Startpage",  "https://www.startpage.com/sp/search?query=%s", "https://www.startpage.com"  },
-    { "ecosia",     "Ecosia",     "https://www.ecosia.org/search?q=%s",           "https://www.ecosia.org"     },
-};
-static const int kNanoSearchEngineCount = (int)(sizeof(kNanoSearchEngines)/sizeof(kNanoSearchEngines[0]));
-
+using NanoSearchEngine = nanosearch::Engine;
 static const NanoSearchEngine& nanoSearchEngine() {
     char buf[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.search_engine", buf, "google");
-    for (int i = 0; i < kNanoSearchEngineCount; ++i)
-        if (!strcmp(buf, kNanoSearchEngines[i].key)) return kNanoSearchEngines[i];
-    return kNanoSearchEngines[0];   // unknown/empty -> Google
+    return nanosearch::engineFor(buf);
 }
 
 static std::string nanoSearchUrl(const std::string& query) {
@@ -6576,16 +6564,23 @@ static std::string nanoSearchUrl(const std::string& query) {
 // resolves ActivityInfo from it, and without it the launch falls back to LAUNCHER and the URL is
 // dropped. Tab-delimited (parseAmIntent prefers tabs) so a URL can never be split on whitespace,
 // and written to the intent file because a URL routinely exceeds the 92-byte property limit.
+bool NanoMenu::writeUrlIntent(const std::string& comp, const std::string& url) {
+    const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
+    const char* f = "/data/system/nano_launch_intent.txt";
+    int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (ifd < 0) return false;
+    ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w;
+    close(ifd);
+    chmod(f, 0644);
+    return true;
+}
+
 static void nanoWriteUrlLaunch(const std::string& comp, const std::string& url) {
     const std::string pkg = comp.substr(0, comp.find('/'));
-    const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
     commitLaunch(LaunchTuple()
             .app(pkg.c_str())
             .launchedPkg(pkg.c_str()));
-    const char* f = "/data/system/nano_launch_intent.txt";
-    int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
-    commitLaunch(LaunchTuple().intent(ifd >= 0 ? "file" : ""));
+    commitLaunch(LaunchTuple().intent(NanoMenu::writeUrlIntent(comp, url) ? "file" : ""));
 }
 
 void NanoMenu::launchUrl(const std::string& url) {
@@ -6608,6 +6603,10 @@ void NanoMenu::launchUrl(const std::string& url) {
     for (const auto& b : mBrowserEntries)
         if (b.packageName == picked) { comp = b.component; break; }
     if (comp.empty() && mBrowserEntries.size() == 1) comp = mBrowserEntries.front().component;
+    // Where the platform lists the browsers itself there is no Android to ask (CU-BROWSER): the
+    // first listed is the default until the user picks one.
+    if (comp.empty() && nanoplat::get().emulators->listsBrowsers())
+        comp = mBrowserEntries.front().component;
     const bool askAndroid = comp.empty();
     const std::string fallback = mBrowserEntries.front().component;
 

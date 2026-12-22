@@ -109,6 +109,17 @@ std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<andro
                                                          const android::nanoemudefs::DeviceFacts& facts,
                                                          const std::string& root = std::string());
 
+// The browsers (CU-BROWSER): each runnable browser definition, as Nano's browser list holds it
+// (package "emu:<id>", its name, component "emu:<id>/<entry>"), sorted by name.
+std::vector<nanoplat::BrowserApp> browsersFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                              const android::nanoemudefs::DeviceFacts& facts,
+                                              const std::string& root = std::string());
+// Write nano_browsers.txt (shared loadInstalledBrowsers' file) at `path` and bump
+// sys.gammaos.nano.browsers_generation, so a running Nano re-reads it. False when the file
+// cannot be written. THIMSY_BROWSERS_FILE overrides the path in publishAppsListed (tests).
+bool publishBrowserList(const std::vector<nanoplat::BrowserApp>& browsers, const std::string& path);
+extern const char kBrowsersFile[];
+
 // The runtime key Cap::Applications reads (Capabilities.cpp), "1" while applicationsFor lists one.
 extern const char kAppsListedKey[];
 // Publish it for this process's definitions (main_linux, at start, home and overlay alike).

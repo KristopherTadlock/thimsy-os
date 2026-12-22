@@ -134,7 +134,7 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
         sr.anchor = row.consoleId;
         sr.console = row.consoleName;
         sr.keys = bmap::rowKeys(row, pad);
-        sr.dim = (row.unbound() && row.keys.empty()) || row.dim;
+        sr.dim = row.dim || (row.unbound() && row.keys.empty());
         sr.label = row.label();
         sr.labelUser = !row.labelUser.empty();
         sr.labelDefault = row.labelDefault;

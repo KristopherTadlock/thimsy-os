@@ -92,7 +92,10 @@ bool hasControl(const std::string& s) {
 }
 
 // The placeholders of a template, each checked; false with *why for an unknown one or a stray brace.
-bool checkPlaceholders(const std::string& s, std::string* why) {
+// allowUrl: s is a browser definition's argv item, where {url} may stand alone as the whole item
+// (CU-BROWSER); a {url} inside a larger item, or anywhere else, is refused like an unknown name.
+bool checkPlaceholders(const std::string& s, std::string* why, bool allowUrl = false) {
+    if (allowUrl && s == "{url}") return true;
     size_t pos = 0;
     while (pos < s.size()) {
         const size_t open = s.find_first_of("{}", pos);
@@ -292,7 +295,7 @@ bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, st
 }
 
 bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, const std::string& userDir,
-                LinuxLaunch* out, std::string* why) {
+                bool browser, LinuxLaunch* out, std::string* why) {
     if (!e.isObject()) {
         *why = "a launch.linux entry is not an object";
         return false;
@@ -336,7 +339,7 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
         }
     }
     for (const std::string& t : out->argv)
-        if (!checkPlaceholders(t, why)) {
+        if (!checkPlaceholders(t, why, browser)) {
             *why = where + *why;
             return false;
         }
@@ -574,6 +577,12 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
     else if (kind == "app") out->kind = Kind::App;
     else return fail("kind \"" + kind + "\" is not retroarch, standalone, port or app");
 
+    if (const njson::Value* b = root.find("browser")) {
+        if (!b->isBool()) return fail("'browser' is not true or false");
+        out->browser = b->b;
+        if (out->browser && out->kind != Kind::App) return fail("only a definition of kind app is a browser");
+    }
+
     if (!readStrings(root, "packages", &out->packages, &why, 16)) return fail(why);
     for (const std::string& p : out->packages)
         if (!validPackage(p)) return fail("package \"" + p + "\" is not a package name");
@@ -655,7 +664,7 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         bool frontend = false;
         for (const njson::Value& e : linuxList->arr) {
             LinuxLaunch entry;
-            if (!parseEntry(e, origin, out->id, userDir, &entry, &why)) return fail(why);
+            if (!parseEntry(e, origin, out->id, userDir, out->browser, &entry, &why)) return fail(why);
             if (!ids.insert(entry.id).second) return fail("launch.linux id \"" + entry.id + "\" is there twice");
             if (entry.frontendLibretro) {
                 if (frontend) return fail("two launch.linux entries are the libretro frontend");
@@ -798,6 +807,7 @@ bool argvFor(const LinuxLaunch& entry, const std::map<std::string, std::string>&
              std::string* error) {
     argv->clear();
     for (const std::string& t : entry.argv) {
+        if (t == "{url}" && !vars.count("url")) continue;   // no page: the item goes (CU-BROWSER)
         std::string v;
         if (!expand(t, vars, &v, error)) return false;
         argv->push_back(v);

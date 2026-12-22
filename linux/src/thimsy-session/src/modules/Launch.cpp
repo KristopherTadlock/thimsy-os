@@ -148,12 +148,17 @@ std::string definitionKind(const json::Value& def) {
     return "";
 }
 
+bool definitionBrowser(const json::Value& def) {
+    const json::Value* b = def.find("browser");
+    return b && b->isBool() && b->asBool();
+}
+
 std::vector<std::string> definitionDirs(bool safeMode) {
     if (safeMode) return {kShippedDefinitions};
     return {kUserDefinitions, kShippedDefinitions};
 }
 
-bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool safeMode, std::string* err) {
+bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool defBrowser, bool safeMode, std::string* err) {
     if (!defKind.empty()) {
         if (!spec->kind.empty() && spec->kind != defKind) {
             return fail(err, "launch.json says kind " + spec->kind + ", the definition says " + defKind);
@@ -166,6 +171,9 @@ bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool safeMod
     if (spec->kind == "port" && defKind != "port") return fail(err, "only a port definition may launch a port");
     if (spec->kind == "port" && safeMode) return fail(err, "safe mode starts no ports");
     if (spec->hook.empty()) spec->hook = spec->kind == "retroarch" ? "linked" : "preload";
+    // CU-BROWSER: only the definition makes a launch a browser (padd drives it as one), and only
+    // an app is one (NanoEmuDefs refuses the rest; a definition read here is held to the same).
+    spec->browser = defBrowser && spec->kind == "app";
     return true;
 }
 
@@ -177,13 +185,14 @@ GameInfo gameInfoOf(const Spec& spec) {
     g.hook = spec.hook == "none" ? "off" : "on";
     g.display = spec.display;
     for (const auto& kv : spec.extra) {
-        if (!oneOf(kv.first, {"definition", "kind", "abi", "display"})) g.extra[kv.first] = kv.second;
+        if (!oneOf(kv.first, {"definition", "kind", "abi", "display", "browser"})) g.extra[kv.first] = kv.second;
     }
     // The defaults the spec filled in, as fields (the raw hook mode and sdl choice).
     g.extra["hook"] = spec.hook;
     g.extra["sdl"] = spec.sdl;
     // The launch's rotation, for ShaderPreload's THIMSY_PANEL_ROTATION (CU-SHADER-PKG-4).
     g.extra["rotation"] = std::to_string(spec.rotation);
+    if (spec.browser) g.extra["browser"] = "1";
     return g;
 }
 
@@ -580,7 +589,7 @@ class LaunchModule : public Module {
     };
 
     bool stageInstalled(Context& ctx) const;
-    bool lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode, std::string* kind, std::string* err) const;
+    bool lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode, std::string* kind, bool* browser, std::string* err) const;
     void answer(Context& ctx, const std::string& result);
     void answerNext(Context& ctx, const std::string& result);
     std::string onNextRequest(Context& ctx, const Request& r);
@@ -661,6 +670,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
     ConfigStore& s = ctx.store();
     if (!s.get(kKeyStagePid).empty()) s.set(kKeyStagePid, "");
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
+    if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
     int64_t pid = 0;
     const std::string game = s.get(kKeyGamePid);
     if (!game.empty() && (!parseInt64(game, &pid) || pid <= 1 || !alive(static_cast<pid_t>(pid)))) {
@@ -701,7 +711,7 @@ bool LaunchModule::stageInstalled(Context& ctx) const {
 }
 
 bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode,
-                                    std::string* kind, std::string* err) const {
+                                    std::string* kind, bool* browser, std::string* err) const {
     for (const std::string& dir : definitionDirs(safeMode)) {
         const std::string path = dir + "/" + definition + ".json";
         std::string text;
@@ -710,6 +720,7 @@ bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition,
         std::string perr;
         if (!json::parse(text, &def, &perr) || !def.isObject()) return fail(err, path + " is not a JSON object");
         *kind = definitionKind(def);
+        *browser = definitionBrowser(def);
         return true;
     }
     return fail(err, "no definition " + definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
@@ -790,7 +801,9 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     a_ = next;
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
-    if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &err) || !checkAgainstDefinition(&a_.spec, defKind, safeMode, &err)) {
+    bool defBrowser = false;
+    if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &defBrowser, &err) ||
+        !checkAgainstDefinition(&a_.spec, defKind, defBrowser, safeMode, &err)) {
         a_ = Active();
         ctx.log("launch refused: " + err);
         return "error:" + err;
@@ -840,6 +853,7 @@ void LaunchModule::onLaunchReady(Context& ctx) {
         a_.hasCgroup = true;
     }
     ctx.store().set(kKeyGameDefinition, a_.spec.definition);
+    ctx.store().set(kKeyGameBrowser, a_.spec.browser ? "1" : "");
     a_.withStage = stageInstalled(ctx);
     // Nano has let go of the card: a module may take it for this launch's children now (DUAL-1's
     // display leases, the main screen's for the game, the second's for the overlay).
@@ -1332,6 +1346,7 @@ void LaunchModule::clearKeys(Context& ctx) {
     if (a_.stagePid == 0 && !s.get(kKeyStagePid).empty()) s.set(kKeyStagePid, "");
     if (a_.gamePid > 0 && s.get(kKeyGamePid) == std::to_string(a_.gamePid)) s.set(kKeyGamePid, "");
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
+    if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
 }
 
 void LaunchModule::onTimer(Context& ctx, int id) {

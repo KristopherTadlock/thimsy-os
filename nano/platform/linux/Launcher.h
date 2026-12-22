@@ -284,6 +284,7 @@ struct LaunchPlan {
     std::string rotationFile;
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
+    bool browser = false;             // a browser definition (CU-BROWSER): launch.json says so
     bool retroarch = false;           // RetroArch: the append config is written
     bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
     bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
@@ -301,6 +302,11 @@ struct PlanContext {
     android::nanoemudefs::DeviceFacts facts;
     bool quickResume = false;         // parity-07: mQuickResumeEnabled, as the Launcher read it
     bool resumeLoad = false;          // parity-07: sys.thimsy.launch.resume was 1 (one-shot)
+    // A browser launch (CU-BROWSER): the intent file nanoWriteUrlLaunch wrote, read when the
+    // request's intent is "file"; the chosen search engine's key
+    // (persist.gammaos.nano.search_engine).
+    std::string intentFile = "/data/system/nano_launch_intent.txt";
+    std::string searchEngine;
 };
 
 // The launch for `request`:
@@ -317,7 +323,11 @@ struct PlanContext {
 // definition's), {append}, {card}. With no ROM, a token that is only a {file.*} placeholder is left
 // out; with no core, a token that is only {core.path} is left out with the option token before it
 // ("-L"). Any other placeholder with no value refuses the launch. False with *error: no definition,
-// not shown here, a core path that names no core, a placeholder with no value. Reads no keys; reads
+// not shown here, a core path that names no core, a placeholder with no value. A browser
+// definition with intent "file" reads the intent file's -d URL into {url} (http, https and about
+// only, at most 8 KB, no control characters; anything else refuses the launch), and its env gains
+// THIMSY_SEARCH_URL and THIMSY_HOME_URL (the rotation is the session's THIMSY_PANEL_ROTATION,
+// from launch.json). Reads no keys; reads
 // the ROM's first 4 KB only when the template uses {file.content}.
 bool planFor(const nanoplat::LaunchRequest& request, const std::vector<android::nanoemudefs::Definition>& defs,
              const PlanContext& context, LaunchPlan* plan, std::string* error);

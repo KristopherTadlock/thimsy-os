@@ -610,7 +610,8 @@ A derived key is written only when the block yields it; a block that is absent w
 | `Swap` | marker `swap` | SESSION-SYS: D15swap |
 | `SpeakerEq` | marker `speaker-eq` | EQ: the ALSA plugin |
 | `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` | SEAM-SYS: persist.thimsy.airplane |
-| `WebBrowser` | marker `web-browser` | BROWSER |
+| `WebBrowser` | marker `web-browser` | BROWSER: thimsy-cog installs it (parity item 18, CU-BROWSER) |
+| `BrowserTabs` | marker `web-browser` and MemTotal above 1300000 kB (`memAbove`, `nano/NanoLowMem.h`) | BROWSER: Cog's tabs; at or below Android's cutoff one page |
 | `ScreenMap` | marker `screen-map` | SCREENMAP |
 | `MouseMode` | marker `mouse-mode` (installed by `thimsy-padd.mk`) | PADD-MOUSE: the Control Center's Mouse tile; padd answers the switch (CU-PADD-MOUSE-1) |
 | `CpuQuickMenu` | marker `cpu-quick-menu` | RESCUE |

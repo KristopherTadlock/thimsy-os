@@ -244,6 +244,47 @@ static void test_commit(void) {
     CHECK(thimsy_plane_osk_poll(text, 4) == THIMSY_PLANE_OSK_COMMIT && strcmp(text, "ab") == 0, "cut to %s", text);
 }
 
+static void test_prefill(void) {
+    char v[128], id[64], text[64];
+    char big[9000];
+    clean_store();
+    /* The field's text goes in the in file, as Android's apps write it for Nano. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "https://example.com/\xc3\xa9") == 1, "asked");
+    CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && strcmp(v, "https://example.com/\xc3\xa9") == 0,
+          "prefill %s", v);
+    /* Asked again while up: the same request, its text unchanged. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, "other") == 1, "asked again");
+    CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && strcmp(v, "https://example.com/\xc3\xa9") == 0,
+          "unchanged %s", v);
+    nano_take(id, sizeof(id));
+    snprintf(v, sizeof(v), "cancel:%s", id);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
+    /* NULL opens it empty, as thimsy_plane_osk_open does. */
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, NULL) == 1, "asked empty");
+    CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && v[0] == '\0', "empty prefill");
+    nano_take(id, sizeof(id));
+    snprintf(v, sizeof(v), "cancel:%s", id);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
+    /* Past 8 KB the text is cut on a character. */
+    memset(big, 'a', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    big[8191] = '\xc3';
+    big[8192] = '\xa9';
+    CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, big) == 1, "asked long");
+    {
+        char path[600];
+        struct stat st;
+        path_of(path, sizeof(path), s_osk, TP_OSK_IN_FILE);
+        CHECK(stat(path, &st) == 0 && st.st_size == 8191, "cut to %lld bytes", (long long)st.st_size);
+    }
+    nano_take(id, sizeof(id));
+    snprintf(v, sizeof(v), "cancel:%s", id);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
+}
+
 static void test_cancel_and_close(void) {
     char v[128], id[64], text[64];
     clean_store();
@@ -354,6 +395,7 @@ int main(void) {
 
     test_core();
     test_commit();
+    test_prefill();
     test_cancel_and_close();
     test_give_up();
     test_overlay_lost();

@@ -1,0 +1,13 @@
+# The web browser (CU-BROWSER, parity item 18): WPE WebKit with Cog, tabs
+# above the low-memory cutoff, in every tier as every Android device gets
+# Brave or Fulguris. thimsy-cog installs the web-browser marker the browser
+# rows follow; thimsy-wpewebkit's multimedia goes through thimsy-gst1-libav
+# on thimsy-ffmpeg, so BR2_PACKAGE_FFMPEG stays off. thimsy-cog depends on
+# thimsy-wpewebkit (a depends, not a select), so both are set here; the
+# GStreamer libav plugin wpewebkit selects is named too, for the check in
+# linux/tests/test_defconfig.py.
+BR2_PACKAGE_THIMSY_WPEWEBKIT=y
+BR2_PACKAGE_THIMSY_GST1_LIBAV=y
+BR2_PACKAGE_THIMSY_COG=y
+BR2_PACKAGE_LIBWPE=y
+BR2_PACKAGE_WPEBACKEND_FDO=y

@@ -34014,10 +34014,10 @@ index 00000000000..4ca6a2a8049
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..d3395f992e5
+index 00000000000..5b47d66ce44
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1385 @@
+@@ -0,0 +1,1453 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -35194,6 +35194,74 @@ index 00000000000..d3395f992e5
 +    EXPECT_EQ("L3 + R3", passes());
 +    props["persist.gammaos.hotkeys.combo"] = "NONE";
 +    EXPECT_EQ("none", passes());
++}
++
++// CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
++// bookmark rows grey everywhere on Linux.
++TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
++    EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
++    EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
++    EXPECT_TRUE(isBrowserPackage("com.brave.browser", "com.brave.browser", "emu:cog"));
++    Context ctx;
++    ctx.kind = Context::kBrowser;
++    ctx.browserPkg = "emu:cog";
++    ctx.browserLabel = "Cog";   // the platform's name for it (Emulators::browsers)
++    ctx.browserTabs = false;
++    ctx.browserNoBookmarks = true;
++    ReaderEnv env;
++    const MapResult r = build(env, ctx, cube(true), catalog());
++    EXPECT_EQ("Cog", r.emulatorName);
++    std::map<std::string, const Row*> byAction;
++    for (const Row& row : r.rows) byAction[row.consoleName] = &row;
++    for (const char* action : {"Previous tab", "Next tab", "Close tab", "New tab"}) {
++        ASSERT_TRUE(byAction.count(action)) << action;
++        EXPECT_TRUE(byAction[action]->dim) << action;
++        EXPECT_EQ("Not on this device", byAction[action]->note) << action;
++    }
++    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
++        ASSERT_TRUE(byAction.count(action)) << action;
++        EXPECT_TRUE(byAction[action]->dim) << action;
++        EXPECT_EQ("Not in this browser", byAction[action]->note) << action;
++    }
++    EXPECT_FALSE(byAction["Enter"]->dim);
++    ctx.browserTabs = true;   // ARC-D: tabs live, bookmarks still greyed
++    const MapResult d = build(env, ctx, cube(true), catalog());
++    for (const Row& row : d.rows)
++        if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
++}
++
++// CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
++// browser list, with its names; any of them gets Browser Controls, the user's list still wins, and
++// Android's default (Brave, Fulguris) is unchanged where the platform lists none.
++TEST(ButtonMapBrowser, PlatformListedBrowsersAndTheirNames) {
++    ContextInputs in = over("emu:surf");
++    in.defaultBrowserPkgs = "emu:cog,emu:surf";
++    in.browserLabels = {{"emu:cog", "Cog"}, {"emu:surf", "Surf"}};
++    in.browserTabs = false;
++    in.browserNoBookmarks = true;
++    Context c = resolveContext(in, catalog());
++    EXPECT_EQ(Context::kBrowser, c.kind);
++    EXPECT_EQ("emu:surf", c.browserPkg);
++    EXPECT_EQ("Surf", c.browserLabel);
++    EXPECT_FALSE(c.browserTabs);
++    EXPECT_TRUE(c.browserNoBookmarks);
++    ReaderEnv env;
++    EXPECT_EQ("Surf", build(env, c, cube(true), catalog()).emulatorName);
++    in.fgPkg = "emu:cog";
++    c = resolveContext(in, catalog());
++    EXPECT_EQ(Context::kBrowser, c.kind);
++    EXPECT_EQ("Cog", c.browserLabel);
++    in.browserPkgs = "emu:surf";   // the user's list wins over the platform's
++    EXPECT_NE(Context::kBrowser, resolveContext(in, catalog()).kind);
++    // Android: no platform list, gammapad's default.
++    ContextInputs a = over("com.brave.browser");
++    c = resolveContext(a, catalog());
++    EXPECT_EQ(Context::kBrowser, c.kind);
++    EXPECT_EQ("", c.browserLabel);
++    EXPECT_TRUE(c.browserTabs);
++    EXPECT_FALSE(c.browserNoBookmarks);
++    EXPECT_EQ("Brave", build(env, c, cube(true), catalog()).emulatorName);
++    EXPECT_NE(Context::kBrowser, resolveContext(over("emu:cog"), catalog()).kind);
 +}
 +
 +// ---- the hotkeys section ----
@@ -41772,10 +41840,10 @@ index 00000000000..1e424710397
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..817f8ea02bb
+index 00000000000..a62cf66ba81
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,481 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -42223,6 +42291,39 @@ index 00000000000..817f8ea02bb
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
++}
++
++// CU-BROWSER: "browser": true (kind app only) and {url} as a whole argv item, filled with the page
++// as one argument or dropped when the launch has none.
++TEST(NanoEmuDefs, BrowserDefinitionAndUrlPlaceholder) {
++    const char* kCog = R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
++        "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"]}]}})";
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(kCog, defs::Origin::Image, &d, &error)) << error;
++    EXPECT_TRUE(d.browser);
++    std::vector<std::string> argv;
++    ASSERT_TRUE(defs::argvFor(d.launch[0], {{"url", "https://example.com/a b"}}, &argv, &error)) << error;
++    EXPECT_EQ(argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start", "https://example.com/a b"}));
++    ASSERT_TRUE(defs::argvFor(d.launch[0], {}, &argv, &error)) << error;
++    EXPECT_EQ(argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start"}));   // dropped, not empty
++    EXPECT_FALSE(defs::knownPlaceholder("url"));
++
++    auto variant = [](const std::string& kind, const std::string& browser, const std::string& argvJson,
++                      const std::string& envJson = "{}") {
++        return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": )") + kind +
++               R"(, "browser": )" + browser + R"(, "systems": ["nes"], "launch": {"linux": [{"id": "a", "argv": )" +
++               argvJson + R"(, "env": )" + envJson + "}]}}";
++    };
++    // {url} only in a browser app definition, as a whole item, never in env.
++    EXPECT_EQ("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "{url}"])")));
++    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "false", R"(["/usr/bin/x", "{url}"])")));
++    EXPECT_NE("(accepted)", refusal(variant(R"("standalone")", "true", R"(["/usr/bin/x", "{url}"])")));
++    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "--url={url}"])")));
++    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "{url}/y"])")));
++    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x"])", R"({"U": "{url}"})")));
++    EXPECT_NE("(accepted)", refusal(variant(R"("app")", R"("yes")", R"(["/usr/bin/x"])")));
++    EXPECT_EQ("(accepted)", refusal(variant(R"("app")", "false", R"(["/usr/bin/x"])")));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
@@ -47127,6 +47228,45 @@ index 00000000000..1acbd1e2efd
 +    // Text with no placeholder in a quoted token needs no span.
 +    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
 +    EXPECT_EQ(toks.back(), "-ui simple");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
+new file mode 100644
+index 00000000000..30ad197bcea
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
+@@ -0,0 +1,33 @@
++// NanoLowMem: the low-memory rule (parity item 18, CU-BROWSER): MemTotal parsing and the cutoff.
++#include <gtest/gtest.h>
++
++#include "NanoLowMem.h"
++
++using namespace android::lowmem;
++
++TEST(NanoLowMem, ParsesMemTotal) {
++    EXPECT_EQ(memTotalKb("MemTotal:        1913408 kB\nMemFree: 1 kB\n"), 1913408);
++    EXPECT_EQ(memTotalKb("MemFree: 1 kB\nMemTotal:\t1300000 kB"), 1300000);
++    EXPECT_EQ(memAvailableKb("MemTotal: 1 kB\nMemAvailable: 204800 kB\n"), 204800);
++}
++
++TEST(NanoLowMem, MissingOrBadLine) {
++    EXPECT_EQ(memTotalKb(""), -1);
++    EXPECT_EQ(memTotalKb("MemFree: 1 kB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: lots kB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: 1300000\n"), -1);          // no unit
++    EXPECT_EQ(memTotalKb("MemTotal: 1300000 MB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: -5 kB\n"), -1);
++    EXPECT_EQ(memTotalKb(" MemTotal: 1300000 kB\n"), -1);      // not at a line's start
++    EXPECT_EQ(memTotalKb("MemTotalExtra: 5 kB\n"), -1);
++    EXPECT_EQ(memAvailableKb("MemTotal: 5 kB\n"), -1);
++}
++
++TEST(NanoLowMem, Cutoff) {
++    EXPECT_EQ(kLowMemKb, 1300000);
++    EXPECT_TRUE(lowMemory(1300000));    // Android's cutoff itself is low (Fulguris there)
++    EXPECT_FALSE(lowMemory(1300001));
++    EXPECT_TRUE(lowMemory(1024000));    // the ARC-S
++    EXPECT_FALSE(lowMemory(1913408));   // the ARC-D
++    EXPECT_TRUE(lowMemory(-1));         // unreadable: the safe side
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
 new file mode 100644
