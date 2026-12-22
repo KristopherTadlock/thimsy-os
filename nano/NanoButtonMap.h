@@ -464,6 +464,12 @@ struct ReaderPaths {
     std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
     std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
                                       // button names); "": the Android app's keymap and codes
+    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
+    // A second Flycast mappings folder read after the user's (the package's system mappings);
+    // "": none.
+    std::string flycastSystemMappings;
+    std::string m64Cfg;           // Mupen64Plus' mupen64plus.cfg ("": not this emulator's Linux build)
+    std::string m64DataDir;       // its shared data folder (InputAutoCfg.ini)
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

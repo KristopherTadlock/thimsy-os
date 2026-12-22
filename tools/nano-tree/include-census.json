@@ -3356,6 +3356,7 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/ButtonMapPaths.h",
+    "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/cutils/properties.h",
@@ -3365,6 +3366,7 @@
   "platform/linux/ButtonMapPaths.h": {
    "includes": [
     "nano:NanoButtonMap.h",
+    "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h"
    ]
   },

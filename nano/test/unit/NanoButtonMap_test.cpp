@@ -350,15 +350,22 @@ TEST(ButtonMapPad, StandardTableIsWhatSettingButtonReads) {
             EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
             EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
             EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
-            if (!b.key) {
-                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
-                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
-                continue;
-            }
-            EXPECT_EQ(settingButton(b.name, m), b.phys);
+            // L2 and R2 too: a standard pad's triggers are keys as well as axes (BTN_TL2/BUTTON_L2). An
+            // Xbox pad's are the axes only: no button by that name there (TriggerNamesOnAnAxesOnlyPad),
+            // though Nano's own trigger key is still drawn.
+            EXPECT_EQ(settingButton(b.name, m), !b.key && vendor == 0x045e ? Phys::kCount : b.phys);
             const Input ev = m.input(b.phys, Input::kEvKey);
             EXPECT_EQ(ev.kind, Input::kEvKey);
             EXPECT_EQ(ev.code, b.evdev);
+            if (!b.key) {
+                // ... and still the trigger axis, labelled by the pad's print.
+                const Input ax = m.input(b.phys, Input::kEvAbs);
+                EXPECT_EQ(ax.kind, Input::kEvAbs);
+                EXPECT_EQ(ax.code, b.phys == Phys::L2 ? 2 : 5);   // ABS_Z, ABS_RZ
+                EXPECT_EQ(m.labelOf(b.phys), vendor == 0x045e   ? (b.phys == Phys::L2 ? "LT" : "RT")
+                                             : vendor == 0x057e ? (b.phys == Phys::L2 ? "ZL" : "ZR")
+                                                                : (b.phys == Phys::L2 ? "L2" : "R2"));
+            }
         }
         for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
             EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;

@@ -40,6 +40,17 @@ On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
 - [ ] Pull the pad's USB cable while R2 is held, reconnect: the Start + Select combo and function chords still work.
 - [ ] Merge Controllers on with one Xbox pad: the first and third checks on player 1 behave as before this change (regression check).
 
+### Button Map for Flycast and Mupen64Plus on Linux (parity-11, #132): host-tested, device checks open
+
+Mupen64Plus must build first (plan item 3 pins GLideN64). On an ARC-D or ARC-S:
+
+- [ ] 1. Launch a Dreamcast game in Flycast standalone with no saved mapping. Open the Button Map: it says "Flycast", shows the defaults, and they match what the buttons do in game (A, B, X, Y, L2/R2 as L/R, Start).
+- [ ] 2. In Flycast's own menu, remap a button and save. Reopen the Button Map: it shows "Mapping: SDL_Thimsy Gamepad.cfg" and the new bind.
+- [ ] 3. Launch an N64 game in Mupen64Plus (GLideN64). The built-in controls play the game (A, B, Z, Start, d-pad; the C buttons are on the right stick, so on the ARC they need step 5's pad).
+- [ ] 4. Open the Button Map over it: "Mupen64Plus", the profile's binds, matching step 3.
+- [ ] 5. Merge a USB Xbox pad and repeat 3 and 4: the analog stick and C buttons work on the pad's sticks.
+- [ ] 6. Delete the Thimsy section from `/usr/share/mupen64plus/InputAutoCfg.ini` on a dev image: the Button Map says Mupen64Plus uses the keyboard.
+
 ## Emulators
 
 ### Per-device emulator picks (per_device_config_plan.md phase 2, step/w11-picks): done except what needs the device id

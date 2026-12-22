@@ -11899,6 +11899,129 @@ index 00000000000..00be91d8a01
 +controls_b[CONTROL_INDEX_SAVE_STATE]     = 1035
 +controls_b[CONTROL_INDEX_TOUCH_CURSOR_UP] = 1155
 +controls_b[CONTROL_INDEX_SWAP_SCREENS]   = 9999
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast-none/storage/~2econfig/flycast/.keep b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast-none/storage/~2econfig/flycast/.keep
+new file mode 100644
+index 00000000000..e69de29bb2d
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg
+new file mode 100644
+index 00000000000..2f1c3023e45
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg
+@@ -0,0 +1,18 @@
++[emulator]
++version = 4
++[digital]
++bind0 = 0:btn_a
++bind1 = 1:btn_b
++bind2 = 3:btn_x
++bind3 = 2:btn_y
++bind4 = 9:btn_start
++bind5 = 256:btn_dpad1_up
++bind6 = 10:btn_screenshot
++bind7 = 8:btn_menu
++[analog]
++bind0 = 2+:axis_trigger_left
++bind1 = 5+:axis_trigger_right
++bind2 = 0-:axis_left
++bind3 = 0+:axis_right
++bind4 = 1-:axis_up
++bind5 = 1+:axis_down
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..2bc0877305d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,4 @@
++[Input-SDL-Control1]
++mode = 2
++name = "Keyboard"
++A Button = "key(97)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini
+new file mode 100644
+index 00000000000..c8dac441a3c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini
+@@ -0,0 +1,32 @@
++; Thimsy Gamepad for Mupen64Plus (CU-PARITY-11): prepended to upstream's
++; InputAutoCfg.ini by mupen64plus.mk, so the standalone plays with the
++; built-in controls in its default fully automatic mode. The layout is
++; M64Plus FZ's "Android Gamepad" profile by position: A on the bottom face
++; button, B on the left, Z on L2, L and R on the shoulders, the C buttons
++; on the right stick. Numbers are Thimsy Gamepad's merge-room layout as
++; SDL numbers it (padd's mappings_test ties them to the evdev codes).
++[Thimsy Gamepad]
++plugged = True
++plugin = 2
++mouse = False
++AnalogDeadzone = "4096,4096"
++AnalogPeak = "32768,32768"
++DPad R = "hat(0 Right)"
++DPad L = "hat(0 Left)"
++DPad D = "hat(0 Down)"
++DPad U = "hat(0 Up)"
++Start = "button(9)"
++Z Trig = "button(6)"
++B Button = "button(3)"
++A Button = "button(0)"
++C Button R = "axis(2+)"
++C Button L = "axis(2-)"
++C Button D = "axis(3+)"
++C Button U = "axis(3-)"
++R Trig = "button(5)"
++L Trig = "button(4)"
++X Axis = "axis(0-,0+)"
++Y Axis = "axis(1-,1+)"
++
++[Some Other Pad]
++A Button = "button(1)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..e0000471e96
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,22 @@
++[CoreEvents]
++Joy Mapping Save State = "J0B4"
++Joy Mapping Stop = "J0B10"
++[Input-SDL-Control1]
++mode = 0
++name = "Thimsy Gamepad"
++DPad R = "hat(0 Right)"
++DPad L = "hat(0 Left)"
++DPad D = "hat(0 Down)"
++DPad U = "hat(0 Up)"
++Start = "button(9)"
++Z Trig = "button(6)"
++B Button = "button(3)"
++A Button = "button(0) key(120)"
++C Button R = "axis(2+)"
++C Button L = "axis(2-)"
++C Button D = "axis(3+)"
++C Button U = "axis(3-)"
++R Trig = "button(5)"
++L Trig = "button(4)"
++X Axis = "axis(0-,0+)"
++Y Axis = "axis(1-,1+)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..2bc0877305d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,4 @@
++[Input-SDL-Control1]
++mode = 2
++name = "Keyboard"
++A Button = "key(97)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini
+new file mode 100644
+index 00000000000..19fad23b7e0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini
+@@ -0,0 +1,4 @@
++[Windows:Thimsy Gamepad]
++A Button = "button(1)"
++[Some Other Pad]
++A Button = "button(1)"
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/nopad.sh b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/nopad.sh
 new file mode 100644
 index 00000000000..23cd9582047
@@ -28847,10 +28970,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..afa6c0b3e91
+index 00000000000..af0a5707408
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4139 @@
+@@ -0,0 +1,4330 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -31954,6 +32077,10 @@ index 00000000000..afa6c0b3e91
 +    p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
 +    p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
 +    p.yabasanshiro2Keymap = "/storage/.config/yabasanshiro2/keymap_v2.json";
++    p.flycastHome = "/storage/.config/flycast";
++    p.flycastSystemMappings = "/etc/flycast/mappings";
++    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
++    p.m64DataDir = "/usr/share/mupen64plus";
 +    p.portsSystem = "ports";
 +    return p;
 +}
@@ -32038,6 +32165,21 @@ index 00000000000..afa6c0b3e91
 +    a.paths = linuxPaths();
 +    a.raConfig = kLinuxRaCfg;
 +    EXPECT_EQ(Source::kDefaults, readRetroArch(a, game("retroarch", "snes", "snes9x"), cat()).source);
++    // Flycast and Mupen64Plus (CU-PARITY-11): Linux's files under Android's places, and the
++    // Android apps' files under Linux's, are not read.
++    ReaderEnv f = linuxEnv("flycast");
++    f.paths = ReaderPaths();
++    EXPECT_EQ(Source::kDefaults, readFlycast(f, game("flycast", "dreamcast")).source);
++    ReaderEnv fa = env("flycast/cube");
++    fa.paths = linuxPaths();
++    EXPECT_EQ(Source::kDefaults, readFlycast(fa, game("flycast", "dreamcast")).source);
++    ReaderEnv m = linuxEnv("m64-auto");
++    m.paths = ReaderPaths();
++    EXPECT_EQ("M64Plus FZ", readM64PlusFz(m, game("mupen64plus-fz", "n64")).emulatorName);
++    ReaderEnv ma = env("m64/user");
++    ma.paths = linuxPaths();
++    ma.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    EXPECT_EQ(Source::kNotMapped, readM64PlusFz(ma, game("mupen64plus-fz", "n64")).source);
 +}
 +
 +// A game remap in the "~/" remap folder, and a retroarch.cfg that names no joypad driver (the
@@ -32289,6 +32431,10 @@ index 00000000000..afa6c0b3e91
 +        {"ppsspp", game("ppsspp", "psp")},
 +        {"scummvm", game("scummvm", "scummvm")},
 +        {"drastic", game("drastic", "nds")},
++        {"flycast", game("flycast", "dreamcast")},
++        {"flycast-none", game("flycast", "dreamcast")},
++        {"m64-manual", game("mupen64plus-fz", "n64")},
++        {"m64-auto", game("mupen64plus-fz", "n64")},
 +        {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
 +        {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
 +    int checked = 0;
@@ -32990,12 +33136,180 @@ index 00000000000..afa6c0b3e91
 +    EXPECT_EQ(Source::kDefaults, rr.source);
 +    EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by YabaSanshiro 2, defaults shown"));
 +}
++
++// Flycast on Linux (CU-PARITY-11): SDL_<pad>.cfg's joystick numbers through the pad in hand,
++// a hat bind, analog binds and the screenshot hotkey.
++TEST(ButtonMapLinux, FlycastSdlMapping) {
++    const ReaderEnv e = linuxEnv("flycast");
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ("Flycast", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: SDL_Thimsy Gamepad.cfg"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Right", m["btn-b"]);
++    EXPECT_EQ("Left", m["btn-x"]);
++    EXPECT_EQ("Top", m["btn-y"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad Up", m["dpad-up"]);
++    EXPECT_EQ("L2", m["btn-l"]);
++    EXPECT_EQ("R2", m["btn-r"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Home", h["Screenshot"]);
++    EXPECT_EQ("Select", h["Flycast menu"]);
++}
++
++// No mapping file: Flycast's SDL defaults. Thimsy Gamepad has no trigger axes, so L and R are
++// the L2/R2 keys and the shoulders are Z and C; Back is the menu, Guide is service.
++TEST(ButtonMapLinux, FlycastSdlDefaultsWithoutTriggerAxes) {
++    ReaderEnv e = linuxEnv("flycast-none");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};   // merge room: no ABS_Z/ABS_RZ
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Flycast's defaults for this pad"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Right", m["btn-b"]);
++    EXPECT_EQ("Left", m["btn-x"]);
++    EXPECT_EQ("Top", m["btn-y"]);
++    EXPECT_EQ("L2", m["btn-l"]);   // BTN_TL2: the standard pad's L2 is a key too
++    EXPECT_EQ("R2", m["btn-r"]);   // BTN_TR2
++    EXPECT_EQ("L1", m["Z"]);
++    EXPECT_EQ("R1", m["C"]);
++    EXPECT_EQ("D-pad", m["dpad"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Select", h["Flycast menu"]);
++    EXPECT_EQ("Home", h["Service"]);
++}
++
++// The user's mappings folder wins over the package's system mappings; the system one is read
++// when the user has none. A per-game file beside it is noted, not resolved.
++TEST(ButtonMapLinux, FlycastSystemMappingsAfterUsers) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    const std::string user = "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad.cfg";
++    const std::string sys = "/etc/flycast/mappings/SDL_Thimsy Gamepad.cfg";
++    auto mapping = [](int button) {
++        return "[emulator]\nversion = 4\n[digital]\nbind0 = " + std::to_string(button) + ":btn_a\n";
++    };
++    writeFile(r + sys, mapping(1));
++    const PadModel pad = thimsyPad();
++    MapResult res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kConfig, res.source);
++    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
++    writeFile(r + user, mapping(0));
++    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad-some_game.cfg", mapping(1));
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ("Bottom", rows(res, pad)["btn-a"]);
++    // The badge shows the first note: the mapping in use, then the per-game warning.
++    ASSERT_FALSE(res.notes.empty());
++    EXPECT_EQ("Mapping: SDL_Thimsy Gamepad.cfg", res.notes[0]);
++    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
++    // With no mapping of the user's or the system's, the defaults' note comes first.
++    unlink((r + user).c_str());
++    unlink((r + sys).c_str());
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, res.source);
++    ASSERT_FALSE(res.notes.empty());
++    EXPECT_EQ("Flycast's defaults for this pad", res.notes[0]);
++    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
++}
++
++// NAOMI and Atomiswave read the _arcade mapping file.
++TEST(ButtonMapLinux, FlycastArcadeName) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad_arcade.cfg",
++              "[emulator]\nversion = 4\n[digital]\nbind0 = 1:btn_a\n");
++    const PadModel pad = thimsyPad();
++    MapResult res = build(linuxEnvAt(r), game("flycast", "naomi"), pad, cat());
++    EXPECT_EQ(Source::kConfig, res.source);
++    EXPECT_TRUE(hasNoteIn(res.notes, "Mapping: SDL_Thimsy Gamepad_arcade.cfg"));
++    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, res.source);
++}
++
++// Mupen64Plus manual mode (CU-PARITY-11): the section's binds, a keyboard part beside a
++// button, and the CoreEvents joystick hotkeys.
++TEST(ButtonMapLinux, Mupen64plusManual) {
++    ReaderEnv e = linuxEnv("m64-manual");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
++    EXPECT_EQ("Mupen64Plus", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: mupen64plus.cfg"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Left", m["btn-b"]);
++    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad", m["dpad"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    EXPECT_EQ("Right stick Right", m["c-right"]);
++    EXPECT_EQ("Right stick Left", m["c-left"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("L1", h["Save state"]);
++    EXPECT_EQ("Home", h["Quit game"]);
++}
++
++// Fully automatic: the Thimsy Gamepad section of InputAutoCfg.ini, not the cfg's stale section.
++TEST(ButtonMapLinux, Mupen64plusAutoFromInputAutoCfg) {
++    ReaderEnv e = linuxEnv("m64-auto");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
++    EXPECT_EQ("Mupen64Plus", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Profile: Thimsy Gamepad"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Left", m["btn-b"]);
++    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
++    EXPECT_EQ("Right stick Up", m["c-up"]);
++}
++
++// No section matches (another OS's prefix does not): the keyboard has the controller.
++TEST(ButtonMapLinux, Mupen64plusNoProfileIsKeyboard) {
++    ReaderEnv e = linuxEnv("m64-nomatch");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
++    EXPECT_EQ(Source::kNotMapped, rr.source);
++    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
++}
++
++// input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.
++TEST(ButtonMapLinux, Mupen64plusNameMatchRule) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/mupen64plus/mupen64plus.cfg",
++              "[Input-SDL-Control1]\nmode = 2\n");
++    writeFile(r + "/usr/share/mupen64plus/InputAutoCfg.ini",
++              "[Gamepad]\nA Button = \"button(1)\"\n"
++              "[Linux:gamepad THIMSY]\nA Button = \"button(0)\"\n"
++              "[Thimsy]\nA Button = \"button(2)\"\n"
++              "[Thimsy Gamepad Pro]\nA Button = \"button(3)\"\n");
++    ReaderEnv e = linuxEnvAt(r);
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    EXPECT_TRUE(hasNoteIn(rr.notes, "Profile: Linux:gamepad THIMSY"));
++    const PadModel pad = thimsyPad();
++    EXPECT_EQ("Bottom", rows(build(e, game("mupen64plus-fz", "n64"), pad, cat()), pad)["btn-a"]);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..75aa87ed2c8
+index 00000000000..a263f3eac7a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1350 @@
+@@ -0,0 +1,1357 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -33348,15 +33662,22 @@ index 00000000000..75aa87ed2c8
 +            EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
 +            EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
 +            EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
-+            if (!b.key) {
-+                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
-+                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
-+                continue;
-+            }
-+            EXPECT_EQ(settingButton(b.name, m), b.phys);
++            // L2 and R2 too: a standard pad's triggers are keys as well as axes (BTN_TL2/BUTTON_L2). An
++            // Xbox pad's are the axes only: no button by that name there (TriggerNamesOnAnAxesOnlyPad),
++            // though Nano's own trigger key is still drawn.
++            EXPECT_EQ(settingButton(b.name, m), !b.key && vendor == 0x045e ? Phys::kCount : b.phys);
 +            const Input ev = m.input(b.phys, Input::kEvKey);
 +            EXPECT_EQ(ev.kind, Input::kEvKey);
 +            EXPECT_EQ(ev.code, b.evdev);
++            if (!b.key) {
++                // ... and still the trigger axis, labelled by the pad's print.
++                const Input ax = m.input(b.phys, Input::kEvAbs);
++                EXPECT_EQ(ax.kind, Input::kEvAbs);
++                EXPECT_EQ(ax.code, b.phys == Phys::L2 ? 2 : 5);   // ABS_Z, ABS_RZ
++                EXPECT_EQ(m.labelOf(b.phys), vendor == 0x045e   ? (b.phys == Phys::L2 ? "LT" : "RT")
++                                             : vendor == 0x057e ? (b.phys == Phys::L2 ? "ZL" : "ZR")
++                                                                : (b.phys == Phys::L2 ? "L2" : "R2"));
++            }
 +        }
 +        for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
 +            EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;
