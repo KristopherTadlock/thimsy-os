@@ -32,7 +32,7 @@ namespace overlaylaunch {
 
 Closed closeForSwitch(std::string* /*why*/) { return Closed::Shared; }
 
-bool start(const std::string& /*pkg*/, const std::string& amCmd, std::string* /*why*/) {
+bool start(const std::string& /*pkg*/, const std::string& amCmd, std::string* /*why*/, bool /*parkOld*/) {
     system(amCmd.c_str());
     return true;
 }

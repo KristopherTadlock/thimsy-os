@@ -160,6 +160,9 @@ int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
         } else {
             return 0;
         }
+    } else if (word_is(&ws, 0, "turn") || word_is(&ws, 0, "rotation")) {
+        if (ws.count != 2 || !word_int(&ws, 1, 270, &m->degrees) || m->degrees % 90 != 0) return 0;
+        m->kind = word_is(&ws, 0, "turn") ? TP_MSG_TURN : TP_MSG_ROTATION;
     } else if (word_is(&ws, 0, "samples")) {
         if (ws.count != 2 || !word_int(&ws, 1, TP_SAMPLE_N_MAX, &m->sample_n) || m->sample_n < TP_SAMPLE_N_MIN) return 0;
         m->kind = TP_MSG_SAMPLES;
@@ -304,6 +307,14 @@ int tp_proto_shot_answer(char* out, size_t cap, int id, uint32_t w, uint32_t h, 
 int tp_proto_shot_fail(char* out, size_t cap, int id, const char* why) {
     if (why == NULL || (strcmp(why, "no-frame") != 0 && strcmp(why, "no-context") != 0)) why = "memfd";
     return snprintf(out, cap, "shot %d fail %s\n", id, why);
+}
+
+static int quarter(int deg) { return deg == 90 || deg == 180 || deg == 270 ? deg : 0; }
+int tp_proto_turn(char* out, size_t cap, int delta) {
+    return snprintf(out, cap, "turn %d\n", quarter(delta));
+}
+int tp_proto_rotation(char* out, size_t cap, int deg) {
+    return snprintf(out, cap, "rotation %d\n", quarter(deg));
 }
 
 /* ---- The shared samples ----------------------------------------------------------------------------- */

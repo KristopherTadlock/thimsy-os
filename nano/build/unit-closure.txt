@@ -8,7 +8,7 @@
 # check-unit-0 builds the programs that need no header; check-unit probes the others' headers.
 NanoAbxy_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoAppFiles_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
-NanoArcadeRemap_test	NanoJson.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp	-
+NanoArcadeRemap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoBidi_test	NanoBidi.cpp	-
 NanoBiosCatalog_test	NanoBiosCatalog.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoBiosUtil_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
@@ -63,6 +63,7 @@ NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp Nan
 NanoPowerHold_test	-	-
 NanoPrompt_test	NanoJson.cpp NanoTextWrap.cpp NanoPrompt.cpp	-
 NanoProvisionFile_test	NanoJson.cpp NanoOwnedFiles.cpp NanoProvisionFile.cpp	-
+NanoQuickEmuMenu_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoArcadeRemap.cpp NanoProvisionFile.cpp NanoHotkeys.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoTriggerPins.cpp NanoDolphinWii.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-
@@ -93,6 +94,7 @@ NanoUtf8Case_test	NanoUtf8Case.cpp	-
 NanoWifiResult_test	-	-
 NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
+NanoLowMem_test	-	-
 NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
@@ -101,6 +103,7 @@ NanoHudPark_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
+NanoOrientToken_test	NanoJson.cpp	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 menu_rows_caps_test	-	-
@@ -117,4 +120,5 @@ NanoOverlayGate_test	-	-
 NanoPadAxes_test	-	-
 NanoTriggerKeys_test	-	-
 NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
+NanoAppRefresh_test	NanoAppRefresh.cpp	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

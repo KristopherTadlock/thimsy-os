@@ -53,5 +53,9 @@ bool appPresent(const std::string& package) {
 
 const char* plainAppIntentFile() { return "/data/system/nano_launch_intent.txt"; }
 
+void refreshImageApps() { nanohost::recordSys("refreshImageApps"); }
+
+void waitWhileAppRefreshes(const std::string& package) { nanohost::recordSys("waitWhileAppRefreshes " + package); }
+
 }  // namespace apps
 }  // namespace nanoseam

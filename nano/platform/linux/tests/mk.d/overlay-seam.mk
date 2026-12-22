@@ -8,3 +8,5 @@
 PLAT_TESTS += overlaylayer_test
 PLAT_SRCS_overlaylayer_test := OverlayLayer.cpp GamePause.cpp
 PLAT_NANO_SRCS_overlaylayer_test := NanoPlatform.cpp
+# GamePause.cpp's live turn (parity item 20) reads launch.json with NanoJson.cpp.
+PLAT_NANO_SRCS_overlaylayer_test += NanoJson.cpp

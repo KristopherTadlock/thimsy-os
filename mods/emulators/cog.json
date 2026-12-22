@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "cog",
+  "name": "Cog",
+  "kind": "app",
+  "browser": true,
+  "launch": {
+    "linux": [
+      {
+        "id": "browser",
+        "argv": ["/usr/libexec/thimsy/cog-start", "{url}"],
+        "env": {"HOME": "/storage"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 30,
+        "close": {"step": "sigterm", "grace_ms": 5000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "The web browser (parity item 18, CU-BROWSER): WPE WebKit with Cog on the DRM platform, tabs above the low-memory cutoff and one page at or below it. Nano lists it in Applications and for Default Browser; Internet Browser, Internet Search and Go to URL open it on a page through {url}, and a start with no page restores its tabs.",
+    "Cog turns its own output (cog-start passes the panel's rotation to its GLES renderer), so the definition's rotation is none and the plane hook's turned copy is not used. The hook is preloaded for the Quick Menu and Button Map over the page and Nano's keyboard in text fields.",
+    "Its data is under /storage/.local/share/cog and its cache under /storage/.cache/cog (cog-start sets HOME and the XDG folders); thimsy-cog installs the web-browser feature marker, so an image without the package shows none of the browser rows."
+  ]
+}

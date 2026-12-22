@@ -11,9 +11,9 @@
 //     event 8 bytes (TapRecord), the batch ending with SYN_REPORT. Nano's menu reads it
 //     (G7-input); the game gets nothing meanwhile. A client also sends padd requests on its own
 //     connection, one ASCII packet each (thimsy/padd_protocol.h's padd_settings.d/router.inc):
-//     "intercept on", "intercept off" and "key <code>" (readRequests). While intercept is on the
-//     keyboards padd grabbed send their batches here too, led by a pad record for player
-//     kTapKeyboardPlayer (0: no pad).
+//     "intercept on", "intercept off", "key <code>" and "action menu" (readRequests). While
+//     intercept is on the keyboards padd grabbed send their batches here too, led by a pad record
+//     for player kTapKeyboardPlayer (0: no pad).
 //   - stage.sock, the stage's verbs (sendStageVerb): one SOCK_SEQPACKET connection per verb, as the
 //     stage answers each packet at once and a client may close after sending
 //     (linux/src/thimsy-stage/README.md).
@@ -54,6 +54,7 @@ namespace padd {
 
 // The names and numbers Nano on Linux uses too: libthimsy's thimsy/padd_protocol.h, which both
 // compile. kWatchedKeys: the keys and prefixes whose changes wake the loop.
+using thimsy::padd::kTapActionRequest;
 using thimsy::padd::kTapKeyRequest;
 using thimsy::padd::kTapLeaseOff;
 using thimsy::padd::kTapLeaseOn;

@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Profil mapy klawiszy %s",
  "Macros not shown": "Makra nie są pokazane",
  "Joey64's controls file could not be read": "Nie można odczytać pliku sterowania Joey64",
+ "%s's settings file could not be read": "Nie można odczytać pliku ustawień %s",
  "Mapping read from DraStic profile 1 (assumed)": "Mapowanie odczytane z profilu 1 DraStic (założenie)",
  "Mapping: %s": "Mapowanie: %s",
  "No reader for %s": "Nie można odczytać ustawień %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "Ustawianie hasła...",
  "File transfer restarts: the copy in progress stops": "Przesyłanie plików uruchamia się ponownie: trwające kopiowanie zostaje przerwane",
  "Log in over SSH with the password or key you set, through the USB cable.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez kabel USB.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
+ "%s Menu": "Menu %s"
 }

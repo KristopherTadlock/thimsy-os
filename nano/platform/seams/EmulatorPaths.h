@@ -31,6 +31,9 @@ namespace android {
 namespace nanobios {
 struct Layout;   // NanoBiosWorker.h
 }  // namespace nanobios
+namespace nanodsl {
+struct Places;   // NanoDsLayout.h
+}  // namespace nanodsl
 }  // namespace android
 
 namespace nanoseam {
@@ -64,6 +67,28 @@ std::string drasticCheatsDir();
 // default folder. Address constants, so the static row tables take them.
 extern const char kDrasticDataFolderDesc[];
 extern const char kDrasticCheatsFolderDesc[];
+
+// ---- SeedlessDS's files (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
+
+// SeedlessDS's data folder, which holds shared_prefs/ (keymap.xml, seedless_config.xml,
+// profiles.xml, ctrl_layout.xml) and files/SeedlessDS/. The firmware's: the app's
+// /data/data/com.seedlessds.app. Linux's: the config.home of the definition that names
+// com.seedlessds.app and can run here (/storage/.config/seedlessds), "" when none does. The host's:
+// the firmware's.
+std::string seedlessDataDir();
+// The DS screen layout step's places for a launch of `pkg` (NanoDsLayoutApply.cpp beforeLaunch,
+// which holds the provisioning lock around it and then runs nanodsl::run). The platform fills
+// screens, running, the apps' versions and data folders, the shader properties and Io (with its
+// relabel step, if any); the shared step has set pkg, romPath and sidecar before the call. An Io
+// left without read means "not on this platform": nothing is written. The firmware's: the
+// gathering NanoDsLayoutApply.cpp did itself before the seam, moved verbatim (SurfaceComposerClient's
+// displays, the package manager's versionCode, the /proc scan, the properties, an Io that writes as
+// root and relabels with restorecon). Linux's: SeedlessDS only (the one DS app with a Linux
+// definition), its definition's config.home as seedlessData, its versionCode from
+// /usr/share/seedlessds/prefs-version, the size of the output the game runs on (no Dual Screen),
+// the launcher's running emulators and a plain-file Io (platform/linux/DsLayoutPlaces.cpp). The
+// host's: nothing (no Io).
+void dsLayoutPlaces(const std::string& pkg, android::nanodsl::Places* p);
 
 // ---- Content extensions (C-7d/m3u: the multi-disc rule) ----
 
@@ -108,6 +133,11 @@ bool romSeedWriterOnPlatform(const std::string& package);
 // Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
 // RetroArch stays "" (the menu's Launcher seam). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
+// CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
+// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders_linux).
+// The firmware and the host: false (Android's apps read folders through grants). Linux: true for Joey64,
+// whose Linux build reads plain paths from its own DataStore key (the fork's item 4 section 7).
+bool romSeedPlainFolders(const std::string& package);
 // A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 // app_metadata.xml, set before its settings so its first start does not reset them);
 // "" when this platform has none. The firmware's: that Android file. Linux and the host:

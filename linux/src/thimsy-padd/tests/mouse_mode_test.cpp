@@ -399,3 +399,38 @@ TEST(RouterMouseMode, ControllerBindingsOffTurnsItOff) {
     a.set(pp::kBindingsKey, "1", 5);
     EXPECT_TRUE(a.router->mouse().active());
 }
+
+TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
+    // Mouse Mode on, then the browser comes to the front: Browser Mode takes over the one Thimsy
+    // Virtual Mouse, and Mouse Mode turning off must not take the device away from it (CU-BROWSER).
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    ASSERT_TRUE(a.router->mouse().active());
+    a.host.calls.clear();
+    a.set(pp::kGameBrowserKey, "1", 3);
+    EXPECT_TRUE(a.router->browser().active());
+    EXPECT_FALSE(a.router->mouse().active());
+    EXPECT_FALSE(a.host.has("mouse gone"));
+    std::string last;
+    for (const std::string& c : a.host.calls) {
+        if (c == "mouse made" || c == "mouse gone") last = c;
+    }
+    EXPECT_NE(last, "mouse gone");
+    // Browser Mode's pointer still goes out: Select+A turns cursor mode on, the d-pad moves it.
+    a.host.calls.clear();
+    a.key(BTN_SELECT, 1, 10);
+    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button: BTN_SOUTH by position
+    a.key(BTN_EAST, 0, 12);
+    a.key(BTN_SELECT, 0, 13);
+    ASSERT_TRUE(a.router->browser().cursorMode());
+    a.key(BTN_DPAD_RIGHT, 1, 20);
+    a.router->tick(20 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 6"));
+    a.key(BTN_DPAD_RIGHT, 0, 21);
+    // The browser closes: Browser Mode off, then Mouse Mode (still wanted) back on the same device.
+    a.host.calls.clear();
+    a.set(pp::kGameBrowserKey, "0", 30);
+    EXPECT_FALSE(a.router->browser().active());
+    EXPECT_TRUE(a.router->mouse().active());
+}

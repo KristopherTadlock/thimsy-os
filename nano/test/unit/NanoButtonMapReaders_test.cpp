@@ -18,6 +18,7 @@
 #include <initializer_list>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -2181,6 +2182,358 @@ TEST(ButtonMapReaders, EmptyAndJunkRoots) {
         build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
 }
 
+// ---- settings files past 1 MB, and ones that can't be read (bmapsize56) ----
+
+namespace {
+
+// rel's fixture copied to t (each case changes its copy); t as it is for rel "".
+std::string freshRoot(const nanotest::TempDir& t, const std::string& rel) {
+    const std::string r = realDir(t);
+    if (!rel.empty()) copyTree(nanotest::fixture("buttonmap/" + rel), r);
+    return r;
+}
+
+// path's text grown past `bytes` with what an emulator keeps in such a file and the reader passes
+// over: a SharedPreferences <set> of games (as Azahar's), comment lines in an ini, cfg or yml, a JSON
+// member. Nothing a reader takes changes.
+void growPast(const std::string& path, size_t bytes) {
+    std::string s = slurp(path);
+    ASSERT_FALSE(s.empty()) << path;
+    const std::string chunk(8000, 'x');
+    const size_t n = bytes / chunk.size() + 1;
+    const std::string ext = path.substr(path.find_last_of('.'));
+    if (ext == ".xml") {
+        std::string set = "    <set name=\"ThimsyTestGames\">\n";
+        for (size_t i = 0; i < n; i++) set += "        <string>{&quot;title&quot;:&quot;" + chunk + "&quot;}</string>\n";
+        set += "    </set>\n";
+        const size_t at = s.rfind("</map>");
+        ASSERT_NE(std::string::npos, at) << path;
+        s.insert(at, set);
+    } else if (ext == ".json") {
+        const size_t at = s.find('{');
+        ASSERT_NE(std::string::npos, at) << path;
+        std::string member = "\"thimsyTestFiller\": [";
+        for (size_t i = 0; i < n; i++) member += (i ? ",\"" : "\"") + chunk + "\"";
+        s.insert(at + 1, member + "],");
+    } else {
+        if (s.back() != '\n') s += '\n';
+        for (size_t i = 0; i < n; i++) s += "# " + chunk + "\n";
+    }
+    ASSERT_GT(s.size(), bytes) << path;
+    writeFile(path, s);
+}
+
+// path made a file one byte past Nano's settings limit (sparse: nothing is written).
+void pastTheLimit(const std::string& path) {
+    writeFile(path, std::string());
+    ASSERT_EQ(0, truncate(path.c_str(), (off_t)appdef::kMaxSettingsFile + 1)) << path;
+}
+
+const char kAzaharPrefsAt[] = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
+const char kAzaharDir[] = "    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
+                          "primary%3ARoms%2FNintendo%203DS</string>\n";
+const char kAzaharIniAt[] = "/data/media/0/Roms/Nintendo 3DS/config/config.ini";
+const char kAzaharControls[] =
+    "[Controls]\nbutton_a = engine:gamepad,code:97\nbutton_b = engine:gamepad,code:96\n"
+    "button_x = engine:gamepad,code:100\nbutton_y = engine:gamepad,code:99\n"
+    "button_zl = engine:gamepad,axis:17,threshold:0.5,direction:1\n"
+    "circlepad_up = engine:gamepad,axis:1,threshold:0.5,direction:-1\n"
+    "circlepad_down = engine:gamepad,axis:1,threshold:0.5,direction:1\n"
+    "circlepad_left = engine:gamepad,axis:0,threshold:0.5,direction:-1\n"
+    "circlepad_right = engine:gamepad,axis:0,threshold:0.5,direction:1\n";
+
+// Azahar's SharedPreferences as on the owner's Cube (test 56): its game list, a <set name="Games"> of
+// one JSON string per game, about 1 MB for 110 games, with CITRA_DIRECTORY after it; 2127 has run.
+std::string azaharPrefsWithItsGames(size_t games) {
+    std::string set = "    <set name=\"Games\">\n";
+    for (size_t i = 0; i < games; i++)
+        set += "        <string>{&quot;title&quot;:&quot;Game " + std::to_string(i) + "&quot;,&quot;path&quot;:&quot;"
+               "content://com.android.externalstorage.documents/tree/primary%3ARoms%2FNintendo%203DS/document/"
+               "primary%3ARoms%2FNintendo%203DS%2FGame%20" + std::to_string(i) + ".3ds&quot;,&quot;icon&quot;:&quot;" +
+               std::string(9400, 'A') + "&quot;}</string>\n";
+    set += "    </set>\n";
+    return "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" + set +
+           "    <boolean name=\"InputMapping_Migrated\" value=\"true\" />\n"
+           "    <int name=\"InputMapping_HostAxis_97\" value=\"701\" />\n" + kAzaharDir + "</map>\n";
+}
+
+}  // namespace
+
+// The owner's Cube (test 56): Azahar's SharedPreferences were 1,066,080 bytes with its game list, past
+// the 1 MB the reader took, so its user folder was never found and the 3DS map said "Not mapped in
+// Azahar" over a config.ini with every button bound. Read to the settings limit, the map is config.ini's.
+TEST(ButtonMapAzahar, PreferencesWithALargeGameListStillLeadToConfigIni) {
+    nanotest::TempDir t("bmapazbig");
+    const std::string r = realDir(t);
+    const std::string prefs = azaharPrefsWithItsGames(110);
+    EXPECT_GT(prefs.size(), (size_t)(1u << 20));
+    writeFile(r + kAzaharPrefsAt, prefs);
+    writeFile(r + kAzaharIniAt, kAzaharControls);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
+    EXPECT_EQ(Source::kConfig, rr.source);
+    ASSERT_NE(nullptr, bind(rr, "btn-a"));
+    EXPECT_EQ(std::vector<Input>{Input::key(97)}, bind(rr, "btn-a")->in);   // config.ini's, not the prefs' 701
+    ASSERT_NE(nullptr, bind(rr, "btn-zl"));
+    EXPECT_EQ(std::vector<Input>{Input::axis(17, 1)}, bind(rr, "btn-zl")->in);
+    const PadModel pad = cube();
+    const MapResult m = build(e, game("azahar", "n3ds"), pad, cat());
+    EXPECT_EQ(Source::kConfig, m.source);
+    auto rw = rows(m, pad);
+    EXPECT_EQ("A", rw["btn-a"]);
+    EXPECT_EQ("B", rw["btn-b"]);
+    EXPECT_EQ("Left stick", rw["stick-l"]);
+    EXPECT_EQ("L2", rw["btn-zl"]);
+}
+
+// The owner's Cube exactly (test 56): the user folder is on the microSD card (CITRA_DIRECTORY a tree on
+// the card's volume), reached through the card's own mount, /mnt/media_rw/<uuid>, with the large
+// preferences in front of it.
+TEST(ButtonMapAzahar, CardTreeUserFolderWithALargeGameList) {
+    nanotest::TempDir t("bmapazcard");
+    const std::string r = realDir(t);
+    std::string prefs = azaharPrefsWithItsGames(110);
+    const std::string primary = kAzaharDir;
+    const size_t at = prefs.find(primary);
+    ASSERT_NE(std::string::npos, at);
+    prefs.replace(at, primary.size(),
+                  "    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
+                  "1234-ABCD%3ARoms%2FNintendo%203DS</string>\n");
+    EXPECT_GT(prefs.size(), (size_t)(1u << 20));
+    writeFile(r + kAzaharPrefsAt, prefs);
+    writeFile(r + "/mnt/media_rw/1234-ABCD/Roms/Nintendo 3DS/config/config.ini", kAzaharControls);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
+    EXPECT_EQ(Source::kConfig, rr.source);
+    ASSERT_NE(nullptr, bind(rr, "btn-a"));
+    EXPECT_EQ(std::vector<Input>{Input::key(97)}, bind(rr, "btn-a")->in);
+    const PadModel pad = cube();
+    const MapResult m = build(e, game("azahar", "n3ds"), pad, cat());
+    EXPECT_EQ(Source::kConfig, m.source);
+    auto rw = rows(m, pad);
+    EXPECT_EQ("A", rw["btn-a"]);
+    EXPECT_EQ("Left stick", rw["stick-l"]);
+    EXPECT_EQ("L2", rw["btn-zl"]);
+}
+
+// SharedPreferences that are there but can't be read (past the limit, or in an app folder that is a
+// link): neither the user folder nor whether 2127 moved the binds is known, so the map says the file
+// could not be read, never "Not mapped in Azahar" or the old preferences' binds. A config.ini that is
+// there but can't be read is the same, and not taken for an Azahar before 2127.
+TEST(ButtonMapAzahar, UnreadPreferencesAreNotNotMapped) {
+    const PadModel pad = cube();
+    auto check = [&](const ReaderEnv& e, const char* why) {
+        const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
+        EXPECT_EQ(Source::kUnknown, rr.source) << why;
+        ASSERT_FALSE(rr.notes.empty()) << why;
+        EXPECT_EQ("Azahar's settings file could not be read", rr.notes[0]) << why;
+        for (const auto& b : rr.binds) EXPECT_TRUE(b.in.empty()) << why << " " << b.id;
+        const MapResult m = build(e, game("azahar", "n3ds"), pad, cat());
+        EXPECT_EQ(Source::kUnknown, m.source) << why;
+        EXPECT_NE(Source::kNotMapped, m.source) << why;
+        EXPECT_EQ("Azahar's settings file could not be read", m.notes.at(0)) << why;
+    };
+    {   // past the limit
+        nanotest::TempDir t("bmapazunread1");
+        ReaderEnv e;
+        e.root = realDir(t);
+        e.dev = cubeDev();
+        writeFile(e.root + kAzaharIniAt, kAzaharControls);
+        pastTheLimit(e.root + kAzaharPrefsAt);
+        check(e, "past the limit");
+    }
+    {   // the app's folder a link: readAppFile reads nothing through it
+        nanotest::TempDir t("bmapazunread2");
+        ReaderEnv e;
+        e.root = realDir(t);
+        e.dev = cubeDev();
+        writeFile(e.root + "/data/data/elsewhere/shared_prefs/org.azahar_emu.azahar_preferences.xml",
+                  "<map>\n    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
+        ASSERT_EQ(0, symlink((e.root + "/data/data/elsewhere").c_str(), (e.root + "/data/data/org.azahar_emu.azahar").c_str()));
+        check(e, "folder a link");
+    }
+    {   // the preferences read, config.ini past the limit: not the old preferences' binds
+        nanotest::TempDir t("bmapazunread3");
+        ReaderEnv e;
+        e.root = realDir(t);
+        e.dev = cubeDev();
+        writeFile(e.root + kAzaharPrefsAt, std::string("<map>\n") + kAzaharDir +
+                                               "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
+        pastTheLimit(e.root + kAzaharIniAt);
+        check(e, "config.ini past the limit");
+    }
+    {   // nothing there at all is still Azahar not set up: not mapped, as before
+        nanotest::TempDir t("bmapazunread4");
+        ReaderEnv e;
+        e.root = realDir(t);
+        e.dev = cubeDev();
+        EXPECT_EQ(Source::kNotMapped, readAzahar(e, game("azahar", "n3ds")).source);
+    }
+}
+
+namespace {
+
+// A settings file of each reader, on its fixture: the main one (unreadNote, the note when it is there
+// but unread) or another it reads.
+struct SettingsCase {
+    const char* rel;   // fixture ("" = made by prep)
+    Context ctx;
+    std::string file;   // root-relative
+    const char* unreadNote;   // the main file past the limit: this note; nullptr: not the main file
+    std::function<void(const std::string&)> prep;
+};
+
+std::vector<SettingsCase> settingsFileCases() {
+    const std::string kDrasticPrefsAt = "/data/data/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml";
+    const std::string kFlyHome = "/data/media/0/Android/data/com.flycast.emulator/files";
+    return std::vector<SettingsCase>{
+        {"retroarch/shipped", game("retroarch", "snes", "snes9x"),
+         "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg", "RetroArch's settings file could not be read", nullptr},
+        {"ppsspp/mixed", game("ppsspp", "psp"), "/data/media/0/PSP/SYSTEM/controls.ini",
+         "PPSSPP's settings file could not be read", nullptr},
+        {"dolphin/bound", game("dolphin", "gc"),
+         "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini",
+         "Dolphin's settings file could not be read", nullptr},
+        {"azahar/v2127", game("azahar", "n3ds"), kAzaharPrefsAt, "Azahar's settings file could not be read", nullptr},
+        {"azahar/v2127", game("azahar", "n3ds"), "/data/media/0/azahar/config/config.ini",
+         "Azahar's settings file could not be read", nullptr},
+        {"armsx2/partial", game("armsx2", "ps2"), "/data/data/com.armsx2/shared_prefs/ARMSX2.xml",
+         "ARMSX2's settings file could not be read", nullptr},
+        {"vita3k/swapped", game("vita3k", "vita"), "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml",
+         "Vita3K's settings file could not be read", nullptr},
+        {"watermelonds/custom", game("watermelonds", "nds"), "/data/data/me.magnum.melondualds/files/controller_config.json",
+         "WatermelonDS's settings file could not be read", nullptr},
+        {"", game("drastic", "nds"), kDrasticPrefsAt, "DraStic's settings file could not be read",
+         [=](const std::string& r) {
+             writeFile(r + kDrasticPrefsAt, "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+                                            "    <int name=\"_KeyMapConfigs_0_3\" value=\"97\" />\n"
+                                            "    <int name=\"_KeyMapConfigs_0_2\" value=\"96\" />\n</map>\n");
+         }},
+        {"m64/user", game("mupen64plus-fz", "n64"),
+         "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+         "M64Plus FZ's settings file could not be read", nullptr},
+        {"m64/user", game("mupen64plus-fz", "n64"), "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
+         "M64Plus FZ's settings file could not be read", nullptr},
+        {"scummvm/keymap", game("scummvm", "scummvm"), "/data/data/org.scummvm.scummvm/files/scummvm.ini",
+         "ScummVM's settings file could not be read", nullptr},
+        {"seedless/p2", game("seedlessds", "nds"), "/data/data/com.seedlessds.app/shared_prefs/keymap.xml",
+         "SeedlessDS's settings file could not be read", nullptr},
+        {"seedless/p2", game("seedlessds", "nds"), "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+         nullptr, nullptr},
+        {"hakux/profiles", game("hakux", "xbox"), "/data/data/com.rfandango.haku_x/files/controllers.json",
+         "hakuX's settings file could not be read", nullptr},
+        {"joey64/custom", game("joey64", "n64"), "/data/data/com.joeysretro.joey64/files/controls/all.json",
+         "Joey64's controls file could not be read", nullptr},
+        {"joey64/custom", game("joey64", "n64"), "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json",
+         nullptr, nullptr},
+        {"yaba2/owner", game("yabasanshiro2", "saturn"),
+         "/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json",
+         "YabaSanshiro 2's settings file could not be read", nullptr},
+        // Flycast's emu.cfg names where its controller mappings are: read past 1 MB, the mapping is found.
+        {"flycast/cube", game("flycast", "dreamcast"), kFlyHome + "/emu.cfg", nullptr,
+         [=](const std::string& r) {
+             const std::string from = r + kFlyHome + "/mappings/Android_retrogame_joypad.cfg";
+             writeFile(r + "/data/media/0/flymaps/Android_retrogame_joypad.cfg", slurp(from));
+             ASSERT_EQ(0, unlink(from.c_str()));
+             writeFile(r + kFlyHome + "/emu.cfg", "[config]\nDreamcast.MappingsPath = /storage/emulated/0/flymaps\n");
+         }},
+    };
+}
+
+}  // namespace
+
+// Every reader's own settings files grown past 1 MB (2 MB, ARMSX2's limit before) read as before; the
+// main one past Nano's settings limit says it could not be read instead of showing defaults, "not
+// mapped" or a first-run table as the player's.
+TEST(ButtonMapRead, SettingsFilesPastOneMegabyte) {
+    const PadModel pad = cube();
+    const std::vector<SettingsCase> cases = settingsFileCases();
+    const size_t bytes = (2u << 20) + 4096;
+    for (const SettingsCase& c : cases) {
+        const std::string what = std::string(c.rel) + " " + c.file;
+        nanotest::TempDir t0("bmapbig0"), t1("bmapbig1"), t2("bmapbig2");
+        const std::string r0 = freshRoot(t0, c.rel), r1 = freshRoot(t1, c.rel), r2 = freshRoot(t2, c.rel);
+        if (c.prep) { c.prep(r0); c.prep(r1); c.prep(r2); }
+        ReaderEnv e0, e1, e2;
+        e0.root = r0; e1.root = r1; e2.root = r2;
+        e0.dev = e1.dev = e2.dev = cubeDev();
+        const MapResult before = build(e0, c.ctx, pad, cat());
+        EXPECT_NE(Source::kUnknown, before.source) << what;
+        growPast(r1 + c.file, bytes);
+        const MapResult big = build(e1, c.ctx, pad, cat());
+        EXPECT_EQ(before.source, big.source) << what;
+        EXPECT_EQ(rows(before, pad), rows(big, pad)) << what;
+        EXPECT_EQ(hotkeys(before), hotkeys(big)) << what;
+        EXPECT_EQ(before.notes, big.notes) << what;
+        if (std::string(c.rel) == "flycast/cube") EXPECT_EQ(Source::kConfig, big.source) << what;   // the mapping found
+        if (!c.unreadNote) continue;
+        pastTheLimit(r2 + c.file);
+        const ReadResult unread = readEmulator(e2, c.ctx, cat());
+        EXPECT_EQ(Source::kUnknown, unread.source) << what;
+        ASSERT_FALSE(unread.notes.empty()) << what;
+        EXPECT_EQ(c.unreadNote, unread.notes[0]) << what;
+        EXPECT_EQ(Source::kUnknown, build(e2, c.ctx, pad, cat()).source) << what;
+    }
+}
+
+// A link (even to a readable copy of the file) or a folder at a settings file's own path is no file:
+// never followed, and not "could not be read" either (settingsUnread is for a plain file that is there).
+// The map is what it is with nothing at that path, as before bmapsize56. Joey64's all.json keeps its own
+// stricter rule (review 52).
+TEST(ButtonMapRead, LinkOrFolderAtASettingsFileIsNoFile) {
+    const PadModel pad = cube();
+    for (const SettingsCase& c : settingsFileCases()) {
+        const std::string what = std::string(c.rel) + " " + c.file;
+        nanotest::TempDir t0("bmapnone"), t1("bmaplink"), t2("bmapfold");
+        const std::string r0 = freshRoot(t0, c.rel), r1 = freshRoot(t1, c.rel), r2 = freshRoot(t2, c.rel);
+        if (c.prep) { c.prep(r0); c.prep(r1); c.prep(r2); }
+        ReaderEnv e0, e1, e2;
+        e0.root = r0; e1.root = r1; e2.root = r2;
+        e0.dev = e1.dev = e2.dev = cubeDev();
+        const std::string text = slurp(r1 + c.file);
+        ASSERT_FALSE(text.empty()) << what;
+        const MapResult read = build(e1, c.ctx, pad, cat());   // the file itself, for the link's sake
+        // nothing there
+        ASSERT_EQ(0, unlink((r0 + c.file).c_str())) << what;
+        const MapResult none = build(e0, c.ctx, pad, cat());
+        // a link to a readable copy elsewhere
+        const std::string copy = r1 + "/data/elsewhere" + c.file;
+        writeFile(copy, text);
+        ASSERT_EQ(0, unlink((r1 + c.file).c_str())) << what;
+        ASSERT_EQ(0, symlink(copy.c_str(), (r1 + c.file).c_str())) << what;
+        const MapResult link = build(e1, c.ctx, pad, cat());
+        // a folder
+        ASSERT_EQ(0, unlink((r2 + c.file).c_str())) << what;
+        ASSERT_EQ(0, mkdir((r2 + c.file).c_str(), 0755)) << what;
+        const MapResult folder = build(e2, c.ctx, pad, cat());
+        for (const auto& p : {std::make_pair("link", &link), std::make_pair("folder", &folder)}) {
+            const MapResult& m = *p.second;
+            if (c.unreadNote && std::string(c.unreadNote) == "Joey64's controls file could not be read") {
+                // Joey64 since review 52: anything at all.json that is not its readable JSON (a link, a
+                // folder, a garbled or half-written file) is the player's map unread, never its first-run
+                // table as theirs.
+                EXPECT_EQ(Source::kUnknown, m.source) << what << " " << p.first;
+                ASSERT_FALSE(m.notes.empty()) << what << " " << p.first;
+                EXPECT_EQ(c.unreadNote, m.notes[0]) << what << " " << p.first;
+                continue;
+            }
+            EXPECT_EQ(none.source, m.source) << what << " " << p.first;
+            EXPECT_EQ(rows(none, pad), rows(m, pad)) << what << " " << p.first;
+            EXPECT_EQ(hotkeys(none), hotkeys(m)) << what << " " << p.first;
+            EXPECT_EQ(none.notes, m.notes) << what << " " << p.first;
+            for (const auto& n : m.notes) EXPECT_EQ(std::string::npos, n.find("could not be read")) << what << " " << n;
+        }
+        // The case means something: the file read gives another map than no file (but for those whose
+        // missing file is the same as their fixture's, which only the link's equality covers).
+        if (c.unreadNote) EXPECT_TRUE(read.source != none.source || rows(read, pad) != rows(none, pad) ||
+                                      read.notes != none.notes) << what;
+    }
+}
+
 // Every note, hotkey and action row a reader writes on the fixtures is a string the panel translates
 // (bmap::uiStrings, which the i18n check holds every language to).
 TEST(ButtonMapRead, EveryReaderTextIsTranslatable) {
@@ -3105,6 +3458,8 @@ ReaderPaths linuxPaths() {
     p.flycastSystemMappings = "/etc/flycast/mappings";
     p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
     p.m64DataDir = "/usr/share/mupen64plus";
+    p.seedlessData = "/storage/.config/seedlessds";
+    p.joey64Files = "/storage/.local/share/joey64/files";
     p.portsSystem = "ports";
     return p;
 }
@@ -3370,6 +3725,133 @@ TEST(ButtonMapLinux, DrasticCfg) {
     for (const auto& b : none.binds) EXPECT_TRUE(b.in.empty()) << b.id;
 }
 
+// SeedlessDS's Linux frontend (parity-17, CU-SEEDLESS-LINUX-3): keymap.xml holds Android key codes on
+// both builds, and the frontend sends for each SDL element the code Android's built-in pad gives at
+// that position, so the reader maps a code back to the element: X (99) is the left button, Y (100)
+// the top one, as on Android (controls.md C-5A).
+TEST(ButtonMapLinux, SeedlessKeyTableIsByPosition) {
+    const std::vector<std::pair<std::string, int>> want = {
+        {"a", 96}, {"b", 97}, {"x", 99}, {"y", 100}, {"leftshoulder", 102}, {"rightshoulder", 103},
+        {"lefttrigger", 104}, {"righttrigger", 105}, {"leftstick", 106}, {"rightstick", 107},
+        {"start", 108}, {"back", 109}, {"guide", 110}, {"dpup", 19}, {"dpdown", 20}, {"dpleft", 21},
+        {"dpright", 22}};
+    EXPECT_EQ(want, seedlessSdlKeyTable());
+}
+
+TEST(ButtonMapLinux, SeedlessDefaultsByPosition) {
+    nanotest::TempDir t("bmaplinux");
+    const ReaderEnv e = linuxEnvAt(realDir(t));   // no keymap.xml yet: 1.0.1's defaults
+    const PadModel pad = thimsyPad();
+    const Context c = game("seedlessds", "nds");
+    const ReadResult rr = readEmulator(e, c, cat());
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    for (const auto& b : rr.binds)
+        for (const auto& in : b.in) EXPECT_NE(Input::kKey, in.kind) << b.id;   // no Android key is left
+    const MapResult r = build(e, c, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("Right", m["btn-b"]);
+    EXPECT_EQ("Left", m["btn-x"]);
+    EXPECT_EQ("Top", m["btn-y"]);
+    EXPECT_EQ("L1 / L2", m["btn-l"]);   // _AnalogTriggers unset is on: the trigger presses L
+    EXPECT_EQ("R1 / R2", m["btn-r"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    EXPECT_EQ("D-pad / Left stick", m["dpad"]);
+}
+
+TEST(ButtonMapLinux, SeedlessKeymapUnderItsConfigHome) {
+    const ReaderEnv e = linuxEnv("seedlessds");
+    const PadModel pad = thimsyPad();
+    const Context c = game("seedlessds", "nds");
+    EXPECT_EQ(Source::kConfig, readEmulator(e, c, cat()).source);
+    auto m = rows(build(e, c, pad, cat()), pad);
+    EXPECT_EQ("Top", m["btn-x"]);    // k_6 = 100: BUTTON_Y, the top button
+    EXPECT_EQ("Left", m["btn-y"]);   // k_7 = 99: BUTTON_X, the left button
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("L1", m["btn-l"]);     // _AnalogTriggers false: L2 sends 104, which k_8 does not hold
+    EXPECT_EQ("R1", m["btn-r"]);
+    // Android's places hold nothing on Linux, and Linux's folder is not Android's.
+    ReaderEnv a = e;
+    a.paths.seedlessData.clear();
+    EXPECT_EQ(Source::kDefaults, readEmulator(a, c, cat()).source);
+}
+
+// Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too
+// (the fork's shared core translates SDL's events to them), so readJoey64 ignores sdlPads and reads only
+// another folder: ReaderPaths::joey64Files. The same controls files give the same binds under Android's
+// folder and Linux's, and Thimsy Gamepad's standard pad spec (which carries both codes of each button)
+// resolves them by position.
+namespace {
+
+std::string joey64LinuxRoot(const nanotest::TempDir& t, const std::string& fixture) {
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.local/share/joey64/files/.keep", "");
+    copyTree(nanotest::fixture("buttonmap/joey64/" + fixture + "/data/data/com.joeysretro.joey64/files/controls"),
+             r + "/storage/.local/share/joey64/files/controls");
+    return r;
+}
+
+ReaderEnv joey64LinuxEnv(const std::string& r) {
+    ReaderEnv e = linuxEnvAt(r);
+    e.raConfig.clear();
+    return e;
+}
+
+void expectSameBinds(const ReadResult& a, const ReadResult& l) {
+    EXPECT_EQ(a.source, l.source);
+    ASSERT_EQ(a.binds.size(), l.binds.size());
+    for (size_t i = 0; i < a.binds.size(); i++) {
+        EXPECT_EQ(a.binds[i].id, l.binds[i].id);
+        EXPECT_EQ(a.binds[i].in, l.binds[i].in) << a.binds[i].id;
+    }
+    ASSERT_EQ(a.hotkeys.size(), l.hotkeys.size());
+    for (size_t i = 0; i < a.hotkeys.size(); i++) {
+        EXPECT_EQ(a.hotkeys[i].action, l.hotkeys[i].action);
+        EXPECT_EQ(a.hotkeys[i].chord, l.hotkeys[i].chord) << a.hotkeys[i].action;
+    }
+    EXPECT_EQ(a.notes, l.notes);
+    EXPECT_EQ(a.notMappedWhere, l.notMappedWhere);
+}
+
+}  // namespace
+
+TEST(ButtonMapLinux, Joey64ReadsItsFilesFolder) {
+    for (const char* fx : {"seeded", "custom", "none"}) {
+        nanotest::TempDir t("bmapjoeylinux");
+        const ReaderEnv l = joey64LinuxEnv(joey64LinuxRoot(t, fx));
+        ReaderEnv a = env(std::string("joey64/") + fx, thimsyGamepadDev());
+        expectSameBinds(readJoey64(a, game("joey64", "n64")), readJoey64(l, game("joey64", "n64")));
+        // A game's own rows: games/<save name>.json in the same folder.
+        expectSameBinds(readJoey64(a, game("joey64", "n64", "", "/storage/emulated/0/ROMs/n64/Mario64.z64")),
+                        readJoey64(l, game("joey64", "n64", "", "/storage/ABCD-1234/ROMs/n64/Mario64.z64")));
+    }
+    // Android's folder is not read through Linux's paths: a Linux root with only Android's files is a
+    // Joey64 that was never set up (its position defaults), not the player's map.
+    nanotest::TempDir t("bmapjoeylinux");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/joey64/none"), r);
+    EXPECT_EQ(Source::kDefaults, readJoey64(joey64LinuxEnv(r), game("joey64", "n64")).source);
+}
+
+TEST(ButtonMapLinux, Joey64SeededResolvesOnThimsyGamepadByPosition) {
+    nanotest::TempDir t("bmapjoeylinux");
+    const ReaderEnv e = joey64LinuxEnv(joey64LinuxRoot(t, "seeded"));
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("joey64", "n64"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);          // k96 (BUTTON_A): BTN_SOUTH
+    EXPECT_EQ("Left", m["btn-b"]);            // k99 (BUTTON_X): BTN_WEST
+    EXPECT_EQ("L2", m["btn-z"]);              // k104
+    EXPECT_EQ("Right stick Up", m["c-up"]);   // a14- (AXIS_RZ): ABS_RY toward up
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    // F2, F4, F6 and F8 are Thimsy Keys' keys, not rows; the hotkey button's rows are.
+    auto h = hotkeys(r);
+    EXPECT_EQ(h.end(), h.find("Save state"));
+    EXPECT_NE(h.end(), h.find("Next state slot"));
+}
+
 // The Ports system's games are PortMaster ports on Linux; Android has none.
 TEST(ButtonMapLinux, PortsContext) {
     ContextInputs in;
@@ -3459,6 +3941,7 @@ TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
         {"flycast-none", game("flycast", "dreamcast")},
         {"m64-manual", game("mupen64plus-fz", "n64")},
         {"m64-auto", game("mupen64plus-fz", "n64")},
+        {"seedlessds", game("seedlessds", "nds")},
         {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
         {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
     int checked = 0;

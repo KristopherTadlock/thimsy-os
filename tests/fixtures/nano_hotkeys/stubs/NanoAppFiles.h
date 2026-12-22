@@ -2,10 +2,12 @@
 // folders are where they start out.
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 namespace android {
 namespace appdef {
+inline constexpr size_t kMaxSettingsFile = 16u << 20;   // as Nano's (bmapsize56)
 inline constexpr const char* kFlycastDefHome = "/storage/emulated/0/Android/data/com.flycast.emulator/files";
 inline constexpr const char* kAzaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
 }  // namespace appdef

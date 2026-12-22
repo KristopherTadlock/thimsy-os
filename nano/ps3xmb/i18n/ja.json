@@ -3594,6 +3594,7 @@
  "Key map profile %s": "キーマッププロファイル %s",
  "Macros not shown": "マクロは非表示",
  "Joey64's controls file could not be read": "Joey64 の操作設定ファイルを読み込めませんでした",
+ "%s's settings file could not be read": "%s の設定ファイルを読み込めませんでした",
  "Mapping read from DraStic profile 1 (assumed)": "DraStic のプロファイル 1 から読み取った割り当て（推定）",
  "Mapping: %s": "割り当て: %s",
  "No reader for %s": "%s の設定は読み取れません",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "パスワードを設定しています...",
  "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
  "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。"
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
+ "%s Menu": "%sメニュー"
 }

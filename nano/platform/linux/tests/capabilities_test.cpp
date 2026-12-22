@@ -59,12 +59,14 @@ class CapabilityRulesTest : public ::testing::Test {
         setenv("THIMSY_FAMILY_DIR", family.c_str(), 1);
         setenv("THIMSY_PLANE_LIB", "/nonexistent/libthimsy-plane.so", 1);
         setenv("THIMSY_SHADERS_DIR", "/nonexistent/builtin", 1);
+        setenv("THIMSY_MEMINFO", "/nonexistent/meminfo", 1);
     }
     void TearDown() override {
         unsetenv("THIMSY_FEATURES_DIR");
         unsetenv("THIMSY_FAMILY_DIR");
         unsetenv("THIMSY_PLANE_LIB");
         unsetenv("THIMSY_SHADERS_DIR");
+        unsetenv("THIMSY_MEMINFO");
     }
 
     ScratchDir dir;
@@ -85,7 +87,7 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     ASSERT_TRUE(touch(features + "/app-orientation"));
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_TRUE(caps->has(Cap::QuickResume));
-    EXPECT_TRUE(caps->has(Cap::KeepRunning));
+    EXPECT_FALSE(caps->has(Cap::KeepRunning));      // the marker alone: no meminfo read (KeepRunningNeedsMemory)
     EXPECT_TRUE(caps->has(Cap::WebBrowser));
     EXPECT_TRUE(caps->has(Cap::AppOrientation));
     EXPECT_FALSE(caps->has(Cap::BluetoothAudio));   // its own marker
@@ -94,6 +96,10 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     EXPECT_FALSE(caps->has(Cap::BluetoothAudio));
     EXPECT_TRUE(nanolinux::caps::create()->has(Cap::BluetoothAudio));
     EXPECT_EQ(nanolinux::caps::markerPath("quick-resume"), features + "/quick-resume");
+    // Parity item 15: BFI is its marker alone, whatever any display key says.
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::Bfi));
+    ASSERT_TRUE(touch(features + "/bfi"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::Bfi));
     EXPECT_EQ(nanolinux::caps::markerPath("../etc"), "");
     EXPECT_EQ(nanolinux::caps::markerPath(""), "");
 }
@@ -109,6 +115,27 @@ TEST_F(CapabilityRulesTest, Parity12Markers) {
     EXPECT_TRUE(caps->has(Cap::ChargingSounds));
     EXPECT_TRUE(caps->has(Cap::MonitorModes));
     EXPECT_FALSE(caps->has(Cap::LockSounds));
+}
+
+// KEEPRUN (parity item 19): Keep Running needs thimsy-session's marker and MemTotal above Android's
+// low-memory cutoff (NanoLowMem.h): the ARC-D keeps apps, the ARC-S and the cutoff itself do not.
+TEST_F(CapabilityRulesTest, KeepRunningNeedsMemory) {
+    const std::string meminfo = dir / "meminfo";
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1913408 kB\n"));
+    setenv("THIMSY_MEMINFO", meminfo.c_str(), 1);
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));   // no marker
+    ASSERT_TRUE(touch(features + "/keep-running"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::KeepRunning));    // marker and the ARC-D's memory
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1300001 kB\n"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1300000 kB\n"));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));   // at the cutoff: low memory
+    ASSERT_TRUE(touch(meminfo, "MemTotal:         964608 kB\n"));     // the ARC-S
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    ASSERT_TRUE(touch(meminfo, "MemTotal: lots\n"));                   // unreadable: the safe side
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
+    setenv("THIMSY_MEMINFO", "/nonexistent/meminfo", 1);
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::KeepRunning));
 }
 
 // W40-D5: thimsy-padd's marker shows Custom Button Actions and, since D5b, Per-App Actions, whose
@@ -252,6 +279,27 @@ TEST_F(CapabilityRulesTest, NeverAndDefines) {
     EXPECT_FALSE(caps->has(Cap::AirplaneMode));
     EXPECT_TRUE(caps->has(Cap::ShaderStatusEveryCustomType));
     EXPECT_FALSE(caps->has(Cap::Count));
+}
+
+// BROWSER (parity item 18): WebBrowser follows thimsy-cog's marker; BrowserTabs also needs
+// MemTotal above Android's low-memory cutoff (the ARC-D yes, the ARC-S one page).
+TEST_F(CapabilityRulesTest, WebBrowserAndTabs) {
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::WebBrowser));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::BrowserTabs));
+    ASSERT_TRUE(touch(features + "/web-browser"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::WebBrowser));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::BrowserTabs));   // no meminfo: the safe side
+    const std::string meminfo = dir.path() + "/meminfo";
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1300000 kB\n"));
+    setenv("THIMSY_MEMINFO", meminfo.c_str(), 1);
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::BrowserTabs));   // at the cutoff: low
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1300001 kB\n"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::BrowserTabs));
+    ASSERT_TRUE(touch(meminfo, "MemTotal:        1913408 kB\n"));     // the ARC-D
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::BrowserTabs));
+    ASSERT_TRUE(touch(meminfo, "MemTotal:         964608 kB\n"));      // the ARC-S
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::BrowserTabs));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::WebBrowser));      // one page still shows
 }
 
 }  // namespace

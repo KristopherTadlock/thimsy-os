@@ -1,6 +1,7 @@
 // NanoProvisionFile: an emulator's settings file written by a provision rule (the hotkey profiles'
 // rules, NanoHotkeys.cpp; Linux's per-launch rotation settings, W40-D2e): the ini format, the set
-// rule with its starting file, the lock every provisioning run takes, and what is left alone.
+// rule with its starting file, the lock every provisioning run takes, and what is left alone; the
+// "once" rules (owner54-6) with each of provisionFile's answers for them, and bmapsize56's size limit.
 
 #include <gtest/gtest.h>
 
@@ -12,7 +13,9 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
+#include "NanoOwnedFiles.h"
 #include "NanoProvisionFile.h"
 #include "nano_test_fs.h"
 
@@ -122,4 +125,234 @@ TEST(ProvisionFile, LockedRunsEachRuleUnderTheLock) {
     // No lock file can be made: nothing written.
     EXPECT_FALSE(prov::provisionFileLocked(dir / "none/lock", dir / "y.ini", {prov::iniSetRule("a", {{"k", "1"}})}));
     EXPECT_FALSE(exists(dir / "y.ini"));
+}
+
+// ---- "once" rules (owner54-6, nano-144 8a0ad128; CU-SYNC56-3): ported onto RuleState with provisionFile's bool.
+
+namespace {
+
+njson::Value rule(const std::string& json) {
+    njson::Value v;
+    EXPECT_TRUE(njson::parse(json, &v)) << json;
+    return v;
+}
+
+prov::RuleState withSidecar(const std::string& sidecar) {
+    prov::RuleState st;
+    st.sidecar = sidecar;
+    return st;
+}
+
+// The keys recorded as set once for `file` (empty when there is no record).
+std::vector<std::string> onceKeys(const std::string& sidecar, const std::string& file) {
+    nanoowned::FileRecord r;
+    if (!nanoowned::fileRecord(sidecar, file + "#once", &r) || r.owner != "settings-once") return {};
+    return r.keys;
+}
+
+// A folder where writeLines puts its temporary file: the write fails, as an I/O error would.
+void blockWrites(const std::string& file) { ASSERT_EQ(0, mkdir((file + ".nanohotkeys").c_str(), 0700)); }
+void unblockWrites(const std::string& file) { ASSERT_EQ(0, rmdir((file + ".nanohotkeys").c_str())); }
+
+// Linux's YabaSanshiro 2 rule (#119): an ini with no section, "=" with no spaces, made from a template.
+const char kYabaRule[] =
+    R"({"format": "ini", "assign": "=", "mode": "once", "always": true,
+        "template": "# Thimsy: sharp bilinear once (owner54-6)\n",
+        "values": {"filter": "7", "custom_shader": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp"}})";
+
+}  // namespace
+
+// The first game is sharp: no ini yet, so the template is made with the once keys; the frontend's own
+// writeFileIfAbsent then leaves it. The user's later filter stays, run after run.
+TEST(ProvisionFileOnce, IniWithNoSectionFromItsTemplateThenTheUsersPickStays) {
+    nanotest::TempDir dir("provision");
+    const std::string ini = dir / "yabasanshiro2.ini";
+    const std::string sc = dir / "owned.json";
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kYabaRule), withSidecar(sc)));
+    EXPECT_EQ("# Thimsy: sharp bilinear once (owner54-6)\nfilter=7\n"
+              "custom_shader=/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp\n",
+              slurp(ini));
+    EXPECT_EQ((std::vector<std::string>{"custom_shader", "filter"}), onceKeys(sc, ini));
+    spit(ini, "filter=0\ncustom_shader=\nfullscreen=1\n");
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kYabaRule), withSidecar(sc)));
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kYabaRule), withSidecar(sc)));
+    EXPECT_EQ("filter=0\ncustom_shader=\nfullscreen=1\n", slurp(ini));
+}
+
+// An ini the frontend made first (every default, filter 0): set once, the other lines kept.
+TEST(ProvisionFileOnce, IniThereAlreadyIsSetOnceWhateverItHolds) {
+    nanotest::TempDir dir("provision");
+    const std::string ini = dir / "yabasanshiro2.ini";
+    const std::string sc = dir / "owned.json";
+    spit(ini, "fullscreen=1\nfilter=0\n\n[Pad]\nup=1\n");
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kYabaRule), withSidecar(sc)));
+    EXPECT_EQ("fullscreen=1\nfilter=7\n"
+              "custom_shader=/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp\n\n"
+              "[Pad]\nup=1\n",
+              slurp(ini));
+}
+
+// No sidecar to record in: nothing is set, by design, and that is not a failure (true).
+TEST(ProvisionFileOnce, NoSidecarSetsNothing) {
+    nanotest::TempDir dir("provision");
+    const std::string cfg = dir / "retroarch.cfg";
+    spit(cfg, "video_shader_enable = \"false\"\n");
+    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "once", "values": {"video_shader_enable": "true"}})");
+    EXPECT_TRUE(prov::provisionFile(cfg, r, prov::RuleState()));
+    EXPECT_EQ("video_shader_enable = \"false\"\n", slurp(cfg));
+    const njson::Value f = rule(R"({"onceFile": true, "template": "#reference \"x.glslp\"\n"})");
+    EXPECT_TRUE(prov::provisionFile(dir / "global.glslp", f, prov::RuleState()));
+    EXPECT_FALSE(exists(dir / "global.glslp"));
+}
+
+// Settled (every key recorded): true at once, nothing written, even with its "requires" file gone (a
+// settled rule does not read it).
+TEST(ProvisionFileOnce, SettledRuleIsDoneWithoutItsRequirement) {
+    nanotest::TempDir dir("provision");
+    const std::string cfg = dir / "retroarch.cfg";
+    const std::string sc = dir / "owned.json";
+    spit(dir / "preset.glslp", "shaders = 1\nshader0 = shaders/sharp-bilinear-simple.glsl\n");
+    spit(cfg, "video_shader_enable = \"false\"\n");
+    njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "once", "values": {"video_shader_enable": "true"}})");
+    njson::Value req = njson::Value::makeObject();
+    req.set("file") = njson::Value::makeString(dir / "preset.glslp");
+    req.set("contains") = njson::Value::makeString("shader0");
+    r.set("requires") = req;
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ("video_shader_enable = \"true\"\n", slurp(cfg));
+    spit(cfg, "video_shader_enable = \"false\"\n");
+    unlink((dir / "preset.glslp").c_str());
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ("video_shader_enable = \"false\"\n", slurp(cfg));
+    // Not settled and the requirement not met: true (a later run applies it), nothing set or recorded.
+    const std::string other = dir / "other.cfg";
+    spit(other, "video_shader_enable = \"false\"\n");
+    EXPECT_TRUE(prov::provisionFile(other, r, withSidecar(sc)));
+    EXPECT_EQ("video_shader_enable = \"false\"\n", slurp(other));
+    EXPECT_TRUE(onceKeys(sc, other).empty());
+}
+
+// "onceFile": made once and recorded as "@file"; deleted by the user, it stays gone; one the user had
+// already is kept and recorded too.
+TEST(ProvisionFileOnce, OnceFileMadeOnceAndAUsersDeleteStays) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json";
+    const njson::Value f = rule(
+        R"({"onceFile": true, "mkdir": true,
+            "template": "#reference \"/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp\"\n"})");
+    const std::string glslp = dir / "config/global.glslp";
+    EXPECT_TRUE(prov::provisionFile(glslp, f, withSidecar(sc)));
+    EXPECT_EQ("#reference \"/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp\"\n",
+              slurp(glslp));
+    EXPECT_EQ((std::vector<std::string>{"@file"}), onceKeys(sc, glslp));
+    unlink(glslp.c_str());
+    EXPECT_TRUE(prov::provisionFile(glslp, f, withSidecar(sc)));
+    EXPECT_FALSE(exists(glslp));
+    const std::string mine = dir / "config/mine.glslp";
+    spit(mine, "#reference \"crt.glslp\"\n");
+    EXPECT_TRUE(prov::provisionFile(mine, f, withSidecar(sc)));
+    EXPECT_EQ("#reference \"crt.glslp\"\n", slurp(mine));
+    EXPECT_EQ((std::vector<std::string>{"@file"}), onceKeys(sc, mine));
+}
+
+// The record cannot be written (a folder where the sidecar should be): nothing is written, and the caller
+// is told (false), so the setting is never forced later over a pick the record would have kept.
+TEST(ProvisionFileOnce, NoRecordNoWrite) {
+    nanotest::TempDir dir("provision");
+    const std::string bad = dir / "owned-dir";
+    ASSERT_EQ(0, mkdir(bad.c_str(), 0700));
+    const std::string ini = dir / "ppsspp.ini";
+    spit(ini, "[Graphics]\nExternalDisplay = 1\n");
+    const njson::Value r = rule(
+        R"({"section": "PostShaderList", "mode": "once", "values": {"PostShader1": "UpscaleSharpBilinear"}})");
+    EXPECT_FALSE(prov::provisionFile(ini, r, withSidecar(bad)));
+    EXPECT_EQ("[Graphics]\nExternalDisplay = 1\n", slurp(ini));
+    const njson::Value f = rule(R"({"onceFile": true, "template": "#reference \"x.glslp\"\n"})");
+    EXPECT_FALSE(prov::provisionFile(dir / "global.glslp", f, withSidecar(bad)));
+    EXPECT_FALSE(exists(dir / "global.glslp"));
+}
+
+// A write that fails after its record puts the record back (false): the next run sets it.
+TEST(ProvisionFileOnce, FailedWriteRestoresTheRecord) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json";
+    const std::string ini = dir / "ppsspp.ini";
+    spit(ini, "[Graphics]\nExternalDisplay = 1\n");
+    const njson::Value r = rule(
+        R"({"section": "PostShaderList", "mode": "once", "values": {"PostShader1": "UpscaleSharpBilinear"}})");
+    blockWrites(ini);
+    EXPECT_FALSE(prov::provisionFile(ini, r, withSidecar(sc)));
+    EXPECT_EQ("[Graphics]\nExternalDisplay = 1\n", slurp(ini));
+    EXPECT_TRUE(onceKeys(sc, ini).empty());
+    unblockWrites(ini);
+    EXPECT_TRUE(prov::provisionFile(ini, r, withSidecar(sc)));
+    EXPECT_EQ("[Graphics]\nExternalDisplay = 1\n[PostShaderList]\nPostShader1 = UpscaleSharpBilinear\n", slurp(ini));
+    // The template of an "onceFile" rule that cannot be written: not made, the record back as it was.
+    const std::string glslp = dir / "global.glslp";
+    const njson::Value f = rule(R"({"onceFile": true, "template": "#reference \"x.glslp\"\n"})");
+    blockWrites(glslp);
+    EXPECT_FALSE(prov::provisionFile(glslp, f, withSidecar(sc)));
+    EXPECT_FALSE(exists(glslp));
+    EXPECT_TRUE(onceKeys(sc, glslp).empty());
+    unblockWrites(glslp);
+    EXPECT_TRUE(prov::provisionFile(glslp, f, withSidecar(sc)));
+    EXPECT_EQ("#reference \"x.glslp\"\n", slurp(glslp));
+}
+
+// "json_keys": a JSON object's top-level string keys, only as "once" (Joey64's video file on Android).
+TEST(ProvisionFileOnce, JsonKeysOnceOnly) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json";
+    const std::string json = dir / "all.json";
+    spit(json, "{\"aspect\": \"stretch\"}\n");
+    const njson::Value r = rule(R"({"format": "json_keys", "mode": "once", "values": {"shader": "sharp"}})");
+    EXPECT_TRUE(prov::provisionFile(json, r, withSidecar(sc)));
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(slurp(json), &v));
+    EXPECT_EQ("sharp", v.getString("shader"));
+    EXPECT_EQ("stretch", v.getString("aspect"));
+    spit(json, "{\"shader\": \"none\"}\n");
+    EXPECT_TRUE(prov::provisionFile(json, r, withSidecar(sc)));
+    EXPECT_EQ("{\"shader\": \"none\"}\n", slurp(json));
+    // Any other mode, or a file that is not a JSON object: nothing done (false).
+    const njson::Value add = rule(R"({"format": "json_keys", "values": {"shader": "sharp"}})");
+    spit(dir / "b.json", "{}\n");
+    EXPECT_FALSE(prov::provisionFile(dir / "b.json", add, withSidecar(sc)));
+    spit(dir / "c.json", "not json");
+    EXPECT_FALSE(prov::provisionFile(dir / "c.json", r, withSidecar(sc)));
+    EXPECT_EQ("not json", slurp(dir / "c.json"));
+}
+
+// "xml_prefs" once (YabaSanshiro 2's preferences on Android): recorded by the escaped name.
+TEST(ProvisionFileOnce, XmlPrefsOnceAndTheUsersPickStays) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json";
+    const std::string xml = dir / "prefs.xml";
+    spit(xml, "<map>\n    <string name=\"pref_filter\">0</string>\n</map>\n");
+    const njson::Value r = rule(R"({"format": "xml_prefs", "mode": "once", "values": {"pref_filter": "7"}})");
+    EXPECT_TRUE(prov::provisionFile(xml, r, withSidecar(sc)));
+    EXPECT_EQ("<map>\n    <string name=\"pref_filter\">7</string>\n</map>\n", slurp(xml));
+    spit(xml, "<map>\n    <string name=\"pref_filter\">2</string>\n</map>\n");
+    EXPECT_TRUE(prov::provisionFile(xml, r, withSidecar(sc)));
+    EXPECT_EQ("<map>\n    <string name=\"pref_filter\">2</string>\n</map>\n", slurp(xml));
+}
+
+// bmapsize56: a settings file past 1 MB (a long recent list) is still provisioned, the rest kept; one past
+// appdef::kMaxSettingsFile (16 MB) is left alone.
+TEST(ProvisionFile, SettingsFilesUpToSixteenMegabytes) {
+    nanotest::TempDir dir("provision");
+    const std::string ini = dir / "ppsspp.ini";
+    std::string recent = "[Recent]\n";
+    for (int i = 0; recent.size() <= (2u << 20); i++) recent += "FileName" + std::to_string(i) + " = " + std::string(4000, 'g') + "\n";
+    spit(ini, recent);
+    EXPECT_TRUE(prov::provisionFile(ini, prov::iniSetRule("Graphics", {{"ExternalDisplay", "1"}})));
+    EXPECT_EQ(recent + "[Graphics]\nExternalDisplay = 1\n", slurp(ini));
+    const std::string big = dir / "big.ini";
+    spit(big, "");
+    ASSERT_EQ(0, truncate(big.c_str(), prov::kMaxSettingsFile + 1));
+    EXPECT_FALSE(prov::provisionFile(big, prov::iniSetRule("Graphics", {{"ExternalDisplay", "1"}})));
+    struct stat st;
+    ASSERT_EQ(0, stat(big.c_str(), &st));
+    EXPECT_EQ(prov::kMaxSettingsFile + 1, st.st_size);
+    EXPECT_EQ((off_t)16 << 20, prov::kMaxSettingsFile);
 }

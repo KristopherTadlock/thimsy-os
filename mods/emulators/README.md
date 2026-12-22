@@ -29,6 +29,12 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   per device that provisioning writes where the user has not set them (CU-CORES-4).
 - `flycast.json` and `mupen64plus.json` are the Flycast and Mupen64Plus standalones,
   standing for Android's Flycast and M64Plus FZ apps (CU-CORES-7, -8).
+- `joey64.json` is Joey64's Linux build (Kristopher's fork, package `joey64`), standing for
+  Android's Joey64 and the n64 and n64dd default on every device; `joey64-app.json` (kind `app`, no
+  packages) lists Joey64's own library in Applications. Both start
+  `/usr/share/thimsy/joey64/joey64-run`, which answers Joey64's first-run questions as the game's
+  user (`mods/joey64/seed.sh`, shared with Android's setup) and execs `/usr/bin/joey64`
+  (docs/linux/DECISIONS.md CU-JOEY64-LINUX).
 - `portmaster.json` runs a port from the PortMaster playlist, and `portmaster-gui.json`
   (kind `app`) is PortMaster's own browser, which Nano lists in Applications with every
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md

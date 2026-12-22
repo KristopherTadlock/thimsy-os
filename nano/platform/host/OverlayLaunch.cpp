@@ -40,7 +40,7 @@ Closed closeForSwitch(std::string* why) {
     return Closed::Gone;
 }
 
-bool start(const std::string& pkg, const std::string& amCmd, std::string* why) {
+bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool /*parkOld*/) {
     // Two lines, so a scenario matches the start by its package alone (an event's fields match whole).
     nanohost::recordSys("overlayLaunch start " + pkg);
     nanohost::recordSys("overlayLaunch command " + amCmd);

@@ -32,6 +32,7 @@
 #include <string>
 
 #include <android-base/properties.h>
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include "GamePause.h"
@@ -134,8 +135,20 @@ Closed closeForSwitch(std::string* why) {
     return Closed::Ended;
 }
 
-bool start(const std::string& /*pkg*/, const std::string& /*amCmd*/, std::string* why) {
-    if (!nanolinux::launcher::switchFromHandshake(why)) return false;
+bool start(const std::string& /*pkg*/, const std::string& /*amCmd*/, std::string* why, bool parkOld) {
+    if (parkOld) setStartedDefinition("");   // no closeForSwitch came before
+    if (!nanolinux::launcher::switchFromHandshake(why, parkOld)) return false;
+    if (parkOld) {
+        // The session has the next launch. The old app is parked, or closed by its ladder when the
+        // stage cannot freeze it; either way the session starts the next one, and the stage ends this
+        // process, so the switch's guard is let go here and not by the caller's wait.
+        property_set("sys.gammaos.nano.killing", "0");
+        if (!nanoplat::get().pause->park()) {
+            ALOGW("overlay launch: the kept app could not be parked: it is closed");
+            nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close");
+        }
+        return true;
+    }
     // The session answered ok after the stage's spawn, with the new definition already written.
     setStartedDefinition(android::base::GetProperty(::thimsy::padd::kGameDefinitionKey, ""));
     return true;

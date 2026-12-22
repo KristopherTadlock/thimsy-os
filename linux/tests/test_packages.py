@@ -128,6 +128,20 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("v" + pp + " tag's peeled commit", mk)
         self.assertEqual(version("scummvm"), sv)
 
+    def test_ppsspp_holds_the_sharp_bilinear_upscaler(self):
+        # SYNC56 (owner54-6, CU-SYNC56-7): the Linux hotkey rule selects PPSSPP's UpscaleSharpBilinear
+        # once (mods/hotkeys/linux/ppsspp.json); the recipe fails the build when the installed assets
+        # lose that shader, rather than leave the setting naming one PPSSPP does not have.
+        mk = (LINUX / "package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
+        hook = re.search(r"(?ms)^define PPSSPP_CHECK_SHARP_BILINEAR\n(.*?)^endef", mk)
+        self.assertIsNotNone(hook)
+        self.assertIn("grep -q '^\\[UpscaleSharpBilinear\\]' "
+                      "$(TARGET_DIR)/usr/share/ppsspp/assets/shaders/defaultshaders.ini", hook.group(1))
+        self.assertIn("exit 1", hook.group(1))
+        self.assertRegex(mk, r"(?m)^PPSSPP_POST_INSTALL_TARGET_HOOKS \+= PPSSPP_CHECK_SHARP_BILINEAR$")
+        rule = json.loads((REPO / "mods/hotkeys/linux/ppsspp.json").read_text(encoding="utf-8"))["provision"]
+        self.assertIn({"PostShader1": "UpscaleSharpBilinear"}, [r.get("values") for r in rule])
+
     def test_core_repositories_match_core_sources(self):
         script = REPO / "scripts" / "core_sources.py"
         if not script.is_file():
@@ -450,6 +464,39 @@ class CommittedRecipes(unittest.TestCase):
             self.assertEqual(version, commit, pkg)
             mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertIn(tag + " tag's commit", mk, pkg)
+
+    def test_seedlessds_recipe(self):
+        # parity-17 (CU-SEEDLESS-LINUX): the app fork's linux/ frontend, its submodules (the core fork
+        # and Lua) in the git tarball, the core's third-party archives as pinned downloads with the
+        # core's own SHA-256 pins, the Linux platform layer and no PGO; pending until the fork commit.
+        r = lp.Recipe(LINUX / "package/seedlessds/seedlessds.mk").vars
+        self.assertEqual(r["SEEDLESSDS_SITE"], "https://github.com/KristopherTadlock/SeedlessDS.git")
+        self.assertEqual(r["SEEDLESSDS_SITE_METHOD"], "git")
+        self.assertEqual(r["SEEDLESSDS_GIT_SUBMODULES"], "YES")
+        self.assertEqual(r["SEEDLESSDS_SUBDIR"], "linux")
+        self.assertTrue(r["SEEDLESSDS_VERSION"] == "TODO" or re.fullmatch(r"[0-9a-f]{40}", r["SEEDLESSDS_VERSION"]))
+        for dep in ("thimsy-sdl2", "libegl", "libgles", "zlib"):
+            self.assertIn(dep, r["SEEDLESSDS_DEPENDENCIES"].split())
+        for opt in ("-DSEEDLESS_PLATFORM=linux", "-DSEEDLESS_THIRD_PARTY_DIR=$(@D)/third-party-dl", "-DSEEDLESS_PGO=OFF"):
+            self.assertIn(opt, r["SEEDLESSDS_CONF_OPTS"])
+        self.assertIn("GPL-3.0-or-later", r["SEEDLESSDS_LICENSE"])
+        hashes = (LINUX / "package/seedlessds/seedlessds.hash").read_text(encoding="utf-8")
+        for url, sha in (("https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz",
+                          "888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde"),
+                         ("https://github.com/selmf/unarr/releases/download/v1.1.1/unarr-1.1.1.tar.xz",
+                          "328efa04ea996dd38916b1247a8cf176ac29b85caf92174e34d31998de4174d2"),
+                         ("https://www.7-zip.org/a/lzma920.tar.bz2",
+                          "8ac221acdca8b6f6dd110120763af42b3707363752fc04e63c7bbff76774a445")):
+            self.assertIn(url, r["SEEDLESSDS_EXTRA_DOWNLOADS"])
+            self.assertRegex(hashes, r"(?m)^sha256  %s  %s$" % (sha, re.escape(url.rsplit("/", 1)[1])))
+        cfg = (LINUX / "package/Config.in").read_text(encoding="utf-8")
+        self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/seedlessds/Config.in"', cfg)
+        config = (LINUX / "package/seedlessds/Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on BR2_PACKAGE_THIMSY_SDL2", config)
+        frag = (LINUX / "configs/fragments/features/seedlessds.fragment").read_text(encoding="utf-8")
+        self.assertRegex(frag, r"(?m)^BR2_PACKAGE_SEEDLESSDS=y$")
+        self.assertNotRegex(frag, r"(?m)^# tiers:")
+        self.assertFalse((REPO / "tools" / "seedlessds").exists())   # no SeedlessDS source in thimsy-os
 
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
@@ -1417,6 +1464,27 @@ class GpuPack(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("reusing", out)
 
+    def test_panvk_goes_into_the_pack_and_the_loader_stays(self):
+        # D11's amendment (CU-JOEY64-LINUX-9, D25): Mesa's Vulkan driver and its ICD file are the pack's, with no
+        # pattern change; the Khronos loader (no underscore in its name) stays in the tier root for every program.
+        for f in ("usr/lib/libvulkan_panfrost.so", "usr/share/vulkan/icd.d/panfrost_icd.aarch64.json",
+                  "usr/lib/libvulkan.so.1.4.304"):
+            p = self.target / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"x")
+        code, _, err = self.run_pack("--driver", "panfrost")
+        self.assertEqual(code, 0, err)
+        tree = self.dir / "work" / "gpu-panfrost"
+        self.assertTrue((tree / "usr/lib/libvulkan_panfrost.so").is_file())
+        self.assertTrue((tree / "usr/share/vulkan/icd.d/panfrost_icd.aarch64.json").is_file())
+        self.assertFalse((self.target / "usr/lib/libvulkan_panfrost.so").exists())
+        self.assertFalse((self.target / "usr/share/vulkan").exists())
+        self.assertTrue((self.target / "usr/lib/libvulkan.so.1.4.304").is_file())
+        self.assertFalse((tree / "usr/lib/libvulkan.so.1.4.304").exists())
+        # No program is told to use it: the pack's environment is unchanged (only joey64-run opts in).
+        m = json.loads((tree / "usr/share/thimsy/gpu.json").read_text(encoding="utf-8"))
+        self.assertEqual(m["env"], {})
+
     def test_keep_and_errors(self):
         code, _, err = self.run_pack("--driver", "panfrost", "--keep")
         self.assertEqual(code, 0, err)
@@ -1547,6 +1615,169 @@ BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/c
             "usr/bin/thimsy-btaudio", "usr/share/thimsy/features/bluetooth-audio",
             "etc/dbus-1/system.d/thimsy-nano.conf"]
 BT_PACKAGES = ["dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt"]
+
+
+def elf64v(needed, needs=(), defs=()):
+    """A minimal ELF64 like elf64(), with version needs ((library, name), ...) and version definitions (names)."""
+    strtab = b"\0"
+    names = {}
+
+    def s(n):
+        nonlocal strtab
+        if n not in names:
+            names[n] = len(strtab)
+            strtab += n.encode() + b"\0"
+        return names[n]
+    for n in needed:
+        s(n)
+    by_lib = {}
+    for lib, ver in needs:
+        by_lib.setdefault(lib, []).append(ver)
+        s(lib), s(ver)
+    for d in defs:
+        s(d)
+    verneed = b""
+    libs = list(by_lib)
+    for i, lib in enumerate(libs):
+        vers = by_lib[lib]
+        nxt = 16 + 16 * len(vers) if i + 1 < len(libs) else 0
+        verneed += struct.pack("<HHIII", 1, len(vers), s(lib), 16, nxt)
+        for j, v in enumerate(vers):
+            verneed += struct.pack("<IHHII", 0, 0, j + 2, s(v), 16 if j + 1 < len(vers) else 0)
+    verdef = b""
+    for i, d in enumerate(defs):
+        verdef += struct.pack("<HHHHIII", 1, 0, i + 1, 1, 0, 20, 28 if i + 1 < len(defs) else 0)
+        verdef += struct.pack("<II", s(d), 0)
+    str_off = 64 + 2 * 56
+    vn_off = (str_off + len(strtab) + 7) & ~7
+    vd_off = (vn_off + len(verneed) + 7) & ~7
+    dyn_off = (vd_off + len(verdef) + 7) & ~7
+    dyn = b"".join(struct.pack("<qQ", 1, names[n]) for n in needed) + struct.pack("<qQ", 5, str_off)
+    if needs:
+        dyn += struct.pack("<qQ", 0x6FFFFFFE, vn_off) + struct.pack("<qQ", 0x6FFFFFFF, len(libs))
+    if defs:
+        dyn += struct.pack("<qQ", 0x6FFFFFFC, vd_off) + struct.pack("<qQ", 0x6FFFFFFD, len(defs))
+    dyn += struct.pack("<qQ", 0, 0)
+    total = dyn_off + len(dyn)
+    ehdr = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + b"\0" * 9, 3, 183, 1, 0, 64, 0, 0,
+                       64, 56, 2, 0, 0, 0)
+    load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total, total, 0x1000)
+    dynamic = struct.pack("<IIQQQQQQ", 2, 6, dyn_off, dyn_off, dyn_off, len(dyn), len(dyn), 8)
+    out = bytearray(ehdr + load + dynamic + strtab)
+    out += b"\0" * (vn_off - len(out)) + verneed
+    out += b"\0" * (vd_off - len(out)) + verdef
+    out += b"\0" * (dyn_off - len(out)) + dyn
+    return bytes(out)
+
+
+class Joey64Package(unittest.TestCase):
+    """linux/package/joey64 (CU-JOEY64-LINUX-1, -8) and tools/elf_deps.py, its install's ELF check."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ed = load(LINUX / "tools" / "elf_deps.py", "elf_deps_for_test")
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="thimsy-joey64-"))
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.target = self.dir / "target"
+        self.tree = self.target / "usr/lib/joey64"
+        self.put(self.target / "lib/libc.so.6",
+                 elf64v([], defs=["libc.so.6", "GLIBC_2.17", "GLIBC_2.34", "GLIBC_2.40", "GLIBC_PRIVATE"]))
+        for lib in ("libm.so.6", "libdl.so.2", "libpthread.so.0"):
+            self.put(self.target / "lib" / lib, elf64v(["libc.so.6"]))
+        self.put(self.target / "usr/lib/libSDL2-2.0.so.0", elf64v(["libc.so.6"]))
+        self.put(self.tree / "jre/lib/libjava.so", elf64v(["libc.so.6", "libjvm.so"], [("libc.so.6", "GLIBC_2.34")]))
+        self.put(self.tree / "jre/lib/server/libjvm.so", elf64v(["libc.so.6", "libm.so.6"], [("libc.so.6", "GLIBC_2.17")]))
+        self.put(self.tree / "lib/native/libjoey64host.so",
+                 elf64v(["libSDL2-2.0.so.0", "libc.so.6"], [("libc.so.6", "GLIBC_2.17"), ("libc.so.6", "GLIBC_2.40")]))
+        self.put(self.tree / "share/joey64/VERSION", b"0.2.18\n")
+
+    def put(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def run_check(self):
+        return quiet(self.ed.main, ["--tree", str(self.tree), "--target", str(self.target)])
+
+    def test_a_tree_built_for_the_image_passes(self):
+        code, out, err = self.run_check()
+        self.assertEqual(code, 0, err)
+        self.assertIn("3 ELF files checked", out)
+        self.assertEqual(self.ed.newest_glibc(str(self.target / "lib/libc.so.6")), (2, 40))
+        e = self.ed.parse(str(self.tree / "lib/native/libjoey64host.so"))
+        self.assertEqual(e.needed, ["libSDL2-2.0.so.0", "libc.so.6"])
+        self.assertEqual(e.version_needs, [("libc.so.6", "GLIBC_2.17"), ("libc.so.6", "GLIBC_2.40")])
+
+    def test_a_newer_glibc_version_fails(self):
+        # The tarball built against a newer glibc than the image's: refused at install, not at the first start.
+        self.put(self.tree / "lib/core/mupen64plus_next_libretro.so",
+                 elf64v(["libc.so.6"], [("libc.so.6", "GLIBC_2.41"), ("libc.so.6", "GLIBC_PRIVATE")]))
+        code, _, err = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("lib/core/mupen64plus_next_libretro.so needs GLIBC_2.41 (from libc.so.6), newer than the "
+                      "target's C library (GLIBC_2.40)", err)
+        self.assertNotIn("GLIBC_PRIVATE", err)
+
+    def test_a_missing_library_fails(self):
+        self.put(self.tree / "lib/native/libvosk.so", elf64v(["libc.so.6", "libatomic.so.1"]))
+        code, _, err = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("lib/native/libvosk.so needs libatomic.so.1, which is neither in the tree nor in the target", err)
+
+    def test_no_c_library_is_a_usage_error(self):
+        (self.target / "lib/libc.so.6").unlink()
+        code, _, err = self.run_check()
+        self.assertEqual(code, 2)
+
+    def test_glibc_version_names(self):
+        self.assertEqual(self.ed.glibc_version("GLIBC_2.34"), (2, 34))
+        self.assertEqual(self.ed.glibc_version("GLIBC_2.2.5"), (2, 2, 5))
+        self.assertIsNone(self.ed.glibc_version("GLIBC_PRIVATE"))
+        self.assertIsNone(self.ed.glibc_version("GCC_3.0"))
+
+    def test_recipe(self):
+        mk = (LINUX / "package/joey64/joey64.mk").read_text(encoding="utf-8")
+        self.assertRegex(mk, r"(?m)^JOEY64_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertIn("JOEY64_SOURCE = joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz", mk)
+        self.assertIn("JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)", mk)
+        self.assertIn("JOEY64_ACTUAL_SOURCE_TARBALL = ", mk)
+        self.assertIn("JOEY64_ACTUAL_SOURCE_SITE = $(call github,KristopherTadlock,Joey64,v$(JOEY64_VERSION))", mk)
+        self.assertIn("GPL-3.0+ (Joey64)", mk)
+        self.assertIn("share/joey64/licenses/joey64.txt", mk)
+        self.assertIn("tools/elf_deps.py", mk)
+        self.assertIn("ln -sfn ../lib/joey64/bin/joey64 $(TARGET_DIR)/usr/bin/joey64", mk)
+        self.assertIn("/usr/share/thimsy/joey64/joey64-run", mk)
+        self.assertIn("joey64-seed-$(THIMSY_GIT_SHA).tar.gz", mk)
+        self.assertNotIn("openjdk", mk)        # the tarball's own trimmed JRE (open question 4)
+        # Joey64's own update check stays on in the image (item 12's open question 3): no marker, no flag.
+        install = mk.split("define JOEY64_INSTALL_TARGET_CMDS", 1)[1].split("endef", 1)[0]
+        self.assertNotIn("update", install.lower())
+        h = (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8")
+        for f in ("joey64-0.2.18-linux-aarch64.tar.gz", "joey64-0.2.18-source.tar.gz",
+                  "share/joey64/licenses/joey64.txt"):
+            self.assertIn("# sha256  <hash>  %s" % f, h)
+        cfg = (LINUX / "package/joey64/Config.in").read_text(encoding="utf-8")
+        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_THIMSY_SDL2"):
+            self.assertIn("depends on " + dep, cfg)
+        self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/joey64/Config.in"',
+                      (LINUX / "package/Config.in").read_text(encoding="utf-8"))
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertRegex(build, r"(?m)^archive - joey64-seed mods/joey64$")
+
+    def test_the_wrapper(self):
+        run = (LINUX / "package/joey64/joey64-run").read_text(encoding="utf-8")
+        self.assertTrue(run.startswith("#!/bin/sh\n# SPDX-License-Identifier: MIT\n"))
+        self.assertIn('exec /usr/bin/joey64 "$@"', run)
+        # PanVK's opt-in on RK3566 only, never in the GPU pack's driver environment.
+        self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
+        gp = (LINUX / "package/thimsy-gpu-pack/src/gpu_pack.py").read_text(encoding="utf-8")
+        self.assertNotIn("PAN_I_WANT", gp)
+        # Executable in git (100755), as every launch script.
+        out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/joey64/joey64-run"],
+                             capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout:
+            self.assertTrue(out.stdout.startswith("100755"), out.stdout)
 
 
 class BtPack(unittest.TestCase):

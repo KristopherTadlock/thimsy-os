@@ -114,6 +114,7 @@
 #include <vector>
 
 #include "NanoPadMerge.h"
+#include "core/BrowserMode.h"
 #include "core/ButtonActions.h"
 #include "core/Chords.h"
 #include "core/DockWake.h"
@@ -301,9 +302,11 @@ class Router {
     void tapConnected(int client, int64_t nowNs);
     // Its connection closed: its lease, if it held one, is given back at once.
     void tapGone(int client, int64_t nowNs);
-    // One request on a client's connection: thimsy/padd_protocol.h's kTapLeaseOn, kTapLeaseOff or
-    // kTapKeyRequest followed by a key code (a tap on Thimsy Keys; core/HotkeyRouter.h's routerKeys).
-    // A trailing newline is ignored. False for anything else, or a key Thimsy Keys lacks.
+    // One request on a client's connection: thimsy/padd_protocol.h's kTapLeaseOn, kTapLeaseOff,
+    // kTapKeyRequest followed by a key code (a tap on Thimsy Keys; core/HotkeyRouter.h's routerKeys),
+    // or kTapActionRequest followed by "menu" (the game's profile menu action, run once the game can
+    // take keys: HotkeyRouter::runAfterThaw). A trailing newline is ignored. False for anything else,
+    // a key Thimsy Keys lacks, or another action's name.
     bool tapRequest(int client, const std::string& text, int64_t nowNs);
     bool leased(int client) const { return leases_.count(client) > 0; }
     size_t leases() const { return leases_.size(); }
@@ -327,6 +330,9 @@ class Router {
     int64_t nextDeadlineNs() const;
     bool intercept() const { return intercept_; }
     const MouseMode& mouse() const { return mouse_; }
+    const BrowserMode& browser() const { return browser_; }
+    // The daemon reads the low-memory rule once at start (CU-BROWSER).
+    void setBrowserLowMemory(bool low) { browserLowMemory_ = low; browser_.setLowMemory(low); }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
     // Android's bmap_dev form of a player's pad: "vid:pid::name" (no descriptor on Linux); "" when
@@ -352,6 +358,9 @@ class Router {
     void emitPad(std::vector<OutEvent> evs);
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
+    // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
+    // Mouse Mode is off while it runs (CU-BROWSER).
+    void updateBrowser();
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
@@ -376,6 +385,9 @@ class Router {
     void setIntercept(bool on);
     // The hotkey router follows the launch, its definition, the stage and sleep (applySettings).
     void followGame();
+    // Keep Running (parity item 19): a parked launch is back (its stage's pid again): every device
+    // lets go of what it holds into the game, as after a sleep's thaw (Merger::releaseHeld).
+    void releaseIntoGame();
     // The router's output to the host: keys on Thimsy Keys, stage verbs (quit-game when no stage
     // takes a close), the session's quit-game, notes.
     void flushHotkeys();
@@ -438,6 +450,9 @@ class Router {
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
+    BrowserMode browser_;      // the pad drives the browser (CU-BROWSER)
+    bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
+    bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
@@ -462,6 +477,10 @@ class Router {
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;
+    // Keep Running: the launches that went away while the image keeps apps (maybe parked), newest
+    // last, at most kGoneLaunchesKept; one that comes back was resumed.
+    static constexpr size_t kGoneLaunchesKept = 16;
+    std::vector<std::string> goneLaunches_;
     // Back held 3 s: the last go_home number sent, when its answer is checked (-1: none due), and how
     // many checks found none.
     long long goHomeSeq_ = 0;

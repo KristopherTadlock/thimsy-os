@@ -176,6 +176,12 @@ class HotkeyRouter {
     // Runs a profile action: save_state, load_state, fast_forward, rewind, quit, disc_next, menu. An
     // action the profile lacks is not available (noted).
     void run(const std::string& action, int64_t nowNs, std::vector<HotkeyOut>* out);
+    // An overlay's action request (tap "action menu": the Quick Menu's "<Emulator> Menu" row, parity
+    // item 21): `action` runs as run() does once the game can take keys: kThawNs after the menu let the
+    // pad go (or the device woke), at once when that is longer ago, and only after the menu closes
+    // while it is shown. One waits at a time (a newer request replaces it); another app or launch drops
+    // it. The request comes right after the overlay's "intercept off", so it normally waits kThawNs.
+    void runAfterThaw(const std::string& action, int64_t nowNs, std::vector<HotkeyOut>* out);
     // An overlay's key request (tap "key <code>"): a tap of that key; false when it is not among
     // `allowed` (an overlay's: routerKeys(); a button action's: ButtonActions::tapKeys()).
     bool tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out,
@@ -186,6 +192,7 @@ class HotkeyRouter {
     // Tests.
     bool holding(const std::string& action) const { return holds_.count(action) > 0; }
     bool sequenceWaiting() const { return seq_.active && seq_.deferred; }
+    const std::string& actionWaiting() const { return thaw_.action; }
     size_t queued() const { return queued_.size(); }
 
  private:
@@ -208,6 +215,10 @@ class HotkeyRouter {
         int64_t nextAt = 0;
         bool deferred = false;  // waiting while the game cannot take keys
         bool heldBack = false;  // held back since its last key, the thaw wait included
+    };
+    struct Thaw {
+        std::string action;    // runAfterThaw's, "" when none waits
+        int64_t at = -1;       // when it runs; -1 while the game cannot take keys
     };
     struct Then {
         HotkeyAction::Driver driver = HotkeyAction::Driver::None;
@@ -246,6 +257,8 @@ class HotkeyRouter {
     Sequence seq_;
     std::deque<std::string> queued_;     // actions pressed while a sequence ran
     std::vector<Then> thens_;
+    Thaw thaw_;
+    int64_t freedAt_ = -1;  // when the menu last let the pad go or the device woke; -1: never held
 };
 
 }  // namespace padd

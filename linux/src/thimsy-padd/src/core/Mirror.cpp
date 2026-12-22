@@ -326,6 +326,12 @@ void Mirror::setIntercept(bool on, std::vector<OutEvent>* out) {
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed
 }
 
+void Mirror::releaseHeld(std::vector<OutEvent>* out) {
+    emitTo(neutral(), intercept_, out);  // all released, at rest
+    for (uint16_t k : held_) suppressed_.insert(k);
+    flush(out);  // axes where they are, held buttons not pressed
+}
+
 void Mirror::setSwap(bool on, std::vector<OutEvent>* out) {
     if (on == swap_) return;
     swap_ = on;

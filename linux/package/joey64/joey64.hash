@@ -1,0 +1,21 @@
+# TODO(G10): the hashes are filled in at the first download, which is not
+# allowed now: the fork's first Linux release (item 14) publishes the tarball
+# and SHA256SUMS. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
+# files until then, and linux/tools/lint_packages.py reports the package as
+# pending. One line per file:
+# sha256  <hash>  joey64-0.2.18-linux-aarch64.tar.gz
+# sha256  <hash>  joey64-0.2.18-source.tar.gz
+# sha256  <hash>  share/joey64/licenses/joey64.txt
+# sha256  <hash>  share/joey64/licenses/gpl-3.0.txt
+# sha256  <hash>  share/joey64/licenses/gpl-2.0.txt
+# sha256  <hash>  share/joey64/licenses/mupen64plus.txt
+# sha256  <hash>  share/joey64/licenses/gliden64.txt
+# sha256  <hash>  share/joey64/licenses/parallel-rdp.txt
+# sha256  <hash>  share/joey64/licenses/apache-2.0.txt
+# sha256  <hash>  share/joey64/licenses/mpl-2.0.txt
+# sha256  <hash>  share/joey64/licenses/librashader.txt
+# sha256  <hash>  share/joey64/licenses/vosk.txt
+# sha256  <hash>  share/joey64/licenses/miniupnpc.txt
+# sha256  <hash>  share/joey64/licenses/libnatpmp.txt
+# sha256  <hash>  share/joey64/licenses/zlib.txt
+# sha256  <hash>  share/joey64/SOURCE.txt

@@ -4,6 +4,8 @@
 // per sidecar path; testOwnedFiles() lets a test look at them or clear them.
 #pragma once
 
+#include <sys/stat.h>
+
 #include <functional>
 #include <map>
 #include <string>
@@ -52,6 +54,8 @@ inline bool fileRecord(const std::string& sidecar, const std::string& file, File
 
 inline bool recordFile(const std::string& sidecar, const FileRecord& r) {
     if (r.file.empty() || r.sha256.size() != 64) return false;   // as the real sidecar refuses it
+    struct stat st;   // a folder where the sidecar should be: it cannot be written, as on the device
+    if (stat(sidecar.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return false;
     testOwnedFiles()[sidecar][r.file] = r;
     return true;
 }

@@ -85,8 +85,13 @@ bool romSeedWriterOnPlatform(const std::string& /*package*/) { return true; }
 // Never ready: the firmware's test (Android's storage and bridge keys) never passed on a host either.
 bool romSeedReady() { return false; }
 std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
+bool romSeedPlainFolders(const std::string& /*package*/) { return false; }
 std::string romSeedVersionNoteFile(const std::string& /*package*/) { return std::string(); }
 std::string retroarchDefaultSaveDir() { return std::string(); }
 std::string retroarchDefaultStateDir() { return std::string(); }
+
+// SeedlessDS's folder as the firmware names it; the host lays out no DS app: no Io, nothing written.
+std::string seedlessDataDir() { return "/data/data/com.seedlessds.app"; }
+void dsLayoutPlaces(const std::string& /*pkg*/, android::nanodsl::Places* /*p*/) {}
 
 }  // namespace nanoseam

@@ -22,6 +22,8 @@
 #include "GamePause.h"
 
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -30,10 +32,12 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
-#include <thread>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#include <cutils/properties.h>
 
 #include "compat_test_util.h"
 
@@ -412,4 +416,149 @@ TEST_F(GamePauseTest, ATooLongPathIsRefused) {
     EXPECT_FALSE(p->paused());
 }
 
+// KEEPRUN (parity item 19): park asks the stage only with Cap::KeepRunning, and is true only when the
+// stage answers `ok` (the game's cgroup frozen) in time; anything else leaves the way home to close.
+class AnsweringStage {
+ public:
+    AnsweringStage(const std::string& path, std::string answer) : path_(path), answer_(std::move(answer)) {
+        const struct sockaddr_un addr = unixAddr(path);
+        listen_ = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        if (listen_ >= 0 && (bind(listen_, reinterpret_cast<const struct sockaddr*>(&addr), sizeof addr) != 0 ||
+                             listen(listen_, 4) != 0)) {
+            close(listen_);
+            listen_ = -1;
+        }
+        if (listen_ >= 0) {
+            thread_ = std::thread([this] {
+                const int c = accept4(listen_, nullptr, nullptr, SOCK_CLOEXEC);
+                if (c < 0) return;
+                char buf[64];
+                const ssize_t n = recv(c, buf, sizeof buf, 0);
+                if (n > 0) got_.assign(buf, static_cast<size_t>(n));
+                if (!answer_.empty()) send(c, answer_.data(), answer_.size(), MSG_NOSIGNAL);
+                close(c);
+            });
+        }
+    }
+    ~AnsweringStage() {
+        if (listen_ >= 0) shutdown(listen_, SHUT_RDWR);
+        if (thread_.joinable()) thread_.join();
+        if (listen_ >= 0) {
+            close(listen_);
+            unlink(path_.c_str());
+        }
+    }
+    bool ok() const { return listen_ >= 0; }
+    std::string got() {
+        if (thread_.joinable()) thread_.join();
+        return got_;
+    }
+
+ private:
+    std::string path_;
+    std::string answer_;
+    int listen_ = -1;
+    std::thread thread_;
+    std::string got_;
+};
+
+TEST_F(GamePauseTest, ParkNeedsKeepRunningAndTheStagesOk) {
+    bool keep = false;
+    Options o;
+    o.stagePath = stagePath;
+    o.keepRunning = [&keep] { return keep; };
+    {
+        // No Cap (no marker, or a low-memory device): nothing is asked, going home closes the app.
+        Stage stage(stagePath);
+        ASSERT_TRUE(stage.ok());
+        std::unique_ptr<LinuxGamePause> p = create(o);
+        EXPECT_FALSE(p->parks());   // the way home closes it, as where apps are not kept
+        EXPECT_FALSE(p->park());
+        EXPECT_TRUE(stage.verbs().empty());
+    }
+    {
+        // No Cap given at all (the platform passes Cap::KeepRunning): never parks.
+        Options none;
+        none.stagePath = stagePath;
+        EXPECT_FALSE(create(none)->parks());
+    }
+    keep = true;
+    {
+        AnsweringStage stage(stagePath, "ok");
+        ASSERT_TRUE(stage.ok());
+        std::unique_ptr<LinuxGamePause> p = create(o);
+        EXPECT_TRUE(p->parks());
+        EXPECT_TRUE(p->park());
+        EXPECT_EQ(stage.got(), "park");
+    }
+    {
+        AnsweringStage stage(stagePath, "error frozen");   // the freeze did not take in 500 ms
+        ASSERT_TRUE(stage.ok());
+        EXPECT_FALSE(create(o)->park());
+        EXPECT_EQ(stage.got(), "park");
+    }
+    {
+        AnsweringStage stage(stagePath, "");   // no answer within kParkAnswerMs
+        ASSERT_TRUE(stage.ok());
+        const auto t0 = std::chrono::steady_clock::now();
+        EXPECT_FALSE(create(o)->park());
+        EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(kParkAnswerMs + 900));
+    }
+    EXPECT_FALSE(create(o)->park());   // no stage at all
+}
+
 }  // namespace
+
+// Parity item 20: the live turn's dispatch by how the program was launched (launch.json).
+TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    std::vector<std::string> lines;
+    p->setVerbSender([&lines](const std::string& line) { lines.push_back(line); return true; });
+    const std::string launch = dir_ / "launch.json";
+    setenv("THIMSY_LAUNCH_JSON", launch.c_str(), 1);
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    auto writeLaunch = [&launch](const std::string& text) {
+        FILE* f = fopen(launch.c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fputs(text.c_str(), f);
+        fclose(f);
+    };
+    // RetroArch: THIMSY_ROTATION through the stage (portrait on a 90 panel is rotation 0), and the
+    // same rotation to the hook, whose shader follows RetroArch's picture.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"none","sdl_program":"0","close":"retroarch"})");
+    EXPECT_TRUE(p->turnLive("portrait"));
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage ra THIMSY_ROTATION 0"}));
+    EXPECT_EQ(lines, (std::vector<std::string>{"rotation 0"}));
+    lines.clear();
+    // Thimsy's SDL: the new launch rotation on overlay.sock.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"sdl","sdl_program":"1","close":"sigterm"})");
+    EXPECT_TRUE(p->turnLive("rev_portrait"));
+    EXPECT_EQ(lines, (std::vector<std::string>{"rotation 180"}));
+    // Auto takes the accelerometer's turn now (IIO-ACCEL's key), Landscape with none published.
+    property_set("sys.thimsy.accel.turn", "90");
+    EXPECT_TRUE(p->turnLive("auto"));
+    EXPECT_EQ(lines.back(), "rotation 180");
+    property_set("sys.thimsy.accel.turn", "");
+    EXPECT_TRUE(p->turnLive("auto"));
+    EXPECT_EQ(lines.back(), "rotation 90");
+    // A config program: the hook's fitted copy, by the delta from its launch turn.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    EXPECT_TRUE(p->turnLive("portrait"));
+    EXPECT_EQ(lines.back(), "turn 270");
+    EXPECT_TRUE(p->turnLive("landscape"));  // back to the launch orientation: the copy off
+    EXPECT_EQ(lines.back(), "turn 0");
+    // A monitor is never turned.
+    writeLaunch(R"({"rotation":0,"output":"HDMI-A-1","rotation_mode":"sdl","sdl_program":"1"})");
+    EXPECT_FALSE(p->turnLive("portrait"));
+    // No hook connection (the overlay layer took its sender away): nothing is sent, the next
+    // launch turns it.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    p->setVerbSender(nullptr);
+    const size_t before = lines.size();
+    EXPECT_FALSE(p->turnLive("portrait"));
+    EXPECT_EQ(lines.size(), before);
+    unsetenv("THIMSY_LAUNCH_JSON");
+}

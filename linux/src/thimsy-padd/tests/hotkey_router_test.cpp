@@ -456,6 +456,86 @@ TEST(HotkeyRouter, TheOverlaysKeyRequestIsATap) {
     EXPECT_EQ(lines(f.out), Strings{});
 }
 
+// The overlay's action request (tap "action menu", the Quick Menu's "<Emulator> Menu" row, parity item
+// 21): the action runs kThawNs after the menu lets the pad go, never while it is shown.
+TEST(HotkeyRouter, AnActionAskedAsTheMenuClosesWaitsForTheThaw) {
+    Fixture f;
+    f.r.menuOpened(1000 * kMs, &f.out);
+    f.r.setHeld(true, false, 1000 * kMs, &f.out);
+    f.out.clear();
+    // The overlay's "intercept off", then its "action menu", in one batch.
+    f.r.setHeld(false, false, 2000 * kMs, &f.out);
+    f.r.runAfterThaw("menu", 2000 * kMs, &f.out);
+    EXPECT_EQ(lines(f.out), Strings{});
+    EXPECT_EQ(f.r.actionWaiting(), "menu");
+    EXPECT_EQ(f.r.nextDeadlineNs(), 2500 * kMs);
+    EXPECT_EQ(f.tick(2499), Strings{});
+    EXPECT_EQ(f.tick(2500), (Strings{"stage ra MENU_TOGGLE"}));
+    EXPECT_EQ(f.r.actionWaiting(), "");
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+}
+
+TEST(HotkeyRouter, AnActionAskedWhileTheMenuIsShownWaitsForItToClose) {
+    // Another client still holds a lease: the action waits for the menu to close, then the thaw.
+    Fixture f;
+    f.r.setHeld(true, false, 1000 * kMs, &f.out);
+    f.out.clear();
+    f.r.runAfterThaw("menu", 1100 * kMs, &f.out);
+    EXPECT_EQ(lines(f.out), Strings{});
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+    EXPECT_EQ(f.tick(5000), Strings{});
+    f.r.setHeld(false, false, 6000 * kMs, &f.out);
+    EXPECT_EQ(f.r.nextDeadlineNs(), 6500 * kMs);
+    // The menu shown again before the thaw is over: it waits again.
+    f.r.setHeld(true, false, 6200 * kMs, &f.out);
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+    f.r.setHeld(false, false, 7000 * kMs, &f.out);
+    EXPECT_EQ(f.tick(7499), Strings{});
+    EXPECT_EQ(f.tick(7500), (Strings{"stage ra MENU_TOGGLE"}));
+}
+
+TEST(HotkeyRouter, AnActionAskedLongAfterTheMenuRunsAtOnce) {
+    Fixture f;
+    // Never held: at once.
+    f.out.clear();
+    f.r.runAfterThaw("menu", 1000 * kMs, &f.out);
+    EXPECT_EQ(lines(f.out), (Strings{"stage ra MENU_TOGGLE"}));
+    // The menu let go more than kThawNs ago: at once too.
+    f.r.setHeld(true, false, 2000 * kMs, &f.out);
+    f.r.setHeld(false, false, 3000 * kMs, &f.out);
+    f.out.clear();
+    f.r.runAfterThaw("menu", 3600 * kMs, &f.out);
+    EXPECT_EQ(lines(f.out), (Strings{"stage ra MENU_TOGGLE"}));
+    // Asleep: it waits for the wake, then the thaw.
+    f.r.setHeld(false, /*asleep=*/true, 4000 * kMs, &f.out);
+    f.out.clear();
+    f.r.runAfterThaw("menu", 4100 * kMs, &f.out);
+    EXPECT_EQ(lines(f.out), Strings{});
+    f.r.setHeld(false, false, 9000 * kMs, &f.out);
+    EXPECT_EQ(f.tick(9500), (Strings{"stage ra MENU_TOGGLE"}));
+}
+
+TEST(HotkeyRouter, AnotherLaunchDropsAWaitingAction) {
+    Fixture f;
+    f.r.setHeld(true, false, 1000 * kMs, &f.out);
+    f.r.setHeld(false, false, 2000 * kMs, &f.out);
+    f.r.runAfterThaw("menu", 2000 * kMs, &f.out);
+    f.r.setGame("retroarch", "stage 2", 2100 * kMs, &f.out);
+    EXPECT_EQ(f.r.actionWaiting(), "");
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+    EXPECT_EQ(f.tick(3000), Strings{});
+}
+
+TEST(HotkeyRouter, AWaitingActionTheProfileLacksIsOnlyNoted) {
+    Fixture f;
+    f.r.setGame("scummvm", "stage 2", 0, &f.out);  // its profile has no menu action
+    f.r.setHeld(true, false, 1000 * kMs, &f.out);
+    f.r.setHeld(false, false, 2000 * kMs, &f.out);
+    f.r.runAfterThaw("menu", 2000 * kMs, &f.out);
+    EXPECT_EQ(f.tick(2500), Strings{});
+    EXPECT_NE(notes(f.out).back().find("not available"), std::string::npos);
+}
+
 TEST(HotkeyRouter, OverlappingKeysArePressedOnce) {
     // A hold of R, and the overlay asking for R: one press, and the key stays down while either holds it.
     Fixture f;

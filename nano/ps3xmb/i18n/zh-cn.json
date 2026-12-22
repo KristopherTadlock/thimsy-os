@@ -3594,6 +3594,7 @@
  "Key map profile %s": "键位配置 %s",
  "Macros not shown": "未显示宏",
  "Joey64's controls file could not be read": "无法读取 Joey64 的控制设置文件",
+ "%s's settings file could not be read": "无法读取 %s 的设置文件",
  "Mapping read from DraStic profile 1 (assumed)": "映射读取自 DraStic 配置 1（推测）",
  "Mapping: %s": "映射：%s",
  "No reader for %s": "暂不支持读取 %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "正在设置密码...",
  "File transfer restarts: the copy in progress stops": "文件传输将重新开始：正在进行的复制会停止",
  "Log in over SSH with the password or key you set, through the USB cable.": "使用您设置的密码或密钥，通过 USB 线缆以 SSH 登录。",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。"
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。",
+ "%s Menu": "%s 菜单"
 }

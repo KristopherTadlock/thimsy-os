@@ -37,6 +37,11 @@
 #    setup_done is left unset, so Joey64 still offers its RetroAchievements sign-in once: that is the user's own account.
 # The small settings files in files/ and shared_prefs are kept on the card by Nano (NanoEmuSync, emulator_config/joey64/app).
 #
+# The writers (the DataStore protobuf, the controls, hotkeys and toggleface.done) and the used-profile and link guard
+# are mods/joey64/seed.sh's, shared with Linux's first start (CU-JOEY64-LINUX-4); 49-joey64-first-run.sh puts that file
+# before this one in setup.sh. This file keeps what only Android does: the folder grants, the card, the content://
+# URIs, data_folder.xml, owners and SELinux labels.
+#
 # Unknown until a device runs it: that a grant made by system_server counts as Joey64's persisted permission,
 # the file names Joey64 0.2.14 uses (checked against main), that "ThimsyGamepad" (Controller Enable) shows up as
 # player 1's built-in pad rather than a new pad, and that Joey64 hotkeys accept an injected keyboard key.
@@ -44,47 +49,6 @@
 JOEY64_PKG=com.joeysretro.joey64
 # The ROMs folder of the N64 system (nano-systems.txt: "n64 ... package=com.joeysretro.joey64").
 JOEY64_ROMS=n64
-
-# One byte, written as it is: the number is decimal.
-joey64_byte() {
-    printf "\\$(printf '%03o' "$1")"
-}
-
-# How many bytes the length of a thing N bytes long takes (a protobuf varint below 16384).
-joey64_vlen() {
-    if [ "$1" -lt 128 ]; then echo 1; else echo 2; fi
-}
-
-joey64_varint() {
-    if [ "$1" -lt 128 ]; then
-        joey64_byte "$1"
-    else
-        joey64_byte $(($1 % 128 + 128))
-        joey64_byte $(($1 / 128))
-    fi
-}
-
-# One DataStore preference: joey64_pb_put KEY bool|str|set VALUE (the value of a bool is ignored: true).
-# A map entry is field 1 of the file: its key (field 1) and its Value (field 2).
-joey64_pb_put() {
-    local key=$1 kind=$2 s=$3 n vs inner=0 body
-    n=${#s}
-    case $kind in
-        bool) vs=2 ;;
-        str) vs=$((1 + $(joey64_vlen $n) + n)) ;;
-        set) inner=$((1 + $(joey64_vlen $n) + n)); vs=$((1 + $(joey64_vlen $inner) + inner)) ;;
-        *) return 1 ;;
-    esac
-    body=$((2 + ${#key} + 1 + $(joey64_vlen $vs) + vs))
-    joey64_byte 10; joey64_varint $body
-    joey64_byte 10; joey64_byte ${#key}; printf '%s' "$key"
-    joey64_byte 18; joey64_varint $vs
-    case $kind in
-        bool) joey64_byte 8; joey64_byte 1 ;;
-        str) joey64_byte 42; joey64_varint $n; printf '%s' "$s" ;;   # field 5, string
-        set) joey64_byte 50; joey64_varint $inner; joey64_byte 10; joey64_varint $n; printf '%s' "$s" ;;   # field 6, a StringSet
-    esac
-}
 
 # Gives Joey64 a folder ("primary" or a card's id, then the path in it) as if picked in Android's folder
 # picker: NanoNetBridge's uri_grant, sent as Nano's sdUriGrant sends it (as hakux_uri_grant does).
@@ -140,64 +104,18 @@ joey64_card() {
     return 1
 }
 
-joey64_controls() {
-    local dir=$1
-    cat >"$dir/all.json" <<'CONTROLS'
-{
- "version": 1,
- "players": [
-  {
-   "device": {"kind": "builtin"},
-   "buttons": {
-    "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
-    "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
-    "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
-   },
-   "stick": "LeftStick"
-  }
- ]
-}
-CONTROLS
-    cat >"$dir/hotkeys.json" <<'HOTKEYS'
-{
- "version": 5,
- "button": 109,
- "ffMode": "Toggle",
- "ffSpeed": 400,
- "quitTo": "Exit",
- "slowMode": "Toggle",
- "slowSpeed": 50,
- "rewindOn": false,
- "rewindSeconds": 60,
- "rewindEvery": 2,
- "keys": {
-  "Save": 132, "Load": 134, "NextSlot": 22, "PrevSlot": 21, "VolumeUp": 19, "VolumeDown": 20,
-  "Mute": -1, "UpscaleUp": -1, "UpscaleDown": -1, "NextShader": -1, "ShaderToggle": -1,
-  "PauseMenu": 4, "Pause": -1, "FrameAdvance": -1, "FastForward": 136, "SlowMotion": -1,
-  "Rewind": 104, "Screenshot": -1, "Stats": 99, "Achievements": -1, "UndoLoad": -1, "UndoSave": -1,
-  "Turbo": -1, "DPadSwap": -1, "GameShark": -1, "Reset": -1, "Quit": 138
- },
- "alone": ["Save", "Load", "PauseMenu", "FastForward", "Quit"]
-}
-HOTKEYS
-    printf 1 >"$dir/toggleface.done"
-}
-
 joey64_first_run() {
     local app=/data/data/$JOEY64_PKG u g files made_files=0 made_ds=0 card rom_uri data_uri ds
     [ -d "$app" ] || return 0
     ds=$app/files/datastore/launcher_settings.preferences_pb
-    # A Joey64 that has run has written its launcher settings: a used profile is never touched.
-    [ -e "$ds" ] && return 0
-    u=$(stat -c %u "$app") && g=$(stat -c %g "$app") || return 1
     files=$app/files
-    # Root never writes through a link the app's own folder holds: a folder the app could have made a link
-    # (a run that quit before its DataStore) leaves the profile to Joey64 (review51).
-    local p
-    for p in "$app" "$files" "$files/controls" "$files/controls/all.json" "$files/controls/hotkeys.json" \
-        "$files/controls/toggleface.done" "$files/datastore" "$app/shared_prefs" "$app/shared_prefs/data_folder.xml"; do
-        [ -L "$p" ] && { step "warning: $p is a link; Joey64's first run is left to it."; return 0; }
-    done
+    # A Joey64 that has run has written its launcher settings: a used profile is never touched. Root never
+    # writes through a link the app's own folder holds: a folder the app could have made a link (a run that quit
+    # before its DataStore) leaves the profile to Joey64 (review51). mods/joey64/seed.sh's guard, shared with Linux.
+    joey64_seed_guard "$ds" step "$app" "$files" "$files/controls" "$files/controls/all.json" \
+        "$files/controls/hotkeys.json" "$files/controls/toggleface.done" "$files/datastore" "$app/shared_prefs" \
+        "$app/shared_prefs/data_folder.xml" || return 0
+    u=$(stat -c %u "$app") && g=$(stat -c %g "$app") || return 1
     echo "Answering Joey64's first-run questions."
     [ -d "$files" ] || made_files=1
     mkdir -p "$files/controls" || return 1

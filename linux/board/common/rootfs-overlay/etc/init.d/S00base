@@ -23,8 +23,10 @@ NANO_ID=1000
 # the trees must be given to nano again: 2 since L3 (W40-D14c), which starts
 # Nano as nano, for the files a root Nano wrote meanwhile; 3 for the folders
 # the standalone emulators and the ports write (first_boot_tree), which a
-# root game made or nothing had made.
-OWNER_VERSION=3
+# root game made or nothing had made; 4 for SeedlessDS's config home
+# (.tree-v3, parity-17), which Nano's DS layout step and hotkey rules write
+# as nano.
+OWNER_VERSION=4
 
 read_mounts() {
 	MOUNTED=' '
@@ -342,7 +344,7 @@ factory_reset() {
 # /storage/.config are root's, so nano can make nothing in them, and a game
 # makes only its own folder inside one that is there. The standalone
 # emulators' config homes (PPSSPP, ScummVM, DraStic, Flycast, Mupen64Plus,
-# YabaSanshiro 2);
+# YabaSanshiro 2, and since .tree-v3 SeedlessDS's, parity-17);
 # XDG's data and cache homes, .local/share (Flycast's BIOS and VMUs, ScummVM's
 # and Mupen64Plus's saves) and .cache (thimsy-shaderc's shaders/, the shares'
 # spool); and ports, PortMaster's folder (/roms/ports links to it).
@@ -360,7 +362,7 @@ factory_reset() {
 # before it is used. The other folders are in /storage and /storage/.config,
 # which are root's.
 first_boot_tree() {
-	stamp=$THIMSY_CONFIG/.tree-v2
+	stamp=$THIMSY_CONFIG/.tree-v3
 	[ -e "$stamp" ] && return 0
 	thimsy_log $TAG "first boot: making the /storage tree"
 	d=$THIMSY_CONFIG/data
@@ -389,6 +391,7 @@ first_boot_tree() {
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
 		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
 		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
+		"$R/storage/.config/seedlessds" \
 		"$R/storage/.local/share" "$R/storage/.cache" "$R/storage/ports" || return 1
 	# Android: /data/user/0 is /data/data.
 	[ -z "$_user" ] || ln -sfn ../data "$d/user/0"
@@ -404,8 +407,8 @@ first_boot_tree() {
 	# tree incomplete, recorded the owners' version already.
 	rm -f "$THIMSY_CONFIG/.owner"
 	: > "$stamp" || return 1
-	# The stamp of the tree before this one.
-	rm -f "$THIMSY_CONFIG/.tree-v1"
+	# The stamps of the trees before this one.
+	rm -f "$THIMSY_CONFIG/.tree-v1" "$THIMSY_CONFIG/.tree-v2"
 }
 
 # The config store's two files (libthimsy), set right at every boot, before
@@ -562,6 +565,7 @@ nano_owner() {
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
 		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
 		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
+		"$R/storage/.config/seedlessds" \
 		"$R/storage/.local" "$R/storage/.cache" "$R/storage/ports"; do
 		[ -e "$_p" ] || [ -L "$_p" ] || continue
 		if [ -L "$_p" ]; then

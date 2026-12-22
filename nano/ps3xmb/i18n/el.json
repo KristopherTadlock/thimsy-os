@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Προφίλ αντιστοίχισης πλήκτρων %s",
  "Macros not shown": "Οι μακροεντολές δεν εμφανίζονται",
  "Joey64's controls file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου χειρισμών του Joey64",
+ "%s's settings file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ρυθμίσεων του %s",
  "Mapping read from DraStic profile 1 (assumed)": "Αντιστοίχιση από το προφίλ 1 του DraStic (κατ' υπόθεση)",
  "Mapping: %s": "Αντιστοίχιση: %s",
  "No reader for %s": "Δεν είναι δυνατή η ανάγνωση των ρυθμίσεων του %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "Ορισμός κωδικού...",
  "File transfer restarts: the copy in progress stops": "Η μεταφορά αρχείων επανεκκινείται: η αντιγραφή σε εξέλιξη διακόπτεται",
  "Log in over SSH with the password or key you set, through the USB cable.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω του καλωδίου USB.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε.",
+ "%s Menu": "Μενού %s"
 }

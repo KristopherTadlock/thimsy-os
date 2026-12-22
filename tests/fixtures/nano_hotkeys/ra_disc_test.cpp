@@ -49,7 +49,8 @@ int provision(const std::string& local) {
     const njson::Value* rules = profile.find("provision");
     int n = 0;
     for (const auto& rule : rules ? rules->arr : std::vector<njson::Value>())
-        if (rule.getString("file") == kConfig) {
+        // The hotkey rules (the shader setting, a "once" rule on the same file, has its own test: owner54-6).
+        if (rule.getString("file") == kConfig && rule.getString("mode") != "once") {
             nanohotkeys::provisionFile(local, rule);
             n++;
         }

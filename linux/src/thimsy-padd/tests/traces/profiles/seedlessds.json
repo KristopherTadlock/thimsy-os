@@ -1,0 +1,16 @@
+{
+  "id": "seedlessds",
+  "name": "SeedlessDS",
+  "packages": ["com.seedlessds.app"],
+  "note": "A test profile for action-menu.trace: Linux's merged SeedlessDS profile, whose menu action (Escape, the frontend's Back) the Quick Menu's SeedlessDS Menu row runs (parity item 21).",
+  "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key_toggle", "key": "F6"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "none"},
+    "menu": {"driver": "key", "key": "ESCAPE"}
+  },
+  "menu_row": true
+}

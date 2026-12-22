@@ -15,7 +15,7 @@
  */
 
 // Linux's ButtonMapPaths (nano/platform/seams/ButtonMapPaths.h, CU-BMAP): where the button map's
-// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's, Flycast's, Mupen64Plus' and the ports'
+// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's, SeedlessDS's, Flycast's, Mupen64Plus' and the ports'
 // files on Thimsy Base, and the pad RetroArch, SDL and DraStic number their binds by. pathsFor is
 // the pure part (tested by tests/buttonmappaths_test.cpp); padCodesAt and the seam's own function
 // read the device.
@@ -45,6 +45,10 @@ extern const char kFlycastHome[];      // /storage/.config/flycast (emu.cfg, map
 extern const char kFlycastSystemMappings[];  // /etc/flycast/mappings (the package's)
 extern const char kM64Cfg[];           // /storage/.config/mupen64plus/mupen64plus.cfg
 extern const char kM64DataDir[];       // /usr/share/mupen64plus (InputAutoCfg.ini)
+// SeedlessDS's data folder (shared_prefs/keymap.xml, seedless_config.xml inside): its definition's
+// config.home, as EmulatorPaths' seedlessDataDir gives it (parity-17).
+extern const char kSeedlessData[];     // /storage/.config/seedlessds
+extern const char kJoey64Files[];      // /storage/.local/share/joey64/files (joey64.json's JOEY64_HOME + /files)
 // The system Ports shows PortMaster's launch scripts in (OA-22).
 extern const char kPortsSystem[];
 // One file per installed core, named as the core, holding the upstream commit it was built from.

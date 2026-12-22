@@ -1,0 +1,15 @@
+# The core's third-party archives: the SHA-256 pins of core/third_party/CMakeLists.txt
+# (SeedlessDS-Core e5cd9c1, read 2026-12-21), which the core's CMake checks again.
+sha256  888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde  libarchive-3.8.9.tar.xz
+sha256  328efa04ea996dd38916b1247a8cf176ac29b85caf92174e34d31998de4174d2  unarr-1.1.1.tar.xz
+sha256  8ac221acdca8b6f6dd110120763af42b3707363752fc04e63c7bbff76774a445  lzma920.tar.bz2
+# TODO(parity-17 fork work, G10): the git tarball's and the licence files' hashes
+# are filled in at the first download of the pinned fork commit (SEEDLESSDS_VERSION),
+# which is not allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses
+# these files until then, and linux/tools/lint_packages.py reports the package as
+# pending. One line per file:
+# sha256  <hash>  seedlessds-<commit>-git4.tar.gz
+# sha256  <hash>  LICENSE
+# sha256  <hash>  LICENSING.md
+# sha256  <hash>  core/LICENSE
+# sha256  <hash>  core/third_party/LICENSES.md

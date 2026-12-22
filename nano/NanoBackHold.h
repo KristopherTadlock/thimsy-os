@@ -71,7 +71,7 @@ enum Step { kRaiseNano = 4, kQuit = 5, kWatch = 7 };
 struct State {
     bool gameRunning = false;   // a game runs (the stage's, or one the session started)
     bool overlay = true;        // Nano's menu can be drawn over it (sys.thimsy.overlay.path)
-    bool keepRunning = false;   // Keep Running in Background keeps it (KEEPRUN; never yet on Linux)
+    bool keepRunning = false;   // Keep Running in Background keeps it (KEEPRUN: the overlay parks it)
     bool quitSent = false;      // this hold's 0.5 s long press already quit it
 };
 

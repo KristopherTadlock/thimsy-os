@@ -104,7 +104,7 @@ store's limit of 91 bytes.
 | `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM 3 s later, `cgroup.kill` 3 s after that), waited for at most 7 s (STAGE-2, W40-D1); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
-| `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). Takes no argument. | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
+| `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
@@ -772,6 +772,49 @@ agent running (`sys.thimsy.btagent.ready=1`, and `/run/thimsy-btagent.pid` names
 powers the controller on and connects the paired, trusted input devices again (bounded; `bluetooth.md`);
 without the agent it starts `bluetoothctl power on` and does not wait. With Bluetooth off the module
 starts nothing. The doze runs no module step, so Bluetooth stays on through a scrape.
+
+### Parked launches (Keep Running in Background, parity item 19)
+
+Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8; written, uncompiled
+(CI compiles); the marker ships off until device checks 1 and 2 pass.
+
+- **Who is kept.** A launch whose launch.json `package` is on `persist.gammaos.nano.background_pkgs`
+  (base and `_1`, `_2`, ...; `thimsy/pkg_list.h`), not RetroArch or the DS player, on an image with
+  `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
+  unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
+  Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`
+  (`1` or `0`, the marker and the cutoff) at start, for padd's Back hold.
+- **Its lease.** The Launch module takes master and leases the launch's output to the game
+  (descriptor 9, `THIMSY_DRM_LEASE_FD`), and gives it `THIMSY_STAGE_SOCK`. A launch that is not kept
+  runs as before, and the log says why.
+- **`parked`** (from its stage, after the overlay's `park`): each game process's `oom_score_adj`
+  becomes 900 (the old value kept), the lease is revoked, master dropped and the card closed,
+  `sys.thimsy.game.pid`, `sys.thimsy.stage.pid`, `sys.thimsy.game.definition` and
+  `sys.thimsy.game.package` are cleared, and Nano comes back. The launch's cgroups and processes stay.
+  A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
+- **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
+  `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
+  atomic write). A parked launch being closed is left out of both.
+- **`<seq>:launch:resume:<n>`** (Nano's Launcher, the same package and content, or no content): Nano is
+  held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
+  `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
+  same stage pid back, lets go of every held key into the game). Without a lease the stage is told
+  `close` and the answer is `error:<why>`.
+- **`<seq>:launch:replace:<n>`** (the same package with other content): launch.json is checked first;
+  the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
+  parked launch's stage has exited and its cgroups are removed, or after 10 s, when what is left is
+  killed.
+- **`<seq>:next:park`** (the overlay, for a launch over a kept app): launch.json is checked and kept, and
+  the answer is `ok` at once. It starts when the running launch parks, or ends, with Nano still down;
+  with neither in 10 s it is dropped. A `<seq>:next` between games whose package is parked ends the
+  launch in front and brings the parked one back (resume, or replace for other content).
+- **Beside the active launch** any number may be parked. A parked stage or game that exits is reaped,
+  its cgroups removed and the list updated, without starting Nano.
+- **Memory.** While one is parked: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`),
+  else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
+  (`cgroup.kill`), at most one a second. Nothing is watched while none is parked.
+- **Power and sleep.** A power-off or reboot sends every parked launch `close` (or `close now`) with
+  the active launch; the wait is one ladder's. A sleep freezes and thaws only the active launch.
 
 ### Drives
 

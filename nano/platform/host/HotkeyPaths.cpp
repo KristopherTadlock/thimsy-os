@@ -33,4 +33,9 @@ const char* hotkeyLaunchRoot() { return "/data/data/"; }
 // The /proc scan in NanoHotkeys.cpp names Android packages; nothing to add.
 std::set<std::string> hotkeyRunningEmulators() { return {}; }
 
+// The firmware's answer (its GammaShader is the host ShaderCompile's too).
+std::pair<std::string, std::string> hotkeyShaderCopy() {
+    return {"/system/etc/nano_shaders", "/data/media/0/GammaShader"};
+}
+
 }  // namespace nanoseam

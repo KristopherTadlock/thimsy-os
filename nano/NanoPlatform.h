@@ -727,6 +727,8 @@ enum class Cap {
     SpeakerEq,           // the speaker equaliser (GammaEQ)
     AirplaneMode,        // airplane mode: every radio off, then back as it was
     WebBrowser,          // a web browser Nano can open a page in
+    BrowserTabs,         // the browser has tabs (both Android browsers do; Linux: Cog above the
+                         // low-memory cutoff, NanoLowMem.h: one page at or below it)
     ScreenMap,           // touch-to-buttons screen mapping
     MouseMode,           // the stick as a mouse pointer
     CpuQuickMenu,        // the CPU fallback Quick Menu, drawn without the GPU
@@ -864,6 +866,13 @@ struct ListedApp {
     std::string label;    // its name in the list
 };
 
+// A browser the platform lists itself (CU-BROWSER): nano_browsers.txt's three fields.
+struct BrowserApp {
+    std::string package;    // "emu:<id>" on Linux
+    std::string label;      // its name in Default Browser
+    std::string component;  // "emu:<id>/<entry>": what launchUrl hands the URL launch
+};
+
 // A system the platform's own software adds to Nano's list (W40-D10, CU-W40-D10-2): Linux's PortMaster
 // ports, the PortMaster playlist, as the firmware's build adds Android Games (nano-systems.txt). Nano
 // adds it once, on this device only (deviceOnly), when no system has its folder name; the user may
@@ -925,6 +934,12 @@ class Emulators {
     // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
     // Games itself; on Linux the PortMaster playlist while a port definition can run here.
     virtual std::vector<PlatformSystem> platformSystems() = 0;
+    // The platform lists the browsers itself (CU-BROWSER): Linux writes nano_browsers.txt from the
+    // runnable browser definitions, so launchUrl never asks Android for the default browser and
+    // takes the first listed when none is picked. False on the firmware (Android resolves it).
+    virtual bool listsBrowsers() { return false; }
+    // The browsers it lists, for writing that file: nullopt where Nano lists them itself.
+    virtual std::optional<std::vector<BrowserApp>> browsers() { return std::nullopt; }
 };
 // --- end Emulators -------------------------------------------------------------------------------
 // --- GamePause (W28-android-pause, W35) ----------------------------------------------------------
@@ -1018,9 +1033,28 @@ class GamePause {
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
     virtual void closeGame(const std::string& package, int pid) = 0;
 
+    // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
+    // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,
+    // answered `ok` once its cgroup reads frozen; only with Cap::KeepRunning), and the caller then
+    // hides and lets the home come back. Blocks at most ~600 ms, so it is never called per frame.
+    // Firmware: false, Android keeps the app alive through the framework (the caller's restart).
+    virtual bool park() { return false; }
+    // Whether this platform keeps an app behind the home only by parking it (Linux with
+    // Cap::KeepRunning). Then an app park() could not freeze is closed as at any quit, never left
+    // running behind a home that cannot come up over it; and Back held 3 s over a kept app parks it
+    // as the Quick Menu's way home does. Firmware: false (the framework keeps it, park() unused).
+    virtual bool parks() const { return false; }
+
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).
     virtual void recover() = 0;
+
+    // Per-app Screen Orientation changed over the running program (parity item 20): turn it live
+    // to `token` (NanoOrientToken.h's resolved token) as the overlay hides. Linux sends
+    // RetroArch THIMSY_ROTATION through the stage, Thimsy's SDL a `rotation` line and the rest a
+    // hook `turn <delta>`; the firmware does nothing (WindowManagerService turns the app from
+    // force_orientation) and answers false. True when the live turn was sent.
+    virtual bool turnLive(const std::string& /*token*/) { return false; }
 };
 // --- end GamePause -------------------------------------------------------------------------------
 // --- ExternalPads (W31-external-controllers) -----------------------------------------------------

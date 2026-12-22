@@ -1,0 +1,157 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (parity item 20, 2026-12-20; review fixes 2026-12-21); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] kmsdrm: per-app Screen Orientation's live turn
+
+The overlay sends the new launch rotation to the plane hook on
+overlay.sock (`rotation <deg>`, the session's counter-clockwise value);
+SDL reads it back through thimsy_plane_rotation before every swap
+(KMSDRM_Thimsy_OwnsSwap), whatever turn the program was launched with,
+0 included. On a change it makes the window's surfaces again at the
+new turn (rotating plane, copy (i), or none at 0) and tells the window
+its new size:
+SDL_WINDOWEVENT_RESIZED (then SDL_WINDOWEVENT_SIZE_CHANGED).
+A window the GLES2 renderer turns keeps the
+renderer's launch projection, and the hook's copy turns the difference
+(thimsy_plane_turn_copy). THIMSY_SDL_ROTATE=0 keeps the program
+unturned, live too. Per frame: one call and one atomic read in the
+hook.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
+--- a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
+@@ -36,6 +36,7 @@
+ #include "SDL_timer.h"
+ #include "../SDL_sysvideo.h"
+ #include "../SDL_egl_c.h"
++#include "../../events/SDL_windowevents_c.h" /* SDL_THIMSY: the live turn's SDL_SendWindowEvent */
+ #include "SDL_kmsdrmvideo.h"
+ #include "SDL_kmsdrmdyn.h"
+ #include "SDL_kmsdrm_thimsy.h"
+@@ -51,6 +52,9 @@
+ #define THIMSY_LOADOBJ(name) SDL_LoadObject(name)
+ #define THIMSY_LOADFN(lib, name) SDL_LoadFunction((lib), (name))
+ #define THIMSY_EGL_CREATE_SURFACE(_this, window, gs) ((EGLSurface)SDL_EGL_CreateSurface((_this), (NativeWindowType)(gs)))
++/* SDL_THIMSY: the event that gives a window its new size at a live turn (parity item 20): it sets
++   window->w and h, then sends SDL_WINDOWEVENT_SIZE_CHANGED. */
++#define THIMSY_EVENT_RESIZED SDL_WINDOWEVENT_RESIZED
+ 
+ #ifdef SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC
+ #define THIMSY_LIBDRM SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC
+@@ -113,6 +117,7 @@ typedef struct THIMSY_Window
+ } THIMSY_Window;
+ 
+ static int s_rotation = -1;
++static int s_rotate_off; /* SDL_THIMSY: THIMSY_SDL_ROTATE=0, no live turn either (parity item 20) */
+ static int s_gate_on;
+ 
+ /* ---- The plane hook's entry points, looked up at run time (overlay.md 2A.2) ------------------ */
+@@ -177,6 +182,7 @@ int KMSDRM_Thimsy_Rotation(void)
+         }
+         if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {
+             r = 0;
++            s_rotate_off = 1; /* SDL_THIMSY: live_rotation reads nothing then */
+         }
+         s_rotation = r;
+         SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: panel rotation %d (clockwise)", r);
+@@ -584,9 +590,96 @@ void KMSDRM_Thimsy_DestroySurfacesEnd(SDL_VideoDevice *_this, SDL_Window *window
+     }
+ }
+ 
++/* SDL_THIMSY: per-app Screen Orientation's live turn (parity item 20; plane.h's
++   thimsy_plane_rotation). The rotation the overlay last sent the hook for this launch, as the
++   session's value (counter-clockwise), turned into the clockwise one KMSDRM_Thimsy_Rotation keeps
++   (THIMSY_PanelRotation's (360 - v) mod 360); -1 when there is none: no hook, a hook without the
++   entry point, nothing sent, or THIMSY_SDL_ROTATE=0 (SDL leaves that program unturned, live too).
++   One call and one atomic read in the hook a swap. */
++static int live_rotation(void)
++{
++    static int (*fn)(void);
++    static int looked;
++    int v;
++
++    (void)KMSDRM_Thimsy_Rotation(); /* reads THIMSY_SDL_ROTATE, the first time */
++    if (s_rotate_off) {
++        return -1;
++    }
++    if (!looked) {
++        void *p = hook_symbol("thimsy_plane_rotation");
++        if (p) {
++            SDL_memcpy(&fn, &p, sizeof(p));
++        }
++        looked = 1;
++    }
++    if (!fn) {
++        return -1;
++    }
++    v = fn();
++    if (v != 0 && v != 90 && v != 180 && v != 270) {
++        return -1;
++    }
++    return (360 - v) % 360;
++}
++
++/* SDL_THIMSY: before each swap picks its path, a new live rotation turns the process. A window SDL's
++   GLES2 renderer turns (THIMSY_MODE_RENDERER) keeps the projection the renderer made at the launch
++   turn, so the hook's copy turns the difference (thimsy_plane_turn_copy; 0 stops it). Any other
++   window has its surfaces made again at the new turn (a rotating plane, copy (i), or none at 0, as
++   KMSDRM_Thimsy_CreateGbmSurface picks) and is told its new size, as a mode change would. */
++static void follow_live_rotation(SDL_Window *window)
++{
++    static int seen = -1;
++    SDL_VideoDevice *video;
++    SDL_DisplayData *dispdata;
++    THIMSY_Window *tw;
++    const int live = live_rotation();
++    int w, h;
++
++    if (live < 0 || live == seen) {
++        return;
++    }
++    seen = live;
++    tw = thimsy_of(window, 0);
++    if (tw && tw->mode == THIMSY_MODE_RENDERER) {
++        static void (*turn_copy)(int);
++        static int looked;
++        if (!looked) {
++            void *p = hook_symbol("thimsy_plane_turn_copy");
++            if (p) {
++                SDL_memcpy(&turn_copy, &p, sizeof(p));
++            }
++            looked = 1;
++        }
++        if (turn_copy) {
++            turn_copy((live - KMSDRM_Thimsy_Rotation() + 360) % 360);
++        }
++        SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: live rotation %d: the renderer keeps %d, %s", live,
++                     KMSDRM_Thimsy_Rotation(), turn_copy ? "the hook's copy turns the rest" : "no copy in this hook");
++        return;
++    }
++    if (live == KMSDRM_Thimsy_Rotation()) {
++        return;
++    }
++    video = SDL_GetVideoDevice();
++    if (!video || !THIMSY_WINDATA(window)) {
++        return;
++    }
++    SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: live rotation %d (was %d)", live, s_rotation);
++    s_rotation = live;
++    KMSDRM_CreateSurfaces(video, window);
++    dispdata = THIMSY_DISPDATA(window);
++    KMSDRM_Thimsy_ModeSize(&dispdata->mode, &w, &h);
++    SDL_SendWindowEvent(window, THIMSY_EVENT_RESIZED, w, h);
++}
++
+ int KMSDRM_Thimsy_OwnsSwap(SDL_Window *window)
+ {
+-    THIMSY_Window *tw = thimsy_of(window, 0);
++    THIMSY_Window *tw;
++
++    follow_live_rotation(window); /* SDL_THIMSY: parity item 20, before the swap's path is chosen */
++    tw = thimsy_of(window, 0);
+     return tw && tw->mode != THIMSY_MODE_NONE;
+ }
+ 

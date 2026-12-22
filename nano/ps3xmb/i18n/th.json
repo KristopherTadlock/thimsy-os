@@ -3594,6 +3594,7 @@
  "Key map profile %s": "โปรไฟล์การกำหนดปุ่ม %s",
  "Macros not shown": "ไม่แสดงมาโคร",
  "Joey64's controls file could not be read": "ไม่สามารถอ่านไฟล์การควบคุมของ Joey64 ได้",
+ "%s's settings file could not be read": "ไม่สามารถอ่านไฟล์การตั้งค่าของ %s ได้",
  "Mapping read from DraStic profile 1 (assumed)": "อ่านการกำหนดปุ่มจากโปรไฟล์ 1 ของ DraStic (สันนิษฐาน)",
  "Mapping: %s": "การกำหนดปุ่ม: %s",
  "No reader for %s": "ไม่มีตัวอ่านสำหรับ %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "กำลังตั้งรหัสผ่าน...",
  "File transfer restarts: the copy in progress stops": "การถ่ายโอนไฟล์เริ่มใหม่: การคัดลอกที่กำลังทำอยู่จะหยุด",
  "Log in over SSH with the password or key you set, through the USB cable.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่านสาย USB",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต"
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต",
+ "%s Menu": "เมนู %s"
 }

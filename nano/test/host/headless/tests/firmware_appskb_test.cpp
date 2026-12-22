@@ -18,13 +18,15 @@
 // the host's record-only shell gate: each runs exactly the command the menus ran before the move
 // (NanoMenuOverlay.cpp's force-stops, selectImeNow and imeFallbackTick, NanoSdMove.cpp's appops
 // grants and timed stops, the setup wizard's `ime reset`). runArgv (NanoSdMove.cpp) is defined here
-// and records its arguments. Nothing runs.
+// and records its arguments, and so are NanoMenuAppRefresh.cpp's appRefreshFollow and
+// waitWhileInstalling (owner54-7), which the two refresh calls go to. Nothing runs.
 
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "NanoAppRefresh.h"
 #include "headless_test_util.h"
 #include "platform/host/HostControl.h"
 #include "platform/host/ShellGateHost.h"
@@ -34,6 +36,7 @@
 namespace {
 std::vector<std::string> gArgv;
 int gArgvTimeout = 0;
+std::vector<std::string> gRefresh;   // the app refresh's calls, in order
 }  // namespace
 
 namespace android {
@@ -43,6 +46,12 @@ int runArgv(const std::vector<std::string>& args, std::string* out, int timeoutM
     if (out) out->clear();
     return 0;
 }
+namespace nanoapprefresh {
+void appRefreshFollow() { gRefresh.push_back("follow"); }
+void waitWhileInstalling(const std::string& pkg, int maxMs) {
+    gRefresh.push_back("wait " + pkg + " " + std::to_string(maxMs));
+}
+}  // namespace nanoapprefresh
 }  // namespace android
 
 using namespace nanohost;
@@ -83,6 +92,14 @@ TEST_F(FirmwareAppsKbTest, ForceStopWithinRunsAmWithoutAShell) {
     const std::vector<std::string> want = {"/system/bin/am", "force-stop", "org.ppsspp.ppsspp"};
     EXPECT_EQ(gArgv, want);
     EXPECT_EQ(gArgvTimeout, 15000);
+    EXPECT_EQ(log().find("\"ev\":\"shell\""), std::string::npos);
+}
+
+TEST_F(FirmwareAppsKbTest, TheImageAppsAreNanosOwnRefresh) {
+    gRefresh.clear();
+    nanoseam::apps::refreshImageApps();
+    nanoseam::apps::waitWhileAppRefreshes("org.devmiyax.yabasanshioro2");
+    EXPECT_EQ(gRefresh, (std::vector<std::string>{"follow", "wait org.devmiyax.yabasanshioro2 60000"}));
     EXPECT_EQ(log().find("\"ev\":\"shell\""), std::string::npos);
 }
 

@@ -16,7 +16,31 @@ an Android emulator's and is not installed on Linux.
   (`menu`, which thimsy-padd runs when no Nano menu reaches the game).
 - `provision`: the rules on Linux's settings files (the shared rules name
   Android's files and are dropped).
+- `provision_paths`: `{Android folder: Linux folder}`, for an emulator whose
+  Linux build reads the same settings files as its Android app (SeedlessDS,
+  parity-17): the shared rules are kept, each rule's file moved to the Linux
+  folder, so their values live in one file. Every shared rule must start with
+  one of the folders, and the Linux folder must be under `/storage/.config/`
+  (and, checked by the tests, under the served definitions' `config.home`).
+  Not together with `provision`.
 - `name`, `note`: replace the shared text.
+- `menu_row`: `true` adds a "`<name>` Menu" row to Nano's Quick Menu over the
+  profile's games, which closes the Quick Menu and runs the profile's `menu`
+  action (parity item 21, `nano/NanoQuickEmuMenu.h`; thimsy-padd runs it once
+  the game has resumed). For an emulator whose own menu opens with a key the
+  handheld lacks (SeedlessDS: Android's Back). A JSON boolean, and only with a
+  `menu` action, here or in the shared profile. Linux only: a shared profile
+  never has it, so Android's Quick Menu is unchanged.
+
+A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
+`"requires"` only when it is set once (`"mode": "once"`, or `"onceFile": true`):
+the sharp bilinear defaults (owner54-6, docs/linux/DECISIONS.md CU-SYNC56-7).
+Its `requires` names a file the image installs under `/usr/share/`, Thimsy's
+shaders in `/usr/share/retroarch/shaders/shaders_glsl/thimsy/` (the retroarch
+package's copy of `mods/shaders/thimsy`), never a user's file;
+`linux/tests/test_hotkey_profiles.py` holds both. A once rule's record is the
+`<file>#once` entry of Nano's ownership sidecar (`/data/system/nano_pads_owned.json`,
+under `/storage/.config/thimsy/data`), which a factory reset clears.
 
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
 profile; inside an action, a `"linux"` object replaces the action on Linux.

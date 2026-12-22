@@ -3933,6 +3933,11 @@ private:
     void bmapEditKeyboardDrop();                     // that keyboard gone at once, nothing submitted (bmapClose)
     std::string bmapGameTitle(const std::string& romPath);   // the title Nano's lists show for a game
     bool bmapQuickRowShown();                        // the Quick Menu's Button Map row shows (over a game, emulator or browser)
+    // The Quick Menu's "<Emulator> Menu" row (parity item 21, NanoQuickEmuMenu.h): shown over a game whose
+    // hotkey profile says menu_row (*name: the profile's name); chosen, the Quick Menu closes and the
+    // platform runs the profile's menu action (nanoseam::runGameMenuAction).
+    bool emuMenuRowShown(std::string* name);
+    void emuMenuOpenFromQuickMenu();
     // Nano mode's pop-ups (NanoMenuPrompt.cpp, nano_systemui_plan.md 5.2): system_server asks for a
     // debugging confirmation, Nano shows it over whatever is in front and replies which button was
     // pressed. One at a time; every key but power and volume goes to it while it is up.
@@ -6913,6 +6918,9 @@ private:
     void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
     bool tryOpenSearchEngineChooser();   // X/Triangle: Internet Search -> engine chooser, Internet Browser -> Go to URL
     void launchUrl(const std::string& url);
+    // The VIEW hand-off for browser activity comp opening url, written to the launch intent file
+    // (launchUrl's and the overlay's URL launches); false when the file could not be written.
+    static bool writeUrlIntent(const std::string& comp, const std::string& url);
     void startDateTimeWizard(int mode);   // 0 = Set via Internet, 1 = Set Manually (reuses net-wizard UI)
     void wizEnter(int id, int dir);       // push/go to a screen
     void wizConfirm();                    // X / Enter

@@ -36,7 +36,11 @@ struct Target {
     ~Target() { if (dfd >= 0) close(dfd); }
 };
 
-constexpr off_t kMaxSettingsFile = 1 << 20;
+// A sane size: an app's settings file as Nano reads one anywhere (NanoAppFiles.h appdef::kMaxSettingsFile,
+// 16 MB; NanoHotkeys.cpp holds the two equal with a static_assert, so this header needs no NanoAppFiles.h
+// and Linux's launcher links no more for it). A SharedPreferences file or ini can hold the app's library or
+// recent list, past the 1 MB this was before bmapsize56 (its rules then left the file alone).
+constexpr off_t kMaxSettingsFile = (off_t)16 << 20;
 
 // Opens the folder of `path` without following any link on the way. false when it does not exist
 // (the emulator has not been set up) or is reached through a link.
@@ -55,10 +59,11 @@ std::string trim(const std::string& s);
 std::string valueText(const njson::Value& v);
 
 // One provision rule on the settings file at `path`: "format" ini (the default; "section", then
-// key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs or
-// melonds_mapper; "mode" add (the default), append, ifUnset or set; "values". A missing file is the
-// emulator's to create, unless the rule brings a "template" (made only when its folder exists).
-// Nothing is done when the folder is missing or reached through a link.
+// key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs,
+// melonds_mapper or json_keys (a JSON object's top-level string keys, "once" only); "mode" add (the
+// default), append, ifUnset, set or once; "values". A missing file is the emulator's to create,
+// unless the rule brings a "template" (made only when its folder exists). Nothing is done when the
+// folder is missing or reached through a link.
 // true when the file now holds what the rule asks (written, or it already did); false when nothing
 // could be done: the folder or the file is missing or reached through a link, the file is not a
 // plain single-link file of a sane size, it changed while being written, the write failed, or the
@@ -68,13 +73,25 @@ bool provisionFile(const std::string& path, const njson::Value& rule);
 // What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
 struct RuleState {
     bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
-    std::string sidecar;          // where "stickClicks" binds are recorded (NanoOwnedFiles.h)
+    std::string sidecar;          // where "stickClicks" binds and "once" settings are recorded (NanoOwnedFiles.h)
     std::function<std::string(const std::string&)> expandPath;   // a "requires" file path
 };
 // provisionFile with a state: also "mkdir" (make the file's folder, with a template),
 // "requires" (apply only once another file has a line; not yet counts as applied) and
 // "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
 // user bound the same key elsewhere).
+//
+// "once" (owner54-6, nano-144 8a0ad128; ini, retroarch_cfg, xml_prefs and json_keys): each key is
+// set once whatever it holds, recorded in the sidecar under "<file>#once" (owner "settings-once")
+// before the file is written, and never set again, so a value the user picks later, or a key the
+// app removes when its option is turned off, stays. "onceFile": the "template" is made once, also
+// recorded (as "@file") when the file was there already, so one the user deletes stays gone. A
+// settled once rule does not even read its "requires" file. What provisionFile returns for them:
+//   - true, nothing done: every key (or the file) set once already; no sidecar (nothing is set
+//     without a record, by design); "requires" not met yet;
+//   - false: the record could not be written (nothing is written then), or the write or the
+//     template failed (the record is put back as it was, so the next run tries again).
+// A missing file never clears a record (at boot app data and storage may not be mounted yet).
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 
 // An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the

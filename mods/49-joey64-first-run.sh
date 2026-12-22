@@ -7,7 +7,9 @@
 # profile is never touched. Runs after 40-added-apps.sh, which puts Joey64 in apps.list.
 #
 # 1.4.4 (Nano) base only: the folder grants go through Nano's bridge, and Universal Hotkeys, the button map and
-# nano-systems.txt are Nano's. Nothing for Linux: Joey64 is an Android app.
+# nano-systems.txt are Nano's. The writers and the guard are mods/joey64/seed.sh, which Linux's Joey64 package
+# shares (its first start seeds the same files, linux/package/joey64/joey64-run; CU-JOEY64-LINUX-4): this script
+# puts seed.sh, then the hook, into setup.sh.
 #
 # Usage: 49-joey64-first-run.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail
@@ -40,7 +42,8 @@ grep -qx "JOEY64_ROMS=$folder" "$MODS/joey64-first-run.hook" || { echo "joey64-f
 rm -rf "$work"
 mkdir -p "$work"
 steps="$work/joey64-first-run.sh"
-cp "$MODS/joey64-first-run.hook" "$steps"
+# The shared writers first, then Android's hook, which calls them (CU-JOEY64-LINUX-4).
+cat "$MODS/joey64/seed.sh" "$MODS/joey64-first-run.hook" >"$steps"
 if setup_has "$SYSTEM" "$steps"; then
   rm -rf "$work"
   echo "Joey64 already gets its first-run answers; left as it is"

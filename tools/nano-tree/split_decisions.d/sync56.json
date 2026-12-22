@@ -1,0 +1,17 @@
+{
+ "comment": [
+  "CU-SYNC56-5: nano-144 1db06f9f's owner54-7 device runner. NanoAppRefresh.cpp, its logic, is",
+  "host-tested shared code ([test-unit] with test/unit/NanoAppRefresh_test.cpp); the shared menus",
+  "reach the runner only through the Apps seam (refreshImageApps, waitWhileAppRefreshes)."
+ ],
+ "decisions": {
+  "NanoMenuAppRefresh.cpp": {
+   "section": "firmware",
+   "reason": "owner54-7's runner: `pm install -r` of the image's apps.list builds at the home (the firmware's Apps seam calls it); Linux updates every program with the A/B image"
+  },
+  "NanoAppRefresh.cpp": {
+   "section": "firmware",
+   "reason": "owner54-7's logic (pure: apps.list, `pm path`, `pm install -r` through its Env), reached only by NanoMenuAppRefresh.cpp; host-tested in [test-unit], so its /system/bin/pm literals stay out of Linux's [core]"
+  }
+ }
+}

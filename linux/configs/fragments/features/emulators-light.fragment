@@ -6,9 +6,9 @@
 # that only duplicate a standalone already in the image (flycast and
 # mupen64plus_next; the Flycast and Mupen64Plus standalones are the
 # defaults, cores-extra.fragment). yabasanshiro is out too: Saturn comes
-# from the YabaSanshiro 2 standalone (#119). melondsds is the interim DS
-# default until SeedlessDS (plan item 17); DraStic is not shipped (no grant
-# to redistribute it).
+# from the YabaSanshiro 2 standalone (#119). melondsds is a DS pick beside
+# SeedlessDS, the default (seedlessds.fragment); DraStic is not shipped (no
+# grant to redistribute it).
 BR2_PACKAGE_LIBRETRO_FBNEO=y
 BR2_PACKAGE_LIBRETRO_MAME2003_PLUS=y
 BR2_PACKAGE_LIBRETRO_STELLA=y

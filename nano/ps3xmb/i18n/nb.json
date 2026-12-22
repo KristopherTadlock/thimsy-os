@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Tastekartprofil %s",
  "Macros not shown": "Makroer vises ikke",
  "Joey64's controls file could not be read": "Joey64s kontrollfil kunne ikke leses",
+ "%s's settings file could not be read": "Innstillingsfilen til %s kunne ikke leses",
  "Mapping read from DraStic profile 1 (assumed)": "Tilordning lest fra DraStic-profil 1 (antatt)",
  "Mapping: %s": "Tilordning: %s",
  "No reader for %s": "Kan ikke lese innstillingene til %s",
@@ -4123,5 +4124,6 @@
  "Setting the password...": "Angir passordet...",
  "File transfer restarts: the copy in progress stops": "Filoverføringen starter på nytt: kopieringen som pågår, stopper",
  "Log in over SSH with the password or key you set, through the USB cable.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, gjennom USB-kabelen.",
- "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater."
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater.",
+ "%s Menu": "%s-meny"
 }

@@ -378,6 +378,15 @@ archive - retroarch-presets mods/retroarch-shaders
 # tarball, and the hash file written here (plus the package's
 # extra-downloads.hash lines) is the one Buildroot reads.
 archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2
+# Thimsy's shaders for the emulators (owner54-6): sharp-bilinear-simple, the same
+# files Android's mods/54-shaders.sh ships, which the retroarch package installs
+# in shaders_glsl/thimsy (and shaders_slang/thimsy) for the Linux provisioning
+# rules to select once (CU-SYNC56-7).
+archive - emulator-shaders mods/shaders/thimsy
+# Joey64's first-run writers (mods/joey64/seed.sh), shared with Android's setup
+# hook, which the joey64 package installs beside its Linux first run
+# (CU-JOEY64-LINUX-4).
+archive - joey64-seed mods/joey64
 # The assets: nano_tree.py's export (tracked files plus the fetched upstream
 # assets, decision I2), filtered through package/thimsy-data/assets.list before
 # it is packed reproducibly. Everything committed ships (OA-64 A45: no licence
