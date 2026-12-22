@@ -8,6 +8,7 @@ adds Buildroot's own utils/check-package over every recipe.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -255,6 +256,23 @@ class CommittedRecipes(unittest.TestCase):
                   "libchdr-src/deps/zlib-1.3.1/LICENSE",
                   "libchdr-src/deps/zstd-1.5.6/LICENSE"):
             self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
+        # The third-party code in yabause/src that the build compiles in is named too, with the
+        # source that carries each notice (CU-YABA8-LINUX-4).
+        for name, f in (("MIT (Musashi)", "yabause/src/musashi/readme.txt"),
+                        ("Zlib (NanoVG, fontstash)", "yabause/src/nanovg/nanovg.h"),
+                        ("Zlib (NanoVG, fontstash)", "yabause/src/nanovg/fontstash.h"),
+                        ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_image.h"),
+                        ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_truetype.h"),
+                        ("Apache-2.0 (Roboto fonts)", "thimsy-tools/linux/Roboto-LICENSE.txt"),
+                        ("MIT or public domain (JsonCpp)", "yabause/src/json/json-forwards.h"),
+                        ("MIT (crt-hyllian, NewPixie shaders)", "yabause/src/crt/README.md"),
+                        ("BSD-3-Clause (FXAA shader)", "yabause/src/shaders/FXAA_DefaultES.h"),
+                        ("(profile.c)", "yabause/src/profile.h")):
+            self.assertIn(name, v["YABASANSHIRO2_LICENSE"])
+            self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
+        roboto = (REPO / "tools/yabasanshiro2/linux/Roboto-LICENSE.txt").read_bytes().replace(b"\r\n", b"\n")
+        self.assertIn("%s  thimsy-tools/linux/Roboto-LICENSE.txt\n" % hashlib.sha256(roboto).hexdigest(),
+                      (d / "extra-downloads.hash").read_text(encoding="utf-8"))
         mk = (d / "yabasanshiro2.mk").read_text(encoding="utf-8")
         self.assertIn("patches/series", mk)
         # Series entries are run, so the hook validates each name the

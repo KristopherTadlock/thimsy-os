@@ -28,11 +28,28 @@ YABASANSHIRO2_SOURCE = yabasanshiro-src-$(YABASANSHIRO2_VERSION).tar.gz
 YABASANSHIRO2_SITE = https://d1t36rsydvwkyk.cloudfront.net
 # libchdr is linked in (below), with the lzma, zlib and zstd copies it
 # vendors under deps/; their licence texts are in the libchdr-src tree
-# the hook unpacks, hashed in extra-downloads.hash.
-YABASANSHIRO2_LICENSE = GPL-2.0+ (YabaSanshiro 2, the Thimsy fork and Linux frontend), BSD-3-Clause (libchdr), BSD-3-Clause (zstd, in libchdr), Zlib (zlib, in libchdr), public domain (LZMA SDK, in libchdr)
+# the hook unpacks. The rest is third-party code in the project's own
+# yabause/src that this build compiles in, read in the 1.20.55 tarball
+# (CU-YABA8-LINUX-4). It has no licence files of its own, so the files
+# named are the sources that carry the notices: Musashi's readme,
+# crt/README.md (the CRT shaders' three notices), and headers for the
+# others. The Roboto fonts are byte arrays whose name table says
+# Apache-2.0; the text is the frontend's Roboto-LICENSE.txt. Hashes in
+# extra-downloads.hash.
+YABASANSHIRO2_LICENSE = GPL-2.0+ (YabaSanshiro 2, the Thimsy fork and Linux frontend), \
+	BSD-3-Clause (libchdr), BSD-3-Clause (zstd, in libchdr), Zlib (zlib, in libchdr), public domain (LZMA SDK, in libchdr), \
+	MIT (Musashi), Zlib (NanoVG, fontstash), public domain (stb_image, stb_truetype, in NanoVG), \
+	Apache-2.0 (Roboto fonts), MIT or public domain (JsonCpp), \
+	MIT (crt-hyllian, NewPixie shaders), public domain (crt-lottes shader), BSD-3-Clause (FXAA shader), \
+	public domain (SH-2 disassembler and assembler), free to use and redistribute (profile.c)
 YABASANSHIRO2_LICENSE_FILES = LICENSE yabause/COPYING.txt \
 	libchdr-src/LICENSE.txt libchdr-src/deps/lzma-24.05/LICENSE \
-	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE
+	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE \
+	yabause/src/musashi/readme.txt yabause/src/nanovg/nanovg.h \
+	yabause/src/nanovg/fontstash.h yabause/src/nanovg/stb_image.h \
+	yabause/src/nanovg/stb_truetype.h thimsy-tools/linux/Roboto-LICENSE.txt \
+	yabause/src/json/json-forwards.h yabause/src/crt/README.md \
+	yabause/src/shaders/FXAA_DefaultES.h yabause/src/profile.h
 # SDL through its sdl2 pkg-config module: Thimsy's SDL2, or sdl2-compat
 # on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
 # host-python3: ten of the fork's twelve patch scripts run python3 -I
