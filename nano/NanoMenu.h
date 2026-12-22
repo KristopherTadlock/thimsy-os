@@ -1578,13 +1578,13 @@ private:
     GLuint mShaderProgram;
     GLint  mLocPosition;
     GLint  mLocColor;
-    GLint  mLocRotation; // DRM orientation rotation
+    GLint  mLocRotation = -1; // DRM orientation rotation
 
     // Batched particle shader (per-vertex color)
     GLuint mParticleProgram;
     GLint  mParticleLocPosition;
     GLint  mParticleLocColor;
-    GLint  mParticleLocRotation;
+    GLint  mParticleLocRotation = -1;
 
     // Fullscreen effect shader
     GLuint mFxProgram;
@@ -1592,18 +1592,18 @@ private:
     GLint  mFxLocTime;
     GLint  mFxLocResolution;
     GLint  mFxLocEffect;
-    GLint  mFxLocRotation;
-    GLint  mFxLocCoordSwap;
+    GLint  mFxLocRotation = -1;
+    GLint  mFxLocCoordSwap = -1;
     GLint  mFxLocYFlip;
     GLint  mFxLocXFlip;
 
     // XMB background shader (PS3-style volumetric ribbons, 60fps)
-    GLuint mXmbProgram;
-    GLint  mXmbLocPosition;
-    GLint  mXmbLocTime;
-    GLint  mXmbLocResolution;
-    GLint  mXmbLocRotation;
-    GLint  mXmbLocCoordSwap;
+    GLuint mXmbProgram = 0;
+    GLint  mXmbLocPosition = -1;
+    GLint  mXmbLocTime = -1;
+    GLint  mXmbLocResolution = -1;
+    GLint  mXmbLocRotation = -1;
+    GLint  mXmbLocCoordSwap = -1;
     GLint  mXmbLocYFlip;
     GLint  mXmbLocXFlip;
 
@@ -5014,7 +5014,7 @@ private:
     njson::Value mEsdeKeptSystems;      // the card's systems Nano does not use, written back as they were
     std::string mEsdeKeptFor;           // ... for that ES-DE folder
     bool mEsdeKeptLoaded = false;
-    void esdeKeptSystemsSave();
+    bool esdeKeptSystemsSave();   // false: not on disk
     bool mEsdeAdoptLater = false;       // a save found the card's systems changed elsewhere: read them
     std::string mEsdeStagingRomDir;     // a move to the card is staging: ES-DE's ROM folder there
     struct EsdeRoots { int64_t first = 0; std::string sig; std::vector<std::string> second; };
@@ -7002,7 +7002,7 @@ private:
     // with the raw string and the overlay closes. Reusing mOskActive so the
     // existing render path still handles dismissal + keyboard grid.
     bool mOskPasswordMode;
-    bool mOskPlaintext;
+    bool mOskPlaintext = false;
     std::string mOskPasswordPrompt;
     std::function<void(const std::string&)> mOskPasswordCallback;
     // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
@@ -7042,7 +7042,7 @@ private:
                        float saturation, float brightness, float cornerRadius = 0.0f,
                        const float* gradEnd = nullptr, bool gradHoriz = true,
                        bool flipH = false, bool flipV = false);
-    GLuint mIconTextures[21]; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
+    GLuint mIconTextures[21] = {}; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
 
     // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
     // external code reads/writes directly; all new runtime state is in mOsk.
@@ -7213,7 +7213,7 @@ private:
     GLint  mTextLocTexCoord;
     GLint  mTextLocColor;
     GLint  mTextLocTexture;
-    GLint  mTextLocRotation;
+    GLint  mTextLocRotation = -1;
     GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
     GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
     // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
@@ -7234,29 +7234,29 @@ private:
     float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
 
     // Rounded-rect shader (OSK keys)
-    GLuint mRoundProgram;
-    GLint  mRoundLocPosition;
-    GLint  mRoundLocLocal;
-    GLint  mRoundLocRotation;
-    GLint  mRoundLocHalf;
-    GLint  mRoundLocRadius;
+    GLuint mRoundProgram = 0;
+    GLint  mRoundLocPosition = -1;
+    GLint  mRoundLocLocal = -1;
+    GLint  mRoundLocRotation = -1;
+    GLint  mRoundLocHalf = -1;
+    GLint  mRoundLocRadius = -1;
     GLint  mRoundLocInset = -1;
-    GLint  mRoundLocColor;
+    GLint  mRoundLocColor = -1;
     // Frosted-glass shader (OSK panel) + framebuffer snapshot texture
-    GLuint mGlassProgram;
-    GLint  mGlassLocPosition;
-    GLint  mGlassLocLocal;
-    GLint  mGlassLocTexCoord;
-    GLint  mGlassLocRotation;
-    GLint  mGlassLocHalf;
-    GLint  mGlassLocRadius;
-    GLint  mGlassLocTexture;
-    GLint  mGlassLocTexel;
-    GLint  mGlassLocTint;
-    GLint  mGlassLocAlpha;
-    GLint  mGlassLocTonemap;
-    GLuint mGlassTex;
-    int    mGlassTexW, mGlassTexH;
+    GLuint mGlassProgram = 0;
+    GLint  mGlassLocPosition = -1;
+    GLint  mGlassLocLocal = -1;
+    GLint  mGlassLocTexCoord = -1;
+    GLint  mGlassLocRotation = -1;
+    GLint  mGlassLocHalf = -1;
+    GLint  mGlassLocRadius = -1;
+    GLint  mGlassLocTexture = -1;
+    GLint  mGlassLocTexel = -1;
+    GLint  mGlassLocTint = -1;
+    GLint  mGlassLocAlpha = -1;
+    GLint  mGlassLocTonemap = -1;
+    GLuint mGlassTex = 0;
+    int    mGlassTexW = 0, mGlassTexH = 0;
     // Dual-Kawase downsample blur for the frosted panel: render the full-res
     // capture down through box-filter passes into progressively smaller FBO
     // textures, then upsample with a tent filter in the panel pass. Every source
