@@ -807,6 +807,7 @@
     "nano:NanoTsDemux.h",
     "nano:NanoUsbGuard.h",
     "nano:NanoWifiResult.h",
+    "nano:NanoWorkerExit.h",
     "nano:NanoWriteBuffer.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Thread.h",
@@ -6857,6 +6858,12 @@
     "nano:NanoWifiResult.h"
    ]
   },
+  "test/unit/NanoWorkerExit_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWorkerExit.h"
+   ]
+  },
   "test/unit/NanoWriteBufferCap_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10885,6 +10892,12 @@
    "needs": {}
   },
   "test/unit/NanoWifiResult_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWorkerExit_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

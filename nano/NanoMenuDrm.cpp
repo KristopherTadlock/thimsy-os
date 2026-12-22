@@ -2170,7 +2170,9 @@ struct FlipJob {
 static bool sFlipSecSkipped = false; static int sFlipSecSlot = -1;   // flip thread -> main thread (under sFlipMu)
 static uint32_t sFlipSecSkips = 0; static bool sFlipSplitOff = false;
 static std::mutex sFlipMu;
-static std::condition_variable sFlipCv;
+// Never destroyed: the detached flip thread waits on it until the process has ended, and glibc's
+// destructor would wait for that thread at exit.
+static std::condition_variable& sFlipCv = *new std::condition_variable;
 static bool sFlipBusy = false, sFlipThreadStarted = false;
 static FlipJob sFlipJob;
 static int sFlipResult = 0, sFlipErrno = 0;

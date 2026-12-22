@@ -1,3 +1,1070 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
+index cecc918f549..57caef5791c 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
+@@ -25,6 +25,7 @@
+ #include <thread>
+ #include <fcntl.h>
+ #include <unistd.h>
++#include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <poll.h>
+ #include <string.h>
+@@ -52,6 +53,7 @@
+ 
+ // Include NanoMenuDrm.h BEFORE arm_neon.h so GAMMAOS_NANO_HAVE_NEON is defined
+ #include "NanoMenuDrm.h"
++#include "NanoCanvasTurn.h"
+ 
+ #if GAMMAOS_NANO_HAVE_NEON
+ #include <arm_neon.h>
+@@ -67,6 +69,8 @@ int sDrmFd = -1;
+ std::vector<DrmDisplay> sDrmDisplays;
+ bool sDrmActive = false;
+ int sDrmRotationDeg = 0;
++int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
++int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
+ bool sDrmZeroCopy = false;
+ bool sDrmGlRotation = false;
+ bool sDrmYFlipForPrime = false;
+@@ -83,6 +87,7 @@ int sPendingFlipEvents = 0;
+ uint32_t sDrmSeamRotCrtc = 0;
+ int sDrmSecondaryRotDeg = 0;       // mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
+ int sDrmVp1DisplayIdx = -1;        // index in sDrmDisplays of the panel on VOP video port 1, -1 if none
++                                   // (both: of the port the platform's mount-turn hook names, where it names another)
+ bool sDrmPrimaryTurned = false;    // nano home: the primary ring's panel is the turned (port 1) one
+ bool sDrmSecondaryTurned = false;  // nano home: the secondary ring's panel is the turned one
+ 
+@@ -219,6 +224,8 @@ void drmResolveTurnedTargets(int idx) {
+ }
+ 
+ int drmPanelMountRotationDeg(int port) {
++    // The platform's (DUAL-PANEL): it names any port's turn itself, port 0's included.
++    if (sDrmPanelMountTurnHook) return port >= 0 ? sDrmPanelMountTurnHook(port) : 0;
+     if (port <= 0) return 0;   // port 0 is SurfaceFlinger's primary: ro.surface_flinger.primary_display_orientation
+     auto toDeg = [](const char* s) -> int {
+         if (!strcmp(s, "ORIENTATION_90")  || !strcmp(s, "90"))  return 90;
+@@ -359,6 +366,20 @@ int sRingPrimedCount = 0;
+ int sDrmPrimaryIdx = 0;
+ int64_t sDrmRescanDeadlineNs = 0;
+ 
++// The platform's output (NanoMenuDrm.h; DISP-OUT). The firmware leaves all three as they are here.
++bool sDrmPlatformOutput = false;
++uint32_t sDrmOutputConnector = 0;
++int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count) = nullptr;
++// The platform's panel refresh pick and frame hook (NanoMenuDrm.h; DISPLAY-2). The firmware leaves
++// both null, so its splash and its presents are as before.
++int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
++                         const struct drm_mode_modeinfo* current) = nullptr;
++void (*sDrmPlatformFrameHook)() = nullptr;
++void (*sDrmPlatformStopHook)() = nullptr;
++int (*sDrmPanelMainPortHook)() = nullptr;
++int (*sDrmPanelMountTurnHook)(int port) = nullptr;
++void (*sDrmDisplaysChangedHook)() = nullptr;
++
+ // ---------------------------------------------------------------------------
+ // EGL setup
+ // ---------------------------------------------------------------------------
+@@ -427,13 +448,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+     create.width = w; create.height = h; create.bpp = 32;
+     if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) return false;
+ 
++    struct drm_gem_close gc = {};
++    gc.handle = create.handle;
+     struct drm_mode_map_dumb mapReq = {};
+     mapReq.handle = create.handle;
+-    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mapReq) != 0) return false;
++    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mapReq) != 0) {
++        ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); return false;
++    }
+ 
+     void* mapped = mmap(nullptr, create.size, PROT_READ | PROT_WRITE,
+                        MAP_SHARED, fd, mapReq.offset);
+-    if (mapped == MAP_FAILED) return false;
++    if (mapped == MAP_FAILED) {
++        ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); return false;
++    }
+ 
+     // Fill with dark background so the display isn't garbage on first scanout
+     uint32_t* px = (uint32_t*)mapped;
+@@ -444,7 +471,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+     fbCmd.pitch = create.pitch; fbCmd.bpp = 32; fbCmd.depth = 24;
+     fbCmd.handle = create.handle;
+     if (ioctl(fd, DRM_IOCTL_MODE_ADDFB, &fbCmd) != 0) {
+-        munmap(mapped, create.size); return false;
++        munmap(mapped, create.size); ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); return false;
+     }
+     out->handle = create.handle;
+     out->fbId = fbCmd.fb_id;
+@@ -600,6 +627,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
+     return ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
+ }
+ 
++// Whether a connector is DisplayPort or HDMI, and the encoder driving it. Asks for one mode so the
++// kernel does not probe the connector (an EDID read) as it does when asked for none.
++static bool drmConnectorExternal(int fd, uint32_t connId, uint32_t* encoderId) {
++    struct drm_mode_modeinfo mode;
++    struct drm_mode_get_connector conn = {};
++    conn.connector_id = connId;
++    conn.count_modes = 1;
++    conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0) return false;
++    if (encoderId) *encoderId = conn.encoder_id;
++    return conn.connector_type == DRM_MODE_CONNECTOR_DisplayPort ||
++           conn.connector_type == DRM_MODE_CONNECTOR_HDMIA ||
++           conn.connector_type == DRM_MODE_CONNECTOR_HDMIB;
++}
++
++// The card's connector and CRTC ids.
++static bool drmResources(int fd, std::vector<uint32_t>* conns, std::vector<uint32_t>* crtcs) {
++    struct drm_mode_card_res res = {};
++    if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0) return false;
++    conns->resize(res.count_connectors);
++    crtcs->resize(res.count_crtcs);
++    struct drm_mode_card_res res2 = {};
++    res2.count_connectors = res.count_connectors;
++    res2.connector_id_ptr = (uint64_t)(uintptr_t)conns->data();
++    res2.count_crtcs = res.count_crtcs;
++    res2.crtc_id_ptr = (uint64_t)(uintptr_t)crtcs->data();
++    if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res2) != 0) return false;
++    conns->resize(std::min(res.count_connectors, res2.count_connectors));
++    crtcs->resize(std::min(res.count_crtcs, res2.count_crtcs));
++    return true;
++}
++
++// The connector driving this CRTC, 0 if none; *external says whether it is DisplayPort or HDMI.
++static uint32_t drmCrtcConnector(int fd, uint32_t crtcId, bool* external) {
++    std::vector<uint32_t> conns, crtcs;
++    if (!drmResources(fd, &conns, &crtcs)) return 0;
++    for (uint32_t connId : conns) {
++        uint32_t encoderId = 0;
++        const bool ext = drmConnectorExternal(fd, connId, &encoderId);
++        if (encoderId == 0) continue;
++        struct drm_mode_get_encoder enc = {};
++        enc.encoder_id = encoderId;
++        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id == crtcId) {
++            *external = ext;
++            return connId;
++        }
++    }
++    return 0;
++}
++
++// Built-in panel connectors that could light this unlit CRTC, best first: not DisplayPort or HDMI,
++// with an encoder that lists the CRTC, and not driven by another CRTC. A panel the callers pair (by
++// index) with another CRTC it can drive is left for that CRTC unless this one has no other. The
++// caller's connector leads, and may also be taken from a CRTC Nano has not added (lit by the
++// bootloader), as when it was used alone, so panels keep their order, but only while a free panel
++// can still light that CRTC. Ahead of all that, a choice that leaves the callers' other unlit CRTC
++// a panel comes first. Others already known to be disconnected are skipped; whether a candidate is
++// connected is left to the probe that reads its modes.
++static std::vector<uint32_t> drmPanelConnectorsFor(int fd, uint32_t crtcId, uint32_t preferred) {
++    std::vector<uint32_t> out;
++    std::vector<uint32_t> conns, crtcs;
++    if (!drmResources(fd, &conns, &crtcs)) return out;
++    auto bitOf = [&](uint32_t id) -> uint32_t {
++        const size_t i = std::find(crtcs.begin(), crtcs.end(), id) - crtcs.begin();
++        return i < crtcs.size() && i < 32 ? 1u << i : 0;
++    };
++    const uint32_t crtcBit = bitOf(crtcId);
++    if (!crtcBit) return out;
++
++    struct Panel { uint32_t id, mask, drivenBy, connection; };
++    std::vector<Panel> panels;
++    for (uint32_t connId : conns) {
++        uint32_t current = 0;
++        if (drmConnectorExternal(fd, connId, &current)) continue;
++        Panel p = {connId, 0, 0, 0};
++        if (current != 0) {
++            struct drm_mode_get_encoder enc = {};
++            enc.encoder_id = current;
++            if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id != crtcId)
++                p.drivenBy = enc.crtc_id;
++        }
++        struct drm_mode_modeinfo mode;
++        struct drm_mode_get_connector conn = {};
++        conn.connector_id = connId;
++        conn.count_modes = 1;   // no probe, as in drmConnectorExternal
++        conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
++        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_encoders == 0) continue;
++        p.connection = conn.connection;
++        std::vector<uint32_t> encoders(conn.count_encoders);
++        struct drm_mode_get_connector conn2 = {};
++        conn2.connector_id = connId;
++        conn2.count_modes = 1;
++        conn2.modes_ptr = (uint64_t)(uintptr_t)&mode;
++        conn2.count_encoders = conn.count_encoders;
++        conn2.encoders_ptr = (uint64_t)(uintptr_t)encoders.data();
++        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0) continue;
++        encoders.resize(std::min(conn.count_encoders, conn2.count_encoders));
++        for (uint32_t encoderId : encoders) {
++            struct drm_mode_get_encoder enc = {};
++            enc.encoder_id = encoderId;
++            if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) p.mask |= enc.possible_crtcs;
++        }
++        panels.push_back(p);
++    }
++    auto panelOf = [&](uint32_t id) {
++        return std::find_if(panels.begin(), panels.end(), [&](const Panel& p) { return p.id == id; });
++    };
++    // The callers pair connectors[c] with crtcs[c] for the first two CRTCs; a CRTC Nano has added
++    // or that a panel already drives is not waiting for its pair.
++    auto taken = [&](uint32_t crtc) {
++        return std::any_of(sDrmDisplays.begin(), sDrmDisplays.end(),
++                           [&](const DrmDisplay& d) { return d.crtcId == crtc; }) ||
++               std::any_of(panels.begin(), panels.end(),
++                           [&](const Panel& p) { return p.drivenBy == crtc; });
++    };
++    auto reserved = [&](uint32_t id) {
++        for (size_t c = 0; c < 2 && c < crtcs.size() && c < conns.size(); c++) {
++            if (crtcs[c] == crtcId || conns[c] != id || taken(crtcs[c])) continue;
++            const auto p = panelOf(id);
++            if (p != panels.end() && (p->mask & (1u << c))) return true;
++        }
++        return false;
++    };
++
++    const auto pref = panelOf(preferred);
++    if (pref != panels.end() && (pref->mask & crtcBit)) {
++        if (!pref->drivenBy) {
++            out.push_back(pref->id);
++        } else {
++            // Lit on a CRTC Nano has not added: taken only if another free panel fits that CRTC.
++            const bool ours = std::any_of(sDrmDisplays.begin(), sDrmDisplays.end(),
++                                          [&](const DrmDisplay& d) { return d.crtcId == pref->drivenBy; });
++            const uint32_t theirBit = bitOf(pref->drivenBy);
++            const bool replaceable = std::any_of(panels.begin(), panels.end(), [&](const Panel& q) {
++                return q.id != pref->id && !q.drivenBy && (q.mask & theirBit) &&
++                       q.connection != 2 /* disconnected */;
++            });
++            if (!ours && replaceable) out.push_back(pref->id);
++        }
++    }
++    std::vector<uint32_t> others;   // paired with another CRTC: only when this CRTC has nothing else
++    for (const Panel& p : panels) {
++        if (p.id == preferred || p.drivenBy || !(p.mask & crtcBit) ||
++            p.connection == 2 /* disconnected */)
++            continue;
++        (reserved(p.id) ? others : out).push_back(p.id);
++    }
++    if (out.empty()) out = others;
++
++    // The other of the callers' two CRTCs, still waiting for a panel: a choice that leaves it one
++    // goes first, so both light when some assignment lights both.
++    for (size_t j = 0; j < 2 && j < crtcs.size(); j++) {
++        if (crtcs[j] == crtcId || taken(crtcs[j])) continue;
++        const uint32_t pairOfJ = j < conns.size() ? conns[j] : 0;
++        auto leavesJ = [&](uint32_t chosen) {
++            return std::any_of(panels.begin(), panels.end(), [&](const Panel& q) {
++                return q.id != chosen && !q.drivenBy && (q.mask & (1u << j)) &&
++                       (q.connection != 2 || q.id == pairOfJ);
++            });
++        };
++        std::stable_partition(out.begin(), out.end(), leavesJ);
++    }
++    return out;
++}
++
++// A connected connector's preferred mode, probing it.
++static bool drmConnectorMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode) {
++    struct drm_mode_get_connector conn = {};
++    conn.connector_id = connId;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0 ||
++        conn.connection != 1 /* connected */)
++        return false;
++    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
++    struct drm_mode_get_connector conn2 = {};
++    conn2.connector_id = connId;
++    conn2.count_modes = conn.count_modes;
++    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0) return false;
++    *mode = modes[0];   // first mode is preferred
++    return true;
++}
++
++// The platform output's mode (NanoMenuDrm.h; DISP-OUT), probing the connector (an EDID read): the
++// platform's pick from its list (sDrmOutputModePick), else the mode it marks preferred, else its
++// first. False when it is not connected or lists no mode.
++static bool drmOutputMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode) {
++    struct drm_mode_get_connector conn = {};
++    conn.connector_id = connId;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0 ||
++        conn.connection != 1 /* connected */)
++        return false;
++    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
++    struct drm_mode_get_connector conn2 = {};
++    conn2.connector_id = connId;
++    conn2.count_modes = conn.count_modes;
++    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
++    // More modes than room (the list grew between the calls): the kernel copied none.
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
++        conn2.count_modes > conn.count_modes)
++        return false;
++    const int n = (int)conn2.count_modes;
++    int pick = sDrmOutputModePick ? sDrmOutputModePick(modes.data(), n) : -1;
++    if (pick < 0 || pick >= n) {
++        pick = 0;
++        for (int i = 0; i < n; i++) {
++            if (modes[i].type & DRM_MODE_TYPE_PREFERRED) {
++                pick = i;
++                break;
++            }
++        }
++    }
++    *mode = modes[pick];
++    return true;
++}
++
++// The platform's refresh lock on a panel (NanoMenuDrm.h, sDrmPanelModePick; DISPLAY-2, S-25b; never
++// on the firmware): the connector's modes (a probe, made only while the platform asks for a lock)
++// go to the platform's pick with the mode about to be lit, and its choice replaces that mode. The
++// mode stays as it is when the connector cannot be read or the pick finds nothing.
++static void drmPlatformPanelMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode, const char* stage) {
++    if (!sDrmPanelModePick || connId == 0) return;
++    struct drm_mode_get_connector conn = {};
++    conn.connector_id = connId;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0) return;
++    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
++    struct drm_mode_get_connector conn2 = {};
++    conn2.connector_id = connId;
++    conn2.count_modes = conn.count_modes;
++    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
++        conn2.count_modes > conn.count_modes)
++        return;
++    const int n = (int)conn2.count_modes;
++    const int pick = sDrmPanelModePick(modes.data(), n, mode);
++    if (pick < 0 || pick >= n) return;
++    if (memcmp(&modes[pick], mode, sizeof(*mode)) == 0) return;
++    ALOGW("NanoMenu DRM %s: connector %u locked to %ux%u@%u (was %ux%u@%u)", stage, connId,
++          modes[pick].hdisplay, modes[pick].vdisplay, modes[pick].vrefresh, mode->hdisplay, mode->vdisplay,
++          mode->vrefresh);
++    *mode = modes[pick];
++}
++
++static void drmFreeDumbBuffer(int fd, DrmBuffer& b) {
++    ioctl(fd, DRM_IOCTL_MODE_RMFB, &b.fbId);
++    munmap(b.mapped, b.size);
++    struct drm_gem_close gc = {};
++    gc.handle = b.handle;
++    ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc);
++}
++
+ // Try to bring up a single DRM CRTC with the given connector. Returns true
+ // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
+ // valid (display not ready), returns false immediately -- caller can retry
+@@ -609,55 +886,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+     crtc.crtc_id = crtcId;
+     ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
+ 
+-    // If CRTC has no active mode (e.g. early boot before cont_splash is
+-    // read by the driver), try getting the preferred mode from the connector.
+-    if (!crtc.mode_valid && connId != 0) {
+-        struct drm_mode_get_connector conn = {};
+-        conn.connector_id = connId;
+-        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) == 0 &&
+-            conn.count_modes > 0 && conn.connection == 1 /* connected */) {
+-            std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
+-            struct drm_mode_get_connector conn2 = {};
+-            conn2.connector_id = connId;
+-            conn2.count_modes = conn.count_modes;
+-            conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
+-            if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) == 0 &&
+-                conn2.count_modes > 0) {
+-                crtc.mode = modes[0]; // first mode is preferred
+-                crtc.mode_valid = 1;
+-                ALOGW("NanoMenu DRM %s: CRTC %u had no mode, using connector %u "
+-                      "preferred mode %ux%u", stage, crtcId, connId,
+-                      modes[0].hdisplay, modes[0].vdisplay);
+-            }
++    // External monitors (DisplayPort / HDMI) are Android's, not panels: a lit CRTC one of them
++    // drives is left alone, and an unlit one is lit from a panel connector that can drive it, never
++    // a monitor's. Either uses the connector that really goes with it, not just the caller's pairing.
++    // The one exception is the output a platform names (sDrmOutputConnector, DISP-OUT; never on the
++    // firmware), and only on its own call (stage "output", drmSplashOnOutput): it is modeset afresh at
++    // its own mode, whatever the CRTC showed. The panel fallback and the rescans pair CRTCs with
++    // connectors by index, so a pairing that happens to name the output takes the paths above.
++    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector &&
++        strcmp(stage, "output") == 0) {
++        if (!drmOutputMode(fd, connId, &crtc.mode)) {
++            ALOGW("NanoMenu DRM %s: output connector %u is not connected or has no mode", stage, connId);
++            return false;
++        }
++        crtc.mode_valid = 1;
++        ALOGW("NanoMenu DRM %s: output connector %u on CRTC %u at %ux%u@%u", stage, connId, crtcId,
++              crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh);
++    } else if (crtc.mode_valid) {
++        bool external = false;
++        const uint32_t driving = drmCrtcConnector(fd, crtcId, &external);
++        if (external) return false;
++        if (driving) connId = driving;
++    } else {
++        // No active mode (e.g. early boot before cont_splash is read by the driver): the first
++        // candidate panel that probes connected lends its preferred mode.
++        const std::vector<uint32_t> candidates = drmPanelConnectorsFor(fd, crtcId, connId);
++        for (uint32_t candidate : candidates) {
++            if (!drmConnectorMode(fd, candidate, &crtc.mode)) continue;
++            connId = candidate;
++            crtc.mode_valid = 1;
++            ALOGW("NanoMenu DRM %s: CRTC %u had no mode, using connector %u "
++                  "preferred mode %ux%u", stage, crtcId, connId,
++                  crtc.mode.hdisplay, crtc.mode.vdisplay);
++            break;
+         }
+     }
+ 
+     if (!crtc.mode_valid) return false;
+ 
++    // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
++    // call: its pick (sDrmOutputModePick) has the lock already. The mode before the pick is kept: a
++    // locked mode the driver refuses falls back to it below (same size, so the same buffers).
++    const struct drm_mode_modeinfo unlocked = crtc.mode;
++    if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
++        drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
++
+     uint32_t w = crtc.mode.hdisplay, h = crtc.mode.vdisplay;
+     DrmBuffer buf0, buf1;
+     if (!drmCreateDumbBuffer(fd, w, h, &buf0)) return false;
+     if (!drmCreateDumbBuffer(fd, w, h, &buf1)) {
+-        munmap(buf0.mapped, buf0.size);
++        drmFreeDumbBuffer(fd, buf0);
+         return false;
+     }
+ 
+     crtc.fb_id = buf0.fbId;
+     crtc.set_connectors_ptr = (uint64_t)(uintptr_t)&connId;
+     crtc.count_connectors = 1;
+-    int ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+-    int setcrtc_errno = errno;
+-
+-    // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
+-    // atomic modeset (shared helper, also used by the wake recommit).
+-    if (ret != 0 && setcrtc_errno == EINVAL) {
+-        ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
+-                                       buf0.fbId, w, h);
++    int ret = 0;
++    int setcrtc_errno = 0;
++    // Twice at most: the second time only when the refresh lock changed the mode and the driver
++    // refused it; the panel is then lit at the mode it had (CU-DISPLAY-2-9).
++    for (int attempt = 0; attempt < 2; ++attempt) {
++        ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+         setcrtc_errno = errno;
+-        if (ret == 0) {
+-            ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
+-                  stage);
++
++        // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
++        // atomic modeset (shared helper, also used by the wake recommit).
++        if (ret != 0 && setcrtc_errno == EINVAL) {
++            ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
++                                           buf0.fbId, w, h);
++            setcrtc_errno = errno;
++            if (ret == 0) {
++                ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
++                      stage);
++            }
+         }
++        if (ret == 0 || attempt != 0 || memcmp(&unlocked, &crtc.mode, sizeof(unlocked)) == 0) break;
++        ALOGW("NanoMenu DRM %s: connector %u refused the locked %ux%u@%u (%s); back to %ux%u@%u", stage,
++              connId, crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh, strerror(setcrtc_errno),
++              unlocked.hdisplay, unlocked.vdisplay, unlocked.vrefresh);
++        crtc.mode = unlocked;
+     }
+ 
+     int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
+@@ -674,8 +982,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+     }
+ 
+     if (ret != 0) {
+-        munmap(buf0.mapped, buf0.size);
+-        munmap(buf1.mapped, buf1.size);
++        drmFreeDumbBuffer(fd, buf0);
++        drmFreeDumbBuffer(fd, buf1);
+         return false;
+     }
+ 
+@@ -690,6 +998,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+     return true;
+ }
+ 
++// --- The platform's output (NanoMenuDrm.h; DISP-OUT). The firmware never reaches these. ----------
++
++// Turns a CRTC off: the planes still showing on it first (an atomic driver refuses to disable a CRTC
++// with a plane left on it), then the CRTC itself (no mode, no framebuffer, no connector). A refusal
++// is logged and left: the output is lit already.
++static void drmCrtcOff(int fd, uint32_t crtcId, const char* why) {
++    struct drm_mode_crtc cur = {};
++    cur.crtc_id = crtcId;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &cur) != 0 || !cur.mode_valid) return;   // off already
++    struct drm_mode_get_plane_res pres = {};
++    if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres) == 0 && pres.count_planes > 0) {
++        std::vector<uint32_t> planes(pres.count_planes);
++        struct drm_mode_get_plane_res pres2 = {};
++        pres2.count_planes = pres.count_planes;
++        pres2.plane_id_ptr = (uint64_t)(uintptr_t)planes.data();
++        if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres2) == 0) {
++            planes.resize(std::min(pres.count_planes, pres2.count_planes));
++            for (uint32_t planeId : planes) {
++                struct drm_mode_get_plane gp = {};
++                gp.plane_id = planeId;
++                if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) != 0 || gp.crtc_id != crtcId || gp.fb_id == 0)
++                    continue;
++                struct drm_mode_set_plane sp = {};
++                sp.plane_id = planeId;   // fb_id 0: the plane is turned off (a primary may refuse; SETCRTC takes it)
++                ioctl(fd, DRM_IOCTL_MODE_SETPLANE, &sp);
++            }
++        }
++    }
++    struct drm_mode_crtc off = {};
++    off.crtc_id = crtcId;   // mode_valid 0, fb_id 0, count_connectors 0: the CRTC is turned off
++    if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &off) == 0) {
++        ALOGW("NanoMenu DRM output: CRTC %u off (%s)", crtcId, why);
++    } else {
++        ALOGW("NanoMenu DRM output: could not turn CRTC %u off (%s): %s", crtcId, why, strerror(errno));
++    }
++}
++
++// The CRTC for the output connector: the one driving it now, else one its encoders can drive, an
++// unlit one first. 0 when none can. `crtcs` is the card's list, whose order possible_crtcs indexes.
++static uint32_t drmOutputCrtc(int fd, uint32_t connId, const std::vector<uint32_t>& crtcs) {
++    struct drm_mode_modeinfo mode;
++    struct drm_mode_get_connector conn = {};
++    conn.connector_id = connId;
++    conn.count_modes = 1;   // no probe, as in drmConnectorExternal
++    conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_encoders == 0) return 0;
++    if (conn.encoder_id != 0) {
++        struct drm_mode_get_encoder enc = {};
++        enc.encoder_id = conn.encoder_id;
++        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id != 0 &&
++            std::find(crtcs.begin(), crtcs.end(), enc.crtc_id) != crtcs.end())
++            return enc.crtc_id;
++    }
++    std::vector<uint32_t> encoders(conn.count_encoders);
++    struct drm_mode_get_connector conn2 = {};
++    conn2.connector_id = connId;
++    conn2.count_modes = 1;
++    conn2.modes_ptr = (uint64_t)(uintptr_t)&mode;
++    conn2.count_encoders = conn.count_encoders;
++    conn2.encoders_ptr = (uint64_t)(uintptr_t)encoders.data();
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0) return 0;
++    encoders.resize(std::min(conn.count_encoders, conn2.count_encoders));
++    uint32_t mask = 0;
++    for (uint32_t encoderId : encoders) {
++        struct drm_mode_get_encoder enc = {};
++        enc.encoder_id = encoderId;
++        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) mask |= enc.possible_crtcs;
++    }
++    uint32_t lit = 0;
++    for (size_t i = 0; i < crtcs.size() && i < 32; i++) {
++        if (!(mask & (1u << i))) continue;
++        struct drm_mode_crtc c = {};
++        c.crtc_id = crtcs[i];
++        if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &c) == 0 && !c.mode_valid) return crtcs[i];
++        if (lit == 0) lit = crtcs[i];
++    }
++    return lit;
++}
++
++// drmEarlySplash with the platform naming an output: lights it alone, then turns every other CRTC
++// off (the panel's too: Docked has the panel off). False when it cannot (no CRTC for it, not
++// connected, no mode, the modeset refused): nothing has been turned off then, and the caller lights
++// the panels as usual, so Nano is never left without a picture.
++static bool drmSplashOnOutput(int fd, const std::vector<uint32_t>& crtcs) {
++    const uint32_t crtcId = drmOutputCrtc(fd, sDrmOutputConnector, crtcs);
++    if (crtcId == 0) {
++        ALOGW("NanoMenu DRM output: no CRTC can drive connector %u", sDrmOutputConnector);
++        return false;
++    }
++    if (!drmTryAddDisplay(fd, crtcId, sDrmOutputConnector, "output")) return false;
++    for (uint32_t c : crtcs) {
++        if (c != crtcId) drmCrtcOff(fd, c, "Nano shows on the output alone");
++    }
++    return true;
++}
++
++// The platform names the panels: a CRTC an external connector still drives (Nano's docked picture
++// from before, the monitor since unplugged or the mode changed) is turned off before they light.
++static void drmExternalCrtcsOff(int fd, const std::vector<uint32_t>& crtcs) {
++    for (uint32_t c : crtcs) {
++        struct drm_mode_crtc cur = {};
++        cur.crtc_id = c;
++        if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &cur) != 0 || !cur.mode_valid) continue;
++        bool external = false;
++        drmCrtcConnector(fd, c, &external);
++        if (external) drmCrtcOff(fd, c, "the panels are Nano's output");
++    }
++}
++
++bool drmOnPlatformOutput() {
++    if (!sDrmPlatformOutput || sDrmOutputConnector == 0 || !sDrmActive || sDrmDisplays.empty()) return false;
++    int idx = sDrmPrimaryIdx;
++    if (idx < 0 || idx >= (int)sDrmDisplays.size()) idx = 0;
++    return sDrmDisplays[idx].connId == sDrmOutputConnector;
++}
++
+ // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
+ // periodically from the main loop so a slow-to-come-up display can be
+ // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
+@@ -727,6 +1151,7 @@ void drmRescanDisplays() {
+         if (drmTryAddDisplay(sDrmFd, crtcs[c], connId, "rescan")) {
+             ALOGW("NanoMenu DRM rescan: brought up late CRTC %u (now %zu displays)",
+                   crtcs[c], sDrmDisplays.size());
++            if (sDrmDisplaysChangedHook) sDrmDisplaysChangedHook();
+             // A new display came up. We don't re-allocate the secondary AHB
+             // here because the GL context for AHB allocation lives on the
+             // render thread and drmRescanDisplays is called from the main
+@@ -777,6 +1202,31 @@ void drmReleaseEarly() {
+           "falling back to SurfaceFlinger window-surface path");
+ }
+ 
++static int drmCrtcIndex(int fd, uint32_t crtcId);   // below (drmSetupZeroCopy's)
++
++// GammaOS: Read user-requested flip props. Some panels scan out mirrored
++// relative to the logical image and need a software correction that
++// SurfaceFlinger's install-orientation string can't express. These props
++// are applied on top of sDrmRotationDeg in initShaders() (the home) and in
++// nanoSetCanvasTurn() (the overlay's canvas over a game, which starts no
++// splash: Linux's Display calls this at its startScanout), and their state
++// is surfaced to fragment-space procedural shaders so wallpaper FX stay
++// consistent with the corrected vertex orientation.
++//   persist.gammaos.nano.drm_flip_h : 1 → mirror horizontally (left <-> right)
++//   persist.gammaos.nano.drm_flip_v : 1 → mirror vertically   (top  <-> bottom)
++void drmReadFlipProps() {
++    char flipProp[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.gammaos.nano.drm_flip_h", flipProp, "0");
++    sDrmFlipH = android::canvasturn::panelFlipOn(flipProp);
++    flipProp[0] = 0;
++    property_get("persist.gammaos.nano.drm_flip_v", flipProp, "0");
++    sDrmFlipV = android::canvasturn::panelFlipOn(flipProp);
++    if (sDrmFlipH || sDrmFlipV) {
++        ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
++              sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
++    }
++}
++
+ void drmEarlySplash(int existingFd) {
+     int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
+     int fd;
+@@ -807,7 +1257,18 @@ void drmEarlySplash(int existingFd) {
+     // Enumerate CRTCs independently -- a slow display does NOT hold back a
+     // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
+     int attempted = 0, addedCount = 0;
+-    for (uint32_t c = 0; c < numCrtcs && c < 2; c++) {
++    // A platform that names Nano's output (DISP-OUT; never the firmware): that output alone when
++    // it lights, else the panels below, with a CRTC still on a monitor turned off first.
++    bool outputLit = false;
++    if (sDrmPlatformOutput) {
++        if (sDrmOutputConnector != 0) {
++            attempted++;
++            outputLit = drmSplashOnOutput(fd, crtcs);
++            if (outputLit) addedCount++;
++        }
++        if (!outputLit) drmExternalCrtcsOff(fd, crtcs);
++    }
++    for (uint32_t c = 0; !outputLit && c < numCrtcs && c < 2; c++) {
+         attempted++;
+         uint32_t connId = (c < numConns) ? connectors[c] : 0;
+         if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
+@@ -830,6 +1291,8 @@ void drmEarlySplash(int existingFd) {
+     // This is a bounded window: if a panel hasn't come up by then, it is
+     // either broken or never going to, so we stop spending ioctls on it.
+     sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
++    // Shown on the platform's output alone: no panel is brought in late beside it.
++    if (outputLit) sDrmRescanDeadlineNs = 0;
+ 
+     // GammaOS: Read persist.gammaos.nano.primary_display to choose which
+     // enumerated CRTC receives the XMB/menu AHB. All other displays receive
+@@ -841,6 +1304,14 @@ void drmEarlySplash(int existingFd) {
+         char primaryProp[PROPERTY_VALUE_MAX] = {};
+         property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
+         int wantIdx = atoi(primaryProp);
++        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC.
++        if (sDrmPanelMainPortHook && sDrmOutputConnector == 0) {
++            const int port = sDrmPanelMainPortHook();
++            wantIdx = 0;
++            for (size_t i = 0; port >= 0 && i < sDrmDisplays.size(); i++)
++                if (drmCrtcIndex(fd, sDrmDisplays[i].crtcId) == port) wantIdx = (int)i;
++            snprintf(primaryProp, sizeof(primaryProp), "port %d", port);
++        }
+         if (wantIdx < 0 || wantIdx >= (int)sDrmDisplays.size()) {
+             wantIdx = 0;
+         }
+@@ -868,29 +1339,15 @@ void drmEarlySplash(int existingFd) {
+         }
+     }
+ 
+-    // GammaOS: Read user-requested flip props. Some panels scan out mirrored
+-    // relative to the logical image and need a software correction that
+-    // SurfaceFlinger's install-orientation string can't express. These props
+-    // are applied on top of sDrmRotationDeg in initShaders(), and their state
+-    // is surfaced to fragment-space procedural shaders so wallpaper FX stay
+-    // consistent with the corrected vertex orientation.
+-    //   persist.gammaos.nano.drm_flip_h : 1 → mirror horizontally (left <-> right)
+-    //   persist.gammaos.nano.drm_flip_v : 1 → mirror vertically   (top  <-> bottom)
+-    {
+-        char flipProp[PROPERTY_VALUE_MAX] = {};
+-        property_get("persist.gammaos.nano.drm_flip_h", flipProp, "0");
+-        sDrmFlipH = (flipProp[0] == '1' || flipProp[0] == 't' ||
+-                     flipProp[0] == 'T' || flipProp[0] == 'y' ||
+-                     flipProp[0] == 'Y');
+-        flipProp[0] = 0;
+-        property_get("persist.gammaos.nano.drm_flip_v", flipProp, "0");
+-        sDrmFlipV = (flipProp[0] == '1' || flipProp[0] == 't' ||
+-                     flipProp[0] == 'T' || flipProp[0] == 'y' ||
+-                     flipProp[0] == 'Y');
+-        if (sDrmFlipH || sDrmFlipV) {
+-            ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
+-                  sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
+-        }
++    // The panel's flip correction (drmReadFlipProps above; the overlay reads it at its startScanout).
++    drmReadFlipProps();
++
++    // The platform's output is a monitor (DISP-OUT): the install orientation and the flips correct
++    // the built-in panel, never a monitor, which is shown as it is.
++    if (outputLit) {
++        sDrmRotationDeg = 0;
++        sDrmHomeTurnDeg = 0;
++        sDrmFlipH = sDrmFlipV = false;
+     }
+ }
+ 
+@@ -898,196 +1355,6 @@ void drmEarlySplash(int existingFd) {
+ // AHB zero-copy setup
+ // ---------------------------------------------------------------------------
+ 
+-// Build an AHB-backed FBO of the given dimensions. Fills out `target` on
+-// success; leaves it zeroed and returns false on failure. Factored out so we
+-// can allocate both primary and secondary render targets from the same code.
+-bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
+-                        AhbRenderTarget* target, const char* label) {
+-    AHardwareBuffer_Desc desc = {};
+-    desc.width = w;
+-    desc.height = h;
+-    desc.layers = 1;
+-    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+-    // CPU_READ_OFTEN is required on RK3568 Mali gralloc for the AHB
+-    // to be allocated LINEAR (ABGR8888). Removing it picks an AFBC
+-    // compressed / tiled layout and DRM_IOCTL_MODE_ADDFB2 rejects
+-    // with EINVAL, breaking PRIME. COMPOSER_OVERLAY is a hint that
+-    // the buffer is for direct composition -- some gralloc impls
+-    // use it to pick a DRM-scanout-friendly (coherent, linear)
+-    // layout. Kept alongside CPU_READ so the blit fallback path
+-    // still has a CPU mapping if PRIME ever fails at runtime.
+-    desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
+-                 AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+-                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |
+-                 AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
+-    // AFBC mode (rk356x + Low Latency): drop CPU_READ_OFTEN so Mali gralloc
+-    // allocates an AFBC-compressed buffer. On RK3568 the Cluster planes (which,
+-    // unlike the Smart planes, do NOT carry the per-VP output-pipeline offset
+-    // that desyncs the two DSI panels) can ONLY scan AFBC. The DRM import below
+-    // tags the fb with the matching AFBC modifier and the flip drives Cluster.
+-    // If any of that fails we fall back to linear+Smart (drmFbId stays 0).
+-    if (sDrmAfbcMode) {
+-        desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
+-                     AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+-                     AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+-    }
+-    if (AHardwareBuffer_allocate(&desc, &target->ahb) != 0 || !target->ahb) {
+-        ALOGW("NanoMenu DRM zero-copy: AHardwareBuffer_allocate(%s) failed", label);
+-        return false;
+-    }
+-
+-    EGLClientBuffer clientBuf = sEglGetNativeClientBufferANDROID(target->ahb);
+-    if (!clientBuf) {
+-        ALOGW("NanoMenu DRM zero-copy: eglGetNativeClientBufferANDROID(%s) failed", label);
+-        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
+-        return false;
+-    }
+-
+-    EGLint imgAttrs[] = { EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE };
+-    target->eglImage = sEglCreateImageKHR(eglDpy, EGL_NO_CONTEXT,
+-                                           EGL_NATIVE_BUFFER_ANDROID, clientBuf, imgAttrs);
+-    if (target->eglImage == EGL_NO_IMAGE_KHR) {
+-        ALOGW("NanoMenu DRM zero-copy: eglCreateImageKHR(%s) failed", label);
+-        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
+-        return false;
+-    }
+-
+-    glGenTextures(1, &target->glTexture);
+-    glBindTexture(GL_TEXTURE_2D, target->glTexture);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-    sGlEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)target->eglImage);
+-    if (glGetError() != GL_NO_ERROR) {
+-        ALOGW("NanoMenu DRM zero-copy: glEGLImageTargetTexture2DOES(%s) failed", label);
+-        glDeleteTextures(1, &target->glTexture); target->glTexture = 0;
+-        sEglDestroyImageKHR(eglDpy, target->eglImage); target->eglImage = EGL_NO_IMAGE_KHR;
+-        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
+-        return false;
+-    }
+-
+-    glGenFramebuffers(1, &target->glFbo);
+-    glBindFramebuffer(GL_FRAMEBUFFER, target->glFbo);
+-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+-                           GL_TEXTURE_2D, target->glTexture, 0);
+-    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+-    if (status != GL_FRAMEBUFFER_COMPLETE) {
+-        ALOGW("NanoMenu DRM zero-copy: AHB FBO(%s) incomplete 0x%x", label, status);
+-        glDeleteFramebuffers(1, &target->glFbo); target->glFbo = 0;
+-        glDeleteTextures(1, &target->glTexture); target->glTexture = 0;
+-        sEglDestroyImageKHR(eglDpy, target->eglImage); target->eglImage = EGL_NO_IMAGE_KHR;
+-        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
+-        return false;
+-    }
+-
+-    target->w = w;
+-    target->h = h;
+-
+-    // Best-effort DRM PRIME import: try to make this AHB directly
+-    // scanout-able by the DRM panel, so drmFlipRingSlot can page flip
+-    // straight to it instead of CPU-blit'ing AHB->dumb buffer.
+-    //
+-    // Sequence: native_handle's first fd is the dma-buf for the AHB's
+-    // backing store -> PRIME_FD_TO_HANDLE in our DRM context returns
+-    // a GEM handle -> ADDFB2 with DRM_FORMAT_ABGR8888 (matches AHB's
+-    // R8G8B8A8 memory order) gives us a fb_id.
+-    //
+-    // If any step fails (driver doesn't accept foreign dma-buf imports,
+-    // or the AHB has a non-trivial gralloc layout), we leave drmFbId=0
+-    // and the flip path falls back to the blit path. So this is a
+-    // no-risk experiment.
+-    target->drmFbId = 0;
+-    target->drmGemHandle = 0;
+-    if (sDrmFd >= 0) {
+-        const native_handle_t* nh = AHardwareBuffer_getNativeHandle(target->ahb);
+-        if (nh && nh->numFds > 0) {
+-            int dmabufFd = nh->data[0];
+-            // Pull the AHB's stride (in pixels) for fb pitch.
+-            AHardwareBuffer_Desc d = {};
+-            AHardwareBuffer_describe(target->ahb, &d);
+-            uint32_t pitch = d.stride * 4;  // R8G8B8A8 = 4 bytes/px
+-
+-            // AFBC mode: the linear pitch/offset/modifier are all wrong for a
+-            // compressed buffer -- the kernel's fb size checks then reject
+-            // ADDFB2 (EINVAL). Query gralloc for the REAL modifier and plane
+-            // layout (byte stride + offset) so the import matches Mali's exact
+-            // AFBC allocation. This is what drm_hwcomposer does for SF.
+-            unsigned long long afbcMod = 0;
+-            if (sDrmAfbcMode) {
+-                using android::GraphicBufferMapper;
+-                using android::ui::PlaneLayout;
+-                auto& gm = GraphicBufferMapper::get();
+-                uint64_t realMod = 0;
+-                if (gm.getPixelFormatModifier(nh, &realMod) == android::OK &&
+-                    realMod != 0) {
+-                    afbcMod = (unsigned long long)realMod;
+-                }
+-                std::vector<PlaneLayout> layouts;
+-                if (gm.getPlaneLayouts(nh, &layouts) == android::OK &&
+-                    !layouts.empty()) {
+-                    if (layouts[0].strideInBytes > 0)
+-                        pitch = (uint32_t)layouts[0].strideInBytes;
+-                }
+-                // A prop override still wins, for A/B tuning if gralloc lies.
+-                unsigned long long ov = (unsigned long long)property_get_int64(
+-                        "sys.gammaos.drastic_nano.afbc_mod", 0);
+-                if (ov) afbcMod = ov;
+-                ALOGW("NanoMenu DRM AFBC: gralloc modifier=0x%llx pitch=%u (%s)",
+-                      afbcMod, pitch, label);
+-            }
+-
+-            struct drm_prime_handle ph = {};
+-            ph.fd = dmabufFd;
+-            ph.flags = 0;
+-            ph.handle = 0;
+-            if (ioctl(sDrmFd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) == 0
+-                && ph.handle != 0) {
+-                struct drm_mode_fb_cmd2 cmd = {};
+-                cmd.width = w;
+-                cmd.height = h;
+-                cmd.pixel_format = DRM_FORMAT_ABGR8888;
+-                cmd.flags = 0;
+-                cmd.handles[0] = ph.handle;
+-                cmd.pitches[0] = pitch;
+-                cmd.offsets[0] = 0;
+-                // AFBC mode: tag the fb with the real gralloc AFBC modifier so
+-                // the Cluster planes accept it and decode the exact layout.
+-                if (sDrmAfbcMode && afbcMod) {
+-                    cmd.flags = DRM_MODE_FB_MODIFIERS;
+-                    cmd.modifier[0] = afbcMod;
+-                }
+-                if (ioctl(sDrmFd, DRM_IOCTL_MODE_ADDFB2, &cmd) == 0
+-                    && cmd.fb_id != 0) {
+-                    target->drmFbId = cmd.fb_id;
+-                    target->drmGemHandle = ph.handle;
+-                    ALOGW("NanoMenu DRM PRIME: AHB(%s) imported as fb_id=%u "
+-                          "(gem=%u dmabuf_fd=%d pitch=%u mod=0x%llx)",
+-                          label, target->drmFbId, target->drmGemHandle,
+-                          dmabufFd, pitch, afbcMod);
+-                } else {
+-                    ALOGW("NanoMenu DRM PRIME: ADDFB2 failed for AHB(%s) "
+-                          "(errno=%d) -- will fall back to blit path",
+-                          label, errno);
+-                    // GEM handle leaks slightly; close via GEM_CLOSE
+-                    struct drm_gem_close gc = {};
+-                    gc.handle = ph.handle;
+-                    ioctl(sDrmFd, DRM_IOCTL_GEM_CLOSE, &gc);
+-                }
+-            } else {
+-                ALOGW("NanoMenu DRM PRIME: PRIME_FD_TO_HANDLE failed for "
+-                      "AHB(%s) (errno=%d) -- will fall back to blit path",
+-                      label, errno);
+-            }
+-        }
+-    }
+-
+-    ALOGW("NanoMenu DRM zero-copy: AHB(%s) ENABLED — fbo=%u tex=%u (%ux%u) drmFb=%u",
+-          label, target->glFbo, target->glTexture, w, h, target->drmFbId);
+-    return true;
+-}
+-
+ // Set up fast GPU->DRM rendering via AHardwareBuffer.
+ // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
+ // (fast, no driver format conversion) and memcpy to DRM dumb buffer.
+@@ -1167,12 +1434,20 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+         // persist.gsf.rot.1 as that display's physical orientation, and the
+         // DRM-direct producers apply the same prop here. Only 180 is supported on
+         // this path (a quarter turn would need the panel dimensions swapped).
+-        sDrmSecondaryRotDeg = drmPanelMountRotationDeg(1);
++        // The firmware's turned panel is port 1's. A platform that names the mount turn itself
++        // (sDrmPanelMountTurnHook; Linux: device.json's panels.mount_rotation, ports 0 to 3) may
++        // name another port: this path half-turns one panel, the lowest port it names.
++        // The choice is canvasturn::mountTurnedPort (NanoCanvasTurn.h), tested on the host.
++        int named = 0;
++        const int turnedPort = android::canvasturn::mountTurnedPort(sDrmPanelMountTurnHook, &named);
++        if (named > 1)
++            ALOGW("NanoMenu DRM: %d ports name a mount rotation, only port %d's is drawn", named, turnedPort);
++        sDrmSecondaryRotDeg = drmPanelMountRotationDeg(turnedPort);
+         if (sDrmSecondaryRotDeg != 0 && sDrmSecondaryRotDeg != 180)
+-            ALOGW("NanoMenu DRM: port 1 mount rotation %d not supported on the DRM path, ignoring", sDrmSecondaryRotDeg);
++            ALOGW("NanoMenu DRM: port %d mount rotation %d not supported on the DRM path, ignoring", turnedPort, sDrmSecondaryRotDeg);
+         sDrmVp1DisplayIdx = -1;
+         for (size_t i = 0; i < sDrmDisplays.size(); i++)
+-            if (drmCrtcIndex(sDrmFd, sDrmDisplays[i].crtcId) == 1) sDrmVp1DisplayIdx = (int)i;
++            if (drmCrtcIndex(sDrmFd, sDrmDisplays[i].crtcId) == turnedPort) sDrmVp1DisplayIdx = (int)i;
+         sDrmSeamRotCrtc = 0;
+         if (sDrmSecondaryRotDeg == 180 && sDrmVp1DisplayIdx >= 0)
+             sDrmSeamRotCrtc = sDrmDisplays[sDrmVp1DisplayIdx].crtcId;
+@@ -1186,8 +1461,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+             sDrmPrimaryTurned   = rot && primIsVp1  && !sDrmAfbcClient;
+             sDrmSecondaryTurned = rot && !primIsVp1 && !sDrmAfbcClient;
+             if (sDrmSecondaryRotDeg)
+-                ALOGW("NanoMenu DRM: port 1 mount rotation=%d vp1 display idx %d primary idx %d -> seamRotCrtc %u, turned primary=%d secondary=%d",
+-                      sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
++                ALOGW("NanoMenu DRM: port %d mount rotation=%d vp1 display idx %d primary idx %d -> seamRotCrtc %u, turned primary=%d secondary=%d",
++                      turnedPort, sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
+                       sDrmPrimaryTurned ? 1 : 0, sDrmSecondaryTurned ? 1 : 0);
+         }
+         if (property_get_bool("sys.gammaos.drastic_nano.phase_probe", false))
+@@ -1351,8 +1626,7 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
+     // user Display Rotation must NOT get it, or that one orientation comes out
+     // mirrored/upside-down while every other rotation is correct.
+     if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
+-    if (sDrmFlipH) { out[0] = -out[0]; out[2] = -out[2]; }
+-    if (sDrmFlipV) { out[1] = -out[1]; out[3] = -out[3]; }
++    android::canvasturn::applyPanelFlips(out, sDrmFlipH, sDrmFlipV);
+ }
+ 
+ // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
+@@ -1373,6 +1647,39 @@ void nanoSetOverlayRenderRotation(int rot) {
+     sDrmGlRotation = (rot & 3) != 0;
+ }
+ 
++// A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
++static int sCanvasTurnDeg = 0;
++static int sCanvasW = 0;
++static int sCanvasH = 0;
++
++void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
++    if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
++    const int d = android::canvasturn::normalized(deg);
++    sCanvasTurnDeg = d;
++    sCanvasW = canvasW;
++    sCanvasH = canvasH;
++    // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
++    if (!android::canvasturn::takesCanvasMatrix(d, sDrmFlipH, sDrmFlipV)) return;
++    float install[4];
++    drmBuildInstallMatrix(install, d);
++    android::canvasturn::canvasMatrix(install, sDrmRotMat);
++    sDrmGlRotation = true;
++}
++
++int nanoTargetTurnDeg() { return sDrmActive ? drmContentTurnDeg() : sCanvasTurnDeg; }
++
++bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
++
++void nanoTargetViewport(int logicalW, int logicalH) {
++    if (sDrmGlRotation && sDrmZeroCopy) {
++        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
++    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
++        glViewport(0, 0, sCanvasW, sCanvasH);
++    } else {
++        glViewport(0, 0, logicalW, logicalH);
++    }
++}
++
+ // ---------------------------------------------------------------------------
+ // Rendering helpers
+ // ---------------------------------------------------------------------------
+@@ -1863,7 +2170,9 @@ struct FlipJob {
+ static bool sFlipSecSkipped = false; static int sFlipSecSlot = -1;   // flip thread -> main thread (under sFlipMu)
+ static uint32_t sFlipSecSkips = 0; static bool sFlipSplitOff = false;
+ static std::mutex sFlipMu;
+-static std::condition_variable sFlipCv;
++// Never destroyed: the detached flip thread waits on it until the process has ended, and glibc's
++// destructor would wait for that thread at exit.
++static std::condition_variable& sFlipCv = *new std::condition_variable;
+ static bool sFlipBusy = false, sFlipThreadStarted = false;
+ static FlipJob sFlipJob;
+ static int sFlipResult = 0, sFlipErrno = 0;
+@@ -2165,6 +2474,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+         }
+     }
+ 
++    // The platform's frame hook (NanoMenuDrm.h; DISPLAY-2): here, with the last flip landed and the
++    // next commit not yet made, a blocking property commit of its own meets no flip in flight. The
++    // firmware never sets it.
++    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
++
+     // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
+     // its logical content matches what the PRIMARY CRTC is showing at
+     // the same wall-clock moment.
+@@ -2254,7 +2568,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+     const bool primeActive = (prim.drmFbId != 0) &&
+                              (!sec.ahb || sec.drmFbId != 0);
+     const bool haveSecondary = (sec.ahb != nullptr);
+-    const int blitRotation = sDrmGlRotation ? 0 : sDrmRotationDeg;
++    const int blitRotation = sDrmGlRotation ? 0 : drmContentTurnDeg();
+ 
+     // GPU fence wait. Two paths:
+     //
+@@ -3070,6 +3384,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+ 
+     int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
+ 
++    // The platform's frame hook (sDrmPlatformFrameHook; never set by the firmware), as in
++    // drmFlipRingSlot: the last legacy flip was queued a frame ago, and a blocking property commit
++    // the hook makes waits for it.
++    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
++
+     // Page flip each display
+     for (auto& d : sDrmDisplays) {
+         int idx = 1 - d.activeBuffer;
+@@ -3108,6 +3427,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+ // Stop DRM direct rendering (HWC has taken over)
+ void drmStop() {
+     if (!sDrmActive) return;
++    // The platform's stop hook (NanoMenuDrm.h; never set by the firmware): what it lit on sDrmFd goes
++    // before the rings and the card do.
++    if (sDrmPlatformStopHook) sDrmPlatformStopHook();
+     sDrmActive = false;
+     // GammaOS: release the SurfaceFlinger composition gate now that HWC
+     // owns the display again. Mirrors the set at drmEarlySplash().
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 index 599bb83a06f..350815a1a37 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
@@ -6288,10 +7355,29 @@ index 00000000000..d420efc6f9e
 +}  // namespace malisx2up
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
-index 78cc078e59c..76e90988d92 100644
+index 78cc078e59c..436c7218524 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
-@@ -208,7 +208,7 @@ void NanoMenu::nanoPublishMediaState() {
+@@ -143,7 +143,8 @@ void NanoMenu::mediaMetaWriter() {
+         MediaMetaReq req;
+         {
+             std::unique_lock<std::mutex> lk(mMediaWriteMutex);
+-            mMediaWriteCv.wait(lk, [this] { return mMediaWriteHasPending; });
++            mMediaWriteCv.wait(lk, [this] { return mWorkerExit.quitting() || mMediaWriteHasPending; });
++            if (mWorkerExit.quitting()) return;
+             req = mMediaWritePending;
+             mMediaWriteHasPending = false;
+         }
+@@ -160,7 +161,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string&
+                                    const std::string& album, const char* kind, double dur, unsigned gen) {
+     if (!mMediaWriteStarted) {
+         mMediaWriteStarted = true;
+-        std::thread(&NanoMenu::mediaMetaWriter, this).detach();
++        std::thread([this, running = mWorkerExit.enter()] { mediaMetaWriter(); }).detach();
+     }
+     {
+         std::lock_guard<std::mutex> lk(mMediaWriteMutex);
+@@ -208,7 +209,7 @@ void NanoMenu::nanoPublishMediaState() {
      // GammaOS Nano: pin the display on while the in-process video / stream player is
      // actively playing. The player has no framework window and gets no input during a
      // clip, so without this the home would idle off mid-video (PowerManagerService
@@ -10620,7 +11706,7 @@ index 8c9eff8851b..ca160446400 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp
-index f5bd39a714d..eb1c8ed70ac 100644
+index f5bd39a714d..07b742ae5e1 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp
 @@ -37,6 +37,7 @@
@@ -10689,7 +11775,26 @@ index f5bd39a714d..eb1c8ed70ac 100644
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62); it.iconR = it.iconG = it.iconB = 1.0f;
          out.items.push_back(it);
      }
-@@ -1053,6 +1060,17 @@ void NanoMenu::mpPrev() {
+@@ -945,7 +952,7 @@ void NanoMenu::resumeMusicPlayer() {
+ void NanoMenu::mpAudioCmd(MpAudioCmd cmd, double arg, const std::string& path, bool radio) {
+     if (!mMpAudioStarted) {
+         mMpAudioStarted = true;
+-        std::thread(&NanoMenu::mpAudioWorker, this).detach();
++        std::thread([this, running = mWorkerExit.enter()] { mpAudioWorker(); }).detach();
+     }
+     {
+         std::lock_guard<std::mutex> lk(mMpAudioMutex);
+@@ -968,7 +975,8 @@ void NanoMenu::mpAudioWorker() {
+         MpAudioReq req;
+         {
+             std::unique_lock<std::mutex> lk(mMpAudioMutex);
+-            mMpAudioCv.wait(lk, [this] { return !mMpAudioQueue.empty(); });
++            mMpAudioCv.wait(lk, [this] { return mWorkerExit.quitting() || !mMpAudioQueue.empty(); });
++            if (mWorkerExit.quitting()) return;
+             req = mMpAudioQueue.front();
+             mMpAudioQueue.pop_front();
+         }
+@@ -1053,6 +1061,17 @@ void NanoMenu::mpPrev() {
      mpStep(-1, false);
  }
  
@@ -10707,7 +11812,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
  void NanoMenu::musicTick() {
      // Drive the XMB Waves background morph: target the music visualizer only while the
      // player is open on the Waves visualizer (vis 0). ps3bg ramps the blend internally
-@@ -1063,7 +1081,7 @@ void NanoMenu::musicTick() {
+@@ -1063,7 +1082,7 @@ void NanoMenu::musicTick() {
      if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
      // Player ENTER/LEAVE cross-fade, 1:1 with the web (drawBG mpEnterRaw/mpChromeRaw):
      // the now-playing bar fades over ~1.0s (linear progress -> smoothstep) while the XMB
@@ -10716,7 +11821,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      // renderPs3Xmb). Enter: bar IN, chrome OUT. Leave via minimize (Circle keeps the
      // audio + queue, so the bar can fade out live): bar OUT, chrome IN. A full close
      // clears the queue and snaps to the instant branch (the bar cannot fade without the
-@@ -1118,15 +1136,7 @@ void NanoMenu::musicTick() {
+@@ -1118,15 +1137,7 @@ void NanoMenu::musicTick() {
      // gives up (openFailed); until then mpIsOpening() drives the loading spinner. This is
      // independent of mMpAdvancing/ended() (the auto-advance gate, cleared much sooner).
      if (mMpOpening && (mMusicPlayer.isPlaying() || mMusicPlayer.openFailed())) mMpOpening = false;
@@ -10733,7 +11838,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      // Internet Radio: a station the platform extractor cannot open (some Ogg/FLAC/HE-AAC raw
      // streams) would otherwise sit at a silent 0:00 - surface a clear one-shot message so the
      // user knows to try another station (Left/Right) or back out.
-@@ -1241,7 +1251,7 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1241,7 +1252,7 @@ void NanoMenu::renderMusicPlayer() {
          if (mMpIdx < 0 || mMpIdx >= (int)mMpRadioQueue.size()) return;
          const RadioStation& s = mMpRadioQueue[mMpIdx];
          radioT.title = s.name;
@@ -10742,7 +11847,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
          NanoAudioPlayer::Meta m = mMusicPlayer.meta();
          radioT.codec = m.codec;
          tp = &radioT;
-@@ -1254,7 +1264,15 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1254,7 +1265,15 @@ void NanoMenu::renderMusicPlayer() {
      const MusicTrack& t = *tp;
      float enter = mMpEnterT;
      bool panelUp = mMpCpOpen || mMpCpClosing;
@@ -10759,7 +11864,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
  
      // Canyon visualizer: drawn over the (wave) background and under the Now-Playing
      // bar, cross-faded in by mMpCanyonAlpha. The wave morph fades out as this fades
-@@ -1395,8 +1413,8 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1395,8 +1414,8 @@ void NanoMenu::renderMusicPlayer() {
      drawMpLine(t.title.c_str(), titleBaseY, titleScale, 0.95f * enter);
  
      // artist / album (70%). Internet Radio shows just the station group (no "/ album").
@@ -10770,7 +11875,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      float subScale = FSZ(19.0f * mpUi);
      drawMpLine(sub.c_str(), artistBaseY, subScale, 0.70f * enter);
  
-@@ -1430,7 +1448,7 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1430,7 +1449,7 @@ void NanoMenu::renderMusicPlayer() {
              float ts = FSZ(22.0f * mpUi);
              std::string el = mpFmtTime(cur);
              drawText(el.c_str(), clX, ps3::baselineToTopY(lineTime, ts), ts, 1.0f, 1.0f, 1.0f, 0.80f * fa);
@@ -10779,7 +11884,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
              float lw = measureText(liveStr, ts);
              drawText(liveStr, clEnd - lw, ps3::baselineToTopY(lineTime, ts), ts, 1.0f, 0.45f, 0.45f, 0.90f * fa);
              float sx = clX, sw = clEnd - clX, shh = SZ(0.012f * mpUi);
-@@ -1450,8 +1468,15 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1450,8 +1469,15 @@ void NanoMenu::renderMusicPlayer() {
              drawQuad(sx, seekY, sw, fmaxf(1.0f, SZ(0.0015f * mpUi)), 150/255.0f, 150/255.0f, 150/255.0f, 0.85f * fa);
              float frac = dur > 0 ? (float)(cur / dur) : 0.0f; if (frac < 0) frac = 0; if (frac > 1) frac = 1;
              if (frac > 0) drawQuad(sx, seekY, fmaxf(2.0f, sw * frac), shh, 245/255.0f, 245/255.0f, 245/255.0f, 0.95f * fa);
@@ -10797,7 +11902,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
          }
      }
  
-@@ -1464,17 +1489,16 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1464,17 +1490,16 @@ void NanoMenu::renderMusicPlayer() {
          else {
              float a = el < 150.0f ? el / 150.0f : (el > 1200.0f ? (1500.0f - el) / 300.0f : 1.0f);
              if (a < 0) a = 0;
@@ -10818,7 +11923,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
          float shortSide = (float)(mWidth < mHeight ? mWidth : mHeight);
          float afs = (shortSide * 0.11f) / 16.0f;
          float aw = measureText(arrow, afs);
-@@ -1483,6 +1507,14 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1483,6 +1508,14 @@ void NanoMenu::renderMusicPlayer() {
          float so = shortSide * 0.003f;
          drawText(arrow, ax + so, ay + so, afs, 0.0f, 0.0f, 0.0f, 0.55f * ca);
          drawText(arrow, ax, ay, afs, 0.86f, 0.92f, 1.0f, 0.96f * ca);
@@ -10833,7 +11938,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      }
  
      // control panel
-@@ -1514,13 +1546,17 @@ void NanoMenu::renderMusicPlayer() {
+@@ -1514,13 +1547,17 @@ void NanoMenu::renderMusicPlayer() {
          drawQuad(0, 0, (float)mWidth, (float)mHeight, 0, 0, 0, 0.35f * a);   // dim scrim
          drawLoadingSpinner(mWidth * 0.5f, mHeight * 0.5f, mHeight * 0.06f, 0.9f * a);
          float fs = ps3::fontScale(24.0f);
@@ -10855,7 +11960,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      }
      mTextOutlineMode = 0;
  }
-@@ -1565,8 +1601,8 @@ void NanoMenu::drawMpStatusRow(float ax, float fade) {
+@@ -1565,8 +1602,8 @@ void NanoMenu::drawMpStatusRow(float ax, float fade) {
      if (mMpShuffle) ico(9, 1.0f);                           // shuffle pill
  }
  
@@ -10866,7 +11971,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
  // sized to the panel's short side (see ps3::mediaGrid), so it adapts to any size/aspect (square
  // 720x720, portrait, ultrawide) instead of being squeezed into the letterboxed XMB frame and then
  // bloated by a 2x-3x UI/touch multiplier. Music's cy = oy - gy*cellY (gy grows upward), so oy is
-@@ -1599,10 +1635,18 @@ void NanoMenu::drawMpOpt(float closeT) {
+@@ -1599,10 +1636,18 @@ void NanoMenu::drawMpOpt(float closeT) {
      float oy = m.oy;
      float cellX = m.cellX, cellY = m.cellY, ih = m.ih;
      float pulse = 0.5f + 0.5f * cosf(mEffectTime * 2.0f * 3.14159f / 1.5f);   // ~1.5s breathe
@@ -10885,7 +11990,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
          // focus grow-in / shrink-back (~140ms cubic ease-out), web drawMpOpt
          float baseScale = focus ? 1.18f : 1.0f;
          if (mMpCpFocusStart >= 0.0f) {
-@@ -1663,7 +1707,7 @@ void NanoMenu::drawMpOpt(float closeT) {
+@@ -1663,7 +1708,7 @@ void NanoMenu::drawMpOpt(float closeT) {
      // dropped per user request - it is meaningless on a touch panel.) Suppressed while the Volume
      // submeter is open (it draws its own "Volume Control" title at the same spot). Icon-relative.
      if (mMpCpSel >= 0 && mMpCpSel < kMpCpCount && !mMpVolSub) {
@@ -10894,7 +11999,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
          float ls = (ih * 0.42f) / 16.0f, lw = measureText(lab, ls);
          drawText(lab, m.cx - lw * 0.5f, ps3::baselineToTopY(m.labBaseY, ls), ls, 1.0f, 1.0f, 1.0f, 0.95f * t);
      }
-@@ -1680,13 +1724,38 @@ void NanoMenu::drawMpVolMeter(float t) {
+@@ -1680,13 +1725,38 @@ void NanoMenu::drawMpVolMeter(float t) {
      drawText(volTitle, cx - measureText(volTitle, vts) * 0.5f,
               ps3::baselineToTopY(titleBaseY, vts), vts, 1, 1, 1, t);
      int lvl = mMpVolLevel;
@@ -10934,7 +12039,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      for (int i = 0; i < segN; i++) {
          float x = x0 + i * (segW + gap);
          if (i < filled) drawQuad(x, my, segW, hh, 120/255.0f, 225/255.0f, 255/255.0f, 0.95f * t);
-@@ -1723,106 +1792,6 @@ void NanoMenu::mpOptBack() {
+@@ -1723,106 +1793,6 @@ void NanoMenu::mpOptBack() {
      closeMpOpt();
  }
  
@@ -11041,7 +12146,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
  void NanoMenu::mpOptMove(int dx, int dy) {
      if (!mMpCpOpen) return;
      if (mMpVolSub) {
-@@ -1953,6 +1922,14 @@ void NanoMenu::drawMpPlChooser() {
+@@ -1953,6 +1923,14 @@ void NanoMenu::drawMpPlChooser() {
      float px = DXP(0.5f) - panelW * 0.5f;
      float py = DYP(0.5f) - panelH * 0.5f;
      drawQuad(px, py, panelW, panelH, 0.10f, 0.12f, 0.16f, 0.92f * a);
@@ -11056,7 +12161,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      float ts = FSZ(24.0f * ui);
      drawText(trDyn("Add to Playlist"), px + padX, ps3::baselineToTopY(py + titleH * 0.62f, ts),
               ts, 1.0f, 1.0f, 1.0f, 0.95f * a);
-@@ -1962,6 +1939,13 @@ void NanoMenu::drawMpPlChooser() {
+@@ -1962,6 +1940,13 @@ void NanoMenu::drawMpPlChooser() {
      float ry = py + titleH + SZ(0.006f);
      for (int i = 0; i < n; i++) {
          bool seld = (i == mMpPlChooserSel);
@@ -11070,7 +12175,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
          if (seld)
              drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH,
                       0.30f, 0.52f, 0.96f, 0.55f * a);
-@@ -2054,6 +2038,14 @@ void NanoMenu::drawMpDelConfirm() {
+@@ -2054,6 +2039,14 @@ void NanoMenu::drawMpDelConfirm() {
      float px = DXP(0.5f) - panelW * 0.5f;
      float py = DYP(0.5f) - panelH * 0.5f;
      drawQuad(px, py, panelW, panelH, 0.10f, 0.12f, 0.16f, 0.92f * a);
@@ -11085,7 +12190,7 @@ index f5bd39a714d..eb1c8ed70ac 100644
      float ts = FSZ(24.0f * ui);
      drawText(trDyn("Delete track?"), px + padX, ps3::baselineToTopY(py + titleH * 0.62f, ts),
               ts, 1.0f, 1.0f, 1.0f, 0.95f * a);
-@@ -2070,6 +2062,12 @@ void NanoMenu::drawMpDelConfirm() {
+@@ -2070,6 +2063,12 @@ void NanoMenu::drawMpDelConfirm() {
      float ry = py + titleH + msgH;
      for (int i = 0; i < 2; i++) {
          bool seld = (i == mMpDelConfirmSel);
@@ -11125,7 +12230,7 @@ index ac7e96d4183..a7e7b7e37b3 100644
  #include "NanoMenuMusicGlobeScenes.h"
  #include "NanoMenuPS3.h"
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
-index 475bef4efd2..a7b48d18547 100644
+index 475bef4efd2..7369cd18005 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
 @@ -1,5 +1,8 @@
@@ -11137,7 +12242,22 @@ index 475bef4efd2..a7b48d18547 100644
  #include "NanoMenu.h"
  
  #include <cutils/properties.h>
-@@ -252,6 +255,11 @@ void NanoMenu::ndsBannerStartWorkerLocked() {
+@@ -240,18 +243,24 @@ void NanoMenu::ndsBannerPrefetch(const std::vector<std::string>& roms) {
+ void NanoMenu::ndsBannerStartWorkerLocked() {
+     if (mNdsBannerWorkerUp) return;
+     mNdsBannerWorkerUp = true;
+-    std::thread([this]() {
++    std::thread([this, running = mWorkerExit.enter()]() {
+         nanoThreadNormalPriority();
+         setpriority(PRIO_PROCESS, (int)syscall(SYS_gettid), 10);
+         for (;;) {
+             std::string job;
+             {
+                 std::unique_lock<std::mutex> lk(mNdsBannerMu);
+-                mNdsBannerCv.wait(lk, [this] { return !mNdsBannerQueue.empty(); });
++                mNdsBannerCv.wait(lk, [this] { return mWorkerExit.quitting() || !mNdsBannerQueue.empty(); });
++                if (mWorkerExit.quitting()) return;
+                 job = mNdsBannerQueue.front(); mNdsBannerQueue.pop_front();
              }
              ndsBannerLoad(job);
              mNdsBannerLanded.store(true);
@@ -11149,7 +12269,7 @@ index 475bef4efd2..a7b48d18547 100644
          }
      }).detach();
  }
-@@ -319,8 +327,8 @@ GLuint NanoMenu::ndsBannerTex(const std::string& rom) {
+@@ -319,8 +328,8 @@ GLuint NanoMenu::ndsBannerTex(const std::string& rom) {
      std::vector<uint8_t> px;
      {
          std::lock_guard<std::mutex> lk(mNdsBannerMu);
@@ -11160,7 +12280,7 @@ index 475bef4efd2..a7b48d18547 100644
          auto p = mNdsBannerPix.find(rom);
          if (p != mNdsBannerPix.end()) { px = std::move(p->second); mNdsBannerPix.erase(p); }
          if (!known) {
-@@ -334,7 +342,6 @@ GLuint NanoMenu::ndsBannerTex(const std::string& rom) {
+@@ -334,7 +343,6 @@ GLuint NanoMenu::ndsBannerTex(const std::string& rom) {
      if (queue) { mNdsBannerCv.notify_one(); return 0; }
      if (px.size() != 32 * 32 * 4) {
          // Parsed but no icon (rejected file): remember the miss so the lookup stops here.
@@ -53756,1404 +54876,3 @@ index 00000000000..07891796675
 +
 +}  // namespace orienttoken
 +}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
-index 0963bba9cbb..3f81035962a 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
-@@ -33,15 +33,16 @@
- #include <vector>
- 
- #include <cutils/properties.h>
-+#include <linux/input.h>   // BTN_* codes for the footer's button prompts
- 
- #include <utils/Log.h>
- 
- #include "NanoMenu.h"
- #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
- #include "NanoOsk.h"
-+#include "NanoUtf8Case.h"
- #include "NanoOskLayouts.h"
- #include "NanoOskLayoutsExtra.h"  // non-Latin keyboards (Korean, ...)
--#include "NanoOskArabic.h"        // native Arabic contextual-shaping table
- #include "NanoOskInput.h"         // HangulInput and other per-script engines
- #include "NanoMenuShaders.h"   // FONT_CHAR_W / FONT_CHAR_H
- #include "NanoMenuStrings.h"   // tr(), nanoGetLocale(), nanoGetLocaleInfo()
-@@ -113,9 +114,13 @@ uint32_t utf8DecodeAt(const std::string& s, int pos, int& advance) {
-     else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; len = 2; }
-     else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; len = 3; }
-     else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; len = 4; }
--    else { cp = c; len = 1; }
--    for (int k = 1; k < len && pos + k < n; k++)
--        cp = (cp << 6) | ((unsigned char)s[pos + k] & 0x3F);
-+    else { advance = 1; return 0xFFFD; }
-+    if (pos + len > n) { advance = 1; return 0xFFFD; }
-+    for (int k = 1; k < len; k++) {
-+        const unsigned char b = (unsigned char)s[pos + k];
-+        if ((b & 0xC0) != 0x80) { advance = 1; return 0xFFFD; }
-+        cp = (cp << 6) | (b & 0x3F);
-+    }
-     advance = len;
-     return cp;
- }
-@@ -127,35 +132,18 @@ int utf8Len(const std::string& s) {
-     return n;
- }
- 
--// --- Native Arabic contextual shaping (replaces ICU u_shapeArabic) ---
--// Table-driven: each Arabic letter resolves to one of four presentation forms
--// (isolated/final/initial/medial) based on whether it connects to its logical
--// neighbours, plus the lam-alef ligature. Data lives in NanoOskArabic.h; the
--// shaping itself (arShapeVector) lives with the bidi engine below, which the
--// glyph renderer runs on every drawn string via textForDisplay.
--
--const OskArShape* arShapeFor(uint32_t cp) {
--    int lo = 0, hi = kOskArShapeCount - 1;     // table is sorted by base
--    while (lo <= hi) {
--        int m = (lo + hi) / 2;
--        if (kOskArShape[m].base == cp) return &kOskArShape[m];
--        if (kOskArShape[m].base < cp) lo = m + 1; else hi = m - 1;
--    }
--    return nullptr;
--}
--// Best-effort Latin uppercase for case folding. Covers ASCII, Latin-1
--// Supplement, and the odd->even pairing of Latin Extended-A that the accent
--// popups use. Replaced by ICU u_toupper when the RTL/ICU phase lands.
-+// Shifted key caps: one character for one (ß stays ß), and a Greek vowel keeps its tonos.
- uint32_t toUpperCp(uint32_t cp) {
--    if (cp >= 'a' && cp <= 'z') return cp - 32;
--    if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return cp - 0x20; // a-grave..thorn
--    if (cp == 0xFF) return 0x178;                                  // y-diaeresis -> Y
--    if (cp >= 0x100 && cp <= 0x17F && (cp & 1)) return cp - 1;     // ext-A odd -> even
--    if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x20;            // Cyrillic а-я -> А-Я
--    if (cp == 0x0451) return 0x0401;                              // ё -> Ё
--    if (cp == 0x03C2) return 0x03A3;                              // final sigma ς -> Σ
--    if (cp >= 0x03B1 && cp <= 0x03C9) return cp - 0x20;           // Greek α-ω -> Α-Ω
--    return cp;
-+    switch (cp) {
-+        case 0x3AC: return 0x386;
-+        case 0x3AD: return 0x388;
-+        case 0x3AE: return 0x389;
-+        case 0x3AF: return 0x38A;
-+        case 0x3CC: return 0x38C;
-+        case 0x3CD: return 0x38E;
-+        case 0x3CE: return 0x38F;
-+    }
-+    return nanoToUpperCp(cp);
- }
- 
- std::string utf8Upper(const std::string& s) {
-@@ -191,12 +179,52 @@ const char* glyphFor(OskGlyph g, OskShift shift) {
- // Compute the aspect-aware keyboard panel geometry. Pure function of the
- // surface size and the measured action-button label width, so it is
- // deterministic and host-testable.
--OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
-+// The touch keyboard: the whole width of the screen at the bottom, with the toggle, language and
-+// action buttons in a bar above the keys, keys as large as the screen allows and no footer.
-+static OskBox oskComputeTouchBox(int W, int H, float actLabelPx, bool promptLine, float sf) {
-     OskBox b{};
-+    b.touch = true;
-     b.promptLine = promptLine;
-+    b.sf = sf;
-+    b.portrait = (H > 0 ? (float)W / (float)H : 1.6f) < 0.85f;
-+    b.actBelow = false;
-+    const float margin = 6.0f * sf, rowGap = 8.0f * sf, panelPad = 10.0f * sf, btnGap = 8.0f * sf;
-+    const float promptH = promptLine ? (FONT_CHAR_H * 1.5f * sf + 6.0f * sf) : 0.0f;
-+    const float previewH = FONT_CHAR_H * 2.0f * sf + 10.0f * sf + promptH;
-+    b.tbH = fmaxf((float)H * 0.065f, 28.0f * sf);
-+    b.kbW = (float)W - 2.0f * margin;
-+    b.kbH = fminf((float)H * (b.portrait ? 0.38f : 0.44f), b.kbW * 0.5f);
-+    float innerH = previewH + rowGap + b.tbH + rowGap + b.kbH;
-+    const float budget = 0.9f * (float)H - 2.0f * panelPad;
-+    if (innerH > budget) { b.kbH = fmaxf(b.kbH - (innerH - budget), b.kbH * 0.5f); innerH = budget; }
-+    b.keyPx = b.kbW * kKeyFrac;
-+    b.ks = sf * fminf(1.5f, fmaxf(1.0f, b.kbH * 0.2093f / (44.0f * sf)));
-+    b.panelX = 0.0f; b.panelW = (float)W;
-+    b.panelH = innerH + 2.0f * panelPad;
-+    b.panelY = fmaxf(0.0f, (float)H - b.panelH);
-+    b.kbX = margin;
-+    b.previewX = margin + 4.0f * sf;
-+    b.promptY = b.panelY + panelPad;
-+    b.previewY = b.promptY + promptH;
-+    b.tbY = b.previewY + previewH + rowGap;
-+    b.kbY = b.tbY + b.tbH + rowGap;
-+    b.actH = b.langH = b.tbH;
-+    b.actW = b.langW = actLabelPx + 32.0f * sf;
-+    b.actX = b.kbX + b.kbW - b.actW;
-+    b.langX = b.actX - btnGap - b.langW;
-+    b.actY = b.langY = b.tbY;
-+    b.footerY = (float)H;
-+    return b;
-+}
-+
-+OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false, bool touch = false) {
-     float sf = fminf((float)W / 1080.0f, (float)H / 720.0f);
-     if (sf < 0.5f) sf = 0.5f;
-+    if (touch) return oskComputeTouchBox(W, H, actLabelPx, promptLine, sf);
-+    OskBox b{};
-+    b.promptLine = promptLine;
-     b.sf = sf;
-+    b.ks = sf;
- 
-     float aspect = (H > 0) ? (float)W / (float)H : 1.6f;
-     b.portrait = aspect < 0.85f;
-@@ -218,6 +246,7 @@ OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
- 
-     b.actW = actLabelPx + 2.0f * actPadH;
-     b.actH = 36.0f * sf;
-+    const float btnGap = 8.0f * sf;   // between the action and language buttons
- 
-     float availW = (float)W * wFrac;
-     float kbW = b.actBelow ? availW : (availW - b.actW - gap);
-@@ -238,7 +267,7 @@ OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
-     // all of which live INSIDE the panel padding. Vertical budget keeps the
-     // field/content above the keyboard visible; portrait gets a taller budget.
-     float rowGap = 8.0f * sf;
--    float extra  = b.actBelow ? (gap + b.actH) : 0.0f;
-+    float extra  = b.actBelow ? (gap + 2.0f * b.actH + btnGap) : 0.0f;
-     float innerH = previewH + rowGap + kbH + extra + rowGap + footerH;
-     float budget = (b.portrait ? 0.85f : 0.66f) * (float)H - 2.0f * panelPad;
-     if (innerH > budget && innerH > 0.0f) {
-@@ -265,13 +294,14 @@ OskBox oskComputeBox(int W, int H, float actLabelPx, bool promptLine = false) {
-     b.kbY = b.previewY + previewH + rowGap;
-     if (!b.actBelow) {
-         b.actX = b.kbX + kbW + gap;
--        b.actY = b.kbY + kbH / 2.0f - b.actH / 2.0f;
--        b.footerY = b.kbY + kbH + rowGap;
-+        b.actY = b.kbY + kbH / 2.0f - (2.0f * b.actH + btnGap) / 2.0f;
-     } else {
-         b.actX = ((float)W - b.actW) / 2.0f;
-         b.actY = b.kbY + kbH + gap;
--        b.footerY = b.actY + b.actH + rowGap;
-     }
-+    b.langX = b.actX; b.langW = b.actW; b.langH = b.actH;
-+    b.langY = b.actY + b.actH + btnGap;
-+    b.footerY = b.actBelow ? (b.langY + b.langH + rowGap) : (b.kbY + kbH + rowGap);
-     return b;
- }
- 
-@@ -281,6 +311,14 @@ inline void keyRect(const OskBox& b, float fx, float fw, float fy, float fh,
-     y = b.kbY + fy * b.kbH;
-     w = fw * b.kbW;
-     h = fh * b.kbH;
-+    if (b.touch) {   // the touch keyboard's keys take the gaps around them: no dead space to miss in
-+        // (only the gaps between keys: the outer ones keep inside the keyboard and the screen)
-+        const float gx = 0.028037f * b.kbW, gy = 0.046511f * b.kbH;
-+        const float x0 = fmaxf(b.kbX, x - gx * 0.5f), x1 = fminf(b.kbX + b.kbW, x + w + gx * 0.5f);
-+        const float y0 = fmaxf(b.kbY, y - gy * 0.5f), y1 = fminf(b.kbY + b.kbH, y + h + gy * 0.5f);
-+        x = x0; w = x1 - x0;
-+        y = y0; h = y1 - y0;
-+    }
- }
- 
- // Korean dubeolsik shift: base consonant/vowel -> tense/compound jamo.
-@@ -304,294 +342,6 @@ JapaneseInput* oskJapaneseInput() { static JapaneseInput inst; return &inst; }
- 
- } // anonymous namespace
- 
--// ---------------------------------------------------------------------------
--// UBA-lite bidirectional layout for the glyph renderer (see NanoOsk.h).
--//
--// drawText/measureText walk the string in order and advance the pen along +x,
--// so RTL scripts need a logical-to-visual transform up front: Arabic letters
--// substitute their contextual presentation forms and RTL runs reverse, while
--// embedded Latin/digit runs keep flowing left-to-right. This is the small
--// subset of UAX #9 the nano UI needs: a single embedding level, the first
--// strong codepoint sets the paragraph direction, a neutral span between two
--// runs of the same direction joins that direction and otherwise takes the
--// paragraph direction, numbers always read left-to-right, combining marks
--// travel with their base letter, and paired brackets mirror inside reversed
--// runs. ZWJ/ZWNJ are honoured by the shaper and then stripped along with the
--// other zero-width direction marks: no bundled font has glyphs for them, so
--// left in the stream they surface as '?' fallback boxes.
--// ---------------------------------------------------------------------------
--
--namespace {
--
--enum BidiClass : uint8_t { BC_L = 0, BC_R, BC_NUM, BC_NEU, BC_MARK };
--
--// Zero-width format codepoints stripped from the visual stream (ZWSP..RLM,
--// embedding controls, word joiner + invisible operators, isolates, variation
--// selectors, BOM/ZWNBSP, and the Arabic letter mark).
--bool bidiIsZeroWidth(uint32_t cp) {
--    return cp == 0x061C
--        || (cp >= 0x200B && cp <= 0x200F)
--        || (cp >= 0x202A && cp <= 0x202E)
--        || (cp >= 0x2060 && cp <= 0x2064)
--        || (cp >= 0x2066 && cp <= 0x2069)
--        || (cp >= 0xFE00 && cp <= 0xFE0F)
--        || cp == 0xFEFF;
--}
--
--// Combining marks that overlay the preceding base glyph (zero advance in the
--// Noto faces): they must stay directly after their base in the visual stream
--// and are transparent for Arabic join context.
--bool bidiIsCombining(uint32_t cp) {
--    return (cp >= 0x0300 && cp <= 0x036F)                                  // Latin/Greek/Cyrillic
--        || (cp >= 0x0591 && cp <= 0x05C7)                                  // Hebrew points
--        || (cp >= 0x0610 && cp <= 0x061A)                                  // Arabic honorific signs
--        || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670                  // harakat + superscript alef
--        || (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4)
--        || (cp >= 0x06E7 && cp <= 0x06E8) || (cp >= 0x06EA && cp <= 0x06ED)
--        || (cp >= 0x08D3 && cp <= 0x08FF);                                 // Arabic Extended-A marks
--}
--
--// Strong right-to-left letters (Hebrew + Arabic blocks and their presentation
--// forms). Combining marks and digits from these blocks are classified before
--// this test, so the broad ranges are safe.
--bool bidiIsRtlLetter(uint32_t cp) {
--    return (cp >= 0x0590 && cp <= 0x05FF) || (cp >= 0xFB1D && cp <= 0xFB4F)
--        || (cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F)
--        || (cp >= 0x08A0 && cp <= 0x08D2)
--        || (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFE);
--}
--
--bool bidiIsDigit(uint32_t cp) {
--    return (cp >= '0' && cp <= '9')
--        || (cp >= 0x0660 && cp <= 0x0669)    // Arabic-Indic digits
--        || (cp >= 0x06F0 && cp <= 0x06F9);   // extended Arabic-Indic digits
--}
--
--// Direction-neutral codepoints: spacing, ASCII/Latin-1 punctuation and
--// symbols, general punctuation, arrows/math/misc symbols, CJK and fullwidth
--// punctuation. Anything unlisted that is not a digit/mark/RTL letter counts
--// as strong LTR, which keeps unknown scripts in logical order.
--bool bidiIsNeutral(uint32_t cp) {
--    return cp == ' ' || cp == '\t' || cp == '\n'
--        || (cp >= 0x21 && cp <= 0x2F) || (cp >= 0x3A && cp <= 0x40)
--        || (cp >= 0x5B && cp <= 0x60) || (cp >= 0x7B && cp <= 0x7E)
--        || (cp >= 0x00A0 && cp <= 0x00BF) || cp == 0x00D7 || cp == 0x00F7
--        || (cp >= 0x2000 && cp <= 0x2BFF)
--        || (cp >= 0x3000 && cp <= 0x3020)
--        || (cp >= 0xFE30 && cp <= 0xFE6F)
--        || (cp >= 0xFF01 && cp <= 0xFF0F) || (cp >= 0xFF1A && cp <= 0xFF20)
--        || (cp >= 0xFF3B && cp <= 0xFF40) || (cp >= 0xFF5B && cp <= 0xFF65);
--}
--
--// Paired-bracket mirroring for codepoints that land inside a reversed run.
--uint32_t bidiMirror(uint32_t cp) {
--    switch (cp) {
--        case '(':    return ')';    case ')':    return '(';
--        case '[':    return ']';    case ']':    return '[';
--        case '{':    return '}';    case '}':    return '{';
--        case '<':    return '>';    case '>':    return '<';
--        case 0x00AB: return 0x00BB; case 0x00BB: return 0x00AB;   // double angle quotes
--        case 0x2039: return 0x203A; case 0x203A: return 0x2039;   // single angle quotes
--        default:     return cp;
--    }
--}
--
--// Does the nearest non-transparent logical neighbour of cps[i] (step = -1
--// toward the string start, +1 toward the end) join across the boundary?
--// Combining marks and zero-width formats (except ZWNJ/ZWJ) are transparent;
--// ZWJ forces the join, ZWNJ blocks it. A letter neighbour joins when the
--// facing side of its shape entry connects: the left neighbour must join left
--// (toward its follower), the right neighbour must join right (toward its
--// predecessor).
--bool arNeighbourJoins(const std::vector<uint32_t>& cps, int i, int step) {
--    for (int j = i + step; j >= 0 && j < (int)cps.size(); j += step) {
--        uint32_t cp = cps[j];
--        if (cp == 0x200D) return true;    // zero-width joiner
--        if (cp == 0x200C) return false;   // zero-width non-joiner
--        if (bidiIsCombining(cp) || bidiIsZeroWidth(cp)) continue;
--        const OskArShape* sh = arShapeFor(cp);
--        if (!sh) return false;
--        return (step < 0) ? (sh->joinsLeft != 0) : (sh->joinsRight != 0);
--    }
--    return false;
--}
--
--// Codepoint-level Arabic contextual shaping: resolves each letter to its
--// isolated/final/initial/medial presentation form, ligates directly adjacent
--// lam+alef, and looks THROUGH combining marks and zero-width formats for join
--// context so harakat do not break the join between their neighbours.
--void arShapeVector(std::vector<uint32_t>& cps) {
--    const int n = (int)cps.size();
--    std::vector<uint32_t> out;
--    out.reserve(n);
--    for (int i = 0; i < n; i++) {
--        uint32_t cp = cps[i];
--        if (cp == 0x0644 && i + 1 < n) {   // lam + alef variant -> ligature
--            const OskArLamAlef* lig = nullptr;
--            for (int k = 0; k < kOskArLamAlefCount; k++)
--                if (kOskArLamAlef[k].alef == cps[i + 1]) { lig = &kOskArLamAlef[k]; break; }
--            if (lig) {
--                bool joinPrev = arNeighbourJoins(cps, i, -1);
--                uint32_t g = joinPrev ? lig->fin : lig->iso;
--                out.push_back(g ? g : cp);
--                i++;                 // consume the alef
--                continue;
--            }
--        }
--        const OskArShape* sh = arShapeFor(cp);
--        if (!sh) { out.push_back(cp); continue; }
--        bool joinPrev = sh->joinsRight && arNeighbourJoins(cps, i, -1);
--        bool joinNext = sh->joinsLeft  && arNeighbourJoins(cps, i, +1);
--        uint32_t g;
--        if (joinPrev && joinNext) g = sh->med ? sh->med : (sh->fin ? sh->fin : sh->iso);
--        else if (joinPrev)        g = sh->fin ? sh->fin : sh->iso;
--        else if (joinNext)        g = sh->ini ? sh->ini : sh->iso;
--        else                      g = sh->iso;
--        out.push_back(g ? g : cp);
--    }
--    cps.swap(out);
--}
--
--} // namespace
--
--bool nanoTextIsRtl(const char* s) {
--    if (!s) return false;
--    for (const unsigned char* p = (const unsigned char*)s; *p; ) {
--        uint32_t cp; uint8_t b0 = *p;
--        if (b0 < 0x80) { cp = b0; p++; }
--        else if ((b0 & 0xE0) == 0xC0 && p[1]) { cp = ((b0 & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
--        else if ((b0 & 0xF0) == 0xE0 && p[1] && p[2]) { cp = ((b0 & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
--        else if ((b0 & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) { cp = ((b0 & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
--        else { p++; continue; }
--        if (bidiIsZeroWidth(cp) || bidiIsCombining(cp) || bidiIsDigit(cp) || bidiIsNeutral(cp))
--            continue;                       // weak/neutral: keep scanning
--        return bidiIsRtlLetter(cp);         // first strong codepoint decides
--    }
--    return false;
--}
--
--// True when the string contains ANY RTL letter (not just first-strong). The
--// OSK preview uses this to avoid the caret-split path for a value that is
--// LTR-first but has an embedded Arabic/Hebrew run: splitting at the caret and
--// bidi-transforming each half independently would garble that run.
--static bool nanoTextHasRtl(const char* s) {
--    if (!s) return false;
--    for (const unsigned char* p = (const unsigned char*)s; *p; ) {
--        uint32_t cp; uint8_t b0 = *p;
--        if (b0 < 0x80) { cp = b0; p++; }
--        else if ((b0 & 0xE0) == 0xC0 && p[1]) { cp = ((b0 & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
--        else if ((b0 & 0xF0) == 0xE0 && p[1] && p[2]) { cp = ((b0 & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
--        else if ((b0 & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) { cp = ((b0 & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
--        else { p++; continue; }
--        if (!bidiIsCombining(cp) && bidiIsRtlLetter(cp)) return true;
--    }
--    return false;
--}
--
--std::string nanoBidiVisual(const std::string& s) {
--    if (s.empty()) return s;
--    // Decode, noting whether any work is needed at all.
--    std::vector<uint32_t> cps;
--    cps.reserve(s.size());
--    bool hasRtl = false, hasZw = false;
--    for (int i = 0; i < (int)s.size(); ) {
--        int adv = 0;
--        uint32_t cp = utf8DecodeAt(s, i, adv);
--        i += (adv > 0 ? adv : 1);
--        cps.push_back(cp);
--        if (bidiIsZeroWidth(cp)) hasZw = true;
--        else if (!bidiIsCombining(cp) && bidiIsRtlLetter(cp)) hasRtl = true;
--    }
--    if (!hasRtl && !hasZw) return s;
--
--    if (hasRtl) arShapeVector(cps);   // ZWJ/ZWNJ still present for join context
--
--    if (hasZw) {
--        std::vector<uint32_t> kept;
--        kept.reserve(cps.size());
--        for (uint32_t cp : cps)
--            if (!bidiIsZeroWidth(cp)) kept.push_back(cp);
--        cps.swap(kept);
--    }
--    if (!hasRtl) {   // only stripped zero-width marks: logical order stands
--        std::string out;
--        out.reserve(s.size());
--        for (uint32_t cp : cps) out += utf8Encode(cp);
--        return out;
--    }
--
--    const int n = (int)cps.size();
--    std::vector<uint8_t> cls(n);
--    for (int i = 0; i < n; i++) {
--        uint32_t cp = cps[i];
--        if (bidiIsCombining(cp))      cls[i] = BC_MARK;
--        else if (bidiIsDigit(cp))     cls[i] = BC_NUM;
--        else if (bidiIsRtlLetter(cp)) cls[i] = BC_R;
--        else if (bidiIsNeutral(cp))   cls[i] = BC_NEU;
--        else                          cls[i] = BC_L;
--    }
--    // Combining marks take their base's class (marks with no base act neutral).
--    for (int i = 0; i < n; i++)
--        if (cls[i] == BC_MARK) cls[i] = (i > 0) ? cls[i - 1] : (uint8_t)BC_NEU;
--    // Paragraph direction: first strong letter (digits are weak, neutrals skip).
--    uint8_t para = BC_L;
--    for (int i = 0; i < n; i++) {
--        if (cls[i] == BC_R) { para = BC_R; break; }
--        if (cls[i] == BC_L) { para = BC_L; break; }
--    }
--    // Neutral spans join their surrounding direction when both sides agree,
--    // otherwise the paragraph direction. Numbers count as LTR context.
--    auto strongOf = [](uint8_t c) -> uint8_t { return c == BC_NUM ? (uint8_t)BC_L : c; };
--    {
--        uint8_t prev = para;
--        for (int i = 0; i < n; ) {
--            if (cls[i] != BC_NEU) { prev = strongOf(cls[i]); i++; continue; }
--            int j = i;
--            while (j < n && cls[j] == BC_NEU) j++;
--            uint8_t next = (j < n) ? strongOf(cls[j]) : para;
--            uint8_t fill = (prev == next) ? prev : para;
--            for (int k = i; k < j; k++) cls[k] = fill;
--            i = j;
--        }
--    }
--    for (int i = 0; i < n; i++) cls[i] = strongOf(cls[i]);   // fold numbers into LTR runs
--
--    // Emit runs: paragraph-RTL lists runs right-to-left; RTL runs reverse
--    // cluster-wise (base + trailing combining marks stay together, brackets
--    // mirror); LTR runs stay in logical order.
--    std::string out;
--    out.reserve(s.size());
--    auto emitRun = [&](int a, int b, bool rtl) {   // inclusive range
--        if (!rtl) {
--            for (int i = a; i <= b; i++) out += utf8Encode(cps[i]);
--            return;
--        }
--        std::vector<int> starts;
--        for (int i = a; i <= b; i++)
--            if (i == a || !bidiIsCombining(cps[i])) starts.push_back(i);
--        for (int k = (int)starts.size() - 1; k >= 0; k--) {
--            int cs = starts[k];
--            int ce = (k + 1 < (int)starts.size()) ? starts[k + 1] - 1 : b;
--            out += utf8Encode(bidiMirror(cps[cs]));
--            for (int i = cs + 1; i <= ce; i++) out += utf8Encode(cps[i]);
--        }
--    };
--    struct Run { int a, b; uint8_t c; };
--    std::vector<Run> runs;
--    for (int i = 0; i < n; ) {
--        int j = i;
--        while (j < n && cls[j] == cls[i]) j++;
--        runs.push_back({i, j - 1, cls[i]});
--        i = j;
--    }
--    if (para == BC_R)
--        for (int k = (int)runs.size() - 1; k >= 0; k--) emitRun(runs[k].a, runs[k].b, runs[k].c == BC_R);
--    else
--        for (int k = 0; k < (int)runs.size(); k++)       emitRun(runs[k].a, runs[k].b, runs[k].c == BC_R);
--    return out;
--}
--
--
- // ---------------------------------------------------------------------------
- // Language -> layout (faithful LeanbackKeyboardContainer.initKeyboards chain)
- // ---------------------------------------------------------------------------
-@@ -750,7 +500,43 @@ OskBox NanoMenu::oskLayoutBox() {
-     // its one-line "Search:" preview.
-     const bool promptLine = (mOskPasswordCallback || mOskPasswordMode) && !mPs3WizActive
-                             && !mOskPasswordPrompt.empty();
--    return oskComputeBox(mWidth, mHeight, actLabelPx, promptLine);
-+    return oskComputeBox(mWidth, mHeight, actLabelPx, promptLine, mOsk.touch);
-+}
-+
-+// The button that switches between the touch and the controller keyboard: in the touch keyboard's
-+// bar, at its left; above the controller keyboard's panel, at its right (or at the right of its
-+// text line when there is no room above). Returns its label.
-+const char* NanoMenu::oskToggleRect(const OskBox& b, float& x, float& y, float& w, float& h) {
-+    const char* label = trDyn(b.touch ? "Controller keyboard" : "Touch keyboard");
-+    w = measureText(label, 1.5f * b.sf) + 28.0f * b.sf;
-+    if (b.touch) {
-+        x = b.kbX; y = b.tbY; h = b.tbH;
-+        return label;
-+    }
-+    h = b.actH;
-+    x = b.panelX + b.panelW - w;
-+    y = b.panelY - h - 6.0f * b.sf;
-+    if (y < 2.0f * b.sf) { x = b.kbX + b.kbW - w; y = b.previewY; }
-+    return label;
-+}
-+
-+float NanoMenu::oskTouchKeyScale() const {
-+    return oskComputeBox(mWidth, mHeight, 0.0f, false, true).ks;
-+}
-+
-+void NanoMenu::oskSetTouch(bool touch) {
-+    mOsk.touch = touch;
-+    mOsk.inAction = mOsk.inLang = mOsk.inCandidateBar = false;
-+    mOskGlassValid = false;   // the panel changed size: capture its backdrop again
-+    mDisplayDirty = true;
-+}
-+
-+// A button on the touch keyboard: the controller keyboard comes up instead, and the press only
-+// brings it (true).
-+bool NanoMenu::oskButtonLeavesTouch() {
-+    if (!mOskActive || !mOsk.touch) return false;
-+    oskSetTouch(false);
-+    return true;
- }
- 
- // Clamp focus indices into the current page (defensive after page swaps).
-@@ -919,7 +705,7 @@ void NanoMenu::oskToggleCaps() {
- void NanoMenu::oskToggleSym() {
-     mOsk.page = (mOsk.page == PAGE_ABC) ? PAGE_SYM : PAGE_ABC;
-     mOsk.miniOpen = false;
--    mOsk.inAction = false;
-+    mOsk.inAction = false; mOsk.inLang = false;
-     const OskKeyboard* kb = oskCurrentKb();
-     clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
-     mDisplayDirty = true;
-@@ -1032,6 +818,7 @@ void NanoMenu::oskAPress() {
-         return;
-     }
-     if (mOsk.inAction)        { oskConfirm(); return; }
-+    if (mOsk.inLang)          { oskCycleLanguage(1); return; }
- 
-     const OskKeyboard* kb = oskCurrentKb();
-     clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
-@@ -1114,7 +901,8 @@ void NanoMenu::oskTick() {
- 
- // ---------------------------------------------------------------------------
- // Touchscreen input: raw digitizer -> panel-normalized -> logical hit-test.
--// Called once per SYN_REPORT while the OSK is up. The tuning members
-+// Called once per SYN_REPORT while the OSK is up on the secondary panel (on the
-+// primary its keys are touch zones, registered in renderOsk). The tuning members
- // (mOskTouchSwap/FlipX/FlipY) are read from props by the caller so this stays
- // free of the property API. Works for both DRM (rotated/flipped, corrected by
- // the props) and SF (upright, defaults) back-ends.
-@@ -1133,19 +921,33 @@ void NanoMenu::oskTouchFrame() {
-     float py = ny * (float)mHeight;
-     bool tap = (mTouchDown && !mTouchWasDown);   // press edge only presses a key
-     if (mTouchDown) oskTouchAt(px, py, tap);
-+    // A key that closed the keyboard: its release must not reach the screen behind.
-+    if (tap && (mOsk.closing || !mOskActive)) mTouchPressUsed = true;
-     mTouchWasDown = mTouchDown;
- }
- 
- void NanoMenu::oskTouchAt(float px, float py, bool tap) {
-     if (!mOskActive || mOsk.miniOpen || mOsk.inCandidateBar) return;
-     OskBox b = oskLayoutBox();
-+    float tx, ty, tw, th;
-+    oskToggleRect(b, tx, ty, tw, th);
-+    if (px >= tx && px <= tx + tw && py >= ty && py <= ty + th) {
-+        if (tap) oskSetTouch(!mOsk.touch);
-+        return;
-+    }
-     // Action button (Done / Search).
-     if (px >= b.actX && px <= b.actX + b.actW && py >= b.actY && py <= b.actY + b.actH) {
--        mOsk.inAction = true;
-+        mOsk.inAction = true; mOsk.inLang = false;
-         mDisplayDirty = true;
-         if (tap) oskConfirm();
-         return;
-     }
-+    if (px >= b.langX && px <= b.langX + b.langW && py >= b.langY && py <= b.langY + b.langH) {
-+        mOsk.inLang = true; mOsk.inAction = false;
-+        mDisplayDirty = true;
-+        if (tap) oskCycleLanguage(1);
-+        return;
-+    }
-     // Grid keys: on the press edge press the key under the finger; a held slide
-     // just moves the focus so the user can correct before lifting.
-     const OskKeyboard* kb = oskCurrentKb();
-@@ -1156,7 +958,7 @@ void NanoMenu::oskTouchAt(float px, float py, bool tap) {
-             float kx, ky, kw, kh;
-             keyRect(b, k.fx, k.fw, rr.fy, rr.fh, kx, ky, kw, kh);
-             if (px >= kx && px <= kx + kw && py >= ky && py <= ky + kh) {
--                mOsk.inAction = false;
-+                mOsk.inAction = false; mOsk.inLang = false;
-                 mOsk.focusRow = r;
-                 mOsk.focusCol = c;
-                 mDisplayDirty = true;
-@@ -1206,12 +1008,21 @@ void NanoMenu::oskMoveCursor(NavDir dir) {
-     if (mOsk.inAction) {
-         if (dir == NavDir::Left) {
-             mOsk.inAction = false;
-+        } else if (dir == NavDir::Down) {
-+            mOsk.inAction = false; mOsk.inLang = true;
-         } else if (dir == NavDir::Up && !mOsk.candidates.empty()) {
-             mOsk.inAction = false; mOsk.inCandidateBar = true; mOsk.candFocus = 0;
-         }
-         mDisplayDirty = true;
-         return;
-     }
-+    // Language button focus (below the action button).
-+    if (mOsk.inLang) {
-+        if (dir == NavDir::Left) mOsk.inLang = false;
-+        else if (dir == NavDir::Up) { mOsk.inLang = false; mOsk.inAction = true; }
-+        mDisplayDirty = true;
-+        return;
-+    }
- 
-     const OskRow& row = kb->rows[mOsk.focusRow];
-     const OskKey& cur = row.keys[mOsk.focusCol];
-@@ -1284,6 +1095,7 @@ void NanoMenu::openOsk() {
-     mOskFieldFmt = 0;
-     mOskQuery.clear();
-     mOsk.resetForOpen();
-+    mOsk.touch = mLastInputTouch;
-     oskApplyLocale();
-     mOsk.caret = 0;
-     mSearchResults.clear();
-@@ -1361,6 +1173,7 @@ void NanoMenu::openOskForPassword(const std::string& prompt,
-     mOskFieldFmt = 0;          // wizOpenTextField sets this for date/time fields
-     mOskQuery.clear();
-     mOsk.resetForOpen();
-+    mOsk.touch = mLastInputTouch;
-     oskApplyLocale();
-     mOsk.caret = 0;
-     mOskActive = true;
-@@ -1411,6 +1224,17 @@ void NanoMenu::renderOsk() {
-     const OskKeyboard* kb = oskCurrentKb();
-     clampFocus(kb, mOsk.focusRow, mOsk.focusCol);
- 
-+    // Touch zones: only for the keyboard in the primary panel's frame (the secondary one keeps
-+    // oskTouchFrame), and none while the PSP clock is up. The keyboard is modal: nothing behind it
-+    // is reached, and a tap off the accent popup closes it. Closing, it takes no key presses.
-+    const bool zones = mRenderingPanel == 0 && !mOskOnSecondary && !(mPspClockOn || mPspClockReveal > 0.0f);
-+    const bool keyZones = zones && !mOsk.closing;
-+    if (zones) {
-+        mTouch.block(TouchRect{0.0f, 0.0f, (float)mWidth, (float)mHeight}, [this]() {
-+            if (mOskActive && mOsk.miniOpen) { oskClosePopup(); mDisplayDirty = true; }
-+        });
-+    }
-+
-     // --- Palette (osk.png-inspired dark glass) ---
-     const float panelRad = 20.0f * b.sf;
-     const float keyRad   = 9.0f * b.sf;
-@@ -1519,6 +1343,18 @@ void NanoMenu::renderOsk() {
-             drawText(cand.c_str(), cx, cy, chipScale,
-                      sel ? kFocTxtR : accR, sel ? kFocTxtG : accG,
-                      sel ? kFocTxtB : accB, fade);
-+            if (keyZones && !mOsk.miniOpen) {
-+                mTouch.tap(TouchRect{cx - 6.0f * b.sf, cy - 3.0f * b.sf,
-+                                     tw + 12.0f * b.sf, FONT_CHAR_H * chipScale + 6.0f * b.sf},
-+                           [this, i, cand]() {
-+                    if (!mOskActive || mOsk.closing || mOsk.miniOpen
-+                        || i >= (int)mOsk.candidates.size() || mOsk.candidates[i] != cand) return;
-+                    mOsk.inAction = false; mOsk.inLang = false;
-+                    mOsk.inCandidateBar = true; mOsk.candFocus = i;
-+                    oskAPress();
-+                    mDisplayDirty = true;
-+                });
-+            }
-             cx += tw + 18.0f * b.sf;
-         }
-     }
-@@ -1637,14 +1473,6 @@ void NanoMenu::renderOsk() {
-         }
-     }
- 
--    // Language badge (top-right of the panel).
--    {
--        float ls = 1.5f * b.sf;
--        float lw = measureText(mOsk.langLabel, ls);
--        drawText(mOsk.langLabel, b.panelX + b.panelW - lw - 12.0f * b.sf,
--                 b.previewY, ls, 0.45f, 0.78f, 1.0f, 0.9f * fade);
--    }
--
-     // Helper: draw a single key cap (rounded) + its label/glyph.
-     auto drawKeyCap = [&](const OskKey& key, float x, float y, float w, float h,
-                           bool focused, float dim) {
-@@ -1671,14 +1499,14 @@ void NanoMenu::renderOsk() {
-             text = (key.glyph == GLYPH_DELETE) ? std::string("\xc3\x97") // U+00D7 multiply -> backspace
-                  : glyphFor(key.glyph, mOsk.shift);
-             bool isMode = (key.glyph == GLYPH_SYMBOLS || key.glyph == GLYPH_ALPHABET);
--            scale = (isMode ? 1.35f : 1.7f) * b.sf;
-+            scale = (isMode ? 1.35f : 1.7f) * b.ks;
-             if (isAccentShift) { tr = 1.0f; tg = 1.0f; tb = 1.0f; }
-             else if (focused)  { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
-             else               { tr = kTxtR; tg = kTxtG; tb = kTxtB; }
-         } else {
-             text = key.label ? key.label : "";
-             if (key.caseFoldable && mOsk.shift != SHIFT_OFF) text = utf8Upper(text);
--            scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.sf;
-+            scale = (utf8Len(text) >= 2 ? 1.35f : 1.85f) * b.ks;
-             if (focused) { tr = kFocTxtR; tg = kFocTxtG; tb = kFocTxtB; }
-             else         { tr = kTxtR; tg = kTxtG; tb = kTxtB; }
-         }
-@@ -1689,7 +1517,7 @@ void NanoMenu::renderOsk() {
-                          cx - s * 0.15f, cy + s * 0.78f, tr, tg, tb, dim * fade);
-             drawRoundedRect(cx - s * 0.15f, cy - s * 0.55f, s * 1.15f, s * 1.10f,
-                             s * 0.22f, tr, tg, tb, dim * fade);
--            float xs = 0.85f * b.sf;
-+            float xs = 0.85f * b.ks;
-             float xw = measureText("\xc3\x97", xs);
-             drawText("\xc3\x97", cx + s * 0.18f - xw / 2.0f,
-                      cy - FONT_CHAR_H * xs / 2.0f, xs, capR, capG, capB, dim * fade);
-@@ -1703,7 +1531,7 @@ void NanoMenu::renderOsk() {
-         if (key.code >= '0' && key.code <= '9' && key.glyph == GLYPH_NONE) {
-             static const char kSup[] = ")!@#$%^&*(";
-             char sup[2] = { kSup[key.code - '0'], 0 };
--            float ss = 1.0f * b.sf;
-+            float ss = 1.0f * b.ks;
-             float sw = measureText(sup, ss);
-             drawText(sup, bx + bw - sw - 4.0f * b.sf, by + 3.0f * b.sf, ss,
-                      focused ? kFocTxtR : 0.60f, focused ? kFocTxtG : 0.64f,
-@@ -1713,15 +1541,34 @@ void NanoMenu::renderOsk() {
- 
-     // --- Key caps (dark rounded) ---
-     float dimAll = mOsk.miniOpen ? 0.28f : 1.0f;
-+    // The touch keyboard has no focus; the key under the finger lights up instead.
-+    float fingerX = -1.0f, fingerY = -1.0f;
-+    if (b.touch && mTouchDown && !touchMapRaw(mTouchRawX, mTouchRawY, fingerX, fingerY)) fingerX = fingerY = -1.0f;
-     for (int r = 0; r < kb->rowCount; r++) {
-         const OskRow& row = kb->rows[r];
-         for (int c = 0; c < row.keyCount; c++) {
-             const OskKey& key = row.keys[c];
-             float x, y, w, h;
-             keyRect(b, key.fx, key.fw, row.fy, row.fh, x, y, w, h);
--            bool focused = (!mOsk.inAction && !mOsk.miniOpen &&
--                            r == mOsk.focusRow && c == mOsk.focusCol);
-+            bool focused = b.touch
-+                ? (!mOsk.miniOpen && fingerX >= x && fingerX < x + w && fingerY >= y && fingerY < y + h)
-+                : (!mOsk.inAction && !mOsk.inLang && !mOsk.miniOpen &&
-+                   r == mOsk.focusRow && c == mOsk.focusCol);
-             drawKeyCap(key, x, y, w, h, focused, dimAll);
-+            if (keyZones && !mOsk.miniOpen) {
-+                // Tap types the key; a long press opens its accent popup.
-+                auto onKey = [this, kb, r, c](bool hold) {
-+                    if (!mOskActive || mOsk.closing || mOsk.miniOpen || oskCurrentKb() != kb) return;
-+                    mOsk.inAction = false; mOsk.inLang = false; mOsk.inCandidateBar = false;
-+                    mOsk.focusRow = r; mOsk.focusCol = c;
-+                    if (hold) oskOpenPopup(kb->rows[r].keys[c]);
-+                    else      oskActivateKey(kb->rows[r].keys[c]);
-+                    mDisplayDirty = true;
-+                };
-+                mTouch.tap(TouchRect{x, y, w, h}, [onKey]() { onKey(false); },
-+                           key.popupIndex >= 0 ? TouchZones::Action([onKey]() { onKey(true); })
-+                                               : TouchZones::Action());
-+            }
-         }
-     }
- 
-@@ -1737,11 +1584,19 @@ void NanoMenu::renderOsk() {
-             keyRect(b, fx, cell.fw, orow.fy, orow.fh, x, y, w, h);
-             float bx = x + keyGap, by = y + keyGap, bw = w - 2 * keyGap, bh = h - 2 * keyGap;
-             bool sel = (i == mOsk.miniFocus);
-+            if (keyZones) {
-+                mTouch.tap(TouchRect{x, y, w, h}, [this, popup = mOsk.miniPopupIndex, i]() {
-+                    if (!mOskActive || mOsk.closing || !mOsk.miniOpen || mOsk.miniPopupIndex != popup) return;
-+                    mOsk.miniFocus = i;
-+                    oskCommitPopupCell();
-+                    mDisplayDirty = true;
-+                });
-+            }
-             if (sel) drawRoundedRect(bx, by, bw, bh, keyRad, 0.96f, 0.97f, 0.99f, 0.97f * fade);
-             else     drawRoundedRect(bx, by, bw, bh, keyRad, 0.20f, 0.24f, 0.30f, 0.96f * fade);
-             std::string text = cell.label ? cell.label : "";
-             if (cell.caseFoldable && mOsk.shift != SHIFT_OFF) text = utf8Upper(text);
--            float scale = 1.85f * b.sf;
-+            float scale = 1.85f * b.ks;
-             float tw = measureText(text.c_str(), scale);
-             float th = FONT_CHAR_H * scale;
-             if (sel) drawText(text.c_str(), bx + (bw - tw) / 2.0f, by + (bh - th) / 2.0f,
-@@ -1755,7 +1610,7 @@ void NanoMenu::renderOsk() {
-     {
-         const char* actLabel = trDyn(mOskPasswordCallback ? "Enter" : "Search");
-         float scale = 1.6f * b.sf;
--        bool foc = mOsk.inAction;
-+        bool foc = mOsk.inAction && !b.touch;
-         if (foc) drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
-                                  0.96f, 0.97f, 0.99f, 0.97f * fade);
-         else     drawRoundedRect(b.actX, b.actY, b.actW, b.actH, keyRad,
-@@ -1766,17 +1621,89 @@ void NanoMenu::renderOsk() {
-                           scale, kFocTxtR, kFocTxtG, kFocTxtB, fade);
-         else     drawText(actLabel, b.actX + (b.actW - tw) / 2.0f, b.actY + (b.actH - th) / 2.0f,
-                           scale, oskAtc, oskAtc, oskAtc, fade);   // legible on a light Minima accent
-+        if (keyZones && !mOsk.miniOpen) {
-+            mTouch.tap(TouchRect{b.actX, b.actY, b.actW, b.actH}, [this]() {
-+                if (!mOskActive || mOsk.closing || mOsk.miniOpen) return;
-+                mOsk.inAction = true; mOsk.inLang = false; mOsk.inCandidateBar = false;
-+                oskConfirm();
-+                mDisplayDirty = true;
-+            });
-+        }
-     }
- 
--    // --- Footer / help line ---
-+    // --- Language button (below the action button): the active language; A cycles it ---
-     {
-+        float scale = 1.6f * b.sf;
-+        bool foc = mOsk.inLang && !b.touch;
-+        if (foc) drawRoundedRect(b.langX, b.langY, b.langW, b.langH, keyRad,
-+                                 0.96f, 0.97f, 0.99f, 0.97f * fade);
-+        else     drawRoundedRect(b.langX, b.langY, b.langW, b.langH, keyRad,
-+                                 kBgR, kBgG, kBgB, kBgA * fade);
-+        float tw = measureText(mOsk.langLabel, scale);
-+        float th = FONT_CHAR_H * scale;
-+        float lr = foc ? kFocTxtR : kTxtR, lg = foc ? kFocTxtG : kTxtG, lb = foc ? kFocTxtB : kTxtB;
-+        drawText(mOsk.langLabel, b.langX + (b.langW - tw) / 2.0f, b.langY + (b.langH - th) / 2.0f,
-+                 scale, lr, lg, lb, fade);
-+        if (keyZones && !mOsk.miniOpen) {
-+            mTouch.tap(TouchRect{b.langX, b.langY, b.langW, b.langH}, [this]() {
-+                if (!mOskActive || mOsk.closing || mOsk.miniOpen) return;
-+                mOsk.inLang = true; mOsk.inAction = false; mOsk.inCandidateBar = false;
-+                oskCycleLanguage(1);
-+                mDisplayDirty = true;
-+            });
-+        }
-+    }
-+
-+    // --- Touch / controller keyboard toggle ---
-+    {
-+        float tx, ty, tw, th;
-+        const char* label = oskToggleRect(b, tx, ty, tw, th);
-+        drawRoundedRect(tx, ty, tw, th, keyRad, kBgR, kBgG, kBgB, kBgA * fade);
-+        const float scale = 1.5f * b.sf;
-+        drawText(label, tx + (tw - measureText(label, scale)) / 2.0f, ty + (th - FONT_CHAR_H * scale) / 2.0f,
-+                 scale, kTxtR, kTxtG, kTxtB, fade);
-+        if (keyZones && !mOsk.miniOpen) {
-+            mTouch.tap(TouchRect{tx, ty, tw, th}, [this]() {
-+                if (!mOskActive || mOsk.closing || mOsk.miniOpen) return;
-+                oskSetTouch(!mOsk.touch);
-+            });
-+        }
-+    }
-+
-+    // --- Footer / help line (the controller keyboard) ---
-+    if (!b.touch) {
-         float fScale = 1.35f * b.sf;
--        const char* footer = trDyn(mOskPasswordCallback
--            ? "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Sel:Lang  Start:Enter  B:Cancel"
--            : "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Sel:Lang  Start:Search  B:Cancel");
--        float fw = measureText(footer, fScale);
--        drawText(footer, b.panelX + b.panelW / 2.0f - fw / 2.0f, b.footerY, fScale,
--                 0.58f, 0.60f, 0.68f, 0.80f * fade);
-+        const std::string footerText = trDyn(mOskPasswordCallback
-+            ? "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Start:Enter  B:Cancel"
-+            : "A:Key  X:Back  Y:Paste  L:Shift  R:Sym  Start:Search  B:Cancel");
-+        const float fw = measureText(footerText.c_str(), fScale);
-+        const float fx = b.panelX + b.panelW / 2.0f - fw / 2.0f;
-+        // What each prompt's button does in the key handler (X erases, Y pastes), by its letter.
-+        static const struct { const char* id; uint16_t code; } kPrompts[] = {
-+            {"A", BTN_SOUTH}, {"X", BTN_NORTH}, {"Y", BTN_WEST}, {"L", BTN_TL},
-+            {"R", BTN_TR}, {"Start", BTN_START}, {"B", BTN_EAST},
-+        };
-+        // Each prompt (the runs between double spaces) is drawn where it sits in the centred line,
-+        // so it can be its own button.
-+        size_t pos = 0;
-+        while (pos < footerText.size()) {
-+            size_t end = footerText.find("  ", pos);
-+            if (end == std::string::npos) end = footerText.size();
-+            const std::string seg = footerText.substr(pos, end - pos);
-+            const float sx = fx + measureText(footerText.substr(0, pos).c_str(), fScale);
-+            drawText(seg.c_str(), sx, b.footerY, fScale, 0.58f, 0.60f, 0.68f, 0.80f * fade);
-+            if (keyZones) {
-+                const std::string id = seg.substr(0, seg.find(':'));
-+                for (const auto& p : kPrompts) {
-+                    if (id != p.id) continue;
-+                    touchButtonZone(p.code, TouchRect{sx, b.footerY, measureText(seg.c_str(), fScale),
-+                                                      FONT_CHAR_H * fScale});
-+                    break;
-+                }
-+            }
-+            pos = footerText.find_first_not_of(' ', end);
-+            if (pos == std::string::npos) break;
-+        }
-     }
-     mTextOutlineMode = oskPrevOutline;
- }
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.h b/frameworks/base/cmds/gammaos-nano/NanoOsk.h
-index d33246ab732..3f48e1637e6 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoOsk.h
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOsk.h
-@@ -33,6 +33,7 @@
- #include <string>
- #include <vector>
- 
-+#include "NanoBidi.h"         // nanoTextIsRtl / nanoTextHasRtl / nanoBidiVisual
- #include "NanoOskTypes.h"
- 
- namespace android {
-@@ -60,6 +61,7 @@ struct OskBox {
-     float kbX, kbY, kbW, kbH;       // keyboard grid rect
-     float keyPx;                    // one key-cell width in pixels
-     float actX, actY, actW, actH;   // action (Done/Search) button rect
-+    float langX, langY, langW, langH; // language button rect, below the action button
-     bool  actBelow;                 // action button stacked below grid (portrait)
-     float previewX, previewY;       // top-left of the text-preview line
-     bool  promptLine;               // a field prompt is drawn on its own line above the preview
-@@ -67,6 +69,9 @@ struct OskBox {
-     float footerY;                  // baseline y for the help footer
-     float panelX, panelY, panelW, panelH; // full translucent panel background
-     bool  portrait;
-+    bool  touch;                    // the touch keyboard: full width, big keys, no focus or footer
-+    float ks;                       // key label scale factor (sf, larger on the touch keyboard)
-+    float tbY, tbH;                 // touch keyboard: the bar above the keys (toggle, language, action)
- };
- 
- // ---------------------------------------------------------------------------
-@@ -167,10 +172,12 @@ struct NanoOskState {
-     int      candFocus       = -1;           // focused candidate index
-     bool     inCandidateBar  = false;        // D-pad focus is on the candidate bar
-     bool     inAction        = false;        // D-pad focus is on the Done/Search button
-+    bool     inLang          = false;        // D-pad focus is on the language button
- 
-     // Show/hide fade transition.
-     float    anim            = 0.0f;         // 0 = hidden, 1 = fully shown
-     bool     closing         = false;        // fading out toward hide
-+    bool     touch           = false;        // the touch keyboard (opened by a touch), not the controller one
- 
-     void resetForOpen() {
-         page = PAGE_ABC;
-@@ -185,7 +192,7 @@ struct NanoOskState {
-         aPressRow = -1; aPressCol = -1;
-         caret = 0;
-         candidates.clear(); candFocus = -1; inCandidateBar = false;
--        inAction = false;
-+        inAction = false; inLang = false;
-         anim = 0.0f; closing = false;
-     }
- };
-@@ -195,26 +202,6 @@ struct NanoOskState {
- // Returns qwerty_eu / sym_eu for anything unmatched.
- OskLayoutChoice oskPickLayout(const char* code, const char* region);
- 
--// ---------------------------------------------------------------------------
--// Bidirectional text for display (implemented in NanoOsk.cpp, used by the
--// glyph renderer in NanoMenuRender.cpp for every drawn string).
--// ---------------------------------------------------------------------------
--
--// True when the first strong-direction codepoint of the UTF-8 string is an
--// Arabic/Hebrew letter, i.e. the string reads right-to-left as a whole. Used
--// for caret placement and field alignment decisions (digits and punctuation
--// are direction-neutral and skipped).
--bool nanoTextIsRtl(const char* s);
--
--// Logical order -> visual order for the glyph renderer: Arabic contextual
--// shaping (presentation forms + lam-alef ligatures, ZWJ/ZWNJ aware), RTL run
--// reversal with embedded Latin/digit runs kept left-to-right, paired-bracket
--// mirroring inside RTL runs, and stripping of zero-width joiner/direction
--// codepoints (no bundled font has glyphs for them, so they would render as
--// '?' boxes). Returns the input unchanged when it contains neither RTL nor
--// zero-width codepoints.
--std::string nanoBidiVisual(const std::string& s);
--
- } // namespace android
- 
- #endif // GAMMAOS_NANO_OSK_H
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-index 58a8a1d6c20..d24c641c6dc 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-@@ -39,6 +39,7 @@
- #include <android/log.h>
- 
- #include <sys/stat.h>
-+#include <sys/statvfs.h>
- #include <sys/types.h>
- #include <sys/wait.h>
- #include <unistd.h>
-@@ -54,6 +55,8 @@
- #include <string>
- #include <vector>
- 
-+#include <ziparchive/zip_archive.h>
-+
- #define NOC_TAG "GammaOSNano"
- #define NOC_I(...) __android_log_print(ANDROID_LOG_INFO, NOC_TAG, __VA_ARGS__)
- #define NOC_W(...) __android_log_print(ANDROID_LOG_WARN, NOC_TAG, __VA_ARGS__)
-@@ -77,6 +80,7 @@ static const char* kDefaultServerUrl =
- 
- static const char* kOtaDir      = "/data/gammaos_ota";
- static const char* kPackageDir  = "/data/gammaos_ota/package";
-+const char* const kOtaPackageDir = kPackageDir;
- 
- // -----------------------------------------------------------------------------
- // Tiny hand-rolled JSON scanning. The manifest is small and flat; we only need
-@@ -252,6 +256,10 @@ static void mkdirs(const std::string& path) {
- 
- bool otaCheckForUpdate(OtaUpdateInfo& info) {
-     info = OtaUpdateInfo{};
-+    if (!kOnlineOtaEnabled) {
-+        NOC_W("ota: online update check is disabled in this build");
-+        return false;
-+    }
- 
-     // Current build identity.
-     std::string device  = android::base::GetProperty(kPropGammaDevice, "");
-@@ -446,8 +454,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
-         // 1) timestamp: newer than current, unless downgrading is allowed.
-         bool tsOk = allowDowngrade || (entryDate > curDate);
-         // 2) version: entry version must NOT be older than the current version
--        //    (String.compareTo >= 0). This is the GammaOS-relaxed rule.
--        bool verOk = (strcmp(sVersion.c_str(), cmpVersion.c_str()) >= 0);
-+        //    (numerically per dotted part, so 1.10 is not older than 1.9). This is the
-+        //    GammaOS-relaxed rule.
-+        bool verOk = otaCompareVersions(sVersion, cmpVersion) >= 0;
-         // 3) romtype must match the current release type, case-insensitive.
-         bool typeOk = !curReleaseType.empty() &&
-                       (strcasecmp(sRomtype.c_str(), curReleaseType.c_str()) == 0);
-@@ -487,6 +496,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
-         if (progress) progress(pct, phase);
-     };
- 
-+    if (!kOnlineOtaEnabled) {
-+        NOC_E("ota: online update download is disabled in this build");
-+        report(0, "Download failed");
-+        return false;
-+    }
-+
-     if (info.url.empty() || info.filename.empty()) {
-         NOC_E("ota: download requested with empty url/filename");
-         report(0, "Invalid update");
-@@ -635,4 +650,137 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
-     return true;
- }
- 
-+// ---- Storage-media package: unpacked to the private folder before it is confirmed --------
-+
-+// A zip member name that stays inside the package folder.
-+static bool safeMemberName(const std::string& n) {
-+    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
-+        return false;
-+    size_t i = 0;
-+    while (i <= n.size()) {
-+        size_t e = n.find('/', i);
-+        if (e == std::string::npos) e = n.size();
-+        const std::string seg = n.substr(i, e - i);
-+        if (seg == "..") return false;
-+        i = e + 1;
-+    }
-+    return true;
-+}
-+
-+namespace {
-+struct UnpackSink {
-+    int fd;
-+    uint64_t done, total;
-+    const std::function<bool()>* cancelled;
-+    const std::function<void(int)>* progress;
-+    int lastPct;
-+    bool stopped;
-+};
-+}  // namespace
-+
-+static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
-+    UnpackSink& s = *static_cast<UnpackSink*>(cookie);
-+    if (*s.cancelled && (*s.cancelled)()) { s.stopped = true; return false; }
-+    size_t off = 0;
-+    while (off < len) {
-+        const ssize_t n = write(s.fd, buf + off, len - off);
-+        if (n < 0 && errno == EINTR) continue;
-+        if (n <= 0) return false;
-+        off += (size_t)n;
-+    }
-+    s.done += len;
-+    const int pct = s.total ? (int)(s.done * 100 / s.total) : 100;
-+    if (pct != s.lastPct && *s.progress) { s.lastPct = pct; (*s.progress)(pct); }
-+    return true;
-+}
-+
-+OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<bool()>& cancelled,
-+                                 const std::function<void(int)>& progress) {
-+    OtaUnpackStatus st;
-+    ZipArchiveHandle za = nullptr;
-+    // The archive stays open on one descriptor for the whole copy, so a file renamed over the
-+    // chosen path meanwhile is not read.
-+    if (OpenArchive(zip.c_str(), &za) != 0) {
-+        CloseArchive(za);
-+        st.result = OtaUnpackResult::Invalid;
-+        return st;
-+    }
-+    struct Member { ZipEntry64 e; std::string name; };
-+    std::vector<Member> members;
-+    uint64_t total = 0;
-+    bool manifest = false, bad = false;
-+    void* cookie = nullptr;
-+    if (StartIteration(za, &cookie) == 0) {
-+        Member m;
-+        int32_t r;
-+        while ((r = Next(cookie, &m.e, &m.name)) == 0) {
-+            if (!m.name.empty() && m.name.back() == '/') continue;   // folders are made as needed
-+            if (!safeMemberName(m.name)) { bad = true; break; }
-+            if (m.name == "manifest.json") manifest = true;
-+            total += m.e.uncompressed_length;
-+            members.push_back(m);
-+        }
-+        if (r < -1) bad = true;
-+        EndIteration(cookie);
-+    } else {
-+        bad = true;
-+    }
-+    if (bad || !manifest) {
-+        NOC_W("ota: %s is not an update package", zip.c_str());
-+        CloseArchive(za);
-+        st.result = OtaUnpackResult::Invalid;
-+        return st;
-+    }
-+
-+    otaRemovePackage();
-+    mkdir(kOtaDir, 0700);
-+    chmod(kOtaDir, 0700);
-+    mkdir(kPackageDir, 0700);
-+    struct statvfs vfs{};
-+    const uint64_t margin = 64ull << 20;   // room for the flasher's log and staging files
-+    if (statvfs(kOtaDir, &vfs) == 0) {
-+        const uint64_t avail = (uint64_t)vfs.f_bavail * vfs.f_frsize;
-+        if (total + margin > avail) {
-+            CloseArchive(za);
-+            st.result = OtaUnpackResult::NoSpace;
-+            st.needBytes = total + margin;
-+            st.freeBytes = avail;
-+            return st;
-+        }
-+    }
-+
-+    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false};
-+    bool ok = true;
-+    for (const Member& m : members) {
-+        const std::string out = std::string(kPackageDir) + "/" + m.name;
-+        for (size_t sl = out.find('/', strlen(kPackageDir) + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
-+            mkdir(out.substr(0, sl).c_str(), 0700);
-+        sink.fd = open(out.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-+        if (sink.fd < 0) { ok = false; break; }
-+        const int32_t r = ProcessZipEntryContents(za, &m.e, unpackWrite, &sink);
-+        const bool closed = close(sink.fd) == 0;
-+        if (r != 0 || !closed) { ok = false; break; }
-+    }
-+    CloseArchive(za);
-+    if (ok) sync();
-+    if (!ok) {
-+        otaRemovePackage();
-+        st.result = sink.stopped ? OtaUnpackResult::Cancelled : OtaUnpackResult::Failed;
-+        if (!sink.stopped) NOC_E("ota: could not unpack %s", zip.c_str());
-+        return st;
-+    }
-+    NOC_I("ota: unpacked %s (%llu bytes) to %s", zip.c_str(), (unsigned long long)total, kPackageDir);
-+    st.result = OtaUnpackResult::Ok;
-+    return st;
-+}
-+
-+void otaRemovePackage() {
-+    removeTree(kPackageDir);
-+}
-+
-+void otaDropStalePackage() {
-+    if (android::base::GetProperty("init.svc.gammaos-ota", "") == "running") return;
-+    if (fileExists(kPackageDir)) removeTree(kPackageDir);
-+}
-+
- }  // namespace nano
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
-index 6c78937b8e5..387ee3d9b81 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
-@@ -30,12 +30,19 @@
- 
- #pragma once
- 
-+#include <algorithm>
- #include <string>
- #include <cstdint>
-+#include <cstdlib>
- #include <functional>
- 
- namespace nano {
- 
-+// Off until Thimsy has its own update server (the GammaOS one above is kept in NanoOtaCheck.cpp
-+// for then). While off, nano never contacts an update server: the two calls below fail without
-+// doing anything, and System Update goes straight to choosing a package from storage media.
-+constexpr bool kOnlineOtaEnabled = false;
-+
- struct OtaUpdateInfo {
-     bool        available = false;      // a build newer than current exists for this device/variant
-     std::string version;                // e.g. "1.3.2"
-@@ -57,4 +64,54 @@ bool otaCheckForUpdate(OtaUpdateInfo& info);
- bool otaDownloadAndStage(const OtaUpdateInfo& info,
-                          const std::function<void(int, const char*)>& progress);
- 
-+// Compare dotted versions numerically, part by part ("1.10" is newer than "1.9"; "1.2" equals
-+// "1.2.0"). A part's leading digits are its number; what follows them ("1.3b") breaks a tie as
-+// text. Returns <0, 0 or >0.
-+inline int otaCompareVersions(const std::string& a, const std::string& b) {
-+    size_t i = 0, j = 0;
-+    while (i < a.size() || j < b.size()) {
-+        const size_t ie = std::min(a.find('.', i), a.size()), je = std::min(b.find('.', j), b.size());
-+        const std::string pa = i < a.size() ? a.substr(i, ie - i) : std::string();
-+        const std::string pb = j < b.size() ? b.substr(j, je - j) : std::string();
-+        size_t da = 0, db = 0;
-+        while (da < pa.size() && pa[da] >= '0' && pa[da] <= '9') da++;
-+        while (db < pb.size() && pb[db] >= '0' && pb[db] <= '9') db++;
-+        // Compared as digit strings, so a part longer than an integer cannot overflow.
-+        std::string na = pa.substr(0, da), nb = pb.substr(0, db);
-+        na.erase(0, std::min(na.find_first_not_of('0'), na.size()));
-+        nb.erase(0, std::min(nb.find_first_not_of('0'), nb.size()));
-+        if (na.size() != nb.size()) return na.size() < nb.size() ? -1 : 1;
-+        if (int c = na.compare(nb)) return c < 0 ? -1 : 1;
-+        if (int c = pa.compare(da, std::string::npos, pb, db, std::string::npos)) return c < 0 ? -1 : 1;
-+        i = ie + 1;
-+        j = je + 1;
-+    }
-+    return 0;
-+}
-+
-+// The private, root-only folder an update package is unpacked into before it is confirmed and
-+// flashed (the flasher reads it as a pre-extracted package and checks every image against its
-+// manifest.json). A package on storage media could otherwise be replaced between the check
-+// shown to the user and the flash.
-+extern const char* const kOtaPackageDir;
-+
-+enum class OtaUnpackResult { Ok, NoSpace, Invalid, Cancelled, Failed };
-+struct OtaUnpackStatus {
-+    OtaUnpackResult result = OtaUnpackResult::Failed;
-+    uint64_t needBytes = 0;   // NoSpace: what the unpacked package needs
-+    uint64_t freeBytes = 0;   // NoSpace: what /data has
-+};
-+
-+// Unpack zip into kOtaPackageDir, replacing what is there. progress gets 0..100; cancelled is
-+// polled and stops the copy. On anything but Ok the folder is left empty. Worker thread only.
-+OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<bool()>& cancelled,
-+                                 const std::function<void(int)>& progress);
-+
-+// Delete kOtaPackageDir's contents.
-+void otaRemovePackage();
-+
-+// Startup: delete a package a failed or abandoned update left behind, unless the flasher is
-+// running (it may still be reading it).
-+void otaDropStalePackage();
-+
- }  // namespace nano
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h
-new file mode 100644
-index 00000000000..e7953199211
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h
-@@ -0,0 +1,144 @@
-+// One Nano overlay at a time over a game (single53, owner decision 2026-12-16): "only a single overlay
-+// should be allowed at a time. If in a quick menu, you have to exit the quick menu to load the button
-+// map, or the apps menu, ect."
-+//
-+// While an overlay is up over a game (the Quick Menu, Applications, the button map, the app's keyboard,
-+// a pop-up), the chord or hotkey that opens a different overlay does nothing: its press is swallowed
-+// (it never reaches the game either) and the user closes the current overlay first. Each overlay's own
-+// chord still closes it (Anbernic the Quick Menu, Anbernic + Start Applications, Anbernic + the Button
-+// Map Button the map). A dialog (Close Game?) belongs to the menu it is on: Anbernic still cancels it and
-+// closes the Quick Menu. The 3 s Back hold is not a chord: it closes everything (owner rule).
-+//
-+// Before this, the Button Map opened over the Quick Menu and Applications over it, each needing its own
-+// close; a second close press then landed on the Quick Menu's Close Game row (build 52 Flycast) and the
-+// game stayed paused under Nano's home ("fails to restart the game when both are closed").
-+//
-+// At Nano's own home (no game behind it) nothing changes: the menus there are the home, not overlays.
-+// Dual Screen over a game is the same rule (a touch-only Quick Menu is an overlay too).
-+//
-+// No Android calls: Android's Nano and the Linux build (nanoplat) can share it. Asked only when a chord
-+// is pressed (no per-frame cost).
-+#pragma once
-+
-+#include <cstdint>
-+
-+namespace nanogate {
-+
-+// What is up over a game, the one that decides.
-+enum class Up : uint8_t {
-+    None,          // the layer is up for nothing a chord could stack on (the PSP clock), or no layer
-+    QuickMenu,     // the Quick Menu (and a dialog or screen opened from it)
-+    Applications,  // the Applications view raised by its own chord (Anbernic + Start over the game)
-+    OtherMenu,     // the Quick Menu's overlay moved to another of Nano's categories (still the same overlay)
-+    ButtonMap,     // the button map
-+    Keyboard,      // the app's keyboard (Nano's keyboard over the app)
-+    Prompt,        // a Nano pop-up
-+};
-+
-+// The chord or hotkey pressed.
-+enum class Chord : uint8_t {
-+    QuickMenu,     // the Anbernic button (or Start + Select, or the hotkey combo) released alone
-+    Applications,  // Anbernic + Start
-+    ButtonMap,     // Anbernic + the Button Map Button (or the pair + it)
-+};
-+
-+enum class Verdict : uint8_t {
-+    Open,     // nothing in the way: open it as before
-+    Close,    // its own overlay is up: the chord closes it (as before)
-+    Swallow,  // another overlay is up: nothing opens, the press is taken
-+    Yield,    // a pop-up yields to the Quick Menu (it waits while the menu shows; already one at a time)
-+};
-+
-+// What Nano has up, as flags (NanoMenu's state).
-+struct State {
-+    bool overGame = false;      // the layer is up over a running app (not Nano's home)
-+    bool buttonMap = false;     // bmapActive()
-+    bool prompt = false;        // a pop-up is up
-+    bool keyboard = false;      // Nano's keyboard for a text field that is not the Applications grid's own
-+    bool applications = false;  // applicationsViewOpen() and raised by its own chord (mAppsSummoned)
-+    bool quickMenu = false;     // quickMenuOpen()
-+    bool menuShown = false;     // Nano's menu is drawn on the layer (not deferred for a pop-up or the map alone)
-+};
-+
-+inline Up current(const State& s) {
-+    if (!s.overGame) return Up::None;
-+    if (s.buttonMap) return Up::ButtonMap;
-+    if (s.prompt) return Up::Prompt;
-+    if (s.keyboard) return Up::Keyboard;
-+    if (s.applications) return Up::Applications;
-+    if (s.quickMenu) return Up::QuickMenu;
-+    if (s.menuShown) return Up::OtherMenu;
-+    return Up::None;
-+}
-+
-+inline Verdict gate(Up up, Chord c) {
-+    switch (up) {
-+        case Up::None:
-+            return Verdict::Open;
-+        case Up::QuickMenu:
-+            return c == Chord::QuickMenu ? Verdict::Close : Verdict::Swallow;
-+        case Up::Applications:
-+            return c == Chord::Applications ? Verdict::Close : Verdict::Swallow;
-+        case Up::ButtonMap:
-+            return c == Chord::ButtonMap ? Verdict::Close : Verdict::Swallow;
-+        case Up::OtherMenu:
-+            // The Anbernic button brings the same overlay back to its Quick Menu (as before); nothing else opens.
-+            return c == Chord::QuickMenu ? Verdict::Open : Verdict::Swallow;
-+        case Up::Keyboard:
-+            return Verdict::Swallow;   // close the keyboard first (B / Back)
-+        case Up::Prompt:
-+            return c == Chord::QuickMenu ? Verdict::Yield : Verdict::Swallow;
-+    }
-+    return Verdict::Swallow;
-+}
-+
-+inline Verdict gate(const State& s, Chord c) {
-+    return gate(current(s), c);
-+}
-+
-+// For the logs.
-+inline const char* upName(Up up) {
-+    switch (up) {
-+        case Up::None: return "nothing";
-+        case Up::QuickMenu: return "the Quick Menu";
-+        case Up::Applications: return "Applications";
-+        case Up::OtherMenu: return "Nano's menu";
-+        case Up::ButtonMap: return "the button map";
-+        case Up::Keyboard: return "the keyboard";
-+        case Up::Prompt: return "a pop-up";
-+    }
-+    return "?";
-+}
-+
-+inline const char* chordName(Chord c) {
-+    switch (c) {
-+        case Chord::QuickMenu: return "Quick Menu";
-+        case Chord::Applications: return "Applications";
-+        case Chord::ButtonMap: return "Button Map";
-+    }
-+    return "?";
-+}
-+
-+// Whether a new Nano pop-up waits (system_server asks again every second) for what is up over a game:
-+// Applications, another of Nano's categories or the button map, as it already waits for the Quick Menu
-+// (quickMenuShowing, which also knows a parked menu) and the keyboard (mOskActive). Otherwise a pop-up
-+// drawn over Applications would be two layers on screen, and the Anbernic button would then swap
-+// Applications for the Quick Menu under it (armsnd53 review). nullptr: it does not wait for this.
-+inline const char* popUpWaitsFor(Up up) {
-+    switch (up) {
-+        case Up::Applications:
-+        case Up::OtherMenu:
-+        case Up::ButtonMap:
-+            return upName(up);
-+        default:
-+            return nullptr;
-+    }
-+}
-+
-+// The chord a PhoneWindowManager summon (sys.gammaos.nano.qs_summon) stands for: 1 the Quick Menu,
-+// 2 Applications, 3 the button map.
-+inline Chord chordForSummon(int summon) {
-+    return summon == 3 ? Chord::ButtonMap : summon == 2 ? Chord::Applications : Chord::QuickMenu;
-+}
-+
-+}  // namespace nanogate
