@@ -388,10 +388,13 @@ extern "C" int YuiUseOGLOnThisThread(void) {
   return SDL_GL_MakeCurrent(g_window, g_ctx) == 0 ? 0 : -1;
 }
 
+/* The core draws on its own thread (YAB_ASYNC_RENDERING), which takes the
+ * window and g_ctx. This thread keeps the shared context with no surface, as
+ * the app's keeps a pbuffer: EGL lets one thread at a time have the window. */
 extern "C" int YuiRevokeOGLOnThisThread(void) {
-  /* Async rendering draws on a second thread with a shared context. */
-  if (g_sub_ctx) return SDL_GL_MakeCurrent(g_window, g_sub_ctx) == 0 ? 0 : -1;
-  return 0;
+  if (SDL_GL_MakeCurrent(nullptr, g_sub_ctx) == 0) return 0;
+  fprintf(stderr, "yabasanshiro2: the shared context without a surface: %s\n", SDL_GetError());
+  return SDL_GL_MakeCurrent(g_window, nullptr) == 0 ? 0 : -1;
 }
 
 extern "C" const char* YuiGetShaderCachePath(void) {
@@ -419,6 +422,24 @@ void YabauseThread_setBackupPath(const char*) {}
 void YabauseThread_coldBoot() {}
 void YabauseThread_resetPlaymode() {}
 }
+
+namespace {
+/* The window's size, given to the core with the window taken back from the
+ * drawing thread (the app's switchWindow): what Resize and the OSD create must
+ * belong to the context that draws. */
+void resizeCore(bool start) {
+  int width = 720, height = 720;
+  SDL_GL_GetDrawableSize(g_window, &width, &height);
+  SDL_GL_MakeCurrent(g_window, nullptr);
+  VdpRevoke();
+  YuiUseOGLOnThisThread();
+  if (start) OSDChangeCore(OSDCORE_NANOVG);
+  VIDOGL.Resize(0, 0, (unsigned)width, (unsigned)height, 1, g_cfg.aspect_rate);
+  SDL_GL_MakeCurrent(g_window, nullptr);
+  VdpResume();
+  YuiRevokeOGLOnThisThread();
+}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -471,8 +492,6 @@ int main(int argc, char** argv) {
   g_sub_ctx = SDL_GL_CreateContext(g_window); /* shared with g_ctx */
   SDL_GL_MakeCurrent(g_window, g_ctx);
   SDL_GL_SetSwapInterval(1);
-  int width = 720, height = 720;
-  SDL_GL_GetDrawableSize(g_window, &width, &height);
 
   /* The app's defaults (readPreferences), folded into the init struct. */
   std::string bios_path;
@@ -526,8 +545,7 @@ int main(int argc, char** argv) {
   ScspSetVolume(g_cfg.volume);
   setupPads(kYabaPlayers); /* both always plugged in, so player 2 can join */
   updatePads();
-  VIDOGL.Resize(0, 0, (unsigned)width, (unsigned)height, 1, g_cfg.aspect_rate);
-  OSDChangeCore(OSDCORE_NANOVG);
+  resizeCore(true);
 
   const char* code = Cs2GetCurrentGmaecode();
   g_code = yabaStateDirName(code ? code : "");
@@ -541,9 +559,8 @@ int main(int argc, char** argv) {
       else if (ev.type == SDL_KEYDOWN) onKey(ev.key.keysym.sym, true);
       else if (ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED) pads_changed = true;
       else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_RESIZED) {
-        SDL_GL_GetDrawableSize(g_window, &width, &height);
         VDP2ThimsySetFastForward(0, "window");
-        VIDOGL.Resize(0, 0, (unsigned)width, (unsigned)height, 1, g_cfg.aspect_rate);
+        resizeCore(false);
       }
     }
     if (pads_changed) updatePads();
