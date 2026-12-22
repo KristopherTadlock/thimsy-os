@@ -49,13 +49,16 @@ for p in seedlessds yabasanshiro2; do
     -E LD_LIBRARY_PATH="$P/usr/lib/thimsy" "$P/usr/bin/$p" 2>&1 | head -20 || true
 done
 echo '--- thimsy-session has the pads'"'"' variable'
-strings "$O/per-package/thimsy-session/target/usr/bin/thimsy-session" | grep -x 'SDL_JOYSTICK_DISABLE_UDEV' || strings "$O"/per-package/thimsy-session/target/usr/*bin/* | grep -x SDL_JOYSTICK_DISABLE_UDEV || fail "thimsy-session does not set SDL_JOYSTICK_DISABLE_UDEV"
+T=$O/per-package/thimsy-session/target/usr/libexec/thimsy/session; file "$T"
+grep -aoq SDL_JOYSTICK_DISABLE_UDEV "$T" && echo "SDL_JOYSTICK_DISABLE_UDEV is in it" || { fail "thimsy-session does not name SDL_JOYSTICK_DISABLE_UDEV"; grep -ac SDL_JOYSTICK_HIDAPI "$T" || true; }
 grep -h 'SDL_USE_LIBUDEV\|SDL_UDEV_DYNAMIC\|HAVE_INOTIFY' "$O"/build/thimsy-sdl2-*/buildroot-build/include*/SDL2/SDL_config.h "$O"/build/thimsy-sdl2-*/buildroot-build/include*/SDL_config.h 2>/dev/null | sort -u || true
 echo '--- the project files each yabasanshiro2 object was made from, without the GPL notice'
 Y=$(echo "$O"/build/yabasanshiro2-*); find "$Y" -name '*.o.d' | wc -l
-find "$Y" -path '*yabause*' -name '*.o.d' -exec cat {} + | tr ' \\' '\n\n' | grep '/yabause/src/' | sort -u >"$REPORT/yaba-sources.txt"; wc -l <"$REPORT/yaba-sources.txt"
-while read -r f; do case $f in /*) p=$f ;; *) p=$Y/$f ;; esac; [ -e "$p" ] || p=$(readlink -f "$Y/$(sed 's|.*/yabause/src/|yabause/src/|' <<<"$f")"); [ -f "$p" ] || { echo "? $f"; continue; }
-  head -60 "$p" | grep -q 'terms of the GNU General Public License' || echo "$(sed 's|.*/yabause/src/||' <<<"$p"): $(grep -a -m1 -iE 'copyright|public domain|licen' "$p" | tr -d '\r' | cut -c1-110)"; done <"$REPORT/yaba-sources.txt" | sort -u
+find "$Y/yabause/src" -name '*.o.d' -printf '%p\n' | head -3; D=$(find "$Y/yabause/src" -name 'nanovg.c.o.d'); head -5 "$D" || true
+# A dependency file's paths are absolute (in the container) or relative to the CMake folder.
+find "$Y/yabause/src" -name '*.o.d' -exec cat {} + | tr ' \\' '\n\n' | grep -E '\.(c|cpp|h|hpp|inc|s)$' | grep -v '^/build/.*/sysroot\|^/usr\|/host/' | sort -u >"$REPORT/yaba-sources.txt" || true; wc -l <"$REPORT/yaba-sources.txt"
+sed 's|.*/yabause/||; s|^\.\./||' "$REPORT/yaba-sources.txt" | sort -u | while read -r f; do p=$Y/yabause/$f; [ -f "$p" ] || p=$Y/yabause/src/$f; [ -f "$p" ] || { echo "? $f"; continue; }
+  head -60 "$p" | grep -q 'terms of the GNU General Public License' || echo "$f: $(grep -a -m1 -iE 'copyright|public domain|licen' "$p" | tr -d '\r' | cut -c1-110)"; done || true
 echo '--- abort traps (brk) in seedlessds:'
 OD=$(ls "$O"/per-package/seedlessds/host/bin/aarch64-*-objdump | head -1)
 "$OD" -d "$O/per-package/seedlessds/target/usr/bin/seedlessds" | grep -E "\sbrk\s" | sort | awk '{print $3,$4}' | sort | uniq -c || true
