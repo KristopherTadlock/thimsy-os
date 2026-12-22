@@ -2018,9 +2018,10 @@ void NanoMenu::overlayGpuUnpark() {
             GLuint was = mParkedCatTex[i];
             mParkedCatTex[i] = 0;
             if (!was || was == mPs3CatTex[i]) continue;
-            for (auto& lvl : mPs3Stack)
-                for (auto& it : lvl.items)
-                    if (it.iconTex == was) it.iconTex = mPs3CatTex[i];
+            for (auto* st : {&mPs3Stack, &mAppsReturn.stack, &mQsReturn.stack})   // as overlayGpuPark kept them
+                for (auto& lvl : *st)
+                    for (auto& it : lvl.items)
+                        if (it.iconTex == was) it.iconTex = mPs3CatTex[i];
         }
         // Rebuild by LABEL, not by index. The launch that parked us added the game to
         // Recently Played (and may have starred, pinned or collected it), which inserts
@@ -4271,7 +4272,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
 
 void NanoMenu::appOrientSet(const std::string& pkg, const std::string& value) {
     if (pkg.empty()) return;
-    if (!mAppOrientLoaded) appOrientLoad();
+    // As appOrientGet: the other Nano may have saved since, and its choices are kept.
+    if (!mAppOrientLoaded || nanoAppOrientMtime() != mAppOrientStamp) appOrientLoad();
     if (value.empty() || value == "default") mAppOrient.erase(pkg);
     else                                     mAppOrient[pkg] = value;
     appOrientSave();
