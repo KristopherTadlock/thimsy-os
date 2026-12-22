@@ -2219,3 +2219,60 @@ TEST_F(LauncherTest, SwitchFromHandshakeSendsNext) {
     ASSERT_TRUE(l->switchFromHandshake(&err, true)) << err;
     EXPECT_EQ(requests, (std::vector<std::string>{"next:park"}));
 }
+
+// Parity item 20: launchRotation adds the orient token's turn to the panel's; a monitor never
+// turns; orientTokenFor resolves a ROM launch by its emulator package and an app by its own.
+TEST_F(LauncherTest, OrientTokenTurnsTheLaunch) {
+    GameFacts f;
+    f.panelRotation = 90;
+    const struct { const char* token; int deg; } cases[] = {
+        {"", 90}, {"landscape", 90}, {"none", 90}, {"auto", 90},
+        {"rev_landscape", 270}, {"portrait", 0}, {"rev_portrait", 180},
+    };
+    for (const auto& c : cases) {
+        f.orientToken = c.token;
+        EXPECT_EQ(nanolinux::launcher::launchRotation(f), c.deg) << c.token;
+    }
+    // Auto takes the accelerometer's turn at the launch (IIO-ACCEL's sys.thimsy.accel.turn); with
+    // none published it reads as Landscape.
+    f.orientToken = "auto";
+    f.accelTurn = 90;
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 180);
+    f.accelTurn = 270;
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    f.accelTurn = 0;
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    f.orientToken = "portrait";
+    f.accelTurn = 90;   // only Auto reads it
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    property_set("sys.thimsy.accel.turn", "180");
+    EXPECT_EQ(nanolinux::launcher::gameFactsNow().accelTurn, 180);
+    property_set("sys.thimsy.accel.turn", "");
+    EXPECT_EQ(nanolinux::launcher::gameFactsNow().accelTurn, 0);
+    f.docked = true;
+    f.output = "HDMI-A-1";
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);  // a monitor is never turned
+
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    const std::string file = d / "nano_app_orient.json";
+    FILE* fp = fopen(file.c_str(), "w");
+    ASSERT_TRUE(fp != nullptr);
+    fputs(R"({"version":1,"apps":{"com.retroarch.aarch64":"portrait","app.a":"rev_landscape"}})", fp);
+    fclose(fp);
+    setenv("THIMSY_APP_ORIENT_FILE", file.c_str(), 1);
+    property_set("persist.gammaos.nano.orientation", "landscape");
+    property_set("persist.gammaos.nano.orient_mode", "normal");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("com.retroarch.aarch64", false), "portrait");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("org.ppsspp.ppsspp", false), "landscape");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("app.a", true), "rev_landscape");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("app.b", true), "none");
+    property_set("persist.gammaos.nano.orientation", "portrait");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("org.ppsspp.ppsspp", false), "portrait");
+    property_set("persist.gammaos.nano.orient_mode", "force_rev_portrait");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("com.retroarch.aarch64", false), "rev_portrait");
+    EXPECT_EQ(nanolinux::launcher::orientTokenFor("app.a", true), "rev_portrait");
+    unsetenv("THIMSY_APP_ORIENT_FILE");
+    property_set("persist.gammaos.nano.orient_mode", "");
+    property_set("persist.gammaos.nano.orientation", "");
+}

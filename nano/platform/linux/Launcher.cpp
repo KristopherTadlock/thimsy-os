@@ -54,6 +54,7 @@
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
+#include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
@@ -713,6 +714,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         *facts = gameFactsNow();
         // parity-07: whether this launch auto-saves, for the session's Quick Resume record.
         property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
+        facts->orientToken = orientTokenFor(q.plan.package, q.plan.kind == "app" || q.plan.rom.empty());
         if (q.plan.rotationMode == "config") {
             std::string why;
             const std::string lock = options_.provisionLock.empty() ? std::string(android::nanora::kRaConfigLock)
@@ -945,6 +947,7 @@ GameFacts gameFactsNow() {
     }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
+    f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
@@ -1376,7 +1379,33 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 int launchRotation(const GameFacts& facts) {
     if (onMonitor(facts)) return 0;   // a monitor is never turned
     const int r = facts.panelRotation;
-    return r == 90 || r == 180 || r == 270 ? r : 0;
+    const int panel = r == 90 || r == 180 || r == 270 ? r : 0;
+    // Parity item 20: the token's turn on top of the panel's. A turn of 90 or 270 in the token
+    // shows a landscape screen on the portrait panel; 0 or 180 its own portrait shape.
+    return (panel + android::orienttoken::turnFor(facts.orientToken, facts.accelTurn)) % 360;
+}
+
+std::string orientTokenFor(const std::string& package, bool appLaunch) {
+    android::orienttoken::Inputs in;
+    in.nanoInFront = false;
+    in.orientMode = getProp("persist.gammaos.nano.orient_mode");
+    in.nanoSetting = getProp("persist.gammaos.nano.orientation");
+    in.appLaunched = true;
+    if (appLaunch) in.launchedPkg = package;
+    else in.launchApp = package;
+    const char* path = getenv("THIMSY_APP_ORIENT_FILE");
+    std::string content;
+    if (FILE* f = fopen(path && *path ? path : "/data/system/nano_app_orient.json", "re")) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);
+        fclose(f);
+    }
+    const std::map<std::string, std::string> apps = android::orienttoken::parseApps(content);
+    return android::orienttoken::resolve(in, [&apps](const std::string& pkg) {
+        auto it = apps.find(pkg);
+        return it == apps.end() ? std::string() : it->second;
+    });
 }
 
 std::vector<njson::Value> rotationRules(const LaunchPlan& plan, int rotation) {

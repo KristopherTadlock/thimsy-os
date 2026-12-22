@@ -387,6 +387,54 @@ static void test_turn(void) {
     CHECK(!tp_turn_mode_name("panel-mode", name, sizeof(name)) && strcmp(name, "panel-mode") == 0,
           "a name that is not WxH is kept");
     CHECK(!tp_turn_mode_name("480x640x", name, sizeof(name)) && strcmp(name, "480x640x") == 0, "nor WxH with more after");
+    /* The live turn's fit (parity item 20): a portrait 480x640 frame turned 90 into the same
+     * panel is 480x360 centred (black bars top and bottom); 180 fills it; 0 fills it. */
+    b = tp_turn_fit(90, 480, 640, 480, 640);
+    CHECK(b.x == 0 && b.y == 140 && b.w == 480 && b.h == 360, "live fit 90: %lld %lld %lld %lld",
+          (long long)b.x, (long long)b.y, (long long)b.w, (long long)b.h);
+    b = tp_turn_fit(270, 480, 640, 480, 640);
+    CHECK(b.x == 0 && b.y == 140 && b.w == 480 && b.h == 360, "live fit 270");
+    b = tp_turn_fit(180, 480, 640, 480, 640);
+    CHECK(b.x == 0 && b.y == 0 && b.w == 480 && b.h == 640, "live fit 180 fills");
+    b = tp_turn_fit(90, 640, 480, 480, 640); /* a hook port's landscape frame, total 90: fills */
+    CHECK(b.x == 0 && b.y == 0 && b.w == 480 && b.h == 640, "live fit of a landscape frame");
+    /* uv_fit: the box's centre maps to the frame's centre; a bar pixel maps outside [0,1]. */
+    {
+        float mm[9];
+        float u, v;
+        tp_turn_uv_fit(90, 480, 640, 480, 640, mm);
+        u = mm[0] * 240.0f + mm[3] * 320.0f + mm[6];
+        v = mm[1] * 240.0f + mm[4] * 320.0f + mm[7];
+        CHECK(u > 0.49f && u < 0.51f && v > 0.49f && v < 0.51f, "uv_fit centre %f %f", u, v);
+        u = mm[0] * 240.0f + mm[3] * 10.0f + mm[6];
+        v = mm[1] * 240.0f + mm[4] * 10.0f + mm[7];
+        CHECK(u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f, "uv_fit bar is outside: %f %f", u, v);
+        /* The box's corner pixels map inside [0,1]: the copy draws only the box (its viewport). */
+        u = mm[0] * 0.5f + mm[3] * 140.5f + mm[6];
+        v = mm[1] * 0.5f + mm[4] * 140.5f + mm[7];
+        CHECK(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f, "uv_fit first box pixel inside: %f %f", u, v);
+        u = mm[0] * 479.5f + mm[3] * 499.5f + mm[6];
+        v = mm[1] * 479.5f + mm[4] * 499.5f + mm[7];
+        CHECK(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f, "uv_fit last box pixel inside: %f %f", u, v);
+    }
+    /* A hook port's landscape frame whose live delta cancels its launch turn (total 0): letterboxed
+     * in the portrait panel, not passed through sideways. */
+    b = tp_turn_fit(0, 640, 480, 480, 640);
+    CHECK(b.x == 0 && b.y == 140 && b.w == 480 && b.h == 360, "live fit 0 of a landscape frame");
+    /* overlay.sock's session degrees (counter-clockwise) as the copy's clockwise turn. */
+    CHECK(tp_turn_clockwise(0) == 0 && tp_turn_clockwise(90) == 270 && tp_turn_clockwise(180) == 180 &&
+              tp_turn_clockwise(270) == 90,
+          "session to clockwise");
+    CHECK(tp_turn_clockwise(45) == 0 && tp_turn_clockwise(360) == 0 && tp_turn_clockwise(-90) == 0,
+          "anything else is no turn");
+    {
+        /* The same conversion tp_panel_rotation makes from THIMSY_PANEL_ROTATION's text. */
+        static const char* const kSession[] = {"0", "90", "180", "270"};
+        int k;
+        for (k = 0; k < 4; k++)
+            CHECK(tp_turn_clockwise(atoi(kSession[k])) == tp_panel_rotation(kSession[k]), "as the panel's: %s",
+                  kSession[k]);
+    }
 }
 
 /* DUAL-1: which opens get the game's display lease, and the variable that names it. */

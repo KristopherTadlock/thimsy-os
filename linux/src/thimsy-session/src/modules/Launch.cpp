@@ -91,6 +91,7 @@ bool parseSpec(std::string_view text, Spec* out, std::string* err) {
     if (!json::parse(text, &v, &perr)) return fail(err, "not JSON: " + perr);
     if (!v.isObject()) return fail(err, "not a JSON object");
     Spec s;
+    s.text = std::string(text);
     if (const json::Value* ver = v.find("version")) {
         if (!ver->isInt() || ver->asInt() != 1) return fail(err, "version must be 1");
     }
@@ -688,6 +689,9 @@ class LaunchModule : public Module {
     // launch.json, checked against its definition; false with *err.
     bool readNextSpec(Context& ctx, Spec* spec, std::string* err) const;
     void startThen(Context& ctx, const Then& then);
+    // launch.json says how the running app was started (Nano's live turn reads its rotation there):
+    // the active launch's own again after a request for another one was written over it.
+    void writeSpecBack(Context& ctx);
     // The newest parked launch of this package that is not closing; -1 without one.
     int parkedOfPackage(const std::string& package) const;
     void refuseNext(Context& ctx, const std::string& why);
@@ -991,6 +995,14 @@ std::string LaunchModule::onNextAfterPark(Context& ctx) {
     return "ok";
 }
 
+void LaunchModule::writeSpecBack(Context& ctx) {
+    if (a_.spec.text.empty()) return;
+    std::string err;
+    AtomicWriteOptions opts;
+    opts.durable = false;   // the run directory is tmpfs
+    if (!writeFileAtomic(ctx.path(kLaunchJson), a_.spec.text, opts, &err)) ctx.log("launch.json not written back: " + err);
+}
+
 int LaunchModule::parkedOfPackage(const std::string& package) const {
     for (size_t i = parked_.size(); i-- > 0;) {
         if (!parked_[i].closing && packageOf(parked_[i].spec) == package) return static_cast<int>(i);
@@ -1230,6 +1242,7 @@ void LaunchModule::resumeLaunch(Context& ctx) {
         return;
     }
     a_.gameFd = a_.leaseFd;
+    writeSpecBack(ctx);
     answer(ctx, "ok");
     ctx.kmsg("launch " + std::to_string(a_.n) + " (" + a_.spec.definition + ") resumed on " +
              std::string(kms::kLeaseCardPath) + "'s new lease");
@@ -2165,6 +2178,7 @@ void LaunchModule::onTimer(Context& ctx, int id) {
         case kTimerThen:
             // Neither the park nor the close came: the game runs on, and its end is an end again.
             if (then_.on) ctx.log("the running launch was not parked: the launch waiting for it is dropped");
+            if (then_.on) writeSpecBack(ctx);
             then_ = Then();
             return;
         case kTimerMemPoll: {

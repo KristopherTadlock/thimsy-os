@@ -38,6 +38,7 @@
 #include "NanoMenuPS3Globe.h"
 #include "NanoMenuPS3Data.h"
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
+#include "NanoOrientToken.h" // orienttoken::targetPackage: the row over a ROM game (parity item 20)
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
@@ -3189,9 +3190,19 @@ void NanoMenu::launchAndroidSettings() {
 // the opaque overlay). Preselect the row matching the app's current override.
 void NanoMenu::buildAppOrientSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Screen Orientation";
-    char pb[PROPERTY_VALUE_MAX] = {};
-    property_get("sys.gammaos.nano.launched_pkg", pb, "");
-    std::string cur = pb[0] ? appOrientGet(std::string(pb)) : std::string();
+    // The app in front, else a ROM game's emulator package (parity item 20): the row preselects
+    // that entry over a game too, as QA_APP_ORIENT_SET writes it.
+    orienttoken::Inputs in;
+    {
+        char pb[PROPERTY_VALUE_MAX] = {};
+        property_get("sys.gammaos.nano.launched_pkg", pb, "");
+        in.launchedPkg = pb;
+        property_get("sys.gammaos.nano.launch_app", pb, "");
+        in.launchApp = pb;
+    }
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    const std::string target = orienttoken::targetPackage(in);
+    std::string cur = target.empty() ? std::string() : appOrientGet(target);
     struct { const char* label; const char* token; int icon; } rows[] = {
         {"Default",             "",             22},
         {"Auto",                "auto",         70},
@@ -3201,12 +3212,17 @@ void NanoMenu::buildAppOrientSubmenu(Ps3Level& out) {
         {"Portrait (reverse)",  "rev_portrait", 91},
     };
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        // Auto needs an accelerometer (parity item 20): without one a stored "auto" resolves to
+        // no turn, and the choice is not offered.
+        if (std::string(rows[i].token) == "auto" &&
+            !nanoplat::get().has(nanoplat::Cap::Accelerometer))
+            continue;
         Ps3Item it; it.label = rows[i].label; it.kind = PS3_QUICK;
         // Carry the token in payloadStr (not value) so it is NOT rendered in the row's
         // right-hand value column - the label already says which orientation it is.
         it.a = QA_APP_ORIENT_SET; it.payloadStr = rows[i].token;
         it.iconTex = iconTexForIcon(rows[i].icon); it.nmapTex = nmapForIcon(rows[i].icon); it.iconR = it.iconG = it.iconB = 1.0f;
-        if (cur == rows[i].token) out.sel = (int)i;
+        if (cur == rows[i].token) out.sel = (int)out.items.size();
         out.items.push_back(it);
     }
 }
@@ -7754,10 +7770,35 @@ void NanoMenu::ps3XmbSelect() {
                     // so the next orientationTick republishes force_orientation; the app
                     // re-clamps the instant the overlay is dismissed. Then collapse back to
                     // the Quick Menu with the standard submenu animation (as QA_FF_DEVICE_SET).
-                    char lp[PROPERTY_VALUE_MAX] = {};
-                    property_get("sys.gammaos.nano.launched_pkg", lp, "");
+                    // The app in front, else a ROM game's emulator package (parity item 20, Q8):
+                    // "Default" erases that entry, giving the game Nano's own setting again.
+                    orienttoken::Inputs in;
+                    {
+                        char lp[PROPERTY_VALUE_MAX] = {};
+                        property_get("sys.gammaos.nano.launched_pkg", lp, "");
+                        in.launchedPkg = lp;
+                        property_get("sys.gammaos.nano.launch_app", lp, "");
+                        in.launchApp = lp;
+                    }
+                    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+                    const std::string target = orienttoken::targetPackage(in);
                     overlayLetGameRun(1500);   // it lays itself out again (PLAN.md 1.4)
-                    if (lp[0]) appOrientSet(std::string(lp), it.payloadStr);
+                    if (!target.empty()) {
+                        appOrientSet(target, it.payloadStr);
+                        // Turn it live as the menu closes (parity item 20): the resolved token
+                        // for the program in front. The firmware's turnLive does nothing
+                        // (WindowManagerService reads force_orientation); Linux's sends the
+                        // program its new turn.
+                        char nb[PROPERTY_VALUE_MAX] = {};
+                        property_get("persist.gammaos.nano.orientation", nb, "landscape");
+                        in.nanoSetting = nb;
+                        property_get("persist.gammaos.nano.orient_mode", nb, "normal");
+                        in.orientMode = nb;
+                        in.nanoInFront = false;
+                        const std::string token = orienttoken::resolve(
+                            in, [this](const std::string& pkg) { return appOrientGet(pkg); });
+                        nanoplat::get().pause->turnLive(token);
+                    }
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
                         mPs3Stack.pop_back();
@@ -14432,7 +14473,8 @@ void NanoMenu::openXmbOpt() {
                     Ps3OptSub s; s.label = l; s.kind = 3; s.orient = v; return s;
                 };
                 osub.push_back(O("Default", ""));
-                osub.push_back(O("Auto", "auto"));
+                if (nanoplat::get().has(nanoplat::Cap::Accelerometer))
+                    osub.push_back(O("Auto", "auto"));  // parity item 20: Auto needs the sensor
                 osub.push_back(O("Landscape", "landscape"));
                 osub.push_back(O("Landscape (reverse)", "rev_landscape"));
                 osub.push_back(O("Portrait", "portrait"));

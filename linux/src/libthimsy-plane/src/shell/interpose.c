@@ -1444,7 +1444,7 @@ static uint32_t shade_for(int fd, uint32_t fb_id) {
         tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) == TP_DO_SHADE)
         out = tp_shade_s1_locked(fd, fb_id, 1);
     s_frame_shaded = out != 0;
-    if (tp_g.turn_deg == 0) {
+    if (!tp_turn_active()) {
         /* Black Frame Insertion shows its held frames from a copy (tp_bfi_copy_frame_locked): the
          * game reuses its own buffer as soon as its event comes, which may be while BFI shows it. */
         if (out != 0 || !tp_g.bfi_copy) return out;

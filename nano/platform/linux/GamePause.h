@@ -123,9 +123,14 @@ class LinuxGamePause : public nanoplat::GamePause {
     // Parking is how this image keeps an app (Cap::KeepRunning); asked at each way home.
     bool parks() const override { return keepRunning_ && keepRunning_(); }
     void recover() override {}
+    bool turnLive(const std::string& token) override;
 
     // The overlay layer's connection to the hook (O5); an empty Gate takes it away.
     void setGate(Gate gate);
+    // The same connection for whole overlay.sock lines (parity item 20's turn/rotation); empty
+    // takes it away. Set beside the gate by the overlay layer.
+    using VerbSender = std::function<bool(const std::string& line)>;
+    void setVerbSender(VerbSender sender);
 
     // Whether a `pause` the stage took is outstanding, with the gate closed (for tests).
     bool paused() const;
@@ -140,6 +145,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     const KeepRunning keepRunning_;
     mutable std::mutex mu_;
     Gate gate_;             // guarded by mu_
+    VerbSender verbSender_; // guarded by mu_
     bool paused_ = false;   // guarded by mu_
     std::string package_;   // guarded by mu_: the game paused_ holds (held/resumeTarget)
     int pid_ = 0;           // guarded by mu_

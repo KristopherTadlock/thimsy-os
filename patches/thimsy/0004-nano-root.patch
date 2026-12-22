@@ -3944,10 +3944,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..f3f26fffd67
+index 00000000000..fade52cb13a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1126 @@
+@@ -0,0 +1,1133 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4998,6 +4998,13 @@ index 00000000000..f3f26fffd67
 +    // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
 +    // crashed or was stopped while it held a game).
 +    virtual void recover() = 0;
++
++    // Per-app Screen Orientation changed over the running program (parity item 20): turn it live
++    // to `token` (NanoOrientToken.h's resolved token) as the overlay hides. Linux sends
++    // RetroArch THIMSY_ROTATION through the stage, Thimsy's SDL a `rotation` line and the rest a
++    // hook `turn <delta>`; the firmware does nothing (WindowManagerService turns the app from
++    // force_orientation) and answers false. True when the live turn was sent.
++    virtual bool turnLive(const std::string& /*token*/) { return false; }
 +};
 +// --- end GamePause -------------------------------------------------------------------------------
 +// --- ExternalPads (W31-external-controllers) -----------------------------------------------------

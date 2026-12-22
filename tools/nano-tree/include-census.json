@@ -1190,6 +1190,7 @@
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
+    "nano:NanoOrientToken.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
@@ -1384,6 +1385,7 @@
     "nano:NanoMenuSysRules.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
+    "nano:NanoOrientToken.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoPadActions.h",
     "nano:NanoPadAxes.h",
@@ -1807,6 +1809,12 @@
     "lib:zlib:zlib.h",
     "nano:NanoNdsBanner.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoOrientToken.h": {
+   "includes": [
+    "nano:NanoCanvasTurn.h",
+    "nano:NanoJson.h"
    ]
   },
   "NanoOsk.cpp": {
@@ -3575,7 +3583,10 @@
   },
   "platform/linux/GamePause.cpp": {
    "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoOrientToken.h",
     "nano:platform/linux/GamePause.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -3652,6 +3663,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoOrientToken.h",
     "nano:NanoPkgList.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
@@ -3741,6 +3753,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "nano:NanoCanvasTurn.h",
+    "nano:NanoOrientToken.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/display/Display.h",
@@ -4566,7 +4579,8 @@
   "platform/linux/tests/gamepause_test.cpp": {
    "includes": [
     "missing:GamePause.h",
-    "missing:compat_test_util.h"
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/hotkeypaths_test.cpp": {
@@ -6474,6 +6488,12 @@
     "nano:NanoNdsBanner.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_zip.h"
+   ]
+  },
+  "test/unit/NanoOrientToken_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOrientToken.h"
    ]
   },
   "test/unit/NanoOtaVersion_test.cpp": {
@@ -10518,6 +10538,12 @@
      "zlib.h"
     ]
    }
+  },
+  "test/unit/NanoOrientToken_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
   },
   "test/unit/NanoOtaVersion_test.cpp": {
    "modules": [

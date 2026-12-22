@@ -22,6 +22,8 @@
 #include "GamePause.h"
 
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -34,6 +36,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <cutils/properties.h>
 
 #include "compat_test_util.h"
 
@@ -504,3 +508,57 @@ TEST_F(GamePauseTest, ParkNeedsKeepRunningAndTheStagesOk) {
 }
 
 }  // namespace
+
+// Parity item 20: the live turn's dispatch by how the program was launched (launch.json).
+TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    std::vector<std::string> lines;
+    p->setVerbSender([&lines](const std::string& line) { lines.push_back(line); return true; });
+    const std::string launch = dir_ / "launch.json";
+    setenv("THIMSY_LAUNCH_JSON", launch.c_str(), 1);
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    auto writeLaunch = [&launch](const std::string& text) {
+        FILE* f = fopen(launch.c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fputs(text.c_str(), f);
+        fclose(f);
+    };
+    // RetroArch: THIMSY_ROTATION through the stage (portrait on a 90 panel is rotation 0), and the
+    // same rotation to the hook, whose shader follows RetroArch's picture.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"none","sdl_program":"0","close":"retroarch"})");
+    EXPECT_TRUE(p->turnLive("portrait"));
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage ra THIMSY_ROTATION 0"}));
+    EXPECT_EQ(lines, (std::vector<std::string>{"rotation 0"}));
+    lines.clear();
+    // Thimsy's SDL: the new launch rotation on overlay.sock.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"sdl","sdl_program":"1","close":"sigterm"})");
+    EXPECT_TRUE(p->turnLive("rev_portrait"));
+    EXPECT_EQ(lines, (std::vector<std::string>{"rotation 180"}));
+    // Auto takes the accelerometer's turn now (IIO-ACCEL's key), Landscape with none published.
+    property_set("sys.thimsy.accel.turn", "90");
+    EXPECT_TRUE(p->turnLive("auto"));
+    EXPECT_EQ(lines.back(), "rotation 180");
+    property_set("sys.thimsy.accel.turn", "");
+    EXPECT_TRUE(p->turnLive("auto"));
+    EXPECT_EQ(lines.back(), "rotation 90");
+    // A config program: the hook's fitted copy, by the delta from its launch turn.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    EXPECT_TRUE(p->turnLive("portrait"));
+    EXPECT_EQ(lines.back(), "turn 270");
+    EXPECT_TRUE(p->turnLive("landscape"));  // back to the launch orientation: the copy off
+    EXPECT_EQ(lines.back(), "turn 0");
+    // A monitor is never turned.
+    writeLaunch(R"({"rotation":0,"output":"HDMI-A-1","rotation_mode":"sdl","sdl_program":"1"})");
+    EXPECT_FALSE(p->turnLive("portrait"));
+    // No hook connection (the overlay layer took its sender away): nothing is sent, the next
+    // launch turns it.
+    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    p->setVerbSender(nullptr);
+    const size_t before = lines.size();
+    EXPECT_FALSE(p->turnLive("portrait"));
+    EXPECT_EQ(lines.size(), before);
+    unsetenv("THIMSY_LAUNCH_JSON");
+}

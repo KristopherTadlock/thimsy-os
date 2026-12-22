@@ -84,6 +84,12 @@
  *   retarget_bfi    the same with Black Frame Insertion: the first flip after BFI starts again goes to
  *                   the kernel, so the lost lease is found, and BFI runs on the new one
  *
+ * Per-app Screen Orientation's live turn (parity item 20):
+ *   turn_live       a program launched unturned: `turn 270` starts the hook's fitted copy, `turn 0`
+ *                   stops it; `rotation <deg>` is thimsy_plane_rotation's answer; Thimsy's SDL's
+ *                   thimsy_plane_turn_copy starts and stops the same copy
+ *   turn_live_port  a hook port whose live delta cancels its launch turn keeps the fitted copy
+ *
  * Nano's keyboard (DECISIONS.md CU-KEYBOARD; the bridge itself is tests/osk_test.c's):
  *   osk_overlay_gone  the overlay goes away (overlay.sock closes) with its keyboard up for the game:
  *                   the next poll answers cancel, and the game can ask again
@@ -1980,6 +1986,77 @@ static void scenario_turn_shaded(void) {
     no_violations();
 }
 
+/* Parity item 20's live turn on a program that took no turn at launch (a config program, ScummVM, on
+ * the ARC-D): `turn <delta>` (the session's counter-clockwise degrees) starts the hook's fitted copy
+ * into panel-sized buffers and `turn 0` stops it; `rotation <deg>` is what thimsy_plane_rotation
+ * answers Thimsy's SDL, and a line that is no quarter turn changes nothing; Thimsy's SDL's
+ * thimsy_plane_turn_copy starts and stops the same copy. */
+static void scenario_turn_live(void) {
+    overlay o;
+    game g;
+    int i, mark, distinct = 0;
+    unsetenv("THIMSY_TURN_COPY");
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 480, 640), "the hook connects");
+    CHECK(thimsy_plane_rotation() == -1, "no live rotation before the overlay sends one (%d)", thimsy_plane_rotation());
+    mark = fk_log_lines();
+    for (i = 0; i < 3; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 0, "launched unturned: the game's own frames go out:\n%s", fk_log());
+    ov_send(&o, "turn 270");
+    sleep_ms(300);
+    mark = fk_log_lines();
+    for (i = 0; i < 6; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, &distinct) == 6 && distinct == 3,
+          "turn 270: every flip shows one of three panel-sized copies (%d distinct):\n%s", distinct, fk_log());
+    ov_send(&o, "shot 9\n");
+    CHECK(ov_expect(&o, "shot 9 640 480 2560", 1500) && s_got_nfds == 1,
+          "a screenshot takes the live turn back too: '%s' (%d fds)", s_got, s_got_nfds);
+    ov_send(&o, "turn 0");
+    sleep_ms(300);
+    mark = fk_log_lines();
+    for (i = 0; i < 3; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 0, "turn 0: the copy is off again:\n%s", fk_log());
+    ov_send(&o, "rotation 270");
+    sleep_ms(300);
+    CHECK(thimsy_plane_rotation() == 270, "rotation 270 for Thimsy's SDL (%d)", thimsy_plane_rotation());
+    ov_send(&o, "rotation 45");
+    sleep_ms(300);
+    CHECK(thimsy_plane_rotation() == 270, "no quarter turn: kept (%d)", thimsy_plane_rotation());
+    thimsy_plane_turn_copy(90);
+    mark = fk_log_lines();
+    for (i = 0; i < 3; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 3, "SDL's turn_copy: the copy runs:\n%s", fk_log());
+    thimsy_plane_turn_copy(0);
+    mark = fk_log_lines();
+    for (i = 0; i < 3; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 0, "turn_copy 0: off:\n%s", fk_log());
+    no_violations();
+}
+
+/* A hook port (its frames at the swapped landscape mode) whose live delta cancels its launch turn:
+ * the copy keeps running, the landscape frame fitted into the portrait panel, never passed through
+ * sideways. */
+static void scenario_turn_live_port(void) {
+    overlay o;
+    game g;
+    int i, mark, own = 0;
+    turn_env("90");
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 640, 480), "the hook connects");
+    ov_send(&o, "turn 270"); /* 90 clockwise on top of the launch's 270: a whole turn */
+    sleep_ms(300);
+    mark = fk_log_lines();
+    for (i = 0; i < 4; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 4, "the fitted copy still goes out:\n%s", fk_log());
+    for (i = mark; i < fk_log_lines(); i++) {
+        unsigned crtc = 0, fb = 0;
+        if (sscanf(fk_log_line(i), "flip crtc=%u fb=%u", &crtc, &fb) == 2 && is_game_fb(&g, fb)) own++;
+    }
+    CHECK(own == 0, "never the game's landscape frame (%d flips of it):\n%s", own, fk_log());
+    no_violations();
+}
+
 /* THIMSY_TURN_COPY on a landscape panel changes nothing: the view and every flip pass through. */
 static void scenario_turn_landscape(void) {
     game g;
@@ -3064,6 +3141,7 @@ static const scenario kScenarios[] = {
     {"shot_turned", scenario_shot_turned},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
     {"turn_landscape", scenario_turn_landscape},
+    {"turn_live", scenario_turn_live},         {"turn_live_port", scenario_turn_live_port},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
     {"rescue_modeset", scenario_rescue_modeset},
     {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},

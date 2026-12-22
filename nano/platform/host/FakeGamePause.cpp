@@ -75,6 +75,10 @@ class FakeGamePause : public nanoplat::GamePause {
     }
     // Close asks first, as on both builds (DECISIONS.md OA-80).
     bool closeAsksFirst() const override { return true; }
+    bool turnLive(const std::string& token) override {
+        event("pause", "\"op\":\"turn_live\",\"token\":" + jsonQuote(token));
+        return true;
+    }
     void closeGame(const std::string& package, int pid) override {
         event("pause", "\"op\":\"close_game\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
                                std::to_string(pid));

@@ -1632,12 +1632,16 @@ TEST_F(KeepRunningTest, AKeptLaunchParksBehindTheHomeAndResumes) {
     EXPECT_EQ(v[0]["rom"].asString(), "/r/a.iso");
 
     EXPECT_EQ(send("2:launch:resume:7"), "error:no parked launch 7");
+    // Nano writes launch.json before each request; after the resume it says how the app was started again
+    // (the live turn reads its rotation there, parity item 20).
+    writeAt(services.root() + "/run/thimsy/launch.json", "{\"rotation\": 90}");
     EXPECT_EQ(send("2:launch:resume:1"), "");
     host->launchReady();
     bool gotFd = false;
     EXPECT_EQ(stageRecvOn(a.end, &gotFd), "unpark");
     EXPECT_TRUE(gotFd);   // the new lease, for the game's plane hook
     EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(readAt(services.root() + "/run/thimsy/launch.json"), kPpssppLaunch);
     EXPECT_TRUE(kms.master);
     EXPECT_EQ(kms.leases.size(), 1u);
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(a.game));

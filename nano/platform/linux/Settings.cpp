@@ -56,8 +56,7 @@ constexpr const char kShownPanel[] = "panel";
 // Nano's own preferences that settings rows or the dispatcher's callers read and write: their only
 // reader is Nano itself (docs/linux/audit-2026-11-26/inv_props.md class 1a, checked against each
 // key's readers). Sorted by strcmp, for the binary search (settings_test checks it). Left out on
-// purpose, though named like Nano's: orient_mode (WindowManager; Screen Orientation, Nano's home
-// turn on Linux, is settings.d/orientation-home.inc's), ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager on
+// purpose, though named like Nano's: ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager on
 // Android; on Linux thimsy-padd's, so it is in kPaddSettings: PADD-CHORDS S-9),
 // display.reading, display.cal_r/g/b (LiveDisplay, through the framework bridge) and
 // display.saturation (Android's colour matrix), which Linux's display applies where the CRTC has a

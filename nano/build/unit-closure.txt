@@ -102,6 +102,7 @@ NanoHudPark_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
+NanoOrientToken_test	NanoJson.cpp	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 menu_rows_caps_test	-	-

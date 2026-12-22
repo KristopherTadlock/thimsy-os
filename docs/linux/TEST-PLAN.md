@@ -635,3 +635,15 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] **8. Sleep and wake with a parked app.** It stays frozen.
 - [ ] **9. The home's menu sounds play while an app with sound is parked.**
 - [ ] **10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.**
+
+### Per-app Screen Orientation (parity item 20, ORIENT-APP): written, uncompiled, device checks owed
+
+- [ ] 1. PortMaster's GUI, options > Screen Orientation > Portrait: it opens on the panel unturned; `THIMSY_PANEL_ROTATION=0` in its environment.
+- [ ] 2. Over a running SNES game, Quick Menu > Display > Screen Orientation > Portrait: the game turns when the menu closes, without restarting; the next SNES game starts portrait; Default returns it to Nano's setting.
+- [ ] 3. Nano's Screen Orientation Portrait, then a SNES game with no entry: the game is portrait; the Quick Menu over it is upright.
+- [ ] 4. Force Orientation > Force Landscape with the app set to Portrait: landscape.
+- [ ] 5. Over ScummVM, Quick Menu > Screen Orientation > Portrait: it turns at once, letterboxed; the next launch is full-screen portrait with no copy.
+- [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
+- [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
+- [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
+- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).

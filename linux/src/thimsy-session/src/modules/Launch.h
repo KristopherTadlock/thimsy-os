@@ -198,6 +198,7 @@ struct Spec {
     std::string rom;
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
     std::map<std::string, std::string> extra;   // every top-level string field
+    std::string text;                           // launch.json itself (writeSpecBack)
 };
 
 // Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
