@@ -25,6 +25,7 @@ jobs:
           export THIMSY_GIT_SHA=$GITHUB_SHA
           git -C $GITHUB_WORKSPACE archive --format=tar.gz --prefix=nano-$GITHUB_SHA/ -o /dl/thimsy-src/nano-$GITHUB_SHA.tar.gz HEAD:nano
           printf 'sha256  %s  nano-%s.tar.gz\n' "$(sha256sum /dl/thimsy-src/nano-$GITHUB_SHA.tar.gz | cut -d' ' -f1)" "$GITHUB_SHA" > /dl/thimsy-src/hash/thimsy-nano/thimsy-nano.hash
+          sed -i 's/HAS_UDEV/HAS_LIBUDEV/' $L/gpl/package/thimsy-cog/Config.in # as pull request 159 has it
           python3 $L/tools/defconfig.py --build thimsy_v8_0_release --out /build/d
           sed -i 's#^\(BR2_GLOBAL_PATCH_DIR=".*\)"$#\1 /dl/thimsy-src/hash"#' /build/d
           make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; python3 $L/tools/defconfig.py --verify-config /build/d $O/.config; grep 'GPU_PACK\|VULKAN\|WAYLAND' $O/.config
