@@ -1,5 +1,5 @@
 # External pads (LAUNCH-NANO, docs/linux/controls.md 7.4 and 4.12; DECISIONS.md
-# CU-LAUNCH-NANO): the kernel drivers of the common pads thimsy-padd mirrors,
+# CU-LAUNCH-NANO): the kernel drivers of the common pads thimsy-padd takes,
 # their force feedback, the player LEDs and lightbars padd lights, and HID over
 # Bluetooth. Built in, not modules: the image loads only the modules
 # device.json names (S03modules), and a pad is plugged in at any time.

@@ -1458,7 +1458,7 @@ A single-pad user runs today's path plus one index and one compare per event. Wh
 
 ## 19. Linux parity
 
-> **State on `linux-next` after SYNC57 (2026-12-22).** The shared code of this plan is merged: the planner, the slots reader, the External Controllers screen behind `nanoplat::ExternalPads`, the provisioning formats. padd's half and the Linux emulators' bindings below are not written; `docs/linux/DECISIONS.md` CU-SYNC57-6 names each place. Since this section was written Joey64, YabaSanshiro 2 and SeedlessDS have Linux builds, so the owner's decisions for their Android apps hold there too.
+> **State on `linux-next` after SYNC57 (2026-12-22).** The shared code of this plan is merged: the planner, the slots reader, the External Controllers screen behind `nanoplat::ExternalPads`, the provisioning formats. padd's half is written too (OA-85, CU-PADSLOTS-1 to 8, `docs/linux/controls.md` 4). Nano's Linux side of the new keys and the Linux emulators' bindings below are not; CU-PADSLOTS-8 names each place. Since this section was written Joey64, YabaSanshiro 2 and SeedlessDS have Linux builds, so the owner's decisions for their Android apps hold there too.
 
 **Today on Linux (linux-next):** `thimsy-padd` merges the built-in sources into "Thimsy Gamepad" and passes every other external pad through its own **mirror** device with the pad's own codes and identity (`padd/main.cpp:4-11`, `padd/core/Mirror.h:4-30`); ABXY Swap applies to every mirror (`Mirror.h:13-15`, OA-69 Q14); numbers follow `PlayerPlan` with swap on reassignment (`padd/core/Router.h:16-35`); padd publishes `sys.thimsy.padd.player.<N>` for players 1-8 and the launch pins RetroArch's ports from them per launch (`padd/core/Players.h:11-13`, `padd_protocol.h:60-62`).
 

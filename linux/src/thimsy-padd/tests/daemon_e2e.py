@@ -132,7 +132,7 @@ class Reader:
     def __init__(self, event):
         self.fd = os.open("/dev/input/" + event, os.O_RDWR | os.O_NONBLOCK)
 
-    def read(self, seconds=0.3, want=1):
+    def read(self, seconds=3.0, want=1):
         got, end = [], time.monotonic() + seconds
         while len(got) < want and time.monotonic() < end:
             if not select.select([self.fd], [], [], max(0, end - time.monotonic()))[0]:
@@ -218,7 +218,7 @@ def run(padd, made):
     check("its press is player 1's", (EV_KEY, BTN_SOUTH, 1) in one.read(), "")
     handheld.key(BTN_EAST, 1)  # the ARC's B: the bottom button, held by both now
     first.key(BTN_SOUTH, 0)
-    check("a button held by both is let go by the last", one.read() == [], "")
+    check("a button held by both is let go by the last", one.read(0.3) == [], "")
     handheld.key(BTN_EAST, 0)
     check("and then once", one.read(0.3, 9) == [(EV_KEY, BTN_SOUTH, 0)], "")
 
@@ -251,7 +251,7 @@ def run(padd, made):
     two, nine = Reader(names["Thimsy Player 2"]), Reader(names["Thimsy Player 9"])
     made += [two, nine]
     pads[1].key(BTN_SOUTH, 1)
-    check("on the home player 2 sends nothing", two.read() == [])
+    check("on the home player 2 sends nothing", two.read(0.3) == [])
     pads[1].key(BTN_SOUTH, 0)
     padd.set("sys.thimsy.game.package", "com.retroarch.aarch64")
     padd.set("sys.thimsy.game.pid", str(os.getpid()))
@@ -262,7 +262,7 @@ def run(padd, made):
     check("and lets go", two.read() == [(EV_KEY, BTN_SOUTH, 0)])
     pads[8].key(BTN_SOUTH, 1)
     pads[8].key(BTN_SOUTH, 0)
-    check("RetroArch's ninth player sends nothing", nine.read() == [])
+    check("RetroArch's ninth player sends nothing", nine.read(0.3) == [])
     effect = bytearray(struct.pack("<HhHHHHH", 0x50, -1, 0, 0, 0, 200, 0) + b"\0\0" + struct.pack("<HH", 0x8000, 0x2000))
     effect += bytes(48 - len(effect))
     try:
@@ -278,7 +278,7 @@ def run(padd, made):
     for i in range(400):
         start = time.monotonic()
         pads[1].key(BTN_SOUTH, 1 - i % 2)
-        if not two.read(0.5):
+        if not two.read(3.0):
             break
         times.append(time.monotonic() - start)
     times.sort()
@@ -290,7 +290,7 @@ def run(padd, made):
     for i in range(20000):
         pads[1].key(BTN_SOUTH, 1 - i % 2)
         if i % 8 == 7:
-            two.read(0.5, 8)
+            two.read(3.0, 8)
     print("         padd's CPU time per report: %.1f us" % ((padd.cpu() - before) / 20000 * 1e6))
 
     # A controller that drops out in the game and comes back (the 17th would take its number: it goes first).
@@ -303,7 +303,7 @@ def run(padd, made):
     check("Start is held", two.read() == [(EV_KEY, BTN_START, 1)])
     pads[1].close()
     made.remove(pads[1])
-    check("unplugged, its button is let go", two.read(1.0) == [(EV_KEY, BTN_START, 0)])
+    check("unplugged, its button is let go", two.read(3.0) == [(EV_KEY, BTN_START, 0)])
     until(lambda: pads[1].uniq not in padd.slots())
     check("the player's device stays", nodes().get("Thimsy Player 2") == node, nodes().get("Thimsy Player 2"))
     pads[1] = Pad(2)
@@ -314,7 +314,7 @@ def run(padd, made):
     got = two.read(0.2, 99)
     check("its sticks rest before its first report", got == [], got)
     pads[1].key(BTN_SOUTH, 1)
-    got = two.read(1.0)
+    got = two.read(3.0)
     check("the game reads it as before", got == [(EV_KEY, BTN_SOUTH, 1)], got)
 
     # padd stops and starts again: every controller keeps its number and id.

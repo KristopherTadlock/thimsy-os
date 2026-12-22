@@ -361,6 +361,22 @@ class CommittedRecipes(unittest.TestCase):
         for h in v["THIMSY_PADD_NANO_HEADERS"].split():
             self.assertTrue((REPO / "nano" / h).is_file(), h)
 
+    def test_padd_gets_androids_players_table(self):
+        """How many players each emulator gets is one file for both builds (OA-85): build.sh packs mods/gammapad
+        and the recipe installs its players.txt with Linux's own rows after it, where padd reads it."""
+        mk = (LINUX / "package/thimsy-padd/thimsy-padd.mk").read_text(encoding="utf-8")
+        self.assertIn("gammapad-$(THIMSY_GIT_SHA).tar.gz", mk)
+        self.assertIn("players-linux.txt", mk)
+        self.assertIn("$(TARGET_DIR)/usr/share/thimsy/padd/players.txt", mk)
+        self.assertIn("THIMSY_PADD_POST_INSTALL_TARGET_HOOKS += THIMSY_PADD_INSTALL_PLAYERS", mk)
+        self.assertRegex((LINUX / "build.sh").read_text(encoding="utf-8"), r"(?m)^archive - gammapad mods/gammapad$")
+        header = (REPO / "libthimsy/include/thimsy/padd_protocol.h").read_text(encoding="utf-8")
+        self.assertIn('kPlayersFile = "/usr/share/thimsy/padd/players.txt"', header)
+        rows = [l.split() for f in (REPO / "mods/gammapad/players.txt", LINUX / "package/thimsy-padd/players-linux.txt")
+                for l in f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+        self.assertEqual(len({r[0] for r in rows}), len(rows))
+        self.assertTrue(all(1 <= int(r[1]) <= 16 for r in rows))
+
     def test_padd_unpacks_every_nano_header_it_includes(self):
         """The image build gives padd only the Nano headers the recipe lists (its unpack), and
         CMakeLists.txt checks the same list, so a Nano header padd's sources include and the list
