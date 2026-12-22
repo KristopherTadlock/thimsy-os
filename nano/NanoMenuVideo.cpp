@@ -192,6 +192,15 @@ bool NanoMenu::loadVideoConfig() {
             mVideos.push_back(std::move(it));
         }
 
+    mVideoResumeAway.clear();
+    if (const njson::Value* away = root.find("away"); away && away->isArray())
+        for (const auto& v : away->arr) {
+            if (!v.isObject()) continue;
+            const std::string file = v.getString("file");
+            const double pos = v.find("pos") ? v.find("pos")->asNumber(0) : 0;
+            if (!file.empty() && pos > 0.0) mVideoResumeAway[file] = pos;
+        }
+
     if (const njson::Value* pls = root.find("playlists"); pls && pls->isArray())
         for (const auto& p : pls->arr) {
             if (!p.isObject()) continue;
@@ -242,6 +251,14 @@ void NanoMenu::saveVideoConfig() {
         vids.arr.push_back(std::move(v));
     }
     root.set("videos") = std::move(vids);
+    njson::Value away = njson::Value::makeArray();   // Resume positions of files on a card that is out
+    for (const auto& it : mVideoResumeAway) {
+        njson::Value v = njson::Value::makeObject();
+        v.set("file") = njson::Value::makeString(it.first);
+        v.set("pos") = njson::Value::makeNumber((double)(int64_t)it.second);
+        away.arr.push_back(std::move(v));
+    }
+    root.set("away") = std::move(away);
     njson::Value pls = njson::Value::makeArray();
     for (const auto& pl : mVideoPlaylists) {
         njson::Value p = njson::Value::makeObject();
@@ -377,7 +394,7 @@ bool NanoMenu::videoStorageReady() const {
 }
 
 void NanoMenu::videoScanAsync() {
-    if (mVideoScanRunning) return;
+    if (mVideoScanRunning) { mVideoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!videoStorageReady()) { mVideoScanPending = true; return; }
     mVideoScanPending = false;
     mVideoScanRunning = true;
@@ -479,13 +496,33 @@ void NanoMenu::videoScanThreadFunc() {
 }
 
 void NanoMenu::videoDrainScanResults() {
-    if (!mVideoScanReady) return;
+    if (!mVideoScanReady || mVideoTest) return;   // the player's queue holds places in mVideos, its fade-out too
+    const std::vector<VideoItem> was = std::move(mVideos);
     {
         std::lock_guard<std::mutex> lk(mVideoScanMutex);
         mVideos = std::move(mVideoScanResults);
         mVideoScanResults.clear();
         mVideoScanReady = false;
     }
+    // The scan worked on a copy: a Resume position or a poster set meanwhile is kept, and so are the
+    // positions of files on a card or a share that is away, for when it comes back.
+    std::map<std::string, const VideoItem*> before;
+    for (const auto& v : was) before[v.file] = &v;
+    for (auto& v : mVideos) {
+        auto b = before.find(v.file);
+        auto a = mVideoResumeAway.find(v.file);
+        if (b != before.end()) {
+            v.resumeSec = b->second->resumeSec;
+            v.hasIcon = v.hasIcon || b->second->hasIcon;
+            before.erase(b);
+        } else if (a != mVideoResumeAway.end()) {
+            v.resumeSec = a->second;
+        }
+        if (a != mVideoResumeAway.end()) mVideoResumeAway.erase(a);
+    }
+    for (const auto& b : before)
+        if (b.second->resumeSec > 0.0) mVideoResumeAway[b.first] = b.second->resumeSec;
+    while (mVideoResumeAway.size() > 500) mVideoResumeAway.erase(mVideoResumeAway.begin());
     videoSortApply();
     saveVideoConfig();
     mVideoCatsStale = true;
@@ -501,6 +538,7 @@ void NanoMenu::videoThumbEnqueueMissing() {
     for (auto& v : mVideos) {
         if (v.file.empty()) continue;
         if (v.hasIcon) continue;                                                    // custom / already-shown poster
+        if (v.w <= 0 && v.h <= 0 && v.vcodec.empty()) continue;                     // no picture the scan could read: none to decode
         if (videoIconExists(v.file)) {
             // A poster already exists on disk (a prior session generated it, or Change Icon set one),
             // but this VideoItem lost its hasIcon flag (a fresh metaVersion bump / config with no icon
@@ -752,6 +790,7 @@ bool NanoMenu::videoThumbContended() {
     return mVidActive || mVideoTest || mVidOpenInProgress.load(std::memory_order_relaxed) || mVidOpenDeferred ||
         mWpVideoTop || mWpVideoThread.joinable() || mWpTopIsVideo ||
         mVidPreviewDec || mVidPreviewThread.joinable() || mWpVideoPick ||   // the picker hover preview owns the decoder
+        mEsdeBgVideo || mEsdeBgVideoThread.joinable() ||                    // an ES-DE theme or game video does
         mMpActive || mPvActive ||
         mOverlayMode || mOverlayLaunchPending || mLaunchFadeStart != 0 || mExitRequested ||
         property_get_bool("sys.gammaos.nano.app_launched", false);
@@ -2353,6 +2392,7 @@ void NanoMenu::vidOpenTitleAudio(const std::string& file) {
 // openBegin. Reads mVidPending. mVidTsMode/mVidAviMode are set TRUE the instant the demuxer is
 // started so a late cancel reliably tears it down. Polls mVidOpenCancelReq between steps.
 bool NanoMenu::vidOpenTitleRun() {
+    if (mVidOpenCancelReq) return false;   // cancelled while it waited for the decoder
     const std::string& file = mVidPending.file;
     int w = mVidPending.w, h = mVidPending.h;
     // Worker thread: wait out any in-flight async mVidAudio release from the previous title's
@@ -2691,7 +2731,9 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     mVidOsd = false;
     mVidHintUntil = mEffectTime + 4.0f;
     mVidTransientUntil = 0.0f; mVidDispModeUntil = 0.0f;
-    mVidRate = 1.0; mVidStopped = false; mVidRepeat = 0; mVidAbA = mVidAbB = -1.0;
+    mVidRate = 1.0; mVidStopped = false; mVidAbA = mVidAbB = -1.0;
+    if (!mVidStepActive || mVidRepeat != 4) mVidRepeat = 0;   // Folder Repeat goes on with the next title
+    mVidChapPreState = 0;
     mVidScanLastTick = -1.0;
     mVidLastPos = -1.0; mVidLastPosT = mEffectTime; mVidBuffering = false;
     mVidCpOpen = mVidCpClosing = mVidSubOpen = false; mVidGoToOpen = false;
@@ -2812,8 +2854,9 @@ void NanoMenu::vidStepRetryNext() {
 // openAsyncRunUrl, then a second audio engine on the same URL), reusing the GL from
 // vidBeginOpen's openBegin. Reads mVidStreamList[mVidIdx]. Polls mVidOpenCancelReq.
 bool NanoMenu::vidOpenStreamRun() {
+    if (mVidOpenCancelReq) return false;   // cancelled while it waited for the decoder: no network open
     if (mVidIdx < 0 || mVidIdx >= (int)mVidStreamList.size()) return false;
-    const VidStreamRef& s = mVidStreamList[mVidIdx];
+    const VidStreamRef s = mVidStreamList[mVidIdx];
     vidAudioSwitchJoin();   // wait out a prior title's in-flight async mVidAudio release before reopening (worker thread)
     mVidTsMode = false; mVidTsAudio = false; mVidHasAudio = false;
     mVidTsDemux.close();
@@ -2931,7 +2974,11 @@ void NanoMenu::vidCaptureResume() {
     if (!mVideoTest || mVidList.empty() || mVidIdx < 0 || mVidIdx >= (int)mVidList.size()) return;
     int vi = mVidList[mVidIdx];
     if (vi < 0 || vi >= (int)mVideos.size()) return;
+    // Only a title that plays has a position: not one still opening, waiting at the Resume prompt or
+    // being swept for its chapter previews.
+    if (mVidResumeAsk || mVidChapPreState != 0 || !mVideoTest->firstFrameReady()) return;
     double p = mVideoTest->position(), dur = vidDuration();
+    if (dur <= 0.0) return;   // an unknown length says nothing about the end: the bookmark stays
     // Only offer Resume when the user got at least 10 minutes in (user request): short watches
     // restart cleanly with no prompt. Still drop a near-finished title (within 5s / past 97%).
     double rs = (dur > 0.0 && p >= 600.0 && p < dur - 5.0 && p < dur * 0.97) ? p : 0.0;
@@ -2967,6 +3014,7 @@ void NanoMenu::closeVideoPlayer() {
     // Capture the Resume position before the leave fade (the decoder is still alive here;
     // it is freed later in videoTick once the fade completes).
     vidCaptureResume();
+    mVidChapPreState = 0;   // the sweep must not start playback during the fade
     if (mVidResumeDirty) { saveVideoConfig(); mVidResumeDirty = false; }
     // Begin the leave fade; the decoder is freed once mVidEnterT reaches 0 (videoTick),
     // so the last frame fades out instead of cutting to black.
@@ -3117,6 +3165,7 @@ void NanoMenu::esdeBgVideoTick(const std::string& wantPath, bool audio) {
         esdeBgVideoStop();
         if (wantPath.empty()) return;
         wpVideoStop();                              // free the single HW decoder from the user's wallpaper
+        videoThumbAbandon();                        // and from a poster being made
         // One hardware decoder: open only once the last one has been released (a codec created
         // while another is still tearing down can wedge). The path stays empty, so a later tick retries.
         if (!mVidPrevCodecFreed.load(std::memory_order_acquire)) { mEsdeWantsFastFrame = true; mDisplayDirty = true; return; }
@@ -3314,9 +3363,9 @@ void NanoMenu::vidPreviewStart(const std::string& path) {
     int wHint = 0, hHint = 0;
     if (NanoVideo::probe(path, m)) { wHint = m.width; hHint = m.height; }
     NanoVideo* v = new NanoVideo();
+    mVidPreviewPath = path;                                 // also when it fails: not tried again until the focus moves
     if (!v->openBegin(wHint, hHint)) { delete v; return; }   // GL alloc failed: no preview (fall back to the poster/badge)
     mVidPreviewDec = v;
-    mVidPreviewPath = path;
     mVidPreviewAdopted = false;
     mVidPreviewOpenDone.store(false, std::memory_order_relaxed);
     mVidPreviewOpenOk.store(false, std::memory_order_relaxed);
@@ -3341,7 +3390,25 @@ void NanoMenu::vidPreviewStop() {
     mVidPreviewPath.clear();
 }
 
+// mEffectTime goes back to 0 every 500 s. The stamps and deadlines taken before that move back with it,
+// so a wait ends on time (the chapter sweep, "Creating icon...", an open's 30 s) and an animation's
+// age never goes negative. First in the frame's video work, after the input that set them.
+void NanoMenu::vidClockTick() {
+    const float prev = mVidClockPrev;
+    mVidClockPrev = mEffectTime;
+    if (mEffectTime >= prev) return;
+    for (float* t : {&mVidHintUntil, &mVidTransientUntil, &mVidDispModeUntil, &mVidOpenStartT, &mVidLastPosT,
+                     &mVidDlgBusyUntil, &mVidAudioResyncT, &mVidScrubInputT, &mVidCpAnimStart, &mVidCpFocusStart,
+                     &mVidCpCloseStart, &mVidCpPressStart, &mVidSceneAnimStart, &mVidSceneCloseStart,
+                     &mVidSceneFocusStart})
+        if (*t > 0.0f) *t -= 500.0f;
+    for (double* t : {&mVidThumbDeadline, &mVidPreviewSettleT, &mVidResumeSaveT, &mVidScanLastTick,
+                      &mVidChapPreDeadline, &mVidChapPreSeekAt, &mVidChapPreLandedAt})
+        if (*t > 0.0) *t -= 500.0;
+}
+
 void NanoMenu::vidPreviewTick() {
+    vidClockTick();
     // Desired preview = the focused cell's video in the Video Wallpaper picker.
     std::string want;
     const bool inVidPicker = mWpVideoPick && !mPs3Stack.empty()
@@ -3370,7 +3437,11 @@ void NanoMenu::vidPreviewTick() {
         if (mVidPreviewOpenDone.load(std::memory_order_acquire)) {
             if (mVidPreviewThread.joinable()) mVidPreviewThread.join();
             if (mVidPreviewOpenOk.load(std::memory_order_relaxed)) { mVidPreviewDec->play(); mVidPreviewAdopted = true; }
-            else vidPreviewStop();         // undecodable: give up (the cell falls back to the poster/badge)
+            else {   // undecodable: not tried again until the focus moves (the cell shows the poster/badge)
+                const std::string failed = mVidPreviewPath;
+                vidPreviewStop();
+                mVidPreviewPath = failed;
+            }
         }
     } else if (mVidPreviewDec && mVidPreviewDec->ended()) {
         mVidPreviewDec->seek(0.0); mVidPreviewDec->play();   // seamless loop
@@ -3388,6 +3459,7 @@ bool NanoMenu::drawVidPreviewInto(float x, float y, float w, float h) {
 
 void NanoMenu::videoHardFree(bool sync) {
     esdeBgVideoStop();   // a theme or game video (and its sound) never outlives the home either
+    vidPreviewStop();    // nor the wallpaper picker's preview
     // An open worker may be in flight (slow/wedged extractor/codec/network). Cancel it and
     // settle the thread BEFORE the normal teardown so mVideoTest is fully owned here.
     if (mVidOpenInProgress.load()) {
@@ -3450,9 +3522,16 @@ void NanoMenu::vidShowTransient(const std::string& text, float ms) {
 
 void NanoMenu::vidTogglePlay() {
     if (!mVideoTest) return;
+    if (vidPrecacheSkip()) return;
     // web vidPlayToggle: forces rate 1, un-stops (restart from 0 if stopped), flips playing.
+    const bool scanned = mVidRate != 1.0 && !mVidStopped;
     mVidRate = 1.0; mVidTransientUntil = 0.0f;
-    if (mVidStopped) { mVidStopped = false; mVideoTest->seek(0.0); if (mVidHasAudio) vidAudioSeek(0.0); }
+    if (mVidStopped) {
+        mVidStopped = false;
+        if (!mVidIsStream) { mVideoTest->seek(0.0); if (mVidHasAudio) vidAudioSeek(0.0); }
+    } else if (scanned && mVidHasAudio) {
+        vidAudioSeek(mVidScanPos);   // the scan moved only the picture
+    }
     mVidPlaying = !mVidPlaying;
     if (mVidPlaying) mVideoTest->play(); else mVideoTest->pause();
     // audio play/pause is reconciled in videoTick (single source of truth)
@@ -3460,7 +3539,8 @@ void NanoMenu::vidTogglePlay() {
 }
 
 void NanoMenu::vidSeek(double deltaSec) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || vidPrecacheSkip()) return;
+    if (mVidIsStream) { mVidHintUntil = mEffectTime + 1.5f; return; }   // a live channel has no place to go to
     mVidRate = 1.0;   // a manual seek cancels any scan (web vidSeek)
     double dur = vidDuration();
     double p = mVideoTest->position() + deltaSec;
@@ -3504,10 +3584,10 @@ void NanoMenu::vidStepTitle(int dir) {
 
 // ---- transport extras (web vidStop/vidScan/vidSlow/vidStepFrame/vidFlash) -----
 void NanoMenu::vidStop() {
-    if (!mVideoTest) return;
+    if (!mVideoTest || vidPrecacheSkip()) return;
     mVideoTest->pause();
-    mVideoTest->seek(0.0);
-    if (mVidHasAudio) { mVidAudio.pause(); vidAudioSeek(0.0); }
+    if (mVidHasAudio) mVidAudio.pause();
+    if (!mVidIsStream) { mVideoTest->seek(0.0); if (mVidHasAudio) vidAudioSeek(0.0); }
     mVidPlaying = false; mVidStopped = true; mVidRate = 1.0;
     mVidTransientUntil = 0.0f;
     mVidHintUntil = mEffectTime + 1.5f;
@@ -3521,7 +3601,7 @@ void NanoMenu::vidStop() {
 }
 
 void NanoMenu::vidScan(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     static const double kMag[4] = {1.5, 10.0, 30.0, 120.0};
     double cur = mVidRate;
     bool sameDir = (dir > 0 && cur > 1.0) || (dir < 0 && cur < -1.0);
@@ -3542,7 +3622,7 @@ void NanoMenu::vidScan(int dir) {
 }
 
 void NanoMenu::vidSlow(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     mVidRate = dir > 0 ? 0.5 : -0.5;
     mVidStopped = false; mVidPlaying = true;
     mVidScanLastTick = -1.0; mVidScanPos = mVideoTest->position();
@@ -3552,7 +3632,7 @@ void NanoMenu::vidSlow(int dir) {
 }
 
 void NanoMenu::vidStepFrame(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     mVidPlaying = false; mVidRate = 1.0; mVideoTest->pause();
     double dur = vidDuration();
     double p = mVideoTest->position() + (dir > 0 ? 1.0 : -1.0) / 30.0;
@@ -3564,7 +3644,7 @@ void NanoMenu::vidStepFrame(int dir) {
 }
 
 void NanoMenu::vidFlash(int dir) {
-    if (!mVideoTest) return;
+    if (!mVideoTest || mVidIsStream || vidPrecacheSkip()) return;
     mVidRate = 1.0;
     double dur = vidDuration();
     double p = mVideoTest->position() + (dir > 0 ? 15.0 : -15.0);
@@ -3577,9 +3657,10 @@ void NanoMenu::vidFlash(int dir) {
 }
 
 void NanoMenu::vidBeginning() {
-    if (!mVideoTest) return;
-    if (mVideoTest->position() > 2.0) {
+    if (!mVideoTest || vidPrecacheSkip()) return;
+    if (!mVidIsStream && mVideoTest->position() > 2.0) {
         mVidRate = 1.0; mVideoTest->seek(0.0);
+        if (mVidHasAudio) vidAudioSeek(0.0);
         vidShowTransient(trDyn("Return to Beginning"), 1000.0f);
         mVidHintUntil = mEffectTime + 1.5f;
     } else {
@@ -3697,10 +3778,12 @@ void NanoMenu::videoTick() {
         mVidScanPos += mVidRate * sdt;
         if (mVidScanPos <= 0.0) {              // hit the start: resume normal play
             mVidRate = 1.0; mVideoTest->seek(0.0); mVideoTest->play();
+            if (mVidHasAudio) vidAudioSeek(0.0);
             mVidTransientUntil = 0.0f;
         } else if (dur > 0.0 && mVidScanPos >= dur - 0.05) {
             // hit the end: resume at the tail so natural EOS triggers vidOnEnded below
             mVidRate = 1.0; mVideoTest->seek(dur - 0.05); mVideoTest->play();
+            if (mVidHasAudio) vidAudioSeek(dur - 0.05);
         } else {
             mVideoTest->seek(mVidScanPos);
         }
@@ -3796,7 +3879,7 @@ void NanoMenu::videoTick() {
     }
 
     // A-B repeat: loop back to A once playback passes B.
-    if (mVidRepeat == 3 && mVidAbA >= 0.0 && mVidAbB > mVidAbA
+    if (mVidRepeat == 3 && !mVidIsStream && mVidAbA >= 0.0 && mVidAbB > mVidAbA
         && mVideoTest->position() >= mVidAbB) {
         mVideoTest->seek(mVidAbA);
         if (mVidHasAudio) vidAudioSeek(mVidAbA);
@@ -3819,6 +3902,7 @@ void NanoMenu::videoTick() {
             vidStepTitle(1);
         } else if (mVidIdx < (int)mVidList.size() - 1) {    // auto-advance
             vidStepTitle(1);
+            mVidStepTries = (int)mVidList.size() - mVidIdx;   // to the end of the list, not round to this title again
         } else {
             mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
             vidCaptureResume();   // finished at the tail -> clears the Resume bookmark
@@ -4056,7 +4140,8 @@ bool NanoMenu::renderVideoPlayer() {
             if (mVidIdx >= 0 && mVidIdx < (int)mVidStreamList.size()) title = mVidStreamList[mVidIdx].name;
             title += trDyn("   (Live)");
         } else if (!mVidList.empty() && mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
-            title = mVideos[mVidList[mVidIdx]].name;
+            const int vi = mVidList[mVidIdx];
+            if (vi >= 0 && vi < (int)mVideos.size()) title = mVideos[vi].name;
         } else {
             title = mVidSoloTitle;
         }
@@ -4390,7 +4475,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
 void NanoMenu::vidPanelToggle() { if (mVidCpOpen) vidPanelClose(); else vidPanelOpen(); }
 
 void NanoMenu::vidPanelOpen(bool byTouch) {
-    if (mVidCpOpen) return;
+    if (mVidCpOpen || vidPrecacheSkip()) return;
     mVidPanelTouch = byTouch;
     mVidCpOpen = true; mVidCpClosing = false; mVidSubOpen = false;
     mVidCpSel = vidCpDefault(); mVidCpSelPrev = mVidCpSel;
@@ -4434,10 +4519,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
     for (int i = 0; i < kVidCpCount; i++) {
         if (i == mVidCpSel) continue;
         const VidCp& b = kVidCp[i];
-        int ddx = b.gx - cur.gx, ddy = b.gy - cur.gy;
+        const float ddx = b.gx - cur.gx;   // the option rows sit half a column off
+        const int ddy = b.gy - cur.gy;
         if (dx > 0 && ddx <= 0) continue; if (dx < 0 && ddx >= 0) continue;
         if (dy > 0 && ddy <= 0) continue; if (dy < 0 && ddy >= 0) continue;
-        float adx = (float)(ddx < 0 ? -ddx : ddx), ady = (float)(ddy < 0 ? -ddy : ddy);
+        float adx = ddx < 0.0f ? -ddx : ddx, ady = (float)(ddy < 0 ? -ddy : ddy);
         float along = dx ? adx : ady, perp = dx ? ady : adx;
         float d = along + perp * 3.0f;
         if (d < bestd) { bestd = d; best = i; }
@@ -4803,7 +4889,11 @@ void NanoMenu::vidGoToActivate() {
         vidDlgInfo(trDyn("The range you can specify has been exceeded."));   // web: centred modal over the picker
         return;
     }
-    if (mVideoTest) { mVidRate = 1.0; mVideoTest->seek(target); if (mVidPlaying) mVideoTest->play(); }
+    if (mVideoTest && !mVidIsStream) {
+        mVidRate = 1.0; mVideoTest->seek(target);
+        if (mVidHasAudio) vidAudioSeek(target);
+        if (mVidPlaying) mVideoTest->play();
+    }
     mVidGoToOpen = false; mVidHintUntil = mEffectTime + 1.5f;
 }
 void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
@@ -5143,6 +5233,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
     mVidChapPreDeadline = mEffectTime + 6.0;   // total budget: never delay startup more than ~6s
     mVidChapPreLandedAt = -1.0;
     mVidPlaying = false;                        // hold real playback until previews are cached (or timeout)
+}
+
+// "Preparing chapters..." covers the player: a transport button or the panel's ends the sweep, and
+// playback starts at once where it was to start.
+bool NanoMenu::vidPrecacheSkip() {
+    if (mVidChapPreState == 0) return false;
+    mVidChapPreDeadline = 0.0;   // vidChapterPrecacheTick finishes on the next frame
+    return true;
 }
 
 // Render thread: drive the pre-cache seek sweep one step per frame. Seeks the player to each un-cached

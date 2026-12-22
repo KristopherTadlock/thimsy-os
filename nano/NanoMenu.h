@@ -3424,6 +3424,8 @@ private:
     std::atomic<bool> mVidPreviewOpenOk{false};
     bool   mVidPreviewAdopted = false;
     double mVidPreviewSettleT = 0.0;              // mEffectTime when mVidPreviewWant last changed (debounce)
+    void   vidClockTick();                        // per-frame: moves the video stamps back when mEffectTime wraps
+    float  mVidClockPrev = 0.0f;                  // mEffectTime at the last vidClockTick
     void   vidPreviewStart(const std::string& path);
     void   vidPreviewStop();
     void   vidPreviewTick();                       // per-frame (render thread): manage the focused-cell preview
@@ -5461,6 +5463,7 @@ private:
     };
     std::vector<std::string> mVideoFolders;
     std::vector<VideoItem>   mVideos;
+    std::map<std::string, double> mVideoResumeAway;   // Resume positions of files no scan finds now (a card that is out)
     std::vector<VideoPlaylist> mVideoPlaylists;
     int64_t mVideoCfgStamp = -1;
     static const int kVideoMetaVersion = 5;   // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED" codec labels
@@ -5884,6 +5887,7 @@ private:
     // opportunistically during playback). Gated by persist.gammaos.nano.video.chapter_precache (default on).
     void   vidChapterPrecacheBegin(double resumeAt);
     void   vidChapterPrecacheTick();               // render thread: drives the open-time seek sweep
+    bool   vidPrecacheSkip();                      // a button during the sweep: playback starts now; true = that was all it did
     int    mVidChapPreState = 0;                    // 0 off, 1 seek, 2 settle-then-grab
     int    mVidChapPreIdx = 0;
     double mVidChapPreDeadline = 0.0;               // overall budget (mEffectTime)
