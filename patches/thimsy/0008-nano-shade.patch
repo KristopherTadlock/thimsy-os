@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..dc0127ecaba
+index 00000000000..e13093c738b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,876 @@
+@@ -0,0 +1,880 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -108,6 +108,9 @@ index 00000000000..dc0127ecaba
 +using android::base::GetProperty;
 +
 +namespace {
++
++// The folders of the text's fonts: Nano's own and the system's (NanoRescueText.h FontDirs).
++const nanorescuetext::FontDirs kFontDirs = {"/system/etc/nano_xmb/fonts", "/system/fonts"};
 +
 +int64_t monoMs() {
 +    timespec ts{};
@@ -769,7 +772,8 @@ index 00000000000..dc0127ecaba
 +    ProcessState::self()->startThreadPool();
 +
 +    nanorescuetext::Text text;
-+    const std::string lang = nanorescuetext::loadLocale(text, GetProperty("persist.sys.locale", "en-US"));
++    const std::string lang = nanorescuetext::loadLocale(
++            text, GetProperty("persist.sys.locale", "en-US"), kFontDirs);
 +    ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
 +
 +    SfBackend backend;
@@ -873,7 +877,7 @@ index 00000000000..dc0127ecaba
 +            const std::string loc = GetProperty("persist.sys.locale", "");
 +            if (loc != lastLocale) {
 +                lastLocale = loc;
-+                const std::string lang = nanorescuetext::loadLocale(text, loc);
++                const std::string lang = nanorescuetext::loadLocale(text, loc, kFontDirs);
 +                ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
 +            }
 +        }

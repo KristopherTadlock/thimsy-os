@@ -1,0 +1,4 @@
+# The end of NanoMenu's detached workers before the condition variables they wait on (NanoWorkerExit.h):
+# the home's exit for a game on glibc.
+[test-unit]
+test/unit/NanoWorkerExit_test.cpp

@@ -83,6 +83,10 @@ void setLogMinPriority(int priority);
 // session starts Nano with both on it), the ring takes them over: lines are not also written to
 // stderr, the size counts their writes, and each rotation moves them to the new half (dup2).
 void setLogFile(const std::string& path, size_t maxBytes = 256 * 1024);
+// Ends the process now with `status`: stdio is flushed, and no static object is destroyed (as
+// Android's Nano, which never returns from main). Detached workers still run at the end of main, and
+// would read the platform's services and other globals while exit() destroys them.
+[[noreturn]] void endProcess(int status);
 // Replaces stderr as the line sink (tests); nullptr restores stderr. The file above still gets
 // every line. The sink gets the priority, the tag ("" for none) and one message (without the
 // prefix; may contain newlines).

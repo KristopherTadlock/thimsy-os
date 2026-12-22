@@ -3,13 +3,12 @@
 # in Parameters, then Reset to Defaults; after each, persist.props holds Nano's text and
 # thimsy-shade-settings (THIMSY_SHADE_SETTINGS) reads the same type and value from the jail's store.
 # The host answers the Caps as the firmware does (the default), so the custom types are listed.
-# TODO(G10): the key sequence is a first guess at the Quick Menu's layout (the function button, then
-# the Global Shaders row, then the rows of buildShaderSubmenu); fix it from the first run's captures.
+# The keys: the function button, the Global Shaders row, then the rows of buildShaderSubmenu.
 {"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
 {"press": "MODE", "note": "the function button alone opens the Quick Menu on its release"}
 {"wait_ms": 500}
-{"press": "DPAD_DOWN", "note": "TODO(G10): to the Global Shaders row"}
+{"press": "DPAD_DOWN", "note": "to the Global Shaders row"}
 {"wait_ms": 300}
 {"press": "A"}
 {"wait_ms": 400}

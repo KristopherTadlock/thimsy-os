@@ -2173,6 +2173,10 @@ void NanoMenu::overlayGoHomeStep() {
 
 void NanoMenu::overlayHide() {
     if (!mOverlayShown) return;
+    // The overlay-foreground flag goes first (most callers have cleared it already): a raise asked for
+    // while this runs sets it again and must stand, not be cleared by this hide's end. The tail
+    // orientationTick() below then resolves the app's token, or Nano's when the overlay comes back.
+    property_set("sys.gammaos.nano.show_overlay", "0");
     publishScreenHold(false);   // hidden, it holds the screen for nothing (idleSleepTick sets it again)
     promptOnOverlayHidden();   // a pop-up going down with the layer is a deny, sent first
     // Parked, it does not tick: the edits to the writer now, even while a computer writes to the card
@@ -2272,12 +2276,6 @@ void NanoMenu::overlayHide() {
     property_set("sys.gammaos.nano.pspclock_summon", "0");
     mPspClockStandalone = false;
     mPspClockRaisedOverlay = false;
-    // Clear the overlay-foreground flag here so the tail orientationTick() below always
-    // resolves the foreground APP's token (its per-app override or its own request),
-    // instead of relying on every caller to have cleared it first. All current dismiss
-    // callers already clear it, so this is a no-op today but prevents a future caller
-    // from leaving the app clamped to nano's orientation after dismiss.
-    property_set("sys.gammaos.nano.show_overlay", "0");
     // Hand orientation back to the foreground app (its per-app override or its own
     // request) the instant the overlay is dismissed.
     orientationTick();

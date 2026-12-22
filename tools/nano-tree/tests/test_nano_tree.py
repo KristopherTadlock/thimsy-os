@@ -619,13 +619,27 @@ class Imports(Base):
         self.g("commit", "-q", "-am", "nano-144 moves")
         self.g("checkout", "-q", "-")
 
-    def merge_nano144(self):
-        """Merge nano144 (single-file patch) into this branch (series): git
-        stops on the modify/delete of 0001-thimsy.patch, and import-patch
-        finishes it. Returns (merge proc, import rc/out/err)."""
+    def merge_nano144(self, state="paired"):
+        """Merge nano144 (single-file patch) into this branch (series) and
+        finish with import-patch. git may stop in one of two states,
+        and STATE is the one asked for, checked here:
+        "single"  the modify/delete of 0001-thimsy.patch, the file left in
+                  the tree (what the real, 20 MB patch does: no part is
+                  similar enough to it to be taken for its new name);
+        "paired"  rename detection paired the single file with a part, the
+                  driver kept this side's part, and no single file is left:
+                  import-patch must read MERGE_HEAD's (this fixture's small
+                  patch, with the default rename detection).
+        Returns (merge proc, import rc/out/err)."""
         mb = self.g("merge-base", "HEAD", "nano144").decode().strip()
-        proc = self.merge("nano144")
+        # Only an identical file counts as renamed: the real patch's case. (merge.renames=false
+        # is ignored by the ort merges of older gits.)
+        args = ["-X", "find-renames=100%"] if state == "single" else []
+        proc = self.merge(*args, "nano144")
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.g("rev-parse", "-q", "--verify", "MERGE_HEAD")
+        single = os.path.exists(os.path.join(self.f, "patches", "thimsy", "0001-thimsy.patch"))
+        self.assertEqual("single" if single else "paired", state, proc.stdout + proc.stderr)
         return proc, self.tool("import-patch", "--old", mb)
 
     def linux_edit(self, rel, data):
@@ -668,14 +682,23 @@ class Imports(Base):
                          Patch.parse(self.u.p1).split_block(NANO + "/")[1])
 
     def test_merge_driver(self):
-        """Merging nano-144 (single-file patch) into the series branch: git
-        stops on the modify/delete, import-patch imports its Nano changes
-        and framework sections and rewrites the series."""
+        """Merging nano-144 (single-file patch) into the series branch, git
+        pairing the single file with a part: import-patch reads MERGE_HEAD's
+        patch, imports its Nano changes and framework sections and rewrites
+        the series."""
+        self.check_merge_nano144("paired")
+
+    def test_merge_driver_modify_delete(self):
+        """The same, git stopping on the modify/delete with the single file
+        left in the tree: import-patch reads that file and removes it."""
+        self.check_merge_nano144("single")
+
+    def check_merge_nano144(self, state):
         self.make_fork()
         self.driver()
         self.linux_edit("keep.h", edit_line(read(self.nano("keep.h")), 3, "line3 linux"))
         self.commit_nano144(self.u.p2)
-        proc, (rc, out, err) = self.merge_nano144()
+        proc, (rc, out, err) = self.merge_nano144(state)
         self.assertEqual(rc, 0, err)
         self.assertIn(b"line8 nano144", read(self.nano("a.cpp")))
         self.assertIn(b"line3 linux", read(self.nano("keep.h")))
@@ -719,10 +742,12 @@ class Imports(Base):
         self.assertIn("CONFLICT nano/build/NOTES.txt: the incoming patch adds this path, but it is fork-only", err)
         self.g("reset", "-q", "--hard")
         self.g("clean", "-qfd", "--", "nano")
-        proc, (rc, out, err) = self.merge_nano144()
-        self.assertEqual(rc, 1)
-        self.assertIn("fork-only", err)
-        self.g("merge", "--abort")
+        for state in ("paired", "single"):   # whichever way git stops, the conflict fires
+            with self.subTest(state=state):
+                proc, (rc, out, err) = self.merge_nano144(state)
+                self.assertEqual(rc, 1)
+                self.assertIn("fork-only", err)
+                self.g("merge", "--abort")
 
     def test_regen_refuses_a_block_with_a_fork_only_section(self):
         self.make_fork()

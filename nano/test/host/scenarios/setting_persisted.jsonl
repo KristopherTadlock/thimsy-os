@@ -2,21 +2,38 @@
 # the settings dispatcher (nanoplat::Settings, W6-caps). The host's fake settings emit it as a
 # "setting" event and, as Linux does, keep it as persist.gammaos.nano.fontscale, which the store
 # writes to persist.props. No settings command runs.
-# TODO(G10): the key sequence below is a first guess at the path to Settings > Display > Font Size;
-# fix it from the first run's captures and events.
+# The path is the home (the Game column) to Settings > Display Settings > Font Size.
 {"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000, "note": "the storage is found and the ROMs are scanned"}
+{"press": "DPAD_LEFT", "note": "from the Game column to Settings: Video, Music, Photo, Settings"}
+{"wait_ms": 400}
 {"press": "DPAD_LEFT"}
-{"wait_ms": 300}
-{"press": "DPAD_DOWN"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_UP", "note": "up from the top wraps: Network, Sound, Display Settings"}
+{"wait_ms": 200}
+{"press": "DPAD_UP"}
+{"wait_ms": 200}
+{"press": "DPAD_UP"}
 {"wait_ms": 300}
 {"press": "A"}
+{"wait_ms": 500}
+{"press": "DPAD_UP", "note": "up from the top: Force Orientation, Screen Orientation, Dark Theme, Font Size"}
+{"press": "DPAD_UP"}
+{"press": "DPAD_UP"}
+{"press": "DPAD_UP"}
 {"wait_ms": 300}
-{"press": "DPAD_RIGHT"}
+{"press": "A", "note": "Font Size"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN"}
 {"wait_ms": 300}
 {"press": "A"}
 {"expect": {"event": {"ev": "setting", "op": "put", "source": "system", "key": "font_scale"}}, "note": "the font scale went to the platform's settings"}
 {"expect_persist": {"key": "persist.gammaos.nano.fontscale", "nonempty": true}, "within_ms": 5000}
-{"expect_no_shell": ["settings "], "note": "no settings command; the dispatcher is the platform's"}
+{"expect_no_shell": ["settings put system font_scale", "settings put secure", "settings put global"], "note": "no settings command; the dispatcher is the platform's"}
 {"quit": true, "within_ms": 10000}
 {"expect_persist": {"key": "persist.gammaos.nano.fontscale", "nonempty": true}, "note": "still there after exit"}

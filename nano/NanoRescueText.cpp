@@ -61,21 +61,22 @@ bool hasSubtag(const std::vector<std::string>& tags, const char* want) {
 
 }  // namespace
 
-std::vector<Font> fontsFor(const std::string& lang) {
-    std::vector<Font> fonts{{"/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", 0},
-                            {"/system/fonts/Roboto-Regular.ttf", 0}};
+std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
+    std::vector<Font> fonts{{dirs.xmb + "/ps3-rodin-regular.ttf", 0},
+                            {dirs.system + "/Roboto-Regular.ttf", 0}};
     const std::vector<std::string> tags = subtags(lang);
     const std::string l = tags.empty() ? "" : tags[0];
     // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-    if (l == "ja") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 0});
-    else if (l == "ko") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 1});
+    const std::string cjk = dirs.system + "/NotoSansCJK-Regular.ttc";
+    if (l == "ja") fonts.push_back({cjk, 0});
+    else if (l == "ko") fonts.push_back({cjk, 1});
     else if (l == "zh" && (hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
                            hasSubtag(tags, "mo") || hasSubtag(tags, "hant")))
-        fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 3});
-    else if (l == "zh") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 2});
-    else if (l == "ar") fonts.push_back({"/system/fonts/NotoNaskhArabic-Regular.ttf", 0});
-    else if (l == "he" || l == "iw") fonts.push_back({"/system/fonts/NotoSansHebrew-Regular.ttf", 0});
-    else if (l == "th") fonts.push_back({"/system/fonts/NotoSansThai-Regular.ttf", 0});
+        fonts.push_back({cjk, 3});
+    else if (l == "zh") fonts.push_back({cjk, 2});
+    else if (l == "ar") fonts.push_back({dirs.system + "/NotoNaskhArabic-Regular.ttf", 0});
+    else if (l == "he" || l == "iw") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
+    else if (l == "th") fonts.push_back({dirs.system + "/NotoSansThai-Regular.ttf", 0});
     return fonts;
 }
 
@@ -219,7 +220,9 @@ struct Text::Impl {
 Text::Text() : mImpl(std::make_unique<Impl>()) {}
 Text::~Text() = default;
 
-bool Text::load(const std::string& lang) { return loadFonts(fontsFor(lang)); }
+bool Text::load(const std::string& lang, const FontDirs& dirs) {
+    return loadFonts(fontsFor(lang, dirs));
+}
 
 bool Text::loadFonts(const std::vector<Font>& fonts) {
     mFt = mImpl->load(fonts);
@@ -252,10 +255,10 @@ int Text::measure(const std::string& utf8, int pxHeight) {
     return mImpl->measure(utf8, pxHeight);
 }
 
-std::string loadLocale(Text& text, const std::string& persistSysLocale) {
+std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
     const std::string lang = localeCode(persistSysLocale);
     i18nLoad(lang.c_str());
-    text.load(lang);
+    text.load(lang, dirs);
     return lang;
 }
 

@@ -1,0 +1,135 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// DrmHost.cpp (nano-headless' NanoMenuDrm.cpp) through the fake display's binding to it: the panel's
+// flip keys, read for the panel and cleared for a monitor (HostDrm::readPanelFlips), and the matrix
+// the overlay's canvas takes from them (nanoSetCanvasTurn; PARITY.md PA-220). What decides both is
+// shared with NanoMenuDrm.cpp (NanoCanvasTurn.h).
+
+#include <memory>
+#include <string>
+
+#include <cutils/properties.h>
+#include <gtest/gtest.h>
+#include <nanocompat/nanocompat.h>
+
+#include "NanoMenuDrm.h"
+#include "headless_test_util.h"
+#include "platform/host/FakeDisplay.h"
+
+using headless_test::TmpDir;
+
+namespace {
+
+constexpr char kFlipH[] = "persist.gammaos.nano.drm_flip_h";
+constexpr char kFlipV[] = "persist.gammaos.nano.drm_flip_v";
+
+class DrmHost : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        nanocompat::InitOptions o;
+        o.persistFile = dir / "persist.props";
+        o.runDir = dir / "run";
+        o.watch = false;
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(o, &err)) << err;
+        reset(false, false);
+    }
+    void TearDown() override { reset(false, false); }
+
+    // A fresh overlay process's state (no scanout of its own), with the flips given.
+    static void reset(bool flipH, bool flipV) {
+        android::nanoSetCanvasTurn(0, 0, 0);   // no turn left over
+        android::sDrmActive = false;
+        android::sDrmRotationDeg = 0;
+        android::sDrmFlipH = flipH;
+        android::sDrmFlipV = flipV;
+        android::sDrmGlRotation = false;
+        android::sDrmRotMat[0] = 1.0f;
+        android::sDrmRotMat[1] = 0.0f;
+        android::sDrmRotMat[2] = 0.0f;
+        android::sDrmRotMat[3] = 1.0f;
+    }
+    static void expectMatrix(float a, float b, float c, float d) {
+        EXPECT_FLOAT_EQ(android::sDrmRotMat[0], a);
+        EXPECT_FLOAT_EQ(android::sDrmRotMat[1], b);
+        EXPECT_FLOAT_EQ(android::sDrmRotMat[2], c);
+        EXPECT_FLOAT_EQ(android::sDrmRotMat[3], d);
+    }
+
+    TmpDir dir;
+};
+
+}  // namespace
+
+TEST_F(DrmHost, AHorizontalFlipAloneMirrorsTheCanvas) {
+    reset(true, false);
+    android::nanoSetCanvasTurn(0, 640, 480);
+    expectMatrix(-1.0f, 0.0f, 0.0f, 1.0f);
+    EXPECT_TRUE(android::sDrmGlRotation);          // the matrix path, which the scissors follow too
+    EXPECT_EQ(android::nanoTargetTurnDeg(), 0);    // a mirror is not a turn: layout and touch stay
+    EXPECT_FALSE(android::nanoTargetTurned());
+}
+
+TEST_F(DrmHost, AVerticalFlipAloneTurnsTheCanvasOver) {
+    reset(false, true);
+    android::nanoSetCanvasTurn(0, 640, 480);
+    expectMatrix(1.0f, 0.0f, 0.0f, -1.0f);
+    EXPECT_TRUE(android::sDrmGlRotation);
+}
+
+TEST_F(DrmHost, NeitherTurnNorFlipLeavesTheIdentity) {
+    android::nanoSetCanvasTurn(0, 640, 480);
+    expectMatrix(1.0f, 0.0f, 0.0f, 1.0f);
+    EXPECT_FALSE(android::sDrmGlRotation);
+}
+
+TEST_F(DrmHost, TheHomeOnItsOwnPanelKeepsItsMatrix) {
+    reset(true, true);
+    android::sDrmActive = true;   // the DRM-direct home: its install matrix has the flips already
+    android::nanoSetCanvasTurn(0, 640, 480);
+    expectMatrix(1.0f, 0.0f, 0.0f, 1.0f);
+    EXPECT_FALSE(android::sDrmGlRotation);
+}
+
+TEST_F(DrmHost, TheFirstFrameCompletesTheBoot) {
+    // As Linux's control keys publish it: without it no ROM is scanned and no game starts.
+    ASSERT_EQ(property_get_int32("sys.boot_completed", 0), 0);
+    android::drmEarlySplash();
+    EXPECT_EQ(property_get_int32("sys.gammaos.nano.drm_active", 0), 1);
+    EXPECT_EQ(property_get_int32("sys.boot_completed", 0), 1);
+    android::drmReleaseEarly();
+}
+
+TEST_F(DrmHost, ThePanelsFlipKeysAreReadAndAMonitorClearsThem) {
+    ASSERT_EQ(property_set(kFlipH, "1"), 0);
+    ASSERT_EQ(property_set(kFlipV, "true"), 0);
+    std::unique_ptr<nanohost::HostDrm> drm = nanohost::createHostDrm();
+    ASSERT_TRUE(drm != nullptr);
+    drm->readPanelFlips(true);
+    EXPECT_TRUE(android::sDrmFlipH);
+    EXPECT_TRUE(android::sDrmFlipV);
+    drm->readPanelFlips(false);   // the keys are the panel's: a monitor is never flipped
+    EXPECT_FALSE(android::sDrmFlipH);
+    EXPECT_FALSE(android::sDrmFlipV);
+    android::nanoSetCanvasTurn(0, 1920, 1080);
+    EXPECT_FALSE(android::sDrmGlRotation);
+    // One key off, the other on: each is its own.
+    ASSERT_EQ(property_set(kFlipH, "0"), 0);
+    drm->readPanelFlips(true);
+    EXPECT_FALSE(android::sDrmFlipH);
+    EXPECT_TRUE(android::sDrmFlipV);
+}

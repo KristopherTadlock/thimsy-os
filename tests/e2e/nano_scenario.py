@@ -16,13 +16,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import struct
 import subprocess
 import time
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from tests.e2e.nano_jail import (HEADLESS_DIR, LOG_FILE, PERSIST_FILE, RUN_DIR, Fifos, Jail, JailLayout,
+from tests.e2e.nano_jail import (HEADLESS_DIR, LOG_FILE, PERSIST_FILE, RUN_DIR, SYSTEM_ETC, Fifos, Jail, JailLayout,
                                  read_persist)
 
 # Linux input codes (linux/input-event-codes.h) under the names scenarios use. The pad buttons are
@@ -54,13 +55,35 @@ DEFAULT_PAD = {
             {"code": "RX", "min": -32768, "max": 32767, "flat": 128}, {"code": "RY", "min": -32768, "max": 32767, "flat": 128}],
 }
 # Properties every scenario boots with, under its own (D.3): no mlockall (ASan's shadow memory in a
-# shared VM), and nothing marks the boot as finished, so readyToRun takes the DRM splash path.
-BOOT_PROPS = {"persist.gammaos.nano.mlockall": "0"}
+# shared VM), and nothing marks the boot as finished, so readyToRun takes the DRM splash path (the
+# host marks it at the first frame, as Linux's control keys do).
+# setup_done: Nano boots to the home, not into the first-boot setup wizard (first_boot_setup.jsonl
+# gives "0").
+BOOT_PROPS = {"persist.gammaos.nano.mlockall": "0", "persist.gammaos.nano.setup_done": "1"}
+# boot.overlay: the overlay always runs over a game, here RetroArch, as thimsy-stage starts it. With
+# no game in focus a raise is the launcher's: full wallpaper and nothing to pause.
+OVERLAY_PROPS = {"sys.boot_completed": "1", "sys.gammaos.nano.app_launched": "1",
+                 "sys.gammaos.nano.launch_app": "com.retroarch.aarch64",
+                 "sys.gammaos.gamepad.fg_pkg": "com.retroarch.aarch64"}
+# What the session clears when a game has ended, before it starts Nano again.
+CHILD_END_PROPS = {"sys.gammaos.nano.app_launched": "0", "sys.gammaos.nano.launch_app": ""}
+# The settings the shared code still reads and writes by command (orientationTick, the text size's
+# read), answered after a scenario's own rules: rotation off, text at 1.0.
+SETTINGS_RULES = [
+    {"match": "settings put system accelerometer_rotation "},
+    {"match": "settings get system accelerometer_rotation ", "stdout": "0\n"},
+    {"match": "settings put system user_rotation "},
+    {"match": "settings get system user_rotation ", "stdout": "0\n"},
+    {"match": "settings get system font_scale ", "stdout": "1.0\n"},
+]
 LAUNCH_PREFIX = "sys.gammaos.nano."
 DEFAULT_WITHIN_MS = 10000
 # Lines of a sanitizer report in nano-headless's output (ASan, LSan, UBSan, TSan).
 SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING: ThreadSanitizer",
                      "runtime error:", "SUMMARY: AddressSanitizer", "SUMMARY: UndefinedBehaviorSanitizer")
+
+# Lines left out of a failure's log tail: the inert stubs' notices and the icon and font loads.
+LOG_NOISE = ("glstub: ", " nanostub: ", "loaded embedded PNG icon", "failed to load font: ")
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
          "expect_no_event", "expect_shader", "expect_order", "expect_no_launch",
@@ -69,6 +92,8 @@ MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
                "emulators", "caps", "http", "overlay", "quick_resume", "settings",
                "touch_viz_nano_draws")
+# The jail's read-only folders: the image's files are mounted over anything written there before.
+IMAGE_ROOTS = ("/system/", "/usr/", "/etc/", "/opt/nano/", "/proc/", "/dev/")
 # boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
 # "firmware" (the default: a preview, always allowed, always ready) or "linux" (no preview, allowed
 # only with persist.thimsy.qr.closed=graceful, ready at once), so a scenario runs the Linux branch of
@@ -292,6 +317,10 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         files = v.get("files", {})
         if not isinstance(files, dict) or not all(k.startswith("/") and isinstance(x, str) for k, x in files.items()):
             raise ScenarioError("%s: boot.files maps absolute jail paths to their text" % where)
+        hidden = [k for k in files if k.startswith(IMAGE_ROOTS) and not k.startswith(SYSTEM_ETC)]
+        if hidden:
+            raise ScenarioError("%s: boot.files cannot add these, which the image is mounted "
+                                "over (only /system/etc may be added to): %s" % (where, ", ".join(hidden)))
         vols = v.get("volumes", [])
         if not isinstance(vols, list) or not all(isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]
                                                  for x in vols):
@@ -533,7 +562,7 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         "barrier": bool(boot.get("barrier", False)),
         "devices": devices,
         "shell": {"rules": [{"match": r["match"], "exact": bool(r.get("exact", False)), "status": r.get("status", 0),
-                             "stdout": r.get("stdout", "")} for r in shell.get("rules", [])],
+                             "stdout": r.get("stdout", "")} for r in list(shell.get("rules", [])) + SETTINGS_RULES],
                   "default_status": shell.get("default_status", 127)},
         "record_props": boot.get("record_props", [""]),
         "volumes": boot.get("volumes", []),
@@ -630,6 +659,7 @@ class HeadlessRun:
         self.proc: Optional[subprocess.Popen] = None
         self.log_path = os.path.join(self.work, "nano-headless.log")
         self.starts = 0
+        self.quit_sent = False   # a quit was asked for: a process still there is stuck
         # (start number, status) of every process that has ended: Popen's returncode, so -N for
         # a signal. check_exits() fails the scenario on any but 0.
         self.exits: List[Tuple[int, int]] = []
@@ -650,9 +680,14 @@ class HeadlessRun:
     def prepare(self) -> None:
         self.layout.build()
         props = dict(BOOT_PROPS)
+        if self.boot.get("overlay", False):
+            props.update(OVERLAY_PROPS)
         props.update(self.boot.get("props", {}))
         self.layout.write_props(props)
         for inside, text in self.boot.get("files", {}).items():
+            if inside.startswith(SYSTEM_ETC):
+                self.layout.write_image_file(inside, text)
+                continue
             p = self.layout.resolve(inside)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w", encoding="utf-8", newline="") as f:
@@ -682,7 +717,7 @@ class HeadlessRun:
             self.http_server = None
 
     def start(self) -> None:
-        env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1", "UBSAN_OPTIONS": "print_stacktrace=1",
+        env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1:handle_abort=1", "UBSAN_OPTIONS": "print_stacktrace=1",
                "GLSTUB_QUIET": "0"}
         env.update(self.env)
         self.starts += 1
@@ -735,13 +770,36 @@ class HeadlessRun:
         if problems:
             raise ScenarioFailure("; ".join(problems))
 
+    def abort_stuck(self) -> None:
+        """Nano did not end: the names and wait channels of its threads, then SIGABRT, on which the
+        sanitizer writes the main thread's stack to the output (handle_abort)."""
+        below = self.jail.descendants(self.proc.pid)
+        if not below:
+            return
+        with open(self.log_path, "a", encoding="utf-8") as log:
+            for tid in sorted(os.listdir("/proc/%d/task" % below[-1]), key=int):
+                info = []
+                for what in ("comm", "wchan"):
+                    try:
+                        with open("/proc/%d/task/%s/%s" % (below[-1], tid, what), encoding="utf-8") as f:
+                            info.append(f.read().strip())
+                    except OSError:
+                        info.append("?")
+                log.write("stuck: thread %s %s in %s\n" % (tid, info[0], info[1]))
+        try:
+            os.kill(below[-1], signal.SIGABRT)
+            self.proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
     def stop(self) -> None:
         if self.running() and self.fifos is not None:
+            self.quit_sent = True
             try:
                 self.fifos.control("quit")
                 self.proc.wait(timeout=10 * self.time_scale)
             except (OSError, subprocess.TimeoutExpired):
-                pass
+                self.abort_stuck()
         self._reap()
         if self.running():
             self.proc.kill()
@@ -869,6 +927,7 @@ class HeadlessRun:
         elif kind == "child_exit":
             self.child_exit(v, step)
         elif kind == "quit":
+            self.quit_sent = True
             self.fifos.control("quit")
             self.wait_for(lambda: not self.running(), self.within(step), "%s nano-headless to exit" % where)
             self.check_exits()
@@ -984,10 +1043,13 @@ class HeadlessRun:
         does on Android: so wait for Nano to end, wait after_ms, and start it again in the same
         jail. (Once Nano stays up through a launch, the fake launcher's pollChild reports the exit
         instead, and this step writes a control line.)"""
+        self.quit_sent = True    # it ends by itself: one still there is stuck
         self.wait_for(lambda: not self.running(), self.within(step), "%s Nano to exit after the launch"
                       % step["_where"])
+        self.quit_sent = False
         self.check_exits()   # the hand-off is a clean exit, never a crash
         time.sleep(v.get("after_ms", 500) * self.time_scale / 1000.0)
+        self.layout.write_props(CHILD_END_PROPS)
         self.start()
 
     def check_shell(self) -> None:
@@ -1000,15 +1062,15 @@ class HeadlessRun:
                                   "\"unexpected\": \"allow\"):\n  " + "\n  ".join(bad[:40]))
 
     def context(self) -> str:
+        if self.quit_sent and self.running():
+            self.abort_stuck()
         self.events.poll()
-        tail = self.events.all[-30:]
+        # Without the frames and the stubs' notices, which push everything else out of the tail.
+        tail = [e for e in self.events.all if e.get("ev") != "present"][-40:]
         try:
-            with open(self.log_path, "rb") as f:
-                f.seek(0, 2)
-                size = f.tell()
-                f.seek(max(0, size - 6000))
-                log = f.read().decode("utf-8", "replace")
+            with open(self.log_path, "r", encoding="utf-8", errors="replace") as f:
+                log = [ln.rstrip("\n") for ln in f if not any(m in ln for m in LOG_NOISE)]
         except OSError:
-            log = ""
-        return "last events:\n  %s\nnano-headless output (tail):\n%s" % (
-            "\n  ".join(json.dumps(e) for e in tail), log)
+            log = []
+        return "last events (%d frames presented):\n  %s\nnano-headless output (tail):\n%s" % (
+            self.presents(), "\n  ".join(json.dumps(e) for e in tail), "\n".join(log[-90:]))

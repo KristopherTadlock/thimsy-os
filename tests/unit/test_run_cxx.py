@@ -118,16 +118,21 @@ class RunCxx(util.TestCase):
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-shade check"), "guard thimsy-padd")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-plane check"), "guard thimsy-padd")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-plane check-shell"), "guard thimsy-padd")
-        self.assertEqual(self.guard_of(log, "-C linux/tools/overlay-z check"), "guard thimsy-padd")
-        # Its own memory floor is off: the guard above replaces it.
-        self.assertTrue([line for line in log if "linux/tools/overlay-z check" in line
-                         and "MEM_FLOOR_KB=0" in line], log)
-        # Every component under linux/src with a Makefile that has a check target has its suite.
-        src = os.path.join(util.ROOT, "linux", "src")
-        for name in sorted(os.listdir(src)):
-            makefile = os.path.join(src, name, "Makefile")
-            if os.path.isfile(makefile) and "\ncheck:" in util.slurp(makefile, text=True):
-                self.guard_of(log, f"-C linux/src/{name} check")
+        for tool in ("overlay-z", "gpu-lock-test"):
+            self.assertEqual(self.guard_of(log, f"-C linux/tools/{tool} check"), "guard thimsy-padd")
+            # Its own memory floor is off: the guard above replaces it.
+            self.assertTrue([line for line in log if f"linux/tools/{tool} check" in line
+                             and "MEM_FLOOR_KB=0" in line], log)
+        # Every component under linux/src and linux/tools with a Makefile that has a check target has
+        # its suite.
+        found = 0
+        for parent in ("src", "tools"):
+            for name in sorted(os.listdir(os.path.join(util.ROOT, "linux", parent))):
+                makefile = os.path.join(util.ROOT, "linux", parent, name, "Makefile")
+                if os.path.isfile(makefile) and "\ncheck:" in util.slurp(makefile, text=True):
+                    self.guard_of(log, f"-C linux/{parent}/{name} check")
+                    found += 1
+        self.assertGreater(found, 2)
 
     def test_the_agents_program_builds_only_where_libdbus_is(self):
         proc, log = self.cxx()
@@ -171,7 +176,7 @@ class RunCxx(util.TestCase):
     def test_scenarios_builds_headless_then_plays_them_required(self):
         proc, log = self.scenarios()
         self.assertOk(proc)
-        self.assertEqual(proc.stdout.splitlines()[-1], "tests/run.sh scenarios: every scenario passed")
+        self.assertEqual(proc.stdout.splitlines()[-1], "tests/run.sh scenarios: every scenario played passed")
         self.assertEqual(self.guard_of(log, "-C nano/test/host headless"), "guard headless")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-shade tools"), "guard thimsy-padd")
         play = [line for line in log if "-k NanoHeadless" in line]
@@ -233,4 +238,4 @@ class RunCxx(util.TestCase):
     def test_scenarios_a_failing_scenario_fails_the_mode(self):
         proc, log = self.scenarios(python_exit="1")
         self.assertFails(proc, "FAILED: scenarios")
-        self.assertNotIn("every scenario passed", proc.stdout)
+        self.assertNotIn("every scenario played passed", proc.stdout)

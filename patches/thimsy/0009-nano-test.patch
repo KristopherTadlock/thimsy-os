@@ -35709,10 +35709,10 @@ index 00000000000..5b47d66ce44
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..67e5363d4ab
+index 00000000000..2920c4e5d68
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,352 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35862,6 +35862,18 @@ index 00000000000..67e5363d4ab
 +            }
 +        }
 +    }
++}
++
++// nanoSetCanvasTurn leaves the identity only with neither a turn nor a flip.
++TEST(CanvasTurn, AFlipAloneTakesTheMatrix) {
++    EXPECT_FALSE(ct::takesCanvasMatrix(0, false, false));
++    EXPECT_FALSE(ct::takesCanvasMatrix(360, false, false));
++    EXPECT_FALSE(ct::takesCanvasMatrix(45, false, false));   // not a turn
++    EXPECT_TRUE(ct::takesCanvasMatrix(0, true, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(0, false, true));
++    EXPECT_TRUE(ct::takesCanvasMatrix(90, false, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(180, false, false));
++    EXPECT_TRUE(ct::takesCanvasMatrix(270, true, true));
 +}
 +
 +// A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
@@ -46562,10 +46574,10 @@ index 00000000000..d1621ede567
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
 new file mode 100644
-index 00000000000..1acbd1e2efd
+index 00000000000..e51c67bca0c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,952 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -47104,6 +47116,21 @@ index 00000000000..1acbd1e2efd
 +    EXPECT_EQ(appVisiblePath("/data/media/0/ROMs/a.nes"), "/sdcard/ROMs/a.nes");
 +    EXPECT_EQ(appVisiblePath("/mnt/media_rw/AB-CD/a.nes"), "/storage/AB-CD/a.nes");
 +    EXPECT_EQ(appVisiblePath("/storage/emulated/0/a.nes"), "/storage/emulated/0/a.nes");
++}
++
++// The shader preset's canonical path starts here (NanoMenuPS3Menu.cpp shaderCanonicalPreset).
++TEST(NanoLaunchUri, InternalRawPath) {
++    EXPECT_EQ(internalRawPath("/sdcard/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/storage/emulated/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/data/media/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/sdcard"), "/data/media/0");   // the folder itself
++    EXPECT_EQ(internalRawPath("/storage/emulated/0"), "/data/media/0");
++    // Not internal storage: a longer name, a card, another tree.
++    EXPECT_EQ(internalRawPath("/sdcard2/a.slangp"), "/sdcard2/a.slangp");
++    EXPECT_EQ(internalRawPath("/storage/emulated/01/a"), "/storage/emulated/01/a");
++    EXPECT_EQ(internalRawPath("/storage/AB-CD/a.slangp"), "/storage/AB-CD/a.slangp");
++    EXPECT_EQ(internalRawPath("/system/etc/nano_shaders/a"), "/system/etc/nano_shaders/a");
++    EXPECT_EQ(internalRawPath(""), "");
 +}
 +
 +// SeedlessDS's LaunchGame alias reads the ROM from the rom_path extra (a file path, not a URI).
@@ -57152,15 +57179,18 @@ index 00000000000..d3c9907bf2e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
 new file mode 100644
-index 00000000000..06d3081acb8
+index 00000000000..16e72b33767
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,167 @@
 +// The CPU Quick Menu's shared text (NanoRescueText.h): the locale rule and font choice both
 +// rescues load by, the bitmap fallback in English, and FreeType drawing a translation when a
 +// font is there to draw it with.
 +
 +#include "NanoRescueText.h"
++
++#include <stdlib.h>
++#include <unistd.h>
 +
 +#include <string>
 +#include <vector>
@@ -57173,8 +57203,10 @@ index 00000000000..06d3081acb8
 +
 +namespace {
 +
-+// A font the host running the test is likely to have, for the FreeType path; the device paths
-+// (fontsFor) do not exist on a host.
++// The folders a program gives (its platform's); these exist nowhere.
++const FontDirs kDirs = {"/xmb", "/sys"};
++
++// A font the host running the test is likely to have, for the FreeType path.
 +std::string hostFont() {
 +    for (const char* path : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 +                             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
@@ -57218,26 +57250,26 @@ index 00000000000..06d3081acb8
 +}
 +
 +TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
-+    const std::vector<Font> en = fontsFor("en");
++    const std::vector<Font> en = fontsFor("en", kDirs);
 +    ASSERT_EQ(en.size(), 2u);
-+    EXPECT_EQ(en[0].path, "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf");
-+    EXPECT_EQ(en[1].path, "/system/fonts/Roboto-Regular.ttf");
++    EXPECT_EQ(en[0].path, "/xmb/ps3-rodin-regular.ttf");
++    EXPECT_EQ(en[1].path, "/sys/Roboto-Regular.ttf");
 +
 +    // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-+    EXPECT_EQ(fontsFor("ja").back().index, 0);
-+    EXPECT_EQ(fontsFor("ko").back().index, 1);
-+    EXPECT_EQ(fontsFor("zh-cn").back().index, 2);
-+    EXPECT_EQ(fontsFor("zh-tw").back().index, 3);
-+    EXPECT_EQ(fontsFor("ja").back().path, "/system/fonts/NotoSansCJK-Regular.ttc");
-+    EXPECT_EQ(fontsFor("ar").back().path, "/system/fonts/NotoNaskhArabic-Regular.ttf");
-+    EXPECT_EQ(fontsFor("he").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
-+    EXPECT_EQ(fontsFor("th").back().path, "/system/fonts/NotoSansThai-Regular.ttf");
-+    EXPECT_EQ(fontsFor("es").size(), 2u);   // Latin scripts need no third face
++    EXPECT_EQ(fontsFor("ja", kDirs).back().index, 0);
++    EXPECT_EQ(fontsFor("ko", kDirs).back().index, 1);
++    EXPECT_EQ(fontsFor("zh-cn", kDirs).back().index, 2);
++    EXPECT_EQ(fontsFor("zh-tw", kDirs).back().index, 3);
++    EXPECT_EQ(fontsFor("ja", kDirs).back().path, "/sys/NotoSansCJK-Regular.ttc");
++    EXPECT_EQ(fontsFor("ar", kDirs).back().path, "/sys/NotoNaskhArabic-Regular.ttf");
++    EXPECT_EQ(fontsFor("he", kDirs).back().path, "/sys/NotoSansHebrew-Regular.ttf");
++    EXPECT_EQ(fontsFor("th", kDirs).back().path, "/sys/NotoSansThai-Regular.ttf");
++    EXPECT_EQ(fontsFor("es", kDirs).size(), 2u);   // Latin scripts need no third face
 +    // The same answers however the caller spells the code.
-+    EXPECT_EQ(fontsFor("iw").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
-+    EXPECT_EQ(fontsFor("ZH-TW").back().index, 3);
-+    EXPECT_EQ(fontsFor("zh-Hant").back().index, 3);
-+    EXPECT_EQ(fontsFor("").size(), 2u);
++    EXPECT_EQ(fontsFor("iw", kDirs).back().path, "/sys/NotoSansHebrew-Regular.ttf");
++    EXPECT_EQ(fontsFor("ZH-TW", kDirs).back().index, 3);
++    EXPECT_EQ(fontsFor("zh-Hant", kDirs).back().index, 3);
++    EXPECT_EQ(fontsFor("", kDirs).size(), 2u);
 +}
 +
 +TEST(RescueText, NoFontIsTheBitmapFontInEnglish) {
@@ -57290,13 +57322,32 @@ index 00000000000..06d3081acb8
 +    EXPECT_LE(text.measure("Close Game", 1 << 24), text.measure("Close Game", 512));
 +}
 +
-+TEST(RescueText, LoadLocaleOnAHostWithoutTheDevicePathsFallsBack) {
++TEST(RescueText, LoadLocaleWithoutTheFontsFallsBackToEnglishBitmapText) {
 +    Text text;
-+    // Without the shipped fonts and translations at their device paths this is English bitmap
-+    // text, not a crash; with them (a device) it is Spanish FreeType. Either draws.
-+    EXPECT_EQ(loadLocale(text, "es-ES"), "es");
-+    EXPECT_FALSE(text.translate("Close Game").empty());
++    EXPECT_EQ(loadLocale(text, "es-ES", kDirs), "es");
++    EXPECT_EQ(text.faceCount(), 0u);
++    EXPECT_FALSE(text.translatable());
++    EXPECT_EQ(text.translate("Close Game"), "Close Game");
 +    EXPECT_GT(ink(text.render(text.translate("Close Game"), 32)), 0);
++    android::i18nLoad("en");
++}
++
++// The fonts come from the folders the program names: a face put under the system folder's name for
++// the language is the one that draws, and it is the only one there.
++TEST(RescueText, LoadLocaleTakesTheFontsFromTheFoldersItIsGiven) {
++    const std::string font = hostFont();
++    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
++    char dir[] = "/tmp/rescuefontsXXXXXX";
++    ASSERT_TRUE(mkdtemp(dir) != nullptr);
++    const std::string face = std::string(dir) + "/NotoSansThai-Regular.ttf";
++    ASSERT_EQ(symlink(font.c_str(), face.c_str()), 0);
++    Text text;
++    EXPECT_EQ(loadLocale(text, "th-TH", {"/xmb", dir}), "th");
++    EXPECT_EQ(text.faceCount(), 1u);
++    EXPECT_EQ(loadLocale(text, "ja-JP", {"/xmb", dir}), "ja");   // the Thai face is not Japanese's
++    EXPECT_EQ(text.faceCount(), 0u);
++    unlink(face.c_str());
++    rmdir(dir);
 +    android::i18nLoad("en");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp

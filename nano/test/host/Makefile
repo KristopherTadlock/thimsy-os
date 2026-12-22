@@ -264,14 +264,20 @@ syntax-core:
 	echo "nano syntax-core: $$n files$${bad:+, failed:$$bad}"; \
 	[ -z "$$bad" ]
 
-# --- headless (written, not compiled: G5 wrote its sources, G10 builds and runs it) ---------------
+# --- headless (tests/run.sh scenarios builds it and plays the scenarios on it) -------------------
 # nano-headless = [core] + [host] (the host platform, DrmHost.cpp instead of NanoMenuDrm.cpp, and
-# main_headless.cpp) + the GL stub: glstub/glue.c, plus the generic stubs glstub/gen.py writes from
+# main_headless.cpp) + nanosvg (Android.bp's libnanosvg_nano) + the GL stub: glstub/glue.c, plus the generic stubs glstub/gen.py writes from
 # the objects' undefined GL and EGL symbols at link time (nothing generated is committed).
 HEADLESS_MAIN := $(NANO)/test/host/headless/main_headless.cpp
 HEADLESS_O := $(O)/headless
-HEADLESS_SRCS := $(SRC_core) $(SRC_host)
-HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS)))
+# The [core] files the optional features hold (nano/cmake/features.d), left out and stubbed with
+# [dropped-linux]'s as CMake's host build does with every switch at its default, OFF: libziparchive,
+# the LZMA SDK and liba52's library are not here (DEPS.md), and Android's OTA check is never built.
+FEATURES_D := $(sort $(wildcard $(NANO)/cmake/features.d/*.cmake))
+HEADLESS_LEFT_OUT := $(shell sed -n 's/^ *set.NANO_FEATURE_FILES_[A-Z0-9_]* *\([A-Za-z0-9_./ ]*\).*/\1/p' $(FEATURES_D))
+HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT),$(SRC_core)) $(SRC_host)
+HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS))) \
+	$(HEADLESS_O)/obj/nanosvg/nanosvg_impl.o
 GLSTUB_DIR := $(NANO)/test/host/glstub
 GLSTUB_GEN_PY := $(GLSTUB_DIR)/gen.py
 PYTHON ?= python3
@@ -298,7 +304,8 @@ $(HEADLESS_GLSTUB_GEN:.c=.o): $(HEADLESS_GLSTUB_GEN) | host-guard compat-guard
 	$(COMPAT_CC_RUN) $(CC) $(COMPAT_CSTD) -Wall $(UNIT_FLAGS) -I$(GLSTUB_DIR) -c $< -o $@
 # [dropped-linux]: inert stubs generated from what the link still lacks (stubgen/gen.py, C.1), never
 # committed. nm lists every object's symbols; gen.py stubs the missing ones the dropped files define.
-HEADLESS_DROPPED := $(addprefix $(NANO)/,$(SRC_dropped_linux))
+# The files the features leave out are stubbed the same way (CMake's NANO_STUBGEN_FROM).
+HEADLESS_DROPPED := $(addprefix $(NANO)/,$(SRC_dropped_linux) $(HEADLESS_LEFT_OUT))
 $(HEADLESS_O)/link.nm: $(HEADLESS_OBJS) $(GLSTUB_OBJS) $(NANOSTUBS_ASAN_LIB) $(COMPAT_ASAN_LIB) | host-guard
 	nm -C $^ >$@.new && mv -f $@.new $@
 $(HEADLESS_O)/dropped-stubs.cpp: $(HEADLESS_O)/link.nm $(HEADLESS_DROPPED) $(NANO)/test/host/stubgen/gen.py
@@ -411,6 +418,20 @@ hl_extra_firmware_padopen_test := $(HL_O)/obj/platform/firmware/PadOpen.o
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test
 hl_extra_fake_overlaylayer_test := $(HL_O)/obj/platform/host/FakeOverlayLayer.o
+# DrmHost.cpp itself with the fake display's binding to it (FakeDisplayDrm.cpp): the panel's flip
+# keys and the canvas matrix (PR #93). NanoMenuDrm.h needs the EGL, GLES and libdrm headers, so
+# drm_host_test is built only where they are; every GL and EGL call is the GL stub's.
+HL_DRM_HEADERS := EGL/egl.h EGL/eglext.h GLES2/gl2.h GLES2/gl2ext.h drm.h drm_mode.h
+ifneq ($(filter check check-headless-0,$(or $(MAKECMDGOALS),check)),)
+$(call probe_headers,$(HL_DRM_HEADERS))
+HL_DRM_MISSING := $(call missing_of,$(HL_DRM_HEADERS))
+ifeq ($(HL_DRM_MISSING),)
+HL_TESTS += drm_host_test
+endif
+endif
+HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm)
+hl_objs_drm_host_test := $(HL_DRM_OBJS) $(HL_O)/obj/platform/host/HostControl.o \
+	$(HL_O)/obj/test/host/glstub/glue.o $(HL_O)/glstub/drm_host_gen.o
 HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))
 HL_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(LIBTHIMSY)/include -I$(NANO) -I$(LIBTHIMSY)/testing -I$(HL_TEST_DIR)
 HL_WARN := -Wall -Wextra -Werror
@@ -433,7 +454,12 @@ $(HL_O)/glstub/glstub_test_gen.c: $(HL_O)/obj/test/host/headless/tests/glstub_te
 		$(HL_O)/obj/test/host/glstub/glue.o $(GLSTUB_GEN_PY)
 	@mkdir -p $(@D)
 	$(PYTHON) $(GLSTUB_GEN_PY) --out $@ --objects $< --defined-objects $(HL_O)/obj/test/host/glstub/glue.o
-$(HL_O)/glstub/glstub_test_gen.o: $(HL_O)/glstub/glstub_test_gen.c | host-guard compat-guard
+$(HL_O)/glstub/drm_host_gen.c: $(HL_DRM_OBJS) $(HL_O)/obj/test/host/headless/tests/drm_host_test.o \
+		$(HL_O)/obj/test/host/glstub/glue.o $(GLSTUB_GEN_PY)
+	@mkdir -p $(@D)
+	$(PYTHON) $(GLSTUB_GEN_PY) --out $@ --objects $(HL_DRM_OBJS) $(HL_O)/obj/test/host/headless/tests/drm_host_test.o \
+		--defined-objects $(HL_O)/obj/test/host/glstub/glue.o
+$(HL_O)/glstub/%_gen.o: $(HL_O)/glstub/%_gen.c | host-guard compat-guard
 	$(COMPAT_CC_RUN) $(CC) $(COMPAT_CSTD) $(HL_WARN) $(UNIT_FLAGS) -I$(GLSTUB_DIR) -c $< -o $@
 
 hl_extra_glstub_test := $(HL_O)/obj/test/host/glstub/glue.o $(HL_O)/glstub/glstub_test_gen.o
@@ -458,6 +484,9 @@ HL_FIRMWARE_SETTINGS_OBJS := $(HL_O)/obj/platform/firmware/Settings.o $(HL_O)/ob
 hl_extra_fake_settings_test := $(HL_FIRMWARE_SETTINGS_OBJS) $(HL_O)/obj/NanoLaunch.o
 $(HL_FIRMWARE_SETTINGS_OBJS): HL_WARN := -Wall -Wextra -Werror $(GCC_SUPPRESS)
 $(HL_O)/obj/NanoLaunch.o: HL_WARN := $(UNIT_WARN)
+$(HL_DRM_OBJS) $(HL_O)/obj/test/host/headless/tests/drm_host_test.o: HL_CPPFLAGS += $(NANOSTUBS_CPPFLAGS) $(LIB_CPPFLAGS) \
+	-DGL_GLEXT_PROTOTYPES -DEGL_EGLEXT_PROTOTYPES
+$(HL_DRM_OBJS): HL_WARN := $(UNIT_WARN)
 HL_DRM_UAPI ?= /usr/include/drm
 HL_FIRMWARE_BOOT_OBJS := $(HL_O)/obj/platform/firmware/Boot.o $(HL_O)/obj/compat/stubs/src/stub_log.o
 $(HL_FIRMWARE_BOOT_OBJS): HL_CPPFLAGS += -I$(NANO)/compat/stubs/include -idirafter $(HL_DRM_UAPI)
@@ -470,6 +499,7 @@ endef
 $(foreach t,$(HL_TESTS),$(eval $(call HL_RULE,$(t))))
 
 check-headless-0: host-guard $(foreach t,$(HL_TESTS),$(call hl_bin,$(t)))
+	@$(if $(HL_DRM_MISSING),echo "SKIP drm_host_test: missing $(HL_DRM_MISSING)";)
 	@mkdir -p $(HL_O)/log $(HL_O)/tmp; total=0; failed=0; bad=""; \
 	for t in $(HL_TESTS); do \
 		echo "== $$t"; log=$(HL_O)/log/$$t.log; \

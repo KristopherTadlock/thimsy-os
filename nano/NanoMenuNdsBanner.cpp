@@ -243,14 +243,15 @@ void NanoMenu::ndsBannerPrefetch(const std::vector<std::string>& roms) {
 void NanoMenu::ndsBannerStartWorkerLocked() {
     if (mNdsBannerWorkerUp) return;
     mNdsBannerWorkerUp = true;
-    std::thread([this]() {
+    std::thread([this, running = mWorkerExit.enter()]() {
         nanoThreadNormalPriority();
         setpriority(PRIO_PROCESS, (int)syscall(SYS_gettid), 10);
         for (;;) {
             std::string job;
             {
                 std::unique_lock<std::mutex> lk(mNdsBannerMu);
-                mNdsBannerCv.wait(lk, [this] { return !mNdsBannerQueue.empty(); });
+                mNdsBannerCv.wait(lk, [this] { return mWorkerExit.quitting() || !mNdsBannerQueue.empty(); });
+                if (mWorkerExit.quitting()) return;
                 job = mNdsBannerQueue.front(); mNdsBannerQueue.pop_front();
             }
             ndsBannerLoad(job);

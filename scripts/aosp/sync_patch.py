@@ -157,8 +157,12 @@ def materialize_patch(patch):
         return patch, None
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, os.path.join(root, "tools", "nano-tree"))
+    from nanotree.config import NanoTreeError
     from nanotree.series import read_series_dir
-    data = read_series_dir(patch)
+    try:
+        data = read_series_dir(patch)
+    except NanoTreeError as e:  # a bad manifest, a part missing or a link: main() prints it
+        raise RuntimeError(str(e))
     if data is None:
         raise RuntimeError("no Thimsy patch in %s (neither series nor 0001-thimsy.patch)" % patch)
     fd, path = tempfile.mkstemp(prefix="thimsy-patch-", suffix=".patch")

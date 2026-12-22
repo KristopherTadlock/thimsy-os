@@ -173,6 +173,22 @@ TEST(Thread, RequestExitAndWait) {
     EXPECT_EQ(s.loops.load(), loops);  // stopped for good
 }
 
+// The object is the caller's alone after a wait: main_linux.cpp drops the menu after join(), and its
+// destructor has let go of the pads before the launched game is handed over. Many rounds: the thread
+// dropped its reference just after it woke the waiter.
+TEST(Thread, TheLastReferenceIsTheWaitersAfterAWait) {
+    Shared s;
+    for (int i = 0; i < 500; i++) {
+        sp<Worker> w = new Worker(&s, i % 2 ? 1 : -1);
+        ASSERT_EQ(w->run("t"), android::OK);
+        if (i % 2) EXPECT_EQ(w->join(), android::OK);
+        else EXPECT_EQ(w->requestExitAndWait(), android::OK);
+        ASSERT_EQ(w->getStrongCount(), 1) << "round " << i;
+        w.clear();
+        ASSERT_EQ(s.destroyed.load(), i + 1) << "round " << i;
+    }
+}
+
 TEST(Thread, RequestExitIsSeenInsideTheLoop) {
     Shared s;
     sp<Worker> w = new Worker(&s, -1);

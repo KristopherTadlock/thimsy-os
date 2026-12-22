@@ -177,6 +177,25 @@ class SyncPatchTest(unittest.TestCase):
         # The temporary index goes too (one was left in /tmp at every failed sync).
         self.assertEqual(os.listdir(temp), [])
 
+    def test_a_bad_patch_series_is_one_line_and_changes_nothing(self):
+        """PATCH as the patches/thimsy/ directory: a manifest the series reader refuses stops the sync
+        with its message, not a traceback, and the tree stays as it is."""
+        for name, manifest, said in (("bad-name", "../0001-a.patch\n", "is not a part name"),
+                                     ("missing-part", "0001-a.patch\n", "0001-a.patch"),
+                                     ("no-series", None, "no Thimsy patch in")):
+            with self.subTest(name=name):
+                series = os.path.join(self.tmp, name)
+                os.makedirs(series)
+                if manifest is not None:
+                    with open(os.path.join(series, "series"), "w", newline="\n") as f:
+                        f.write(manifest)
+                self.write("a.txt", "edited\n")
+                r = self.sync(series)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(said, r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(self.read("a.txt"), "edited\n")
+
 
 if __name__ == "__main__":
     unittest.main()

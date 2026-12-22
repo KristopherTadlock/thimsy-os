@@ -3,7 +3,7 @@
 # (libcurl, EGL and GLES, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
 # tinyxml2, FreeType and the image libraries) and libdbus for thimsy-btagent's program, and
 # Nano's Linux program through CMake with the image's feature switches. Nothing here needs the
-# ARC-D.
+# ARC-D. A second job builds nano-headless and plays the host scenarios (nano/test/host/scenarios).
 name: Host tests
 
 on:
@@ -85,3 +85,41 @@ jobs:
             -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed"
           cmake --build build/nano -j"$(nproc)"
           ctest --test-dir build/nano --output-on-failure -j"$(nproc)"
+
+  # Nano's real code booted in a jail and driven by key presses: tests/run.sh scenarios, which fails
+  # rather than skips where nano-headless or the jail is missing. Its own job: it runs beside the other
+  # suites and says by itself which of the two failed.
+  scenarios:
+    name: Host scenarios (nano-headless)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential cmake pkg-config python3 util-linux \
+            libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
+            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
+            libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
+            libglib2.0-dev
+
+      # The jail's /system/etc is exported from the composed tree.
+      - name: Fetch and compose the Nano base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      # Ubuntu 24.04 lets AppArmor refuse the capabilities of an unprivileged user namespace, which the
+      # jail (tests/e2e/nano_jail.py) mounts and chroots with.
+      - name: Allow the jail's user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Host scenarios
+        run: tests/run.sh scenarios

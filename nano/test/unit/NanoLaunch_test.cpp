@@ -538,6 +538,21 @@ TEST(NanoLaunchUri, AppVisiblePath) {
     EXPECT_EQ(appVisiblePath("/storage/emulated/0/a.nes"), "/storage/emulated/0/a.nes");
 }
 
+// The shader preset's canonical path starts here (NanoMenuPS3Menu.cpp shaderCanonicalPreset).
+TEST(NanoLaunchUri, InternalRawPath) {
+    EXPECT_EQ(internalRawPath("/sdcard/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
+    EXPECT_EQ(internalRawPath("/storage/emulated/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
+    EXPECT_EQ(internalRawPath("/data/media/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
+    EXPECT_EQ(internalRawPath("/sdcard"), "/data/media/0");   // the folder itself
+    EXPECT_EQ(internalRawPath("/storage/emulated/0"), "/data/media/0");
+    // Not internal storage: a longer name, a card, another tree.
+    EXPECT_EQ(internalRawPath("/sdcard2/a.slangp"), "/sdcard2/a.slangp");
+    EXPECT_EQ(internalRawPath("/storage/emulated/01/a"), "/storage/emulated/01/a");
+    EXPECT_EQ(internalRawPath("/storage/AB-CD/a.slangp"), "/storage/AB-CD/a.slangp");
+    EXPECT_EQ(internalRawPath("/system/etc/nano_shaders/a"), "/system/etc/nano_shaders/a");
+    EXPECT_EQ(internalRawPath(""), "");
+}
+
 // SeedlessDS's LaunchGame alias reads the ROM from the rom_path extra (a file path, not a URI).
 TEST(NanoLaunchSeedlessDs, TemplateBuildsLaunchGameIntent) {
     std::vector<Template> found;

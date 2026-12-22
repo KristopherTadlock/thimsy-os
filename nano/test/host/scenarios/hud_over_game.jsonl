@@ -4,6 +4,7 @@
 # the last step the layer hides. A brightness step does the same.
 {"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.hud.volume": "60"}}}
 {"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 10000, "note": "the layer is made once, at start"}
+{"expect": {"event": {"ev": "input", "op": "standby", "on": true}}, "within_ms": 30000, "note": "warmed up and parked behind the game"}
 {"wait_ms": 1000, "note": "parked: the left-over level shows no bar"}
 {"set_prop": {"sys.thimsy.hud.volume": "65"}, "note": "a volume step, as the session writes it"}
 {"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}}, "within_ms": 5000, "note": "one frame: the bar"}

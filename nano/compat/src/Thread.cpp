@@ -64,6 +64,31 @@ struct StartArgs {
 
 }  // namespace
 
+struct Thread::End {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool done = false;
+    pthread_t thread{};       // the run's own thread, once it has started
+    bool started = false;
+
+    void begin() {
+        std::lock_guard<std::mutex> lock(mu);
+        thread = pthread_self();
+        started = true;
+    }
+    void finish() {
+        std::lock_guard<std::mutex> lock(mu);
+        done = true;
+        cv.notify_all();
+    }
+    // Not from the run's own thread: a destructor its last reference runs there may join.
+    void wait() {
+        std::unique_lock<std::mutex> lock(mu);
+        if (started && pthread_equal(thread, pthread_self())) return;
+        cv.wait(lock, [this] { return done; });
+    }
+};
+
 Thread::Thread(bool /*canCallJava*/)
     : mStatus(OK), mExitPending(false), mRunning(false), mThread(), mHaveThread(false), mTid(-1) {}
 
@@ -84,6 +109,7 @@ status_t Thread::run(const char* name, int32_t priority, size_t stack) {
     // The thread's strong reference to us, taken over by the thread itself.
     mHoldSelf = this;
     mRunning = true;
+    mEnd = std::make_shared<End>();
 
     StartArgs* args = new StartArgs{this, name ? name : "", priority};
     pthread_attr_t attr;
@@ -96,6 +122,7 @@ status_t Thread::run(const char* name, int32_t priority, size_t stack) {
     if (err != 0) {
         delete args;
         mRunning = false;
+        mEnd.reset();
         dropAfterUnlock = std::move(mHoldSelf);  // destroyed after `lock`, which is declared later
         ALOGE("run(%s): pthread_create: %s", name ? name : "", strerror(err));
         return UNKNOWN_ERROR;
@@ -112,13 +139,16 @@ void* Thread::trampoline(void* arg) {
     applyPriority(args->priority);
     delete args;
 
+    std::shared_ptr<End> end;
     sp<Thread> strong;
     {
         std::lock_guard<std::mutex> lock(self->mLock);
         self->mTid = currentTid();
         strong = self->mHoldSelf;   // run() has returned or is about to: it holds mLock
         self->mHoldSelf.clear();
+        end = self->mEnd;
     }
+    end->begin();
     wp<Thread> weak(strong);
 
     bool first = true;
@@ -155,6 +185,8 @@ void* Thread::trampoline(void* arg) {
         strong = weak.promote();
     } while (strong != nullptr);
 
+    strong.clear();   // the last one when nobody waits: the object goes here
+    end->finish();
     return nullptr;
 }
 
@@ -175,7 +207,11 @@ status_t Thread::requestExitAndWait() {
     mThreadExitedCondition.wait(lock, [this] { return !mRunning; });
     // Like Android: the flag is cleared again, so the Thread can be run() again.
     mExitPending.store(false);
-    return mStatus;
+    const status_t status = mStatus;
+    const std::shared_ptr<End> end = mEnd;
+    lock.unlock();
+    if (end) end->wait();
+    return status;
 }
 
 status_t Thread::join() {
@@ -187,7 +223,11 @@ status_t Thread::join() {
         return WOULD_BLOCK;
     }
     mThreadExitedCondition.wait(lock, [this] { return !mRunning; });
-    return mStatus;
+    const status_t status = mStatus;
+    const std::shared_ptr<End> end = mEnd;
+    lock.unlock();
+    if (end) end->wait();
+    return status;
 }
 
 bool Thread::isRunning() const {

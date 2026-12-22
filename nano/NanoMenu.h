@@ -43,6 +43,7 @@
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
+#include "NanoWorkerExit.h"
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
@@ -5980,6 +5981,7 @@ private:
     // thread snapshots the metadata and hands it to this detached writer, which does
     // the file write THEN the gen-prop bump (that order, so the bridge watching the
     // prop always reads a current file). Single coalesced slot: only the latest matters.
+    NanoWorkerExit mWorkerExit;                // the detached workers waiting on members, ended by ~NanoMenu
     struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
     std::mutex mMediaWriteMutex;
     std::condition_variable mMediaWriteCv;

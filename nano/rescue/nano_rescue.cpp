@@ -103,6 +103,9 @@ using android::base::GetProperty;
 
 namespace {
 
+// The folders of the text's fonts: Nano's own and the system's (NanoRescueText.h FontDirs).
+const nanorescuetext::FontDirs kFontDirs = {"/system/etc/nano_xmb/fonts", "/system/fonts"};
+
 int64_t monoMs() {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -763,7 +766,8 @@ int main() {
     ProcessState::self()->startThreadPool();
 
     nanorescuetext::Text text;
-    const std::string lang = nanorescuetext::loadLocale(text, GetProperty("persist.sys.locale", "en-US"));
+    const std::string lang = nanorescuetext::loadLocale(
+            text, GetProperty("persist.sys.locale", "en-US"), kFontDirs);
     ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
 
     SfBackend backend;
@@ -867,7 +871,7 @@ int main() {
             const std::string loc = GetProperty("persist.sys.locale", "");
             if (loc != lastLocale) {
                 lastLocale = loc;
-                const std::string lang = nanorescuetext::loadLocale(text, loc);
+                const std::string lang = nanorescuetext::loadLocale(text, loc, kFontDirs);
                 ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
             }
         }

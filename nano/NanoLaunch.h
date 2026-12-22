@@ -40,6 +40,10 @@ std::string urlEncode(const std::string& in);
 // /storage/<vol>/...; anything else unchanged.
 std::string appVisiblePath(const std::string& path);
 
+// The other way for internal storage: a path under any of its names, or the folder itself
+// (/sdcard, /storage/emulated/0), as /data/media/0/...; anything else unchanged.
+std::string internalRawPath(const std::string& path);
+
 // file:// URI for an absolute path: urlEncode per segment, '/' kept.
 std::string fileUri(const std::string& path);
 

@@ -143,7 +143,8 @@ void NanoMenu::mediaMetaWriter() {
         MediaMetaReq req;
         {
             std::unique_lock<std::mutex> lk(mMediaWriteMutex);
-            mMediaWriteCv.wait(lk, [this] { return mMediaWriteHasPending; });
+            mMediaWriteCv.wait(lk, [this] { return mWorkerExit.quitting() || mMediaWriteHasPending; });
+            if (mWorkerExit.quitting()) return;
             req = mMediaWritePending;
             mMediaWriteHasPending = false;
         }
@@ -160,7 +161,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string& 
                                    const std::string& album, const char* kind, double dur, unsigned gen) {
     if (!mMediaWriteStarted) {
         mMediaWriteStarted = true;
-        std::thread(&NanoMenu::mediaMetaWriter, this).detach();
+        std::thread([this, running = mWorkerExit.enter()] { mediaMetaWriter(); }).detach();
     }
     {
         std::lock_guard<std::mutex> lk(mMediaWriteMutex);

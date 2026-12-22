@@ -51,8 +51,9 @@ IMAGE_LINKS = {
 # The writable data tree first boot makes (B.5).
 DATA_DIRS = ("system", "local/tmp", "data", "user/0", "misc", "gammaos_ota")
 # Writable directories of the root.
-ROOT_DIRS = ("tmp", "run/thimsy/props/ro", "run/thimsy/log/nano", "run/thimsy/headless", "storage/emulated/0",
-             "storage/.config/thimsy", "mnt/media_rw", "dev/input", "proc", "sys", "opt/nano", "etc", "usr")
+ROOT_DIRS = ("tmp", "run/thimsy/props/ro", "run/thimsy/log/nano", "run/thimsy/headless",
+             "storage/emulated/0/Android", "storage/.config/thimsy", "mnt/media_rw", "dev/input", "proc", "sys",
+             "opt/nano", "etc", "usr")
 # Host folders bound read-only under the jail's /usr tmpfs, when they exist.
 USR_BINDS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32", "share/zoneinfo")
 # Top-level host folders: a link into usr/ on merged-/usr systems (the jail gets the same link), a
@@ -63,10 +64,12 @@ HEADLESS_DIR = "/run/thimsy/headless"
 PERSIST_FILE = "/storage/.config/thimsy/persist.props"
 RUN_DIR = "/run/thimsy/props"
 LOG_FILE = "/run/thimsy/log/nano/nano.log"
+SYSTEM_ETC = "/system/etc/"
 
 
 class Mount:
-    """One step of the namespace's set-up: kind is "tmpfs", "bind", "proc" or "mkdir"."""
+    """One step of the namespace's set-up: kind is "tmpfs", "bind", "overlay" (read-only; source is
+    its folders, the first on top, with ":" between), "proc" or "mkdir"."""
 
     def __init__(self, kind: str, target: str, source: str = "", readonly: bool = False, device: bool = False):
         self.kind = kind
@@ -104,6 +107,7 @@ class JailLayout:
         self.fonts = os.path.abspath(fonts) if fonts else None
         self.binary_dir = os.path.abspath(binary_dir) if binary_dir else None
         self.host = host
+        self.image_extra = self.root + "-image"   # write_image_file's folder, outside the root
 
     # -- paths
     def path(self, inside: str) -> str:
@@ -176,6 +180,15 @@ class JailLayout:
             os.unlink(p)
         os.symlink(target, p)
 
+    def write_image_file(self, inside: str, text: str) -> None:
+        """A file of the image, under /system/etc: over the assets, read-only in the jail as they are."""
+        if not inside.startswith(SYSTEM_ETC) or ".." in inside.split("/"):
+            raise ValueError("not a file under %s: %r" % (SYSTEM_ETC, inside))
+        p = os.path.join(self.image_extra, inside[len(SYSTEM_ETC):])
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
     # -- the property store's files, written as libthimsy writes them (thimsy-prop boot's job)
     def write_props(self, props: Dict[str, str]) -> None:
         """persist.* into persist.props (sorted key=value, values escaped), ro.* into the run dir's ro/,
@@ -235,6 +248,10 @@ class JailLayout:
             plan.append(Mount("mkdir", d))
         if self.assets:
             plan.append(Mount("bind", "/usr/share/thimsy/system/etc", self.assets, readonly=True))
+        if os.path.isdir(self.image_extra):
+            source = "%s:%s" % (self.image_extra, self.assets) if self.assets else self.image_extra
+            plan.append(Mount("overlay" if self.assets else "bind", "/usr/share/thimsy/system/etc", source,
+                              readonly=True))
         if self.fonts:
             plan.append(Mount("bind", "/usr/share/fonts/thimsy", self.fonts, readonly=True))
         return plan
@@ -253,6 +270,8 @@ class JailLayout:
                 out.append("mkdir -p %s" % t)
             elif m.kind == "proc":
                 out.append("mount -t proc -o nosuid,nodev,noexec proc %s" % t)
+            elif m.kind == "overlay":
+                out.append("mount -t overlay -o ro,lowerdir=%s overlay %s" % (q(m.source), t))
             elif m.kind == "bind" and m.device:
                 # A device node keeps working on a read-only mount; if a kernel refuses the remount of
                 # one, the bind stays as it is.
@@ -338,7 +357,8 @@ _AVAILABLE: Optional[bool] = None
 class Jail:
     """Runs commands in a JailLayout's root, in a new user, mount and pid namespace."""
 
-    UNSHARE = ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc"]
+    UNSHARE = ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork",
+               "--kill-child", "--mount-proc"]
 
     def __init__(self, layout: JailLayout, work: str):
         self.layout = layout
@@ -374,6 +394,26 @@ class Jail:
     def spawn(self, argv: Sequence[str], env: Optional[Dict[str, str]] = None, aslr_off: bool = False,
               name: str = "run", **popen) -> subprocess.Popen:
         return subprocess.Popen(self.command(argv, env, aslr_off, name), **popen)
+
+    @staticmethod
+    def descendants(pid: int) -> List[int]:
+        """The processes below `pid`, parents first (the jail's own pid namespace is visible from here)."""
+        parents: Dict[int, List[int]] = {}
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open("/proc/%s/stat" % name, "r", encoding="utf-8", errors="replace") as f:
+                    parents.setdefault(int(f.read().rpartition(")")[2].split()[1]), []).append(int(name))
+            except (OSError, IndexError, ValueError):
+                continue   # it ended meanwhile
+        found: List[int] = []
+        queue = [pid]
+        while queue:
+            for child in sorted(parents.get(queue.pop(0), [])):
+                found.append(child)
+                queue.append(child)
+        return found
 
     def run(self, argv: Sequence[str], env: Optional[Dict[str, str]] = None, timeout: float = 60,
             name: str = "run") -> subprocess.CompletedProcess:

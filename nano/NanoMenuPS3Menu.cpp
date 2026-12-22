@@ -40,7 +40,7 @@
 #include "NanoMenuPS3Data.h"
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
 #include "NanoOrientToken.h" // orienttoken::targetPackage: the row over a ROM game (parity item 20)
-#include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL
+#include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
@@ -12413,19 +12413,12 @@ std::string gsFormat(float v, int decimals) {
 // are the shared model's (gs_override_* in shade/GlobalShaderModel.h); where Nano launches the
 // compile, the launch policy reads it again before it publishes the bundle (ShadeCompile.h).
 //
-// The canonical path: Android's /sdcard and /storage/emulated/0 mapping first (4.2), then
+// The canonical path: internal storage's other names as its raw folder first (4.2), then
 // realpath, which on Linux resolves the path links: the same path the launcher canonicalises the
 // preset property to, so both name the same override file. "" when the preset is gone.
 std::string shaderCanonicalPreset(const std::string& raw) {
-    std::string p = raw;
-    const struct { const char* from; size_t n; } kMap[] = {{"/sdcard", 7}, {"/storage/emulated/0", 19}};
-    for (const auto& m : kMap)
-        if (p.compare(0, m.n, m.from) == 0 && (p.size() == m.n || p[m.n] == '/')) {
-            p = "/data/media/0" + p.substr(m.n);
-            break;
-        }
     char buf[PATH_MAX];
-    return realpath(p.c_str(), buf) ? std::string(buf) : std::string();
+    return realpath(nanolaunch::internalRawPath(raw).c_str(), buf) ? std::string(buf) : std::string();
 }
 
 std::string shaderOverridePath(const std::string& canonical) {

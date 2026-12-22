@@ -226,7 +226,9 @@ std::string NanoMenu::esdeStoreIdentity() {
 static long long esdeStamp(const std::string& path) {
     struct stat st;
     if (stat(esdeRawPath(path).c_str(), &st) != 0 && stat(path.c_str(), &st) != 0) return -1;
-    return ((long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec) * 31 + (long long)st.st_size;
+    // Unsigned: the product passes 64 bits for today's dates, and wraps (only equality matters).
+    return (long long)(((unsigned long long)st.st_mtim.tv_sec * 1000000000ULL +
+                        (unsigned long long)st.st_mtim.tv_nsec) * 31ULL + (unsigned long long)st.st_size);
 }
 
 // A game's key whatever path or case it is named with (the card and Android's storage ignore case).

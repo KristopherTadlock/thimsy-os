@@ -39,7 +39,7 @@
 //   init and QR watcher; binder's thread pool         no binder)
 //   IPCThreadState::joinThreadPool()                  NanoMenu::join(): on Android the process ends
 //                                                     in threadLoop's stopProcess(); here main
-//                                                     returns when the thread ends, once it has
+//                                                     ends when the thread ends, once it has
 //                                                     started the game a launch queued and left it
 //                                                     running (G7-launch-b; linux-host-impls-1)
 //
@@ -157,7 +157,7 @@ int runOverlayInstance() {
     nanolinux::overlayplane::stopOverlayProcess();   // the socket file goes with the process
     nanolinux::controlkeys::uninstall();
     ALOGI("Thimsy Nano overlay: menu thread ended, exiting");
-    return 0;
+    nanocompat::endProcess(0);   // as main() below
 }
 
 }  // namespace
@@ -235,6 +235,9 @@ int main(int argc, char** argv) {
               gamePid);
     ALOGI("Thimsy Nano: menu thread ended, exiting");
     nanolinux::controlkeys::uninstall();
-    return end == nanolinux::launcher::LinuxLauncher::Leave::NoLaunch ? nanolinux::launcher::kExitNoLaunch
-                                                                      : nanolinux::launcher::kExitLaunchOver;
+    // No return: the threads left behind must not see the globals destroyed. A crash there would be this
+    // process's status, which the session takes for a crash of the home rather than a launch's end.
+    nanocompat::endProcess(end == nanolinux::launcher::LinuxLauncher::Leave::NoLaunch
+                                   ? nanolinux::launcher::kExitNoLaunch
+                                   : nanolinux::launcher::kExitLaunchOver);
 }

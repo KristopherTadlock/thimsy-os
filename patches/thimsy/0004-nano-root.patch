@@ -11213,10 +11213,10 @@ index 00000000000..90eddcc3215
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
 new file mode 100644
-index 00000000000..aba7a999112
+index 00000000000..7c21e6ecc04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,266 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11280,21 +11280,22 @@ index 00000000000..aba7a999112
 +
 +}  // namespace
 +
-+std::vector<Font> fontsFor(const std::string& lang) {
-+    std::vector<Font> fonts{{"/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", 0},
-+                            {"/system/fonts/Roboto-Regular.ttf", 0}};
++std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
++    std::vector<Font> fonts{{dirs.xmb + "/ps3-rodin-regular.ttf", 0},
++                            {dirs.system + "/Roboto-Regular.ttf", 0}};
 +    const std::vector<std::string> tags = subtags(lang);
 +    const std::string l = tags.empty() ? "" : tags[0];
 +    // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-+    if (l == "ja") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 0});
-+    else if (l == "ko") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 1});
++    const std::string cjk = dirs.system + "/NotoSansCJK-Regular.ttc";
++    if (l == "ja") fonts.push_back({cjk, 0});
++    else if (l == "ko") fonts.push_back({cjk, 1});
 +    else if (l == "zh" && (hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
 +                           hasSubtag(tags, "mo") || hasSubtag(tags, "hant")))
-+        fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 3});
-+    else if (l == "zh") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 2});
-+    else if (l == "ar") fonts.push_back({"/system/fonts/NotoNaskhArabic-Regular.ttf", 0});
-+    else if (l == "he" || l == "iw") fonts.push_back({"/system/fonts/NotoSansHebrew-Regular.ttf", 0});
-+    else if (l == "th") fonts.push_back({"/system/fonts/NotoSansThai-Regular.ttf", 0});
++        fonts.push_back({cjk, 3});
++    else if (l == "zh") fonts.push_back({cjk, 2});
++    else if (l == "ar") fonts.push_back({dirs.system + "/NotoNaskhArabic-Regular.ttf", 0});
++    else if (l == "he" || l == "iw") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
++    else if (l == "th") fonts.push_back({dirs.system + "/NotoSansThai-Regular.ttf", 0});
 +    return fonts;
 +}
 +
@@ -11438,7 +11439,9 @@ index 00000000000..aba7a999112
 +Text::Text() : mImpl(std::make_unique<Impl>()) {}
 +Text::~Text() = default;
 +
-+bool Text::load(const std::string& lang) { return loadFonts(fontsFor(lang)); }
++bool Text::load(const std::string& lang, const FontDirs& dirs) {
++    return loadFonts(fontsFor(lang, dirs));
++}
 +
 +bool Text::loadFonts(const std::vector<Font>& fonts) {
 +    mFt = mImpl->load(fonts);
@@ -11471,10 +11474,10 @@ index 00000000000..aba7a999112
 +    return mImpl->measure(utf8, pxHeight);
 +}
 +
-+std::string loadLocale(Text& text, const std::string& persistSysLocale) {
++std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
 +    const std::string lang = localeCode(persistSysLocale);
 +    i18nLoad(lang.c_str());
-+    text.load(lang);
++    text.load(lang, dirs);
 +    return lang;
 +}
 +
@@ -11482,10 +11485,10 @@ index 00000000000..aba7a999112
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.h b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
 new file mode 100644
-index 00000000000..5bc64a2b515
+index 00000000000..629b06284a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,93 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11506,9 +11509,9 @@ index 00000000000..5bc64a2b515
 +// (rescue/nano_rescue.cpp) and Linux's thimsy-rescue (platform/linux/rescue/rescue_main.cpp):
 +// FreeType over the XMB and system fonts, read into memory at start-up (locked with the rest:
 +// nothing is read from disk while a game has the system stalled), with Nano's translations
-+// (NanoI18n); the built-in bitmap font in English when no font loads. The font and translation
-+// paths are Android's; on Linux /system/etc and /system/fonts are links to the shipped assets
-+// and fonts, so the same paths serve both.
++// (NanoI18n); the built-in bitmap font in English when no font loads. Which font files serve a
++// language is this file's rule; the folders they are in are the platform's, so each program names
++// its own (FontDirs, OA-4).
 +
 +#pragma once
 +
@@ -11528,9 +11531,15 @@ index 00000000000..5bc64a2b515
 +    int index = 0;
 +};
 +
++// The folders the fonts are in, without a trailing '/'.
++struct FontDirs {
++    std::string xmb;      // Nano's own (ps3-rodin-regular.ttf)
++    std::string system;   // the system's (Roboto and the Noto faces)
++};
++
 +// The fonts for a translation code ("en", "ja", "zh-tw", ...), best first: a code point is
 +// drawn from the first face that has it.
-+std::vector<Font> fontsFor(const std::string& lang);
++std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs);
 +
 +// persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code:
 +// nano-rescue's reading of nanoInitLocaleFromSystem's rule (the language, iw/no spelled the
@@ -11547,7 +11556,7 @@ index 00000000000..5bc64a2b515
 +    Text& operator=(const Text&) = delete;
 +
 +    // The fonts for lang (fontsFor). false: none loaded, the bitmap font draws.
-+    bool load(const std::string& lang);
++    bool load(const std::string& lang, const FontDirs& dirs);
 +    // The given fonts instead (tests, tools). false: none loaded.
 +    bool loadFonts(const std::vector<Font>& fonts);
 +    size_t faceCount() const;
@@ -11569,7 +11578,7 @@ index 00000000000..5bc64a2b515
 +// A locale change whole: its translations (i18nLoad) and its fonts (Text::load), for the
 +// persist.sys.locale value given. Returns the translation code loaded, for the caller's log.
 +// Call it only while the menu is down, on the thread that renders: it frees the old faces.
-+std::string loadLocale(Text& text, const std::string& persistSysLocale);
++std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs);
 +
 +}  // namespace nanorescuetext
 +}  // namespace android
@@ -16528,6 +16537,30 @@ index f9b7c6bf95b..02d19136854 100644
   * touches the obfuscated arrays when NANO_SS_HAVE_DEV_CREDS is defined.
   */
  #pragma once
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp b/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp
+index b2963e52066..c7d3e421959 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp
+@@ -232,7 +232,9 @@ uint32_t makeLevelsBlob(int fd, const Port& p, const Cal& c) {
+ // is), so the home and drastic-nano keep presenting meanwhile; the values stay in the kernel state
+ // across their sessions.
+ std::mutex gWMu;
+-std::condition_variable gWCv;
++// Never destroyed (nor gBpCv): the detached worker waits on it until the process has ended, and
++// glibc's destructor would wait for that thread at exit.
++std::condition_variable& gWCv = *new std::condition_variable;
+ bool gWPending = false, gWStarted = false;
+ Cal gWCal[2];
+ 
+@@ -476,7 +478,7 @@ void mirrorComposerProps(const Cal cal[2]);
+ // Debounced baseparameter mirror: a slider drag commits many values, the partition is written
+ // once the settings have been quiet for a moment.
+ std::mutex gBpMu;
+-std::condition_variable gBpCv;
++std::condition_variable& gBpCv = *new std::condition_variable;
+ uint64_t gBpGen = 0;
+ bool gBpThread = false;
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h b/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h
 new file mode 100644
 index 00000000000..89fb64112eb
@@ -32915,6 +32948,92 @@ index 00000000000..2636fd81b72
 +}  // namespace nanowifi
 +
 +#endif  // GAMMAOS_NANO_WIFI_RESULT_H
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoWorkerExit.h b/frameworks/base/cmds/gammaos-nano/NanoWorkerExit.h
+new file mode 100644
+index 00000000000..f92f38bf8b2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoWorkerExit.h
+@@ -0,0 +1,80 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoMenu's detached workers that wait for their next job on one of its condition variables (the media
++// metadata writer, the music player's commands, the DS banners). They are never joined, since a job can
++// stall on storage or on the audio server, so they were still waiting when the home left for a game and
++// ~NanoMenu destroyed what they wait on. bionic lets that pass; glibc's pthread_cond_destroy waits for
++// the last waiter, so on Linux the home never ended and the game never started.
++//
++// Each worker holds enter()'s token for as long as its thread runs and ends when quitting() turns true;
++// ~NanoMenu says quit(), wakes each condition variable and gives them a moment.
++#pragma once
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <memory>
++#include <mutex>
++
++namespace android {
++
++class NanoWorkerExit {
++ public:
++    // One running worker: the thread's function object holds it, so it goes when the thread ends. It
++    // may outlive this object (a worker still busy after waitEnded's time).
++    using Token = std::shared_ptr<void>;
++
++    Token enter() {
++        std::shared_ptr<State> s = mState;
++        {
++            std::lock_guard<std::mutex> lk(s->mu);
++            s->running++;
++        }
++        return Token(s.get(), [s](void*) {
++            std::lock_guard<std::mutex> lk(s->mu);
++            s->running--;
++            s->ended.notify_all();
++        });
++    }
++
++    bool quitting() const { return mQuit.load(std::memory_order_acquire); }
++    void quit() { mQuit.store(true, std::memory_order_release); }
++
++    // Wakes the workers that wait on `cv` under `mu`, after quit(): the lock closes the gap between a
++    // worker's look at quitting() and its wait.
++    static void wake(std::mutex& mu, std::condition_variable& cv) {
++        { std::lock_guard<std::mutex> lk(mu); }
++        cv.notify_all();
++    }
++
++    // Whether every worker has ended, waiting up to `ms` for the ones in the middle of a job.
++    bool waitEnded(int ms) const {
++        std::unique_lock<std::mutex> lk(mState->mu);
++        return mState->ended.wait_for(lk, std::chrono::milliseconds(ms), [this] { return mState->running == 0; });
++    }
++
++ private:
++    struct State {
++        std::mutex mu;
++        std::condition_variable ended;
++        int running = 0;
++    };
++    std::shared_ptr<State> mState = std::make_shared<State>();
++    std::atomic<bool> mQuit{false};
++};
++
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp
 new file mode 100644
 index 00000000000..790aa8d6a96
