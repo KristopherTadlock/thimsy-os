@@ -494,6 +494,9 @@ class CommittedRecipes(unittest.TestCase):
         self.assertEqual(var("flycast", "SUPPORTS_IN_SOURCE_BUILD"), ["NO"])
         # libinterpose defines open and open64, one name under _FILE_OFFSET_BITS=64.
         self.assertIn("-U_FILE_OFFSET_BITS", " ".join(var("thimsy-gptokeyb2", "CONF_OPTS")))
+        # gptokeyb2 needs libinterpose.so: its run path is where both are installed, not the build folder.
+        self.assertIn("-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON", var("thimsy-gptokeyb2", "CONF_OPTS"))
+        self.assertIn("-DCMAKE_INSTALL_RPATH=/usr/lib/thimsy/portmaster", var("thimsy-gptokeyb2", "CONF_OPTS"))
         self.assertLessEqual({"thimsy-sdl3", "thimsy-sdl3-ttf"}, set(var("ppsspp", "DEPENDENCIES")))
         self.assertNotIn("thimsy-sdl2", var("ppsspp", "DEPENDENCIES"))
 
