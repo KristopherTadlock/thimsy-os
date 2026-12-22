@@ -24,6 +24,8 @@
  *
  * Bounding box calculation based on http://blog.hackers-cafe.net/2009/06/how-to-calculate-bezier-curves-bounding.html
  *
+ * This is an altered version: Thimsy OS changed it. README.md beside it lists the changes; most are
+ * marked "Thimsy:" where they are.
  */
 
 #ifndef NANOSVG_H
@@ -209,6 +211,18 @@ void nsvgDelete(NSVGimage* image);
 #define NSVG_ALIGN_MEET 1
 #define NSVG_ALIGN_SLICE 2
 
+// Thimsy: a theme's SVG files are anybody's, so a damaged or made-up one ends at these limits. A real
+// drawing stays far below them.
+#define NSVG_MAX_FILE_BYTES (32l << 20)		// nsvgParseFromFile's file
+#define NSVG_MAX_NUMBER 1e15				// a number in the file
+#define NSVG_MAX_COORD 1e9f					// a coordinate or length of a finished shape
+#define NSVG_MAX_SHAPES 100000
+#define NSVG_MAX_POINTS (1 << 21)			// the points of all paths together
+#define NSVG_MAX_GRADIENTS 10000
+#define NSVG_MAX_STOPS 256					// of one gradient
+#define NSVG_MAX_STYLE_BYTES ((size_t)4 << 20)
+#define NSVG_MAX_WORK 100000000				// steps through class styles and gradients
+
 #define NSVG_NOTUSED(v) do { (void)(1 ? (void)0 : ( (void)(v) ) ); } while(0)
 #define NSVG_RGB(r, g, b) (((unsigned int)r) | ((unsigned int)g << 8) | ((unsigned int)b << 16))
 
@@ -343,7 +357,14 @@ int nsvg__parseXML(char* input,
 	char* mark = s;
 	int state = NSVG_XML_CONTENT;
 	while (*s) {
-		if (*s == '<' && state == NSVG_XML_CONTENT) {
+		if (*s == '<' && state == NSVG_XML_CONTENT && strncmp(s, "<!--", 4) == 0) {
+			// Thimsy: a comment ends at "-->", not at its first '>', so the markup in it is not drawn.
+			char* end = strstr(s + 4, "-->");
+			*s = '\0';
+			nsvg__parseContent(mark, contentCb, ud);
+			if (end == NULL) return 1;
+			s = mark = end + 3;
+		} else if (*s == '<' && state == NSVG_XML_CONTENT) {
 			// Start of a tag
 			*s++ = '\0';
 			nsvg__parseContent(mark, contentCb, ud);
@@ -474,6 +495,12 @@ typedef struct NSVGparser
 	char defsFlag;
 	char styleFlag;
 	int  nonRenderDepth;	// inside <clipPath>/<mask>: geometry there is a definition, not drawn
+	// Thimsy: what the limits above count.
+	int nshapes;
+	int npathPts;
+	int ngradients;
+	size_t styleBytes;
+	int work;				// steps left; below 0 no class style or gradient is looked up any more
 } NSVGparser;
 
 static void nsvg__xformIdentity(float* t)
@@ -532,12 +559,14 @@ static void nsvg__xformMultiply(float* t, float* s)
 	t[4] = t4;
 }
 
-static void nsvg__xformInverse(float* inv, float* t)
+// Thimsy: returns 0, with the identity in inv, for a matrix that has no inverse (it left inv unset and
+// changed t).
+static int nsvg__xformInverse(float* inv, float* t)
 {
 	double invdet, det = (double)t[0] * t[3] - (double)t[2] * t[1];
 	if (det > -1e-6 && det < 1e-6) {
-		nsvg__xformIdentity(t);
-		return;
+		nsvg__xformIdentity(inv);
+		return 0;
 	}
 	invdet = 1.0 / det;
 	inv[0] = (float)(t[3] * invdet);
@@ -546,6 +575,7 @@ static void nsvg__xformInverse(float* inv, float* t)
 	inv[1] = (float)(-t[1] * invdet);
 	inv[3] = (float)(t[0] * invdet);
 	inv[5] = (float)(((double)t[1] * t[4] - (double)t[0] * t[5]) * invdet);
+	return 1;
 }
 
 static void nsvg__xformPremultiply(float* t, float* s)
@@ -647,6 +677,7 @@ static NSVGparser* nsvg__createParser(void)
 	p->image = (NSVGimage*)malloc(sizeof(NSVGimage));
 	if (p->image == NULL) goto error;
 	memset(p->image, 0, sizeof(NSVGimage));
+	p->work = NSVG_MAX_WORK;
 
 	// Init style
 	nsvg__xformIdentity(p->attr[0].xform);
@@ -733,9 +764,14 @@ static void nsvg__resetPath(NSVGparser* p)
 static void nsvg__addPoint(NSVGparser* p, float x, float y)
 {
 	if (p->npts+1 > p->cpts) {
-		p->cpts = p->cpts ? p->cpts*2 : 8;
-		p->pts = (float*)realloc(p->pts, p->cpts*2*sizeof(float));
-		if (!p->pts) return;
+		// Thimsy: a failed realloc keeps the old block.
+		int cpts = p->cpts ? p->cpts*2 : 8;
+		float* pts;
+		if (cpts > NSVG_MAX_POINTS) return;
+		pts = (float*)realloc(p->pts, cpts*2*sizeof(float));
+		if (!pts) return;
+		p->pts = pts;
+		p->cpts = cpts;
 	}
 	p->pts[p->npts*2+0] = x;
 	p->pts[p->npts*2+1] = y;
@@ -842,9 +878,10 @@ static float nsvg__convertToPixels(NSVGparser* p, NSVGcoordinate c, float orig, 
 static NSVGgradientData* nsvg__findGradientData(NSVGparser* p, const char* id)
 {
 	NSVGgradientData* grad = p->gradients;
-	if (id == NULL || *id == '\0')
+	if (id == NULL || *id == '\0' || p->work < 0)
 		return NULL;
 	while (grad != NULL) {
+		p->work--;
 		if (strcmp(grad->id, id) == 0)
 			return grad;
 		grad = grad->next;
@@ -882,9 +919,12 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 		if (refIter > 32) break; // prevent infite loops on malformed data
 	}
 	if (stops == NULL) return NULL;
+	p->work -= nstops * (int)sizeof(NSVGgradientStop);	// every shape gets its own copy
+	if (p->work < 0) return NULL;
 
 	grad = (NSVGgradient*)malloc(sizeof(NSVGgradient) + sizeof(NSVGgradientStop)*(nstops-1));
 	if (grad == NULL) return NULL;
+	grad->fx = grad->fy = 0.0f;
 
 	// The shape width and height.
 	if (data->units == NSVG_OBJECT_SPACE) {
@@ -923,8 +963,10 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 		grad->xform[0] = r; grad->xform[1] = 0;
 		grad->xform[2] = 0; grad->xform[3] = r;
 		grad->xform[4] = cx; grad->xform[5] = cy;
-		grad->fx = fx / r;
-		grad->fy = fy / r;
+		if (r != 0.0f) {
+			grad->fx = fx / r;
+			grad->fy = fy / r;
+		}
 	}
 
 	nsvg__xformMultiply(grad->xform, data->xform);
@@ -987,6 +1029,7 @@ static void nsvg__addShape(NSVGparser* p)
 	if (p->plist == NULL)
 		return;
 
+	if (p->nshapes >= NSVG_MAX_SHAPES) goto error;
 	shape = (NSVGshape*)malloc(sizeof(NSVGshape));
 	if (shape == NULL) goto error;
 	memset(shape, 0, sizeof(NSVGshape));
@@ -1054,11 +1097,14 @@ static void nsvg__addShape(NSVGparser* p)
 	else
 		p->shapesTail->next = shape;
 	p->shapesTail = shape;
+	p->nshapes++;
 
 	return;
 
 error:
-	if (shape) free(shape);
+	// Thimsy: its paths go with it, not to the next shape.
+	nsvg__deletePaths(p->plist);
+	p->plist = NULL;
 }
 
 static void nsvg__addPath(NSVGparser* p, char closed)
@@ -1077,6 +1123,8 @@ static void nsvg__addPath(NSVGparser* p, char closed)
 
 	// Expect 1 + N*3 points (N = number of cubic bezier segments).
 	if ((p->npts % 3) != 1)
+		return;
+	if (p->npts > NSVG_MAX_POINTS - p->npathPts)
 		return;
 
 	path = (NSVGpath*)malloc(sizeof(NSVGpath));
@@ -1111,6 +1159,7 @@ static void nsvg__addPath(NSVGparser* p, char closed)
 
 	path->next = p->plist;
 	p->plist = path;
+	p->npathPts += path->npts;
 
 	return;
 
@@ -1176,6 +1225,10 @@ static double nsvg__atof(const char* s)
 			res *= pow(10.0, (double)expPart);
 		}
 	}
+
+	// Thimsy: 1e999 is infinite and 0e999 is no number; neither may reach the geometry.
+	if (!(res <= NSVG_MAX_NUMBER))
+		res = res > 0.0 ? NSVG_MAX_NUMBER : 0.0;
 
 	return res * sign;
 }
@@ -1305,9 +1358,9 @@ static unsigned int nsvg__parseColorRGB(const char* str)
 			else break;
 		}
 		if (i == 3) {
-			rgbi[0] = roundf(rgbf[0] * 2.55f);
-			rgbi[1] = roundf(rgbf[1] * 2.55f);
-			rgbi[2] = roundf(rgbf[2] * 2.55f);
+			rgbi[0] = roundf(nsvg__minf(rgbf[0], 100.0f) * 2.55f);
+			rgbi[1] = roundf(nsvg__minf(rgbf[1], 100.0f) * 2.55f);
+			rgbi[2] = roundf(nsvg__minf(rgbf[2], 100.0f) * 2.55f);
 		} else {
 			rgbi[0] = rgbi[1] = rgbi[2] = 128;
 		}
@@ -1580,16 +1633,18 @@ static int nsvg__parseTransformArgs(const char* str, float* args, int maxNa, int
 	*na = 0;
 	ptr = str;
 	while (*ptr && *ptr != '(') ++ptr;
-	if (*ptr == 0)
-		return 1;
 	end = ptr;
 	while (*end && *end != ')') ++end;
+	// Thimsy: without its brackets no function follows either, so the rest is passed over at once.
 	if (*end == 0)
-		return 1;
+		return (int)(end - str);
 
 	while (ptr < end) {
 		if (*ptr == '-' || *ptr == '+' || *ptr == '.' || nsvg__isdigit(*ptr)) {
-			if (*na >= maxNa) return 0;
+			if (*na >= maxNa) {
+				*na = 0;	// Thimsy: too many: not a function, and passed over at once
+				return (int)(end - str);
+			}
 			ptr = nsvg__parseNumber(ptr, it, 64);
 			args[(*na)++] = (float)nsvg__atof(it);
 		} else {
@@ -1616,6 +1671,7 @@ static int nsvg__parseTranslate(float* xform, const char* str)
 	float t[6];
 	int na = 0;
 	int len = nsvg__parseTransformArgs(str, args, 2, &na);
+	if (na < 1) return len;
 	if (na == 1) args[1] = 0.0;
 
 	nsvg__xformSetTranslation(t, args[0], args[1]);
@@ -1629,6 +1685,7 @@ static int nsvg__parseScale(float* xform, const char* str)
 	int na = 0;
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 2, &na);
+	if (na < 1) return len;
 	if (na == 1) args[1] = args[0];
 	nsvg__xformSetScale(t, args[0], args[1]);
 	memcpy(xform, t, sizeof(float)*6);
@@ -1641,6 +1698,7 @@ static int nsvg__parseSkewX(float* xform, const char* str)
 	int na = 0;
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 1, &na);
+	if (na < 1) return len;
 	nsvg__xformSetSkewX(t, args[0]/180.0f*NSVG_PI);
 	memcpy(xform, t, sizeof(float)*6);
 	return len;
@@ -1652,6 +1710,7 @@ static int nsvg__parseSkewY(float* xform, const char* str)
 	int na = 0;
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 1, &na);
+	if (na < 1) return len;
 	nsvg__xformSetSkewY(t, args[0]/180.0f*NSVG_PI);
 	memcpy(xform, t, sizeof(float)*6);
 	return len;
@@ -1664,6 +1723,7 @@ static int nsvg__parseRotate(float* xform, const char* str)
 	float m[6];
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 3, &na);
+	if (na != 1 && na != 3) return len;
 	if (na == 1)
 		args[1] = args[2] = 0.0f;
 	nsvg__xformIdentity(m);
@@ -1693,6 +1753,7 @@ static void nsvg__parseTransform(float* xform, const char* str)
 	nsvg__xformIdentity(xform);
 	while (*str)
 	{
+		nsvg__xformIdentity(t);	// Thimsy: a function without its arguments leaves t as it is
 		if (strncmp(str, "matrix", 6) == 0)
 			len = nsvg__parseMatrix(t, str);
 		else if (strncmp(str, "translate", 9) == 0)
@@ -1850,7 +1911,11 @@ static void nsvg__applyClassStyles(NSVGparser* p, const char* value)
 		classLen = (size_t)(cur - classStart);
 
 		for (style = p->styles; style != NULL; style = style->next) {
+			p->work -= 1 + (int)(classLen >> 4);
+			if (p->work < 0)
+				return;
 			if (strncmp(style->className, classStart, classLen) == 0 && style->className[classLen] == '\0') {
+				p->work -= (int)strlen(style->propertiesText);
 				nsvg__parseStyle(p, style->propertiesText);
 			}
 		}
@@ -1957,6 +2022,10 @@ static int nsvg__parseNameValue(NSVGparser* p, const char* start, const char* en
 	if (n) memcpy(name, start, n);
 	name[n] = 0;
 
+	// Thimsy: neither is a property, and a class whose style names its own class would never end.
+	if (strcmp(name, "class") == 0 || strcmp(name, "style") == 0)
+		return 0;
+
 	while (val < end && (*val == ':' || nsvg__isspace(*val))) ++val;
 
 	n = (int)(end - val);
@@ -1975,6 +2044,7 @@ static void nsvg__parseStyle(NSVGparser* p, const char* str)
 	while (*str) {
 		// Left Trim
 		while(*str && nsvg__isspace(*str)) ++str;
+		if (!*str) break;	// Thimsy: only spaces were left; end + 1 below would be past the text
 		start = str;
 		while(*str && *str != ';') ++str;
 		end = str;
@@ -2301,6 +2371,14 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args, 
 		da -= 2 * NSVG_PI;
 	else if (fs == 1 && da < 0)
 		da += 2 * NSVG_PI;
+
+	// Thimsy: radii too large for a float give no angle, and ndivs below is an int (CVE-2026-88366).
+	if (!(fabsf(da) <= 4 * NSVG_PI)) {
+		nsvg__lineTo(p, x2, y2);
+		*cpx = x2;
+		*cpy = y2;
+		return;
+	}
 
 	// Approximate the arc using cubic spline segments.
 	t[0] = cosrx; t[1] = sinrx;
@@ -2679,6 +2757,7 @@ static void nsvg__parseSVG(NSVGparser* p, const char** attr)
 			} else if (strcmp(attr[i], "viewBox") == 0) {
 				const char *s = attr[i + 1];
 				char buf[64];
+				while (*s && nsvg__isspace(*s)) s++;	// Thimsy: " 0 0 24 24" is a viewBox too
 				s = nsvg__parseNumber(s, buf, 64);
 				p->viewMinx = nsvg__atof(buf);
 				while (*s && (nsvg__isspace(*s) || *s == '%' || *s == ',')) s++;
@@ -2725,8 +2804,11 @@ static void nsvg__parseSVG(NSVGparser* p, const char** attr)
 static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char type)
 {
 	int i;
-	NSVGgradientData* grad = (NSVGgradientData*)malloc(sizeof(NSVGgradientData));
+	NSVGgradientData* grad;
+	if (p->ngradients >= NSVG_MAX_GRADIENTS) return;
+	grad = (NSVGgradientData*)malloc(sizeof(NSVGgradientData));
 	if (grad == NULL) return;
+	p->ngradients++;
 	memset(grad, 0, sizeof(NSVGgradientData));
 	grad->units = NSVG_OBJECT_SPACE;
 	grad->type = type;
@@ -2780,9 +2862,11 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
 					grad->spread = NSVG_SPREAD_REFLECT;
 				else if (strcmp(attr[i+1], "repeat") == 0)
 					grad->spread = NSVG_SPREAD_REPEAT;
-			} else if (strcmp(attr[i], "xlink:href") == 0) {
+			} else if (strcmp(attr[i], "xlink:href") == 0 || strcmp(attr[i], "href") == 0) {
+				// Thimsy: also SVG 2's plain href.
 				const char *href = attr[i+1];
-				strncpy(grad->ref, href+1, 62);
+				if (*href == '#') href++;
+				strncpy(grad->ref, href, 62);
 				grad->ref[62] = '\0';
 			}
 		}
@@ -2797,6 +2881,7 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
 	NSVGattrib* curAttr = nsvg__getAttr(p);
 	NSVGgradientData* grad;
 	NSVGgradientStop* stop;
+	NSVGgradientStop* stops;
 	int i, idx;
 
 	curAttr->stopOffset = 0;
@@ -2811,9 +2896,12 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
 	grad = p->gradients;
 	if (grad == NULL) return;
 
+	// Thimsy: a failed realloc keeps the old stops.
+	if (grad->nstops >= NSVG_MAX_STOPS) return;
+	stops = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*(grad->nstops+1));
+	if (stops == NULL) return;
+	grad->stops = stops;
 	grad->nstops++;
-	grad->stops = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*grad->nstops);
-	if (grad->stops == NULL) return;
 
 	// Insert
 	idx = grad->nstops-1;
@@ -3015,11 +3103,15 @@ static void nsvg__content(void* ud, const char* s)
 		// 3) Allocate propertiesText for each pending style. Commit successful ones to
 		//    p->styles (head-insertion); free any whose allocation fails.
 		for (i = 0; i < nstyles; i++) {
-			styles[i]->propertiesText = nsvg__strndup(propsStart, (size_t)(propsEnd - propsStart));
+			// Thimsy: the text is copied for each of its classes, so the copies are counted.
+			size_t size = 64 + strlen(styles[i]->className) + (size_t)(propsEnd - propsStart);
+			if (size <= NSVG_MAX_STYLE_BYTES - p->styleBytes)
+				styles[i]->propertiesText = nsvg__strndup(propsStart, (size_t)(propsEnd - propsStart));
 			if (styles[i]->propertiesText == NULL) {
 				free(styles[i]->className);
 				free(styles[i]);
 			} else {
+				p->styleBytes += size;
 				styles[i]->next = p->styles;
 				p->styles = styles[i];
 			}
@@ -3068,13 +3160,32 @@ static void nsvg__scaleGradient(NSVGgradient* grad, float tx, float ty, float sx
 
 	nsvg__xformSetScale(t, sx, sy);
 	nsvg__xformMultiply (grad->xform, t);
+
+	// The rasterizer goes from the picture to the gradient.
+	memcpy(t, grad->xform, sizeof(float)*6);
+	if (!nsvg__xformInverse(grad->xform, t)) {
+		// Thimsy: a gradient of no length is its last colour everywhere.
+		memset(grad->xform, 0, sizeof(float)*6);
+		grad->xform[5] = 1.0f;
+	}
+}
+
+// Thimsy: whether these are all numbers a picture can have.
+static int nsvg__inRange(const float* v, int n)
+{
+	int i;
+	for (i = 0; i < n; i++) {
+		if (!(v[i] >= -NSVG_MAX_COORD && v[i] <= NSVG_MAX_COORD))
+			return 0;
+	}
+	return 1;
 }
 
 static void nsvg__scaleToViewbox(NSVGparser* p, const char* units)
 {
 	NSVGshape* shape;
 	NSVGpath* path;
-	float tx, ty, sx, sy, us, bounds[4], t[6], avgs;
+	float tx, ty, sx, sy, us, bounds[4], avgs;
 	int i;
 	float* pt;
 
@@ -3141,24 +3252,29 @@ static void nsvg__scaleToViewbox(NSVGparser* p, const char* units)
 				pt[0] = (pt[0] + tx) * sx;
 				pt[1] = (pt[1] + ty) * sy;
 			}
+			if (!nsvg__inRange(path->pts, path->npts*2))
+				shape->flags = 0;	// Thimsy: not a shape that can be drawn: hidden
 		}
 
 		if (shape->fill.type == NSVG_PAINT_LINEAR_GRADIENT || shape->fill.type == NSVG_PAINT_RADIAL_GRADIENT) {
 			nsvg__scaleGradient(shape->fill.gradient, tx,ty, sx,sy);
-			memcpy(t, shape->fill.gradient->xform, sizeof(float)*6);
-			nsvg__xformInverse(shape->fill.gradient->xform, t);
 		}
 		if (shape->stroke.type == NSVG_PAINT_LINEAR_GRADIENT || shape->stroke.type == NSVG_PAINT_RADIAL_GRADIENT) {
 			nsvg__scaleGradient(shape->stroke.gradient, tx,ty, sx,sy);
-			memcpy(t, shape->stroke.gradient->xform, sizeof(float)*6);
-			nsvg__xformInverse(shape->stroke.gradient->xform, t);
 		}
 
 		shape->strokeWidth *= avgs;
 		shape->strokeDashOffset *= avgs;
 		for (i = 0; i < shape->strokeDashCount; i++)
 			shape->strokeDashArray[i] *= avgs;
+		if (!nsvg__inRange(shape->bounds, 4) || !nsvg__inRange(&shape->strokeWidth, 1) ||
+			!nsvg__inRange(&shape->strokeDashOffset, 1) || !nsvg__inRange(shape->strokeDashArray, shape->strokeDashCount))
+			shape->flags = 0;
 	}
+
+	// Thimsy: a size that is no number is no size.
+	if (!nsvg__inRange(&p->image->width, 1) || !nsvg__inRange(&p->image->height, 1))
+		p->image->width = p->image->height = 0.0f;
 }
 
 static void nsvg__createGradients(NSVGparser* p)
@@ -3222,14 +3338,16 @@ NSVGimage* nsvgParseFromFile(const char* filename, const char* units, float dpi)
 {
 	FILE* fp = NULL;
 	size_t size;
+	long len;
 	char* data = NULL;
 	NSVGimage* image = NULL;
 
 	fp = fopen(filename, "rb");
 	if (!fp) goto error;
 	if (fseek(fp, 0, SEEK_END)) goto error;
-	size = ftell(fp);
-	if (size == -1l) goto error;
+	len = ftell(fp);
+	if (len < 0 || len > NSVG_MAX_FILE_BYTES) goto error;	// Thimsy: a limit
+	size = (size_t)len;
 	if (fseek(fp, 0, SEEK_SET)) goto error;
 	data = (char*)malloc(size+1);
 	if (data == NULL) goto error;
