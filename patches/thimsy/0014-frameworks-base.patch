@@ -3529,10 +3529,39 @@ index 34c3d7ec843..f0053c50b3b 100644
          extras.add(new AbstractMap.SimpleEntry<String, String>("key", key));
          extras.add(new AbstractMap.SimpleEntry<String, String>("fingerprints", fingerprints));
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java b/frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
-index dae7c7e0c77..37c5f7bfd2b 100644
+index dae7c7e0c77..755c2cf834f 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
-@@ -15295,6 +15295,20 @@ public class ActivityManagerService extends IActivityManager.Stub
+@@ -3482,7 +3482,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+     final void handleAppDiedLocked(ProcessRecord app, int pid,
+             boolean restarting, boolean allowRestart, boolean fromBinderDied) {
+         // GammaOS Nano (overlay-home): when the foreground nano-launched app's
+-        // process actually dies - slow RetroArch/DraStic ESC save-and-close, a
++        // process actually dies - slow RetroArch ESC save-and-close, a
+         // crash, or a kill - raise the resident overlay as the launcher DIRECTLY.
+         // Event-driven (fires on the real death), so it catches the delayed/slow
+         // deaths the one-shot startHomeOnTaskDisplayArea exit check misses (the
+@@ -3511,17 +3511,9 @@ public class ActivityManagerService extends IActivityManager.Stub
+                     // app so it exits. Clearing qr_prepared here (below) on that
+                     // exit would defeat the resume on the next boot, and raising
+                     // the overlay is pointless when we are rebooting. RetroArch is
+-                    // an Android app so its save-and-quit trips this handler;
+-                    // drastic-nano is not, which is why only RetroArch needed this.
++                    // an Android app so its save-and-quit trips this handler.
+                     && !"1".equals(android.os.SystemProperties.get(
+-                            "sys.gammaos.nano.shutting_down", "0"))
+-                    // GammaOS Nano: never raise the overlay while a drastic-nano DS
+-                    // session is live (defense in depth - this hook already cannot
+-                    // fire for drastic-nano itself since it is a native binary with
+-                    // no ProcessRecord, but a helper/host death must not raise the
+-                    // XMB over a running game).
+-                    && !"1".equals(android.os.SystemProperties.get(
+-                            "sys.gammaos.drastic_nano.session", "0"))) {
++                            "sys.gammaos.nano.shutting_down", "0"))) {
+                 final String nanoApp = android.os.SystemProperties.get(
+                         "sys.gammaos.nano.launch_app", "");
+                 if (!nanoApp.isEmpty() && nanoApp.equals(app.info.packageName)
+@@ -15295,6 +15287,20 @@ public class ActivityManagerService extends IActivityManager.Stub
  
          intent = new Intent(intent);
  
@@ -10641,10 +10670,10 @@ index 00000000000..c85f1bf7e2b
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
 new file mode 100644
-index 00000000000..e542bd09412
+index 00000000000..b70792fd1ec
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,172 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10674,8 +10703,7 @@ index 00000000000..e542bd09412
 + * ProcessList): the emulators Thimsy ships and setup installs, and only when the installed app is
 + * signed like the APK Thimsy ships for it (owner decision rr1-16, "Only installed shipped apps";
 + * sdcard_speed_findings.md). A package name alone is not enough: an app the user installs under
-+ * one of these names with another key gets nothing, and DraStic, which Thimsy no longer ships, is
-+ * not on the list.
++ * one of these names with another key gets nothing.
 + *
 + * <p>No Android types, so the build repo's host tests can run it (NanoCardGroupsCheck). The
 + * signer comparison itself is NanoPermGrantBridge's ({@link Signers}).
@@ -10924,7 +10952,7 @@ index b91d1046e25..0995ae359af 100644
                      Slog.w(TAG, "unknown cmd verb: " + verb);
              }
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
-index 1b40fe50ca4..95be6acb68a 100644
+index 1b40fe50ca4..e75248d4d77 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 @@ -15,7 +15,7 @@
@@ -10964,7 +10992,7 @@ index 1b40fe50ca4..95be6acb68a 100644
  import java.util.Set;
  
  public final class NanoPermGrantBridge {
-@@ -60,8 +73,28 @@ public final class NanoPermGrantBridge {
+@@ -60,8 +73,27 @@ public final class NanoPermGrantBridge {
      private static final String AUTOGRANT_PROP = "persist.gammaos.perm.autogrant";
      // Chunked allowlist (base + _0.._4) of packages that may receive all-files access.
      private static final String MES_ALLOWLIST_PROP = "persist.gammaos.perm.mestorage";
@@ -10981,7 +11009,6 @@ index 1b40fe50ca4..95be6acb68a 100644
 +        "com.retroarch.aarch64",
 +        "org.ppsspp.ppsspp",
 +        "com.flycast.emulator",
-+        "com.dsemu.drastic",
 +        "org.mupen64plusae.v3.fzurita",
 +        "org.dolphinemu.dolphinemu",
 +        "com.armsx2",
@@ -10995,7 +11022,7 @@ index 1b40fe50ca4..95be6acb68a 100644
  
      // Runtime permissions we auto-grant when an app declares them. Mirrors the STORAGE and
      // MICROPHONE groups in DefaultPermissionGrantPolicy. READ/WRITE_EXTERNAL_STORAGE are
-@@ -148,6 +181,7 @@ public final class NanoPermGrantBridge {
+@@ -148,6 +180,7 @@ public final class NanoPermGrantBridge {
                  PackageInfo pi = pm.getPackageInfo(pkg,
                          PackageManager.GET_PERMISSIONS
                                  | PackageManager.MATCH_UNINSTALLED_PACKAGES);
@@ -11003,7 +11030,7 @@ index 1b40fe50ca4..95be6acb68a 100644
                  grantForPackage(context, pm, pi, android.os.Process.myUserHandle());
              } catch (Throwable t) {
                  Slog.w(TAG, "sweepPackage failed for " + pkg + ": " + t);
-@@ -169,6 +203,7 @@ public final class NanoPermGrantBridge {
+@@ -169,6 +202,7 @@ public final class NanoPermGrantBridge {
                              | PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
                  // One bad app must not abort the whole sweep.
                  try {
@@ -11011,14 +11038,14 @@ index 1b40fe50ca4..95be6acb68a 100644
                      grantForPackage(mContext, pm, pi, user);
                  } catch (Throwable t) {
                      Slog.w(TAG, "grantForPackage failed for "
-@@ -261,14 +296,98 @@ public final class NanoPermGrantBridge {
+@@ -261,14 +295,98 @@ public final class NanoPermGrantBridge {
          }
      }
  
 +    // GAMMAOS (Thimsy): who gets the groups that open a card's own mount (/mnt/media_rw/<id>),
 +    // where Nano links the emulators' emulator_config folder (sdcard_speed_findings.md). Owner
 +    // decision rr1-16: only the emulators Thimsy ships and setup installs, signed like the APK
-+    // Thimsy ships for them (NanoCardGroups). Not a package name alone, and not DraStic.
++    // Thimsy ships for them (NanoCardGroups). Not a package name alone.
 +    private static final NanoCardGroups sCardGroups = new NanoCardGroups(path -> {
 +        try {
 +            return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
@@ -13268,7 +13295,7 @@ index 45bf473db69..608dc506d94 100644
  
      @NonNull
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 0d7e69d..15ec4ce 100644
+index 0d7e69d0a6b..081294be8ae 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 @@ -252,6 +252,7 @@ import com.android.server.wallpaper.WallpaperManagerInternal;
@@ -13344,7 +13371,7 @@ index 0d7e69d..15ec4ce 100644
      // A physical combo presses the second key while the modifier is genuinely held; if the modifier
      // has been "down" longer than this with no up, treat it as a lost up and release it.
      private static final long GAMMA_STUCK_MODIFIER_MS = 6000;
-@@ -1888,6 +1886,80 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -1888,29 +1886,90 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -13368,7 +13395,7 @@ index 0d7e69d..15ec4ce 100644
 +        // to stop: the app Nano launched is. Only the per-app list keeps it here, as before: the long
 +        // press and the force-stop hotkey stop an app that merely runs a foreground service. The 3 s
 +        // hold and Home also keep those (nanoBackHoldKeeps).
-+        // A game that saves on ESC (RetroArch, DraStic) under a system package is never force-stopped
++        // A game that saves on ESC (RetroArch) under a system package is never force-stopped
 +        // from here: it would lose its Quick Resume save. The 3 s hold's plan does it whole instead (the
 +        // dialog closed, Nano raised, the game sent ESC so it saves and quits: ThimsyBackHold).
 +        if (ThimsyBackHold.isNever(fgApp)) {
@@ -13424,8 +13451,34 @@ index 0d7e69d..15ec4ce 100644
 +
      private void backLongPress() {
          // GammaOS Nano: in nano mode, long-press back handles app exit.
-         // RetroArch / DraStic: send ESC (save state, close gracefully).
-@@ -1936,75 +2008,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+-        // RetroArch / DraStic: send ESC (save state, close gracefully).
++        // RetroArch: send ESC (save state, close gracefully).
+         // Standalone emulators: force-stop and restart nano menu.
+         if (android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
+                 && "1".equals(android.os.SystemProperties.get(
+                         "sys.gammaos.nano.app_launched", "0"))) {
+-            // GammaOS Nano: drastic-nano runs as an own-layer SurfaceFlinger/DRM
+-            // binary, not a focusable Activity, so getForegroundAppPackageName()
+-            // does not report it and a virtual ESC cannot reach it. Detect it by its
+-            // session flag and ask it to exit gracefully through the prop channel it
+-            // polls (which saves the Quick Resume state, then returns to the home) -
+-            // the equivalent of the ESC-then-close path used for RetroArch below.
+-            if ("1".equals(android.os.SystemProperties.get(
+-                    "sys.gammaos.drastic_nano.session", "0"))) {
+-                android.os.SystemProperties.set(
+-                        "sys.gammaos.drastic_nano.exit_home", "1");
+-                return;
+-            }
+             String fgApp = getForegroundAppPackageName();
+-            if (fgApp != null && (fgApp.toLowerCase().contains("retroarch")
+-                    || fgApp.toLowerCase().contains("drastic"))) {
+-                // Send ESC and let RetroArch/DraStic SAVE STATE then close itself
++            if (fgApp != null && fgApp.toLowerCase().contains("retroarch")) {
++                // Send ESC and let RetroArch SAVE STATE then close itself
+                 // (a clean exit takes a couple of seconds). Do NOT force-stop or set
+                 // pending_exit here - that would interrupt the save and is not a
+                 // clean exit. When the app's process actually dies, AMS's
+@@ -1936,75 +1995,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  try {
                      new java.io.File("/data/system/nano_launch_rom.txt").delete();
                  } catch (Exception ignore) { }
@@ -13506,22 +13559,49 @@ index 0d7e69d..15ec4ce 100644
                  return;
              }
          }
-@@ -2524,9 +2538,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2016,10 +2017,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 mRetroarchBlockOverride = false;
+                 return;
+             }
+-            // If retroarch or DraStic is foregrounded, send ESC on long press instead.
++            // If retroarch is foregrounded, send ESC on long press instead.
+             String fgApp = getForegroundAppPackageName();
+-            if (fgApp != null && (fgApp.toLowerCase().contains("retroarch")
+-                    || fgApp.toLowerCase().contains("drastic"))) {
++            if (fgApp != null && fgApp.toLowerCase().contains("retroarch")) {
+                 // Signal that the user initiated an exit — bypass the grace
+                 // period in startHomeOnTaskDisplayArea for instant return.
+                 if (android.os.SystemProperties.getBoolean(
+@@ -2504,16 +2504,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         if (!nanoOverlayHomeActive()) {
+             return false;
+         }
+-        // GammaOS Nano: mirror RootWindowContainer.nanoRaiseOverlay - do not raise
+-        // the XMB overlay while a drastic-nano DS session is live (native binary,
+-        // invisible to the framework's app-alive model). Prevents the double
+-        // overlay and the mid-restart input strand. Graceful DS exit runs through
+-        // the session-gated backLongPress exit_home path before session clears.
+-        if ("1".equals(android.os.SystemProperties.get(
+-                "sys.gammaos.drastic_nano.session", "0"))) {
+-            Slog.i(TAG, "GammaOS Nano: drastic session live, suppressing overlay raise (PWM)");
+-            return true;
+-        }
+         Slog.i(TAG, "GammaOS Nano: overlay-home, raising overlay launcher (PWM)");
+         android.os.SystemProperties.set("sys.gammaos.nano.overlay_wallpaper", "1");
+         android.os.SystemProperties.set("sys.gammaos.nano.show_overlay", "1");
+@@ -2524,9 +2514,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Background" (persist.gammaos.nano.background_pkgs, comma list continued in _1, _2, ...) or
      // while it runs a foreground service (an FTP or SMB server, a download, music). Force-stopping
      // those killed e.g. MiXplorer's FTP server the moment the user pressed HOME, so every connection
 -    // from the PC was refused. Emulators keep the quit-to-menu behaviour.
-+    // from the PC was refused. Emulators keep the quit-to-menu behaviour; DraStic only where the
-+    // DS player is in the image (Nano offers it Keep Running in Background otherwise).
++    // from the PC was refused. RetroArch keeps the quit-to-menu behaviour.
      private boolean nanoKeepAppAlive(String pkg) {
 -        if (pkg == null || pkg.isEmpty() || pkg.contains("retroarch") || pkg.contains("drastic")) {
-+        if (pkg == null || pkg.isEmpty() || pkg.contains("retroarch")
-+                || (pkg.contains("drastic")
-+                        && new java.io.File("/system/bin/drastic-nano").exists())) {
++        if (pkg == null || pkg.isEmpty() || pkg.contains("retroarch")) {
              return false;
          }
          for (int i = 0; ; i++) {
-@@ -2553,6 +2570,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2553,6 +2543,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private void nanoKillAppAndRestart(boolean hardKill) {
@@ -13529,12 +13609,12 @@ index 0d7e69d..15ec4ce 100644
          // Cancel any pending emergency exit timer
          mHandler.removeCallbacks(mNanoBackEmergencyRunnable);
          mNanoBackEmergencyPending = false;
-@@ -2608,6 +2626,743 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2608,6 +2599,742 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "init.svc.gammaos-nano-overlay", ""));
      }
  
 +    // Thimsy: holding power for 7 s shuts the console down, in a game or in nano. The shutdown
-+    // closes the game first where it can (ShutdownThread: drastic-nano saves, Quick Resume).
++    // closes the game first where it can (ShutdownThread: RetroArch saves, Quick Resume).
 +    private final Runnable mNanoPowerOff = () -> {
 +        Slog.i(TAG, "GammaOS Nano: power held 7 s -> shut down");
 +        // Not a clean end for the display service's crash guard (init.rc, CLEAN_END_FILE): a
@@ -13733,8 +13813,8 @@ index 0d7e69d..15ec4ce 100644
 +
 +    // The function button held 3 s where it is Android's HOME key: Home, as a Home press over an app
 +    // does in nano mode (nanoKillAppAndRestart, which leaves an app kept running in the background
-+    // or running a foreground service alone), except that RetroArch and DraStic leave through the
-+    // long-press-Back exit, so they save before closing instead of being force-stopped.
++    // or running a foreground service alone), except that RetroArch leaves through the
++    // long-press-Back exit, so it saves before closing instead of being force-stopped.
 +    private void nanoFunctionHome() {
 +        if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
 +                || !"1".equals(SystemProperties.get("sys.gammaos.nano.app_launched", "0"))) {
@@ -13743,7 +13823,7 @@ index 0d7e69d..15ec4ce 100644
 +        final String fg = getForegroundAppPackageName();
 +        final String app = fg == null ? "" : fg.toLowerCase(java.util.Locale.ROOT);
 +        Slog.i(TAG, "GammaOS Nano: Home button held 3 s over " + fg + " -> home");
-+        if (app.contains("retroarch") || app.contains("drastic")) {
++        if (app.contains("retroarch")) {
 +            backLongPress();
 +        } else {
 +            nanoKillAppAndRestart(false);
@@ -13791,9 +13871,9 @@ index 0d7e69d..15ec4ce 100644
 +    }
 +
 +    // The Anbernic button belongs to nano over a running app: only once the app has taken over from
-+    // the home (not while it is loading or being switched), not in a drastic-nano session (which
-+    // reads the pad itself), not while the overlay is up, and not while asleep, where the button
-+    // must wake the device as usual. Nano's Toolbox can give the button back to apps.
++    // the home (not while it is loading or being switched), not while the overlay is up, and not
++    // while asleep, where the button must wake the device as usual. Nano's Toolbox can give the
++    // button back to apps.
 +    private boolean nanoAnbernicOverApp(int policyFlags) {
 +        return nanoFunctionOverApp(policyFlags, false);
 +    }
@@ -13834,7 +13914,6 @@ index 0d7e69d..15ec4ce 100644
 +                && SystemProperties.getBoolean("persist.gammaos.nano.overlay", false)
 +                && "1".equals(SystemProperties.get("service.bootanim.exit", "0"))
 +                && !"1".equals(SystemProperties.get("sys.gammaos.nano.killing", "0"))
-+                && !"1".equals(SystemProperties.get("sys.gammaos.drastic_nano.session", "0"))
 +                && !"1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"))
 +                && !"1".equals(SystemProperties.get("sys.gammaos.nano.rescue_active", "0"))
 +                && nanoAppHasFocus();
@@ -14213,7 +14292,7 @@ index 0d7e69d..15ec4ce 100644
 +    }
 +
 +    // The button for a hotkey: persist.gammaos.hotkeys.<action> holds a keycode name (BUTTON_R1),
-+    // or NONE for off; unset or unknown is the default button (as in drastic-nano). Start and Select
++    // or NONE for off; unset or unknown is the default button. Start and Select
 +    // are off: Anbernic + Start and Anbernic + Select are reserved.
 +    private static int nanoHotkeyButton(String action, int def) {
 +        final String name = SystemProperties.get("persist.gammaos.hotkeys." + action, "");
@@ -14273,7 +14352,7 @@ index 0d7e69d..15ec4ce 100644
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
      // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
      // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2636,6 +3391,333 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2636,6 +3363,316 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -14409,7 +14488,6 @@ index 0d7e69d..15ec4ce 100644
 +        final ThimsyBackHold.State s = new ThimsyBackHold.State();
 +        s.appLaunched = "1".equals(nanoProp("sys.gammaos.nano.app_launched"));
 +        s.launchApp = nanoProp("sys.gammaos.nano.launch_app");
-+        s.drasticSession = "1".equals(nanoProp("sys.gammaos.drastic_nano.session"));
 +        // Whether the launched app ever drew a window (launchhang): an ESC app that never did has nothing to
 +        // save and nothing to answer the ESC, so the plan stops it instead of waiting.
 +        s.drawnPkg = nanoProp("sys.gammaos.nano.win_drawn_pkg");
@@ -14434,15 +14512,11 @@ index 0d7e69d..15ec4ce 100644
 +        Slog.i(TAG, "GammaOS Nano: Back held " + ThimsyBackHold.HOLD_MS + " ms, going to the nano menu"
 +                + " (main=" + s.mainPkg + " panel=" + s.panelPkg + " launched=" + s.appLaunched
 +                + " " + s.launchApp + " esc=" + plan.escPkg + " stop=" + plan.stop
-+                + " keep=" + plan.keep + " drastic=" + plan.drasticExit + ")");
++                + " keep=" + plan.keep + ")");
 +        final android.os.Handler h = nanoBackHoldHandler();
 +        long seq = mNanoBackHoldSeq;
 +        for (int step : plan.steps) {
 +            switch (step) {
-+                case ThimsyBackHold.STEP_DRASTIC_EXIT:
-+                    // drastic-nano is its own layer: it saves and returns through the prop it polls.
-+                    android.os.SystemProperties.set("sys.gammaos.drastic_nano.exit_home", "1");
-+                    break;
 +                case ThimsyBackHold.STEP_CLEAR_LAUNCH:
 +                    nanoChordReset();
 +                    android.os.SystemProperties.set("sys.gammaos.nano.pending_exit", "0");
@@ -14518,8 +14592,8 @@ index 0d7e69d..15ec4ce 100644
 +                    break;
 +                case ThimsyBackHold.STEP_WATCH: {
 +                    final long watchSeq = seq;
-+                    h.postDelayed(() -> nanoBackHoldVerify(watchSeq, 0, plan.drasticExit), ThimsyBackHold.CHECK_MS);
-+                    if (plan.hasEsc() || plan.drasticExit) {
++                    h.postDelayed(() -> nanoBackHoldVerify(watchSeq, 0), ThimsyBackHold.CHECK_MS);
++                    if (plan.hasEsc()) {
 +                        final String escPkg = plan.escPkg;
 +                        h.postDelayed(() -> nanoBackHoldEscCheck(escPkg, startAtHold, begunAtHold),
 +                                ThimsyBackHold.ESC_GRACE_MS);
@@ -14534,8 +14608,7 @@ index 0d7e69d..15ec4ce 100644
 +
 +    // The check that Nano came up: its home_ack reached the request's number. Not yet: the request
 +    // again (a new number), then a hard recovery.
-+    private void nanoBackHoldVerify(long seq, int failedChecks, boolean drastic) {
-+        if (drastic) return;   // drastic-nano's own layer; nanoBackHoldEscCheck watches its exit
++    private void nanoBackHoldVerify(long seq, int failedChecks) {
 +        if (ThimsyBackHold.nanoUp(seq, nanoProp("sys.gammaos.nano.home_ack"))) {
 +            Slog.i(TAG, "GammaOS Nano: Back hold done, nano menu is up (" + seq + ")");
 +            return;
@@ -14546,7 +14619,7 @@ index 0d7e69d..15ec4ce 100644
 +        if (fallback == ThimsyBackHold.FALLBACK_REASSERT) {
 +            Slog.w(TAG, "GammaOS Nano: Back hold: nano did not answer " + seq + ", asking again");
 +            final long again = nanoBackHoldRaise();
-+            h.postDelayed(() -> nanoBackHoldVerify(again, next, false), ThimsyBackHold.CHECK_MS);
++            h.postDelayed(() -> nanoBackHoldVerify(again, next), ThimsyBackHold.CHECK_MS);
 +        } else if (fallback == ThimsyBackHold.FALLBACK_RECOVER) {
 +            Slog.e(TAG, "GammaOS Nano: Back hold: nano still did not answer, hard recovery");
 +            // Nano may be dead or stuck: nothing else may hold the input or the screen. Whatever is
@@ -14573,20 +14646,9 @@ index 0d7e69d..15ec4ce 100644
 +        }
 +    }
 +
-+    // After the ESC (or drastic-nano's exit request) the app has had time to save and quit: still
++    // After the ESC the app has had time to save and quit: still
 +    // there is stopped, so Nano is never left behind a game that ignored the ESC.
 +    private void nanoBackHoldEscCheck(String escPkg, String startAtHold, String begunAtHold) {
-+        // review50: before the DS player's branch too: a DS game started from Nano's menu in these 4 s is
-+        // a new session, and asking it to exit would end it.
-+        if (!ThimsyBackHold.escCheckStillCurrent(begunAtHold, nanoProp("sys.gammaos.nano.launch_begun"))) {
-+            Slog.i(TAG, "GammaOS Nano: Back hold: a newer launch began, the check leaves it alone");
-+            return;
-+        }
-+        if ("1".equals(nanoProp("sys.gammaos.drastic_nano.session"))) {
-+            Slog.w(TAG, "GammaOS Nano: Back hold: drastic-nano still running, asking again");
-+            android.os.SystemProperties.set("sys.gammaos.drastic_nano.exit_home", "1");
-+            return;
-+        }
 +        if (escPkg.isEmpty() || !"1".equals(nanoProp("sys.gammaos.nano.app_launched"))) return;
 +        // A game was started from Nano's menu since this hold (its launch time changed): the request must
 +        // not be repeated over it, it would end that launch and hide Nano's overlay in the middle of it.
@@ -14607,7 +14669,7 @@ index 0d7e69d..15ec4ce 100644
      /**
       * Creates an accessor to HDMI control service that performs the operation of
       * turning on TV (optional) and switching input to us. If HDMI control service
-@@ -2758,22 +3840,20 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2758,26 +3795,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -14619,7 +14681,7 @@ index 0d7e69d..15ec4ce 100644
 +    // GammaOS Nano: a held-modifier combo (BACK+Volume brightness) is only meaningful while a real
 +    // app owns the foreground. When nano is foreground (overlay/home up or no app launched) there is
 +    // no app to own a combo, so any held BACK / synthesized SELECT is stale (an EVIOCGRAB'ing
-+    // emulator - RetroArch, DraStic - ate the key-up on exit) and must be cleared, or it turns
++    // emulator - RetroArch - ate the key-up on exit) and must be cleared, or it turns
 +    // Volume into brightness. MUST run on EVERY key event:
      // it is deliberately NOT folded into ensureRetroarchEntryState(), which only runs on the first
      // key from each device (consumedKeys==null) - that made the reset fire once and then never
@@ -14632,26 +14694,24 @@ index 0d7e69d..15ec4ce 100644
 -        if (mInputManagerInternal == null) return mSelectPressed;
 -        return mInputManagerInternal.getKeyCodeState(-1, android.view.InputDevice.SOURCE_ANY,
 -                KeyEvent.KEYCODE_BUTTON_SELECT) == 1 /* AKEY_STATE_DOWN */;
+-    }
+-
+-    // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
+-    // overlay) is in front rather than an Android app. nano reads the keys itself there.
 +    // GammaOS Nano: whether the Anbernic button is physically held right now, on any device, for
 +    // Anbernic + Volume (brightness). Read from the devices (EVIOCGKEY through InputReader), so it
 +    // is right whatever happened to the key events: the button is consumed over an app, and an
 +    // emulator that grabs the pad and eats the key-up cannot leave it "held".
 +    private boolean gammaAnbernicPhysicallyHeld() {
 +        return mInputManagerInternal != null && nanoAnbernicPhysicallyHeld();
-     }
- 
-     // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
-@@ -2782,7 +3862,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
++    }
++
++    // GammaOS Nano: nano (the home or its overlay) is in front rather than an Android app. nano
++    // reads the keys itself there.
+     private boolean gammaNanoForeground() {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
-         final boolean appUp = "1".equals(SystemProperties.get("sys.gammaos.nano.app_launched", "0"));
--        return overlayUp || !appUp;
-+        final boolean dsSession = "1".equals(SystemProperties.get("sys.gammaos.drastic_nano.session", "0"));
-+        return overlayUp || !appUp || dsSession;
-     }
- 
-     private void gammaClearStaleCombosIfNanoForeground() {
-@@ -2818,6 +3899,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +3853,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -14674,7 +14734,18 @@ index 0d7e69d..15ec4ce 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -4646,21 +5743,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3322,8 +4373,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         mWakeGestureListener = new MyWakeGestureListener(mContext, mHandler);
+         mSettingsObserver = new SettingsObserver(mHandler);
+ 
+-        // GammaOS Nano: let the resident overlay trigger the SAME clean RetroArch /
+-        // DraStic exit the back-long-press uses (line ~1904: triggerVirtualKeypress
++        // GammaOS Nano: let the resident overlay trigger the SAME clean RetroArch
++        // exit the back-long-press uses (line ~1904: triggerVirtualKeypress
+         // ESCAPE). A shell-injected key carries FLAG_VIRTUAL_HARD_KEY and is routed
+         // as an Android hard key, not the keyboard ESC RetroArch's exit hotkey wants,
+         // so the overlay cannot inject it itself. PWM's triggerVirtualKeypress from
+@@ -4646,21 +5697,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -14697,7 +14768,7 @@ index 0d7e69d..15ec4ce 100644
              }
          }
  
-@@ -4702,10 +5785,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +5739,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
  
          // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
@@ -14711,7 +14782,7 @@ index 0d7e69d..15ec4ce 100644
                      // With BACK physically down, synthesize a single SELECT-down once per combo
                      if (!mRetroarchSelectDown) {
                      if (event.getDeviceId() != mBackDeviceId) {
-@@ -5401,27 +6486,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +6440,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -14745,7 +14816,7 @@ index 0d7e69d..15ec4ce 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +6643,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +6597,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -14773,7 +14844,7 @@ index 0d7e69d..15ec4ce 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +6809,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +6763,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -14865,7 +14936,16 @@ index 0d7e69d..15ec4ce 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6413,15 +7587,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6273,7 +7401,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         final int action = event.getAction();
+         if (action == KeyEvent.ACTION_DOWN) {
+             // Ignore ONLY genuine auto-repeat (repeatCount>0). Do NOT also gate on
+-            // mGammaRotateDown: a physical rotation makes the foreground app (RetroArch/DraStic)
++            // mGammaRotateDown: a physical rotation makes the foreground app (RetroArch)
+             // release and re-grab its input devices, and that re-grab can swallow the F12 key-UP
+             // of the swivel-back, leaving mGammaRotateDown stuck true. The next genuine
+             // swivel-to-open then arrives as a fresh ACTION_DOWN (repeatCount==0) but was rejected
+@@ -6413,15 +7541,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -14881,7 +14961,7 @@ index 0d7e69d..15ec4ce 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6740,6 +7905,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6740,6 +7859,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
@@ -14917,7 +14997,7 @@ index 0d7e69d..15ec4ce 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +7947,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +7901,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -14929,7 +15009,7 @@ index 0d7e69d..15ec4ce 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +7959,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +7913,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -14940,7 +15020,7 @@ index 0d7e69d..15ec4ce 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +7971,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +7925,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -14977,15 +15057,38 @@ index 0d7e69d..15ec4ce 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +7992,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +7946,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
-+            nanoPowerOffHold(down, event);   // the 7 s shutdown holds here too (a drastic-nano game)
++            nanoPowerOffHold(down, event);   // the 7 s shutdown holds here too
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6868,9 +8036,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6843,21 +7965,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 // toggle, not an exit signal. Without this check, QR pause
+                 // leaves pending_exit=1 and the handoff that follows takes the
+                 // "immediate cleanup" branch instead of the normal launch path.
+-                // GammaOS Nano: also skip while a drastic-nano DS session is live.
+-                // A brief BACK during a DS game is drastic-nano's own overlay-menu
+-                // toggle (read from raw evdev), NOT an app-exit request; arming
+-                // pending_exit here makes the immediate-cleanup branch force-stop
+-                // the game and raise the XMB (the framework leg of the double
+-                // overlay). Graceful DS exit is the session-gated long-BACK
+-                // exit_home path. Non-drastic apps are unaffected (session=0).
+                 if (android.os.SystemProperties.getBoolean(
+                         "sys.gammaos.minimal_boot", false)
+                         && "1".equals(android.os.SystemProperties.get(
+                                 "sys.gammaos.nano.app_launched", "0"))
+                         && "1".equals(android.os.SystemProperties.get(
+-                                "service.bootanim.exit", "0"))
+-                        && !"1".equals(android.os.SystemProperties.get(
+-                                "sys.gammaos.drastic_nano.session", "0"))) {
++                                "service.bootanim.exit", "0"))) {
+                     android.os.SystemProperties.set(
+                             "sys.gammaos.nano.pending_exit", "1");
+                 }
+@@ -6868,9 +7981,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -15174,7 +15277,7 @@ index 0d7e69d..15ec4ce 100644
 +        // Thimsy: Anbernic + Select turns the display shader on or off, and Anbernic + Start
 +        // raises the overlay on Nano's Applications view. Neither is a hotkey, and the button never
 +        // reaches the app. Select works with the Anbernic button given back to apps too. Where nano
-+        // is in front (home, overlay, drastic-nano) it reads the keys itself.
++        // is in front (home, overlay) it reads the keys itself.
 +        if (nanoChordKey && freshDown
 +                && (keyCode == KeyEvent.KEYCODE_BUTTON_SELECT
 +                        ? nanoOverApp(policyFlags) && !mRetroarchSelectDown   // not the back-override's
@@ -15361,7 +15464,7 @@ index 0d7e69d..15ec4ce 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8588,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8533,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -15376,7 +15479,22 @@ index 0d7e69d..15ec4ce 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7085,18 +8609,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +8541,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 if (android.os.SystemProperties.getBoolean(
+                         "sys.gammaos.minimal_boot", false)) {
+                     // While a DRM-direct renderer owns the panels (the nano home
+-                    // or drastic-nano holds DRM master; sys.gammaos.nano.drm_active),
++                    // holds DRM master; sys.gammaos.nano.drm_active),
+                     // the indicator window must NOT be shown: SurfaceFlinger still
+                     // composites it and the hardware composer commits it onto a
+                     // VOP plane, stomping the DRM renderer's plane on that CRTC.
+                     // When the window times out the plane is disabled and the
+                     // screen stays black (the renderer's page flips EBUSY against
+                     // the now plane-less CRTC). The DRM home draws its own volume
+-                    // and brightness HUDs from its evdev handler; volume itself
+-                    // still adjusts here for DRM sessions without an own handler
+-                    // (drastic-nano).
++                    // and brightness HUDs from its evdev handler.
                      final boolean drmOwnsPanel = android.os.SystemProperties
                              .getBoolean("sys.gammaos.nano.drm_active", false);
                      if (down && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -15386,11 +15504,12 @@ index 0d7e69d..15ec4ce 100644
 -                        // plain volume change on top of nano's brightness change.
 -                        final boolean selectHeld = gammaSelectPhysicallyHeld();
 -                        if (selectHeld && gammaNanoForeground()) {
+-                            // nano (home, overlay or drastic-nano) reads the same keys, adjusts
 +                        // Anbernic button held: brightness, never volume. The held state is read
 +                        // from the pad itself (the button is consumed over an app).
 +                        final boolean anbernicHeld = gammaAnbernicPhysicallyHeld();
 +                        if (anbernicHeld && gammaNanoForeground()) {
-                             // nano (home, overlay or drastic-nano) reads the same keys, adjusts
++                            // nano (home or overlay) reads the same keys, adjusts
                              // the brightness and draws its own slider. Leave it to nano, or the
                              // brightness would move twice per press.
 -                            Slog.d(TAG, "GammaOS Nano: Select+Volume left to nano (brightness)");
@@ -15402,7 +15521,7 @@ index 0d7e69d..15ec4ce 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8823,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8766,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -15410,7 +15529,7 @@ index 0d7e69d..15ec4ce 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9064,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9007,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -15424,7 +15543,7 @@ index 0d7e69d..15ec4ce 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9434,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9377,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -15439,7 +15558,33 @@ index 0d7e69d..15ec4ce 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8797,6 +10332,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +9728,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+             return;
+         }
+ 
+-        // GammaOS Nano: publish screen-off so a foreground native drastic-nano
+-        // (SF path) pauses its DS core instead of emulating + playing audio behind
+-        // an off panel. On DRM drastic owns power and sleeps itself; on SF the
+-        // framework owns power, so this prop is the only sleep signal it gets. The
+-        // no-auto-sleep gate only blocks the idle timeout, so this fires on a real
+-        // (manual/lid) sleep. Set as early as possible so the core pauses before
+-        // suspend. Cleared in startedWakingUp.
+-        android.os.SystemProperties.set("sys.gammaos.nano.screen_off", "1");
+-
+         mRequestedOrSleepingDefaultDisplay = true;
+ 
+         if (mKeyguardDelegate != null) {
+@@ -8316,9 +9785,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
+             return;
+         }
+-        // GammaOS Nano: clear screen-off so a foreground drastic-nano resumes its
+-        // DS core on wake (paired with the set in startedGoingToSleep).
+-        android.os.SystemProperties.set("sys.gammaos.nano.screen_off", "0");
+         EventLogTags.writeScreenToggled(1);
+ 
+         // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
+@@ -8797,6 +10263,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -15448,7 +15593,18 @@ index 0d7e69d..15ec4ce 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -9913,6 +11450,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +10304,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         // output device in use. They were only rewritten by a volume key press here, so every
+         // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
+         // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
+-        // switched the live index while the props kept the old device's value, and the nano and
+-        // drastic-nano sliders (which display the props) showed a level that did not exist.
++        // switched the live index while the props kept the old device's value, and the nano
++        // sliders (which display the props) showed a level that did not exist.
+         // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
+         // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
+         // stream-device change, from AudioService's own broadcasts.
+@@ -9913,6 +11381,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -15459,10 +15615,10 @@ index 0d7e69d..15ec4ce 100644
  
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
 new file mode 100644
-index 00000000000..49d7953d17a
+index 00000000000..ab72bcda325
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,187 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -15500,7 +15656,7 @@ index 00000000000..49d7953d17a
 +    static final long HOLD_MS = 3000;
 +    /** After the raise, how long Nano has to say it is up before the first fallback. */
 +    static final long CHECK_MS = 1500;
-+    /** How long RetroArch or DraStic have to save and quit on the ESC before they are stopped. */
++    /** How long RetroArch has to save and quit on the ESC before the check. */
 +    static final long ESC_GRACE_MS = 4000;
 +    /**
 +     * An app Nano launched that has drawn no window this long after its start is stuck (launchhang):
@@ -15517,11 +15673,10 @@ index 00000000000..49d7953d17a
 +    static final long SHARED_BACK_DELAY_MS = 1500;
 +
 +    /** The steps, in the order PhoneWindowManager runs them. */
-+    static final int STEP_DRASTIC_EXIT = 1;     // drastic-nano's own graceful exit (its session flag)
 +    static final int STEP_CLEAR_LAUNCH = 2;     // the launch signals, before anything is stopped
 +    static final int STEP_CLOSE_DIALOGS = 3;    // other apps' dialogs and keyboards
 +    static final int STEP_RAISE_NANO = 4;       // Nano's go-home request: its own UI closes, it comes up
-+    static final int STEP_ESC = 5;              // RetroArch / DraStic save and quit
++    static final int STEP_ESC = 5;              // RetroArch saves and quits
 +    static final int STEP_STOP = 6;             // the apps that are not kept
 +    static final int STEP_WATCH = 7;            // the check that Nano is up, and what follows it
 +
@@ -15532,11 +15687,10 @@ index 00000000000..49d7953d17a
 +                || pkg.equals("com.android.launcher3") || pkg.equals("com.gammaos.shadercontrol");
 +    }
 +
-+    /** RetroArch and DraStic quit cleanly on ESC (they save first); everything else is stopped. */
++    /** RetroArch quits cleanly on ESC (it saves first); everything else is stopped. */
 +    static boolean isEscApp(String pkg) {
 +        if (pkg == null) return false;
-+        final String p = pkg.toLowerCase(java.util.Locale.ROOT);
-+        return p.contains("retroarch") || p.contains("drastic");
++        return pkg.toLowerCase(java.util.Locale.ROOT).contains("retroarch");
 +    }
 +
 +    /** What PhoneWindowManager read when the hold fired. */
@@ -15545,7 +15699,6 @@ index 00000000000..49d7953d17a
 +        String launchApp = "";      // sys.gammaos.nano.launch_app
 +        String mainPkg;             // the top task of the main screen, null when the query failed
 +        String panelPkg;            // the top task of dual screen mode's second screen, or null
-+        boolean drasticSession;     // sys.gammaos.drastic_nano.session
 +        String drawnPkg = "";       // sys.gammaos.nano.win_drawn_pkg: the launched app that drew its first window
 +        long launchStartMs = 0;     // sys.gammaos.nano.launch_start_ms (elapsed realtime), 0 when unknown
 +        long nowMs = 0;             // elapsed realtime now
@@ -15573,7 +15726,6 @@ index 00000000000..49d7953d17a
 +
 +    /** What to do. Lists hold package names without duplicates. */
 +    static final class Plan {
-+        boolean drasticExit;
 +        String escPkg = "";                       // asked to save and quit, "" for none
 +        final List<String> stop = new ArrayList<>();   // force-stopped
 +        final List<String> keep = new ArrayList<>();   // left running, behind Nano
@@ -15593,13 +15745,6 @@ index 00000000000..49d7953d17a
 +     */
 +    static Plan plan(State s, Predicate<String> keepAlive) {
 +        final Plan p = new Plan();
-+        if (s.drasticSession) {
-+            p.drasticExit = true;
-+            p.steps.add(STEP_DRASTIC_EXIT);
-+            p.steps.add(STEP_CLOSE_DIALOGS);
-+            p.steps.add(STEP_WATCH);
-+            return p;
-+        }
 +        final List<String> targets = new ArrayList<>();
 +        if (s.appLaunched && !isNever(s.launchApp)) targets.add(s.launchApp);
 +        if (!isNever(s.mainPkg) && !targets.contains(s.mainPkg)) targets.add(s.mainPkg);
@@ -15663,7 +15808,7 @@ index 00000000000..49d7953d17a
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
 new file mode 100644
-index 0000000..b8340ff
+index 00000000000..8b0ed65b141
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
 @@ -0,0 +1,870 @@
@@ -15703,7 +15848,7 @@ index 0000000..b8340ff
 +
 +/**
 + * Thimsy: the device's function button (the Anbernic button on the RG Cube) and Back button, from
-+ * the per-device table {@link #TABLE} (HOTKEYS.md, Devices). Nano and drastic-nano resolve the same
++ * the per-device table {@link #TABLE} (HOTKEYS.md, Devices). Nano resolves the same
 + * table in NanoDeviceKeys.cpp; the two are held to the same test cases. Plain Java and org.json
 + * only, so the host tests can run it.
 + */
@@ -17098,10 +17243,10 @@ index 8f4da32a70c..cf01c7ec8f5 100644
       * {@link WindowManager.LayoutParams#FLAG_ALLOW_LOCK_WHILE_SCREEN_ON}
 diff --git a/frameworks/base/services/core/java/com/android/server/power/GammaosNanoScreenPin.java b/frameworks/base/services/core/java/com/android/server/power/GammaosNanoScreenPin.java
 new file mode 100644
-index 00000000000..5cbb77a8d71
+index 00000000000..23232f4370c
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/power/GammaosNanoScreenPin.java
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,132 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17135,15 +17280,13 @@ index 00000000000..5cbb77a8d71
 + *     so a home that grabs input pins nothing once the resident overlay is the home (before this,
 + *     {@code persist.gammaos.nano.grab_input} pinned whichever Nano was in front, the overlay too,
 + *     which never slept).
-+ * <li>{@code sys.gammaos.nano.drm_active}: a DRM-direct renderer (Nano's home, drastic-nano) owns
++ * <li>{@code sys.gammaos.nano.drm_active}: a DRM-direct renderer (Nano's home) owns
 + *     the panel. The framework does not drive that panel, so Nano's own timer dims and sleeps it.
 + * <li>{@code sys.gammaos.nano.app_launched}: a game or app Nano started is in front. Some games
 + *     hold no FLAG_KEEP_SCREEN_ON of their own (AM2R) and a game is often watched with no input
 + *     (OWNER_DECISIONS_44.md fix-sto-3).
 + * <li>{@code sys.gammaos.nano.media_playing}: Nano plays a video (music leaves it 0 on purpose,
 + *     so the screen can go off while a track plays).
-+ * <li>{@code sys.gammaos.drastic_nano.session}: a DS game runs in drastic-nano, which has no
-+ *     window and reads the pads itself.
 + * <li>{@code sys.gammaos.nano.setup_active}: the first-run wizard, with its unattended steps.
 + * <li>{@code sys.gammaos.nano.screen_hold} (the home) and {@code
 + *     sys.gammaos.nano.overlay.screen_hold} (the resident overlay): Nano is busy with something
@@ -17178,15 +17321,14 @@ index 00000000000..5cbb77a8d71
 +    static final String DRM_ACTIVE = "sys.gammaos.nano.drm_active";
 +    static final String APP_LAUNCHED = "sys.gammaos.nano.app_launched";
 +    static final String MEDIA_PLAYING = "sys.gammaos.nano.media_playing";
-+    static final String DRASTIC_SESSION = "sys.gammaos.drastic_nano.session";
 +    static final String SETUP_ACTIVE = "sys.gammaos.nano.setup_active";
 +    static final String SCREEN_HOLD = "sys.gammaos.nano.screen_hold";
 +    static final String OVERLAY_SCREEN_HOLD = "sys.gammaos.nano.overlay.screen_hold";
 +
 +    /** The props that pin the panel, in the order they are asked. */
 +    static final String[] PINS = {
-+        OWN_TIMEOUT, DRM_ACTIVE, APP_LAUNCHED, MEDIA_PLAYING, DRASTIC_SESSION, SETUP_ACTIVE,
-+        SCREEN_HOLD, OVERLAY_SCREEN_HOLD,
++        OWN_TIMEOUT, DRM_ACTIVE, APP_LAUNCHED, MEDIA_PLAYING, SETUP_ACTIVE, SCREEN_HOLD,
++        OVERLAY_SCREEN_HOLD,
 +    };
 +
 +    private boolean mLast;
@@ -17385,7 +17527,7 @@ index 00000000000..d5f1d6f3086
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java b/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
-index 1fed910a73b..f7be5ec4451 100644
+index 1fed910a73b..2f204c70c19 100644
 --- a/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
 @@ -198,6 +198,8 @@ public final class PowerManagerService extends SystemService
@@ -17442,6 +17584,15 @@ index 1fed910a73b..f7be5ec4451 100644
              if (mBootingSuspendBlocker != null) {
                  mBootingSuspendBlocker.acquire();
                  mHoldingBootingSuspendBlocker = true;
+@@ -2377,7 +2410,7 @@ public final class PowerManagerService extends SystemService
+             // Allow explicit package exclusions via:
+             //   persist.gammaos.ultra_low_power_saving_freeze_exclude_packages
+             // Comma-separated list of package names, for example:
+-            //   com.dsemu.drastic,com.retroarch
++            //   org.ppsspp.ppsspp,com.retroarch
+             final String rawExcludeList =
+                     SystemProperties.get(GAMMA_PROP_FREEZE_EXCLUDE_PACKAGES, "");
+             if (!rawExcludeList.isEmpty()) {
 @@ -3015,17 +3048,51 @@ public final class PowerManagerService extends SystemService
                  // and it shuts off right away.
                  // Some devices also wake the device when plugged or unplugged because
@@ -17576,7 +17727,7 @@ index 1fed910a73b..f7be5ec4451 100644
 -                // nano playing media.  The nano home otherwise idles off normally
 -                // (PhoneWindowManager pokes user activity for home navigation).
 -                if (isNanoDisplayForcedOn()
-+                // (see isNanoDisplayForcedOn): a game, a DS game, a video, the setup wizard,
++                // (see isNanoDisplayForcedOn): a game, a video, the setup wizard,
 +                // Nano busy (screen_hold), or a home that runs its own timer. Nano's menus
 +                // otherwise idle off normally: the input Nano reads counts as user activity
 +                // (PhoneWindowManager, and InputDispatcher while drop_input hides it).
@@ -17613,8 +17764,8 @@ index 1fed910a73b..f7be5ec4451 100644
 -    //      close (or Power) still goes to sleep directly, so slide-to-sleep devices are
 -    //      unaffected. nano only sets menu_active while the menu is actually visible (not
 -    //      when parked behind a running app), so this does not keep the panel on in-game.
-+    // screen-off timeout. Thimsy: the rules are GammaosNanoScreenPin's (a game or app, a DS
-+    // game, a video, the setup wizard, Nano busy, a home that grabs input or drives the panel
++    // screen-off timeout. Thimsy: the rules are GammaosNanoScreenPin's (a game or app,
++    // a video, the setup wizard, Nano busy, a home that grabs input or drives the panel
 +    // through DRM, which runs its own timer). Nano's menus are not among them any more: the
 +    // framework missed the pad there because InputDispatcher drops it for the app behind while
 +    // Nano reads it (sys.gammaos.nano.drop_input), not for want of a focused window, and that
@@ -17690,6 +17841,278 @@ index 1fed910a73b..f7be5ec4451 100644
              }
  
              return true;
+diff --git a/frameworks/base/services/core/java/com/android/server/power/ShutdownThread.java b/frameworks/base/services/core/java/com/android/server/power/ShutdownThread.java
+index 173e01ebc63..69bfe589d82 100644
+--- a/frameworks/base/services/core/java/com/android/server/power/ShutdownThread.java
++++ b/frameworks/base/services/core/java/com/android/server/power/ShutdownThread.java
+@@ -488,11 +488,10 @@ public final class ShutdownThread extends Thread {
+         metricShutdownStart();
+         metricStarted(METRIC_SYSTEM_SERVER);
+ 
+-        // GammaOS: always close RetroArch and DraStic gracefully before
+-        // shutdown so they can save state (works in both nano mode and
++        // GammaOS: always close RetroArch gracefully before
++        // shutdown so it can save state (works in both nano mode and
+         // normal Android). Quick Resume priming only happens in nano mode.
+         nanoShutdownRetroArch();
+-        nanoShutdownDraStic();
+ 
+         // Start dumping check points for this shutdown in a separate thread.
+         Thread dumpCheckPointsThread = ShutdownCheckPoints.newDumpThread(
+@@ -1237,253 +1236,6 @@ public final class ShutdownThread extends Thread {
+         }
+     }
+ 
+-    /**
+-     * GammaOS: close DraStic gracefully (ESC → save state) before shutdown.
+-     * Mirrors the core of nanoShutdownRetroArch() but without Quick Resume
+-     * priming or DE cache sync, which are RetroArch-specific.
+-     */
+-    private void nanoShutdownDraStic() {
+-        try {
+-            // The in-process drastic-nano binary (DRM / SF backends) owns evdev
+-            // and the panel and has no Activity or task, so ESC injection and
+-            // moveTaskToFront cannot reach it. Close it through its dedicated quit
+-            // channel instead: setting the prop makes it save DraStic slot 9 and
+-            // exit cleanly. (isNanoAppRunning("drastic") also substring-matches the
+-            // binary, so this must be handled BEFORE the legacy APK path below or
+-            // it would waste ~6s spamming ESC at a process that ignores it.)
+-            if (isNanoAppRunning("drastic-nano")) {
+-                Slog.i(TAG, "GammaOS: closing drastic-nano via quit prop before shutdown");
+-                final boolean nanoModeDn = SystemProperties.getBoolean(
+-                        "sys.gammaos.minimal_boot", false);
+-                if (nanoModeDn) {
+-                    SystemProperties.set("sys.gammaos.nano.shutting_down", "1");
+-                    // Arm Quick Resume for the DS game (default on) so the next
+-                    // boot resumes it; drastic-nano is saving slot 9 right now.
+-                    if (SystemProperties.getBoolean(
+-                            "persist.gammaos.nano.quick_resume", true)) {
+-                        // Point the resume at the game actually running:
+-                        // nano_qr_rom.txt can be stale if this game launched with QR
+-                        // off and was toggled on mid-game. nano_drastic_nano_rom.txt
+-                        // is always the current DS ROM (written at every launch).
+-                        nanoSyncQrRomFromDrasticNano();
+-                        SystemProperties.set("persist.gammaos.nano.qr_prepared", "1");
+-                        SystemProperties.set("persist.gammaos.nano.qr_core", "drastic");
+-                    }
+-                }
+-                SystemProperties.set("sys.gammaos.drastic_nano.quit", "1");
+-                for (int i = 0; i < 40 && isNanoAppRunning("drastic-nano"); i++) {
+-                    try { Thread.sleep(100); } catch (InterruptedException e) { }
+-                }
+-                if (isNanoAppRunning("drastic-nano")) {
+-                    Slog.w(TAG, "GammaOS: drastic-nano still running after quit, "
+-                            + "proceeding anyway");
+-                } else {
+-                    Slog.i(TAG, "GammaOS: drastic-nano exited gracefully");
+-                }
+-                // GammaOS Nano: guarantee the DE drastic cache is staged for the DS
+-                // resume ROM before reboot, mirroring the RetroArch path above but on
+-                // the disjoint $CACHE/drastic tree via populate_drastic. The launch
+-                // populate_drastic normally warms it during play, but a short session
+-                // or a raced clear can leave it cold and the reactive resume-boot
+-                // staging blocks on CE unlock; here CE is unlocked and drastic-nano
+-                // has already exited, so a (delta-cheap) populate makes the first DS
+-                // resume a cache HIT. Only fire if QR is armed and the ROM is missing.
+-                if ("1".equals(SystemProperties.get(
+-                        "persist.gammaos.nano.qr_prepared", "0"))
+-                        && "drastic".equals(SystemProperties.get(
+-                                "persist.gammaos.nano.qr_core", ""))) {
+-                    try {
+-                        String dnRom = "";
+-                        java.io.File dnRomFile = new java.io.File(
+-                                "/data/system/nano_drastic_nano_rom.txt");
+-                        if (dnRomFile.exists()) {
+-                            dnRom = new String(java.nio.file.Files.readAllBytes(
+-                                    dnRomFile.toPath()),
+-                                    java.nio.charset.StandardCharsets.UTF_8).trim();
+-                        }
+-                        if (!dnRom.isEmpty()) {
+-                            String romBase = dnRom.substring(
+-                                    dnRom.lastIndexOf('/') + 1);
+-                            java.io.File cachedRom = new java.io.File(
+-                                    "/data/system/nano_cache/drastic/rom/" + romBase);
+-                            if (!cachedRom.exists() || cachedRom.length() == 0) {
+-                                Slog.i(TAG, "GammaOS Nano: DS resume ROM not staged ("
+-                                        + romBase + "), populating drastic DE cache "
+-                                        + "before reboot");
+-                                SystemProperties.set(
+-                                        "sys.gammaos.nano.cache_ready", "0");
+-                                // Force a value change so init re-fires the trigger
+-                                // even if cache_op was already set (init only runs
+-                                // the action on a change); see the RetroArch path.
+-                                SystemProperties.set(
+-                                        "sys.gammaos.nano.cache_op", "idle");
+-                                try { Thread.sleep(100); }
+-                                catch (InterruptedException ie) {}
+-                                SystemProperties.set(
+-                                        "sys.gammaos.nano.cache_op",
+-                                        "populate_drastic");
+-                                try { Thread.sleep(150); }
+-                                catch (InterruptedException ie) {}
+-                                boolean sawRunning = false;
+-                                for (int i = 0; i < 150; i++) {
+-                                    if ("1".equals(SystemProperties.get(
+-                                            "sys.gammaos.nano.cache_ready", "0")))
+-                                        break;
+-                                    boolean running = "running".equals(
+-                                            SystemProperties.get(
+-                                            "init.svc.nano_cache_populate_drastic",
+-                                            ""));
+-                                    if (running) sawRunning = true;
+-                                    else if (sawRunning) break;
+-                                    try { Thread.sleep(100); }
+-                                    catch (InterruptedException ie) {}
+-                                }
+-                                Slog.i(TAG, "GammaOS Nano: drastic DE cache "
+-                                        + "populate complete (ready="
+-                                        + SystemProperties.get(
+-                                                "sys.gammaos.nano.cache_ready", "?")
+-                                        + ")");
+-                            } else {
+-                                Slog.i(TAG, "GammaOS Nano: DS resume ROM already "
+-                                        + "staged (" + romBase + ")");
+-                            }
+-                        }
+-                    } catch (Exception e) {
+-                        Slog.w(TAG, "GammaOS Nano: DS pre-reboot populate "
+-                                + "failed: " + e);
+-                    }
+-                }
+-                return;
+-            }
+-            if (!isNanoAppRunning("drastic")) {
+-                return;
+-            }
+-            Slog.i(TAG, "GammaOS: closing DraStic gracefully before shutdown");
+-
+-            // GammaOS: in nano mode, tell RootWindowContainer's post-exit
+-            // cleanup path NOT to clear qr_prepared when DraStic exits from
+-            // the ESC injection below. The Quick Resume priming done by
+-            // launchXmbGame() / the QR handoff MUST survive the reboot so
+-            // the next boot brings the preview back. Mirrors the logic in
+-            // nanoShutdownRetroArch(). Without this flag, reboot-from-inside
+-            // drastic (power menu) clears qr_prepared and the next boot
+-            // shows plain XMB instead of the drastic QR preview.
+-            final boolean nanoMode = SystemProperties.getBoolean(
+-                    "sys.gammaos.minimal_boot", false);
+-            if (nanoMode) {
+-                SystemProperties.set("sys.gammaos.nano.shutting_down", "1");
+-            }
+-
+-            // Dismiss system dialogs so the ESC key reaches DraStic.
+-            if (mProgressDialog != null) {
+-                mHandler.post(() -> {
+-                    try {
+-                        mProgressDialog.dismiss();
+-                    } catch (Exception e) { /* ignore */ }
+-                });
+-            }
+-            try {
+-                mContext.sendBroadcast(new Intent(
+-                        Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+-            } catch (Exception e) {
+-                Slog.w(TAG, "GammaOS: failed to close system dialogs", e);
+-            }
+-
+-            // Bring DraStic to the foreground so it receives ESC.
+-            android.app.ActivityManager amSvc = mContext.getSystemService(
+-                    android.app.ActivityManager.class);
+-            int drasticTaskId = -1;
+-            try {
+-                java.util.List<android.app.ActivityManager.RunningTaskInfo> tasks =
+-                        amSvc.getRunningTasks(20);
+-                for (android.app.ActivityManager.RunningTaskInfo task : tasks) {
+-                    if (task.baseActivity != null && "com.dsemu.drastic"
+-                            .equals(task.baseActivity.getPackageName())) {
+-                        drasticTaskId = task.taskId;
+-                        amSvc.moveTaskToFront(drasticTaskId, 0);
+-                        Slog.i(TAG, "GammaOS: moved DraStic task "
+-                                + drasticTaskId + " to front");
+-                        break;
+-                    }
+-                }
+-            } catch (Exception e) {
+-                Slog.w(TAG, "GammaOS: failed to bring DraStic to front", e);
+-            }
+-
+-            // Spam ESC + moveTaskToFront until DraStic exits.
+-            android.hardware.input.InputManager im =
+-                    android.hardware.input.InputManager.getInstance();
+-            Slog.i(TAG, "GammaOS: spamming ESC + moveToFront for DraStic "
+-                    + "(task " + drasticTaskId + ")");
+-            for (int i = 0; i < 30 && isNanoAppRunning("drastic"); i++) {
+-                if (drasticTaskId >= 0) {
+-                    try { amSvc.moveTaskToFront(drasticTaskId, 0); }
+-                    catch (Exception e) { /* ignore */ }
+-                }
+-                long now = SystemClock.uptimeMillis();
+-                final android.view.KeyEvent downEvent = new android.view.KeyEvent(
+-                        now, now, android.view.KeyEvent.ACTION_DOWN,
+-                        android.view.KeyEvent.KEYCODE_ESCAPE, 0, 0,
+-                        android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+-                        android.view.KeyEvent.FLAG_FROM_SYSTEM,
+-                        android.view.InputDevice.SOURCE_KEYBOARD);
+-                final android.view.KeyEvent upEvent =
+-                        android.view.KeyEvent.changeAction(
+-                                downEvent, android.view.KeyEvent.ACTION_UP);
+-                im.injectInputEvent(downEvent,
+-                        android.hardware.input.InputManager
+-                                .INJECT_INPUT_EVENT_MODE_ASYNC);
+-                im.injectInputEvent(upEvent,
+-                        android.hardware.input.InputManager
+-                                .INJECT_INPUT_EVENT_MODE_ASYNC);
+-                try { Thread.sleep(200); } catch (InterruptedException e) { }
+-            }
+-            if (!isNanoAppRunning("drastic")) {
+-                Slog.i(TAG, "GammaOS: DraStic exited gracefully");
+-            } else {
+-                Slog.w(TAG, "GammaOS: DraStic still running after ESC, "
+-                        + "proceeding anyway");
+-            }
+-        } catch (Exception e) {
+-            Slog.w(TAG, "GammaOS: DraStic graceful shutdown failed", e);
+-        }
+-    }
+-
+-    /**
+-     * Copy the current DS ROM path (nano_drastic_nano_rom.txt, written at every
+-     * drastic-nano launch) into nano_qr_rom.txt so Quick Resume points at the game
+-     * actually running, not a stale prior one. Durable temp+fsync+rename, mirroring
+-     * the native setQrRomPath.
+-     */
+-    private static void nanoSyncQrRomFromDrasticNano() {
+-        try {
+-            java.io.File src = new java.io.File(
+-                    "/data/system/nano_drastic_nano_rom.txt");
+-            if (!src.exists()) return;
+-            String rom = new String(
+-                    java.nio.file.Files.readAllBytes(src.toPath()),
+-                    java.nio.charset.StandardCharsets.UTF_8).trim();
+-            if (rom.isEmpty()) return;
+-            java.io.File tmp = new java.io.File("/data/system/nano_qr_rom.txt.tmp");
+-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+-                fos.write(rom.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+-                fos.getFD().sync();
+-            }
+-            java.io.File dst = new java.io.File("/data/system/nano_qr_rom.txt");
+-            if (!tmp.renameTo(dst)) {
+-                dst.delete();
+-                tmp.renameTo(dst);
+-            }
+-            dst.setReadable(true, false);
+-            dst.setWritable(true, false);
+-            // Mirror into the persist prop like setQrRomPath (best effort; long SD
+-            // paths exceed PROP_VALUE_MAX, and getQrRomPath prefers the file).
+-            SystemProperties.set("persist.gammaos.nano.qr_rom", rom);
+-        } catch (Exception e) {
+-            Slog.w(TAG, "GammaOS: failed to sync qr_rom from drastic-nano", e);
+-        }
+-    }
+-
+     /** Check if a process with the given name substring is running. */
+     private static boolean isNanoAppRunning(String name) {
+         java.io.File procDir = new java.io.File("/proc");
 diff --git a/frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerInternal.java b/frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerInternal.java
 index 195e91cf571..2f96454aa6c 100644
 --- a/frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerInternal.java
@@ -18388,6 +18811,32 @@ index 227879041f9..e726f63fd61 100644
          @Override
          public void removeUriPermissionIfNeeded(UriPermission perm) {
              synchronized (mLock) {
+diff --git a/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java b/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
+index 45aed14be70..03ff79b1aad 100644
+--- a/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
+@@ -1220,19 +1220,11 @@ class ActivityMetricsLogger {
+         // for this so they can keep rendering the live preview until the game
+         // is actually drawing, eliminating the visible gap between preview
+         // exit and game first frame. We only fire for the inner game
+-        // activity: DraSticEmuActivity for the drastic path (NOT the
+-        // file-picker launcher DraSticActivity, which shows up before drastic
+-        // loads the ROM), and RetroActivityFuture for the RetroArch path (the
++        // activity: RetroActivityFuture for the RetroArch path (the
+         // front-end that loads the core + content on a direct QR launch).
+         String comp = info.launchedActivityShortComponentName;
+         if (comp != null) {
+-            if (comp.endsWith("/.DraSticEmuActivity")
+-                    || comp.endsWith(".DraSticEmuActivity")) {
+-                android.os.SystemProperties.set(
+-                        "sys.gammaos.nano.app_drawn", "1");
+-                Log.i(TAG, "GammaOS Nano: drastic game window drawn ("
+-                        + comp + ")");
+-            } else if (comp.endsWith("RetroActivityFuture")
++            if (comp.endsWith("RetroActivityFuture")
+                     || comp.endsWith("RetroActivity")) {
+                 android.os.SystemProperties.set(
+                         "sys.gammaos.nano.app_drawn", "1");
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java b/frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java
 index 14bff19f13c..3b342e18cd7 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java
@@ -19751,7 +20200,7 @@ index 00000000000..b50b92cce0f
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
-index 2d1141f2ad2..e5a0033264d 100644
+index 2d1141f2ad2..7bef62bfb39 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 @@ -613,9 +613,32 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
@@ -19992,7 +20441,7 @@ index 2d1141f2ad2..e5a0033264d 100644
      /**
       * This starts home activity on display areas that can have system decorations based on
       * displayId - default display area always uses primary home component.
-@@ -1808,12 +1947,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1808,16 +1947,26 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  // the launch path below can read and use launch_intent.
                  String pendingIntent = android.os.SystemProperties.get(
                          "sys.gammaos.nano.launch_intent", "");
@@ -20015,7 +20464,73 @@ index 2d1141f2ad2..e5a0033264d 100644
                  } else {
                      Slog.i(TAG, "GammaOS Nano: pending_exit set, immediate cleanup");
                      // GammaOS: force-stop the package to kill any orphan
-@@ -2211,6 +2360,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+-                    // non-activity-bound process (e.g. Drastic's emulator
++                    // non-activity-bound process (e.g. an emulator's
+                     // thread) that survives a long-press-back exit. Without
+                     // this the orphan keeps running at realtime priority
+                     // and starves the XMB. The sNanoLaunchInProgress flag
+@@ -1854,7 +2003,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                     // we just exited and the launch path's LAUNCHER fallback
+                     // re-launches the same app with no game args, then it
+                     // immediately exits and bounces back to nano. Repro: open
+-                    // a Drastic game, exit via long-press back, pick the same
++                    // a standalone game, exit via long-press back, pick the same
+                     // game again — first attempt bounces, second works.
+                     android.os.SystemProperties.set("sys.gammaos.nano.launch_app", "");
+                     android.os.SystemProperties.set("sys.gammaos.nano.app_launched", "0");
+@@ -1872,9 +2021,9 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+             // any running instance and skip the appWasLaunched cleanup so the code
+             // falls through to the launch path with the new game state.
+             // Detect "new launch pending" via either rom (libretro/RetroArch path)
+-            // or intent file (standalone emulator path — Drastic, PPSSPP, Flycast).
+-            // Without the intent check, picking a Drastic game right after exiting
+-            // a Drastic game would hit the else-if grace-period branch and the
++            // or intent file (standalone emulator path — PPSSPP, Flycast).
++            // Without the intent check, picking a standalone game right after exiting
++            // another would hit the else-if grace-period branch and the
+             // user's launch request would silently die in the deferred cleanup.
+             final String pendingRom = getNanoLaunchRom();
+             final String pendingIntentFlag = android.os.SystemProperties.get(
+@@ -2049,7 +2198,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                                             + "app died during grace period, restarting");
+                                     // GammaOS: also force-stop the package to
+                                     // kill any orphan non-activity-bound
+-                                    // process (e.g. Drastic's emulator
++                                    // process (e.g. an emulator's
+                                     // thread) that's still alive after the
+                                     // activity exited. sNanoLaunchInProgress
+                                     // breaks the resumeTopActivities →
+@@ -2110,7 +2259,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 Slog.i(TAG, "GammaOS Nano: app exited, cleaning up and restarting nano menu"
+                         + (pendingExit ? " (pending_exit bypass)" : ""));
+                 // GammaOS: force-stop the package even though no live activity
+-                // record exists. Some emulators (Drastic in particular) keep a
++                // record exists. Some emulators keep a
+                 // non-activity-bound emulator thread running after the activity
+                 // is force-finished — the process keeps running at realtime
+                 // priority eating a whole CPU core, which makes the XMB feel
+@@ -2187,20 +2336,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 }
+                 return true;
+             }
+-            // GammaOS Nano: never auto-launch anything while a drastic-nano DS
+-            // session is live. drastic-nano is a native binary with no
+-            // ActivityRecord, so the stale launch_app=com.dsemu.drastic +
+-            // launch_intent=file it left set (the DRM-direct handoff historically
+-            // did not clear them) would otherwise auto-launch STOCK DraStic in the
+-            // background on a sleep/wake startHome pass ("normal drastic runs on
+-            // wake"). Mirror the guard in nanoRaiseOverlay: return true (handled,
+-            // keep the panel to drastic-nano) instead of starting anything.
+-            if ("1".equals(android.os.SystemProperties.get(
+-                    "sys.gammaos.drastic_nano.session", "0"))) {
+-                Slog.i(TAG, "GammaOS Nano: drastic-nano session live, "
+-                        + "skipping auto-launch (keeping panel to drastic-nano)");
+-                return true;
+-            }
+             // GammaOS: read launch_app WITHOUT a default. SystemProperties.get
+             // with a default returns the default when the value is empty —
+             // that swallows our intentional clear-to-empty in the exit
+@@ -2211,6 +2346,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              String nanoAppRaw = android.os.SystemProperties.get(
                      "sys.gammaos.nano.launch_app");
              if (nanoAppRaw.isEmpty()) {
@@ -20035,7 +20550,7 @@ index 2d1141f2ad2..e5a0033264d 100644
                  Slog.i(TAG, "GammaOS Nano: launch_app empty after exit, "
                          + "falling through to standard home selection");
                  return false;
-@@ -2282,7 +2444,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2282,7 +2430,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      String dataDir = appInfo.dataDir; // /data/user/0/com.retroarch.aarch64
                      String sdcard = "/storage/emulated/0";
                      String extDir = sdcard + "/Android/data/" + nanoApp + "/files";
@@ -20058,7 +20573,35 @@ index 2d1141f2ad2..e5a0033264d 100644
                      // Check if nano menu requested a specific game launch
                      String launchRom = getNanoLaunchRom();
                      String launchCore = android.os.SystemProperties.get(
-@@ -2557,31 +2733,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2354,7 +2516,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                     // newLaunchPending=true with appWasLaunched=true, which
+                     // tries to force-stop the just-launched package and
+                     // deadlocks on the AMS lock while holding the WMS lock.
+-                    // Observed via drastic QR handoff: the QR handoff sets
++                    // Observed via a QR handoff that sets
+                     // launch_intent="file" but the intent file was already
+                     // consumed (deleted) by an earlier launch cycle.
+                     final boolean hadFileIntent = "file".equals(launchIntentStr);
+@@ -2381,7 +2543,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                     }
+                     if (!launchIntentStr.isEmpty()) {
+                         // Parse am-start-style intent args for standalone emulators
+-                        // (Drastic, PPSSPP, Flycast, etc.)
++                        // (PPSSPP, Flycast, etc.)
+                         try {
+                             homeIntent = parseAmIntent(launchIntentStr, nanoApp);
+                             if (homeIntent != null) {
+@@ -2474,8 +2636,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                         }
+                         // GammaOS Nano: final fallback for a hidden-but-launchable target -
+                         // an activity declared MAIN+DEFAULT with NO LAUNCHER category, kept off
+-                        // the app drawer on purpose (e.g. com.gammaos.drasticsf's
+-                        // DrasticSfActivity, the SurfaceFlinger host for drastic-nano). The
++                        // the app drawer on purpose. The
+                         // LAUNCHER/LEANBACK queries above cannot see it, and on the cold-boot
+                         // Quick Resume handoff launch_intent is empty, so without this the QR
+                         // resume falls back to the default launcher instead of the game.
+@@ -2557,31 +2718,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          return true;
                      }
  
@@ -20090,7 +20633,7 @@ index 2d1141f2ad2..e5a0033264d 100644
                      homeIntent.putExtra(
                              com.android.server.policy.WindowManagerPolicy.EXTRA_START_REASON,
                              reason);
-@@ -2618,6 +2769,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2618,6 +2754,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Remove overlay if launch failed
              hideNanoBlankOverlay();
              Slog.w(TAG, "GammaOS Nano: could not resolve " + nanoApp + ", falling back to home");
@@ -20111,7 +20654,7 @@ index 2d1141f2ad2..e5a0033264d 100644
              // When the nano target isn't the default TDA (user moved nano to a
              // non-primary display), falling through would try SecondaryDisplayLauncher
              // which crash-loops in minimal boot. Just return false — the system will
-@@ -2633,6 +2798,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2633,6 +2783,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              return false;
          }
  
@@ -20130,7 +20673,30 @@ index 2d1141f2ad2..e5a0033264d 100644
          if (taskDisplayArea == getDefaultTaskDisplayArea()
                  || mWmService.shouldPlacePrimaryHomeOnDisplay(
                          taskDisplayArea.getDisplayId(), userId)) {
-@@ -3015,13 +3192,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2706,22 +2868,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+         if (!nanoOverlayHomeActive()) {
+             return false;
+         }
+-        // GammaOS Nano: never raise the XMB overlay while a drastic-nano DS session
+-        // is genuinely live. drastic-nano is a native /system/bin binary, not an
+-        // ActivityRecord, so the processAlive / appWasLaunched scans that lead here
+-        // cannot see it and wrongly conclude the game exited (a brief BACK, a
+-        // startHome pass, or the relaunch window). That raise composites the XMB
+-        // over the running game (the double-overlay) and, mid-restart, strands
+-        // input. The session prop is the only truthful live-session signal (set by
+-        // drastic-nano, cleared by its rc on session_done). Return true (handled)
+-        // so the caller does not fall back to restarting the DRM home. On the
+-        // DRM-direct path the overlay is already stopped during a session, so this
+-        // is a visual no-op there.
+-        if ("1".equals(android.os.SystemProperties.get(
+-                "sys.gammaos.drastic_nano.session", "0"))) {
+-            Slog.i(TAG, "GammaOS Nano: drastic session live, suppressing overlay raise");
+-            return true;
+-        }
+         Slog.i(TAG, "GammaOS Nano: overlay-home, raising resident overlay as launcher");
+         // Hint the overlay to render the opaque full-wallpaper XMB (not the
+         // scrim-over-app in-game view); the overlay consumes this hint on show.
+@@ -3015,13 +3161,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
          return INVALID_DISPLAY;
      }
@@ -20144,7 +20710,7 @@ index 2d1141f2ad2..e5a0033264d 100644
  
      /**
       * Check if the display area is valid for secondary home activity.
-@@ -3038,16 +3208,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3038,16 +3177,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
  
          final int displayId = taskDisplayArea.getDisplayId();
@@ -20161,7 +20727,7 @@ index 2d1141f2ad2..e5a0033264d 100644
          if (!taskDisplayArea.canHostHomeTask()) {
              // Can't launch home on a TaskDisplayArea that does not support root home task
              return false;
-@@ -4092,6 +4252,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -4092,6 +4221,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Drop any cached DisplayInfos associated with this display id - the values are now
              // out of date given this display added event.
              mWmService.mPossibleDisplayInfoMapper.removePossibleDisplayInfos(displayId);
@@ -20170,7 +20736,7 @@ index 2d1141f2ad2..e5a0033264d 100644
          }
      }
  
-@@ -4114,6 +4276,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -4114,6 +4245,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              }
              displayContent.remove();
              mWmService.mPossibleDisplayInfoMapper.removePossibleDisplayInfos(displayId);
@@ -20693,7 +21259,7 @@ index 70f88e626c1..2b48c4f5796 100644
          {"requestPointerCapture", "(Landroid/os/IBinder;Z)V", (void*)nativeRequestPointerCapture},
          {"setInputDispatchMode", "(ZZ)V", (void*)nativeSetInputDispatchMode},
 diff --git a/frameworks/base/services/java/com/android/server/SystemServer.java b/frameworks/base/services/java/com/android/server/SystemServer.java
-index a58ef30a45b..64aed99d282 100644
+index a58ef30a45b..3bc79b16735 100644
 --- a/frameworks/base/services/java/com/android/server/SystemServer.java
 +++ b/frameworks/base/services/java/com/android/server/SystemServer.java
 @@ -1126,6 +1126,11 @@ public final class SystemServer implements Dumpable {
@@ -20708,7 +21274,28 @@ index a58ef30a45b..64aed99d282 100644
          t.traceBegin("ArtModuleServiceInitializer");
          // This needs to happen before DexUseManagerLocal init. We do it here to avoid colliding
          // with a GC. ArtModuleServiceInitializer is a class from a separate dex file
-@@ -2679,6 +2684,30 @@ public final class SystemServer implements Dumpable {
+@@ -2055,20 +2060,6 @@ public final class SystemServer implements Dumpable {
+                             Slog.i(TAG, "GammaOS Nano: no QR prepared, skipping cache mount");
+                             return;
+                         }
+-                        // GammaOS: Drastic QR handles its own handoff
+-                        // from NanoMenu's render loop (do_launch when
+-                        // the fade completes). This early-launch path
+-                        // is only for libretro QR → RetroArch. Skip
+-                        // entirely for drastic so we don't set
+-                        // bootanim.exit=1 (which tells RWC "nano has
+-                        // exited") while NanoMenu is still rendering
+-                        // the drastic preview.
+-                        if ("drastic".equals(SystemProperties.get(
+-                                "persist.gammaos.nano.qr_core", ""))) {
+-                            Slog.i(TAG, "GammaOS Nano: drastic QR active, "
+-                                    + "skipping early RetroArch launch");
+-                            return;
+-                        }
+                         java.io.File manifest = new java.io.File(
+                                 "/data/system/nano_cache/manifest");
+                         if (!manifest.exists()) {
+@@ -2679,6 +2670,30 @@ public final class SystemServer implements Dumpable {
              }
              } // !minimalBoot: SoundTrigger through MIDI
  
@@ -20739,7 +21326,7 @@ index a58ef30a45b..64aed99d282 100644
              // Start ADB Debugging Service
              t.traceBegin("StartAdbService");
              try {
-@@ -2944,6 +2973,21 @@ public final class SystemServer implements Dumpable {
+@@ -2944,6 +2959,21 @@ public final class SystemServer implements Dumpable {
                  t.traceEnd();
              }
  
@@ -20761,7 +21348,7 @@ index a58ef30a45b..64aed99d282 100644
              // GammaOS Nano: ColorDisplayService must run in minimal boot too. It owns the display
              // colour transform behind LiveDisplay's colour temperature (night display) and the
              // nano menu's saturation control, so without it those rows would have nothing to talk
-@@ -4861,7 +4905,7 @@ public final class SystemServer implements Dumpable {
+@@ -4861,7 +4891,7 @@ public final class SystemServer implements Dumpable {
       * A browser is anything that handles ACTION_VIEW on an http/https URI, which is what
       * every real browser declares. This deliberately does NOT reuse the app cache above:
       * that one drops system apps and the com.android.* / com.gammaos.* prefixes, which
@@ -20770,7 +21357,7 @@ index a58ef30a45b..64aed99d282 100644
       * because nano hands the launch an explicit VIEW intent, and the framework needs the
       * component to resolve ActivityInfo (a package-only intent falls back to LAUNCHER and
       * the URL would be dropped).
-@@ -4870,10 +4914,6 @@ public final class SystemServer implements Dumpable {
+@@ -4870,10 +4900,6 @@ public final class SystemServer implements Dumpable {
          try {
              StringBuilder sb = new StringBuilder();
              java.util.HashSet<String> seen = new java.util.HashSet<>();

@@ -1853,10 +1853,10 @@ index 0fe633ca92a..b56271b669a 100644
          try {
 diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
 new file mode 100644
-index 00000000000..78c624fb75d
+index 00000000000..daa59a56e38
 --- /dev/null
 +++ b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,631 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1929,7 +1929,6 @@ index 00000000000..78c624fb75d
 +            "com.retroarch.aarch64",
 +            "org.ppsspp.ppsspp",
 +            "com.flycast.emulator",
-+            "com.dsemu.drastic",
 +            "org.mupen64plusae.v3.fzurita",
 +            "org.dolphinemu.dolphinemu",
 +            "com.armsx2",
@@ -3589,7 +3588,7 @@ index 551a114f628..f5275c87442 100644
  }  // namespace android
  
 diff --git a/system/core/rootdir/init.rc b/system/core/rootdir/init.rc
-index 445a058d839..e204103750e 100644
+index 445a058d839..e16e7216daf 100644
 --- a/system/core/rootdir/init.rc
 +++ b/system/core/rootdir/init.rc
 @@ -536,6 +536,59 @@ on early-fs
@@ -3674,6 +3673,47 @@ index 445a058d839..e204103750e 100644
  # Keep the DE-storage cache in sync if persist.bootanim.skip_nano is
  # changed through any other path (Android settings, OTA, factory reset
  # script). These fire after load_persist_props in post-fs-data, so the
+@@ -1475,13 +1543,6 @@ service nano_cache_clear_rom /system/bin/sh /system/bin/nano_cache.sh clear_rom
+     group root system media_rw
+     seclabel u:r:gammaoscustomization:s0
+ 
+-service nano_cache_populate_drastic /system/bin/sh /system/bin/nano_cache.sh populate_drastic
+-    disabled
+-    oneshot
+-    user root
+-    group root system media_rw
+-    seclabel u:r:gammaoscustomization:s0
+-
+ on property:sys.gammaos.nano.cache_op=populate
+     restart nano_cache_populate
+ 
+@@ -1500,9 +1561,6 @@ on property:sys.gammaos.nano.cache_op=sync_to_cache
+ on property:sys.gammaos.nano.cache_op=clear_rom
+     restart nano_cache_clear_rom
+ 
+-on property:sys.gammaos.nano.cache_op=populate_drastic
+-    restart nano_cache_populate_drastic
+-
+ # GammaOS Nano: restart the nano menu (e.g. when RetroArch exits)
+ on property:sys.gammaos.nano.restart=1
+     setprop sys.gammaos.nano.restart 0
+@@ -1510,16 +1568,6 @@ on property:sys.gammaos.nano.restart=1
+     setprop service.bootanim.nano_retroarch 0
+     start gammaos-nano
+ 
+-# GammaOS Nano: deferred restart after QR cancel. gammaos-nano sets
+-# this prop and immediately exits. init waits 500ms for the process
+-# to fully die, then triggers the normal restart. We can't use
+-# system() or fork() from inside gammaos-nano because drastic's
+-# worker threads hold mutexes that deadlock the forked child.
+-on property:sys.gammaos.nano.restart_after_cancel=1
+-    setprop sys.gammaos.nano.restart_after_cancel 0
+-    exec -- /system/bin/sleep 1
+-    setprop sys.gammaos.nano.restart 1
+-
+ on property:sys.init_log_level=*
+     loglevel ${sys.init_log_level}
+ 
 diff --git a/system/logging/logd/LogSize.cpp b/system/logging/logd/LogSize.cpp
 index b9d41ce1ab0..a42a1d0659b 100644
 --- a/system/logging/logd/LogSize.cpp
@@ -3703,29 +3743,57 @@ index e0f6610da2e..71824c28d29 100644
  		"translation":                  EXCEPTION_NO_FUZZER,
  		"transparency":                 EXCEPTION_NO_FUZZER,
 diff --git a/system/sepolicy/prebuilts/api/202404/private/file_contexts b/system/sepolicy/prebuilts/api/202404/private/file_contexts
-index 23049ad63f0..9fe832f7e5e 100644
+index 23049ad63f0..d67fc3980f6 100644
 --- a/system/sepolicy/prebuilts/api/202404/private/file_contexts
 +++ b/system/sepolicy/prebuilts/api/202404/private/file_contexts
-@@ -271,6 +271,7 @@
+@@ -271,8 +271,8 @@
  /system/bin/run-as	--	u:object_r:runas_exec:s0
  /system/bin/bootanimation u:object_r:bootanim_exec:s0
  /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
 +/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
  /system/bin/syncthing            u:object_r:syncthing_exec:s0
- /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+-/system/bin/drastic-nano u:object_r:bootanim_exec:s0
  /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+ /system/bin/bootstat		u:object_r:bootstat_exec:s0
+ /system/bin/app_process32	u:object_r:zygote_exec:s0
+diff --git a/system/sepolicy/prebuilts/api/202404/private/property_contexts b/system/sepolicy/prebuilts/api/202404/private/property_contexts
+index dc25b317fa5..f9700ac5658 100644
+--- a/system/sepolicy/prebuilts/api/202404/private/property_contexts
++++ b/system/sepolicy/prebuilts/api/202404/private/property_contexts
+@@ -154,7 +154,6 @@ ro.persistent_properties.ready  u:object_r:persistent_properties_ready_prop:s0
+ # ctl properties
+ ctl.bootanim            u:object_r:ctl_bootanim_prop:s0
+ ctl.gammaos-nano        u:object_r:ctl_bootanim_prop:s0
+-ctl.drastic-nano        u:object_r:ctl_bootanim_prop:s0
+ ctl.gammaos-ota         u:object_r:ctl_gammaosota_prop:s0
+ ctl.dumpstate           u:object_r:ctl_dumpstate_prop:s0
+ ctl.fuse_               u:object_r:ctl_fuse_prop:s0
 diff --git a/system/sepolicy/prebuilts/api/34.0/private/file_contexts b/system/sepolicy/prebuilts/api/34.0/private/file_contexts
-index 23049ad63f0..9fe832f7e5e 100644
+index 23049ad63f0..d67fc3980f6 100644
 --- a/system/sepolicy/prebuilts/api/34.0/private/file_contexts
 +++ b/system/sepolicy/prebuilts/api/34.0/private/file_contexts
-@@ -271,6 +271,7 @@
+@@ -271,8 +271,8 @@
  /system/bin/run-as	--	u:object_r:runas_exec:s0
  /system/bin/bootanimation u:object_r:bootanim_exec:s0
  /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
 +/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
  /system/bin/syncthing            u:object_r:syncthing_exec:s0
- /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+-/system/bin/drastic-nano u:object_r:bootanim_exec:s0
  /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+ /system/bin/bootstat		u:object_r:bootstat_exec:s0
+ /system/bin/app_process32	u:object_r:zygote_exec:s0
+diff --git a/system/sepolicy/prebuilts/api/34.0/private/property_contexts b/system/sepolicy/prebuilts/api/34.0/private/property_contexts
+index 1ebdfa600db..e7533d123fb 100644
+--- a/system/sepolicy/prebuilts/api/34.0/private/property_contexts
++++ b/system/sepolicy/prebuilts/api/34.0/private/property_contexts
+@@ -148,7 +148,6 @@ ro.persistent_properties.ready  u:object_r:persistent_properties_ready_prop:s0
+ # ctl properties
+ ctl.bootanim            u:object_r:ctl_bootanim_prop:s0
+ ctl.gammaos-nano        u:object_r:ctl_bootanim_prop:s0
+-ctl.drastic-nano        u:object_r:ctl_bootanim_prop:s0
+ ctl.gammaos-ota         u:object_r:ctl_gammaosota_prop:s0
+ ctl.dumpstate           u:object_r:ctl_dumpstate_prop:s0
+ ctl.fuse_               u:object_r:ctl_fuse_prop:s0
 diff --git a/system/sepolicy/private/app.te b/system/sepolicy/private/app.te
 index e565266fa28..466d6dc95b6 100644
 --- a/system/sepolicy/private/app.te
@@ -3797,18 +3865,19 @@ index c4341af9e6d..13cb00fd99f 100644
 +# keep its nonce from apps (ThimsyPromptService).
 +type gammaos_prompt_data_file, file_type, data_file_type, core_data_file_type;
 diff --git a/system/sepolicy/private/file_contexts b/system/sepolicy/private/file_contexts
-index cbcd8f6d249..a56d2dac2df 100644
+index cbcd8f6d249..143b952e4bc 100644
 --- a/system/sepolicy/private/file_contexts
 +++ b/system/sepolicy/private/file_contexts
-@@ -271,6 +271,7 @@
+@@ -271,7 +271,7 @@
  /system/bin/run-as	--	u:object_r:runas_exec:s0
  /system/bin/bootanimation u:object_r:bootanim_exec:s0
  /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
+-/system/bin/drastic-nano u:object_r:bootanim_exec:s0
 +/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
- /system/bin/drastic-nano u:object_r:bootanim_exec:s0
  /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
  /system/bin/bootstat		u:object_r:bootstat_exec:s0
-@@ -569,6 +570,7 @@
+ /system/bin/app_process32	u:object_r:zygote_exec:s0
+@@ -569,6 +569,7 @@
  /data/backup(/.*)?		u:object_r:backup_data_file:s0
  /data/secure/backup(/.*)?	u:object_r:backup_data_file:s0
  /data/system/ndebugsocket	u:object_r:system_ndebug_socket:s0
@@ -3901,10 +3970,18 @@ index ce86f93..144998c 100644
 +neverallow { domain -init -vendor_init -bootanim } gammaos_gamepad_cmd_prop:property_service set;
 +neverallow { domain -init -vendor_init -gammapad } gammaos_gamepad_state_prop:property_service set;
 diff --git a/system/sepolicy/private/property_contexts b/system/sepolicy/private/property_contexts
-index 5866b3f..c26b951 100644
+index 5866b3f3986..3251eb3c4ea 100644
 --- a/system/sepolicy/private/property_contexts
 +++ b/system/sepolicy/private/property_contexts
-@@ -1686,9 +1686,22 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
+@@ -155,7 +155,6 @@ ro.persistent_properties.ready  u:object_r:persistent_properties_ready_prop:s0
+ # ctl properties
+ ctl.bootanim            u:object_r:ctl_bootanim_prop:s0
+ ctl.gammaos-nano        u:object_r:ctl_bootanim_prop:s0
+-ctl.drastic-nano        u:object_r:ctl_bootanim_prop:s0
+ ctl.gammaos-ota         u:object_r:ctl_gammaosota_prop:s0
+ ctl.dumpstate           u:object_r:ctl_dumpstate_prop:s0
+ ctl.fuse_               u:object_r:ctl_fuse_prop:s0
+@@ -1686,9 +1685,22 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
  persist.gammaos.gamepad.act    u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.gamepad.pa     u:object_r:gammaos_gpaction_prop:s0  prefix
  persist.gammaos.    u:object_r:persist_gammaos_prop:s0  prefix

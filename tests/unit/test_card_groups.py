@@ -1,8 +1,8 @@
 """Who gets the card's groups (owner decision rr1-16, "Only installed shipped apps"): ProcessList gives
 sdcard_rw and external_storage, which open a card's own mount (sdcard_speed_findings.md), only to an
 emulator Thimsy ships and setup installs, and only when the installed app is signed like the APK
-Thimsy ships for it. A package name alone is not enough, and DraStic, which Thimsy no longer ships,
-gets nothing.
+Thimsy ships for it. A package name alone is not enough: an
+emulator the user installed gets nothing.
 
 Runs NanoCardGroupsCheck against NanoCardGroups as the Thimsy patch creates them, checks
 that the list names only emulators the build ships, and reads the wiring from the patch's sections.
@@ -89,16 +89,11 @@ class CardGroups(util.TestCase):
         shipped = self.shipped_packages()
         self.assertIn("org.dolphinemu.dolphinemu", shipped)
         self.assertIn("com.retroarch.aarch64", shipped)
-        self.assertNotIn("com.dsemu.drastic", shipped, "build 43 removed DraStic from apps.list")
         self.assertEqual(sorted(set(groups) - shipped), [], "a card emulator the build does not ship")
-        self.assertNotIn("com.dsemu.drastic", groups)
         # Every card emulator also has All files access; a new shipped emulator goes on both lists.
-        # DraStic stays on the All files list only (the user may install it; rr1-16 is about the
-        # card's groups).
         pack_in = string_list(self.post(REL_BRIDGE), "private static final String[] PACK_IN_EMULATORS = {")
-        self.assertEqual(sorted(set(pack_in) - set(groups)), ["com.dsemu.drastic"])
-        self.assertEqual(sorted(set(groups) - set(pack_in)), [])
-        # MediaProvider's copy of PACK_IN_EMULATORS is unchanged by this.
+        self.assertEqual(sorted(pack_in), sorted(groups))
+        # MediaProvider's copy of PACK_IN_EMULATORS is the same list.
         denylist = string_list(self.post(REL_DENYLIST), "private static final String[] PACK_IN_EMULATORS = {")
         self.assertEqual(sorted(denylist), sorted(pack_in))
 
@@ -155,5 +150,3 @@ class CardGroups(util.TestCase):
         self.assertIn('### rr1-16: who gets sdcard_rw from ProcessList (owner: "Only installed shipped apps")',
                       decisions)
         self.assertNotIn("### rr1-16 (decide)", decisions)
-        root_readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
-        self.assertNotRegex(root_readme, r"emulators Nano knows by package name,\s+DraStic included")

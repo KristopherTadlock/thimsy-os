@@ -355,7 +355,6 @@ class Phase4(util.TestCase):
         self.assertLess(walk.index("query.state(-1,"), walk.index("playerOneIds()"))
         # nano-rescue's filter (T-R1).
         self.assertIn("if (!devices.menuAllowed(fd)) continue;", patch)
-        self.assertIn("if (!playerOne) continue;   // drained and dropped", patch)
         # No identity property reads left in the player-1 paths.
         self.assertNotIn('nanoIntProp("persist.gammaos.gamepad.device_vid"', patch)
 
