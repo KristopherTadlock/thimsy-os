@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,7 @@
 #include "NanoDisplayTargetSf.h"
 #include "NanoDsLayout.h"
 #include "NanoRaConfig.h"
+#include "NanoRomSeed.h"        // the writers' packages and file names (romSeedSettingsFile)
 #include "NanoSdMove.h"         // runArgv (the DS layout step's restorecon)
 #include "NanoMenuUtils.h"      // isPrimaryStorageReady, readSelfMounts (romSeedReady)
 #include "NanoScummvmList.h"
@@ -350,7 +352,50 @@ bool romSeedReady() {
             && android::nanosys::drivesServed("/mnt/media_rw", android::readSelfMounts()) && android::nanoNetBridgeUp();
 }
 
+// NanoMenu::splitFoldersHealTick's test, before the seam, unchanged.
+bool romFoldersReady() {
+    return android::isPrimaryStorageReady()
+            && android::nanosys::drivesServed("/mnt/media_rw", android::readSelfMounts());
+}
+
 std::string romSeedSettingsFile(const std::string& package) {
+    namespace nanoromseed = android::nanoromseed;
+    namespace nanora = android::nanora;
+    if (package == nanoromseed::kFlycastPkg) {
+        // Flycast's emu.cfg is in its home folder (home_directory, on the card when the emulator
+        // files are kept there), reached through the raw mount as RetroArch's config is. A file
+        // that is not there yet is waited for, never made: Flycast writes it when it closes.
+        // home_directory is Flycast's word (its own prefs): its folder is resolved and used
+        // only on shared storage or a card's raw mount, so root edits no emu.cfg elsewhere
+        // and follows no link Flycast planted on the way (review 52).
+        std::string prefs;
+        const std::string home = android::flycastHomeAt(std::string(), &prefs);
+        if (home.empty()) return std::string();
+        char real[PATH_MAX];
+        if (realpath(nanora::raRawPath(home).c_str(), real) == nullptr) return std::string();
+        const std::string r = nanora::raRawPath(real);
+        // A volume's root itself (Flycast's home at the top of the storage) has no slash after it.
+        const std::string rs = r + "/";
+        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
+        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;   // a volume in it
+        if (!shared && !card) return std::string();
+        return r + "/" + nanoromseed::kFlycastCfgName;
+    }
+    if (package == nanoromseed::kPpssppPkg) {
+        // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt; "" for one picked through
+        // Android, a content:// address Nano does not edit), resolved and used only on shared
+        // storage or a card's raw mount, as Flycast's. Never made: PPSSPP writes it.
+        const std::string stick = android::ppssppMemstickAt(std::string());
+        if (stick.empty()) return std::string();
+        char real[PATH_MAX];
+        if (realpath(nanora::raRawPath(stick).c_str(), real) == nullptr) return std::string();
+        const std::string r = nanora::raRawPath(real);
+        const std::string rs = r + "/";
+        const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;
+        const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;
+        if (!shared && !card) return std::string();
+        return r + nanoromseed::kPpssppIniRel;
+    }
     static const struct {
         const char* package;
         const char* file;

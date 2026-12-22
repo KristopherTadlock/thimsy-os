@@ -1714,6 +1714,8 @@ void NanoMenu::systemsHealTick() {
     mSystemsHealNextMs = now + 2000;
     // The other process saved since this one loaded: heal what it saved, once reloaded.
     if (systemsConfigStamp() != mSystemsCfgStamp) return;
+    // Android's own folder on purpose: this heal repairs systems that shipped Android builds saved with
+    // a core or app they did not have. No Linux build saved such systems, so there it stays off.
     struct stat st;
     if (stat("/data/data/com.retroarch.aarch64/cores", &st) != 0 || !S_ISDIR(st.st_mode)) return;
     mSystemsHealChecked = true;
@@ -1837,14 +1839,10 @@ void NanoMenu::splitFoldersHealTick() {
         const int64_t now = elapsedRealtime();
         if (now < mSplitHealNextMs) return;
         mSplitHealNextMs = now + 2000;
-        // The emulator choice needs RetroArch's cores (credential-encrypted storage) and the package
-        // list, as the other heal does.
-        struct stat st;
-        if (stat("/data/data/com.retroarch.aarch64/cores", &st) != 0 || !S_ISDIR(st.st_mode)) return;
-        if (access("/data/system/packages.list", R_OK) != 0) return;
-        // The cores are readable well before the storage mounts at boot, and a probe of the bare
-        // mount points would find nothing and end the heal for good.
-        if (!isPrimaryStorageReady() || !nanosys::drivesServed("/mnt/media_rw", readSelfMounts())) return;
+        // The emulator choice needs what can run here (Android: RetroArch's cores and the package
+        // list, as the other heal does). That is known well before the storage mounts at boot, and a
+        // probe of the bare mount points would find nothing and end the heal for good.
+        if (!nanoplat::get().emulators->choicesReady() || !nanoseam::romFoldersReady()) return;
         if (mEmuCatalog.empty()) loadEmuCatalog();
         mSplitHealIds.clear();
         for (const auto& e : mEmuCatalog) {
@@ -1914,6 +1912,9 @@ void NanoMenu::splitFoldersHealTick() {
         XmbSystem& s = mXmbSystems[idx];
         systemMadeHere(s);
         applyEmuEntryToSystem(s, mEmuCatalog[pick]);
+        // No emulator of the platform runs here: off on this device until one is chosen (OA-55 Q15),
+        // as a seeded system is; only for a platform with defaults of its own (systemsWithoutEmuOff).
+        if (noneReady && !nanoplat::get().emulators->imageDefaults().empty()) systemNoEmulatorHere(s);
         s.iconRef = gsIconRefForPlatform(platformId, mEmuCatalog[ci].platform);
         for (const auto& f : a.folders) {
             ScanSource src; src.type = 0; src.value = f; src.subfolders = 1;

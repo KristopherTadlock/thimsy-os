@@ -223,7 +223,9 @@ class RomSeedGrantList(util.TestCase):
         by default; a mixed arcade or MAME folder would be added in full if the player picks it), through the same plan, guards, backup, offered record
         and running check as the others. The file is never created (Flycast writes emu.cfg when it closes).
         The merge and the sync are host-tested in NanoRomSeed_test.cpp (RomSeedFlycast, RomSeedSync)."""
-        header, engine, glue, app_files = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp", "NanoAppFiles.h")
+        header, engine, glue, app_files, firmware = shipped(
+            self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp", "NanoAppFiles.h",
+            "platform/firmware/EmulatorPaths.cpp")
         self.assertIn('inline constexpr const char* kFlycastPkg = "com.flycast.emulator";', header)
         self.assertIn('inline constexpr const char* kFlycastCfgName = "emu.cfg";', header)
         self.assertIn("std::string flycastHomeAt(const std::string& root, std::string* prefs);", app_files)
@@ -231,8 +233,12 @@ class RomSeedGrantList(util.TestCase):
         self.assertIn('"Dreamcast.ContentPath"', engine)
         # The home folder is Flycast's own (flycastHomeAt), reached through the raw mount; no file is made.
         self.assertIn("env.fileOf = seedFileOf;", glue)
-        body = function_body(glue, "std::string seedFileOf(const std::string& pkg) {")
-        self.assertIn("pkg == nanoromseed::kFlycastPkg", body)
+        # Where it is, is the firmware's (romSeedSettingsFile); the shared glue names no storage of Android's.
+        self.assertIn("return nanoseam::romSeedSettingsFile(pkg);",
+                      function_body(glue, "std::string seedFileOf(const std::string& pkg) {"))
+        self.assertNotIn('"/mnt/media_rw/"', function_body(glue, "std::string seedFileOf(const std::string& pkg) {"))
+        body = function_body(firmware, "std::string romSeedSettingsFile(const std::string& package) {")
+        self.assertIn("package == nanoromseed::kFlycastPkg", body)
         self.assertIn("flycastHomeAt(std::string(), &prefs)", body)
         # Review 52: the folder is resolved, and only shared storage or a card's raw mount is edited.
         self.assertIn("if (realpath(nanora::raRawPath(home).c_str(), real) == nullptr) return std::string();", body)
@@ -285,14 +291,15 @@ class RomSeed53(util.TestCase):
     def test_ppsspp_ini_on_its_memory_stick(self):
         """romseed53-2: PPSSPP's ppsspp.ini on its memory stick (memstick_dir.txt), resolved and used only on
         shared storage or a card's raw mount, plain paths, never made."""
-        header, engine, glue = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp")
+        header, engine, glue, firmware = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp",
+                                                 "platform/firmware/EmulatorPaths.cpp")
         self.assertIn('inline constexpr const char* kPpssppPkg = "org.ppsspp.ppsspp";', header)
         self.assertIn('inline constexpr const char* kPpssppIniRel = "/PSP/SYSTEM/ppsspp.ini";', header)
         self.assertIn("{kPpssppPkg, false, true, false, mergePpsspp, mergePpssppAt},", engine)
         self.assertIn("env.fileOf = seedFileOf;", glue)
-        body = function_body(glue, "std::string seedFileOf(const std::string& pkg) {")
-        self.assertIn("pkg == nanoromseed::kPpssppPkg", body)
-        self.assertIn("const std::string stick = ppssppMemstickAt(std::string());", body)
+        body = function_body(firmware, "std::string romSeedSettingsFile(const std::string& package) {")
+        self.assertIn("package == nanoromseed::kPpssppPkg", body)
+        self.assertIn("const std::string stick = android::ppssppMemstickAt(std::string());", body)
         self.assertIn("return r + nanoromseed::kPpssppIniRel;", body)
         self.assertNotIn("O_CREAT", function_body(glue, "void NanoMenu::romSeedFollow() {"))
 

@@ -35,6 +35,9 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   `/usr/share/thimsy/joey64/joey64-run`, which answers Joey64's first-run questions as the game's
   user (`mods/joey64/seed.sh`, shared with Android's setup) and execs `/usr/bin/joey64`
   (docs/linux/DECISIONS.md CU-JOEY64-LINUX).
+- `yabasanshiro2.json` is the YabaSanshiro 2 standalone (Thimsy's fork with an SDL2 frontend,
+  package `yabasanshiro2`), standing for Android's app and Saturn's default on every device
+  (docs/linux/DECISIONS.md CU-YABA2-LINUX-1); `seedlessds.json` is SeedlessDS's, the DS default.
 - `portmaster.json` runs a port from the PortMaster playlist, and `portmaster-gui.json`
   (kind `app`) is PortMaster's own browser, which Nano lists in Applications with every
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md

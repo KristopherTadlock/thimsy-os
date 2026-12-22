@@ -142,6 +142,22 @@ TEST(BiosUtil, IniMain) {
   EXPECT_EQ("[scummvm]\nextrapath=/e\n", iniMainSet("", "extrapath", "/e"));
 }
 
+TEST(BiosUtil, IniPlain) {
+  EXPECT_EQ("", iniPlainGet("", "bios"));
+  EXPECT_EQ("", iniPlainGet("filter=7\nbios=\n", "bios"));
+  EXPECT_EQ("a b.bin", iniPlainGet("filter=7\r\n bios = a b.bin \r\n", "bios"));
+  EXPECT_EQ("2.bin", iniPlainGet("bios=1.bin\nbios=2.bin", "bios"));   // the last one counts
+  EXPECT_EQ("", iniPlainGet("#bios=1.bin\n[bios=x]\nBIOS=2.bin\nbios\nbios2=3.bin\n", "bios"));
+  EXPECT_EQ("1.bin", iniPlainGet("[a]\nbios=1.bin\n", "bios"));   // a header does not hide a key
+  EXPECT_EQ("bios=x\n", iniPlainSet("", "bios", "x"));
+  EXPECT_EQ("filter=7\nbios=x\n", iniPlainSet("filter=7", "bios", "x"));
+  EXPECT_EQ("filter=7\nbios=x\nvolume=80\n", iniPlainSet("filter=7\nbios=\nvolume=80\n", "bios", "x"));
+  EXPECT_EQ("#bios=1\nbios=x\r\nvolume=80", iniPlainSet("#bios=1\n bios = 2 \r\nvolume=80", "bios", "x"));
+  // The line that counts is the one rewritten, so what was set is what is read.
+  EXPECT_EQ("bios=1\nbios=x\n", iniPlainSet("bios=1\nbios=2\n", "bios", "x"));
+  EXPECT_EQ("x", iniPlainGet(iniPlainSet("bios=1\nbios=2\n", "bios", "x"), "bios"));
+}
+
 TEST(BiosUtil, PrefsBool) {
   std::string p;
   ASSERT_TRUE(prefsSetBool(&p, "initial_setup_completed", true));

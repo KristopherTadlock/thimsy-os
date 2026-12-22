@@ -24974,7 +24974,7 @@ index 00000000000..2309fcedb20
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..2f721093764
+index 00000000000..16776d5e2cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 @@ -0,0 +1,1258 @@
@@ -25897,7 +25897,7 @@ index 00000000000..2f721093764
 +        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
 +        case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
 +        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
-+        case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";
++        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: /storage/.config/yabasanshiro2/bios) and its BIOS setting";
 +        case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
 +        default: return "";
 +    }
@@ -28014,10 +28014,10 @@ index 00000000000..05805d0e492
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
 new file mode 100644
-index 00000000000..f25d2f8de5b
+index 00000000000..88afcc11d61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
-@@ -0,0 +1,614 @@
+@@ -0,0 +1,661 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28494,6 +28494,53 @@ index 00000000000..f25d2f8de5b
 +    return out;
 +}
 +
++namespace {
++
++// The last line of ini that sets key: where it starts and ends (its newline not included), and the
++// value's text. false when none does.
++bool iniPlainLine(const std::string& ini, const char* key, size_t* from, size_t* to, std::string* value) {
++    auto plain = [](const std::string& s) {
++        const size_t a = s.find_first_not_of(" \t\r\n");
++        return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
++    };
++    bool found = false;
++    for (size_t pos = 0; pos < ini.size();) {
++        size_t end = ini.find('\n', pos);
++        if (end == std::string::npos) end = ini.size();
++        const std::string line = plain(ini.substr(pos, end - pos));
++        const size_t eq = line.find('=');
++        if (eq != std::string::npos && line[0] != '#' && line[0] != '[' && plain(line.substr(0, eq)) == key) {
++            *from = pos;
++            *to = end;
++            *value = plain(line.substr(eq + 1));
++            found = true;
++        }
++        pos = end + 1;
++    }
++    return found;
++}
++
++}  // namespace
++
++std::string iniPlainGet(const std::string& ini, const char* key) {
++    size_t from, to;
++    std::string value;
++    return iniPlainLine(ini, key, &from, &to, &value) ? value : std::string();
++}
++
++std::string iniPlainSet(const std::string& ini, const char* key, const std::string& value) {
++    size_t from, to;
++    std::string old, out = ini;
++    const std::string line = std::string(key) + "=" + value;
++    if (iniPlainLine(ini, key, &from, &to, &old)) {
++        if (to > from && ini[to - 1] == '\r') to--;
++        out.replace(from, to - from, line);
++        return out;
++    }
++    if (!out.empty() && out.back() != '\n') out += '\n';
++    return out + line + "\n";
++}
++
 +int appOwnerUid(const std::string& path, const std::string& root) {
 +    for (const std::string& base : {root + "/data/data", root + "/data/media/0/Android/data"}) {
 +        if (!under(path, base)) continue;
@@ -28634,10 +28681,10 @@ index 00000000000..f25d2f8de5b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
 new file mode 100644
-index 00000000000..10a41208372
+index 00000000000..6c7762dba0b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,142 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28752,6 +28799,12 @@ index 00000000000..10a41208372
 +void prefsRemoveBool(std::string* prefs, const std::string& name);
 +std::string iniMainGet(const std::string& ini, const char* key);           // key in [scummvm] ("" = not set)
 +std::string iniMainSet(const std::string& ini, const char* key, const std::string& value);
++// The same for a settings text with no sections (YabaSanshiro 2's yabasanshiro2.ini on Linux), as its
++// program reads it: exact key, spaces around the key and value dropped, a [header] or # line passed
++// over, the last line of a key the one that counts. Set rewrites that line, or adds one at the end;
++// every other byte is kept.
++std::string iniPlainGet(const std::string& ini, const char* key);          // "" = not set
++std::string iniPlainSet(const std::string& ini, const char* key, const std::string& value);
 +
 +// ---- an app's settings files, as root ----
 +// The owner of the app folder (/data/data/<pkg> or Android/data/<pkg>) a path is in: -1 when it is in
@@ -28776,10 +28829,10 @@ index 00000000000..10a41208372
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..732c1ee369a
+index 00000000000..ade4586bc3c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1515 @@
+@@ -0,0 +1,1484 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29893,52 +29946,21 @@ index 00000000000..732c1ee369a
 +            const int score = (c.rec & regionBit(region)) ? 3 : r == (int)region ? 2 : 1;
 +            if (score > bestScore) { bestScore = score; best = (int)i; }
 +        }
-+        if (best >= 0 && !fixedDir("yabasanshiro2").empty()) {
-+            // Linux (CU-YABA2-LINUX-1): the standalone's settings file names the BIOS
-+            // (bios=<file> in yabasanshiro2.ini beside its bios folder); unset or gone
-+            // takes the recommended region's file, bios=builtin chosen stays. No
-+            // Android prefs or version note on this platform.
-+            const std::string ini = dirName(dirName(ops[best].dst)) + "/yabasanshiro2.ini";
++        if (best >= 0 && !L.yaba2Ini.empty()) {
++            // Linux (CU-YABA2-LINUX-1): the settings file names the BIOS; bios=builtin chosen stays, as
++            // the app's type does. No prefs and no version note.
 +            std::string text;
-+            appFileRead(ini, &text, R);
-+            std::string cur;   // the ini's bios= (iniMainGet is ScummVM-section only)
-+            for (size_t pos = 0; pos < text.size();) {
-+                size_t end = text.find('\n', pos);
-+                if (end == std::string::npos) end = text.size();
-+                const std::string line = text.substr(pos, end - pos);
-+                const size_t eq = line.find('=');
-+                if (eq != std::string::npos && sdTrimDir(line.substr(0, eq)) == "bios")
-+                    cur = sdTrimDir(line.substr(eq + 1));
-+                pos = end + 1;
-+            }
-+            const std::string name = baseName(ops[best].dst);
++            appFileRead(R + L.yaba2Ini, &text, R);
++            const std::string cur = iniPlainGet(text, "bios"), name = baseName(ops[best].dst);
 +            const bool gone = !cur.empty() && cur != "builtin"
 +                && (cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
 +            if (cur.empty() || gone) {
-+                std::string out;
-+                bool done = false;
-+                for (size_t pos = 0; pos <= text.size();) {
-+                    size_t end = text.find('\n', pos);
-+                    if (end == std::string::npos) end = text.size();
-+                    std::string line = text.substr(pos, end - pos);
-+                    const size_t eq = line.find('=');
-+                    if (!done && eq != std::string::npos && sdTrimDir(line.substr(0, eq)) == "bios") {
-+                        line = "bios=" + name;
-+                        done = true;
-+                    }
-+                    out += line;
-+                    if (end == text.size()) break;
-+                    out += '\n';
-+                    pos = end + 1;
-+                }
-+                if (!done) {
-+                    if (!out.empty() && out.back() != '\n') out += '\n';
-+                    out += "bios=" + name + "\n";
-+                }
-+                if (appFileWrite(ini, out, env.run, R)) ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
-+                else ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
++                if (appFileWrite(R + L.yaba2Ini, iniPlainSet(text, "bios", name), env.run, R))
++                    ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
++                else
++                    ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
 +            }
-+        } else if (best >= 0) {
++        } else if (best >= 0 && fixedDir("yabasanshiro2").empty()) {
 +            std::string prefs;
 +            appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
 +            const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
@@ -30297,10 +30319,10 @@ index 00000000000..732c1ee369a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
 new file mode 100644
-index 00000000000..98963ca617c
+index 00000000000..b26d34d3d85
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,102 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30376,6 +30398,10 @@ index 00000000000..98963ca617c
 +    std::map<std::string, std::string> slotDirs;
 +    std::string scummvmIni = "/data/data/org.scummvm.scummvm/files/scummvm.ini";   // appdef::kScummvmIni
 +    std::string scummvmExtraDefault = "/data/data/org.scummvm.scummvm/files/extra";   // extrapath when unset
++    // YabaSanshiro 2's settings file, whose bios= names its BIOS (Linux: its definition's config.main,
++    // from the definition its slot's folder came from). "": the Android app's SharedPreferences, and
++    // where slotDirs fixes its folder, no setting at all.
++    std::string yaba2Ini;
 +    // Folders installs may go to besides Android's (shared storage, a card that is in, the app's own
 +    // data): Linux's /storage.
 +    std::vector<std::string> allowedRoots;
@@ -41414,10 +41440,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..9ab269ed423
+index 00000000000..345e2de13c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4431 @@
+@@ -0,0 +1,4451 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44903,7 +44929,8 @@ index 00000000000..9ab269ed423
 +    res.emulatorName = "Mupen64Plus";
 +    res.console = "n64";
 +    std::string cfgText;
-+    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, 1u << 20);
++    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, appdef::kMaxSettingsFile);
++    if (!haveCfg && settingsUnread(env, env.paths.m64Cfg)) return settingsUnreadResult(res, "Mupen64Plus");
 +    const std::vector<IniSection> cfg = haveCfg ? parseIniOrdered(cfgText) : std::vector<IniSection>();
 +    const IniSection* control = nullptr;
 +    const IniSection* coreEvents = nullptr;
@@ -45724,8 +45751,10 @@ index 00000000000..9ab269ed423
 +        // Linux (CU-YABA2-LINUX-1): the frontend's keymap_v2.json, the app's keys
 +        // with SDL game-controller names for values. The frontend writes it once
 +        // with its defaults and drives its pad from the same file at each start
-+        // (yabaParseKeymap), so the map shown is the map in use; a missing or
-+        // unreadable file shows those defaults. The Linux frontend has no
++        // (yabaParseKeymap), so the map shown is the map in use: a slot keeps its
++        // default for a value that is no SDL name (yabaPadName's list), and a
++        // missing file, or one that is not a JSON object, shows the defaults. One
++        // that is there but unread says so. The Linux frontend has no
 +        // in-game menu, so no MENU key and no Start+X+Y+Z chord are shown: the
 +        // game is left by the universal hotkeys (F8, the shared profile).
 +        static const struct { const char* name; Sdl sdl; } kSdlNames[] = {
@@ -45737,6 +45766,17 @@ index 00000000000..9ab269ed423
 +            {"dpleft", Sdl::DLeft}, {"dpright", Sdl::DRight},
 +            {"lefttrigger", Sdl::LTrigger}, {"righttrigger", Sdl::RTrigger},
 +        };
++        // A stick axis on a button's slot presses it on the positive side (the frontend's padDown).
++        static const struct { const char* name; bool right, vertical; } kSdlSticks[] = {
++            {"leftx", false, false}, {"lefty", false, true}, {"rightx", true, false}, {"righty", true, true}};
++        // Names SDL knows that Thimsy Gamepad has no input for: taken, and shown with no input.
++        static const char* const kSdlOthers[] = {"misc1", "paddle1", "paddle2", "paddle3", "paddle4", "touchpad"};
++        auto sdlName = [&](const std::string& s) {
++            for (const auto& n : kSdlNames) if (s == n.name) return true;
++            for (const auto& n : kSdlSticks) if (s == n.name) return true;
++            for (const char* n : kSdlOthers) if (s == n) return true;
++            return false;
++        };
 +        static const char* const kDefault[kYSlots] = {
 +            "dpup", "dpdown", "dpleft", "dpright", "lefttrigger", "righttrigger",
 +            "start", "a", "b", "rightshoulder", "x", "y", "leftshoulder",
@@ -45745,13 +45785,16 @@ index 00000000000..9ab269ed423
 +        for (int s = 0; s < kYSlots; s++) names[s] = kDefault[s];
 +        std::string text;
 +        res.source = Source::kDefaults;
-+        if (readAppFile(env, env.paths.yabasanshiro2Keymap, &text, 1u << 20)) {
++        if (!readAppFile(env, env.paths.yabasanshiro2Keymap, &text, appdef::kMaxSettingsFile)) {
++            if (settingsUnread(env, env.paths.yabasanshiro2Keymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
++        } else {
 +            njson::Value v;
 +            if (njson::parse(text, &v) && v.isObject()) {
 +                res.source = Source::kConfig;
 +                for (int s = 0; s < kYSlots; s++)
 +                    for (const auto& kv : v.obj)
-+                        if (kv.first == kYabaKeys[s] && kv.second.isString()) names[s] = kv.second.str;
++                        if (kv.first == kYabaKeys[s] && kv.second.isString() && sdlName(kv.second.str))
++                            names[s] = kv.second.str;   // a repeated key's last value that is a name
 +            } else {
 +                res.notes.push_back("Settings file not readable by YabaSanshiro 2, defaults shown");
 +            }
@@ -45768,6 +45811,9 @@ index 00000000000..9ab269ed423
 +                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
 +                break;
 +            }
++            for (const auto& n : kSdlSticks)
++                if (names[s] == n.name)
++                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, sdlStick(n.right, n.vertical, 1));
 +        }
 +        return res;
 +    }

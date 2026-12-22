@@ -73,6 +73,10 @@ struct Layout {
     std::map<std::string, std::string> slotDirs;
     std::string scummvmIni = "/data/data/org.scummvm.scummvm/files/scummvm.ini";   // appdef::kScummvmIni
     std::string scummvmExtraDefault = "/data/data/org.scummvm.scummvm/files/extra";   // extrapath when unset
+    // YabaSanshiro 2's settings file, whose bios= names its BIOS (Linux: its definition's config.main,
+    // from the definition its slot's folder came from). "": the Android app's SharedPreferences, and
+    // where slotDirs fixes its folder, no setting at all.
+    std::string yaba2Ini;
     // Folders installs may go to besides Android's (shared storage, a card that is in, the app's own
     // data): Linux's /storage.
     std::vector<std::string> allowedRoots;

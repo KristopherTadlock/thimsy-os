@@ -51,6 +51,8 @@ class FakeEmulators : public nanoplat::Emulators {
 
     bool autoAddTakesImageDefault() override { return config_.autoAddImageDefault; }
 
+    bool choicesReady() override { return config_.choicesReady; }
+
     std::vector<nanoplat::SystemEmulator> imageDefaults() override { return config_.defaults; }
 
     bool shippedLabelPicks() override { return false; }   // no host build has shipped

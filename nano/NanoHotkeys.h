@@ -89,9 +89,9 @@ struct Host {
     // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
     // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
     bool androidSteps = false;
-    // The root the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
-    // hotkeyLaunchRoot(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
-    std::string launchRoot;
+    // The roots the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
+    // hotkeyLaunchRoots(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
+    std::vector<std::string> launchRoots;
     // The emulators the platform's launcher knows to be running, added to the launch-time run's
     // running set (the seam's hotkeyRunningEmulators()). Unset: none.
     std::function<std::set<std::string>()> launchRunning;
@@ -120,17 +120,17 @@ void provisionWith(const Host& host, const std::string& skipPkg);
 
 // The app-private folder the launch-time run is kept to on Android: /data/data/<package>/...
 // (local storage, the folders Nano can make). Shared storage (FUSE) and the card are left to
-// the background run. The platform's root is the HotkeyPaths seam's hotkeyLaunchRoot()
-// (Linux: /storage/.config/, the definitions' config homes; SYNC54 slice 3), which
+// the background run. The platform's roots are the HotkeyPaths seam's hotkeyLaunchRoots()
+// (Linux: where the definitions' config homes are; SYNC54 slice 3), which
 // provisionBeforeLaunch passes; this constant is the Android default LaunchInputs carries.
 inline constexpr const char* kAppDataRoot = "/data/data/";
 
 // The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
-// have a rule on a file under appRoot, unless one of their packages has a process (an app kept
+// have a rule on a file under one of appRoots, unless one of their packages has a process (an app kept
 // running writes its settings when it closes). The fallback profile ("*") names no app of its own.
 std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
                                            const std::set<std::string>& running,
-                                           const std::string& appRoot = kAppDataRoot);
+                                           const std::vector<std::string>& appRoots = {kAppDataRoot});
 
 // The state now: the combo and Universal Hotkeys' properties and the device's stick clicks, as
 // raComboSync reads them, Controller Enable, and the sidecar at nanoowned::kOwnedFile.
@@ -142,7 +142,7 @@ struct LaunchInputs {
     int waitMs = 1000;            // how long a busy lock is waited for
     bool hotkeysOn = true;        // Universal Hotkeys on (off: only the rules marked "always")
     bool kept = false;            // a kept app (Keep in background): it may still be running
-    std::string appRoot = kAppDataRoot;
+    std::vector<std::string> appRoots = {kAppDataRoot};
     std::function<std::set<std::string>()> running;   // the packages with a process, read under the lock
     // The L3/R3 screen keys' state (provisionState on the device), read only when rules run; unset:
     // ProvisionState() (no combo on the sticks, nothing recorded).
@@ -173,14 +173,14 @@ inline constexpr long long kLaunchMarkMs = 10000;
 bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
 
 // Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
-// provision rules on its private files only (hotkeyLaunchRoot: /data/data/ on Android,
-// /storage/.config/ on Linux), so a first game right after an install or a Clear
+// provision rules on its private files only (hotkeyLaunchRoots: /data/data/ on Android,
+// the config homes on Linux), so a first game right after an install or a Clear
 // Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
 // only on demand). A busy lock is waited for up to a second; nothing when the app has a
 // process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 // otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
 // provisionBeforeLaunch() is provisionBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp): its
-// profile folders, launchRoot, androidSteps (the /proc scan) and launchRunning.
+// profile folders, launchRoots, androidSteps (the /proc scan) and launchRunning.
 void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
 void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept);
 

@@ -139,8 +139,8 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
 extern const char kBiosManifestDir[];
 // romseed's "installed" on Linux (the EmulatorPaths seam's romSeedInstalled, C2): the definition
 // `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses.
-// RetroArch, Flycast and PPSSPP have both a Linux definition and a romseed writer (slice 2);
-// Mupen64Plus's definition stands for M64Plus FZ, whose library writer is Android-only.
+// Installed is not seeded: whether a writer runs here is romSeedWriterOnPlatformFor's (Mupen64Plus's
+// definition stands for M64Plus FZ, whose library writer is Android's).
 bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
                          const std::string& package);
@@ -158,6 +158,11 @@ std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Defin
 // CU-JOEY64-LINUX-5: true for a package whose Linux build reads plain folders from the file
 // romSeedSettingsFileFor answers (Joey64: rom_folders_linux); false for every other package.
 bool romSeedPlainFoldersFor(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& package);
+// romseed's writers on Linux (the EmulatorPaths seam's romSeedWriterOnPlatform): RetroArch, whose
+// config is the menu's, and every package romSeedSettingsFileFor names a file for. One rule, so an
+// emulator that gets its file here is seeded whether or not it is a system's player.
+bool romSeedWriterOnPlatformFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                const std::string& package);
 // RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
 // retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config
 // (frontend_unix.c: the config's folder is its base, as ButtonMapPaths.cpp's raSavesDir reads it),

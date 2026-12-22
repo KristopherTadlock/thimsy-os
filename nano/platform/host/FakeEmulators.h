@@ -44,6 +44,8 @@ struct FakeEmulatorsConfig {
     bool catalogAppReadyBeyondList = false;
     // autoAddTakesImageDefault() (Linux's answer); false: the firmware's.
     bool autoAddImageDefault = false;
+    // choicesReady(); false: no heal makes a choice, as on a host with none of the firmware's files.
+    bool choicesReady = false;
 };
 
 std::unique_ptr<nanoplat::Emulators> makeFakeEmulators(FakeEmulatorsConfig config);

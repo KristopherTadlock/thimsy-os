@@ -319,7 +319,7 @@ linked below.
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
 | hakuX | Xbox | 1.3.0 at `a7cdb5a` with four fixes (built from source) | GPL-3.0+ | https://github.com/rfandango/hakuX/tree/a7cdb5a975e31730d488c47f6f10440b16c1e6f4 |
-| YabaSanshiro 2 | Saturn (an alternative to the default Beetle Saturn core) | 1.20.55, the free build (built from source) | GPL-2.0+ | https://www.yabasanshiro.com/download |
+| YabaSanshiro 2 | Saturn (an alternative to the default Beetle Saturn core; the default on the Linux build) | 1.20.55, the free build (built from source) | GPL-2.0+ | https://www.yabasanshiro.com/download |
 | Vita3K | PS Vita | 0.2.1 (build 4277, mirrored) | GPL-2.0 | https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22 |
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
 
@@ -364,7 +364,11 @@ An install updated from an earlier build gets the image's build by itself: Nano
 replaces an older Thimsy build in place at the home (its data kept, never while
 it runs; a launch through Nano during the install waits for it), as Android
 does not take a build of the same version as newer (OWNER_DECISIONS_45.md
-owner54-7).
+owner54-7). On the Linux build YabaSanshiro 2, with Thimsy's own Linux
+frontend, is the Saturn default on every device for systems added from then on
+(a player already chosen is kept); Beetle Saturn stays a choice where it shows.
+Its settings, saves and BIOS are in `/storage/.config/yabasanshiro2`
+(`docs/linux/DECISIONS.md` CU-YABA2-LINUX-1).
 
 YabaSanshiro 2 has **custom shaders** (since Thimsy build 6, patch
 `0010-custom-shader.sh`). In its Settings (and per game in the game's own

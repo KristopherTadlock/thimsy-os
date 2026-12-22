@@ -8174,10 +8174,10 @@ index 00000000000..72dfc19aea6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..83a97ccd0fc
+index 00000000000..77e6a5ac620
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,984 @@
+@@ -0,0 +1,991 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -8609,19 +8609,26 @@ index 00000000000..83a97ccd0fc
 +        ALOGI("dolphin wii: %ld ms%s%s", ms, launchId3.empty() ? "" : ", launching ", launchId3.c_str());
 +}
 +
++// `file` is below one of `roots` (each ends in "/"). An empty list holds nothing back.
++bool underAny(const std::string& file, const std::vector<std::string>& roots) {
++    return roots.empty() || std::any_of(roots.begin(), roots.end(), [&](const std::string& root) {
++        return file.compare(0, root.size(), root) == 0;
++    });
++}
++
 +// One profile's provision rules, in their order (a rule may need the file an earlier one made).
 +// With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
-+// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below it
++// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below one of them
 +// (the launch-time run: the app's private files). state: the L3/R3 screen keys' (ProvisionState),
 +// for the "stickClicks" rules of both runs. The caller holds the lock.
 +void provisionProfileRules(const Profile& p, bool hotkeysOn, const MovedFolders& moved, const std::string& raConfig,
-+                           const ProvisionState& state, const std::string& onlyUnder = std::string(),
++                           const ProvisionState& state, const std::vector<std::string>& onlyUnder = {},
 +                           const std::string& raDefault = std::string()) {
 +    const njson::Value* rules = p.json.find("provision");
 +    if (!rules || !rules->isArray()) return;
 +    for (const auto& rule : rules->arr) {
 +        if (!hotkeysOn && !rule.getBool("always")) continue;
-+        if (!onlyUnder.empty() && rule.getString("file").compare(0, onlyUnder.size(), onlyUnder) != 0) continue;
++        if (!underAny(rule.getString("file"), onlyUnder)) continue;
 +        const std::string file = expandProvisionPath(rule.getString("file"));
 +        if (file.empty()) continue;   // ${azahar} with no user folder yet
 +        for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig,
@@ -8638,13 +8645,12 @@ index 00000000000..83a97ccd0fc
 +    return rules && rules->isArray() && !rules->arr.empty();
 +}
 +
-+// A rule on a file below `root` (the launch-time run's rules).
-+bool hasRulesUnder(const Profile& p, const std::string& root) {
++// A rule on a file below one of `roots` (the launch-time run's rules).
++bool hasRulesUnder(const Profile& p, const std::vector<std::string>& roots) {
 +    const njson::Value* rules = p.json.find("provision");
 +    if (!rules || !rules->isArray()) return false;
-+    return std::any_of(rules->arr.begin(), rules->arr.end(), [&](const njson::Value& r) {
-+        return r.getString("file").compare(0, root.size(), root) == 0;
-+    });
++    return std::any_of(rules->arr.begin(), rules->arr.end(),
++                       [&](const njson::Value& r) { return underAny(r.getString("file"), roots); });
 +}
 +
 +bool namesPackage(const Profile& p, const std::string& pkg) {
@@ -8708,7 +8714,7 @@ index 00000000000..83a97ccd0fc
 +    h.sidecar = nanoowned::kOwnedFile;
 +    h.profileDirs = {kDirs[0], kDirs[1]};
 +    h.androidSteps = true;   // Nano's own files: the firmware's layout
-+    h.launchRoot = kAppDataRoot;
++    h.launchRoots = {kAppDataRoot};
 +    return h;
 +}
 +
@@ -8835,7 +8841,7 @@ index 00000000000..83a97ccd0fc
 +            ALOGI("hotkeys: %s is being launched; left to its launch", p.id.c_str());
 +            continue;
 +        }
-+        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);
++        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
 +    }
 +    // Per-game multitap files, once: with hotkeys off too. Last: the lock is let go between its passes, so
 +    // what was read above under it (the running apps, the moved folders) no longer holds after it.
@@ -8854,11 +8860,12 @@ index 00000000000..83a97ccd0fc
 +}
 +
 +std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
-+                                           const std::set<std::string>& running, const std::string& appRoot) {
++                                           const std::set<std::string>& running,
++                                           const std::vector<std::string>& appRoots) {
 +    std::vector<const Profile*> out;
 +    if (pkg.empty() || pkg == "*") return out;
 +    for (const auto& p : profiles) {
-+        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoot)) continue;
++        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoots)) continue;
 +        if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return running.count(pk) > 0; }))
 +            continue;
 +        out.push_back(&p);
@@ -8874,7 +8881,7 @@ index 00000000000..83a97ccd0fc
 +        return LaunchRun::kNoRules;
 +    property_set(kLaunchMarkProp, (pkg + " " + std::to_string(in.nowMs)).c_str());
 +    // An app without rules on its private files stops here, before the lock and the process list.
-+    if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;
++    if (launchProfiles(profiles, pkg, {}, in.appRoots).empty()) return LaunchRun::kNoRules;
 +    if (in.kept) return LaunchRun::kKept;
 +    const int lock = open(in.lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return LaunchRun::kBusy;
@@ -8884,12 +8891,12 @@ index 00000000000..83a97ccd0fc
 +        return LaunchRun::kBusy;
 +    }
 +    const std::vector<const Profile*> todo =
-+        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoot);
++        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoots);
 +    // Private files only: no moved folders (PPSSPP's, Flycast's) and no RetroArch config there. The
 +    // L3/R3 screen keys follow the hotkey combo as in the background run (WatermelonDS's are private).
 +    const ProvisionState state = !todo.empty() && in.state ? in.state() : ProvisionState();
 +    for (const Profile* p : todo)
-+        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot);
++        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoots);
 +    close(lock);   // releases the lock
 +    return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
 +}
@@ -8902,7 +8909,7 @@ index 00000000000..83a97ccd0fc
 +    in.lockPath = host.lock;
 +    in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
 +    in.kept = kept;
-+    in.appRoot = host.launchRoot;   // SYNC54 slice 3: Linux's config homes, not /data/data/
++    in.appRoots = host.launchRoots;   // SYNC54 slice 3: Linux's config homes, not /data/data/
 +    // The /proc scan names Android packages; on Linux it can never match a profile's, so it
 +    // is not run there. The platform's running list names a Linux game by the same id, so it
 +    // is unioned in (on Android it says what the scan says). A kept app is also the caller's
@@ -9164,7 +9171,7 @@ index 00000000000..83a97ccd0fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..883550ddfc5
+index 00000000000..8065155646e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 @@ -0,0 +1,264 @@
@@ -9259,9 +9266,9 @@ index 00000000000..883550ddfc5
 +    // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
 +    // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
 +    bool androidSteps = false;
-+    // The root the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
-+    // hotkeyLaunchRoot(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
-+    std::string launchRoot;
++    // The roots the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
++    // hotkeyLaunchRoots(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
++    std::vector<std::string> launchRoots;
 +    // The emulators the platform's launcher knows to be running, added to the launch-time run's
 +    // running set (the seam's hotkeyRunningEmulators()). Unset: none.
 +    std::function<std::set<std::string>()> launchRunning;
@@ -9290,17 +9297,17 @@ index 00000000000..883550ddfc5
 +
 +// The app-private folder the launch-time run is kept to on Android: /data/data/<package>/...
 +// (local storage, the folders Nano can make). Shared storage (FUSE) and the card are left to
-+// the background run. The platform's root is the HotkeyPaths seam's hotkeyLaunchRoot()
-+// (Linux: /storage/.config/, the definitions' config homes; SYNC54 slice 3), which
++// the background run. The platform's roots are the HotkeyPaths seam's hotkeyLaunchRoots()
++// (Linux: where the definitions' config homes are; SYNC54 slice 3), which
 +// provisionBeforeLaunch passes; this constant is the Android default LaunchInputs carries.
 +inline constexpr const char* kAppDataRoot = "/data/data/";
 +
 +// The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
-+// have a rule on a file under appRoot, unless one of their packages has a process (an app kept
++// have a rule on a file under one of appRoots, unless one of their packages has a process (an app kept
 +// running writes its settings when it closes). The fallback profile ("*") names no app of its own.
 +std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
 +                                           const std::set<std::string>& running,
-+                                           const std::string& appRoot = kAppDataRoot);
++                                           const std::vector<std::string>& appRoots = {kAppDataRoot});
 +
 +// The state now: the combo and Universal Hotkeys' properties and the device's stick clicks, as
 +// raComboSync reads them, Controller Enable, and the sidecar at nanoowned::kOwnedFile.
@@ -9312,7 +9319,7 @@ index 00000000000..883550ddfc5
 +    int waitMs = 1000;            // how long a busy lock is waited for
 +    bool hotkeysOn = true;        // Universal Hotkeys on (off: only the rules marked "always")
 +    bool kept = false;            // a kept app (Keep in background): it may still be running
-+    std::string appRoot = kAppDataRoot;
++    std::vector<std::string> appRoots = {kAppDataRoot};
 +    std::function<std::set<std::string>()> running;   // the packages with a process, read under the lock
 +    // The L3/R3 screen keys' state (provisionState on the device), read only when rules run; unset:
 +    // ProvisionState() (no combo on the sticks, nothing recorded).
@@ -9343,14 +9350,14 @@ index 00000000000..883550ddfc5
 +bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
 +
 +// Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
-+// provision rules on its private files only (hotkeyLaunchRoot: /data/data/ on Android,
-+// /storage/.config/ on Linux), so a first game right after an install or a Clear
++// provision rules on its private files only (hotkeyLaunchRoots: /data/data/ on Android,
++// the config homes on Linux), so a first game right after an install or a Clear
 +// Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
 +// only on demand). A busy lock is waited for up to a second; nothing when the app has a
 +// process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 +// otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
 +// provisionBeforeLaunch() is provisionBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp): its
-+// profile folders, launchRoot, androidSteps (the /proc scan) and launchRunning.
++// profile folders, launchRoots, androidSteps (the /proc scan) and launchRunning.
 +void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
 +void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept);
 +
@@ -9434,7 +9441,7 @@ index 00000000000..883550ddfc5
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 new file mode 100644
-index 00000000000..527a4bd623a
+index 00000000000..ba82a7b7c1b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 @@ -0,0 +1,82 @@
@@ -9477,7 +9484,7 @@ index 00000000000..527a4bd623a
 +    Host h = nanoHost();
 +    h.profileDirs = nanoseam::hotkeyProfileDirs();
 +    h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
-+    h.launchRoot = nanoseam::hotkeyLaunchRoot();
++    h.launchRoots = nanoseam::hotkeyLaunchRoots();
 +    h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };
 +    std::tie(h.shaderImage, h.shaderFolder) = nanoseam::hotkeyShaderCopy();   // owner54-6
 +    h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
@@ -46058,7 +46065,7 @@ index 166225b4864..8d70e02b593 100644
  };
  #endif
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
-index d1b72700c49..7cfe250eada 100644
+index d1b72700c49..586980362f9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 @@ -15,16 +15,23 @@
@@ -46085,7 +46092,7 @@ index d1b72700c49..7cfe250eada 100644
  #include <utils/Log.h>
  
  namespace android {
-@@ -156,43 +163,243 @@ void NanoMenu::loadEmuCatalog() {
+@@ -156,43 +163,236 @@ void NanoMenu::loadEmuCatalog() {
      ALOGI("emucatalog: loaded %zu players from %s", mEmuCatalog.size(), base.c_str());
  }
  
@@ -46173,25 +46180,18 @@ index d1b72700c49..7cfe250eada 100644
 +    if (!nanoplat::get().emulators->autoAddTakesImageDefault())
 +        return ready.empty() ? fallback : ready[0];
 +    if (!mEmuDefaultsLoaded) loadEmuDefaults();
-+    // The defaults are keyed by the definitions' system names ("wonderswan"),
-+    // the catalog by its platform ids ("ws"): the same mapping emuPlatformFor uses.
-+    auto it = mEmuDefaults.find(uid);
-+    if (it == mEmuDefaults.end())
-+        it = std::find_if(mEmuDefaults.begin(), mEmuDefaults.end(), [&uid](const auto& d) {
-+            return esdesys::emuCatalogPlatformOf(d.first, uid);
-+        });
-+    if (it != mEmuDefaults.end()) {
-+        for (int ci : ready) {
-+            XmbSystem launch;
-+            applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
-+            const bool match = it->second.coreSo.empty()
-+                                   ? launch.launchType != XLT_LIBRETRO_CORE &&
-+                                         launch.packageName == it->second.package
-+                                   : launch.launchType == XLT_LIBRETRO_CORE &&
-+                                         launch.coreSo == it->second.coreSo;
-+            if (match) return ci;
-+        }
++    std::vector<nanosys::Player> players;
++    for (int ci : ready) {
++        XmbSystem launch;
++        applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
++        nanosys::Player p;
++        p.libretro = launch.launchType == XLT_LIBRETRO_CORE;
++        p.coreSo = launch.coreSo;
++        p.package = launch.packageName;
++        players.push_back(std::move(p));
 +    }
++    const int pick = nanosys::imageDefaultPlayer(mEmuDefaults, uid, players);
++    if (pick >= 0) return ready[pick];
 +    return ready.empty() ? fallback : ready[0];
 +}
 +
@@ -46347,7 +46347,7 @@ index d1b72700c49..7cfe250eada 100644
      mPs3Stack.push_back(lvl);
  
      // Animate the editor collapsing into the breadcrumb + the picker sliding in
-@@ -217,20 +424,33 @@ void NanoMenu::gsOpenEmulatorPicker() {
+@@ -217,20 +417,33 @@ void NanoMenu::gsOpenEmulatorPicker() {
  static const struct { const char* uid; const char* icon; } kPlatformIconMap[] = {
      { "3do", "The_3DO_Company_-_3DO" },   // 3DO
      { "3ds", "Nintendo_-_Nintendo_3DS" },   // Nintendo 3DS
@@ -46381,7 +46381,7 @@ index d1b72700c49..7cfe250eada 100644
      { "channelf", "Fairchild_-_Channel_F" },   // Fairchild Channel F
      { "chip8", "CHIP-8" },   // CHIP-8
      { "coleco", "Coleco_-_ColecoVision" },   // ColecoVision
-@@ -238,6 +458,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -238,6 +451,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "cps1", "Capcom_-_CP_System_I" },   // CP System I
      { "cps2", "Capcom_-_CP_System_II" },   // CP System II
      { "cps3", "Capcom_-_CP_System_III" },   // CP System III
@@ -46389,7 +46389,7 @@ index d1b72700c49..7cfe250eada 100644
      { "doom", "DOOM" },   // DOOM Game Engine
      { "dos", "DOS" },   // DOS
      { "dreamcast", "Sega_-_Dreamcast" },   // Dreamcast
-@@ -246,7 +467,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -246,7 +460,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "fbneo", "FBNeo_-_Arcade_Games" },   // Arcade (FinalBurn Neo)
      { "fds", "Nintendo_-_Family_Computer_Disk_System" },   // Famicom Disk System
      { "flashback", "Flashback" },   // Flashback Game Engine
@@ -46401,7 +46401,7 @@ index d1b72700c49..7cfe250eada 100644
      { "gamegear", "Sega_-_Game_Gear" },   // Sega Game Gear
      { "gb", "Nintendo_-_Game_Boy" },   // Nintendo - Game Boy
      { "gba", "Nintendo_-_Game_Boy_Advance" },   // Nintendo - Game Boy Advance
-@@ -254,22 +479,30 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -254,22 +472,30 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "gc", "Nintendo_-_GameCube" },   // Nintendo - GameCube
      { "genesis", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis
      { "genesismsu", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis - MSU
@@ -46433,7 +46433,7 @@ index d1b72700c49..7cfe250eada 100644
      { "nds", "Nintendo_-_Nintendo_DS" },   // Nintendo DS
      { "ndsi", "Nintendo_-_Nintendo_DSi" },   // Nintendo DSi
      { "neogeo", "SNK_-_Neo_Geo" },   // Neo Geo
-@@ -279,6 +512,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -279,6 +505,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "ngp", "SNK_-_Neo_Geo_Pocket" },   // NeoGeo Pocket
      { "ngpc", "SNK_-_Neo_Geo_Pocket_Color" },   // NeoGeo Pocket Color
      { "odyssey2", "Magnavox_-_Odyssey2" },   // Magnavox Odyssey 2
@@ -46441,7 +46441,7 @@ index d1b72700c49..7cfe250eada 100644
      { "palm", "Mobile_-_Palm_OS" },   // Palm OS
      { "pc88", "NEC_-_PC-8001_-_PC-8801" },   // NEC PC-88
      { "pc98", "NEC_-_PC-98" },   // NEC PC-98
-@@ -292,36 +526,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -292,36 +519,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "psp", "Sony_-_PlayStation_Portable" },   // PlayStation Portable
      { "pspminis", "Sony_-_PlayStation_Portable_PSN" },   // PlayStation Portable Minis
      { "psx", "Sony_-_PlayStation" },   // Sony PlayStation
@@ -46494,7 +46494,7 @@ index d1b72700c49..7cfe250eada 100644
      { "ws", "Bandai_-_WonderSwan" },   // WonderSwan
      { "wsc", "Bandai_-_WonderSwan_Color" },   // WonderSwan Color
      { "x1", "Sharp_-_X1" },   // Sharp X1
-@@ -396,6 +646,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -396,6 +639,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      int idx;
      if (adding) {
          idx = nano_makeUniqueSystem(mXmbSystems, e.platform, e.platformId);
@@ -46502,7 +46502,7 @@ index d1b72700c49..7cfe250eada 100644
          // Platform icon from the curated uniqueId map (the Daijishou display names do not match the
          // LibretroDB icon names); unmapped platforms fall back to a sanitized-name guess, then to the
          // generic cartridge inside resolveSystemIcon. Shared with the bulk auto-add path.
-@@ -407,14 +658,14 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -407,14 +651,14 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      }
      XmbSystem& s = mXmbSystems[idx];
      applyEmuEntryToSystem(s, e);
@@ -46520,7 +46520,7 @@ index d1b72700c49..7cfe250eada 100644
      saveSystemsConfig();
  
      if (adding) {
-@@ -429,4 +680,392 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -429,4 +673,393 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      buildPs3Cats();
  }
  
@@ -46828,9 +46828,10 @@ index d1b72700c49..7cfe250eada 100644
 +    return true;
 +}
 +
-+// OA-38 (W8-EMU-20): a system the emulator catalog made has no image default, so a launch whose
-+// emulator cannot run here starts the first of its platform's catalog emulators that can, in the
-+// emulator picker's order, as the systems heal picked one before store mode shared the systems.
++// OA-38 (W8-EMU-20): a system the emulator catalog made may have no image default (or one that
++// cannot run here either; emuApplyDefault is asked first), so a launch whose emulator cannot run here
++// starts the first of its platform's catalog emulators that can, in the emulator picker's order, as
++// the systems heal picked one before store mode shared the systems.
 +// Apps count as the platform counts catalog readiness (Android: the package list names
 +// them, none when it cannot be read; Linux: a runnable definition).
 +bool NanoMenu::emuApplyCatalogFirst(XmbSystem& s, const XmbSystem& sys) {

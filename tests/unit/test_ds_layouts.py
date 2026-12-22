@@ -119,11 +119,11 @@ class Rules(util.TestCase):
         src = shipped("NanoHotkeys.cpp")
         prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
         self.assertLess(prov.find("raComboSyncLocked(skip, ra, profiles);"), prov.find("provisionState();"))
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);", prov)
+        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);", prov)
         rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
         self.assertIn("provisionFile(real, rule, state);", rules)
         launch = re.search(r"\nLaunchRun provisionForLaunch\(.*?\n\}\n", src, re.S).group(0)
-        self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot);", launch)
+        self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoots);", launch)
         self.assertIn("in.state = provisionState;", src)
         fn = src[src.index("ProvisionState provisionState() {"):]
         fn = fn[:fn.index("\n}\n")]

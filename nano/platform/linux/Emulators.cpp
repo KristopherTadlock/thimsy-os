@@ -183,6 +183,8 @@ class LinuxEmulators : public nanoplat::Emulators {
 
     bool autoAddTakesImageDefault() override { return true; }   // the definitions' defaults
 
+    bool choicesReady() override { return !defs().empty(); }   // read once, at the first question
+
     std::vector<nanoplat::SystemEmulator> imageDefaults() override {
         std::lock_guard<std::mutex> lock(defaultsMu_);
         if (!defaultsRead_) {

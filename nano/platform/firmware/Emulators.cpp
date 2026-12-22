@@ -47,6 +47,13 @@ class FirmwareEmulators : public Emulators {
         return inPackageList;
     }
     bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
+    // NanoMenu::splitFoldersHealTick's test before the seam, unchanged: the cores are in
+    // credential-encrypted storage.
+    bool choicesReady() override {
+        struct stat st;
+        return stat("/data/data/com.retroarch.aarch64/cores", &st) == 0 && S_ISDIR(st.st_mode)
+                && access("/data/system/packages.list", R_OK) == 0;
+    }
     std::vector<SystemEmulator> imageDefaults() override { return {}; }
     bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
     std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults

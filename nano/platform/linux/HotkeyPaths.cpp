@@ -41,7 +41,7 @@ namespace nanoseam {
 bool hotkeyAndroidEmulatorFiles() { return false; }
 
 // The definitions' config homes (SYNC54 slice 3): every Linux overlay rule is under it.
-const char* hotkeyLaunchRoot() { return "/storage/.config/"; }
+std::vector<std::string> hotkeyLaunchRoots() { return {"/storage/.config/", "/storage/.local/share/"}; }
 
 // A Linux game's process is not named by package; the launcher names it by the same id.
 std::set<std::string> hotkeyRunningEmulators() {

@@ -2160,6 +2160,36 @@ TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
     EXPECT_EQ(nanolinux::launcher::definitionId(nullptr), "");
 }
 
+// Joey64's own library (joey64-app) names no package, but it is Joey64 that runs: its settings must
+// not be written under it (NanoMenuRomSeed.cpp's emulatorRunning asks for the package).
+TEST(RunningEmulators, AProgramsOwnLibraryIsTheEmulatorRunning) {
+    compat_test::ScratchDir proc;
+    ASSERT_EQ(mkdir((proc / "300").c_str(), 0755), 0);
+    ASSERT_EQ(symlink("/usr/lib/jvm/bin/java", (proc / "300/exe").c_str()), 0);
+    auto def = [](const char* id, std::vector<std::string> packages, const char* program) {
+        emudefs::Definition d;
+        d.id = id;
+        d.packages = std::move(packages);
+        d.launch.push_back(emudefs::LinuxLaunch());
+        d.launch[0].argv = {program};
+        return d;
+    };
+    const std::vector<emudefs::Definition> defs = {
+        def("joey64-app", {}, "/usr/share/thimsy/joey64/joey64-run"),
+        def("joey64", {"com.joeysretro.joey64"}, "/usr/share/thimsy/joey64/joey64-run"),
+        def("portmaster", {}, "/usr/bin/portmaster-run"),
+        def("ppsspp", {"org.ppsspp.ppsspp"}, "/usr/bin/ppsspp"),
+    };
+    Options o;
+    o.definitions = &defs;
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "joey64-app"),
+              (std::set<std::string>{"com.joeysretro.joey64", "emu:joey64-app"}));
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "joey64"),
+              (std::set<std::string>{"com.joeysretro.joey64"}));
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "portmaster"),
+              (std::set<std::string>{"emu:portmaster"}));
+}
+
 
 // CU-BROWSER: a browser definition's {url} from the intent file.
 std::string cogDef() {
