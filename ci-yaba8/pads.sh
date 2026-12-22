@@ -13,5 +13,5 @@ open(p,"w").write(s)
 PY
 cmake --build $W/b -j4 > $W/build2.log 2>&1 || { tail -30 $W/build2.log; exit 1; }
 gcc -Wall -o $W/pad $H/pad.c
-python3 $H/disc.py $W/blank.iso; sudo apt-get install -y -q gdb >/dev/null 2>&1
+python3 $H/disc.py $W/blank.iso; sudo apt-get install -y -q gdb xdotool >/dev/null 2>&1
 sudo python3 $H/drive.py; r=$?; tail -c 9000 $W/run.log; exit $r
