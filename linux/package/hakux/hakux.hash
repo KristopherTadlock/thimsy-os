@@ -1,15 +1,32 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now: the fork's first Linux release publishes the tarball. With
-# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these files until then,
-# and linux/tools/lint_packages.py reports the package as pending. One line
-# per file:
-# sha256  <hash>  hakux-1.3.0-linux-aarch64.tar.gz
-# sha256  <hash>  hakux-1.3.0-source.tar.gz
-# sha256  <hash>  share/hakux/licenses/hakux.txt
-# sha256  <hash>  share/hakux/licenses/gpl-3.0.txt
-# sha256  <hash>  share/hakux/licenses/gpl-2.0-classpath.txt
-# sha256  <hash>  share/hakux/licenses/apache-2.0.txt
-# sha256  <hash>  share/hakux/licenses/skia.txt
-# sha256  <hash>  share/hakux/licenses/sdl3.txt
-# sha256  <hash>  share/hakux/licenses/stb.txt
-# sha256  <hash>  share/hakux/SOURCE.txt
+# From the fork's release job for linux-v1.3.0 (2026-12-22), run 51104984144; the tarball's is also in the
+# release's SHA256SUMS. The source archive is GitHub's own of the tag.
+sha256  92a8d2c093cd6ec2f299c0ec9024e22c03e01fb55fbb6efc2a2edcb3ba6ff5ca  hakux-1.3.0-linux-aarch64.tar.gz
+sha256  533903af1128ee9ddd6ab94efffa8057233c8ff051897932e834c47c1a592a1b  hakux-1.3.0-source.tar.gz
+sha256  034041463fae701573c94fe56ebdc3cdaf5f7eb1e8de12730eb2de4bb15c892c  share/hakux/licenses/adpcm-xq.txt
+sha256  7ea796e199e46093c2f5c391697bce5abeacd02b7216aa0a84e5839afb5584f3  share/hakux/licenses/adrenotools.txt
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  share/hakux/licenses/apache-2.0.txt
+sha256  edf1440b625e6d434a986cdb535c702001afab8959d94ce6275441a58cfd0ebb  share/hakux/licenses/cephes.txt
+sha256  f34a779f56b36d22b20e1b990d23e583a6a7ca071331925fa46156441c77a1ee  share/hakux/licenses/fex.txt
+sha256  a65fcc5a1095fc33cc37e4fff69366e49d7e92f613558a2b95ed1b70e33758b4  share/hakux/licenses/fmt.txt
+sha256  adb783e734e906d1f46db5df29991dbde84bdb0ceab502ac2febb44fe3c2b5f4  share/hakux/licenses/glslang.txt
+sha256  4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726  share/hakux/licenses/gpl-2.0-classpath.txt
+sha256  dd3ce02338c3a48abb6ba59b48809f7108a8bd242cb0cc8be90daafa30707c28  share/hakux/licenses/gpl-2.0.txt
+sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  share/hakux/licenses/gpl-3.0.txt
+sha256  bcdb0da4a1742895011ba6f50bb7e3e0d10c72961490bc188d419964eae65b2b  share/hakux/licenses/hakux.txt
+sha256  31c90ce76b6f5aab90a205851e71d5c27e31c0aa3d7017a4383b98a6fe3f1faa  share/hakux/licenses/lgpl-2.1.txt
+sha256  6f663f9608a26aa47165f1f35c9d1de85b5d55974bdcd7c9b6903a8f98261ab6  share/hakux/licenses/linux-app.txt
+sha256  6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e  share/hakux/licenses/nv2a_vsh_cpu.txt
+sha256  2b74ee37dd1a90b2b385534b7dbc171938409bda468673a123ff25302c9c5739  share/hakux/licenses/range-v3.txt
+sha256  061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41  share/hakux/licenses/roboto.txt
+sha256  9fdc653aacc736bef0cd12854f4a8d94f703ec5603fb5dca1be945b7f679918c  share/hakux/licenses/rpmalloc.txt
+sha256  1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd  share/hakux/licenses/sdl3.txt
+sha256  5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd  share/hakux/licenses/skia.txt
+sha256  bc496633d3db8c6ca1362216ec382d361b69c7d5518acd6bbfd91503febfb3ef  share/hakux/licenses/snapdragon-gsr.txt
+sha256  3ea5fb72f15cfc8d36a9559dbc0b027aa7fe7789b5a1cd894c83714e3d494680  share/hakux/licenses/softfloat-3e.txt
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  share/hakux/licenses/spirv-reflect.txt
+sha256  d76b9bcdb84066434474ea0e2eea718c8ef1236fc1252bd18e3e7123962eba40  share/hakux/licenses/stb.txt
+sha256  4f5a62734899ec0ba85d3e8264a7ed1fcb4bcb8f0b4359c0afd627b6314ae599  share/hakux/licenses/unordered_dense.txt
+sha256  e85b35831f01da6aa8c029f0a06a0468be143534babe9014e37ee03bf078bf36  share/hakux/licenses/volk.txt
+sha256  f56ab0392925231e34dd008a7670bb5c5ead490203bc9e125de3106fef642a27  share/hakux/licenses/vulkanmemoryallocator.txt
+sha256  6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a  share/hakux/licenses/xxhash.txt
+sha256  a06df930bf1c2d7f3e2791c5dc4e2901a6aa80c30f168f4f327ad680600dd0a3  share/hakux/SOURCE.txt

@@ -328,8 +328,7 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 
 ## hakuX on Linux (docs/linux/DECISIONS.md CU-HAKUX-LINUX): written, uncompiled, not tried on a device
 
-Waiting on the fork's first Linux release:
-- [ ] 0a. Pin the tarball: set `HAKUX_VERSION` to the release `linux-v<version>`, download the tarball and the source archive once, run `linux/tools/pin_hashes.py --package hakux`.
+- [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
 - [ ] 0b. Record `rootfs.erofs` before and after hakuX against the 1 GiB root slot.
 
 Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Applications):
