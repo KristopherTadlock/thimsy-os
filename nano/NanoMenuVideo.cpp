@@ -20,6 +20,7 @@
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
 #include "NanoLogUrl.h"   // a stream in the log without its login
+#include "NanoAtomicFile.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -281,18 +282,7 @@ void NanoMenu::saveVideoConfig() {
     std::string text = njson::serialize(root, true);
 
     const char* path = "/data/system/nano_video.json";
-    const char* tmp = "/data/system/nano_video.json.tmp";
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { VLOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
-    size_t off = 0; bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
-    }
-    fsync(fd); close(fd);
-    if (!ok) { unlink(tmp); return; }
-    if (rename(tmp, path) != 0) { unlink(tmp); return; }
+    if (!atomicfile::writeFile(path, text)) { VLOGW("NanoMenu: cannot write %s (errno %d)", path, errno); return; }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
     mVideoCfgVersion = kVideoMetaVersion;
