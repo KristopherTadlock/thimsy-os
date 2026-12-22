@@ -82,11 +82,11 @@ const char kScummvmDef[] = R"({"schema": 1, "id": "scummvm", "name": "ScummVM", 
   "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
   "bios": [{"slot": "scummvm", "dir": "/storage/.local/share/scummvm/extra"}],
   "launch": {"linux": [{"id": "scummvm", "argv": ["/usr/bin/scummvm", "--config={config}", "{file.content}"]}]}})";
-const char kDrasticDef[] = R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
-  "bios": [{"slot": "drastic", "dir": "{home}/system"}],
-  "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+// A program started through a wrapper script of its own folder.
+const char kWrappedDef[] = R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone",
+  "packages": ["com.example.exampleds"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/exampleds", "main": "/storage/.config/exampleds/config/exampleds.cfg"},
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/share/exampleds/exampleds-run", "{file.path}"], "sdl": true}]}})";
 
 // SeedlessDS's (mods/emulators/seedlessds.json, parity-17).
 const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "SeedlessDS", "kind": "standalone",
@@ -154,7 +154,7 @@ TEST_F(EmulatorsTest, FailsClosed) {
 TEST_F(EmulatorsTest, NoDefinitionNoApp) {
     EXPECT_FALSE(emus->appInstalled("org.ppsspp.ppsspp"));
     EXPECT_FALSE(emus->appInstalled("com.retroarch.aarch64"));
-    EXPECT_FALSE(emus->appInstalled("com.dsemu.drastic"));
+    EXPECT_FALSE(emus->appInstalled("com.example.exampleds"));
     EXPECT_TRUE(emus->appInstalled(""));
 }
 
@@ -167,7 +167,7 @@ class DefinitionsTest : public ::testing::Test {
         mkdirs(root + emudefs::kImageDir);
         mkdirs(root + nanolinux::kUserDefinitionsDir);
         mkdirs(root + "/usr/bin");
-        mkdirs(root + "/usr/share/drastic");
+        mkdirs(root + "/usr/share/exampleds");
         mkdirs(root + "/usr/share/thimsy/portmaster");   // W40-D10's start and run-port
     }
     void define(const std::string& folder, const std::string& name, const char* text) {
@@ -214,22 +214,22 @@ TEST_F(DefinitionsTest, AStandaloneRunsWhenItsProgramIsInstalled) {
 // matches sys.thimsy.game.definition against), sorted by name.
 TEST_F(DefinitionsTest, PerAppActionsOffersTheDefinitionsThatRunHere) {
     for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
-                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("exampleds", kWrappedDef)})
         define(emudefs::kImageDir, d.first, d.second);
     install("/usr/bin/retroarch");
     install("/usr/bin/ppsspp");
-    install("/usr/share/drastic/drastic-run");   // ScummVM is defined, not installed
+    install("/usr/share/exampleds/exampleds-run");   // ScummVM is defined, not installed
     std::optional<std::vector<nanoplat::PadActionApp>> apps = make({"rk3566", 1024})->padActionApps();
     ASSERT_TRUE(apps.has_value());
     std::vector<std::string> got;
     for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id + "=" + a.label);
-    EXPECT_EQ(got, (std::vector<std::string>{"drastic=DraStic", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
+    EXPECT_EQ(got, (std::vector<std::string>{"exampleds=Example DS", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
     // OA-22: PPSSPP's devices block leaves rk3326 out.
     got.clear();
     apps = make({"rk3326", 1024})->padActionApps();
     ASSERT_TRUE(apps.has_value());
     for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id);
-    EXPECT_EQ(got, (std::vector<std::string>{"drastic", "retroarch"}));
+    EXPECT_EQ(got, (std::vector<std::string>{"exampleds", "retroarch"}));
 }
 
 TEST_F(EmulatorsTest, PerAppActionsWithNoDefinitionsIsAnEmptyList) {
@@ -369,7 +369,7 @@ TEST_F(DefinitionsTest, SafeModeSetsTheUsersDefinitionsAside) {
 
 TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
-                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("exampleds", kWrappedDef)})
         define(emudefs::kImageDir, d.first, d.second);
     install("/usr/bin/retroarch");
     install("/usr/bin/ppsspp");
@@ -385,7 +385,6 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_EQ(l.packagesList, "");
     EXPECT_EQ(l.slotDirs["retroarch"], "/storage/1234-ABCD/emulator_config/retroarch/system");
     EXPECT_EQ(l.slotDirs["ppsspp_font"], "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font");
-    EXPECT_EQ(l.slotDirs["drastic"], "/storage/.config/drastic/system");
     EXPECT_EQ(l.slotDirs.count("scummvm"), 0u);   // ScummVM's goes through its settings' extrapath
     EXPECT_EQ(l.scummvmIni, "/storage/.config/scummvm/scummvm.ini");
     EXPECT_EQ(l.scummvmExtraDefault, "/storage/.local/share/scummvm/extra");
@@ -396,7 +395,7 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_TRUE(l.installed("com.retroarch.aarch64"));
     EXPECT_TRUE(l.installed("org.ppsspp.ppsspp"));
     EXPECT_FALSE(l.installed("org.scummvm.scummvm"));   // defined, not installed here
-    EXPECT_FALSE(l.installed("com.dsemu.drastic"));
+    EXPECT_FALSE(l.installed("com.example.exampleds"));
     EXPECT_FALSE(l.installed("org.dolphinemu.dolphinemu"));
 }
 
@@ -496,7 +495,7 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
                             "com.seedlessds.app", "org.devmiyax.yabasanshioro2",
                             "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.retroarch.aarch64", "org.scummvm.scummvm",
-                            "com.dsemu.drastic", ""})
+                            "com.example.exampleds", ""})
         EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, pkg), "") << pkg;
     // No definition, no file; and a definition cannot point the seeding elsewhere: outside
     // /storage, outside its config home, another file's name, or through "..".
@@ -547,7 +546,7 @@ TEST(RomSeedWriterOnPlatform, RetroArchFlycastAndPpssppOnly) {
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
                             "org.ppsspp.ppssppgold"})
         EXPECT_TRUE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
-    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "org.dolphinemu.dolphinemu",
+    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.example.exampleds", "org.dolphinemu.dolphinemu",
                             "io.github.lime3ds.android", "org.mupen64plusae.v3.fzurita", ""})
         EXPECT_FALSE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
 }

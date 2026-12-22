@@ -25001,10 +25001,10 @@ index 00000000000..2309fcedb20
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..1c8b0dd4065
+index 00000000000..2f721093764
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1265 @@
+@@ -0,0 +1,1258 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25070,7 +25070,7 @@ index 00000000000..1c8b0dd4065
 +    {"psx", SEC_OPTIONAL, true, "PlayStation", "Beetle PSX HW, SwanStation, PCSX ReARMed", "", "Much better compatibility; recommended."},
 +    {"dc", SEC_OPTIONAL, true, "Dreamcast", "Flycast", "", "A few games need it."},
 +    {"gc", SEC_OPTIONAL, false, "GameCube", "Dolphin", "", "Plays the console's start-up animation; Dolphin also takes the console's own fonts from it."},
-+    {"nds", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS, DraStic", "", ""},
++    {"nds", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS", "", ""},
 +    {"gba", SEC_OPTIONAL, false, "Game Boy Advance", "mGBA, gpSP", "", ""},
 +    {"gb", SEC_OPTIONAL, false, "Game Boy / Game Boy Color", "SameBoy, mGBA", "", "Shows the console's start-up screen."},
 +    {"md", SEC_OPTIONAL, false, "Genesis / Master System / Game Gear", "Genesis Plus GX", "", "Shows the console's start-up screen."},
@@ -25086,7 +25086,7 @@ index 00000000000..1c8b0dd4065
 +    {"3donorsa", SEC_OPTIONAL, false, "3DO", "Opera", "", "BIOS variants without the RSA check."},
 +    {"adam", SEC_SOME_GAMES, false, "ColecoVision", "GearColeco", "ADAM software", ""},
 +    {"dcflash", SEC_OPTIONAL, false, "Dreamcast", "Flycast", "", "Flash memory (settings) of a Dreamcast."},
-+    {"ndsfw", SEC_OPTIONAL, false, "Nintendo DS", "DraStic, SeedlessDS", "", "Firmware of your own DS."},
++    {"ndsfw", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS", "", "Firmware of your own DS."},
 +    {"pspfont", SEC_OPTIONAL, false, "PSP", "PPSSPP", "", "Fonts from a PSP's flash0 (PPSSPP has its own)."},
 +    {"mt32", SEC_OPTIONAL, false, "ScummVM", "ScummVM", "", "Roland MT-32 / CM-32L sound."},
 +    {"3ds", SEC_OPTIONAL, false, "Nintendo 3DS", "Azahar", "", "From your own 3DS. Not needed for decrypted games: Azahar has its own fonts and system data. The real shared font fixes Chinese, Korean and Taiwanese text."},
@@ -25225,9 +25225,9 @@ index 00000000000..1c8b0dd4065
 +          S(SLOT_DOLPHIN_GC, "JAP/IPL.bin", SLOTF_NTSC)}},
 +
 +    F("nds", "bios7.bin", "ARM7 BIOS", 16384, "24f67bdea115a2c847c8813a262502ee1607b7df", "df692a80a5b1bc90728bc3dfc76cd948", REC_ALL,
-+      S(SLOT_DRASTIC, "nds_bios_arm7.bin"), S(SLOT_SEEDLESSDS, "nds_bios_arm7.bin")),
++      S(SLOT_SEEDLESSDS, "nds_bios_arm7.bin")),
 +    F("nds", "bios9.bin", "ARM9 BIOS", 4096, "bfaac75f101c135e32e2aaf541de6b1be4c8c62d", "a392174eb3e572fed6447e956bde4b25", REC_ALL,
-+      S(SLOT_DRASTIC, "nds_bios_arm9.bin"), S(SLOT_SEEDLESSDS, "nds_bios_arm9.bin")),
++      S(SLOT_SEEDLESSDS, "nds_bios_arm9.bin")),
 +
 +    F("gba", "gba_bios.bin", "", 16384, "300c20df6731a33952ded8c436f7f186d25d3492", "a860e8c0b6d573d191e4ec7db1b1e4f6", REC_ALL, RA("")),
 +
@@ -25297,11 +25297,9 @@ index 00000000000..1c8b0dd4065
 +    FN("dcflash", "dc_nvmem.bin", "Flash memory", 131072, 0, S(SLOT_FLYCAST, "dc_nvmem.bin", SLOTF_IF_ABSENT), RA("dc/dc_nvmem.bin", SLOTF_IF_ABSENT)),
 +    FN("dcflash", "dc_flash.bin", "Flash memory", 131072, 0, S(SLOT_FLYCAST, "dc_nvmem.bin", SLOTF_IF_ABSENT), RA("dc/dc_nvmem.bin", SLOTF_IF_ABSENT)),
 +
-+    FN("ndsfw", "firmware.bin", "DS firmware", 131072, 0, S(SLOT_DRASTIC, "nds_firmware.bin", SLOTF_IF_ABSENT)),
 +    // SeedlessDS reads only a 256 KB firmware.
-+    FN("ndsfw", "firmware.bin", "DS Lite firmware", 262144, 0, S(SLOT_DRASTIC, "nds_firmware.bin", SLOTF_IF_ABSENT),
++    FN("ndsfw", "firmware.bin", "DS Lite firmware", 262144, 0,
 +       S(SLOT_SEEDLESSDS, "nds_firmware.bin", SLOTF_IF_ABSENT)),
-+    FN("ndsfw", "firmware.bin", "DS firmware (iQue)", 524288, 0, S(SLOT_DRASTIC, "nds_firmware.bin", SLOTF_IF_ABSENT)),
 +
 +    FN("pspfont", "jpn0.pgf", "", 0, 0, S(SLOT_PPSSPP_FONT, "", SLOTF_IF_ABSENT)),
 +    FN("pspfont", "kr0.pgf", "", 0, 0, S(SLOT_PPSSPP_FONT, "", SLOTF_IF_ABSENT)),
@@ -25874,7 +25872,6 @@ index 00000000000..1c8b0dd4065
 +        case SLOT_ARMSX2: return "com.armsx2";
 +        case SLOT_DOLPHIN_GC: return "org.dolphinemu.dolphinemu";
 +        case SLOT_FLYCAST: return "com.flycast.emulator";
-+        case SLOT_DRASTIC: return "com.dsemu.drastic";
 +        case SLOT_MUPEN: return "org.mupen64plusae.v3.fzurita";
 +        case SLOT_PPSSPP_FONT: return "org.ppsspp.ppsspp";
 +        case SLOT_SCUMMVM: return "org.scummvm.scummvm";
@@ -25896,7 +25893,6 @@ index 00000000000..1c8b0dd4065
 +        case SLOT_ARMSX2: return "ARMSX2";
 +        case SLOT_DOLPHIN_GC: return "Dolphin";
 +        case SLOT_FLYCAST: return "Flycast";
-+        case SLOT_DRASTIC: return "DraStic";
 +        case SLOT_MUPEN: return "M64Plus FZ";
 +        case SLOT_PPSSPP_FONT: return "PPSSPP";
 +        case SLOT_SCUMMVM: return "ScummVM";
@@ -25919,7 +25915,6 @@ index 00000000000..1c8b0dd4065
 +        case SLOT_ARMSX2: return "Internal storage/Android/data/com.armsx2/files/bios";
 +        case SLOT_DOLPHIN_GC: return "Internal storage/Android/data/org.dolphinemu.dolphinemu/files/GC";
 +        case SLOT_FLYCAST: return "Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data)";
-+        case SLOT_DRASTIC: return "DraStic's system folder (by default its app folder, files/DraStic/system)";
 +        case SLOT_MUPEN: return "Internal storage/Android/data/org.mupen64plusae.v3.fzurita/files (and its 64DD IPL setting)";
 +        case SLOT_PPSSPP_FONT: return "PPSSPP's memory stick/PSP/flash0/font";
 +        case SLOT_SCUMMVM: return "ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path)";
@@ -25941,7 +25936,6 @@ index 00000000000..1c8b0dd4065
 +        case SLOT_ARMSX2: return "unchanged (the BIOS stays on internal storage)";
 +        case SLOT_DOLPHIN_GC: return "microSD card/emulator_config/dolphin/GC (the GC folder becomes a link to it)";
 +        case SLOT_FLYCAST: return "microSD card/emulator_config/flycast/data";
-+        case SLOT_DRASTIC: return "microSD card/emulator_config/drastic/system";
 +        case SLOT_MUPEN: return "unchanged";
 +        case SLOT_PPSSPP_FONT: return "microSD card/emulator_config/ppsspp/PSP/flash0/font";
 +        case SLOT_SCUMMVM: return "unchanged";
@@ -25961,7 +25955,6 @@ index 00000000000..1c8b0dd4065
 +    switch (kind) {
 +        case SLOT_RA: case SLOT_RA_FOLDER: return "retroarch";
 +        case SLOT_PPSSPP_FONT: return "ppsspp_font";
-+        case SLOT_DRASTIC: return "drastic";
 +        case SLOT_SCUMMVM: return "scummvm";
 +        case SLOT_FLYCAST: return "flycast";
 +        case SLOT_JOEY64: return "joey64";
@@ -26272,10 +26265,10 @@ index 00000000000..1c8b0dd4065
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..fae72737d88
+index 00000000000..e3b6f5ad600
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,217 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26334,7 +26327,6 @@ index 00000000000..fae72737d88
 +    SLOT_ARMSX2,          // Android/data/com.armsx2/files/bios
 +    SLOT_DOLPHIN_GC,      // Android/data/org.dolphinemu.dolphinemu/files/GC
 +    SLOT_FLYCAST,         // <Flycast home>/data
-+    SLOT_DRASTIC,         // <DraStic system folder>/system
 +    SLOT_MUPEN,           // Android/data/org.mupen64plusae.v3.fzurita/files
 +    SLOT_PPSSPP_FONT,     // <PPSSPP memory stick>/PSP/flash0/font
 +    SLOT_SCUMMVM,         // ScummVM's extrapath
@@ -26428,7 +26420,7 @@ index 00000000000..fae72737d88
 +const char* slotWhere(int kind);
 +const char* slotWhereMoved(int kind);
 +// The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
-+// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "drastic", "scummvm",
++// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "scummvm",
 +// "flycast", "joey64"; "" for a slot no layout fixes.
 +const char* slotLayoutName(int kind);
 +
@@ -28811,10 +28803,10 @@ index 00000000000..10a41208372
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..7162997b00d
+index 00000000000..732c1ee369a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1519 @@
+@@ -0,0 +1,1515 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29507,6 +29499,8 @@ index 00000000000..7162997b00d
 +                }
 +                struct stat st;
 +                if (lstat(c.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
++                // A name and size entry: a size the catalogue no longer takes (an older image's) stays where it is.
++                if (cat[m.file].match == MATCH_NAME && !nameMatches(cat[m.file], cat[m.file].name, (uint64_t)st.st_size)) continue;
 +                std::string s;
 +                if (!hashFile(c, &s, nullptr, true) || s != sha) continue;
 +                m.src = c;
@@ -29556,12 +29550,6 @@ index 00000000000..7162997b00d
 +            case SLOT_FLYCAST: {
 +                if (!(b = fixedDir("flycast")).empty()) break;
 +                std::string prefs; const std::string h = flycastHomeAt(R, &prefs); if (!h.empty()) b = at(h) + "/data"; break;
-+            }
-+            case SLOT_DRASTIC: {
-+                if (!(b = fixedDir("drastic")).empty()) break;
-+                std::string d = sdTrimDir(drasticSystemDirAt(R));
-+                if (!d.empty()) b = at(d) + "/system";
-+                break;
 +            }
 +            case SLOT_MUPEN: b = P(kMupenFiles); break;
 +            case SLOT_PPSSPP_FONT: {
@@ -30336,7 +30324,7 @@ index 00000000000..7162997b00d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
 new file mode 100644
-index 00000000000..84721cb8416
+index 00000000000..98963ca617c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
 @@ -0,0 +1,98 @@
@@ -30409,7 +30397,7 @@ index 00000000000..84721cb8416
 +    // Whether an emulator (by its Android package, slotPackage) is on this device, when packagesList
 +    // is "" (Linux: its definition is there and installed). Unset there: none is.
 +    std::function<bool(const std::string& package)> installed;
-+    // A slot's folder where the platform fixes it, by slot name (retroarch, ppsspp_font, drastic,
++    // A slot's folder where the platform fixes it, by slot name (retroarch, ppsspp_font,
 +    // flycast), used in place of what the app's own settings say. The RetroArch folder replaces
 +    // retroarch.cfg's system_directory (Linux points RetroArch there through its append config).
 +    std::map<std::string, std::string> slotDirs;
@@ -54730,7 +54718,7 @@ index 00000000000..f804b7ad56c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..3e16797bad6
+index 00000000000..2d31207417a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 @@ -0,0 +1,911 @@
@@ -55245,7 +55233,7 @@ index 00000000000..3e16797bad6
 +        *why = "bios is not a list of at most 16 targets";
 +        return false;
 +    }
-+    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "yabasanshiro2",
++    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "scummvm", "flycast", "yabasanshiro2",
 +                                                 "seedlessds", "joey64"};
 +    for (const njson::Value& b : v.arr) {
 +        if (!b.isObject() || !onlyKeys(b, {"slot", "dir", "no_card_dir"}, "bios", why)) {
@@ -55647,7 +55635,7 @@ index 00000000000..3e16797bad6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..3bfa8b4dd25
+index 00000000000..d8b50d857ec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 @@ -0,0 +1,228 @@
@@ -55764,7 +55752,7 @@ index 00000000000..3bfa8b4dd25
 +};
 +
 +struct BiosTarget {
-+    std::string slot;       // the BIOS installer's slot name: retroarch, ppsspp_font, drastic, scummvm, flycast
++    std::string slot;       // the BIOS installer's slot name: retroarch, ppsspp_font, scummvm, flycast
 +    std::string dir;        // where files go; may hold {card} (the card in use) and {home}
 +    std::string noCardDir;  // where they go with no card in use ("" = dir)
 +};

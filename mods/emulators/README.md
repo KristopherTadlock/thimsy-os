@@ -40,33 +40,28 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md
   CU-W40-D10-1, -2). Both start through package thimsy-portmaster's scripts.
 
-## DraStic is not shipped (parity-03)
+## An emulator you install yourself
 
-Thimsy has no grant to redistribute DraStic, so no `drastic.json` ships and
-the DS default is the melonDS DS core until SeedlessDS lands (plan item 17).
-A user who owns DraStic can still run their own copy: put the aarch64 binary
-under `/storage/.config/thimsy/emulators/drastic/`, DraStic's `config/` and
-`system/` (BIOS) folders under `/storage/.config/drastic/` (DraStic reads
-them, and writes `backup/` and `savestates/`, in the folder it starts in, as
-on ROCKNIX), and a definition beside the binary at
-`/storage/.config/thimsy/emulators/drastic.json`:
+An emulator Thimsy does not ship runs like any other from a definition of its
+own. Put its aarch64 program in a folder of its own under
+`/storage/.config/thimsy/emulators/<id>/` and the definition beside that folder,
+`/storage/.config/thimsy/emulators/<id>.json`. For a program called `exampleds`:
 
     {
       "schema": 1,
-      "id": "drastic",
-      "name": "DraStic",
+      "id": "exampleds",
+      "name": "Example DS",
       "kind": "standalone",
-      "packages": ["com.dsemu.drastic"],
+      "packages": ["com.example.exampleds"],
       "systems": ["nds"],
       "extensions": [".nds", ".zip"],
-      "config": {"home": "/storage/.config/drastic",
-                 "main": "/storage/.config/drastic/config/drastic.cfg"},
-      "bios": [{"slot": "drastic", "dir": "{home}/system"}],
+      "config": {"home": "/storage/.config/exampleds",
+                 "main": "/storage/.config/exampleds/exampleds.cfg"},
       "launch": {"linux": [{
-        "id": "drastic",
-        "argv": ["/storage/.config/thimsy/emulators/drastic/drastic", "{file.path}"],
-        "cwd": "/storage/.config/drastic",
-        "env": {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"},
+        "id": "exampleds",
+        "argv": ["/storage/.config/thimsy/emulators/exampleds/exampleds", "{file.path}"],
+        "cwd": "/storage/.config/exampleds",
+        "env": {"HOME": "/storage"},
         "hook": "preload",
         "display": "kms",
         "sdl": true,
@@ -77,13 +72,13 @@ on ROCKNIX), and a definition beside the binary at
       }]}
     }
 
-A user definition runs a program under its own folder
-(`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
-(the session preloads the hook itself, `hook: preload`). A user definition's
-`defaults` are never read, so pick DraStic for Nintendo DS in Game Systems
-once. With the `bios` target, Install Your Own BIOS Files puts the DS BIOS
-files in DraStic's `system/` folder. Thimsy's `drastic.cfg` seeding does not
-apply to this route: the program keeps its own settings under its config
-home. DraStic keeps its saves under `/storage/.config/drastic`.
+A user definition runs a program under its own folder; it may not set
+`LD_PRELOAD` (the session preloads the hook itself, `hook: preload`). `cwd` is
+the folder the program starts in, for one that reads and writes beside itself.
+Its `defaults` are never read, so pick the emulator in Game Systems once.
+`packages` is the Android name it stands for in the library's files, and the
+program keeps its settings and saves under its own config home. BIOS files an
+emulator needs are yours to put in its folder: Install Your Own BIOS Files
+knows the shipped emulators' folders only.
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

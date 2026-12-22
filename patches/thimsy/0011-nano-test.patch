@@ -7421,10 +7421,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..bd1e2e1894e
+index 00000000000..2f4ce7296b4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1189 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -7546,7 +7546,7 @@ index 00000000000..bd1e2e1894e
 +    media = root + "/data/media/0";
 +    raSystem = media + "/RetroArch/system";
 +    armsx2Bios = media + "/Android/data/com.armsx2/files/bios";
-+    drastic = root + "/data/data/com.dsemu.drastic/files/DraStic/system";
++    seedless = root + "/data/data/com.seedlessds.app/files/SeedlessDS/system";
 +    scummExtra = root + "/data/data/org.scummvm.scummvm/files/extra";
 +    raCfg = media + "/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
 +
@@ -7554,10 +7554,10 @@ index 00000000000..bd1e2e1894e
 +    put(root + "/data/system/packages.list",
 +        "com.retroarch.aarch64 10101 0 /data/user/0/com.retroarch.aarch64 default:targetSdkVersion=34 3003\n"
 +        "com.armsx2 10102 0 /data/user/0/com.armsx2 default 3003\n"
-+        "com.dsemu.drastic 10103 0 /data/user/0/com.dsemu.drastic default 3003\n"
++        "com.seedlessds.app 10103 0 /data/user/0/com.seedlessds.app default 3003\n"
 +        "org.scummvm.scummvm 10104 0 /data/user/0/org.scummvm.scummvm default 3003\n"
 +        "org.mupen64plusae.v3.fzurita 10105 0 /data/user/0/org.mupen64plusae.v3.fzurita default 3003\n");
-+    for (const char* pkg : {"com.retroarch.aarch64", "com.armsx2", "com.dsemu.drastic", "org.scummvm.scummvm",
++    for (const char* pkg : {"com.retroarch.aarch64", "com.armsx2", "com.seedlessds.app", "org.scummvm.scummvm",
 +                            "org.mupen64plusae.v3.fzurita"})
 +      mkdirs(root + "/data/data/" + pkg);
 +    mkdirs(media + "/Android/data/com.armsx2");
@@ -7575,7 +7575,7 @@ index 00000000000..bd1e2e1894e
 +    disksys = pattern(8192, 3);
 +    put(folder + "/lynx-boot.bin", lynx);          // any name: recognised by its SHA-1
 +    put(folder + "/sub/coleco.rom", coleco);
-+    std::string fw = pattern(131072, 4);
++    fw = pattern(262144, 4);   // a DS Lite's
 +    memcpy(&fw[8], "MAC", 3);
 +    put(folder + "/firmware.bin", fw);
 +    ps2 = ps2Image("0220EC20060210");
@@ -7633,8 +7633,8 @@ index 00000000000..bd1e2e1894e
 +  }
 +
 +  TempDir tmp{"bios_e2e"};
-+  std::string root, card, folder, media, raSystem, armsx2Bios, drastic, scummExtra, raCfg;
-+  std::string lynx, coleco, disksys, ps2;
++  std::string root, card, folder, media, raSystem, armsx2Bios, seedless, scummExtra, raCfg;
++  std::string lynx, coleco, disksys, ps2, fw;
 +  std::vector<File> catalog;
 +  std::vector<std::string> sha;
 +  Env env;
@@ -7653,7 +7653,7 @@ index 00000000000..bd1e2e1894e
 +  EXPECT_EQ(coleco, get(raSystem + "/colecovision.rom")) << report;
 +  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << report;
 +  EXPECT_TRUE(exists(armsx2Bios + "/my-ps2.nvm")) << report;
-+  EXPECT_TRUE(exists(drastic + "/nds_firmware.bin")) << report;
++  EXPECT_EQ(fw, get(seedless + "/nds_firmware.bin")) << report;
 +  EXPECT_TRUE(exists(scummExtra + "/MT32_CONTROL.ROM")) << report;
 +  EXPECT_GE(p.installed, 5) << report;
 +  EXPECT_EQ(0, p.conflicts) << report;
@@ -7832,8 +7832,7 @@ index 00000000000..bd1e2e1894e
 +  EXPECT_FALSE(exists(raSystem + "/lynxboot.img"));
 +}
 +
-+// SeedlessDS reads the DS BIOS and a 256 KB firmware from files/SeedlessDS/system in its
-+// app folder, under the same names as DraStic.
++// SeedlessDS reads the DS BIOS and a 256 KB firmware from files/SeedlessDS/system in its app folder.
 +TEST_F(BiosE2e, SeedlessDsGetsTheDsFilesWhenInstalled) {
 +  const std::string bios7 = pattern(16384, 8), bios9 = pattern(4096, 9);
 +  const std::string sha7 = sha1Hex(bios7.data(), bios7.size()), sha9 = sha1Hex(bios9.data(), bios9.size());
@@ -7843,37 +7842,47 @@ index 00000000000..bd1e2e1894e
 +  }
 +  put(folder + "/ds/arm7.bin", bios7);
 +  put(folder + "/ds/arm9.bin", bios9);
-+  std::string lite = pattern(262144, 10);
-+  memcpy(&lite[8], "MAC", 3);
-+  put(folder + "/ds/firmware.bin", lite);
-+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
-+      "com.seedlessds.app 10106 0 /data/user/0/com.seedlessds.app default 3003\n");
-+  mkdirs(root + "/data/data/com.seedlessds.app");
 +
 +  const InstallProgress p = install();
 +  const std::string report = allLines(p);
-+  const std::string sys = root + "/data/data/com.seedlessds.app/files/SeedlessDS/system";
-+  EXPECT_EQ(bios7, get(sys + "/nds_bios_arm7.bin")) << report;
-+  EXPECT_EQ(bios9, get(sys + "/nds_bios_arm9.bin")) << report;
-+  EXPECT_EQ(lite, get(sys + "/nds_firmware.bin")) << report;   // the 128 KB one is not for it
-+  EXPECT_EQ(bios7, get(drastic + "/nds_bios_arm7.bin")) << report;
++  EXPECT_EQ(bios7, get(seedless + "/nds_bios_arm7.bin")) << report;
++  EXPECT_EQ(bios9, get(seedless + "/nds_bios_arm9.bin")) << report;
++  EXPECT_EQ(fw, get(seedless + "/nds_firmware.bin")) << report;
 +  EXPECT_FALSE(hasLine(p, "SeedlessDS not installed")) << report;
 +  EXPECT_EQ(0u, rec.forceStopped().count("com.seedlessds.app"));   // no settings of its are written
 +}
 +
++TEST_F(BiosE2e, ADsFirmwareOfAnotherSizeIsForNoEmulator) {
++  std::string old = pattern(131072, 10);
++  memcpy(&old[8], "MAC", 3);
++  put(folder + "/firmware.bin", old);
++  const InstallProgress p = install();
++  EXPECT_FALSE(exists(seedless + "/nds_firmware.bin")) << allLines(p);
++}
++
++// The manifest of an older image may name a 128 KB firmware it gave a DS player that read it: a
++// reinstall leaves that file where it is and gives it to nobody else.
++TEST_F(BiosE2e, AReinstallTakesNoFirmwareOfASizeTheCatalogueLeft) {
++  std::string old = pattern(131072, 10);
++  memcpy(&old[8], "MAC", 3);
++  const std::string at = root + "/data/data/com.example.dsplayer/files/system/nds_firmware.bin";
++  put(at, old);
++  put(root + kManifestPath, "{\"version\": 1, \"files\": [{\"row\": \"ndsfw\", \"file\": \"firmware.bin\", \"name\": \"firmware.bin\", "
++                            "\"sha1\": \"" + sha1Hex(old.data(), old.size()) + "\", \"targets\": [\"" + at + "\"]}]}");
++  const InstallProgress p = install(true);
++  EXPECT_FALSE(exists(seedless + "/nds_firmware.bin")) << allLines(p);
++  EXPECT_EQ(old, get(at));
++}
++
 +TEST_F(BiosE2e, SeedlessDsSkippedWhenNotInstalled) {
-+  const std::string bios9 = pattern(4096, 9);
-+  const std::string sha9 = sha1Hex(bios9.data(), bios9.size());
-+  for (auto& f : catalog)
-+    if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios9.bin")) f.sha1 = sha9.c_str();
-+  put(folder + "/arm9.bin", bios9);
-+  std::string lite = pattern(262144, 10);
-+  memcpy(&lite[8], "MAC", 3);
-+  put(folder + "/ds/firmware.bin", lite);
++  std::string pkgs = get(root + "/data/system/packages.list");
++  const size_t a = pkgs.find("com.seedlessds.app "), b = pkgs.find('\n', a);
++  ASSERT_NE(std::string::npos, a);
++  pkgs.erase(a, b + 1 - a);
++  put(root + "/data/system/packages.list", pkgs);
 +
 +  const InstallProgress p = install();
-+  EXPECT_EQ(bios9, get(drastic + "/nds_bios_arm9.bin")) << allLines(p);
-+  EXPECT_FALSE(exists(root + "/data/data/com.seedlessds.app")) << allLines(p);
++  EXPECT_FALSE(exists(root + "/data/data/com.seedlessds.app/files")) << allLines(p);
 +  EXPECT_TRUE(hasLine(p, "SeedlessDS not installed")) << allLines(p);
 +}
 +
@@ -8320,21 +8329,21 @@ index 00000000000..bd1e2e1894e
 +
 +// ---- A platform layout (CU-EMU-DEFS-6): Linux's places, as the EmulatorPaths seam's biosLayout gives them
 +
-+// With no packages.list, the platform says which emulators are there (here RetroArch and DraStic, as
++// With no packages.list, the platform says which emulators are there (here RetroArch and SeedlessDS, as
 +// their definitions would); each goes to the folder the layout fixes, under /storage, and the
 +// manifest to the layout's folder. Android's places get nothing: no app folder and no Android
 +// manifest. Emulators the layout does not name are not installed, even when Android's
 +// packages.list (left in the fixture) lists them.
 +TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
 +  const std::string linuxRa = "/storage/X/emulator_config/retroarch/system";
-+  const std::string linuxDrastic = "/storage/.config/drastic/system";
++  const std::string linuxDs = "/storage/.local/share/seedlessds/system";
 +  const std::string manifestDir = "/storage/.config/thimsy/nano_bios";
 +  mkdirs(root + "/storage/.config/thimsy");
 +  env.layout.packagesList = "";
 +  env.layout.installed = [](const std::string& pkg) {
-+    return pkg == "com.retroarch.aarch64" || pkg == "com.dsemu.drastic";
++    return pkg == "com.retroarch.aarch64" || pkg == "com.seedlessds.app";
 +  };
-+  env.layout.slotDirs = {{"retroarch", linuxRa}, {"drastic", linuxDrastic}};
++  env.layout.slotDirs = {{"retroarch", linuxRa}, {"seedlessds", linuxDs}};
 +  env.layout.allowedRoots = {"/storage"};
 +  env.layout.manifestDir = manifestDir;
 +  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
@@ -8359,14 +8368,14 @@ index 00000000000..bd1e2e1894e
 +  EXPECT_TRUE(p.done) << report;
 +  EXPECT_EQ(psx, get(root + linuxRa + "/scph5501.bin")) << report;
 +  EXPECT_EQ(lynx, get(root + linuxRa + "/lynxboot.img")) << report;
-+  EXPECT_EQ(bios7, get(root + linuxDrastic + "/nds_bios_arm7.bin")) << report;
-+  EXPECT_EQ(bios9, get(root + linuxDrastic + "/nds_bios_arm9.bin")) << report;
-+  EXPECT_TRUE(exists(root + linuxDrastic + "/nds_firmware.bin")) << report;
++  EXPECT_EQ(bios7, get(root + linuxDs + "/nds_bios_arm7.bin")) << report;
++  EXPECT_EQ(bios9, get(root + linuxDs + "/nds_bios_arm9.bin")) << report;
++  EXPECT_TRUE(exists(root + linuxDs + "/nds_firmware.bin")) << report;
 +  EXPECT_EQ(0, p.conflicts) << report;
 +
 +  // Nothing in Android's places.
 +  EXPECT_FALSE(exists(raSystem)) << report;
-+  EXPECT_FALSE(exists(drastic)) << report;
++  EXPECT_FALSE(exists(seedless)) << report;
 +  EXPECT_FALSE(exists(armsx2Bios + "/my-ps2.bin")) << report;
 +  EXPECT_FALSE(exists(root + kManifestPath)) << report;
 +  // The emulators the layout does not name.
@@ -29060,10 +29069,10 @@ index 00000000000..bcf0a74f34f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
 new file mode 100644
-index 00000000000..36310affc2d
+index 00000000000..268674749ca
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
-@@ -0,0 +1,712 @@
+@@ -0,0 +1,711 @@
 +#include <gtest/gtest.h>
 +
 +#include <fcntl.h>
@@ -29767,7 +29776,6 @@ index 00000000000..36310affc2d
 +  EXPECT_STREQ(slotLayoutName(SLOT_RA), "retroarch");
 +  EXPECT_STREQ(slotLayoutName(SLOT_RA_FOLDER), "retroarch");
 +  EXPECT_STREQ(slotLayoutName(SLOT_PPSSPP_FONT), "ppsspp_font");
-+  EXPECT_STREQ(slotLayoutName(SLOT_DRASTIC), "drastic");
 +  EXPECT_STREQ(slotLayoutName(SLOT_SCUMMVM), "scummvm");
 +  EXPECT_STREQ(slotLayoutName(SLOT_FLYCAST), "flycast");
 +  EXPECT_STREQ(slotLayoutName(SLOT_DOLPHIN_GC), "");
@@ -29778,7 +29786,7 @@ index 00000000000..36310affc2d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 new file mode 100644
-index 00000000000..fbac1adc614
+index 00000000000..29dc0ff2faf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 @@ -0,0 +1,355 @@
@@ -29839,7 +29847,7 @@ index 00000000000..fbac1adc614
 +
 +TEST(BiosUtil, SafePath) {
 +  EXPECT_TRUE(safePath("/data/media/0/RetroArch/system"));
-+  EXPECT_TRUE(safePath("/data/data/com.dsemu.drastic/shared_prefs/_Dra$t1c_FS$_.xml"));
++  EXPECT_TRUE(safePath("/data/data/com.example.player/shared_prefs/_Pl$y3r_FS$_.xml"));
 +  EXPECT_TRUE(safePath("/a/..b/c."));
 +  EXPECT_FALSE(safePath(""));
 +  EXPECT_FALSE(safePath("relative"));

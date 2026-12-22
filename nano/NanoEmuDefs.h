@@ -111,7 +111,7 @@ struct LinuxLaunch {
 };
 
 struct BiosTarget {
-    std::string slot;       // the BIOS installer's slot name: retroarch, ppsspp_font, drastic, scummvm, flycast
+    std::string slot;       // the BIOS installer's slot name: retroarch, ppsspp_font, scummvm, flycast
     std::string dir;        // where files go; may hold {card} (the card in use) and {home}
     std::string noCardDir;  // where they go with no card in use ("" = dir)
 };

@@ -56,7 +56,6 @@ enum SlotKind {
     SLOT_ARMSX2,          // Android/data/com.armsx2/files/bios
     SLOT_DOLPHIN_GC,      // Android/data/org.dolphinemu.dolphinemu/files/GC
     SLOT_FLYCAST,         // <Flycast home>/data
-    SLOT_DRASTIC,         // <DraStic system folder>/system
     SLOT_MUPEN,           // Android/data/org.mupen64plusae.v3.fzurita/files
     SLOT_PPSSPP_FONT,     // <PPSSPP memory stick>/PSP/flash0/font
     SLOT_SCUMMVM,         // ScummVM's extrapath
@@ -150,7 +149,7 @@ const char* slotAppName(int kind);
 const char* slotWhere(int kind);
 const char* slotWhereMoved(int kind);
 // The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
-// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "drastic", "scummvm",
+// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "scummvm",
 // "flycast", "joey64"; "" for a slot no layout fixes.
 const char* slotLayoutName(int kind);
 

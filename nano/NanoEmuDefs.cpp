@@ -509,7 +509,7 @@ bool parseBios(const njson::Value& v, Origin origin, std::vector<BiosTarget>* ou
         *why = "bios is not a list of at most 16 targets";
         return false;
     }
-    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "yabasanshiro2",
+    static const std::set<std::string> kSlots = {"retroarch", "ppsspp_font", "scummvm", "flycast", "yabasanshiro2",
                                                  "seedlessds", "joey64"};
     for (const njson::Value& b : v.arr) {
         if (!b.isObject() || !onlyKeys(b, {"slot", "dir", "no_card_dir"}, "bios", why)) {

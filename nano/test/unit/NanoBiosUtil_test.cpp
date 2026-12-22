@@ -55,7 +55,7 @@ int fakeRun(const std::vector<std::string>&, std::string*, int) { runCount++; re
 
 TEST(BiosUtil, SafePath) {
   EXPECT_TRUE(safePath("/data/media/0/RetroArch/system"));
-  EXPECT_TRUE(safePath("/data/data/com.dsemu.drastic/shared_prefs/_Dra$t1c_FS$_.xml"));
+  EXPECT_TRUE(safePath("/data/data/com.example.player/shared_prefs/_Pl$y3r_FS$_.xml"));
   EXPECT_TRUE(safePath("/a/..b/c."));
   EXPECT_FALSE(safePath(""));
   EXPECT_FALSE(safePath("relative"));

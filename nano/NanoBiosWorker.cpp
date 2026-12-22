@@ -690,6 +690,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
                 struct stat st;
                 if (lstat(c.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+                // A name and size entry: a size the catalogue no longer takes (an older image's) stays where it is.
+                if (cat[m.file].match == MATCH_NAME && !nameMatches(cat[m.file], cat[m.file].name, (uint64_t)st.st_size)) continue;
                 std::string s;
                 if (!hashFile(c, &s, nullptr, true) || s != sha) continue;
                 m.src = c;
@@ -739,12 +741,6 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             case SLOT_FLYCAST: {
                 if (!(b = fixedDir("flycast")).empty()) break;
                 std::string prefs; const std::string h = flycastHomeAt(R, &prefs); if (!h.empty()) b = at(h) + "/data"; break;
-            }
-            case SLOT_DRASTIC: {
-                if (!(b = fixedDir("drastic")).empty()) break;
-                std::string d = sdTrimDir(drasticSystemDirAt(R));
-                if (!d.empty()) b = at(d) + "/system";
-                break;
             }
             case SLOT_MUPEN: b = P(kMupenFiles); break;
             case SLOT_PPSSPP_FONT: {
