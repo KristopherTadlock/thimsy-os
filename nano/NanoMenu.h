@@ -2465,6 +2465,7 @@ private:
     bool backKey(int32_t value);
     void ssReleaseTaken(const ::input_event& ev);
     void inputEventsLost(int fd);
+    void inputDrained();           // every device's queue was thrown away: nothing counts as held
     bool nextInputEvent(int fd, ::input_event& ev);
     // The platform's menu feed (platform/seams/MenuFeed.h, CU-W40-D3-1): where the menu's input comes
     // from while the game's pad is silenced (Linux: padd's tap). menuFeedPoll keeps the silence in

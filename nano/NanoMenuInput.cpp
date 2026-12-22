@@ -99,6 +99,8 @@ void NanoMenu::openInputDevices() {
             // The grab (EVIOCGRAB): NanoPlatform.h's InputPolicy, platform/firmware/InputPolicy.cpp.
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::AtStart);
             mInputFds.push_back(fd);
+            // Not into the helper processes Nano starts: one still running as Nano hands off would keep the grab.
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
             mOpenedDevices.insert(entry->d_name);
             // Cache the device name per-fd so the Control Center can route the BOTTOM touch
             // digitizer (RG DS: gt9xx-0 = secondary/bottom panel) distinctly from the top.
@@ -120,9 +122,9 @@ void NanoMenu::openInputDevices() {
 }
 
 void NanoMenu::checkInputHotplug() {
-    if (mInotifyFd < 0) return;
     char buf[512] __attribute__((aligned(__alignof__(struct inotify_event))));
-    ssize_t len = read(mInotifyFd, buf, sizeof(buf));
+    // With no inotify (openInputDevices could not start it) the sweep below still finds devices.
+    ssize_t len = mInotifyFd >= 0 ? read(mInotifyFd, buf, sizeof(buf)) : -1;
     if (len > 0) {
         for (char* ptr = buf; ptr < buf + len; ) {
             auto* ev = reinterpret_cast<struct inotify_event*>(ptr);
@@ -186,6 +188,7 @@ void NanoMenu::checkInputHotplug() {
                     if (fd >= 0) {
                         nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Hotplugged);
                         mInputFds.push_back(fd);
+                        fcntl(fd, F_SETFD, FD_CLOEXEC);   // as openInputDevices
                         mOpenedDevices.insert(ev->name);
                         char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
                         if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
@@ -263,6 +266,7 @@ void NanoMenu::checkInputHotplug() {
         if (fd >= 0) {
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Swept);
             mInputFds.push_back(fd);
+            fcntl(fd, F_SETFD, FD_CLOEXEC);   // as openInputDevices
             mOpenedDevices.insert(entry->d_name);
             char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
             if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
@@ -1425,13 +1429,24 @@ bool NanoMenu::enterDrmSleep() {
     // press (or two) was lost and the user had to mash power 3+ times. nano runs
     // as root so it has CAP_BLOCK_SUSPEND, the capability EPOLLWAKEUP requires.
     int wakeEpoll = epoll_create1(EPOLL_CLOEXEC);
-    if (wakeEpoll >= 0) {
+    auto watchInputs = [&]() {   // every open device; one already watched is refused, which changes nothing
         for (int fd : mInputFds) {
             if (fd < 0) continue;
             struct epoll_event ev = {};
             ev.events = EPOLLIN | EPOLLWAKEUP;
             ev.data.fd = fd;
             epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, fd, &ev);
+        }
+    };
+    if (wakeEpoll >= 0) {
+        watchInputs();
+        // A controller that connects during the sleep is opened and watched too (below): docked, its
+        // button must wake the console.
+        if (mInotifyFd >= 0) {
+            struct epoll_event ev = {};
+            ev.events = EPOLLIN | EPOLLWAKEUP;
+            ev.data.fd = mInotifyFd;
+            epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, mInotifyFd, &ev);
         }
     } else {
         ALOGE("NanoMenu: epoll_create1 failed (errno %d) - wake may need extra presses", errno);
@@ -1464,6 +1479,7 @@ bool NanoMenu::enterDrmSleep() {
         ev.data.fd = ueventFd;
         epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, ueventFd, &ev);
     }
+    int64_t plugLookMs = android::uptimeMillis();
     while (asleep) {
         // Block on the input fds so the CPU can idle / suspend (a busy poll
         // would keep it awake and defeat the suspend). With PowerManager
@@ -1486,9 +1502,11 @@ bool NanoMenu::enterDrmSleep() {
             timeoutMs = (int)left;
         }
         if (timeoutMs < 0 || timeoutMs > 5000) timeoutMs = 5000;   // the dock look, at least this often
+        bool plugEvent = false;   // an input device came or went
         if (wakeEpoll >= 0) {
             struct epoll_event evs[16];
-            epoll_wait(wakeEpoll, evs, 16, timeoutMs);
+            const int got = epoll_wait(wakeEpoll, evs, 16, timeoutMs);
+            for (int i = 0; i < got; i++) plugEvent = plugEvent || evs[i].data.fd == mInotifyFd;
         } else {
             // Fallback if epoll setup failed: the legacy poll() wait (no
             // EPOLLWAKEUP, so the multi-press hazard above can recur).
@@ -1498,6 +1516,11 @@ bool NanoMenu::enterDrmSleep() {
                 if (fd >= 0 && nf < 16) { pfds[nf].fd = fd; pfds[nf].events = POLLIN; nf++; }
             }
             poll(pfds, nf, timeoutMs);
+        }
+        if (plugEvent || android::uptimeMillis() - plugLookMs >= 5000) {
+            plugLookMs = android::uptimeMillis();
+            checkInputHotplug();
+            if (wakeEpoll >= 0) watchInputs();
         }
         struct input_event wake;
         for (int wfd : mInputFds) {
@@ -1616,6 +1639,7 @@ bool NanoMenu::enterDrmSleep() {
     usleep(200000);
     { struct input_event d; for (int dfd : mInputFds) {
         while (read(dfd, &d, sizeof(d)) == sizeof(d)) { ssReleaseTaken(d); nanotrig::observe(dfd, d); } } }
+    inputDrained();   // a direction or button held as the sleep began may have been let go in it
     touchResync(-1, true);
     // Kernel resume re-enables the CRTCs with NO planes attached (rockchip
     // vop2 confirmed; every legacy page flip then EBUSYs forever and both
@@ -1651,7 +1675,8 @@ bool NanoMenu::enterDrmSleep() {
         bool reinjected = false;
         char ss[PROP_VALUE_MAX];
         for (;;) {
-            property_get("sys.screen.state", ss, "off");
+            // Never set: no framework here to wait for (Linux), and the panel is already back.
+            property_get("sys.screen.state", ss, "on");
             if (strcmp(ss, "on") == 0) {
                 ALOGI("NanoMenu: framework awake (screen on) after %lldms",
                       (long long)(android::uptimeMillis() - waitStart));
@@ -2002,9 +2027,20 @@ void NanoMenu::inputEventsLost(int fd) {
         }
     }
     if (mBackHeld && mBackFd == fd) mBackHeld = false;
+    // A keyboard unplugged with Shift down would leave every letter typed after it a capital.
+    if (mKbdShiftHeld) mKbdShiftHeld = keyHeld(KEY_LEFTSHIFT) || keyHeld(KEY_RIGHTSHIFT);
     // A lift lost with the queue must not hold a gesture: the panel is read once its queue is empty.
     if (mTouchPanels.count(fd) && std::find(mTouchResyncFds.begin(), mTouchResyncFds.end(), fd) == mTouchResyncFds.end())
         mTouchResyncFds.push_back(fd);
+}
+
+// Every device's queue was read and thrown away (the power press's wait, the sleep), and a release may
+// have been in it: a held direction must not go on scrolling, nor a press kept for later act now.
+void NanoMenu::inputDrained() {
+    for (int fd : mInputFds) inputEventsLost(fd);
+    mKeyReplay.clear();
+    mTouchPressAct = nullptr;
+    mSelectSearchArmed = false;
 }
 
 // A device sending touch events: whether it is a touchscreen (direct, or at least not a pointer or
@@ -4200,6 +4236,7 @@ void NanoMenu::pollInput() {
                             break;
                         }
                     }
+                    inputDrained();
                     if (powerHold) {
                         mPowerHoldMs = mPowerPressTime;   // still held at 7 s: shut down (powerHoldTick)
                         mPowerPressTime = 0;
@@ -4217,7 +4254,8 @@ void NanoMenu::pollInput() {
                     }
                     otaCancelCopy();   // an update package being copied can be picked again later
                     ALOGI("NanoMenu: power short press, sleeping");
-                    if (!enterDrmSleep()) return;
+                    enterDrmSleep();
+                    return;   // the sleep read every queue and may have opened or closed devices: this walk is over
                 }
                 continue;
             }
@@ -4237,7 +4275,8 @@ void NanoMenu::pollInput() {
                 } else if (ev.value != 0) {   // lid closed
                     otaCancelCopy();
                     ALOGI("NanoMenu: lid closed, sleeping");
-                    if (!enterDrmSleep()) return;
+                    enterDrmSleep();
+                    return;   // as above
                 }
                 continue;
             }
@@ -4251,7 +4290,8 @@ void NanoMenu::pollInput() {
                 case KEY_LEFT:  navRelease(NavDir::Left);  break;
                 case KEY_RIGHT: navRelease(NavDir::Right); break;
                 case BTN_SOUTH: if (mOskActive) oskARelease(); break;
-                case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: mKbdShiftHeld = false; break;
+                case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT:   // the other one may still be down
+                    mKbdShiftHeld = keyHeld(KEY_LEFTSHIFT) || keyHeld(KEY_RIGHTSHIFT); break;
                 case KEY_F10: case BTN_MODE:
                     if (!mAnbernicArmed) break;
                     mAnbernicArmed = false;
