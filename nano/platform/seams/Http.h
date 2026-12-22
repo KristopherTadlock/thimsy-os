@@ -214,6 +214,16 @@ inline std::string Response::header(const std::string& name) const {
     return std::string();
 }
 
+// A URL's scheme and host, for a log line: a URL the user typed may carry a user name, a password or
+// a token.
+inline std::string urlForLog(const std::string& url) {
+    const size_t s = url.find("://");
+    if (s == std::string::npos) return "?";
+    const std::string rest = url.substr(s + 3, url.find_first_of("/?#", s + 3) - (s + 3));
+    const size_t at = rest.rfind('@');
+    return url.substr(0, s + 3) + (at == std::string::npos ? rest : rest.substr(at + 1));
+}
+
 // Adds one header line (a raw line of the answer, CR LF stripped or not) to *headers: a status line
 // ("HTTP/1.1 200 OK", "ICY 200 OK") starts a new answer (the earlier one was a redirect or a 100)
 // and sets *httpCode; a blank line is ignored; "Name: value" is added with the value trimmed.
