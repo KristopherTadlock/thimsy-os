@@ -448,7 +448,12 @@ class CommittedRecipes(unittest.TestCase):
             self.assertNotIn(",", recipe.vars["THIMSY_FFMPEG_" + name], name)
         for dep in ("libdrm", "libudev"):
             self.assertIn(dep, recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
-        patch = recipe.vars["THIMSY_FFMPEG_PATCH"]
+        # CU-FIRST-IMAGE-9: not _PATCH, which takes no fuzz; the hook applies it.
+        self.assertNotIn("THIMSY_FFMPEG_PATCH", recipe.vars)
+        self.assertEqual(recipe.vars["THIMSY_FFMPEG_EXTRA_DOWNLOADS"], "$(THIMSY_FFMPEG_REQUEST_PATCH)")
+        self.assertIn("THIMSY_FFMPEG_POST_PATCH_HOOKS += THIMSY_FFMPEG_APPLY_REQUEST_PATCH", text)
+        self.assertRegex(text, r"\tpatch -d \$\(@D\) -p1 -F2 ")
+        patch = recipe.vars["THIMSY_FFMPEG_REQUEST_PATCH"]
         # The exact recorded commit, not any 40 hex digits: a patch from
         # another ROCKNIX commit is a different patch.
         self.assertEqual(patch, "https://raw.githubusercontent.com/ROCKNIX/distribution/"
@@ -458,11 +463,15 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("depends on !BR2_PACKAGE_FFMPEG", cfg)
         self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
         self.assertIn("config BR2_PACKAGE_THIMSY_FFMPEG_TOOLS", cfg)
-        # Pending until the first download names the tarball and the patch.
-        self.assertTrue([w for w in self.report.pending if w.startswith("thimsy-ffmpeg:")])
+        self.assertFalse([w for w in self.report.pending if w.startswith("thimsy-ffmpeg:")])
         hashes = (d / "thimsy-ffmpeg.hash").read_text(encoding="utf-8")
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
+
+    def test_spirv_cross_builds_outside_its_source_folder(self):
+        """CU-FIRST-IMAGE-9: its CMakeLists.txt stops an in-source build, Buildroot's default."""
+        v = lp.Recipe(LINUX / "package/spirv-cross/spirv-cross.mk").vars
+        self.assertEqual(v["SPIRV_CROSS_SUPPORTS_IN_SOURCE_BUILD"], "NO")
 
     def test_a_package_that_selects_bash_selects_its_visibility_symbol(self):
         # Buildroot's bash depends on BR2_PACKAGE_BUSYBOX_SHOW_OTHERS (package/bash/Config.in), which
