@@ -27,9 +27,8 @@
 //   monitor the flips stay off, as at the splash.
 // - releaseForChild, before a game's process starts: glFinish (as the parked home does before
 //   drmStop, so the GPU is not still drawing into the buffers drmStop frees), waits for the flip in
-//   flight, turns Nano's overlay (Cluster) planes off, keeps the install matrix and calls drmStop,
-//   which frees the ring, drops master and closes the fd, so the child opens card0 and becomes
-//   master itself.
+//   flight, keeps the install matrix and calls drmStop, which frees the ring, drops master and
+//   closes the fd, so the child opens card0 and becomes master itself.
 // - reacquire, after the child has exited: drmReacquireForHome reopens card0 and takes master
 //   (retrying while the child's file is still being closed), runs drmEarlySplash's full modeset,
 //   rebuilds the ring on the same EGL context and puts the matrix back; then the rotation again,
@@ -115,7 +114,6 @@ class Kms {
     virtual void readPanelFlips(bool onPanel) = 0;
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
-    virtual int disableOverlayPlanes() = 0;      // the Cluster planes Nano set up, off; how many
     virtual void rememberInstallMatrix() = 0;    // drmRememberInstallMatrix
     virtual void stop() = 0;                     // drmStop
     virtual bool takeBack(int timeoutMs) = 0;    // drmReacquireForHome(the current EGL display, ...)

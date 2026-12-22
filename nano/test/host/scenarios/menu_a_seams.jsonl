@@ -1,13 +1,10 @@
-# MENU-A (docs/linux/DECISIONS.md CU-MENU-A): the menus reach the system seams, not a shell. At start
-# Nano applies the persisted global performance mode (nanoRestorePerfClock, then
-# nanoApplyPerfClock), through platform/seams/PerfMode.h: the host's fake records "perf max"
-# (nano/platform/host/FakeSys.h) and no setclock script runs. A calibrating key left at 1 by a Nano
-# that ended with the Calibrate Analog Sticks wizard open is cleared at start (C-5a, CU-MENU-A-6).
+# MENU-A (docs/linux/DECISIONS.md CU-MENU-A): the menus reach the system seams, not a shell. A
+# calibrating key left at 1 by a Nano that ended with the Calibrate Analog Sticks wizard open is
+# cleared at start (C-5a, CU-MENU-A-6), and no setclock script runs. The PerfMode seam itself is played
+# by older_image_state.jsonl, the one start that applies a mode.
 # No key presses: nothing here depends on the XMB's layout.
-{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.performance_mode": "max", "sys.gammaos.gamepad.calibrating": "1"}}}
-{"expect": {"event": {"ev": "sys", "call": "perf max"}}, "within_ms": 30000, "note": "the persisted mode applied through the PerfMode seam"}
-{"expect_persist": {"key": "persist.gammaos.performance_mode", "equals": "max"}, "within_ms": 5000}
-{"expect_prop": {"key": "sys.gammaos.gamepad.calibrating", "equals": "0"}, "note": "the stale key cleared"}
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "sys.gammaos.gamepad.calibrating": "1"}}}
+{"expect_prop": {"key": "sys.gammaos.gamepad.calibrating", "equals": "0"}, "within_ms": 30000, "note": "the stale key cleared"}
 {"expect": {"present_count_at_least": 3}}
-{"expect_no_shell": ["/vendor/bin/setclock"], "note": "no vendor script: the seam's host side records the call"}
+{"expect_no_shell": ["/vendor/bin/setclock"], "note": "no vendor script"}
 {"quit": true, "within_ms": 10000}

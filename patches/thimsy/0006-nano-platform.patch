@@ -9825,7 +9825,7 @@ index 41e93d385af..f22557557d3 100644
 +on property:sys.gammaos.nano.adb_usb_pause=0
 +    setprop sys.usb.adb.disabled 0
 diff --git a/frameworks/base/cmds/gammaos-nano/main.cpp b/frameworks/base/cmds/gammaos-nano/main.cpp
-index 8e387db4282..ddee0282135 100644
+index 8e387db4282..ab6150566af 100644
 --- a/frameworks/base/cmds/gammaos-nano/main.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/main.cpp
 @@ -21,35 +21,23 @@
@@ -10818,18 +10818,22 @@ index 8e387db4282..ddee0282135 100644
      // GammaOS: single-instance handover. In overlay_home mode the SF overlay
      // becomes the home the moment anything is launched after cold boot, and the
      // DRM-home service is oneshot+disabled - so if this non-overlay instance
-@@ -1048,9 +142,7 @@ int main(int argc, char** argv) {
+@@ -1047,12 +141,9 @@ int main(int argc, char** argv) {
+     // sys.gammaos.nano.drop_input, breaking the overlay's app isolation. Exit
      // before any setup; oneshot keeps us down so only the overlay remains. The
      // cold-boot home (app_launched=0, show_overlay=0) and the in-process
-     // QR/force_drm fast path (where this instance legitimately renders the game)
+-    // QR/force_drm fast path (where this instance legitimately renders the game)
 -    // are excluded, so the real cold-boot launcher still runs. A drastic-nano
 -    // relaunch (auto_relaunch) is handled above, so it is never mistaken for a
 -    // stray here.
++    // Quick Resume path (where this instance legitimately renders the game)
 +    // are excluded, so the real cold-boot launcher still runs.
      if (property_get_bool("persist.gammaos.nano.overlay_home", false) &&
-         !property_get_bool("sys.gammaos.nano.force_drm", false) &&
+-        !property_get_bool("sys.gammaos.nano.force_drm", false) &&
          !property_get_bool("persist.gammaos.nano.qr_prepared", false) &&
-@@ -1060,8 +152,8 @@ int main(int argc, char** argv) {
+         (property_get_bool("sys.gammaos.nano.app_launched", false) ||
+          property_get_bool("sys.gammaos.nano.show_overlay", false))) {
+@@ -1060,8 +151,8 @@ int main(int argc, char** argv) {
          // (or has run this boot, so the rc respawn rule brings it back). After a
          // DRM-direct session the overlay never ran: nothing else will ever paint
          // the panel, so exiting here leaves the user on the last game frame with
@@ -10840,7 +10844,7 @@ index 8e387db4282..ddee0282135 100644
          // carry on as the DRM home.
          const bool appUp = property_get_bool("sys.gammaos.nano.app_launched", false);
          char svc[PROPERTY_VALUE_MAX] = {};
-@@ -1078,6 +170,7 @@ int main(int argc, char** argv) {
+@@ -1078,6 +169,7 @@ int main(int argc, char** argv) {
                "is up - stale flag, clearing it and running as the DRM home", svc);
          property_set("sys.gammaos.nano.show_overlay", "0");
          property_set("sys.gammaos.nano.overlay_wallpaper", "0");
@@ -10848,7 +10852,7 @@ index 8e387db4282..ddee0282135 100644
      }
  
      // Grab DRM master early on non-Qualcomm SoCs to beat HWC.
-@@ -1166,48 +259,7 @@ int main(int argc, char** argv) {
+@@ -1166,48 +258,7 @@ int main(int argc, char** argv) {
          }
      }
  
@@ -12221,10 +12225,10 @@ index 00000000000..1a5c143369c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp
 new file mode 100644
-index 00000000000..597011324f7
+index 00000000000..9e24d50d62c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,100 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -12280,19 +12284,12 @@ index 00000000000..597011324f7
 +        {
 +            char bootDone[PROPERTY_VALUE_MAX] = {};
 +            property_get("sys.boot_completed", bootDone, "0");
-+            // force_drm=1 re-grabs DRM master post-boot for a home restart.
-+            char forceDrm[PROPERTY_VALUE_MAX] = {};
-+            property_get("sys.gammaos.nano.force_drm", forceDrm, "0");
 +            // Overlay mode never grabs DRM master: it coexists with SurfaceFlinger
 +            // and the running app as a translucent layer. Force the SF path.
 +            if (mOverlayMode || nanoForceSfPath()) {
 +                ALOGI("NanoMenu: %s, skipping DRM splash (SF path)",
 +                      mOverlayMode ? "overlay mode" : "force-SF home");
-+            } else if (strcmp(bootDone, "1") != 0 || strcmp(forceDrm, "1") == 0) {
-+                if (strcmp(forceDrm, "1") == 0) {
-+                    ALOGW("NanoMenu: force_drm=1, grabbing DRM master "
-+                          "post-boot (force_drm)");
-+                }
++            } else if (strcmp(bootDone, "1") != 0) {
 +                drmEarlySplash(earlyDrmFd);
 +                earlyDrmFd = -1;
 +            } else {

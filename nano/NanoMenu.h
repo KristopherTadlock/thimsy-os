@@ -3061,7 +3061,7 @@ private:
     int     mBootScreenStatusRect[4] = {0, 0, 0, 0};
     std::string mBootScreenStatus;
     bool    mBootScreenHolding = false;   // this frame it only waits for the startup sound: no home under it
-    void bootScreenArm(bool quickResume);
+    void bootScreenArm();
     void bootScreenFrameStart();
     bool bootScreenDefersHome() const;
     std::string bootScreenStatus() const;

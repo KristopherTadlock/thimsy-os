@@ -64,25 +64,6 @@ struct DrmDisplay {
     DrmBuffer buffers[2];  // double buffer
     int activeBuffer;       // index currently being displayed
     struct drm_mode_modeinfo mode;
-    // Cached primary plane + its FB_ID property, for the low-latency atomic
-    // dual-CRTC flip (drmAtomicDualFlip). 0 until lazily discovered.
-    uint32_t planeId = 0;
-    uint32_t fbIdProp = 0;
-    // AFBC + Cluster low-latency dual-DSI sync path (rk356x). When sDrmAfbcMode
-    // the flip drives an AFBC-capable Cluster plane -- which, unlike the Smart
-    // plane, does NOT carry the per-VP output-pipeline offset that desyncs the
-    // two DSI panels -- instead of the Smart primary. All 0 until discovered by
-    // drmEnsureClusterPlane; clConfigured latches after the one-time full
-    // geometry commit (subsequent flips only touch FB_ID).
-    uint32_t clPlaneId = 0;       // Cluster (AFBC) plane bound to this crtc
-    uint32_t clFbIdProp = 0;
-    uint32_t clCrtcIdProp = 0;
-    uint32_t clCrtcXProp = 0, clCrtcYProp = 0, clCrtcWProp = 0, clCrtcHProp = 0;
-    uint32_t clSrcXProp = 0, clSrcYProp = 0, clSrcWProp = 0, clSrcHProp = 0;
-    uint32_t clBlendProp = 0, clAlphaProp = 0; uint64_t clBlendNone = 0;
-    uint32_t clInFenceProp = 0;
-    uint32_t smartCrtcIdProp = 0; // Smart primary CRTC_ID prop (to disable it)
-    bool     clConfigured = false;
 };
 
 struct AhbRenderTarget {
@@ -128,7 +109,7 @@ typedef EGLint (EGLAPIENTRYP PFNEGLDUPNATIVEFENCEFDANDROIDPROC_LOCAL)(EGLDisplay
 // ---------------------------------------------------------------------------
 
 // Ring depth. Normally three slots are sufficient: render into N, fence in
-// N-1, scanout in N-2. Frame-sync mode (sDrmFrameSync) delays the
+// N-1, scanout in N-2. Frame sync (drmFlipRingSlot) delays the
 // SECONDARY flip by one extra vblank so its logical content matches
 // what the primary is showing at the same wall-clock moment. The
 // existing flip order (secondary first, primary last) biases primary
@@ -174,25 +155,6 @@ extern bool sDrmYFlipForPrime;
 extern bool sDrmFlipH;
 extern bool sDrmFlipV;
 extern bool sDrmVblankBroken;
-// When true, delay the primary display's page flip by one refresh so it
-// matches the secondary display's inherent 1-frame lag on dual-DSI
-// setups that cannot be phase-locked (RK3568 VOP2: VP0/VP1 each run
-// their own free-running clock; no kernel-level sync is exposed to
-// userspace for independent content). Both panels end up 1 frame
-// behind render time but stay visually synchronized with each other.
-// Off by default -- adds 1 frame of input lag to the primary panel.
-extern bool sDrmFrameSync;
-// Low Latency Mode: when true, the AHB ring presents the previous
-// frame (age 1) instead of the frame-before-that (age 2), removing ~one refresh
-// (~16.7 ms) of input-to-photon latency at the cost of pipeline slack (the AHB
-// fence wait can block under heavy GPU load). Read live in the render loop's
-// present step. Inter-screen sync is handled by the kernel (rockchip,sync-vp-mask
-// on the RG DS), so this is a pure latency-vs-throughput trade. Off by default.
-extern bool sDrmLowLatency;
-extern bool sDrmAfbcMode;
-extern bool sDrmAfbcClient;      // a combined-buffer client opts into the AFBC path before setupDisplay()
-extern int64_t sDrmLastVblankUs;
-extern uint32_t sDrmSeamRotCrtc;
 extern int sDrmSecondaryRotDeg;      // physical mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
 extern int sDrmVp1DisplayIdx;
 extern bool sDrmPrimaryTurned;       // nano home: the primary ring scans the turned (port 1) panel
@@ -207,7 +169,6 @@ void drmResolveTurnedTargets(int idx);
 // SF path SurfaceFlinger composes it under every projection; the DRM-direct path
 // has no SurfaceFlinger, so the DRM-direct renderer applies it to that VOP port here.
 int drmPanelMountRotationDeg(int port);
-extern uint32_t sDrmAfbcHalfH;
 extern int sPendingFlipEvents;
 extern uint32_t sCrtcIds[kMaxCrtcTrack];
 extern int sCrtcPending[kMaxCrtcTrack];
@@ -315,10 +276,6 @@ void drmEarlySplash(int existingFd = -1);
 // where libEGL needs SurfaceFlinger binder to return a usable EGL config) so
 // that the SF window-surface fallback path can take over without leaking master.
 void drmReleaseEarly();
-double drmProbePrimaryRefreshHz();
-int64_t drmLastGpuDoneUs();
-bool drmDeferDrainActive();
-void drmSetPacerLocked(bool locked);   // presenter tells the flip path whether the vblank lock is engaged   // AFBC deferred flip drain in effect (presenter must not drain itself)
 bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
                         AhbRenderTarget* target, const char* label);
 void drmSetupZeroCopy(EGLDisplay eglDpy);
@@ -329,10 +286,6 @@ void blitAhbToDrmBuffer(const void* ahbPtr, uint32_t ahbStride,
                          uint32_t dstW, uint32_t dstH,
                          int blitRotation);
 void drmFlipRingSlot(int idx, bool skipNonPrimary = false);
-// True when the slot's GPU fence has signalled (or there is no fence): a
-// zero-timeout probe, so a caller can present an older slot instead of
-// blocking on this one.
-bool drmSlotFenceReady(int idx);
 void drmFlipAll();
 bool drmAnyCrtcPending();
 void drmDrainPageFlipEvents();

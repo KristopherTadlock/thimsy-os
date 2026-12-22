@@ -44,7 +44,7 @@
     "total": 75
   },
   "android_includes": {
-    "total": 103
+    "total": 99
   },
   "android_paths": {
     "/config": 13,
@@ -59,7 +59,6 @@
     "lcd-backlight": 3,
     "panel0-backlight": 1,
     "rfkill0": 1,
-    "rk356x": 1,
     "route-dsi": 1,
     "sc98": 2,
     "sc99": 2,

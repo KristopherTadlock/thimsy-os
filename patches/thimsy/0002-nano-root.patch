@@ -34491,10 +34491,10 @@ index e7eb3c14744..05ffbc7b30e 100644
  void nanoDirectShutdown   ();             // stop everything, close the PCM, let the worker exit
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 new file mode 100644
-index 00000000000..4206c8ba656
+index 00000000000..a321cda29ea
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,184 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34545,14 +34545,12 @@ index 00000000000..4206c8ba656
 +    return art;
 +}
 +
-+// Cold boot only: not a restart after an app (boot completed, or the DRM hand-back), not the
-+// Quick Resume path, and only in the home process.
-+void NanoMenu::bootScreenArm(bool quickResume) {
-+    if (mOverlayMode || quickResume) return;
-+    char bc[PROPERTY_VALUE_MAX] = {}, fd[PROPERTY_VALUE_MAX] = {};
++// Cold boot only: not a restart after an app (boot completed), and only in the home process.
++void NanoMenu::bootScreenArm() {
++    if (mOverlayMode) return;
++    char bc[PROPERTY_VALUE_MAX] = {};
 +    property_get("sys.boot_completed", bc, "0");
-+    property_get("sys.gammaos.nano.force_drm", fd, "0");
-+    if (strcmp(bc, "1") == 0 || strcmp(fd, "1") == 0) return;
++    if (strcmp(bc, "1") == 0) return;
 +    mBootScreenActive = true;
 +    mBootScreenFrames = 0;
 +    mBootScreenReadyFrames = 0;

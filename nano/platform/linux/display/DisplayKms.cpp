@@ -226,24 +226,6 @@ class DrmKms : public Kms {
 
     void waitForFlips() override { android::drmDrainPageFlipEvents(); }
 
-    int disableOverlayPlanes() override {
-        // The planes Nano adds over a CRTC's primary are the Cluster (AFBC) ones of sDrmAfbcMode.
-        // drmStop() then clears sDrmDisplays, and the re-splash sets them up again.
-        int n = 0;
-        for (const android::DrmDisplay& d : android::sDrmDisplays) {
-            if (d.clPlaneId == 0 || !d.clConfigured || android::sDrmFd < 0) continue;
-            struct drm_mode_set_plane sp;
-            memset(&sp, 0, sizeof(sp));
-            sp.plane_id = d.clPlaneId;  // fb_id 0: the plane is turned off
-            if (ioctl(android::sDrmFd, DRM_IOCTL_MODE_SETPLANE, &sp) == 0) {
-                n++;
-            } else {
-                ALOGW("could not turn Cluster plane %u off: %s", d.clPlaneId, strerror(errno));
-            }
-        }
-        return n;
-    }
-
     void rememberInstallMatrix() override { android::drmRememberInstallMatrix(); }
 
     void stop() override { android::drmStop(); }

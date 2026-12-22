@@ -48,14 +48,12 @@ static nanoboot::Art bootArt() {
     return art;
 }
 
-// Cold boot only: not a restart after an app (boot completed, or the DRM hand-back), not the
-// Quick Resume path, and only in the home process.
-void NanoMenu::bootScreenArm(bool quickResume) {
-    if (mOverlayMode || quickResume) return;
-    char bc[PROPERTY_VALUE_MAX] = {}, fd[PROPERTY_VALUE_MAX] = {};
+// Cold boot only: not a restart after an app (boot completed), and only in the home process.
+void NanoMenu::bootScreenArm() {
+    if (mOverlayMode) return;
+    char bc[PROPERTY_VALUE_MAX] = {};
     property_get("sys.boot_completed", bc, "0");
-    property_get("sys.gammaos.nano.force_drm", fd, "0");
-    if (strcmp(bc, "1") == 0 || strcmp(fd, "1") == 0) return;
+    if (strcmp(bc, "1") == 0) return;
     mBootScreenActive = true;
     mBootScreenFrames = 0;
     mBootScreenReadyFrames = 0;

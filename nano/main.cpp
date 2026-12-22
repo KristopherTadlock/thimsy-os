@@ -141,10 +141,9 @@ int main(int argc, char** argv) {
     // sys.gammaos.nano.drop_input, breaking the overlay's app isolation. Exit
     // before any setup; oneshot keeps us down so only the overlay remains. The
     // cold-boot home (app_launched=0, show_overlay=0) and the in-process
-    // QR/force_drm fast path (where this instance legitimately renders the game)
+    // Quick Resume path (where this instance legitimately renders the game)
     // are excluded, so the real cold-boot launcher still runs.
     if (property_get_bool("persist.gammaos.nano.overlay_home", false) &&
-        !property_get_bool("sys.gammaos.nano.force_drm", false) &&
         !property_get_bool("persist.gammaos.nano.qr_prepared", false) &&
         (property_get_bool("sys.gammaos.nano.app_launched", false) ||
          property_get_bool("sys.gammaos.nano.show_overlay", false))) {

@@ -1614,7 +1614,7 @@ bool NanoMenu::threadLoop() {
             "persist.gammaos.nano.ps3xmb.controlcenter", false);
     ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
           mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
-    bootScreenArm(false);   // a cold boot: the boot screen until the home can draw
+    bootScreenArm();   // a cold boot: the boot screen until the home can draw
     // Re-read wallpaper effect (constructor ran before persist props loaded)
     {
         char wallpaper[PROPERTY_VALUE_MAX] = {};
@@ -1677,8 +1677,7 @@ bool NanoMenu::threadLoop() {
         }
         // GammaOS: mEffectTime is derived from CLOCK_BOOTTIME per frame in
         // the main loop, so the wallpaper hue cycle advances continuously
-        // across nano restarts (returning from an SF/HWC app, force_drm
-        // relaunch, etc.) instead of snapping back to a stale persisted
+        // across nano restarts (returning from an SF/HWC app, etc.) instead of snapping back to a stale persisted
         // value. Still honour an explicit sys-prop override if something
         // set one (diagnostic/test knob only).
         std::string colorPhase = android::base::GetProperty(
@@ -3428,8 +3427,7 @@ bool NanoMenu::threadLoop() {
         }
         // GammaOS: Drive mEffectTime from CLOCK_BOOTTIME so the XMB hue
         // phase and all wallpaper animations advance continuously across
-        // nano process restarts (exiting an SF/HWC app, force_drm
-        // relaunch, etc.). Previously we incremented per-frame and relied
+        // nano process restarts (exiting an SF/HWC app, etc.). Previously we incremented per-frame and relied
         // on persist.gammaos.nano.xmb_color_phase to survive restarts,
         // but that property is only written on XMB game launch — nano can
         // restart via several other paths in which case the restored

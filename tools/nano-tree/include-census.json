@@ -832,11 +832,7 @@
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
     "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/android/hardware_buffer.h",
-    "stub:compat/stubs/include/cutils/native_handle.h",
-    "stub:compat/stubs/include/ui/GraphicBufferMapper.h",
-    "stub:compat/stubs/include/ui/GraphicTypes.h",
-    "stub:compat/stubs/include/vndk/hardware_buffer.h"
+    "stub:compat/stubs/include/android/hardware_buffer.h"
    ],
    "conditional": [
     "arch:arm_neon.h"
@@ -869,8 +865,6 @@
     "shim:compat/include/utils/Timers.h",
     "stub:compat/stubs/include/android/hardware_buffer.h",
     "stub:compat/stubs/include/cutils/native_handle.h",
-    "stub:compat/stubs/include/ui/GraphicBufferMapper.h",
-    "stub:compat/stubs/include/ui/GraphicTypes.h",
     "stub:compat/stubs/include/vndk/hardware_buffer.h"
    ]
   },
@@ -7392,11 +7386,7 @@
      "drm_mode.h"
     ],
     "stub": [
-     "android/hardware_buffer.h",
-     "cutils/native_handle.h",
-     "ui/GraphicBufferMapper.h",
-     "ui/GraphicTypes.h",
-     "vndk/hardware_buffer.h"
+     "android/hardware_buffer.h"
     ]
    }
   },
@@ -7421,8 +7411,6 @@
     "stub": [
      "android/hardware_buffer.h",
      "cutils/native_handle.h",
-     "ui/GraphicBufferMapper.h",
-     "ui/GraphicTypes.h",
      "vndk/hardware_buffer.h"
     ]
    }
