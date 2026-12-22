@@ -10499,10 +10499,10 @@ index 00000000000..f1bd184cf13
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..07aad5f74ed
+index 00000000000..d0c3060f535
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,128 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10615,6 +10615,7 @@ index 00000000000..07aad5f74ed
 +        case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
 +        case Cap::ControlCenter:       // the overlay on the second panel's surface
 +        case Cap::AppOrientation:      // WindowManagerService reads force_orientation
++        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
 +            return true;
 +        case Cap::Count:
 +            return false;
@@ -10954,6 +10955,27 @@ index 00000000000..a7eae60db87
 +}
 +
 +}  // namespace controlcenter
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp
+new file mode 100644
+index 00000000000..f3cfb684cfa
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp
+@@ -0,0 +1,15 @@
++// Copyright (C) 2026 The Thimsy OS Project
++// SPDX-License-Identifier: Apache-2.0
++//
++// Android's debugging credential rule (platform/seams/Debug.h; parity-14):
++// adbd's per-computer question is the authorization, so Nano asks nothing.
++#include "platform/seams/Debug.h"
++
++namespace nanoseam {
++namespace debug {
++bool passwordSet() { return true; }
++bool setPassword(const std::string&) { return false; }
++const char* helpText(const char*) { return nullptr; }
++void setPasswordSetForTest(bool) {}
++}  // namespace debug
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
 new file mode 100644
@@ -17415,6 +17437,54 @@ index 00000000000..d36e5e03dc2
 +void screenshot();
 +
 +}  // namespace controlcenter
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h
+new file mode 100644
+index 00000000000..d1a66c89446
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// USB / Wireless Debugging's credential rule (parity-14; FEATURE-GAPS S-21; NanoDebugGate.h).
++// On Android adbd asks per computer and per network and Nano asks nothing, so passwordSet() is
++// true and setPassword() is never called. On Linux both switches are SSH and refuse to turn on
++// while root's password is still the public default and no authorized key exists:
++//   - passwordSet() reads the session's answer (sys.thimsy.ssh.credential) without waiting; unset
++//     reads as no, so a switch stays off. Any thread.
++//   - setPassword() hands the keyboard's text to the session, which sets it as root through
++//     thimsy-ssh-passwd (Nano runs as nano and cannot write root's hash): a new 0600 file in
++//     Nano's own folder, then debug:set-password:<nonce>, waited on. Only the hash is kept; the
++//     text never reaches the store or a command line. Blocks: a worker thread only.
++//   - helpText() is the row's own description where it differs from Android's adb text, else
++//     nullptr.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace debug {
++
++bool passwordSet();
++bool setPassword(const std::string& text);
++const char* helpText(const char* label);   // "USB Debugging" / "Wireless Debugging", or nullptr
++void setPasswordSetForTest(bool on);       // the host's switch; a no-op elsewhere
++
++}  // namespace debug
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644

@@ -69,6 +69,7 @@
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
+#include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoCloseLabel.h"  // nanoclose::LiveFacts, closeLiveFacts's answer
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
@@ -782,6 +783,19 @@ private:
     // Wireless Debugging: true (and the notice is shown) when the switch may not turn on because no
     // Wi-Fi network is joined. KEY is the setting's key, VAL the value about to be written.
     bool adbWifiRefused(const char* key, const std::string& val);
+    // USB / Wireless Debugging's credential rule (parity-14; NanoDebugGate.h): turning either on
+    // with no password or key of the user's own opens the keyboard to set one, and APPLY (the
+    // switch's write) runs on the menu thread only once a worker has set it (debugGateTick). True
+    // when the gate took the toggle (nothing is written now). When it lets the write go, it first
+    // says that a copy in progress stops if USB Debugging changes during one (OLDVAL to VAL).
+    bool debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
+                             std::function<void()> apply);
+    // Each frame (one atomic load while no password is being set): the held write, or the notice
+    // that the password was not set.
+    void debugGateTick();
+    // The notice that USB Debugging's change stops a copy in progress (nanodebug::stopsTransfer).
+    void debugTransferNotice(const std::string& key, const std::string& oldVal, const std::string& newVal);
+    nanodebug::Gate mDebugGate;
     void forgetWifiNetwork(int savedNetId);
     // Manage dialog for an already-saved network: Connect / Change Password /
     // Forget (Disconnect when connected). Opened from handleWifiScreenSelect

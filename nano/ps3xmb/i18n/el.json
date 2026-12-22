@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "Κλίση Nunchuk (πίσω)",
  "Nunchuk tilt left": "Κλίση Nunchuk (αριστερά)",
  "Nunchuk tilt right": "Κλίση Nunchuk (δεξιά)",
- "It is still running.": "Εξακολουθεί να εκτελείται."
+ "It is still running.": "Εξακολουθεί να εκτελείται.",
+ "Set an SSH password for root": "Ορίστε κωδικό SSH για τον root",
+ "The password was not set; debugging stays off": "Ο κωδικός δεν ορίστηκε· ο εντοπισμός σφαλμάτων παραμένει ανενεργός",
+ "Setting the password...": "Ορισμός κωδικού...",
+ "File transfer restarts: the copy in progress stops": "Η μεταφορά αρχείων επανεκκινείται: η αντιγραφή σε εξέλιξη διακόπτεται",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω του καλωδίου USB.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε."
 }

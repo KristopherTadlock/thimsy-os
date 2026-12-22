@@ -766,6 +766,7 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoConfirm.h",
+    "nano:NanoDebugGate.h",
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
@@ -1382,6 +1383,7 @@
     "nano:NanoVideo.h",
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/Clock.h",
+    "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
@@ -1571,6 +1573,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
     "nano:NanoSysInfo.h",
+    "nano:platform/seams/Debug.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/WifiConfig.h",
     "shim:compat/include/cutils/properties.h",
@@ -2475,6 +2478,11 @@
     "stub:compat/stubs/include/gui/SurfaceComposerClient.h"
    ]
   },
+  "platform/firmware/Debug.cpp": {
+   "includes": [
+    "nano:platform/seams/Debug.h"
+   ]
+  },
   "platform/firmware/DeviceInfo.cpp": {
    "includes": [
     "nano:platform/seams/DeviceInfo.h",
@@ -2870,6 +2878,11 @@
    "includes": [
     "nano:platform/host/FakeSys.h",
     "nano:platform/seams/ControlCenter.h"
+   ]
+  },
+  "platform/host/Debug.cpp": {
+   "includes": [
+    "nano:platform/seams/Debug.h"
    ]
   },
   "platform/host/DeviceInfo.cpp": {
@@ -3428,6 +3441,14 @@
     "optional:controlkeys.d/powerlong.inc"
    ]
   },
+  "platform/linux/Debug.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/Debug.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/DeviceInfo.cpp": {
    "includes": [
     "libthimsy:thimsy/json.h",
@@ -3811,6 +3832,7 @@
     "nano:platform/linux/settings.d/sounds.inc",
     "nano:platform/linux/settings.d/sys.inc",
     "nano:platform/linux/settings.d/touchviz.inc",
+    "nano:platform/linux/settings.d/usb.inc",
     "optional:settings.d/actions.inc",
     "optional:settings.d/bfi.inc",
     "optional:settings.d/chords.inc",
@@ -3821,7 +3843,6 @@
     "optional:settings.d/pspclock.inc",
     "optional:settings.d/rescue.inc",
     "optional:settings.d/router.inc",
-    "optional:settings.d/usb.inc",
     "optional:settings.d/xform.inc"
    ]
   },
@@ -4435,6 +4456,15 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/debug_seam_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:SysSeams.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/Debug.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/deviceinfo_test.cpp": {
    "includes": [
     "missing:DeviceInfo.h",
@@ -4835,6 +4865,14 @@
    ]
   },
   "platform/linux/tests/settings_touchviz_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_usb_test.cpp": {
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
@@ -6092,6 +6130,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoBitmapFont.h",
     "nano:NanoCpuRaster.h"
+   ]
+  },
+  "test/unit/NanoDebugGate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDebugGate.h"
    ]
   },
   "test/unit/NanoDeviceKeys_test.cpp": {
@@ -9350,6 +9394,12 @@
     ]
    }
   },
+  "platform/firmware/Debug.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/DeviceInfo.cpp": {
    "modules": [
     "gammaos-nano"
@@ -10091,6 +10141,12 @@
    "needs": {}
   },
   "test/unit/NanoCpuRaster_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDebugGate_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -10839,6 +10895,7 @@
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ControlCenter.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Debug.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/DeviceInfo.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Dock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

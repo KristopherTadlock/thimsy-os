@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "双节棍倾斜 (后)",
  "Nunchuk tilt left": "双节棍倾斜 (左)",
  "Nunchuk tilt right": "双节棍倾斜 (右)",
- "It is still running.": "仍在运行。"
+ "It is still running.": "仍在运行。",
+ "Set an SSH password for root": "为 root 设置 SSH 密码",
+ "The password was not set; debugging stays off": "未设置密码；调试保持关闭",
+ "Setting the password...": "正在设置密码...",
+ "File transfer restarts: the copy in progress stops": "文件传输将重新开始：正在进行的复制会停止",
+ "Log in over SSH with the password or key you set, through the USB cable.": "使用您设置的密码或密钥，通过 USB 线缆以 SSH 登录。",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。"
 }

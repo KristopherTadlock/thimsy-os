@@ -211,11 +211,12 @@ TEST_F(SysTest, PerformanceFollowsTheHookAndBatterySaverIsHidden) {
     EXPECT_EQ(prop("low_power"), "<unset>");   // nothing kept under Android's name
 }
 
-// W40-C9, the owner's Linux settings split, as parity-13 amended it: the animation scales,
-// Battery Saver, Do Not Disturb, Location and Deep Sleep Mode are Android's alone, so their rows
-// stay hidden on Linux even with every marker near them installed. Stay Awake, Show Touches and
-// Pointer Location moved to DeveloperOptionsRows (parity-13); adb_enabled/adb_wifi_enabled stay
-// until parity-14.
+// W40-C9, the owner's Linux settings split, as parity-13 and parity-14 amended it: the animation
+// scales, Battery Saver, Do Not Disturb, Location and Deep Sleep Mode are Android's alone, so their
+// rows stay hidden on Linux even with every marker the features near them install (touch-viz,
+// usb-debugging, stay-awake) and the family hook's profiles. Stay Awake, Show Touches and Pointer
+// Location are DeveloperOptionsRows' (parity-13), USB and Wireless Debugging settings_usb_test's
+// (parity-14).
 TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
     for (const char* m : {"touch-viz", "usb-debugging", "stay-awake", "screen-saver"}) {
         ASSERT_TRUE(touch(features + "/" + m));
@@ -226,8 +227,6 @@ TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
     for (const Row& r : {Row{SettingSource::kGlobal, "transition_animation_scale"},
                          Row{SettingSource::kGlobal, "window_animation_scale"},
                          Row{SettingSource::kGlobal, "animator_duration_scale"},
-                         Row{SettingSource::kGlobal, "adb_enabled"},
-                         Row{SettingSource::kGlobal, "adb_wifi_enabled"},
                          Row{SettingSource::kGlobal, "low_power"},
                          Row{SettingSource::kGlobal, "zen_mode"},
                          Row{SettingSource::kSecure, "location_mode"},

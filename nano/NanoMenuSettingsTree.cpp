@@ -1210,6 +1210,15 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
         mDisplayDirty = true;
         return;
     }
+    // The held write is this toggle again, once the password is set: the same row, if the tree
+    // still has it there.
+    if (debugCredentialGate(n.key.c_str(), cur, newVal, [this, nodeIdx, key = n.key] {
+            if (nodeIdx < (int)mSettingsNodes.size() && mSettingsNodes[nodeIdx].key == key)
+                settingsToggleValue(nodeIdx);
+        })) {
+        mDisplayDirty = true;
+        return;
+    }
     // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
     // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
     if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);

@@ -2716,10 +2716,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..c527dceeea0
+index 00000000000..35f3eae9ab4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1098 @@
+@@ -0,0 +1,1099 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3507,6 +3507,7 @@ index 00000000000..c527dceeea0
 +    // Linux: the app-orientation marker, installed by the package that turns the output (parity
 +    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
 +    AppOrientation,
++    WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
 +    Count                // not a capability: how many there are
 +};
 +

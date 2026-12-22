@@ -100,6 +100,8 @@ class UsbModule : public Module {
     std::vector<usb::Drive> drives_;                   // volumes.json's mounted drives, as last read
     int exitFd_ = -1;                                  // the adopted responder's pidfd
     std::string kept_;                                 // what writeKept wrote last
+    bool debug_ = false;                               // USB Debugging (persist.thimsy.usb.debug)
+    bool debugLinkUp_ = false;                         // usb0 + udhcpd are up
     bool noExtconLogged_ = false;
     bool retryable_ = false;      // unsupported for a reason that can change (no UDC yet, prepare)
     std::string unsupportedWhy_;  // the last reason logged, so a retry does not repeat it

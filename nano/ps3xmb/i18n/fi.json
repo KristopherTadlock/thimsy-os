@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "Nunchukin kallistus (taakse)",
  "Nunchuk tilt left": "Nunchukin kallistus (vasemmalle)",
  "Nunchuk tilt right": "Nunchukin kallistus (oikealle)",
- "It is still running.": "Se on yhä käynnissä."
+ "It is still running.": "Se on yhä käynnissä.",
+ "Set an SSH password for root": "Aseta SSH-salasana root-käyttäjälle",
+ "The password was not set; debugging stays off": "Salasanaa ei asetettu; virheenkorjaus pysyy pois päältä",
+ "Setting the password...": "Asetetaan salasanaa...",
+ "File transfer restarts: the copy in progress stops": "Tiedostonsiirto käynnistyy uudelleen: käynnissä oleva kopiointi keskeytyy",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella USB-kaapelin kautta.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa."
 }

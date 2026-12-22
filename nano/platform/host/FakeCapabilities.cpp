@@ -124,6 +124,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::SecondScreenApps: return "SecondScreenApps";
     case Cap::ControlCenter: return "ControlCenter";
     case Cap::AppOrientation: return "AppOrientation";
+    case Cap::WirelessDebugging: return "WirelessDebugging";
     case Cap::Count: return "";
     }
     return "";

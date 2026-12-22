@@ -582,7 +582,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `RebootAndroid` | never | no Android home |
 | `OtaUpdate` | marker `ota-update` | UPDATER: thimsy-update (OA-16) |
 | `Mtp` | runtime key `sys.thimsy.usb.supported` | MTP-A: the session's USB gadget |
-| `TypecRole` | runtime key `sys.thimsy.usb.typec` | TYPEC: a Type-C port whose role the session sets |
+| `TypecRole` | runtime key `sys.thimsy.usb.typec` | Recorded exception on the ARC; no writer of the role keys until a device with a Type-C controller (parity-14) |
 | `MediaPlayback` | define `NANO_FEATURE_MEDIA` | MEDIA-CORE: NANO_WITH_MEDIA (OA-24) |
 | `CpuProfiles` | hook action `perf-max` | SESSION-SYS: the family hook's perf-<mode> actions |
 | `Dnd` | never | no notification service |
@@ -619,8 +619,9 @@ A derived key is written only when the block yields it; a block that is absent w
 | `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output (the common overlay's marker; thimsy-session reads the key; CU-AUDIO-BT-6) |
 | `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
 | `RefreshLock` | marker `refresh-lock` | PLANE-DISPLAY installs it with the hook's half; Nano's half is DISPLAY-2's (CU-DISPLAY-2-9) |
-| `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
-| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | MTP-B: the controller's role switch |
+| `UsbDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.usb.supported` | DEBUG: SSH over the gadget's NCM link (parity-14, CU-PARITY-14) |
+| `WirelessDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.net.wifi` | DEBUG: SSH over Wi-Fi on an allowed network (parity-14) |
+| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | Recorded exception on the ARC (fixed role, no Type-C controller); contract for a later device in linux/docs/session.md (parity-14) |
 | `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` (thimsy-nano) | TOUCH-VIZ: Nano draws Show Touches / Pointer Location (parity-13), where device.json's `touch.present` is true |
 | `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |
 | `StayAwake` | marker `stay-awake` (thimsy-nano) | IDLE: Nano's idle timer holds while charging (parity-13) |
@@ -1040,7 +1041,7 @@ Buildroot reads one defconfig per tree. Thimsy keeps fragments as the source and
 
 `targets.json`: `thimsy_v8_0` = common + tier-v8_0 + userland + bluetooth + gpu-panfrost + gpu-swrast + apps-alpha + dev; `thimsy_v8_2` = common + tier-v8_2 + userland + gpu-panfrost + apps-alpha + dev (no bluetooth while no card is built from it); `thimsy_v8_0_release` and `thimsy_v8_2_release` = the same with `release` instead of `dev`, marked `"publish": true`; `thimsy_rk3566_hw` = common + hw-common + hw-rk3566 + `generated/rk3566/defconfig.fragment`; `thimsy_qemu_aarch64_hw` = common + hw-common + hw-qemu-aarch64. `build.sh --publish` refuses a target that is not marked for publishing, and decision 16's public alpha is built from the release targets only. `defconfig.py` merges them with Buildroot's `merge_config.sh` semantics (later wins; `# override:` marks an intended change) and writes the defconfigs.
 
-**Package-owned fragments (CU-REG-BUILD, 2026-12-07).** A package adds a file, never edits a shared one. Buildroot selects for a feature go in `configs/fragments/features/<feature>.fragment`; `defconfig.py --build TARGET` writes the build-time defconfig `build.sh` gives Buildroot: the committed defconfig plus every features fragment, in name order, after a tier target's own fragments (a `# tiers:` line limits one to tiers, targets or a flavour; hardware packs take none), with each `board/<family>/linux.d` named in `BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES` expanded to its fragments. The committed defconfigs do not change when a package adds a fragment; `--check` lints every build-time merge, the release policy included. Only two other fragments are edited by later packages, one package per wave each: `hw-<family>.fragment` for hardware-pack settings (DEEPSLEEP's BL31) and `bluetooth.fragment`, the Bluetooth pack's (OA-15), which alone may select D-Bus, BlueZ and bluez-alsa. `package/Config.in` is generated from the package directories. A release may carry adbd only from `features/adbd.fragment`, the USB Debugging switch (the catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by default; MTP-B)). DECISIONS.md CU-REG-BUILD-1 to 4.
+**Package-owned fragments (CU-REG-BUILD, 2026-12-07).** A package adds a file, never edits a shared one. Buildroot selects for a feature go in `configs/fragments/features/<feature>.fragment`; `defconfig.py --build TARGET` writes the build-time defconfig `build.sh` gives Buildroot: the committed defconfig plus every features fragment, in name order, after a tier target's own fragments (a `# tiers:` line limits one to tiers, targets or a flavour; hardware packs take none), with each `board/<family>/linux.d` named in `BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES` expanded to its fragments. The committed defconfigs do not change when a package adds a fragment; `--check` lints every build-time merge, the release policy included. Only two other fragments are edited by later packages, one package per wave each: `hw-<family>.fragment` for hardware-pack settings (DEEPSLEEP's BL31) and `bluetooth.fragment`, the Bluetooth pack's (OA-15), which alone may select D-Bus, BlueZ and bluez-alsa. `package/Config.in` is generated from the package directories. A release may carry adbd only from `features/adbd.fragment`, the USB Debugging switch (the catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by default; MTP-B)); since CU-PARITY-14 (the owner's "Both", 2026-12-20) USB Debugging is SSH over the gadget's NCM link instead, and no target selects adbd. DECISIONS.md CU-REG-BUILD-1 to 4.
 
 ### E.5 Init and the 3 s boot
 

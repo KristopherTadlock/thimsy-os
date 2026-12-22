@@ -196,6 +196,8 @@ platform/firmware/Capabilities.cpp
 platform/firmware/Clock.cpp
 # platform/firmware/ControlCenter.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ControlCenter.cpp
+# platform/firmware/Debug.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Debug.cpp
 # platform/firmware/DeviceInfo.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/DeviceInfo.cpp
 # platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -467,6 +469,7 @@ test/unit/NanoCatalog_test.cpp
 test/unit/NanoCloseLabel_test.cpp
 test/unit/NanoConfirm_test.cpp
 test/unit/NanoCpuRaster_test.cpp
+test/unit/NanoDebugGate_test.cpp
 test/unit/NanoDeviceKeys_test.cpp
 test/unit/NanoDiscs_test.cpp
 test/unit/NanoDisplayColour_test.cpp

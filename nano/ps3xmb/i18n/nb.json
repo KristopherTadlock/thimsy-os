@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "Vipp Nunchuk (tilbake)",
  "Nunchuk tilt left": "Vipp Nunchuk (venstre)",
  "Nunchuk tilt right": "Vipp Nunchuk (høyre)",
- "It is still running.": "Det kjører fortsatt."
+ "It is still running.": "Det kjører fortsatt.",
+ "Set an SSH password for root": "Angi et SSH-passord for root",
+ "The password was not set; debugging stays off": "Passordet ble ikke angitt; feilsøking forblir av",
+ "Setting the password...": "Angir passordet...",
+ "File transfer restarts: the copy in progress stops": "Filoverføringen starter på nytt: kopieringen som pågår, stopper",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, gjennom USB-kabelen.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater."
 }
