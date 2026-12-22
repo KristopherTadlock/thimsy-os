@@ -30,8 +30,13 @@ for v in 2 3; do P=/opt/t/probe$v
   t "SDL$v no Vulkan driver" 'RESULT vulkan=1 gles=0|RESULT vulkan=2 gles=0' VK_DRIVER_FILES=/nonexistent.json $P 5
   t "SDL$v no Vulkan loader" 'RESULT vulkan=2 gles=0' SDL_VULKAN_LIBRARY=/nonexistent.so $P 5
 done
-for i in $(seq 1 25); do
-  LVP_TEST_ANY_CARD=1 PROBE_ORDER=gvgvgvgvgvg timeout 200 gdb -q -batch -ex 'set print thread-events off' -ex run -ex 'thread apply all bt' -ex 'info sharedlibrary' --args /opt/t/probe2 7 > /tmp/o 2>&1
-  if grep -q 'received signal' /tmp/o; then echo "CRASH in run $i"; grep -v MESA-LOADER /tmp/o | tail -150; break; fi; echo "run $i fine"
-done
+echo "== valgrind"
+for o in g vg gvgvg; do for v in 2 3; do
+  LP_NATIVE_VECTOR_WIDTH=128 LVP_TEST_ANY_CARD=1 PROBE_ORDER=$o timeout 900 valgrind --num-callers=30 --error-limit=no --undef-value-errors=no /opt/t/probe$v 3 > /tmp/o 2>&1; echo "valgrind SDL$v $o: exit $?, $(grep 'ERROR SUMMARY' /tmp/o)"
+  grep -v MESA-LOADER /tmp/o | grep -A45 -m3 'Invalid \|Process terminating' | head -140
+done; done
+echo "== how often each order crashes, of 40"
+for o in ggggggggggg vvvvv gvgvgvgvgvg; do for v in 2 3; do n=0; for i in $(seq 1 40); do
+  LVP_TEST_ANY_CARD=1 PROBE_ORDER=$o timeout 100 /opt/t/probe$v 7 > /tmp/o 2>&1; [ $? -ge 128 ] && n=$((n+1))
+done; echo "SDL$v $o: $n crashes"; done; done
 exit $bad

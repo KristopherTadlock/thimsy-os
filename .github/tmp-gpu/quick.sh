@@ -7,7 +7,7 @@ V=$(apt-cache show llvm-dev | sed -n 's/^Version: 1:\([0-9]*\).*/\1/p' | sort -n
 echo "LLVM $V, $CLC"
 apt-get -qq install -y --no-install-recommends build-essential cmake ninja-build meson pkg-config git curl xz-utils ca-certificates \
   python3 python3-mako python3-yaml python3-packaging bison flex zlib1g-dev libexpat1-dev libdrm-dev libelf-dev libzstd-dev \
-  llvm-dev libclang-dev libclang-cpp-dev clang $CLC libllvmspirvlib-$V-dev spirv-tools glslang-tools libudev-dev libvulkan-dev vulkan-tools gdb \
+  llvm-dev libclang-dev libclang-cpp-dev clang $CLC libllvmspirvlib-$V-dev spirv-tools glslang-tools libudev-dev libvulkan-dev vulkan-tools gdb valgrind \
   >/dev/null || { apt-cache search libclc; apt-cache search LLVMSPIRV; apt-cache policy llvm-dev; exit 1; }
 gcc --version | head -1; pkg-config --modversion libdrm; meson --version
 R=/src; mkdir -p /w /opt/t; cd /w
