@@ -35,7 +35,9 @@ jobs:
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             build-essential pkg-config python3 util-linux libegl-dev libgles-dev libdrm-dev libgbm-dev \
-            libegl1 libgles2 libgbm1 libegl-mesa0 libgl1-mesa-dri "linux-modules-extra-$(uname -r)"
+            libegl1 libgles2 libgbm1 libegl-mesa0 libgl1-mesa-dri
+          # vkms is in a package of its own for some of the runners' kernels.
+          modinfo vkms >/dev/null 2>&1 || sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"
       - name: Load vkms
         run: |
           uname -r
@@ -50,6 +52,7 @@ jobs:
       - name: Pictures of failures
         if: failure()
         run: |
+          [ -d /tmp/plane/vkms ] || exit 0
           sudo chown -R "$USER" /tmp/plane/vkms
           python3 - <<'PY'
           import pathlib, struct, zlib
