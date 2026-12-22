@@ -32,7 +32,7 @@ for v in 2 3; do P=/opt/t/probe$v
 done
 echo "== valgrind"
 for o in g vg gvgvg; do for v in 2 3; do
-  LP_NATIVE_VECTOR_WIDTH=128 LVP_TEST_ANY_CARD=1 PROBE_ORDER=$o timeout 900 valgrind --num-callers=30 --error-limit=no --undef-value-errors=no /opt/t/probe$v 3 > /tmp/o 2>&1; echo "valgrind SDL$v $o: exit $?, $(grep 'ERROR SUMMARY' /tmp/o)"
+  LP_NATIVE_VECTOR_WIDTH=128 LVP_TEST_ANY_CARD=1 PROBE_ORDER=$o timeout 900 valgrind --error-exitcode=77 --num-callers=30 --error-limit=no --undef-value-errors=no /opt/t/probe$v 3 > /tmp/o 2>&1; echo "valgrind SDL$v $o: exit $?, $(grep 'ERROR SUMMARY' /tmp/o)"
   grep -v MESA-LOADER /tmp/o | grep -A45 -m3 'Invalid \|Process terminating' | head -140
 done; done
 echo "== how often each order crashes, of 40"
