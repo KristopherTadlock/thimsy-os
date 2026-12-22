@@ -4136,6 +4136,8 @@ class TestD60PackIns(D60Case):
                 self.assertTrue((w.root / ".powercut").exists(), "the cut did not happen")
                 self.assertEqual(w.disk("mmcblk1")["parts"]["6"]["type"], RESERVED)
                 self.assertFalse((w.root / self.INDEX).exists(), "an index for a format that is not the last")
+                if step == "retype":  # the marker is written and synced before the retype
+                    self.assertEqual(w.read(self.INDEX_PENDING).strip(), "1234-ABCD")
                 w.reboot()
                 w.run(self.D60, "start")
                 self.assert_done()
@@ -4143,12 +4145,14 @@ class TestD60PackIns(D60Case):
                 index = w.read(self.INDEX)
                 self.assertIn("/storage/1235-ABCE/", index)
                 self.assertNotIn("1234-ABCD", index)
+                # The first format's marker was replaced by the second's, and that one is spent.
+                self.assertFalse((w.root / self.INDEX_PENDING).exists())
                 props = [c["args"] for c in w.calls() if c["tool"] == "thimsy-prop"]
                 self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1235-ABCE"], props)
 
     def test_power_cut_after_the_retype_leaves_no_wrong_index(self) -> None:
         """A cut once the retype is on the card: the drive is ready with its games, and the next
-        boot formats nothing but writes the owed index (CU-REVIEW-28: the marker written
+        boot formats nothing but writes the owed index (CU-W40-D9b-2: the marker written
         before the retype names the serial), then drops the marker."""
         self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "retype:after"}, check=False)
         self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
@@ -4213,6 +4217,45 @@ class TestD60PackIns(D60Case):
                 self.w.run(self.D60, "start")
                 self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
                 self.assertFalse((self.w.root / self.INDEX).exists())
+
+    def test_a_marker_that_is_not_a_file_is_dropped(self) -> None:
+        """A link or a FIFO at the marker's name would stop the next marker's write (or hang its
+        read): it is removed, what a link names is left alone, and no index is written."""
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        os.unlink(str(self.w.root / self.INDEX))
+        marker = str(self.w.root / self.INDEX_PENDING)
+        target = self.w.root / "elsewhere"
+        target.write_text("1234-ABCD\n")
+        for kind in ("link", "fifo"):
+            with self.subTest(kind=kind):
+                if kind == "link":
+                    os.symlink(str(target), marker)
+                else:
+                    os.mkfifo(marker)
+                self.w.reboot()
+                before = self.w.read("dev/kmsg").count("not a regular file")
+                self.w.run(self.D60, "start")
+                self.assertFalse(os.path.lexists(marker))
+                self.assertFalse((self.w.root / self.INDEX).exists())
+                self.assertEqual(self.w.read("dev/kmsg").count("not a regular file"), before + 1)
+                self.assertEqual(target.read_text(), "1234-ABCD\n")
+
+    def test_a_marker_left_after_the_index_was_written_changes_nothing(self) -> None:
+        """A cut between the index's write and the marker's removal (CU-W40-D9b-2): the marker names
+        this drive, but the index already lists games, maybe Nano's own by now. It is kept as it is,
+        nothing asks Nano to read it again, and the marker goes."""
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        mine = json.dumps({"version": 2, "items": [{"rom": "/storage/1234-ABCD/ROMs/gb/Mine.gb"}]})
+        self.w.write(self.INDEX, mine)
+        self.w.write(self.INDEX_PENDING, "1234-ABCD\n")
+        self.w.reboot()
+        self.w.clear_calls()
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.w.read(self.INDEX), mine)
+        self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
+        self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
 
 
 @needs_sh
