@@ -733,7 +733,9 @@ the preview reported `null`), so a different card mounted at the same
 path between preview and Prepare is `drive_changed` before anything
 is written, where a volume identity is obtainable; where none is,
 the token binds the device and root inode only and a same-reader
-swap may go undetected. Formatting a blank drive
+swap may go undetected. The identity is checked again before each file:
+a card taken out mid-run is `drive_changed` too, and nothing more is
+written at that path. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
 `--root` is a mounted card's folder or drive root (`/media/…/CARD`, `E:\`);

@@ -1156,6 +1156,19 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         Ok(id)
     };
     let root_id = check_root_id(opts)?;
+    // And before each file: a card unmounted mid-run leaves its empty mount
+    // folder, where the rest would land on this computer's own disk.
+    let started_on = root_id.clone();
+    let same_card = || -> Result<()> {
+        if !opts.dry_run && check_root_id(opts)? != started_on {
+            return Err(EngineError::new(
+                Code::DriveChanged,
+                "the card was taken out or changed while storage was being prepared",
+            )
+            .into());
+        }
+        Ok(())
+    };
     // Validate and walk every input before anything on the card changes:
     // a wrong folder must fail with the card untouched.
     let root_canon = std::fs::canonicalize(&opts.root)?;
@@ -1218,6 +1231,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         }
         let text = serde_json::to_string(record).unwrap_or_default();
         if text != *written {
+            same_card()?;
             write_record(&opts.root, record)?;
             *written = text;
         }
@@ -1288,6 +1302,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                     report.unplaced.push(rel.clone());
                     continue;
                 }
+                same_card()?;
                 let outcome = copy_recorded(
                     &opts.root,
                     src,
@@ -1313,6 +1328,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
                 match rom_dest(cat, rel) {
                     Some(dest_rel) => {
+                        same_card()?;
                         let outcome = copy_recorded(
                             &opts.root,
                             src,
@@ -1338,6 +1354,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             for (i, (src, rel)) in files.iter().enumerate() {
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
                 let dest_rel = bios_dest(rel);
+                same_card()?;
                 let outcome = copy_recorded(
                     &opts.root,
                     src,
@@ -1598,6 +1615,37 @@ mod tests {
         o.confirm_root_id = Some(preview.root_id.clone().unwrap_or_default());
         prepare(&cat, &o, &rep).unwrap();
         assert!(root.join("ROMs").is_dir());
+    }
+
+    /// Unix: a folder's identity there is its own; on Windows it is its
+    /// drive's, which a test can't swap.
+    #[cfg(unix)]
+    #[test]
+    fn a_card_taken_out_mid_run_gets_nothing_more() {
+        use crate::events::{Event, Sink};
+        /// Moves the card away as the copying starts, and leaves the
+        /// empty mount folder.
+        struct TakeOut(PathBuf);
+        impl Sink for TakeOut {
+            fn emit(&self, event: &Event) {
+                if matches!(event, Event::Stage { stage, .. } if stage == "storage_copy") {
+                    std::fs::rename(&self.0, self.0.with_extension("out")).unwrap();
+                    std::fs::create_dir(&self.0).unwrap();
+                }
+            }
+        }
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let roms = d.path().join("roms");
+        std::fs::create_dir_all(roms.join("gb")).unwrap();
+        std::fs::write(roms.join("gb/g.gb"), b"rom").unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let rep = Reporter::new(std::sync::Arc::new(TakeOut(root.clone())));
+        let err = prepare(&cat, &o, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged);
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none());
     }
 
     #[test]
