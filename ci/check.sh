@@ -26,8 +26,12 @@ check_elf() { # PACKAGE FILE
 }
 check_elf seedlessds usr/bin/seedlessds
 check_elf yabasanshiro2 usr/bin/yabasanshiro2
+for so in "$O"/per-package/thimsy-sdl2/target/usr/lib/libSDL2-2.0.so.0; do
+  readelf -d "$so" | grep -E 'RUNPATH|RPATH'
+  [ "$(readelf -d "$so" | sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p')" = /usr/lib/thimsy ] || fail "SDL2's run path is not the hook's folder"
+done
 S="$O/per-package/seedlessds/target/usr/share/seedlessds"
-(cd "$S" && find . -type f | sort | xargs ls -l)
+(cd "$S" && find . -type f -printf '%s %p\n' | sort -k2)
 [ "$(cat "$S/prefs-version")" = 111 ] || fail prefs-version
 for f in game_database.xml config/LC_default.dat system/nds_bios_arm7_replacement.bin system/nds_bios_arm9_replacement.bin; do
   [ -s "$S/$f" ] || fail "$f is missing"
@@ -44,4 +48,7 @@ for p in seedlessds yabasanshiro2; do
   HOME=/tmp/h-$p SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 60 qemu-aarch64-static -cpu cortex-a53 -L "$P" \
     -E LD_LIBRARY_PATH="$P/usr/lib/thimsy" "$P/usr/bin/$p" 2>&1 | head -20 || true
 done
+echo '--- abort traps (brk) in seedlessds:'
+OD=$(ls "$O"/per-package/seedlessds/host/bin/aarch64-*-objdump | head -1)
+"$OD" -d "$O/build"/seedlessds-*/seedlessds 2>/dev/null | grep -c 'brk' || true
 exit $bad
