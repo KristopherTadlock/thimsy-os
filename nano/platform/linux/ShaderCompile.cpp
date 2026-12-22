@@ -137,7 +137,7 @@ ts::ShadeConfig linuxConfig(const std::string& builtinDir, const std::string& co
     // The first line of the file thimsy-shaderc's build installs. A cached bundle whose manifest
     // names another compiler is compiled again (ShadeCompile.h's lookup).
     std::string line;
-    if (FileShadeIo().readFile(compilerFile, &line)) {
+    if (ts::FileShadeIo().readFile(compilerFile, &line)) {
         line.erase(std::min(line.find('\n'), line.size()));
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         if (line.size() < SB_TEXT_MAX) c.compiler = line;

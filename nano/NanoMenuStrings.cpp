@@ -8,9 +8,9 @@
 
 #define LOG_TAG "GammaOSNano"
 
-#include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <unistd.h>
 
 #include <cutils/properties.h>
@@ -18,6 +18,7 @@
 
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
+#include "NanoLocaleCode.h"
 
 namespace android {
 
@@ -610,45 +611,15 @@ void nanoInitLocaleFromSystem() {
     char locale[PROPERTY_VALUE_MAX] = {};
     property_get("persist.sys.locale", locale, "en-US");
 
-    // Extract language code (before the dash)
-    char lang[8] = {};
-    const char* dash = strchr(locale, '-');
-    if (dash) {
-        size_t len = dash - locale;
-        if (len >= sizeof(lang)) len = sizeof(lang) - 1;
-        memcpy(lang, locale, len);
-        lang[len] = '\0';
-    } else {
-        strncpy(lang, locale, sizeof(lang) - 1);
-    }
-
-    // Extract region (after the dash)
-    char region[8] = {};
-    if (dash && dash[1]) {
-        strncpy(region, dash + 1, sizeof(region) - 1);
-    }
-
-    // Older spellings Android may still report: Hebrew as "iw", Norwegian as "no".
-    if (strcmp(lang, "iw") == 0) strcpy(lang, "he");
-    if (strcmp(lang, "no") == 0) strcpy(lang, "nb");
+    // The choice whose translation file the locale names (NanoLocaleCode.h); English for a language
+    // that is not one of them.
+    const std::string code = nanolocale::i18nCodeForLocale(locale);
     for (int i = 0; i < LOCALE_COUNT; i++) {
-        if (strcmp(lang, kLocaleInfo[i].code) == 0) {
-            // For Chinese, distinguish CN vs TW by region
-            if (strcmp(lang, "zh") == 0) {
-                if (strcmp(region, "TW") == 0 || strcmp(region, "HK") == 0) {
-                    sCurrentLocale = LOCALE_ZH_TW;
-                } else {
-                    sCurrentLocale = LOCALE_ZH_CN;
-                }
-            } else {
-                sCurrentLocale = (NanoLocale)i;
-            }
-            ALOGI("NanoMenu: locale set to %s (%s)",
-                  kLocaleInfo[sCurrentLocale].code,
-                  kLocaleInfo[sCurrentLocale].englishName);
-            i18nLoad(i18nResCode(sCurrentLocale));
-            return;
-        }
+        if (code != i18nResCode((NanoLocale)i)) continue;
+        sCurrentLocale = (NanoLocale)i;
+        ALOGI("NanoMenu: locale set to %s (%s)", kLocaleInfo[i].code, kLocaleInfo[i].englishName);
+        i18nLoad(i18nResCode(sCurrentLocale));
+        return;
     }
     sCurrentLocale = LOCALE_EN;
     i18nLoad("en");

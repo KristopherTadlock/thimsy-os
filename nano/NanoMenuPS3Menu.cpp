@@ -48,6 +48,7 @@
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
+#include "shade/ShadeFileIo.h" // the files a custom preset's values are kept in (9.6)
 #include "NanoShadeCompile.h" // custom presets: the compile driver's status and its start (W40-D6c)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
@@ -12348,15 +12349,8 @@ const std::string& gsDirString() {
         nanoseam::shadercompile::rootPath(nanoseam::shadercompile::Root::GammaShader);
     return dir;
 }
-const char* gsDir() { return gsDirString().c_str(); }
 const char* gsMetaPath() { static const std::string p = gsDirString() + "/" GS_PARAM_META_FILE; return p.c_str(); }
-const char* gsValsPath() { static const std::string p = gsDirString() + "/" GS_PARAM_VALUES_FILE; return p.c_str(); }
-const char* gsValsPresetPath() {
-    static const std::string p = gsDirString() + "/" GS_PARAM_VALUES_PRESET_FILE;
-    return p.c_str();
-}
 const char* gsTargetPath() { static const std::string p = gsDirString() + "/" GS_TARGET_FILE; return p.c_str(); }
-const char* gsParamsDir() { static const std::string p = gsDirString() + "/" GS_OVERRIDE_DIR; return p.c_str(); }
 // Roots the custom-preset browser starts from; each one's folder is the platform's
 // (platform/seams/ShaderCompile.h: Android's GammaShader, RetroArch's app-private shaders and
 // its internal-storage config, which nano reads as root and SurfaceFlinger loads in place; Linux's
@@ -12410,8 +12404,10 @@ std::string gsFormat(float v, int decimals) {
 // index's name too), holding only the values that differ from the preset's own. Nano writes it on
 // a slider's confirm and deletes it on Reset and when nothing differs; picking a preset writes
 // .shader_params from it, so the values return with the preset. The format and its strict reader
-// are the shared model's (gs_override_* in shade/GlobalShaderModel.h); where Nano launches the
-// compile, the launch policy reads it again before it publishes the bundle (ShadeCompile.h).
+// are the shared model's (gs_override_* in shade/GlobalShaderModel.h), and what is written when is
+// the launch policy's code (shade/ShadeCompile.h, "A preset's saved values"), which this menu calls
+// with its own files: where Nano launches the compile the policy reads the same ones again before
+// it publishes the bundle.
 //
 // The canonical path: internal storage's other names as its raw folder first (4.2), then
 // realpath, which on Linux resolves the path links: the same path the launcher canonicalises the
@@ -12421,130 +12417,18 @@ std::string shaderCanonicalPreset(const std::string& raw) {
     return realpath(nanolaunch::internalRawPath(raw).c_str(), buf) ? std::string(buf) : std::string();
 }
 
-std::string shaderOverridePath(const std::string& canonical) {
-    char name[SB_KEY_HEX + 1];
-    sb_path_name(canonical.c_str(), name);
-    return std::string(gsParamsDir()) + "/" + name + GS_OVERRIDE_EXT;
+// The menu's files: GammaShader's, shared storage. Apart from the compile driver's ShadeIo, which is
+// its thread's alone.
+thimsy::shade::ShadeIo& gsFiles() {
+    static thimsy::shade::FileShadeIo files(thimsy::shade::kSharedFile);
+    return files;
 }
 
-// A small file whole (the meta, the values, an override file): false when it is missing,
-// unreadable or over the limit, which the callers tell apart with stat where it matters.
-bool shaderReadSmallFile(const std::string& path, std::string* out) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return false;
-    out->clear();
-    char buf[8192];
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
-        out->append(buf, got);
-        if (out->size() > (4u << 20)) break;   // the launch policy's read limit (ShaderCompileFiles.h)
-    }
-    const bool ok = feof(f) != 0 && out->size() <= (4u << 20);
-    fclose(f);
-    return ok;
-}
-
-// By atomic rename, as .shader_params has always been written: a reader never sees half a file.
-// The temporary name is this process's and is not followed through a link, as the launch
-// policy's writer does (ShaderCompileFiles.h): GammaShader is shared storage, and a planted
-// link at a fixed ".tmp" name would have the write land on whatever it names.
-bool shaderWriteAtomic(const std::string& path, const std::string& text) {
-    const std::string tmp = path + ".tmp." + std::to_string((long)getpid());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0666);
-    if (fd < 0) return false;
-    size_t done = 0;
-    while (done < text.size()) {
-        const ssize_t n = write(fd, text.data() + done, text.size() - done);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        done += (size_t)n;
-    }
-    const bool wrote = done == text.size();
-    if (wrote) {
-        fchmod(fd, 0666);
-        fsync(fd);
-    }
-    close(fd);
-    if (!wrote) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return rename(tmp.c_str(), path.c_str()) == 0;
-}
-
-// Whose values .shader_params holds (GS_PARAM_VALUES_PRESET_FILE), named beside them so the
-// one-time migration can tell this preset's values from a previous preset's when the preset was
-// changed by another route (the Settings tree's row, a restored backup). Written only when it
-// changes, so a slider step does not rewrite it.
-void shaderNameValues(const std::string& canonical) {
-    if (canonical.empty()) return;
-    std::string owner;
-    if (shaderReadSmallFile(gsValsPresetPath(), &owner) &&
-        gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()))
-        return;
-    mkdir(gsDir(), 0775);
-    shaderWriteAtomic(gsValsPresetPath(), canonical + "\n");
-}
-
-void shaderWriteValues(const std::string& text, const std::string& canonical = "") {
-    mkdir(gsDir(), 0775);
-    shaderWriteAtomic(gsValsPath(), text);
-    shaderNameValues(canonical);   // after the values, as the launch policy writes them
-}
-
-// .shader_params from a preset's override file: its saved values, or empty (the preset's own)
-// when it has none, when the file is bad, or when the preset is gone. No meta is needed, so the
-// values are in place before the compile publishes one.
-void shaderApplyOverrides(const std::string& rawPreset) {
-    std::string values;
-    const std::string canonical = shaderCanonicalPreset(rawPreset);
-    std::string text;
-    if (!canonical.empty() && shaderReadSmallFile(shaderOverridePath(canonical), &text)) {
-        std::string buf(text.size() + 1, '\0');
-        const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &buf[0], buf.size());
-        if (n > 0) values.assign(buf.data(), (size_t)n);
-    }
-    shaderWriteValues(values, canonical);
-}
-
-// The one-time migration (9.6): with no override file for the preset, and .shader_params named
-// as this preset's (or not named at all, from before the override file existed), its values are
-// this preset's and the ones that differ from the preset's own (the meta on disk) are saved into
-// it. Named as another preset's, they are that preset's, however this one came to be current, and
-// nothing is migrated. Where the launch policy runs it does this itself with the meta the compile
-// just wrote (ShadeCompile.h); the menu runs it for the builds with no driver (Android, whose
-// SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values would
-// otherwise be overwritten by the next preset's. Both share overrideMigrateText, and both empty
-// .shader_params when nothing in it differs.
-void shaderMigrateOverrides(const std::string& rawPreset) {
-    const std::string canonical = shaderCanonicalPreset(rawPreset);
-    if (canonical.empty()) return;
-    std::string owner;
-    if (shaderReadSmallFile(gsValsPresetPath(), &owner)) {
-        if (!gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str())) return;
-    } else {
-        struct stat ost;
-        if (stat(gsValsPresetPath(), &ost) == 0) return;   // there but unreadable: whose is unknown
-    }
-    shaderNameValues(canonical);   // this preset's, from the first start on, meta or no meta yet
-    const std::string path = shaderOverridePath(canonical);
-    struct stat st;
-    if (stat(path.c_str(), &st) == 0) return;   // already saved (a bad file is not migrated over)
-    std::string meta, values;
-    if (!shaderReadSmallFile(gsMetaPath(), &meta) || !shaderReadSmallFile(gsValsPath(), &values) ||
-        values.empty())
-        return;
-    // The launch policy's own migration (ShadeCompile.h), with its rule for .shader_params: emptied
-    // when nothing in it differs, so it is not migrated again.
-    std::string out;
-    if (thimsy::shade::overrideMigrateText(meta, values, canonical, &out) == 0) {
-        shaderWriteValues("", canonical);
-        return;
-    }
-    if (out.empty()) return;
-    mkdir(gsDir(), 0775);
-    mkdir(gsParamsDir(), 0775);
-    shaderWriteAtomic(path, out);
+// The custom preset that is set, canonical ("" with none, or one that is gone).
+std::string shaderPresetNow() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(thimsy::shade::kPresetKey, v, "");
+    return v[0] ? shaderCanonicalPreset(v) : std::string();
 }
 } // namespace
 
@@ -12629,20 +12513,18 @@ void NanoMenu::shaderLoadParams() {
 // compile the launch policy removes it on any change of preset and before each compile.
 void NanoMenu::loadShaderParamMeta() {
     mShaderParams.clear();
-    const std::string canonical = shaderCanonicalPreset(
-        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    const std::string canonical = shaderPresetNow();
     mShaderParamsPreset = canonical;
     // A file as the shared rule needs it: read whole, absent, or there but not readable whole.
     auto readState = [](const std::string& path, std::string* text) {
-        if (shaderReadSmallFile(path, text)) return GS_ROWS_FILE_READ;
-        struct stat st;
-        return stat(path.c_str(), &st) == 0 ? GS_ROWS_FILE_BAD : GS_ROWS_FILE_ABSENT;
+        if (gsFiles().readFile(path, text)) return GS_ROWS_FILE_READ;
+        return gsFiles().exists(path) ? GS_ROWS_FILE_BAD : GS_ROWS_FILE_ABSENT;
     };
     std::string owner, values, ovr;
-    const gs_rows_file ownerState = readState(gsValsPresetPath(), &owner);
-    const gs_rows_file valuesState = readState(gsValsPath(), &values);
+    const gs_rows_file ownerState = readState(gsDirString() + "/" GS_PARAM_VALUES_PRESET_FILE, &owner);
+    const gs_rows_file valuesState = readState(gsDirString() + "/" GS_PARAM_VALUES_FILE, &values);
     const gs_rows_file ovrState = canonical.empty() ? GS_ROWS_FILE_ABSENT
-                                                    : readState(shaderOverridePath(canonical), &ovr);
+                                                    : readState(thimsy::shade::overridePath(gsDirString(), canonical), &ovr);
     const gs_rows_source source = gs_param_rows_source(canonical.c_str(), ownerState, owner.data(), owner.size(),
                                                        valuesState, ovrState, ovr.data(), ovr.size());
     if (source == GS_ROWS_HIDE) {
@@ -12683,8 +12565,7 @@ void NanoMenu::writeShaderParams() {
     // mShaderParams is the loaded meta's preset's; if the preset changed
     // under an open slider, writing it would name these values as the new
     // preset's. The next load offers that preset's own.
-    if (mShaderParamsPreset.empty() || mShaderParamsPreset != shaderCanonicalPreset(
-            readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "")))
+    if (mShaderParamsPreset.empty() || mShaderParamsPreset != shaderPresetNow())
         return;
     std::string text;
     for (const auto& p : mShaderParams) {
@@ -12693,15 +12574,14 @@ void NanoMenu::writeShaderParams() {
         gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
         text += line;
     }
-    shaderWriteValues(text, mShaderParamsPreset);   // the preset checked above, not a re-read
+    thimsy::shade::writeValues(gsFiles(), gsDirString(), mShaderParamsPreset, text);   // the preset checked above, not a re-read
 }
 
 // Save the custom preset's values in its override file (9.6), on a slider's confirm: only the
 // values that differ from the preset's own, and no file at all when none does. A parameter the
 // preset no longer declares is not in mShaderParams, so it is dropped here, as 9.6 says.
 void NanoMenu::shaderSaveOverrides() {
-    const std::string canonical = shaderCanonicalPreset(
-        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    const std::string canonical = shaderPresetNow();
     if (canonical.empty() || canonical != mShaderParamsPreset) return;   // not this meta's preset
     std::vector<gs_override_entry> entries;
     for (const auto& p : mShaderParams) {
@@ -12713,18 +12593,14 @@ void NanoMenu::shaderSaveOverrides() {
         entry.decimals = p.dec;
         entries.push_back(entry);
     }
-    const std::string path = shaderOverridePath(canonical);
     const int need = gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), nullptr, 0);
-    if (need <= 0) {
-        unlink(path.c_str());   // back at the preset's own values: nothing to save
-        return;
+    std::string out;   // "" (back at the preset's own values) removes the file
+    if (need > 0) {
+        out.assign((size_t)need + 1, '\0');
+        gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
+        out.resize((size_t)need);
     }
-    std::string out((size_t)need + 1, '\0');
-    gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
-    out.resize((size_t)need);
-    mkdir(gsDir(), 0775);
-    mkdir(gsParamsDir(), 0775);
-    shaderWriteAtomic(path, out);
+    thimsy::shade::writeOverrides(gsFiles(), gsDirString(), canonical, out);
 }
 
 void NanoMenu::shaderApplyParamLive(int idx) {
@@ -12777,10 +12653,9 @@ void NanoMenu::shaderResetActive() {
         // The preset's own values and target again (9.5): its override file deleted, .shader_params
         // emptied so native falls back to each param's initial value, Apply To at Preset's Choice
         // (the launch policy republishes the bundle with the preset's own target on the change).
-        const std::string canonical = shaderCanonicalPreset(
-            readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
-        if (!canonical.empty()) unlink(shaderOverridePath(canonical).c_str());
-        shaderWriteValues("", canonical);
+        const std::string canonical = shaderPresetNow();
+        if (!canonical.empty()) thimsy::shade::writeOverrides(gsFiles(), gsDirString(), canonical, "");
+        thimsy::shade::writeValues(gsFiles(), gsDirString(), canonical, "");
         property_set("persist.gammaos.shader.custom.target", "");
     }
     shaderLoadParams();
@@ -13156,13 +13031,35 @@ void NanoMenu::shaderCompileStart() {
     static bool sStarted = false;
     if (sStarted) return;
     sStarted = true;
+    // Values with no owner named are the current preset's; named before the driver runs, so a preset
+    // changed later by any route never takes them for its own (9.6). With no driver in this process
+    // (Android, where SurfaceFlinger compiles the preset itself), the whole start is the menu's: the
+    // one-time migration into the preset's override file, and its own saved values where the ones
+    // there are another preset's (a restored backup). Where the driver runs, the launch policy does
+    // both with the meta the compile just wrote, before it publishes the bundle.
+    if (nanoplat::get().has(nanoplat::Cap::CustomShaders)) {
+        const bool driver = nanoseam::shadercompile::io() != nullptr;
+        thimsy::shade::presetAtStart(gsFiles(), gsDirString(), shaderPresetNow(),
+                                     !driver && isCustomShaderType(shaderCurType()));
+    }
     nanoshade::start(shaderCompileRoots(retroarchDirRaw()));
-    // With no driver in this process (Android, where SurfaceFlinger compiles the preset itself),
-    // the one-time migration of .shader_params into the preset's override file is the menu's, at
-    // the first start (9.6). Where the driver runs, the launch policy does it with the meta the
-    // compile just wrote, before it publishes the bundle.
-    if (!nanoshade::running() && isCustomShaderType(shaderCurType()))
-        shaderMigrateOverrides(readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+}
+
+// Where no driver runs: a preset changed by any route but the menu's pick (the Settings tree's Custom
+// Preset row, a restored backup) takes its own saved values, as the launch policy gives it them on
+// Linux, instead of the previous preset's by matching id. The pick wrote them before it changed the
+// preset, so it finds nothing to do. One property read, with the loop's half-second checks.
+void NanoMenu::shaderPresetWatch() {
+    if (nanoshade::running() || !nanoplat::get().has(nanoplat::Cap::CustomShaders)) return;
+    static bool sSeenOnce = false;
+    static std::string sSeen;
+    const std::string raw = readSettingValue(SettingSource::kProp, thimsy::shade::kPresetKey, "");
+    if (sSeenOnce && raw == sSeen) return;
+    const bool changed = sSeenOnce;   // the first look is the start's (shaderCompileStart)
+    sSeenOnce = true;
+    sSeen = raw;
+    if (changed && !raw.empty())
+        thimsy::shade::presetChanged(gsFiles(), gsDirString(), shaderCanonicalPreset(raw));
 }
 
 // Open the custom-preset browser at the RetroArch subfolder that matches the active
@@ -13252,13 +13149,13 @@ void NanoMenu::shaderSelectPreset(const std::string& path) {
     // The preset being left keeps its values: with no override file yet, .shader_params still
     // holds them from before the override file existed, and the pick below overwrites it (9.6's
     // migration, at the last moment it can still be done for that preset).
-    shaderMigrateOverrides(readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    thimsy::shade::migrateOverrides(gsFiles(), gsDirString(), shaderPresetNow());
     // The new preset's own saved values, or none: .shader_params is written from its override
     // file before the preset property changes, so neither SurfaceFlinger nor the launch policy
     // ever runs it with the previous shader's values by matching id (e.g. a CURV/scanlines
     // override bleeding across CRT presets and suppressing its effect), and its saved values
     // return with it. Fresh preset -> native republishes meta and the target file.
-    shaderApplyOverrides(path);
+    thimsy::shade::loadSavedValues(gsFiles(), gsDirString(), shaderCanonicalPreset(path));
     unlink(gsMetaPath());
     unlink(gsTargetPath());
     // A new preset starts at its own target (Apply To: Preset's Choice).
@@ -14783,6 +14680,17 @@ bool NanoMenu::touchSpaceSize(float& w, float& h) const {
     return false;
 }
 
+// The user's osk_touch calibration and the platform's mounting of the touchscreen, read once: at the
+// first touch report (NanoMenuInput.cpp) or the first point mapped, whichever comes first.
+void NanoMenu::touchTuneLoad() {
+    if (mOskTouchTuneRead) return;
+    mOskTouchSwap  = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_swap", false);
+    mOskTouchFlipX = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipx", false);
+    mOskTouchFlipY = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipy", false);
+    mDigitizerMount = nanoplat::get().input->digitizerMount();
+    mOskTouchTuneRead = true;
+}
+
 bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // Mouse clicks arrive already in logical-pixel space (the cursor is accumulated from
     // EV_REL), so bypass the digitizer range/rotation mapping and hand back the cursor
@@ -14805,16 +14713,11 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // the platform's mounting of the touchscreen (InputPolicy::digitizerMount, W40-C10): the
     // firmware has none, so nano-144 is unchanged; Linux's comes from device.json's touch block or
     // the panel's rotation (nano/NanoTouchMount.h).
-    if (!mOskTouchTuneRead) {
-        mOskTouchSwap  = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_swap", false);
-        mOskTouchFlipX = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipx", false);
-        mOskTouchFlipY = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipy", false);
-        mDigitizerMount = nanoplat::get().input->digitizerMount();
-        mOskTouchTuneRead = true;
-    }
-    // A turned canvas (the Linux overlay over a portrait panel, ORIENT) is drawn as the DRM-direct
-    // home draws its panel, so its touch is the home's too: the platform's mounting at that turn.
-    if (!sDrmActive && nanoTargetTurnDeg() == 0) {
+    touchTuneLoad();
+    // A canvas of Nano's own (the Linux overlay over a game, ORIENT) is drawn as the DRM-direct home
+    // draws its panel, turned or not, so its touch is the home's too: the platform's mounting at its
+    // turns.
+    if (!sDrmActive && !nanoCanvasOwn()) {
         if (mTouchDevRot < 0) {
             char v[PROPERTY_VALUE_MAX] = {};
             int rot = 0;
@@ -14830,16 +14733,16 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         }
         nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
     } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
-        // The platform's mounting; the home's own turn (Screen Orientation, Linux) is told apart so
-        // a mounting given by flags still follows it. 0 on the firmware and for the overlay's canvas.
-        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
+        // The platform's mounting; the Screen Orientation row's own turn (Linux: the home's and its
+        // overlay's) is told apart so a mounting given by flags still follows it. 0 on the firmware.
+        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), nanoTargetHomeTurnDeg(), nx, ny);
     }
     // The user's osk_touch calibration, when any of its keys is on (the platform's mounting above
     // was skipped then): the keys state the digitizer against the picture with no home turn, so
-    // the home's Screen Orientation turn is turned back after them, as a mounting by flags is
-    // (CU-W40-D4-5; CU-REVIEW-12). 0 on the firmware and for the overlay's canvas, as above.
-    nanotouch::applyUserCalibration(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY,
-                                    sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
+    // the Screen Orientation turn is turned back after them, as a mounting by flags is
+    // (CU-W40-D4-5; CU-REVIEW-12). 0 on the firmware, as above.
+    nanotouch::applyUserCalibration(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nanoTargetHomeTurnDeg(),
+                                    nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a
     // landscape-native panel) in the SF-composited overlay: the digitizer keeps
     // reporting panel-native axes while mWidth/mHeight become the rotated logical

@@ -611,6 +611,165 @@ inline int overrideMigrateText(const std::string& meta, const std::string& value
     return differing;
 }
 
+// ---- A preset's saved values (9.6) -------------------------------------------------------------
+//
+// The files, all in GammaShader (userDir):
+//
+//   .shader_params          the values the screen draws with (GS_PARAM_VALUES_FILE)
+//   .shader_params.preset   whose they are: a preset's canonical path (GS_PARAM_VALUES_PRESET_FILE)
+//   .params/<name>.ovr      what a preset saved: only the values that differ from its own; <name> is
+//                           the cache index's name for the preset's canonical path
+//
+// One copy for everything that writes them: the launch policy (ShadeLauncher, where Nano launches
+// the compile) and the menu on every build (NanoMenuPS3Menu.cpp: the pick, a slider's confirm,
+// Reset, and Android, where no launch policy runs). canonical is the preset's canonical path; the
+// menu passes "" for a preset that is gone.
+
+// The preset's override file.
+inline std::string overridePath(const std::string& userDir, const std::string& canonical) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(canonical.c_str(), name);
+    return joinPath_(joinPath_(userDir, GS_OVERRIDE_DIR), name) + GS_OVERRIDE_EXT;
+}
+
+// Whose values .shader_params holds.
+enum class ValuesOwner {
+    NoName,      // no name file: from before the override file existed
+    Mine,        // this preset's
+    Other,       // another preset's
+    Unreadable,  // a name file that cannot be read: whose they are cannot be told
+};
+inline ValuesOwner valuesOwner(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
+    const std::string path = joinPath_(userDir, GS_PARAM_VALUES_PRESET_FILE);
+    std::string owner;
+    if (io.readFile(path, &owner))
+        return gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()) ? ValuesOwner::Mine
+                                                                                        : ValuesOwner::Other;
+    return io.exists(path) ? ValuesOwner::Unreadable : ValuesOwner::NoName;
+}
+
+// A file of GammaShader's, made with its folder when that is not there yet.
+inline bool writeUserFile(ShadeIo& io, const std::string& userDir, const char* name, const std::string& text) {
+    const std::string path = joinPath_(userDir, name);
+    if (io.writeFile(path, text)) return true;
+    io.makeDir(userDir);
+    return io.writeFile(path, text);
+}
+
+// Names .shader_params as the preset's. Written only when that changes, so a slider's step does not
+// rewrite it.
+inline void nameValues(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
+    if (canonical.empty() || valuesOwner(io, userDir, canonical) == ValuesOwner::Mine) return;
+    writeUserFile(io, userDir, GS_PARAM_VALUES_PRESET_FILE, canonical + "\n");
+}
+
+// .shader_params and whose they are: the values first, so a stop between the two leaves the old
+// name on new values, which the migration then refuses, rather than the new name on the old
+// preset's values.
+inline void writeValues(ShadeIo& io, const std::string& userDir, const std::string& canonical,
+                        const std::string& values) {
+    writeUserFile(io, userDir, GS_PARAM_VALUES_FILE, values);
+    nameValues(io, userDir, canonical);
+}
+
+// .shader_params from the preset's override file: its saved values, or none (the preset's own
+// stand) when it has no file, when the file is bad, or when the preset is gone. It needs no
+// parameter list and migrates nothing.
+inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
+    std::string text, values;
+    if (!canonical.empty() && io.readFile(overridePath(userDir, canonical), &text)) {
+        values.assign(text.size() + 1, '\0');
+        const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &values[0], values.size());
+        values.resize(n > 0 ? static_cast<size_t>(n) : 0);
+    }
+    writeValues(io, userDir, canonical, values);
+}
+
+// The preset's override file, whole; "" (nothing differs from the preset's own) removes it.
+inline bool writeOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical,
+                           const std::string& text) {
+    const std::string path = overridePath(userDir, canonical);
+    if (text.empty()) {
+        io.removeFile(path);
+        return true;
+    }
+    const std::string dir = joinPath_(userDir, GS_OVERRIDE_DIR);
+    io.makeDir(dir);
+    if (io.writeFile(path, text)) return true;
+    io.makeDir(userDir);   // no GammaShader folder yet
+    io.makeDir(dir);
+    return io.writeFile(path, text);
+}
+
+// The one-time migration (9.6), and what a preset being picked away from keeps: with no override
+// file for it, and .shader_params its own (or not named at all), the values there that differ from
+// the preset's own (.shader_param_meta) are saved into its file, so nothing the user set is lost.
+// .shader_params is left as it is then, and emptied when nothing in it differs, so it is not
+// migrated again. Another preset's values, or ones whose owner cannot be told, are never touched.
+inline void migrateOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
+    if (canonical.empty()) return;
+    const ValuesOwner owner = valuesOwner(io, userDir, canonical);
+    if (owner == ValuesOwner::Other || owner == ValuesOwner::Unreadable) return;
+    nameValues(io, userDir, canonical);   // this preset's from here on, parameter list or none yet
+    if (io.exists(overridePath(userDir, canonical))) return;   // saved already (a bad file is not migrated over)
+    std::string meta, values;
+    if (!io.readFile(joinPath_(userDir, GS_PARAM_VALUES_FILE), &values) || values.empty()) return;
+    if (!io.readFile(joinPath_(userDir, GS_PARAM_META_FILE), &meta)) return;   // cannot judge yet
+    std::string out;
+    if (overrideMigrateText(meta, values, canonical, &out) == 0) {
+        writeValues(io, userDir, canonical, "");
+        return;
+    }
+    if (!out.empty()) writeOverrides(io, userDir, canonical, out);   // else the values stay where they are
+}
+
+// The preset is about to draw, its parameter list just written: .shader_params holds its saved
+// values. A bad override file counts as none, so .shader_params is emptied. With no override file,
+// the migration, but only of values that are this preset's to migrate: a preset changed by a route
+// that wrote no values (the Settings tree's row, a restored backup) finds the previous preset's
+// name there, so it gets none, and the previous preset's are never saved into its file.
+inline void applyOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
+    const ValuesOwner owner = valuesOwner(io, userDir, canonical);
+    std::string values;
+    if (io.exists(overridePath(userDir, canonical)) || owner == ValuesOwner::Other ||
+        owner == ValuesOwner::Unreadable ||
+        !io.readFile(joinPath_(userDir, GS_PARAM_VALUES_FILE), &values) || values.empty()) {
+        loadSavedValues(io, userDir, canonical);
+        return;
+    }
+    migrateOverrides(io, userDir, canonical);
+}
+
+// Where no launch policy runs (Android: SurfaceFlinger compiles the preset itself), the menu keeps
+// .shader_params the current preset's by looking at the preset: once at its start, then whenever
+// the preset has changed since it last looked. The menu's own pick has written the values before
+// the preset changes, so it finds them named and nothing is written twice.
+//
+// At the start, values with no name are the current preset's (they are from before the name file).
+// customOn (a custom type is on): .shader_param_meta is this preset's, so they can be migrated.
+inline void presetAtStart(ShadeIo& io, const std::string& userDir, const std::string& canonical, bool customOn) {
+    if (canonical.empty()) return;
+    switch (valuesOwner(io, userDir, canonical)) {
+        case ValuesOwner::NoName: {
+            std::string values;
+            if (!io.readFile(joinPath_(userDir, GS_PARAM_VALUES_FILE), &values)) return;   // none yet
+            nameValues(io, userDir, canonical);
+            break;
+        }
+        case ValuesOwner::Mine: break;
+        case ValuesOwner::Other:
+        case ValuesOwner::Unreadable: loadSavedValues(io, userDir, canonical); return;
+    }
+    if (customOn) migrateOverrides(io, userDir, canonical);
+}
+
+// A change seen while running: values that are not named as the new preset's are the previous
+// one's, a missing name included, so its own saved ones are put in place. Never a migration.
+inline void presetChanged(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
+    if (canonical.empty() || valuesOwner(io, userDir, canonical) == ValuesOwner::Mine) return;
+    loadSavedValues(io, userDir, canonical);
+}
+
 // ---- The launcher: the moments, one compile at a time ------------------------------------------
 
 enum class Moment {
@@ -792,70 +951,9 @@ class ShadeLauncher {
         }
     }
 
-    // .shader_params and, beside it, whose values they are (GS_PARAM_VALUES_PRESET_FILE): the
-    // values first, so a stop between the two leaves the old name on new values, which the
-    // migration then refuses, rather than the new name on the old preset's values.
-    void writeValues(const std::string& preset, const std::string& values) {
-        io_.writeFile(userFile(GS_PARAM_VALUES_FILE), values);
-        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");
-    }
-
     // The preset's saved values (9.6), put in .shader_params before its bundle is published, at
-    // boot, on a pick and when a custom type is turned on: GammaShader/.params/<name>.ovr, <name>
-    // the cache index's name for the canonical preset path. A bad file counts as no overrides, so
-    // .shader_params is emptied and the preset's own values stand. With no override file, the
-    // one-time migration, but only where .shader_params is this preset's to migrate: its name file
-    // (GS_PARAM_VALUES_PRESET_FILE, written with the values by the menu and by here) is absent,
-    // from before the override file existed, or names this preset. A preset changed by any other
-    // route (the Settings tree's row, a restored backup) has the previous preset's name there, so
-    // it gets no overrides and .shader_params is emptied, never the previous preset's values saved
-    // into its file. The ones that differ from the preset's own (the meta shaderc or the reuse
-    // just wrote) are saved into it, so nothing the user set is lost; .shader_params itself is
-    // left as it is then, and emptied when nothing in it differs.
-    void applyOverrides(const std::string& preset) {
-        char name[SB_KEY_HEX + 1];
-        sb_path_name(preset.c_str(), name);
-        const std::string dir = joinPath_(cfg_.userDir, GS_OVERRIDE_DIR);
-        const std::string path = joinPath_(dir, std::string(name) + GS_OVERRIDE_EXT);
-        std::string text;
-        if (io_.readFile(path, &text)) {
-            std::string values(text.size() + 1, '\0');
-            const int n = gs_override_values_text(text.data(), text.size(), preset.c_str(), &values[0], values.size());
-            values.resize(n > 0 ? static_cast<size_t>(n) : 0);
-            writeValues(preset, values);
-            return;
-        }
-        if (io_.exists(path)) {  // there, but unreadable, too long or not a file: bad, no overrides
-            writeValues(preset, "");
-            return;
-        }
-        std::string owner;
-        if (io_.readFile(userFile(GS_PARAM_VALUES_PRESET_FILE), &owner)) {
-            if (!gs_param_values_preset_is(owner.data(), owner.size(), preset.c_str())) {
-                writeValues(preset, "");  // another preset's values: not this one's to migrate
-                return;
-            }
-        } else if (io_.exists(userFile(GS_PARAM_VALUES_PRESET_FILE))) {
-            writeValues(preset, "");  // there but unreadable: whose they are cannot be told
-            return;
-        }
-        std::string values;
-        if (!io_.readFile(userFile(GS_PARAM_VALUES_FILE), &values) || values.empty()) {
-            writeValues(preset, "");
-            return;
-        }
-        std::string meta;
-        if (!io_.readFile(userFile(GS_PARAM_META_FILE), &meta)) return;  // cannot judge yet; leave the values
-        std::string out;
-        if (overrideMigrateText(meta, values, preset, &out) == 0) {  // nothing to save or migrate again
-            writeValues(preset, "");
-            return;
-        }
-        if (out.empty()) return;  // nothing could be written: the values stay where they are
-        io_.makeDir(dir);
-        io_.writeFile(path, out);
-        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");
-    }
+    // boot, on a pick and when a custom type is turned on.
+    void applyOverrides(const std::string& preset) { shade::applyOverrides(io_, cfg_.userDir, preset); }
 
     // <effective target>:<key> and target_now, from the bundle's own target. false when the
     // manifest cannot say it.

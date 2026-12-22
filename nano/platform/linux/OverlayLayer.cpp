@@ -190,10 +190,11 @@ bool create(const Spec& spec, Created* out) {
                                    : android::orienttoken::turnFor(
                                          storeValue(nanolinux::display::kHomeOrientationKey),
                                          atoi(storeValue(nanolinux::display::kAccelTurnKey).c_str()));
+        out->homeTurnDeg = android::canvasturn::normalized(home);
         out->turnDeg = android::canvasturn::contentTurn(panel, home);
     }
-    ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas turned %d degrees", size.w, size.h,
-          out->turnDeg);
+    ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas turned %d degrees (%d of them Screen Orientation)",
+          size.w, size.h, out->turnDeg, out->homeTurnDeg);
     handGateToGamePause(gamePauseGate());
     return true;
 }

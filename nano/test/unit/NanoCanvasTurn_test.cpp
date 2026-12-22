@@ -25,16 +25,16 @@ namespace ct = android::canvasturn;
 
 namespace {
 
-// drmBuildInstallMatrix's cases (NanoMenuDrm.cpp): the rotated cases, the 0-degree install's PRIME
-// y-flip, and the panel's flips on top (applyPanelFlips, as drmBuildInstallMatrix composes them).
+// The home's matrix on a panel installed at deg and drawn at its own turn (drmBuildInstallMatrix).
 void install(int deg, float out[4], bool flipH = false, bool flipV = false) {
-    switch (deg) {
-        case 90:  out[0] = 0.0f;  out[1] = -1.0f; out[2] = 1.0f;  out[3] = 0.0f;  break;
-        case 180: out[0] = -1.0f; out[1] = 0.0f;  out[2] = 0.0f;  out[3] = -1.0f; break;
-        case 270: out[0] = 0.0f;  out[1] = 1.0f;  out[2] = -1.0f; out[3] = 0.0f;  break;
-        default:  out[0] = 1.0f;  out[1] = -0.0f; out[2] = 0.0f;  out[3] = -1.0f; break;
-    }
-    ct::applyPanelFlips(out, flipH, flipV);
+    ct::installMatrix(deg, deg, flipH, flipV, out);
+}
+
+void expectMat(const float m[4], float a, float b, float c, float d, const char* what) {
+    EXPECT_FLOAT_EQ(m[0], a) << what;
+    EXPECT_FLOAT_EQ(m[1], b) << what;
+    EXPECT_FLOAT_EQ(m[2], c) << what;
+    EXPECT_FLOAT_EQ(m[3], d) << what;
 }
 
 struct Ndc {
@@ -151,14 +151,116 @@ TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPictureWithFlips) {
 
 // nanoSetCanvasTurn leaves the identity only with neither a turn nor a flip.
 TEST(CanvasTurn, AFlipAloneTakesTheMatrix) {
-    EXPECT_FALSE(ct::takesCanvasMatrix(0, false, false));
-    EXPECT_FALSE(ct::takesCanvasMatrix(360, false, false));
-    EXPECT_FALSE(ct::takesCanvasMatrix(45, false, false));   // not a turn
-    EXPECT_TRUE(ct::takesCanvasMatrix(0, true, false));
-    EXPECT_TRUE(ct::takesCanvasMatrix(0, false, true));
-    EXPECT_TRUE(ct::takesCanvasMatrix(90, false, false));
-    EXPECT_TRUE(ct::takesCanvasMatrix(180, false, false));
-    EXPECT_TRUE(ct::takesCanvasMatrix(270, true, true));
+    EXPECT_FALSE(ct::takesCanvasMatrix(0, 0, false, false));
+    EXPECT_FALSE(ct::takesCanvasMatrix(360, 0, false, false));
+    EXPECT_FALSE(ct::takesCanvasMatrix(45, 45, false, false));   // no turns
+    EXPECT_TRUE(ct::takesCanvasMatrix(0, 0, true, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(0, 0, false, true));
+    EXPECT_TRUE(ct::takesCanvasMatrix(90, 0, false, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(180, 0, false, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(270, 0, true, true));
+    EXPECT_TRUE(ct::takesCanvasMatrix(0, 180, false, false));
+    EXPECT_TRUE(ct::takesCanvasMatrix(90, 270, false, false));   // they add up to none, drawn all the same
+    float m[4] = {5.0f, 5.0f, 5.0f, 5.0f};
+    EXPECT_FALSE(ct::canvasMatrixFor(0, 0, false, false, m));
+    expectMat(m, 5.0f, 5.0f, 5.0f, 5.0f, "left alone");
+}
+
+// drmBuildInstallMatrix, number by number (NanoMenuDrm.cpp, DrmHost.cpp): the turned installs, the
+// 0-degree install's PRIME y-flip, and a turned panel drawn at an effective 0 without it.
+TEST(CanvasTurn, InstallMatrixIsTheHomesNumbers) {
+    float m[4];
+    ct::installMatrix(0, 0, false, false, m);
+    expectMat(m, 1.0f, 0.0f, 0.0f, -1.0f, "0 on 0: the PRIME flip");
+    for (int panel : {0, 90, 180, 270}) {
+        ct::installMatrix(90, panel, false, false, m);
+        expectMat(m, 0.0f, -1.0f, 1.0f, 0.0f, "90");
+        ct::installMatrix(180, panel, false, false, m);
+        expectMat(m, -1.0f, 0.0f, 0.0f, -1.0f, "180");
+        ct::installMatrix(270, panel, false, false, m);
+        expectMat(m, 0.0f, 1.0f, -1.0f, 0.0f, "270");
+    }
+    for (int panel : {90, 180, 270}) {
+        ct::installMatrix(0, panel, false, false, m);
+        expectMat(m, 1.0f, 0.0f, 0.0f, 1.0f, "an effective 0 on a turned panel");
+        ct::installMatrix(360, panel, false, false, m);
+        expectMat(m, 1.0f, 0.0f, 0.0f, 1.0f, "360 is 0");
+    }
+    ct::installMatrix(90, 90, true, false, m);
+    expectMat(m, 0.0f, -1.0f, -1.0f, 0.0f, "90, flip_h");
+    ct::installMatrix(0, 0, false, true, m);
+    expectMat(m, 1.0f, 0.0f, 0.0f, 1.0f, "0, flip_v over the PRIME flip");
+}
+
+// The overlay over a game at a Screen Orientation turn (CU-GROUP-W40-7): at every panel rotation,
+// every turn and every flip, the copied canvas is the picture the home shows there (initShaders: the
+// install matrix with its flips, the row's turn before it).
+TEST(CanvasTurn, TheTurnedCanvasIsTheTurnedHomesPicture) {
+    const Ndc points[] = {{1.0f, 0.0f}, {0.0f, 1.0f}, {-0.5f, 0.75f}, {0.25f, -1.0f}};
+    for (int panel : {0, 90, 180, 270}) {
+        for (int turn : {0, 90, 180, 270}) {
+            for (int flips = 0; flips < 4; flips++) {
+                const bool flipH = flips & 1, flipV = flips & 2;
+                float home[4], canvas[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+                install(panel, home, flipH, flipV);
+                ct::turnedFirst(home, turn, home);
+                ct::canvasMatrixFor(panel, turn, flipH, flipV, canvas);
+                for (const Ndc& p : points) {
+                    const Ndc a = times(home, p);
+                    const Ndc b = copied(times(canvas, p));
+                    EXPECT_FLOAT_EQ(a.x, b.x) << panel << "+" << turn << " flips " << flips;
+                    EXPECT_FLOAT_EQ(a.y, b.y) << panel << "+" << turn << " flips " << flips;
+                }
+            }
+        }
+    }
+    // The two that one matrix for the added turns got wrong, by hand.
+    float m[4];
+    ASSERT_TRUE(ct::canvasMatrixFor(0, 270, false, false, m));   // a landscape panel, Portrait
+    expectMat(m, 0.0f, 1.0f, -1.0f, 0.0f, "0+270");
+    ASSERT_TRUE(ct::canvasMatrixFor(90, 270, false, false, m));  // a portrait panel, Portrait
+    expectMat(m, 1.0f, 0.0f, 0.0f, -1.0f, "90+270");
+}
+
+// The effects on that canvas: a turn leaves each logical point the sampling the canvas has with none.
+TEST(CanvasTurn, EffectHalfTurnForACanvas) {
+    struct Row { int panel; bool half[4]; };   // at home turns 0, 90, 180, 270, no flips
+    const Row rows[] = {{0, {false, true, true, false}},
+                        {90, {false, true, true, false}},
+                        {180, {false, false, true, true}},
+                        {270, {false, true, true, false}}};
+    for (const Row& r : rows)
+        for (int h = 0; h < 4; h++)
+            EXPECT_EQ(ct::effectHalfTurnForCanvas(r.panel, h * 90, false, false), r.half[h])
+                    << r.panel << "+" << h * 90;
+
+    auto sample = [](const float m[4], int contentDeg, bool xFlip, bool yFlip, Ndc p) {
+        const Ndc t = times(m, p);
+        const float u = (t.x + 1.0f) / 2.0f, v = (t.y + 1.0f) / 2.0f;
+        float x = ct::swapsAxes(contentDeg) ? v : u;
+        float y = ct::swapsAxes(contentDeg) ? 1.0f - u : v;
+        if (xFlip) x = 1.0f - x;
+        if (yFlip) y = 1.0f - y;
+        return Ndc{x, y};
+    };
+    for (int panel : {0, 90, 180, 270}) {
+        for (int flips = 0; flips < 4; flips++) {
+            const bool flipH = flips & 1, flipV = flips & 2;
+            float base[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+            ct::canvasMatrixFor(panel, 0, flipH, flipV, base);
+            for (int home : {90, 180, 270}) {
+                float m[4];
+                ASSERT_TRUE(ct::canvasMatrixFor(panel, home, flipH, flipV, m));
+                const bool half = ct::effectHalfTurnForCanvas(panel, home, flipH, flipV);
+                for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
+                    const Ndc want = sample(base, panel, flipH, flipV, p);
+                    const Ndc got = sample(m, ct::contentTurn(panel, home), flipH ^ half, flipV ^ half, p);
+                    EXPECT_FLOAT_EQ(got.x, want.x) << panel << "+" << home << " flips " << flips;
+                    EXPECT_FLOAT_EQ(got.y, want.y) << panel << "+" << home << " flips " << flips;
+                }
+            }
+        }
+    }
 }
 
 // A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
@@ -198,7 +300,7 @@ TEST(CanvasTurn, SwapsAxes) {
 }
 
 // The full-screen effects' half turn (CU-W40-D4-5). effectHalfTurn is the force-SurfaceFlinger
-// branch's table (its q == 1 and q == 2). On the DRM-direct home the half turn is
+// branch's table (90 and 180). On the DRM-direct home the half turn is
 // effectHalfTurnForHomeTurn's, and what it has to do is narrower than inverting the content
 // turn: with no home turn the install angle's sampling is nano-144's own (swap alone, the PRIME
 // and user flips XORed in), so a home turn must give every logical point the sampling the
@@ -297,20 +399,19 @@ TEST(CanvasTurn, ContentTurnAddsTheHomeTurnToTheInstall) {
     EXPECT_EQ(ct::contentTurn(45, 90), 90);     // no turn that is not a quarter
 }
 
-// The rotation matrices are the install cases of initShaders and drmBuildInstallMatrix, less flips.
-TEST(CanvasTurn, RotationMatrixIsTheInstallCases) {
-    for (int deg : {90, 180, 270}) {
-        float r[4], home[4];
-        ct::rotationMatrix(deg, r);
-        install(deg, home);   // a rotated install carries no PRIME flip
-        for (int i = 0; i < 4; i++) EXPECT_FLOAT_EQ(r[i], home[i]) << deg << " " << i;
-    }
-    float id[4];
-    ct::rotationMatrix(0, id);
-    EXPECT_FLOAT_EQ(id[0], 1.0f);
-    EXPECT_FLOAT_EQ(id[1], 0.0f);
-    EXPECT_FLOAT_EQ(id[2], 0.0f);
-    EXPECT_FLOAT_EQ(id[3], 1.0f);
+// The rotation matrices, number by number: initShaders' install cases and nanoSetOverlayRenderRotation's.
+TEST(CanvasTurn, RotationMatrixNumbers) {
+    float r[4];
+    ct::rotationMatrix(0, r);
+    expectMat(r, 1.0f, 0.0f, 0.0f, 1.0f, "0");
+    ct::rotationMatrix(90, r);
+    expectMat(r, 0.0f, -1.0f, 1.0f, 0.0f, "90");
+    ct::rotationMatrix(180, r);
+    expectMat(r, -1.0f, 0.0f, 0.0f, -1.0f, "180");
+    ct::rotationMatrix(270, r);
+    expectMat(r, 0.0f, 1.0f, -1.0f, 0.0f, "270");
+    ct::rotationMatrix(-90, r);
+    expectMat(r, 0.0f, 1.0f, -1.0f, 0.0f, "-90");
 }
 
 // The home turned by the row: the logical point is turned first, then mapped by the panel's own

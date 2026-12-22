@@ -34,19 +34,14 @@
 #include <log/log.h>
 
 #include "Display.h"
+#include "NanoCanvasTurn.h"
 
 namespace nanolinux {
 namespace secondscreen {
 
 Mat outputMatrix(int turnDeg) {
     Mat r;
-    // initShaders' quarter turns (NanoMenuDrm.cpp, nanoSetOverlayRenderRotation's table).
-    switch (((turnDeg % 360) + 360) % 360) {
-        case 90: r.m[0] = 0.0f; r.m[1] = -1.0f; r.m[2] = 1.0f; r.m[3] = 0.0f; break;
-        case 180: r.m[0] = -1.0f; r.m[1] = 0.0f; r.m[2] = 0.0f; r.m[3] = -1.0f; break;
-        case 270: r.m[0] = 0.0f; r.m[1] = 1.0f; r.m[2] = -1.0f; r.m[3] = 0.0f; break;
-        default: break;
-    }
+    android::canvasturn::rotationMatrix(turnDeg, r.m);   // initShaders' quarter turns
     // drmSetupZeroCopy's y-flip for a buffer flipped to the screen: the second row negated.
     r.m[1] = -r.m[1];
     r.m[3] = -r.m[3];

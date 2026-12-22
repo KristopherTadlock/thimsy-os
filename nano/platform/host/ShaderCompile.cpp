@@ -15,7 +15,7 @@
  */
 
 // The host's custom-shader parts (platform/seams/ShaderCompile.h; CU-W40-D6-3): Linux's files, keys
-// and places (platform/linux/ShaderCompileFiles.h) in the headless jail, with no compiler. A cached
+// and places (shade/ShadeFileIo.h) in the headless jail, with no compiler. A cached
 // bundle a scenario puts in /storage/.cache/thimsy/shaders is found and published as on a device; a
 // preset with none ends at once as "could not start the shader compiler" (compile_fail). One
 // headless Nano runs at a time, so claim() is always true. Linux's roots; RetroArch's config folder
@@ -23,7 +23,9 @@
 
 #include "platform/seams/ShaderCompile.h"
 
-#include "platform/linux/ShaderCompileFiles.h"
+#include <sys/stat.h>
+
+#include "shade/ShadeFileIo.h"
 
 namespace nanoseam {
 namespace shadercompile {
@@ -33,7 +35,7 @@ constexpr const char kBuiltinDir[] = "/usr/share/thimsy/shaders/builtin";
 }  // namespace
 
 thimsy::shade::ShadeIo* io() {
-    static nanolinux::shadercompile::FileShadeIo files;
+    static thimsy::shade::FileShadeIo files;
     return &files;
 }
 

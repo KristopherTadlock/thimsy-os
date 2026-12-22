@@ -20,7 +20,7 @@ sudo apt-get install zlib1g-dev libssl-dev libtinyxml2-dev libfreetype-dev libpn
 | `check-unit` | `zlib.h` (NdsBanner, BiosCatalog and every test that reaches it) | `zlib1g-dev` |
 | | `openssl/md5.h`, `openssl/sha.h` (BiosCatalog, ButtonMapReaders) | `libssl-dev` |
 | | `tinyxml2.h` (EsdeTheme) | `libtinyxml2-dev` |
-| | `ziparchive/zip_archive.h` (EsdeSystemName and EsdeTheme tests) | none: Android's libziparchive. TODO(G10): Debian's `android-libziparchive-dev` (headers under `/usr/include/android`), or a small zip reader behind the same API |
+| | `ziparchive/zip_archive.h` (EsdeSystemArt and EsdeTheme tests) | none: Android's libziparchive. TODO(G10): Debian's `android-libziparchive-dev` (headers under `/usr/include/android`), or a small zip reader behind the same API |
 | | GoogleTest (optional: `GTEST=system`) | `libgtest-dev` |
 | `syntax-core` | all of the above, plus `ft2build.h`, `png.h`, `curl/curl.h`, `EGL/*.h`, `GLES2/*.h`, `GLES3/gl3.h`, libdrm's `drm.h` and `drm_fourcc.h`, and G4's `nano/compat/stubs/include` | `libfreetype-dev libpng-dev libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev` |
 | `headless` | `syntax-core`'s, plus G5's `test/host/headless/main_headless.cpp` and `[host]` sources | as `syntax-core` |
