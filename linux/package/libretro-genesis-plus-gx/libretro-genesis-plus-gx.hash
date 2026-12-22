@@ -1,7 +1,3 @@
-# TODO(G10): the hashes are filled in at the first download (linux/build.sh
-# --fetch, then linux/tools/pin_hashes.py, BUILD-4). With
-# BR2_DOWNLOAD_FORCE_CHECK_HASHES a real build refuses these files until
-# then, and linux/tools/lint_packages.py reports the package as pending.
-# One line per file:
-# sha256  <hash>  libretro-genesis-plus-gx-51348f65738b0c75f4b8b4488fbc67645e3769af.tar.gz
-# sha256  <hash>  LICENSE.txt
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  b7714f7956e36403f4c064af7c78b903c975e6fb5f2e373c14389b92c2f49848  libretro-genesis-plus-gx-51348f65738b0c75f4b8b4488fbc67645e3769af.tar.gz
+sha256  642c163624269243d1f6b29d759d4e3a2d161bdc272c90d82ecbeec82ae26755  LICENSE.txt

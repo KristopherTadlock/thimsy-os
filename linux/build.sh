@@ -569,12 +569,10 @@ docker run --rm --platform "$PLATFORM" \
   # host-mesa3d (the shader compiler Panfrost needs) only looks in PATH.
   apt-get -qq install -y --no-install-recommends build-essential file wget cpio unzip \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
-<<<<<<< C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\fif\tmp0zhsopjk
-    cmake bsdextrautils >/dev/null
-=======
     cmake bison flex >/dev/null
->>>>>>> C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\fif\tmphrluzjw8
   B="/build/buildroot-$BR_VERSION"
+  # hexdump, which makes C of the prebuilt boot ROMs (libretro-sameboy.mk).
+  apt-get -qq install -y --no-install-recommends bsdextrautils >/dev/null
   [ -d "$B" ] || tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build
   O="/build/$OUT_NAME"
   [ "$CLEAN" = 0 ] || rm -rf "$O"
