@@ -94,6 +94,10 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     EXPECT_FALSE(caps->has(Cap::BluetoothAudio));
     EXPECT_TRUE(nanolinux::caps::create()->has(Cap::BluetoothAudio));
     EXPECT_EQ(nanolinux::caps::markerPath("quick-resume"), features + "/quick-resume");
+    // Parity item 15: BFI is its marker alone, whatever any display key says.
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::Bfi));
+    ASSERT_TRUE(touch(features + "/bfi"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::Bfi));
     EXPECT_EQ(nanolinux::caps::markerPath("../etc"), "");
     EXPECT_EQ(nanolinux::caps::markerPath(""), "");
 }

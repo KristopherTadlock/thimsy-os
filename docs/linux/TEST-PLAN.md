@@ -602,3 +602,13 @@ Round 2 (2026-12-14):
 - [ ] 13. Dev image with neither switch set: SSH on the LAN works as before parity-14, and the Wireless Debugging question is not asked.
 - [ ] 14. A computer on a Wi-Fi network that takes 10.73.0.2 cannot log in with only USB Debugging on (ssh-gate's local-address rule), and `persist.thimsy.ssh.any_network=1` with only USB Debugging on refuses a non-cable peer.
 - [ ] 15. A USB Ethernet adapter in the ARC's host socket: the debug link lands on the NCM device the kernel named (`functions/ncm.usb0/ifname`), not on the adapter.
+
+## Black Frame Insertion (parity item 15)
+
+- [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
+- [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
+- [ ] Live toggle/mode/black-floor mid-game.
+- [ ] Menu up stops BFI, close resumes.
+- [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
+- [ ] Shader on: shader once per shown frame, black replaces shaded copy.
+- [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
