@@ -17,7 +17,11 @@ THIMSY_GPTOKEYB2_SITE_METHOD = git
 THIMSY_GPTOKEYB2_LICENSE = GPL-2.0, BSD-3-Clause (inih)
 THIMSY_GPTOKEYB2_LICENSE_FILES = LICENSE.txt LICENSE-inih.txt
 THIMSY_GPTOKEYB2_DEPENDENCIES = thimsy-sdl2 libevdev
-THIMSY_GPTOKEYB2_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release
+# Its own LIBEVDEVConfig.cmake is named outright: the CMakeLists.txt adds the
+# folder to CMAKE_PREFIX_PATH, which Buildroot's toolchain file looks up under
+# the staging folder only.
+THIMSY_GPTOKEYB2_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release \
+	-DLIBEVDEV_DIR=$(@D)/cmake/modules
 
 # Its CMakeLists.txt adds -Werror, and glibc's fortified write() fails it on
 # two unread return values (warn_unused_result; built on 2026-12-12 with

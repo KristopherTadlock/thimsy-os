@@ -11,3 +11,8 @@ nano|thimsy-nano thimsy-data thimsy-stage libthimsy-plane libthimsy-shade libthi
 cores-fix|libretro-sameboy
 small|spirv-cross glslang ldacbt thimsy-gptokeyb thimsy-gptokeyb2 thimsy-devtools
 again|thimsy-session thimsy-ffmpeg thimsy-shaderc
+ra2|retroarch retroarch-joypad-autoconfig libretro-melondsds libretro-swanstation libretro-mednafen-psx-hw thimsy-fonts
+sa2|ppsspp thimsy-sdl3-ttf flycast
+sb2|scummvm mupen64plus thimsy-gptokeyb thimsy-gptokeyb2
+nano2|thimsy-nano
+browser|thimsy-wpewebkit thimsy-cog thimsy-gst1-libav

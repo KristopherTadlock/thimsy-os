@@ -1,6 +1,6 @@
 base=no
 base_run=51121387432
 gfx=no
-gfx_run=
-early=["again"]
-late=[]
+gfx_run=51121387432
+early=[]
+late=["ra2","sa2","sb2","nano2","browser"]
