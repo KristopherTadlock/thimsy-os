@@ -159,6 +159,7 @@ static int s_tests, s_failed;
 #define EVENT DRM_MODE_PAGE_FLIP_EVENT
 #define ASYNC DRM_MODE_PAGE_FLIP_ASYNC
 #define CRTC 40u
+#define BFI_HANDLES 128 /* the memfd or file behind a game's fd covers this many dumb buffers' windows */
 
 static char s_dir[512];
 
@@ -2709,7 +2710,6 @@ static void scenario_osk_overlay_gone(void) {
 /* ---- Black Frame Insertion (parity item 15, bfi_kms.c) ------------------------------------------- */
 
 #define BFI_FLIPS 4096
-#define BFI_HANDLES 128 /* the game's memfd covers this many dumb buffers' windows */
 
 /* A game in the way SDL's and RetroArch's KMS backends run: each flip asks for its event, and the
  * next flip waits for it, read through drmHandleEvent (or, bypass, by the game itself). period_ns
