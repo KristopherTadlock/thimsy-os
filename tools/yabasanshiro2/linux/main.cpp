@@ -67,6 +67,7 @@ extern "C" {
 #include "../yabause.h"
 #include "../crt/crt_gl.h"
 #include "../nanovg/nanovg_osdcore.h"
+#include "../retroachievements/yabause_ra_integration_cwrapper.h"
 }
 
 /* The core lists the frontend must provide (the Android JNI layer's, with
@@ -400,6 +401,23 @@ extern "C" const char* YuiGetShaderCachePath(void) {
     makeDirs(path);
   }
   return path.c_str();
+}
+
+/* What the core asks of every frontend for parts this one leaves out. */
+extern "C" {
+/* RetroAchievements: a save state holds an empty block, as the app's does with
+ * nobody signed in, so states move between the two. */
+size_t YabauseRA_GetProgressSize(void) { return 0; }
+int YabauseRA_SerializeProgress(uint8_t*, size_t) { return 0; }
+int YabauseRA_DeserializeProgress(const uint8_t*, size_t) { return 0; }
+/* The input recorder (PlayRecorder.cpp), which runs only when
+ * yabauseinit_struct names a recording: this frontend never does. */
+int YabauseThread_IsUseBios() { return 0; }
+const char* YabauseThread_getBackupPath() { return ""; }
+void YabauseThread_setUseBios(int) {}
+void YabauseThread_setBackupPath(const char*) {}
+void YabauseThread_coldBoot() {}
+void YabauseThread_resetPlaymode() {}
 }
 
 int main(int argc, char** argv) {
