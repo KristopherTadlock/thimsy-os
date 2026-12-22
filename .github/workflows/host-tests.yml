@@ -47,6 +47,13 @@ jobs:
           AOSP_GIT: ${{ runner.temp }}/aosp.git
         run: python3 scripts/make_test_aosp_tree.py --check
 
+      # By name, so that the log shows that each ran and none was skipped.
+      - name: The app lockdown's tests
+        env:
+          AOSP_GIT: ${{ runner.temp }}/aosp.git
+          THIMSY_REQUIRE_AOSP: "1"
+        run: tests/run.sh quick -v -k app_lockdown
+
       - name: Quick tests
         env:
           AOSP_GIT: ${{ runner.temp }}/aosp.git
