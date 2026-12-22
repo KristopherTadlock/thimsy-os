@@ -71,7 +71,11 @@ jobs:
       # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
       # cxx runs the whole unit set (check-unit) here; if the guard's memory or load check held it
       # back, the mode would fail under GITHUB_ACTIONS instead of running check-unit-0 in its place.
+      # -k: a suite that does not compile still reports every other file that does not (it fails either
+      # way), so one run names them all.
       - name: C++ suites
+        env:
+          MAKEFLAGS: -k
         run: tests/run.sh cxx
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)

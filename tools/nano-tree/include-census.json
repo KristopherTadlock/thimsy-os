@@ -3774,6 +3774,7 @@
     "nano:platform/seams/LaunchWatch.h",
     "nano:platform/seams/OverlayLaunch.h",
     "shim:compat/include/android-base/properties.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -5986,6 +5987,7 @@
   "test/host/headless/tests/firmware_appskb_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoAppRefresh.h",
     "nano:platform/host/HostControl.h",
     "nano:platform/host/ShellGateHost.h",
     "nano:platform/seams/Apps.h",
