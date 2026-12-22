@@ -121,6 +121,14 @@ constexpr const char* kKeyMediaState = "sys.gammaos.nano.media.state";
 constexpr const char* kKeyMediaKind = "sys.gammaos.nano.media.kind";
 constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
+// The brightness twin (parity-08): the new level (1-255, Nano's scale) after a brightness step,
+// for the parked overlay's bar over a game.
+constexpr const char* kKeyHudBrightness = "sys.thimsy.hud.brightness";
+// Each kind's step count, written after its level at every step (parity-08): a step at a limit
+// rewrites the same level, which the store does not count as a change in another process, so the
+// count is what tells Nano a step happened (Nano's platform/linux/HudKeys.h reads it).
+constexpr const char* kKeyHudVolumeSteps = "sys.thimsy.hud.volume.n";
+constexpr const char* kKeyHudBrightnessSteps = "sys.thimsy.hud.brightness.n";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 // SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
 // Set first by every shutdown the session runs (OA-17), before the game is closed.
@@ -308,6 +316,7 @@ class Session : public Services {
     void applyVolume();
     void writeVolumeMirror();
     void stepBrightnessKey(int dir);
+    void writeHudStep(const char* levelKey, const char* stepsKey, int level);
     void flushPersist(Ms now, bool all);
     std::string setBrightness(int percent);
     void power(Verb v, const std::string& why = "requested");
@@ -1586,11 +1595,21 @@ void Session::stepVolume(int dir) {
     // switched): the step is taken from that output's level.
     followVolumeOutput(false);
     volumeLevel_ = std::max(0, std::min(100, volumeLevel_ + dir * 5));
-    store_->set(kKeyHudVolume, std::to_string(volumeLevel_));
+    writeHudStep(kKeyHudVolume, kKeyHudVolumeSteps, volumeLevel_);
     applyVolume();
     // Persisted once the keys rest (flushPersist): the file is fsynced, and a held key repeats.
     // 1 s, under Nano's 1.5 s volume bar: its next burst reads the mirror already written.
     persistVolumeAt_ = monoNow() + kPersistRestMs;
+}
+
+// One step for Nano's bar over a game (parity-08): the new level, then the kind's step count one
+// higher. The count goes on from the key's value, so a session started again in the same boot
+// (the run keys stay) never writes a count Nano has already seen.
+void Session::writeHudStep(const char* levelKey, const char* stepsKey, int level) {
+    store_->set(levelKey, std::to_string(level));
+    int64_t steps = 0;
+    if (!parseInt64(store_->get(stepsKey), &steps) || steps < 0 || steps >= INT32_MAX) steps = 0;
+    store_->set(stepsKey, std::to_string(steps + 1));
 }
 
 // The volume request (DUAL-PANEL-b2, CU-DUAL-PANEL-6): the Control Center's volume slider sets a
@@ -1690,6 +1709,7 @@ void Session::stepBrightnessKey(int dir) {
         log("brightness key: " + result);
         return;
     }
+    writeHudStep(kKeyHudBrightness, kKeyHudBrightnessSteps, next);   // parity-08: the bar over the game
     // Kept in Nano's record once the keys rest (flushPersist), as the volume is.
     pendingBrightness_ = next;
     persistBrightnessAt_ = monoNow() + kPersistRestMs;

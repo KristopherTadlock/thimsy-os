@@ -582,10 +582,12 @@ nano_owner() {
 # /root is an empty 0700 directory of the read-only root. Root's home is
 # bound over it from the data partition (ext4, so its modes hold; never the
 # games exFAT) only where something can log in as root: dev builds, and
-# release builds once the user has turned SSH on (D50ssh; "S00base home"
-# binds it when SSH is turned on after boot). A release build with SSH off
-# has no root login at all, so it keeps the empty read-only /root and
-# nothing on the card can plant keys or a profile there.
+# release builds once the user has turned SSH on: Wireless Debugging
+# (persist.thimsy.ssh.enabled) or USB Debugging (persist.thimsy.usb.debug,
+# parity-14), either of which starts SSH (D50ssh; "S00base home" binds it
+# when one is turned on after boot). A release build with both off has no
+# root login at all, so it keeps the empty read-only /root and nothing on the
+# card can plant keys or a profile there.
 # The kernel's write buffer (mtp_plan.md 4.8, wbuf-6; DECISIONS.md CU-W40-D8-5):
 # 32 MB before writes wait and 16 MB before it writes back, instead of the
 # kernel's 20 % and 10 % of RAM, as nano-144's gammaos-nano.rc sets them at
@@ -608,6 +610,7 @@ bind_home() {
 	thimsy_build_prop ro.thimsy.build.type release
 	if [ "$BUILD_PROP_OUT" != dev ]; then
 		thimsy_persist_rcs persist.thimsy.ssh.enabled 0
+		[ "$PERSIST_OUT" = 1 ] || thimsy_persist_rcs persist.thimsy.usb.debug 0
 		if [ "$PERSIST_OUT" != 1 ]; then
 			thimsy_log $TAG "release build, SSH off: /root stays the root's empty directory"
 			return 0

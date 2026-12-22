@@ -117,6 +117,9 @@ struct GamepadState {
     // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
     // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
     bool l2Key = false, r2Key = false;
+    // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
+    // axes only (nanoseam::axisTriggerHotkeys: Linux's padd does, Android has nothing that would).
+    bool axisHotkeys = false;
 };
 
 // Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
@@ -163,6 +166,7 @@ struct PadModel {
     std::string id, name, drawing;
     bool motionSensor = false;       // PadSpec.motionSensor
     bool viaGammapad = false;
+    bool axisHotkeys = false;        // GamepadState.axisHotkeys
     bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
@@ -464,6 +468,12 @@ struct ReaderPaths {
     std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
     std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
                                       // button names); "": the Android app's keymap and codes
+    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
+    // A second Flycast mappings folder read after the user's (the package's system mappings);
+    // "": none.
+    std::string flycastSystemMappings;
+    std::string m64Cfg;           // Mupen64Plus' mupen64plus.cfg ("": not this emulator's Linux build)
+    std::string m64DataDir;       // its shared data folder (InputAutoCfg.ini)
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

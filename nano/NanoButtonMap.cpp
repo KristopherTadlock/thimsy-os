@@ -300,11 +300,15 @@ PadSpec standardPadSpec(const DeviceId& dev) {
         }
     };
     // The buttons by position (NanoPadStandard.h, which thimsy-padd shares on Linux): BTN_NORTH is
-    // BTN_X, and Android's layouts say BUTTON_Y for it.
+    // BTN_X, and Android's layouts say BUTTON_Y for it. L2 and R2 are keys as well as the trigger
+    // axes below: hid-playstation sends both, hid-nintendo's ZL/ZR and thimsy-padd's Thimsy Gamepad
+    // send keys, and a bind on BTN_TL2/BUTTON_L2 names the trigger. An Xbox pad's (xpad, hid-microsoft)
+    // are the axes only (xboxpad52).
     for (const StandardButton& sb : kStandardButtons) {
-        if (!sb.key) continue;   // L2 and R2: its triggers, below
+        if (!sb.key && dev.vendor == 0x045e) continue;
         PadSpec::Button b;
-        b.phys = sb.phys; b.label = labelOf(sb.phys); b.evdev = sb.evdev; b.android = sb.keycode;
+        b.phys = sb.phys; b.evdev = sb.evdev; b.android = sb.keycode;
+        b.label = sb.key ? labelOf(sb.phys) : (sb.phys == Phys::L2 ? l2 : r2);
         s.buttons.push_back(b);
     }
     auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {
@@ -398,6 +402,7 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
     m.drawing = src.drawing;
     m.motionSensor = src.motionSensor;
     m.viaGammapad = gp.running;
+    m.axisHotkeys = gp.axisHotkeys;
     m.swapped = gp.running && !gp.swap;
     for (const auto& b : src.buttons) {
         const int i = (int)b.phys;
@@ -475,9 +480,10 @@ Phys settingButton(const std::string& value, const PadModel& m) {
     if (!p.empty()) return p[0];
     // gammapad's virtual pad with its triggers as axes only: BUTTON_L2 / BUTTON_R2 are its triggers,
     // which gammapad's Thimsy Trigger Keys (for PhoneWindowManager's hotkeys) and Nano press at half
-    // pull. Only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets key
-    // 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't happen.
-    if (m.viaGammapad) {
+    // pull. On Android only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets
+    // key 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't
+    // happen. Linux's padd presses them for such a pad too (axisHotkeys).
+    if (m.viaGammapad || m.axisHotkeys) {
         if (k == akey::kL2 && !m.physFor(Input::axis(aaxis::kLTrigger, 1)).empty()) return Phys::L2;
         if (k == akey::kR2 && !m.physFor(Input::axis(aaxis::kRTrigger, 1)).empty()) return Phys::R2;
     }
@@ -1783,6 +1789,7 @@ const std::vector<const char*>& uiStrings() {
         "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
         "Settings file not readable by WatermelonDS, defaults shown",
         "Settings file not readable by YabaSanshiro 2, defaults shown", "3D pad mode not shown", "Left stick: %s mode",
+        "Flycast's defaults for this pad", "This game may use its own mapping",
         "Right stick: %s mode", "This game may add its own keys", "Game remap: %s", "Folder remap: %s",
         "Core remap: %s", "Analog controller", "DualShock", "Buttons shifted clockwise (core option)", "Action",
         // the generic button names, and the readers' action and row names
@@ -1790,7 +1797,7 @@ const std::vector<const char*>& uiStrings() {
         "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
         "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
         "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
-        "YabaSanshiro 2 menu",
+        "YabaSanshiro 2 menu", "Screenshot",
         "Close game", "Close lid", "Swap screens", "Next screen layout", "Touch cursor",
         // retropad.json's console controls and notes (printed letters and symbols stay as they are)
         "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",

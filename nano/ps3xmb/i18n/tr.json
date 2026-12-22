@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "Nunchuk eğme (geri)",
  "Nunchuk tilt left": "Nunchuk eğme (sola)",
  "Nunchuk tilt right": "Nunchuk eğme (sağa)",
- "It is still running.": "Hâlâ çalışıyor."
+ "It is still running.": "Hâlâ çalışıyor.",
+ "Set an SSH password for root": "root için bir SSH parolası belirleyin",
+ "The password was not set; debugging stays off": "Parola belirlenmedi; hata ayıklama kapalı kalıyor",
+ "Setting the password...": "Parola belirleniyor...",
+ "File transfer restarts: the copy in progress stops": "Dosya aktarımı yeniden başlıyor: devam eden kopyalama duruyor",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Belirlediğiniz parola veya anahtarla USB kablosu üzerinden SSH ile oturum açın.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın."
 }

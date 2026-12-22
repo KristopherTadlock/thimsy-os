@@ -113,6 +113,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuSysRules.h"  // Daylight Saving's zone, Set Manually's instant, Restore Default Settings (CU-MENU-A)
 #include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
 #include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
+#include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
@@ -701,6 +702,8 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
     it.binding = ps3BindingForItem(it.label, it.payloadStr);
     if (d->name && strstr(d->name, "%s")) it.label = fnText(d->name);
     if (d->desc)  it.desc  = strstr(d->desc, "%s") ? fnText(d->desc) : std::string(d->desc);
+    // Linux's debugging rows are SSH, not adb: their own help text (parity-14).
+    if (const char* help = nanoseam::debug::helpText(it.label.c_str())) it.desc = help;
     if (d->value) it.value = d->value;   // static informational default from the DATA tree
     // For a settings-bound row, store the LIVE current value: the DSi list and the Minima
     // selected-row preview draw it.value directly (the XMB path resolves live on its own), so
@@ -13727,10 +13730,22 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // Off, and the notice (shown by adbWifiRefused) says why.
                     mPs3BindCache.erase(b->label);
                     mDisplayDirty = true;
+                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() && nanodebug::isDebugKey(b->key) &&
+                           debugCredentialGate(b->key, readSettingValue(b->source, b->key, "0"),
+                                               opts[mPs3DlgSel].value,
+                                               [this, b, v = opts[mPs3DlgSel].value] {
+                                                   debugTransferNotice(b->key,
+                                                                       readSettingValue(b->source, b->key, "0"), v);
+                                                   writeSettingValue(b->source, b->key, v);
+                                                   mPs3BindCache.erase(b->label);
+                                                   mDisplayDirty = true;
+                                               })) {
+                    mDisplayDirty = true;
                 } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()) {
                     const std::string v = opts[mPs3DlgSel].value;
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
+                    noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
                     // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
                     // and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8): provisioning

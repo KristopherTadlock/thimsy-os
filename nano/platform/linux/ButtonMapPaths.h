@@ -15,21 +15,23 @@
  */
 
 // Linux's ButtonMapPaths (nano/platform/seams/ButtonMapPaths.h, CU-BMAP): where the button map's
-// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's and the ports' files on Thimsy Base, and
-// the pad RetroArch, SDL and DraStic number their binds by. pathsFor is the pure part (tested by
-// tests/buttonmappaths_test.cpp); padCodesAt and the seam's own function read the device.
+// readers find RetroArch's, PPSSPP's, ScummVM's, DraStic's, Flycast's, Mupen64Plus' and the ports'
+// files on Thimsy Base, and the pad RetroArch, SDL and DraStic number their binds by. pathsFor is
+// the pure part (tested by tests/buttonmappaths_test.cpp); padCodesAt and the seam's own function
+// read the device.
 //
-// The standalones' places are the Linux layout's (HOME=/storage for every game, LIBRARY-FORMAT.md
-// 4.18 and 4.19 on the EMU-DEFS branch). TODO(CU-EMU-DEFS merge): once NanoEmuDefs and the
-// EmulatorPaths seam are on linux-next, take PPSSPP's config.home, ScummVM's settings file
-// (nanoseam::scummvmIniPath) and DraStic's config.main from the definitions, keeping these as the
-// fallback when no definition names them.
+// The standalones' places come from the emulator definitions (NanoEmuDefs: each one's config
+// block, and Mupen64Plus' --datadir), with the Linux layout's constants below as the fallback when
+// no definition names them (HOME=/storage for every game, LIBRARY-FORMAT.md 4.18 and 4.19). The
+// pad is the one in hand: the pad that pressed the chord (sys.gammaos.nano.bmap_dev), when that
+// names a padd mirror, else player 1's, as Android's map uses the pad that pressed it.
 #pragma once
 
 #include <string>
 #include <vector>
 
 #include "NanoButtonMap.h"
+#include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 
 namespace nanolinux {
@@ -39,6 +41,10 @@ namespace buttonmap {
 extern const char kPpssppMemstick[];   // /storage/.config/ppsspp (PSP/SYSTEM/controls.ini inside)
 extern const char kScummvmIni[];       // /storage/.config/scummvm/scummvm.ini
 extern const char kDrasticCfg[];       // /storage/.config/drastic/config/drastic.cfg
+extern const char kFlycastHome[];      // /storage/.config/flycast (emu.cfg, mappings/)
+extern const char kFlycastSystemMappings[];  // /etc/flycast/mappings (the package's)
+extern const char kM64Cfg[];           // /storage/.config/mupen64plus/mupen64plus.cfg
+extern const char kM64DataDir[];       // /usr/share/mupen64plus (InputAutoCfg.ini)
 // The system Ports shows PortMaster's launch scripts in (OA-22).
 extern const char kPortsSystem[];
 // One file per installed core, named as the core, holding the upstream commit it was built from.
@@ -56,7 +62,8 @@ struct PadCodes {
     android::bmap::DeviceId dev;
 };
 // What Thimsy Gamepad declares when its node can't be read (docs/linux/controls.md "Merge room":
-// every gamepad.rst button, both sticks and the hat; L2 and R2 as ABS_Z and ABS_RZ and as keys).
+// every gamepad.rst button, both sticks and the hat; no trigger axes on the shipped devices, so
+// L2 and R2 are keys).
 PadCodes defaultPadCodes();
 
 // The event node in a sys.thimsy.padd.player.<N> value ("<event node> <vendor>:<product> <name>"):
@@ -67,10 +74,19 @@ std::string eventNodeOf(const std::string& playerValue);
 // opened.
 bool padCodesAt(const std::string& node, PadCodes* out);
 
-// The readers' places from RetroArch's files (Launcher::retroarchFiles) and player 1's pad.
-// coreDir: the folder the launcher loads cores from (Launcher Options::coreDir).
-android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const PadCodes& pad,
-                                    const std::string& coreDir);
+// The event node of the pad sys.gammaos.nano.bmap_dev names ("vid:pid::name", as padd writes it),
+// among padd's player values ("<event node> <vid>:<pid> <name>", sys.thimsy.padd.player.<N> in
+// order); "" when it names no padd device, or that device has no node (a merged pad). The name
+// padd writes may be cut short, so a player value whose name starts with it matches.
+std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::string>& playerValues);
+
+// The readers' places from RetroArch's files (Launcher::retroarchFiles), the pad in hand and the
+// emulator definitions (emulatorDefinitions(); empty: the constants alone). coreDir: the folder
+// the launcher loads cores from (Launcher Options::coreDir).
+android::bmap::ReaderPaths pathsFor(
+    const nanoplat::RetroArchFiles& ra, const PadCodes& pad, const std::string& coreDir,
+    const std::vector<android::nanoemudefs::Definition>& defs =
+        std::vector<android::nanoemudefs::Definition>());
 
 }  // namespace buttonmap
 }  // namespace nanolinux

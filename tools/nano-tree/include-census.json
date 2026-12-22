@@ -721,6 +721,7 @@
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Hud.h",
     "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/MonitorModes.h",
     "nano:platform/seams/OverlayLayer.h",
@@ -765,6 +766,7 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoConfirm.h",
+    "nano:NanoDebugGate.h",
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
@@ -772,6 +774,7 @@
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
     "nano:NanoHotkeyCombo.h",
+    "nano:NanoHudPark.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
     "nano:NanoMenuRowRules.h",
@@ -796,6 +799,7 @@
     "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
     "nano:NanoTouchMount.h",
+    "nano:NanoTouchViz.h",
     "nano:NanoTsDemux.h",
     "nano:NanoUsbGuard.h",
     "nano:NanoWifiResult.h",
@@ -990,6 +994,7 @@
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Dock.h",
     "nano:platform/seams/MenuFeed.h",
+    "nano:platform/seams/TouchViz.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1378,6 +1383,7 @@
     "nano:NanoVideo.h",
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/Clock.h",
+    "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
@@ -1478,9 +1484,11 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
     "nano:platform/seams/SecondScreen.h",
+    "nano:platform/seams/TouchViz.h",
     "nano:xmb_icons.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -1565,6 +1573,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
     "nano:NanoSysInfo.h",
+    "nano:platform/seams/Debug.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/WifiConfig.h",
     "shim:compat/include/cutils/properties.h",
@@ -2469,6 +2478,11 @@
     "stub:compat/stubs/include/gui/SurfaceComposerClient.h"
    ]
   },
+  "platform/firmware/Debug.cpp": {
+   "includes": [
+    "nano:platform/seams/Debug.h"
+   ]
+  },
   "platform/firmware/DeviceInfo.cpp": {
    "includes": [
     "nano:platform/seams/DeviceInfo.h",
@@ -2568,6 +2582,11 @@
    "includes": [
     "nano:platform/seams/Http.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/firmware/Hud.cpp": {
+   "includes": [
+    "nano:platform/seams/Hud.h"
    ]
   },
   "platform/firmware/InputPolicy.cpp": {
@@ -2798,6 +2817,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/TouchViz.cpp": {
+   "includes": [
+    "nano:platform/seams/TouchViz.h"
+   ]
+  },
   "platform/firmware/Updater.cpp": {
    "includes": [
     "nano:platform/seams/Updater.h",
@@ -2854,6 +2878,11 @@
    "includes": [
     "nano:platform/host/FakeSys.h",
     "nano:platform/seams/ControlCenter.h"
+   ]
+  },
+  "platform/host/Debug.cpp": {
+   "includes": [
+    "nano:platform/seams/Debug.h"
    ]
   },
   "platform/host/DeviceInfo.cpp": {
@@ -3147,6 +3176,7 @@
     "nano:platform/host/FakePower.h",
     "nano:platform/host/FakeSettings.h",
     "nano:platform/host/HostConfig.h",
+    "nano:platform/seams/TouchViz.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
@@ -3161,6 +3191,13 @@
     "nano:platform/host/HostControl.h",
     "nano:platform/linux/HttpCurl.h",
     "nano:platform/seams/Http.h"
+   ]
+  },
+  "platform/host/Hud.cpp": {
+   "includes": [
+    "nano:platform/linux/HudKeys.h",
+    "nano:platform/seams/Hud.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/Keyboards.cpp": {
@@ -3261,6 +3298,11 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/host/TouchViz.cpp": {
+   "includes": [
+    "nano:platform/seams/TouchViz.h"
+   ]
+  },
   "platform/host/Updater.cpp": {
    "includes": [
     "nano:platform/seams/Updater.h"
@@ -3341,6 +3383,7 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/ButtonMapPaths.h",
+    "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/cutils/properties.h",
@@ -3350,6 +3393,7 @@
   "platform/linux/ButtonMapPaths.h": {
    "includes": [
     "nano:NanoButtonMap.h",
+    "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -3376,6 +3420,7 @@
   "platform/linux/ControlCenter.cpp": {
    "includes": [
     "nano:platform/linux/ControlKeys.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/ControlCenter.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -3394,6 +3439,14 @@
     "nano:platform/linux/controlkeys.d/setup.inc",
     "nano:platform/linux/controlkeys.d/sys.inc",
     "optional:controlkeys.d/powerlong.inc"
+   ]
+  },
+  "platform/linux/Debug.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/Debug.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/DeviceInfo.cpp": {
@@ -3512,6 +3565,18 @@
     "lib:libcurl:curl/curl.h",
     "nano:NanoProxyKey.h",
     "nano:platform/seams/Http.h"
+   ]
+  },
+  "platform/linux/Hud.cpp": {
+   "includes": [
+    "nano:platform/linux/HudKeys.h",
+    "nano:platform/seams/Hud.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/HudKeys.h": {
+   "includes": [
+    "nano:platform/seams/Hud.h"
    ]
   },
   "platform/linux/InputPolicy.cpp": {
@@ -3708,6 +3773,13 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/Screenshot.cpp": {
+   "includes": [
+    "lib:libpng:png.h",
+    "nano:platform/linux/Screenshot.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/SecondScreenSeam.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3750,6 +3822,7 @@
     "nano:platform/linux/settings.d/colour.inc",
     "nano:platform/linux/settings.d/display.inc",
     "nano:platform/linux/settings.d/eq.inc",
+    "nano:platform/linux/settings.d/idle.inc",
     "nano:platform/linux/settings.d/multivolume.inc",
     "nano:platform/linux/settings.d/orientation-home.inc",
     "nano:platform/linux/settings.d/reg-nano.inc",
@@ -3758,19 +3831,18 @@
     "nano:platform/linux/settings.d/shares.inc",
     "nano:platform/linux/settings.d/sounds.inc",
     "nano:platform/linux/settings.d/sys.inc",
+    "nano:platform/linux/settings.d/touchviz.inc",
+    "nano:platform/linux/settings.d/usb.inc",
     "optional:settings.d/actions.inc",
     "optional:settings.d/bfi.inc",
     "optional:settings.d/chords.inc",
     "optional:settings.d/doze.inc",
-    "optional:settings.d/idle.inc",
     "optional:settings.d/mouse.inc",
     "optional:settings.d/orientation.inc",
     "optional:settings.d/overlayhome.inc",
     "optional:settings.d/pspclock.inc",
     "optional:settings.d/rescue.inc",
     "optional:settings.d/router.inc",
-    "optional:settings.d/touchviz.inc",
-    "optional:settings.d/usb.inc",
     "optional:settings.d/xform.inc"
    ]
   },
@@ -3865,6 +3937,11 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/actions/Run.h",
     "nano:platform/seams/PerfMode.h"
+   ]
+  },
+  "platform/linux/TouchViz.cpp": {
+   "includes": [
+    "nano:platform/seams/TouchViz.h"
    ]
   },
   "platform/linux/Updater.cpp": {
@@ -4004,6 +4081,7 @@
   "platform/linux/display/DisplayOverlayPlane.cpp": {
    "includes": [
     "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/Screenshot.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/linux/display/OverlayRgbFollow.h",
@@ -4351,7 +4429,8 @@
   "platform/linux/tests/buttonmappaths_test.cpp": {
    "includes": [
     "missing:ButtonMapPaths.h",
-    "missing:compat_test_util.h"
+    "missing:compat_test_util.h",
+    "nano:platform/seams/ButtonMapPaths.h"
    ]
   },
   "platform/linux/tests/capabilities_test.cpp": {
@@ -4366,6 +4445,7 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "missing:compat_test_util.h",
+    "missing:display/DisplayOverlayPlane.h",
     "nano:platform/seams/ControlCenter.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -4374,6 +4454,15 @@
    "includes": [
     "missing:ControlKeys.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/debug_seam_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:SysSeams.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/Debug.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -4451,6 +4540,16 @@
     "missing:compat_test_util.h",
     "nano:platform/seams/Http.h",
     "nano:test/host/fixtures/http/mini_server.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/hud_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "libthimsy:thimsy/config.h",
+    "missing:compat_test_util.h",
+    "nano:platform/linux/HudKeys.h",
+    "nano:platform/seams/Hud.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -4649,6 +4748,14 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/screenshot_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:libpng:png.h",
+    "missing:Screenshot.h",
+    "missing:compat_test_util.h"
+   ]
+  },
   "platform/linux/tests/secondscreen_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4673,6 +4780,14 @@
    ]
   },
   "platform/linux/tests/settings_eq_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_idle_test.cpp": {
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
@@ -4743,6 +4858,22 @@
    ]
   },
   "platform/linux/tests/settings_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_touchviz_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_usb_test.cpp": {
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
@@ -5721,6 +5852,12 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/fake_touchviz_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/TouchViz.h"
+   ]
+  },
   "test/host/headless/tests/fake_volumes_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5774,6 +5911,12 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
+  "test/host/headless/tests/firmware_touchviz_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/TouchViz.h"
+   ]
+  },
   "test/host/headless/tests/firmware_wificonfig_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5805,6 +5948,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/host/FakeLauncher.h",
     "nano:platform/host/HostConfig.h",
+    "nano:platform/seams/TouchViz.h",
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -5989,6 +6133,12 @@
     "nano:NanoCpuRaster.h"
    ]
   },
+  "test/unit/NanoDebugGate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDebugGate.h"
+   ]
+  },
   "test/unit/NanoDeviceKeys_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6125,6 +6275,12 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoHudPark_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoHudPark.h"
    ]
   },
   "test/unit/NanoI18n_test.cpp": {
@@ -6498,6 +6654,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoTouchMount.h"
+   ]
+  },
+  "test/unit/NanoTouchViz_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoTouchViz.h"
    ]
   },
   "test/unit/NanoTouch_test.cpp": {
@@ -9233,6 +9395,12 @@
     ]
    }
   },
+  "platform/firmware/Debug.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/DeviceInfo.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9314,6 +9482,12 @@
    "needs": {}
   },
   "platform/firmware/Http.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/Hud.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -9517,6 +9691,12 @@
    "needs": {}
   },
   "platform/firmware/SystemActions.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/TouchViz.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -9967,6 +10147,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDebugGate_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoDeviceKeys_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10088,6 +10274,12 @@
    "needs": {}
   },
   "test/unit/NanoHotkeyCombo_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoHudPark_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -10442,6 +10634,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoTouchViz_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoTouch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10698,6 +10896,7 @@
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ControlCenter.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Debug.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/DeviceInfo.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Dock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
@@ -10709,6 +10908,7 @@
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/HotkeyPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Hud.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Keyboards.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/LaunchWatch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
@@ -10735,6 +10935,7 @@
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/TouchViz.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Updater.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/UsbTransfer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

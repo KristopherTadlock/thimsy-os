@@ -5,6 +5,7 @@
 // device.json's gadget block, the sixteen slots and which drive takes which, the messages a slot
 // change needs, umtprd.conf, the hashed serial, and the connection's life: after Nano's first
 // frame, one responder per connection, the bind window, the back-off, unplug, chargers and sleep.
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -680,4 +681,44 @@ TEST(UsbConnection, AUdcCableSourcesResponderThatEndsIsStartedAgainAfterTheBackO
     EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
     c.started(0, 1300);
     EXPECT_EQ(c.nextDeadline(), 1300 + retryDelay(2));
+}
+
+TEST(UsbDebug, GadgetPlan) {
+    const GadgetPlan off = gadgetPlan(false);
+    EXPECT_EQ(off.functions, std::vector<std::string>{"ffs.mtp"});
+    EXPECT_EQ(off.productId, 0x0100u);
+    EXPECT_STREQ(off.configuration, "MTP");
+    EXPECT_EQ(off.deviceClass, 0x00u);
+    EXPECT_EQ(off.deviceSubClass, 0x00u);
+    EXPECT_EQ(off.deviceProtocol, 0x00u);
+    const GadgetPlan on = gadgetPlan(true);
+    EXPECT_EQ(on.functions, (std::vector<std::string>{"ffs.mtp", "ncm.usb0"}));
+    EXPECT_EQ(on.productId, 0x0104u);
+    EXPECT_STREQ(on.configuration, "MTP + Debug");
+    // Misc/IAD while composite: Windows' composite driver binds NCM beside MTP by it.
+    EXPECT_EQ(on.deviceClass, 0xEFu);
+    EXPECT_EQ(on.deviceSubClass, 0x02u);
+    EXPECT_EQ(on.deviceProtocol, 0x01u);
+    EXPECT_STREQ(debugState(false, true), "off");
+    EXPECT_STREQ(debugState(true, false), "waiting");
+    EXPECT_STREQ(debugState(true, true), "up");
+    // udhcpd serves the one computer on the NCM function's own network device.
+    EXPECT_EQ(renderUdhcpdConf("usb1"),
+              "start 10.73.0.2\nend 10.73.0.2\ninterface usb1\noption subnet 255.255.255.252\nmax_leases 1\n"
+              "lease_file /run/thimsy/usb/udhcpd.leases\n");
+    EXPECT_NE(renderUdhcpdConf("").find("interface usb0\n"), std::string::npos);
+}
+
+TEST(UsbDebug, TogglingRestartsAConnectionThatIsUp) {
+    Connection c(true, true);
+    c.setReady(0);
+    c.take();
+    c.started(500, 0);
+    c.tick(kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, kBindFirstMs);
+    c.restart(1000);   // USB Debugging toggled: unbind, stop, start again
+    const std::vector<Act> acts = c.take();
+    EXPECT_NE(std::find(acts.begin(), acts.end(), Act::Unbind), acts.end());
+    EXPECT_NE(std::find(acts.begin(), acts.end(), Act::StopResponder), acts.end());
 }

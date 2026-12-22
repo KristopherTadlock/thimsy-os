@@ -44,4 +44,14 @@ namespace nanoseam {
 // node (up to 32, event0 to event31, when player 1's key is unset) and reads one key; nothing blocks for long.
 void buttonMapPaths(android::bmap::ReaderPaths* out);
 
+// Whether the hotkeys take L2 and R2 from a pad in hand whose triggers are axes only (no BTN_TL2 /
+// BTN_TR2, an Xbox pad), when no virtual pad stands in front of it (GamepadState::axisHotkeys).
+//   - Firmware: false. With gammapad off such a pad never gives PhoneWindowManager key 104/105, so
+//     its L2/R2 hotkeys cannot happen; with it on, the virtual pad's triggers count anyway.
+//   - Linux: true. padd's trigger gate gives every pad, a mirror too, the hotkeys' L2/R2 at half
+//     pull (linux/src/thimsy-padd core/TriggerGate.h; CU-PARITY-10).
+//   - Host: the firmware's.
+// A constant: no read, no file.
+bool axisTriggerHotkeys();
+
 }  // namespace nanoseam

@@ -98,11 +98,16 @@ class Prefs(unittest.TestCase):
 
     def test_linux_components_outside_nano(self):
         f = self.found
-        for key, owner, where in (("persist.thimsy.audio.volume", "thimsy-session", "linux/src/thimsy-session/"),
-                                  ("persist.thimsy.ssh.enabled", "D50ssh", "linux/board/")):
+        for key, owner, where in (("persist.thimsy.audio.volume", "thimsy-session", "linux/src/thimsy-session/"),):
             self.assertTrue(all(x.startswith(where) for x in f[key].files), key)
             self.assertIn(owner, self.row(key)["owner"])
             self.assertEqual(self.row(key)["class"], "D")
+        # D50ssh keeps the SSH switch; since parity-14 it is also Wireless Debugging, which Nano's
+        # row (settings.d/usb.inc) and the session's Debug module name too.
+        ssh = "persist.thimsy.ssh.enabled"
+        self.assertTrue(any(x.startswith("linux/board/") for x in f[ssh].files), ssh)
+        self.assertIn("D50ssh", self.row(ssh)["owner"])
+        self.assertEqual(self.row(ssh)["class"], "D")
         # D40time keeps network time; since SEAM-SYS Nano's Automatic Date & Time row names it too
         # (settings.d/sys.inc), so it keeps its owner but is no longer outside nano/ alone.
         ntp = "persist.thimsy.time.ntp"

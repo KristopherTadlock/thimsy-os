@@ -73,7 +73,11 @@ std::string firstDir(std::initializer_list<const char*> dirs, const char* probe)
     return *dirs.begin();
 }
 
-bmap::GamepadState gamepadState() { return bmap::gamepadStateFrom(prop); }
+bmap::GamepadState gamepadState() {
+    bmap::GamepadState gp = bmap::gamepadStateFrom(prop);
+    gp.axisHotkeys = nanoseam::axisTriggerHotkeys();
+    return gp;
+}
 
 bmap::DeviceId deviceOfFd(int fd) {
     bmap::DeviceId d;

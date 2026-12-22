@@ -277,6 +277,7 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
     (void)x;
     (void)y;
     __atomic_fetch_add(&s_reads, 1, __ATOMIC_RELAXED);
+    fk_logf("gl-read %dx%d", (int)width, (int)height); /* where a readback falls among the flips */
     if (fill && pixels && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 && height > 0) {
         unsigned char* p = pixels;
         size_t i, n = (size_t)width * (size_t)height;

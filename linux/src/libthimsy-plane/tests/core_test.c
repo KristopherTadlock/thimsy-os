@@ -314,6 +314,70 @@ static void test_turn(void) {
     in[4] = (uint64_t)(int64_t)-16;
     tp_turn_rect(270, 320, 240, 800, 480, in, out);
     CHECK((int64_t)out[5] == 800 - (-16 + 640) && (int64_t)out[4] == 0, "a plane hanging off the left edge");
+    /* The Screenshot tile's picture (parity-09): the panel as it shows the plane, turned upright. A
+     * 320x240 source cropped to 300x200 at (8,4), scaled to 600x400 at (80,10) of an 800x480 mode. */
+    {
+        static const int kAll[] = {0, 90, 180, 270};
+        const uint64_t rect[8] = {(uint64_t)8 << 16, (uint64_t)4 << 16, (uint64_t)300 << 16, (uint64_t)200 << 16,
+                                  80, 10, 600, 400};
+        uint64_t off[8];
+        for (k = 0; k < sizeof(kAll) / sizeof(kAll[0]); k++) {
+            const int d = kAll[k];
+            const ts_affine to_shot = ts_logical_to_panel(d, 800, 480);
+            float m[9];
+            int fx, fy, bad = 0;
+            tp_turn_shot_uv(d, 800, 480, 320, 240, rect, m);
+            /* Each source pixel's centre, where the plane puts it on the panel, then turned upright,
+             * samples that pixel. */
+            for (fy = 4; fy < 204; fy += 29) {
+                for (fx = 8; fx < 308; fx += 37) {
+                    const float px = 80.0f + ((float)fx + 0.5f - 8.0f) * 2.0f;
+                    const float py = 10.0f + ((float)fy + 0.5f - 4.0f) * 2.0f;
+                    const ts_vec2 p = ts_affine_apply(to_shot, px, py);
+                    const float u = m[0] * p.x + m[3] * p.y + m[6];
+                    const float v = m[1] * p.x + m[4] * p.y + m[7];
+                    if (fabsf(u - ((float)fx + 0.5f) / 320.0f) > 1e-4f || fabsf(v - ((float)fy + 0.5f) / 240.0f) > 1e-4f)
+                        bad++;
+                }
+            }
+            CHECK(bad == 0, "shot %d: each shot pixel samples the source pixel the panel shows there (%d misses)", d, bad);
+            CHECK(tp_turn_shot_box(d, 800, 480, rect, &b), "shot %d: the plane's box is on the panel", d);
+            {
+                tp_turn_box want;
+                want.x = 80;
+                want.y = 10;
+                want.w = 600;
+                want.h = 400;
+                want = tp_turn_box_map(d, 800, 480, want);
+                CHECK(b.x == want.x && b.y == want.y && b.w == want.w && b.h == want.h,
+                      "shot %d: the box turns with the picture: %lld %lld %lld %lld", d, (long long)b.x, (long long)b.y,
+                      (long long)b.w, (long long)b.h);
+            }
+        }
+        /* Unturned, the whole frame on the whole mode: the identity, the source's own size. */
+        in[0] = 0;
+        in[1] = 0;
+        in[2] = (uint64_t)640 << 16;
+        in[3] = (uint64_t)480 << 16;
+        in[4] = 0;
+        in[5] = 0;
+        in[6] = 640;
+        in[7] = 480;
+        {
+            float m[9];
+            tp_turn_shot_uv(0, 640, 480, 640, 480, in, m);
+            CHECK(fabsf(m[0] - 1.0f / 640.0f) < 1e-7f && fabsf(m[4] - 1.0f / 480.0f) < 1e-7f && m[3] == 0.0f &&
+                      m[1] == 0.0f && fabsf(m[6]) < 1e-7f && fabsf(m[7]) < 1e-7f,
+                  "a full-screen frame is copied as it is");
+        }
+        /* A plane hanging off the left edge is clipped to the panel; one wholly off it shows nothing. */
+        memcpy(off, in, sizeof(off));
+        off[4] = (uint64_t)(int64_t)-16;
+        CHECK(tp_turn_shot_box(0, 640, 480, off, &b) && b.x == 0 && b.y == 0 && b.w == 624 && b.h == 480,
+              "clipped to the panel: %lld %lld %lld %lld", (long long)b.x, (long long)b.y, (long long)b.w, (long long)b.h);
+        off[4] = 640;
+        CHECK(!tp_turn_shot_box(0, 640, 480, off, &b), "a plane off the panel shows nothing");
+    }
     /* The game reads "640x480" for the ARC-D's "480x640" mode; other names stay. */
     CHECK(tp_turn_mode_name("480x640", name, sizeof(name)) && strcmp(name, "640x480") == 0, "a mode's name is swapped");
     CHECK(tp_turn_mode_name("1080x1920i", name, sizeof(name)) && strcmp(name, "1920x1080i") == 0, "interlaced too");

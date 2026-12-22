@@ -83,6 +83,8 @@ one definition is `src/core/menu_proto.h`; both ends follow it.
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | how the menu reaches the screen; Nano renders (a), (b) in the buffers' alpha, (c) premultiplied, (d) opaque |
 | hook → overlay | `frozen <format> <modifier> <w> <h> <pitch> <offset>` + 1 fd | path (d)'s paused frame (shaded when a shader is on) |
 | overlay → hook | `sample <n> <fps> <prefx>`, `sample off` | Follow Screen over the game (W40-D12b): sample the game's frame (prefx 1) or what the panel shows (0) into n x n pixels, fps times a second; or stop. Sent at connect and on a change while Follow Screen is on |
+| overlay → hook | `shot <n>` | the Control Center Screenshot tile (parity-09): one picture of what the game's panel shows, upright |
+| hook → overlay | `shot <n> <w> <h> <stride>` + 1 fd, or `shot <n> fail <why>` | the shot: a sealed memfd of RGBA8888 rows; why is `no-frame`, `no-context` or `memfd` |
 | hook → overlay | `samples <n>` + 1 fd | the shared samples: a sealed memfd (`tp_sample_bytes`), two slots under a seqlock the overlay reads with `tp_sample_read`; sent once a connection, and again for a new n |
 
 ## rescue.sock

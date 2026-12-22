@@ -11899,6 +11899,129 @@ index 00000000000..00be91d8a01
 +controls_b[CONTROL_INDEX_SAVE_STATE]     = 1035
 +controls_b[CONTROL_INDEX_TOUCH_CURSOR_UP] = 1155
 +controls_b[CONTROL_INDEX_SWAP_SCREENS]   = 9999
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast-none/storage/~2econfig/flycast/.keep b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast-none/storage/~2econfig/flycast/.keep
+new file mode 100644
+index 00000000000..e69de29bb2d
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg
+new file mode 100644
+index 00000000000..2f1c3023e45
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg
+@@ -0,0 +1,18 @@
++[emulator]
++version = 4
++[digital]
++bind0 = 0:btn_a
++bind1 = 1:btn_b
++bind2 = 3:btn_x
++bind3 = 2:btn_y
++bind4 = 9:btn_start
++bind5 = 256:btn_dpad1_up
++bind6 = 10:btn_screenshot
++bind7 = 8:btn_menu
++[analog]
++bind0 = 2+:axis_trigger_left
++bind1 = 5+:axis_trigger_right
++bind2 = 0-:axis_left
++bind3 = 0+:axis_right
++bind4 = 1-:axis_up
++bind5 = 1+:axis_down
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..2bc0877305d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,4 @@
++[Input-SDL-Control1]
++mode = 2
++name = "Keyboard"
++A Button = "key(97)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini
+new file mode 100644
+index 00000000000..c8dac441a3c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini
+@@ -0,0 +1,32 @@
++; Thimsy Gamepad for Mupen64Plus (CU-PARITY-11): prepended to upstream's
++; InputAutoCfg.ini by mupen64plus.mk, so the standalone plays with the
++; built-in controls in its default fully automatic mode. The layout is
++; M64Plus FZ's "Android Gamepad" profile by position: A on the bottom face
++; button, B on the left, Z on L2, L and R on the shoulders, the C buttons
++; on the right stick. Numbers are Thimsy Gamepad's merge-room layout as
++; SDL numbers it (padd's mappings_test ties them to the evdev codes).
++[Thimsy Gamepad]
++plugged = True
++plugin = 2
++mouse = False
++AnalogDeadzone = "4096,4096"
++AnalogPeak = "32768,32768"
++DPad R = "hat(0 Right)"
++DPad L = "hat(0 Left)"
++DPad D = "hat(0 Down)"
++DPad U = "hat(0 Up)"
++Start = "button(9)"
++Z Trig = "button(6)"
++B Button = "button(3)"
++A Button = "button(0)"
++C Button R = "axis(2+)"
++C Button L = "axis(2-)"
++C Button D = "axis(3+)"
++C Button U = "axis(3-)"
++R Trig = "button(5)"
++L Trig = "button(4)"
++X Axis = "axis(0-,0+)"
++Y Axis = "axis(1-,1+)"
++
++[Some Other Pad]
++A Button = "button(1)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..e0000471e96
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,22 @@
++[CoreEvents]
++Joy Mapping Save State = "J0B4"
++Joy Mapping Stop = "J0B10"
++[Input-SDL-Control1]
++mode = 0
++name = "Thimsy Gamepad"
++DPad R = "hat(0 Right)"
++DPad L = "hat(0 Left)"
++DPad D = "hat(0 Down)"
++DPad U = "hat(0 Up)"
++Start = "button(9)"
++Z Trig = "button(6)"
++B Button = "button(3)"
++A Button = "button(0) key(120)"
++C Button R = "axis(2+)"
++C Button L = "axis(2-)"
++C Button D = "axis(3+)"
++C Button U = "axis(3-)"
++R Trig = "button(5)"
++L Trig = "button(4)"
++X Axis = "axis(0-,0+)"
++Y Axis = "axis(1-,1+)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..2bc0877305d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,4 @@
++[Input-SDL-Control1]
++mode = 2
++name = "Keyboard"
++A Button = "key(97)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini
+new file mode 100644
+index 00000000000..19fad23b7e0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini
+@@ -0,0 +1,4 @@
++[Windows:Thimsy Gamepad]
++A Button = "button(1)"
++[Some Other Pad]
++A Button = "button(1)"
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/nopad.sh b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/nopad.sh
 new file mode 100644
 index 00000000000..23cd9582047
@@ -28847,10 +28970,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..afa6c0b3e91
+index 00000000000..af0a5707408
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4139 @@
+@@ -0,0 +1,4330 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -31954,6 +32077,10 @@ index 00000000000..afa6c0b3e91
 +    p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
 +    p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
 +    p.yabasanshiro2Keymap = "/storage/.config/yabasanshiro2/keymap_v2.json";
++    p.flycastHome = "/storage/.config/flycast";
++    p.flycastSystemMappings = "/etc/flycast/mappings";
++    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
++    p.m64DataDir = "/usr/share/mupen64plus";
 +    p.portsSystem = "ports";
 +    return p;
 +}
@@ -32038,6 +32165,21 @@ index 00000000000..afa6c0b3e91
 +    a.paths = linuxPaths();
 +    a.raConfig = kLinuxRaCfg;
 +    EXPECT_EQ(Source::kDefaults, readRetroArch(a, game("retroarch", "snes", "snes9x"), cat()).source);
++    // Flycast and Mupen64Plus (CU-PARITY-11): Linux's files under Android's places, and the
++    // Android apps' files under Linux's, are not read.
++    ReaderEnv f = linuxEnv("flycast");
++    f.paths = ReaderPaths();
++    EXPECT_EQ(Source::kDefaults, readFlycast(f, game("flycast", "dreamcast")).source);
++    ReaderEnv fa = env("flycast/cube");
++    fa.paths = linuxPaths();
++    EXPECT_EQ(Source::kDefaults, readFlycast(fa, game("flycast", "dreamcast")).source);
++    ReaderEnv m = linuxEnv("m64-auto");
++    m.paths = ReaderPaths();
++    EXPECT_EQ("M64Plus FZ", readM64PlusFz(m, game("mupen64plus-fz", "n64")).emulatorName);
++    ReaderEnv ma = env("m64/user");
++    ma.paths = linuxPaths();
++    ma.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    EXPECT_EQ(Source::kNotMapped, readM64PlusFz(ma, game("mupen64plus-fz", "n64")).source);
 +}
 +
 +// A game remap in the "~/" remap folder, and a retroarch.cfg that names no joypad driver (the
@@ -32289,6 +32431,10 @@ index 00000000000..afa6c0b3e91
 +        {"ppsspp", game("ppsspp", "psp")},
 +        {"scummvm", game("scummvm", "scummvm")},
 +        {"drastic", game("drastic", "nds")},
++        {"flycast", game("flycast", "dreamcast")},
++        {"flycast-none", game("flycast", "dreamcast")},
++        {"m64-manual", game("mupen64plus-fz", "n64")},
++        {"m64-auto", game("mupen64plus-fz", "n64")},
 +        {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
 +        {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
 +    int checked = 0;
@@ -32990,12 +33136,180 @@ index 00000000000..afa6c0b3e91
 +    EXPECT_EQ(Source::kDefaults, rr.source);
 +    EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by YabaSanshiro 2, defaults shown"));
 +}
++
++// Flycast on Linux (CU-PARITY-11): SDL_<pad>.cfg's joystick numbers through the pad in hand,
++// a hat bind, analog binds and the screenshot hotkey.
++TEST(ButtonMapLinux, FlycastSdlMapping) {
++    const ReaderEnv e = linuxEnv("flycast");
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ("Flycast", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: SDL_Thimsy Gamepad.cfg"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Right", m["btn-b"]);
++    EXPECT_EQ("Left", m["btn-x"]);
++    EXPECT_EQ("Top", m["btn-y"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad Up", m["dpad-up"]);
++    EXPECT_EQ("L2", m["btn-l"]);
++    EXPECT_EQ("R2", m["btn-r"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Home", h["Screenshot"]);
++    EXPECT_EQ("Select", h["Flycast menu"]);
++}
++
++// No mapping file: Flycast's SDL defaults. Thimsy Gamepad has no trigger axes, so L and R are
++// the L2/R2 keys and the shoulders are Z and C; Back is the menu, Guide is service.
++TEST(ButtonMapLinux, FlycastSdlDefaultsWithoutTriggerAxes) {
++    ReaderEnv e = linuxEnv("flycast-none");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};   // merge room: no ABS_Z/ABS_RZ
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Flycast's defaults for this pad"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Right", m["btn-b"]);
++    EXPECT_EQ("Left", m["btn-x"]);
++    EXPECT_EQ("Top", m["btn-y"]);
++    EXPECT_EQ("L2", m["btn-l"]);   // BTN_TL2: the standard pad's L2 is a key too
++    EXPECT_EQ("R2", m["btn-r"]);   // BTN_TR2
++    EXPECT_EQ("L1", m["Z"]);
++    EXPECT_EQ("R1", m["C"]);
++    EXPECT_EQ("D-pad", m["dpad"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Select", h["Flycast menu"]);
++    EXPECT_EQ("Home", h["Service"]);
++}
++
++// The user's mappings folder wins over the package's system mappings; the system one is read
++// when the user has none. A per-game file beside it is noted, not resolved.
++TEST(ButtonMapLinux, FlycastSystemMappingsAfterUsers) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    const std::string user = "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad.cfg";
++    const std::string sys = "/etc/flycast/mappings/SDL_Thimsy Gamepad.cfg";
++    auto mapping = [](int button) {
++        return "[emulator]\nversion = 4\n[digital]\nbind0 = " + std::to_string(button) + ":btn_a\n";
++    };
++    writeFile(r + sys, mapping(1));
++    const PadModel pad = thimsyPad();
++    MapResult res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kConfig, res.source);
++    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
++    writeFile(r + user, mapping(0));
++    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad-some_game.cfg", mapping(1));
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ("Bottom", rows(res, pad)["btn-a"]);
++    // The badge shows the first note: the mapping in use, then the per-game warning.
++    ASSERT_FALSE(res.notes.empty());
++    EXPECT_EQ("Mapping: SDL_Thimsy Gamepad.cfg", res.notes[0]);
++    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
++    // With no mapping of the user's or the system's, the defaults' note comes first.
++    unlink((r + user).c_str());
++    unlink((r + sys).c_str());
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, res.source);
++    ASSERT_FALSE(res.notes.empty());
++    EXPECT_EQ("Flycast's defaults for this pad", res.notes[0]);
++    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
++}
++
++// NAOMI and Atomiswave read the _arcade mapping file.
++TEST(ButtonMapLinux, FlycastArcadeName) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad_arcade.cfg",
++              "[emulator]\nversion = 4\n[digital]\nbind0 = 1:btn_a\n");
++    const PadModel pad = thimsyPad();
++    MapResult res = build(linuxEnvAt(r), game("flycast", "naomi"), pad, cat());
++    EXPECT_EQ(Source::kConfig, res.source);
++    EXPECT_TRUE(hasNoteIn(res.notes, "Mapping: SDL_Thimsy Gamepad_arcade.cfg"));
++    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, res.source);
++}
++
++// Mupen64Plus manual mode (CU-PARITY-11): the section's binds, a keyboard part beside a
++// button, and the CoreEvents joystick hotkeys.
++TEST(ButtonMapLinux, Mupen64plusManual) {
++    ReaderEnv e = linuxEnv("m64-manual");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
++    EXPECT_EQ("Mupen64Plus", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: mupen64plus.cfg"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Left", m["btn-b"]);
++    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad", m["dpad"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    EXPECT_EQ("Right stick Right", m["c-right"]);
++    EXPECT_EQ("Right stick Left", m["c-left"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("L1", h["Save state"]);
++    EXPECT_EQ("Home", h["Quit game"]);
++}
++
++// Fully automatic: the Thimsy Gamepad section of InputAutoCfg.ini, not the cfg's stale section.
++TEST(ButtonMapLinux, Mupen64plusAutoFromInputAutoCfg) {
++    ReaderEnv e = linuxEnv("m64-auto");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
++    EXPECT_EQ("Mupen64Plus", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Profile: Thimsy Gamepad"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Left", m["btn-b"]);
++    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
++    EXPECT_EQ("Right stick Up", m["c-up"]);
++}
++
++// No section matches (another OS's prefix does not): the keyboard has the controller.
++TEST(ButtonMapLinux, Mupen64plusNoProfileIsKeyboard) {
++    ReaderEnv e = linuxEnv("m64-nomatch");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
++    EXPECT_EQ(Source::kNotMapped, rr.source);
++    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
++}
++
++// input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.
++TEST(ButtonMapLinux, Mupen64plusNameMatchRule) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/mupen64plus/mupen64plus.cfg",
++              "[Input-SDL-Control1]\nmode = 2\n");
++    writeFile(r + "/usr/share/mupen64plus/InputAutoCfg.ini",
++              "[Gamepad]\nA Button = \"button(1)\"\n"
++              "[Linux:gamepad THIMSY]\nA Button = \"button(0)\"\n"
++              "[Thimsy]\nA Button = \"button(2)\"\n"
++              "[Thimsy Gamepad Pro]\nA Button = \"button(3)\"\n");
++    ReaderEnv e = linuxEnvAt(r);
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    EXPECT_TRUE(hasNoteIn(rr.notes, "Profile: Linux:gamepad THIMSY"));
++    const PadModel pad = thimsyPad();
++    EXPECT_EQ("Bottom", rows(build(e, game("mupen64plus-fz", "n64"), pad, cat()), pad)["btn-a"]);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..75aa87ed2c8
+index 00000000000..d3395f992e5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1350 @@
+@@ -0,0 +1,1385 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -33332,6 +33646,34 @@ index 00000000000..75aa87ed2c8
 +    }
 +}
 +
++// The same Xbox pad on Linux: padd's trigger gate gives the hotkeys its L2/R2 at half pull
++// (axisHotkeys), so the names are its triggers and the function button + L2/R2 rows are shown.
++TEST(ButtonMapSetting, TriggerNamesOnAnAxesOnlyPadWhereThePlatformPressesThem) {
++    DeviceId x;
++    x.vendor = 0x045e;
++    x.product = 0x02ea;
++    GamepadState gp;
++    gp.axisHotkeys = true;
++    const PadModel xbox = padModel(standardPadSpec(x), gp);
++    EXPECT_FALSE(xbox.viaGammapad);
++    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", xbox));
++    EXPECT_EQ(Phys::R2, settingButton("BUTTON_R2", xbox));
++    EXPECT_EQ(312, buttonMapEvdev("BUTTON_L2", xbox));   // Nano's own key from the axis
++    EXPECT_TRUE(sameButton("BUTTON_R2", "BUTTON_R2", xbox));
++    EXPECT_FALSE(sameButton("BUTTON_L2", "BUTTON_R2", xbox));
++    ReaderEnv env;
++    env.prop = [](const std::string&) { return std::string(); };
++    const std::map<std::string, std::string> acts = {{"fast_forward", "retroarch"}, {"rewind", "retroarch"}};
++    std::string keys;
++    for (const auto& r : chordRows(acts, env, xbox, "Home")) keys += r.keys + "|";
++    EXPECT_NE(std::string::npos, keys.find("LT")) << keys;
++    EXPECT_NE(std::string::npos, keys.find("RT")) << keys;
++    // A pad with neither the key nor the axis still names no button.
++    PadSpec bare = standardPadSpec(x);
++    bare.axes.clear();
++    EXPECT_EQ(Phys::kCount, settingButton("BUTTON_L2", padModel(bare, gp)));
++}
++
 +// NanoPadStandard.h's table is what settingButton reads on a pad with no table entry: thimsy-padd
 +// resolves the hotkey and Button Map settings with standardSettingButton on Linux, so it names the
 +// same button as Nano's menus and as Android's keycode (BUTTON_Y the top one, BUTTON_X the left).
@@ -33348,15 +33690,22 @@ index 00000000000..75aa87ed2c8
 +            EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
 +            EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
 +            EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
-+            if (!b.key) {
-+                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
-+                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
-+                continue;
-+            }
-+            EXPECT_EQ(settingButton(b.name, m), b.phys);
++            // L2 and R2 too: a standard pad's triggers are keys as well as axes (BTN_TL2/BUTTON_L2). An
++            // Xbox pad's are the axes only: no button by that name there (TriggerNamesOnAnAxesOnlyPad),
++            // though Nano's own trigger key is still drawn.
++            EXPECT_EQ(settingButton(b.name, m), !b.key && vendor == 0x045e ? Phys::kCount : b.phys);
 +            const Input ev = m.input(b.phys, Input::kEvKey);
 +            EXPECT_EQ(ev.kind, Input::kEvKey);
 +            EXPECT_EQ(ev.code, b.evdev);
++            if (!b.key) {
++                // ... and still the trigger axis, labelled by the pad's print.
++                const Input ax = m.input(b.phys, Input::kEvAbs);
++                EXPECT_EQ(ax.kind, Input::kEvAbs);
++                EXPECT_EQ(ax.code, b.phys == Phys::L2 ? 2 : 5);   // ABS_Z, ABS_RZ
++                EXPECT_EQ(m.labelOf(b.phys), vendor == 0x045e   ? (b.phys == Phys::L2 ? "LT" : "RT")
++                                             : vendor == 0x057e ? (b.phys == Phys::L2 ? "ZL" : "ZR")
++                                                                : (b.phys == Phys::L2 ? "L2" : "R2"));
++            }
 +        }
 +        for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
 +            EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;
@@ -35636,6 +35985,138 @@ index 00000000000..286c6cbf08a
 +    paintMenu(cr, lr, texts(bt, lr, 2, 4), 0, -1);
 +    const auto msr = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
 +    EXPECT_LT(msr, 100);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDebugGate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDebugGate_test.cpp
+new file mode 100644
+index 00000000000..367b6a91f9c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDebugGate_test.cpp
+@@ -0,0 +1,126 @@
++// USB / Wireless Debugging's credential gate and the copy notice (NanoDebugGate.h, parity-14):
++// turning a switch on with no password or key of the user's own writes nothing until the
++// keyboard's password has been set; a failed set writes nothing; a copy over MTP is warned about
++// when USB Debugging changes.
++
++#include <gtest/gtest.h>
++
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "NanoDebugGate.h"
++
++using namespace android::nanodebug;
++
++namespace {
++
++// Runs the gate's jobs when the test says, as a worker thread would later.
++struct Jobs {
++    std::vector<std::function<void()>> queued;
++    Gate::Spawn spawn() {
++        return [this](std::function<void()> job) { queued.push_back(std::move(job)); };
++    }
++    void runAll() {
++        std::vector<std::function<void()>> now;
++        now.swap(queued);
++        for (auto& j : now) j();
++    }
++};
++
++}  // namespace
++
++TEST(DebugGate, OnlyTheDebuggingSwitchesTurnedOnWithoutACredentialAreHeld) {
++    Gate g;
++    int writes = 0;
++    auto apply = [&writes] { ++writes; };
++    EXPECT_TRUE(g.commit("persist.gammaos.nano.kiosk", "1", false, apply) == Gate::Commit::Write);
++    EXPECT_TRUE(g.commit(kUsbKey, "0", false, apply) == Gate::Commit::Write);       // turning off
++    EXPECT_TRUE(g.commit(kWifiKey, "0", false, apply) == Gate::Commit::Write);
++    EXPECT_TRUE(g.commit(kUsbKey, "1", true, apply) == Gate::Commit::Write);        // Android, or set
++    EXPECT_TRUE(g.commit(kWifiKey, "1", true, apply) == Gate::Commit::Write);
++    EXPECT_FALSE(g.holding());
++    EXPECT_EQ(writes, 0);   // Write means the caller writes; the gate ran nothing
++}
++
++TEST(DebugGate, NothingIsWrittenUntilThePasswordIsSet) {
++    Gate g;
++    Jobs jobs;
++    int writes = 0;
++    std::string setWith;
++    ASSERT_TRUE(g.commit(kUsbKey, "1", false, [&writes] { ++writes; }) == Gate::Commit::AskPassword);
++    EXPECT_TRUE(g.holding());
++    EXPECT_TRUE(g.tick() == Gate::Tick::Idle);   // the keyboard is up: nothing yet
++    EXPECT_EQ(writes, 0);
++    EXPECT_FALSE(g.submit("", jobs.spawn(), [](const std::string&) { return true; }));   // empty
++    int done = 0;
++    ASSERT_TRUE(g.submit(
++        "s3cret", jobs.spawn(),
++        [&setWith](const std::string& p) {
++            setWith = p;
++            return true;
++        },
++        [&done] { ++done; }));
++    EXPECT_TRUE(g.running());
++    EXPECT_TRUE(g.tick() == Gate::Tick::Running);
++    EXPECT_EQ(writes, 0);
++    // Another toggle while it runs asks nothing and writes nothing.
++    EXPECT_TRUE(g.commit(kWifiKey, "1", false, [&writes] { writes += 10; }) == Gate::Commit::Busy);
++    EXPECT_EQ(done, 0);
++    jobs.runAll();   // the worker set it, and asked for a frame
++    EXPECT_EQ(setWith, "s3cret");
++    EXPECT_EQ(done, 1);
++    EXPECT_EQ(writes, 0);   // still only on the menu thread's tick
++    EXPECT_TRUE(g.tick() == Gate::Tick::Applied);
++    EXPECT_EQ(writes, 1);
++    EXPECT_FALSE(g.holding());
++    EXPECT_TRUE(g.tick() == Gate::Tick::Idle);
++}
++
++// The settings tree's write is the toggle itself again: the gate lets its own replay through.
++TEST(DebugGate, TheHeldWriteIsLetThroughWhenReplayed) {
++    Gate g;
++    Jobs jobs;
++    int writes = 0;
++    std::function<void()> toggle;
++    toggle = [&] {
++        if (g.commit(kWifiKey, "1", false, toggle) == Gate::Commit::Write) ++writes;
++    };
++    toggle();
++    EXPECT_EQ(writes, 0);
++    ASSERT_TRUE(g.submit("pw", jobs.spawn(), [](const std::string&) { return true; }));
++    jobs.runAll();
++    EXPECT_TRUE(g.tick() == Gate::Tick::Applied);
++    EXPECT_EQ(writes, 1);
++    // Outside the replay the gate holds again (passwordSet is still false here).
++    toggle();
++    EXPECT_EQ(writes, 1);
++    EXPECT_TRUE(g.holding());
++}
++
++TEST(DebugGate, APasswordThatIsNotSetWritesNothing) {
++    Gate g;
++    Jobs jobs;
++    int writes = 0;
++    ASSERT_TRUE(g.commit(kUsbKey, "1", false, [&writes] { ++writes; }) == Gate::Commit::AskPassword);
++    ASSERT_TRUE(g.submit("pw", jobs.spawn(), [](const std::string&) { return false; }));
++    jobs.runAll();
++    EXPECT_TRUE(g.tick() == Gate::Tick::Failed);
++    EXPECT_EQ(writes, 0);
++    EXPECT_FALSE(g.holding());
++    EXPECT_TRUE(g.tick() == Gate::Tick::Idle);
++    // Nothing held: a password alone starts nothing.
++    EXPECT_FALSE(g.submit("pw", jobs.spawn(), [](const std::string&) { return true; }));
++    EXPECT_TRUE(jobs.queued.empty());
++}
++
++TEST(DebugGate, ACopyIsWarnedAboutWhenUsbDebuggingChanges) {
++    EXPECT_TRUE(stopsTransfer(kUsbKey, "0", "1", true));
++    EXPECT_TRUE(stopsTransfer(kUsbKey, "1", "0", true));
++    EXPECT_TRUE(stopsTransfer(kUsbKey, "", "1", true));    // unset is off
++    EXPECT_FALSE(stopsTransfer(kUsbKey, "", "0", true));   // still off
++    EXPECT_FALSE(stopsTransfer(kUsbKey, "1", "1", true));
++    EXPECT_FALSE(stopsTransfer(kUsbKey, "0", "1", false));   // nothing moving
++    EXPECT_FALSE(stopsTransfer(kWifiKey, "0", "1", true));   // Wi-Fi leaves the port alone
++    EXPECT_FALSE(stopsTransfer("persist.gammaos.nano.kiosk", "0", "1", true));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
@@ -44041,6 +44522,202 @@ index 00000000000..2909307157d
 +    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::startSelect(), true));
 +    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::Combo(), true));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHudPark_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHudPark_test.cpp
+new file mode 100644
+index 00000000000..1d811335b45
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHudPark_test.cpp
+@@ -0,0 +1,190 @@
++// The volume and brightness bar over a game, drawn by the parked overlay (NanoHudPark.h,
++// parity-08): one frame per step, at most 30 a second, the bar gone 1500 ms after the last step,
++// a banner drawn into the bar's frame, and a parked loop that never spins.
++
++#include <gtest/gtest.h>
++
++#include "NanoHudPark.h"
++
++using namespace android::hudpark;
++
++namespace {
++
++// A tick with no banner on the layer; Draw is followed by the frame, as hudParkedTick does.
++Action tickDraw(Park& p, int64_t now, bool stepped, bool bannerUp = false, int64_t gen = 0) {
++    const Action a = p.tick(now, stepped, bannerUp, gen);
++    if (a == Action::Draw) p.drawn(now, bannerUp, gen);
++    return a;
++}
++
++}  // namespace
++
++TEST(HudPark, NothingWithoutAStep) {
++    Park p;
++    EXPECT_EQ(p.tick(1000, false, false, 0), Action::None);
++    EXPECT_EQ(p.tick(1000, false, true, 3), Action::None);   // a banner alone is the banner's
++    EXPECT_EQ(p.waitMs(1000), kRepollMs);
++    EXPECT_FALSE(p.liveAt(1000));
++}
++
++TEST(HudPark, OneStepDrawsOnceThenHidesAt1500) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 10000, true), Action::Draw);
++    EXPECT_TRUE(p.layerShown());
++    EXPECT_TRUE(p.liveAt(10000));
++    // The bar is still between steps: no more frames.
++    for (int64_t t = 10010; t < 11500; t += 10) EXPECT_EQ(tickDraw(p, t, false), Action::None) << t;
++    EXPECT_EQ(p.tick(11500, false, false, 0), Action::Hide);
++    EXPECT_FALSE(p.layerShown());
++    EXPECT_FALSE(p.liveAt(11500));
++    EXPECT_EQ(p.tick(11600, false, false, 0), Action::None);
++}
++
++TEST(HudPark, TwoStepsApartGiveTwoFramesAndOneHide) {
++    Park p;
++    int draws = 0, hides = 0;
++    for (int64_t t = 20000; t <= 23000; t += 5) {
++        const Action a = tickDraw(p, t, t == 20000 || t == 20100);
++        draws += a == Action::Draw;
++        hides += a == Action::Hide;
++        if (a == Action::Hide) EXPECT_EQ(t, 21600);   // 1500 ms after the second step
++    }
++    EXPECT_EQ(draws, 2);
++    EXPECT_EQ(hides, 1);
++}
++
++TEST(HudPark, TwoStepsInsideTheCapGiveOneCappedFrame) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 30000, true), Action::Draw);
++    EXPECT_EQ(tickDraw(p, 30010, true), Action::None);   // held back by the cap
++    EXPECT_TRUE(p.pending());
++    EXPECT_EQ(p.waitMs(30010), 23);                      // the loop wakes when the cap lets it draw
++    EXPECT_EQ(tickDraw(p, 30020, false), Action::None);
++    EXPECT_EQ(tickDraw(p, 30033, false), Action::Draw);  // the held step's frame
++    EXPECT_FALSE(p.pending());
++    EXPECT_EQ(p.tick(31510, false, false, 0), Action::Hide);   // 1500 ms after the second step
++}
++
++TEST(HudPark, AHeldKeyDrawsAtMost30ASecond) {
++    Park p;
++    int draws = 0;
++    // A step every 10 ms for one second (a held key's repeats).
++    for (int64_t t = 40000; t < 41000; t += 1) {
++        const Action a = tickDraw(p, t, t % 10 == 0);
++        draws += a == Action::Draw;
++    }
++    EXPECT_GE(draws, 29);
++    EXPECT_LE(draws, 31);
++}
++
++TEST(HudPark, ABannerComingOrGoingDrawsAgain) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 50000, true), Action::Draw);
++    EXPECT_EQ(tickDraw(p, 50100, false), Action::None);
++    // A banner comes: the bar's frame is drawn again with it.
++    EXPECT_EQ(tickDraw(p, 50200, false, true, 7), Action::Draw);
++    EXPECT_EQ(tickDraw(p, 50300, false, true, 7), Action::None);
++    // Another banner (a new generation): again.
++    EXPECT_EQ(tickDraw(p, 50400, false, true, 8), Action::Draw);
++    // It goes: again, without it.
++    EXPECT_EQ(tickDraw(p, 50500, false, false, 0), Action::Draw);
++    EXPECT_EQ(tickDraw(p, 50600, false, false, 0), Action::None);
++}
++
++TEST(HudPark, ABannerStillUpAtTheDeadlineIsDrawnAlone) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 60000, true, true, 2), Action::Draw);
++    EXPECT_EQ(p.tick(61500, false, true, 2), Action::RedrawBannerAlone);
++    EXPECT_FALSE(p.layerShown());
++    EXPECT_EQ(p.tick(61600, false, true, 2), Action::None);
++}
++
++TEST(HudPark, ABarNeverDrawnExpiresWithoutAHide) {
++    // A step whose frame could never be drawn (the screens off for its whole time).
++    Park p;
++    EXPECT_EQ(p.tick(70000, true, false, 0), Action::Draw);   // not drawn: the caller could not
++    EXPECT_TRUE(p.pending());
++    EXPECT_EQ(p.tick(70500, false, false, 0), Action::Draw);
++    EXPECT_EQ(p.tick(71500, false, false, 0), Action::Expire);
++    EXPECT_FALSE(p.pending());
++}
++
++TEST(HudPark, ABlockedDrawNeverSpinsTheLoop) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 80000, true), Action::Draw);
++    // A step whose frame the focus ring (or the screens) holds back past the cap.
++    EXPECT_EQ(p.tick(80100, true, false, 0), Action::Draw);   // not drawn
++    EXPECT_TRUE(p.pending());
++    for (int64_t t = 80100; t < 81600; t += 7) {
++        const int64_t w = p.waitMs(t);
++        EXPECT_GE(w, std::min<int64_t>(kRepollMs, 81600 - t)) << t;   // the deadline or the re-poll
++        EXPECT_GE(w, 1);
++    }
++    // Only the cap itself shortens the wait.
++    Park q;
++    EXPECT_EQ(tickDraw(q, 90000, true), Action::Draw);
++    EXPECT_EQ(q.tick(90005, true, false, 0), Action::None);
++    EXPECT_EQ(q.waitMs(90005), 28);
++    // Past the deadline: one short wait, and the next tick ends the bar.
++    EXPECT_EQ(q.waitMs(91600), 1);
++}
++
++TEST(HudPark, TheWaitFollowsTheDeadline) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 100000, true), Action::Draw);
++    EXPECT_EQ(p.waitMs(100000), kRepollMs);
++    EXPECT_EQ(p.waitMs(101400), 100);   // 100 ms to the deadline
++    EXPECT_EQ(p.tick(101500, false, false, 0), Action::Hide);
++    EXPECT_EQ(p.waitMs(101500), kRepollMs);
++}
++
++TEST(HudPark, ARaiseInBetweenEndsTheParkedBar) {
++    // Volume, the Quick Menu opened and closed within 1.5 s (its hide took the layer), Volume
++    // again: the new frame is drawn and shown (hudParkedTick always shows it).
++    Park p;
++    EXPECT_EQ(tickDraw(p, 110000, true), Action::Draw);
++    p.raised();
++    EXPECT_FALSE(p.layerShown());
++    EXPECT_FALSE(p.liveAt(110500));
++    EXPECT_EQ(p.tick(110600, false, false, 0), Action::None);   // parked again: nothing left over
++    EXPECT_EQ(tickDraw(p, 110700, true), Action::Draw);
++    EXPECT_EQ(p.tick(112200, false, false, 0), Action::Hide);
++}
++
++TEST(HudPark, TheFocusRingTakingTheLayerDrawsTheBarAgainAfter) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 120000, true), Action::Draw);
++    p.layerLost();   // the ring drew over the bar
++    EXPECT_FALSE(p.layerShown());
++    EXPECT_TRUE(p.pending());
++    EXPECT_EQ(p.tick(120100, false, false, 0), Action::Draw);   // the ring still up: not drawn
++    EXPECT_EQ(tickDraw(p, 120400, false), Action::Draw);        // the ring done: the bar again
++    EXPECT_EQ(tickDraw(p, 120500, false), Action::None);
++    // Lost after its time: nothing to draw again.
++    Park q;
++    q.layerLost();
++    EXPECT_FALSE(q.pending());
++}
++
++TEST(HudPark, TheTouchDotsGoneRedrawsTheBarAndStillHidesAtItsTime) {
++    // Show Touches switched off with a bar up: the frame they shared is drawn again without the dots.
++    Park p;
++    EXPECT_EQ(tickDraw(p, 125000, true), Action::Draw);
++    p.redraw();
++    EXPECT_TRUE(p.layerShown());   // its frame is still on the layer
++    EXPECT_EQ(tickDraw(p, 125100, false), Action::Draw);
++    EXPECT_EQ(tickDraw(p, 125200, false), Action::None);
++    // No tick could draw it before the deadline: the layer is hidden all the same, no dot left on it.
++    p.redraw();
++    EXPECT_EQ(p.tick(126500, false, false, 0), Action::Hide);
++    // Without a bar there is nothing to draw again.
++    p.redraw();
++    EXPECT_FALSE(p.pending());
++    EXPECT_EQ(p.tick(126600, false, false, 0), Action::None);
++}
++
++TEST(HudPark, AClockThatWentBackDoesNotHoldADraw) {
++    Park p;
++    EXPECT_EQ(tickDraw(p, 130000, true), Action::Draw);
++    EXPECT_EQ(tickDraw(p, 129000, true), Action::Draw);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp
 new file mode 100644
 index 00000000000..5190f56eaa6
@@ -44177,10 +44854,10 @@ index 00000000000..5190f56eaa6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
 new file mode 100644
-index 00000000000..6e03e63ce24
+index 00000000000..bce8bae0385
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,157 @@
 +// The menu's screen timeout (NanoIdlePolicy.h): what keeps the screen on, what pauses Nano's own
 +// timer, who runs the timer, and its dim and sleep.
 +
@@ -44321,6 +44998,22 @@ index 00000000000..6e03e63ce24
 +    EXPECT_EQ(20, dimLevel(30));    // at least 10 lower
 +    EXPECT_EQ(1, dimLevel(8));      // never off
 +    EXPECT_EQ(1, dimLevel(1));
++}
++
++// Stay Awake While Charging (parity-13): pauseTimer waits while it is on and outside power is
++// in; holdScreen does not change (PowerManagerService honours the setting for the overlay).
++TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {
++    EXPECT_TRUE(pauseTimer(only(&MenuState::stayAwakeOnPower)));
++    EXPECT_FALSE(holdScreen(only(&MenuState::stayAwakeOnPower)));
++}
++
++TEST(IdlePolicy, StayAwakeSettingValues) {
++    EXPECT_FALSE(stayAwakeSettingOn(""));
++    EXPECT_FALSE(stayAwakeSettingOn("0"));
++    EXPECT_TRUE(stayAwakeSettingOn("1"));    // AC
++    EXPECT_TRUE(stayAwakeSettingOn("2"));    // USB
++    EXPECT_TRUE(stayAwakeSettingOn("7"));    // all, what Nano writes
++    EXPECT_TRUE(stayAwakeSettingOn("true"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
 new file mode 100644
@@ -58694,10 +59387,10 @@ index 00000000000..ffa1d2cb1da
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
 new file mode 100644
-index 00000000000..e52408ac6f6
+index 00000000000..a7cd08dc78a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,86 @@
 +// What a Settings tree row stores, what its toggle does, and the choices a list row offers
 +// (NanoSettingRows.h; DECISIONS.md CU-W40-C8-1 to 3).
 +
@@ -58772,6 +59465,17 @@ index 00000000000..e52408ac6f6
 +    const unsigned second = latest.next();
 +    EXPECT_FALSE(latest.current(first));   // superseded: applies nothing
 +    EXPECT_TRUE(latest.current(second));
++}
++
++// Stay Awake While Charging stores 7 for on, as the XMB row does, not 1 (AC only) (parity-13).
++TEST(SettingRows, StayAwakeStoresSeven) {
++    ToggleValues v = toggleValues("stay_on_while_plugged_in", "0");
++    EXPECT_STREQ(v.on, "7");
++    EXPECT_STREQ(v.off, "0");
++    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "1"));
++    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "7"));
++    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", "0"));
++    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", ""));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
 new file mode 100644
@@ -60437,6 +61141,333 @@ index 00000000000..72f9ec364ab
 +    EXPECT_FALSE(m.turnWithPanel);
 +    EXPECT_FALSE(m.swap || m.flipX || m.flipY);
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
+new file mode 100644
+index 00000000000..1a2f115a962
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
+@@ -0,0 +1,321 @@
++// Show Touches and Pointer Location's model (NanoTouchViz.h, parity-13): contacts,
++// the fade, trails kept after lift, velocity, the bar text and the layer rule.
++
++#include <gtest/gtest.h>
++
++#include <cmath>
++
++#include "NanoTouchViz.h"
++
++using namespace android::nanotouchviz;
++
++TEST(TouchViz, DownMoveUp) {
++    Model m;
++    EXPECT_EQ(m.downCount(), 0);
++    m.down(0, 100, 200, 1000);
++    EXPECT_EQ(m.downCount(), 1);
++    EXPECT_TRUE(std::fabs((m.contact(0).x) - (100)) < 0.001f);
++    m.move(0, 110, 210, 1016);
++    EXPECT_TRUE(std::fabs((m.contact(0).y) - (210)) < 0.001f);
++    m.up(0, 1100);
++    EXPECT_EQ(m.downCount(), 0);
++    EXPECT_EQ(m.seenCount(), 1);
++    m.move(0, 999, 999, 1200);   // up: moves are not the contact's
++    EXPECT_TRUE(std::fabs((m.contact(0).x) - (110)) < 0.001f);
++}
++
++TEST(TouchViz, ShowTouchesFadesAfterLift) {
++    Model m;
++    m.down(1, 10, 10, 0);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 100)) - (0.6f)) < 0.001f);
++    m.up(1, 1000);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 1000)) - (0.6f)) < 0.001f);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 1125)) - (0.3f)) < 0.5f);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 1250)) - (0.0f)) < 0.001f);
++    EXPECT_TRUE(std::fabs((m.showAlpha(2, 1000)) - (0.0f)) < 0.001f);   // never seen
++}
++
++TEST(TouchViz, PointerTrailKeptAfterLiftUntilNextDown) {
++    Model m;
++    m.down(0, 0, 0, 0);
++    m.move(0, 10, 0, 16);
++    m.up(0, 32);
++    EXPECT_EQ(m.contact(0).trail.size(), 2u);   // kept, as Android's
++    m.down(0, 50, 50, 100);
++    EXPECT_EQ(m.contact(0).trail.size(), 1u);   // the next touch replaces it
++    EXPECT_TRUE(std::fabs((m.contact(0).trail[0].x) - (50)) < 0.001f);
++}
++
++TEST(TouchViz, TrailIsCapped) {
++    Model m;
++    m.down(0, 0, 0, 0);
++    for (int i = 1; i <= 200; i++) m.move(0, (float)i, 0, i * 8);
++    EXPECT_EQ(m.contact(0).trail.size(), kTrailMax);
++    EXPECT_TRUE(std::fabs((m.contact(0).trail.back().x) - (200)) < 0.001f);
++}
++
++TEST(TouchViz, VelocityFromTheLastHundredMs) {
++    Model m;
++    m.down(0, 0, 0, 0);
++    m.move(0, 1000, 0, 500);    // old, fast: outside the window
++    m.move(0, 1010, 20, 600);   // 10 px in x, 20 in y over 100 ms
++    float vx, vy;
++    m.velocity(0, vx, vy);
++    EXPECT_TRUE(std::fabs((vx) - (100.0f)) < 0.5f);
++    EXPECT_TRUE(std::fabs((vy) - (200.0f)) < 0.5f);
++    Model still;
++    still.down(0, 5, 5, 0);
++    still.velocity(0, vx, vy);
++    EXPECT_TRUE(std::fabs((vx) - (0.0f)) < 0.001f);
++}
++
++TEST(TouchViz, BarText) {
++    Model m;
++    EXPECT_EQ(m.barText(), "P: 0 / 0");
++    m.down(0, 100, 200, 0, 0.5f, 0.25f);
++    m.down(1, 300, 400, 0);
++    const std::string bar = m.barText();
++    EXPECT_EQ(bar.rfind("P: 2 / 2", 0), 0u) << bar;
++    EXPECT_NE(bar.find("X: 100.0"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Y: 400.0"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Xv:"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Prs: 0.50"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Size: 0.25"), std::string::npos) << bar;
++}
++
++TEST(TouchViz, LayerShownRule) {
++    Model m;
++    EXPECT_FALSE(m.layerShown(false, false, 0));
++    EXPECT_TRUE(m.layerShown(false, true, 0));    // Pointer Location: always
++    EXPECT_FALSE(m.layerShown(true, false, 0));   // Show Touches: nothing down
++    m.down(0, 1, 1, 100);
++    EXPECT_TRUE(m.layerShown(true, false, 100));
++    m.up(0, 200);
++    EXPECT_TRUE(m.layerShown(true, false, 300));   // fading
++    EXPECT_FALSE(m.layerShown(true, false, 500));  // fade done: released
++}
++
++TEST(TouchViz, SlotsAreBounded) {
++    Model m;
++    m.down(-1, 0, 0, 0);
++    m.down(kMaxSlots, 0, 0, 0);
++    EXPECT_EQ(m.downCount(), 0);
++}
++
++TEST(TouchViz, FadingOnlyWhileADiscFades) {
++    Model m;
++    EXPECT_FALSE(m.fading(true, 0));
++    m.down(0, 1, 1, 0);
++    EXPECT_FALSE(m.fading(true, 10));    // down: nothing changes by itself
++    m.up(0, 100);
++    EXPECT_TRUE(m.fading(true, 200));
++    EXPECT_FALSE(m.fading(false, 200));  // Pointer Location alone: the trail stays as it is
++    EXPECT_FALSE(m.fading(true, 100 + kFadeMs));
++}
++
++// EvdevBatch: a panel's events into the model a report at a time (parity-13).
++namespace {
++
++// Raw = panel pixels; a negative raw X has no place (as touchMapRaw refuses one without a range).
++struct IdentityMap {
++    bool operator()(int rx, int ry, float& x, float& y) const {
++        if (rx < 0) return false;
++        x = (float)rx;
++        y = (float)ry;
++        return true;
++    }
++};
++
++bool feedAbs(EvdevBatch& b, Model& m, int code, int value, int64_t ms = 0) {
++    return b.feed(m, kEvAbs, code, value, ms, IdentityMap{});
++}
++bool syn(EvdevBatch& b, Model& m, int64_t ms = 0) {
++    return b.feed(m, kEvSyn, kSynReport, 0, ms, IdentityMap{});
++}
++bool nearly(float a, float b) { return std::fabs(a - b) < 0.001f; }
++
++}  // namespace
++
++TEST(TouchVizEvdev, NewContactXThenYIsOnePointAtXY) {
++    Model m;
++    EvdevBatch b;
++    // An earlier contact in slot 0 left Y at 50.
++    feedAbs(b, m, kAbsMtSlot, 0);
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 10);
++    feedAbs(b, m, kAbsMtPositionY, 50);
++    syn(b, m, 0);
++    feedAbs(b, m, kAbsMtTrackingId, -1);
++    syn(b, m, 10);
++    // The new contact: X first, then Y; nothing moves until the report ends.
++    feedAbs(b, m, kAbsMtTrackingId, 2, 20);
++    EXPECT_FALSE(feedAbs(b, m, kAbsMtPositionX, 300, 20));
++    EXPECT_FALSE(m.contact(0).down);
++    feedAbs(b, m, kAbsMtPositionY, 400, 20);
++    EXPECT_TRUE(syn(b, m, 20));
++    ASSERT_TRUE(m.contact(0).down);
++    ASSERT_EQ(m.contact(0).trail.size(), 1u);   // no point at (300, 50)
++    EXPECT_TRUE(nearly(m.contact(0).trail[0].x, 300));
++    EXPECT_TRUE(nearly(m.contact(0).trail[0].y, 400));
++}
++
++TEST(TouchVizEvdev, DiagonalMoveIsOnePointPerReport) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 7);
++    feedAbs(b, m, kAbsMtPositionX, 0);
++    feedAbs(b, m, kAbsMtPositionY, 0);
++    syn(b, m, 0);
++    for (int i = 1; i <= 3; i++) {
++        feedAbs(b, m, kAbsMtPositionX, i * 10, i * 16);
++        feedAbs(b, m, kAbsMtPositionY, i * 10, i * 16);
++        EXPECT_TRUE(syn(b, m, i * 16));
++    }
++    const auto& t = m.contact(0).trail;
++    ASSERT_EQ(t.size(), 4u);   // the down and three moves, no staircase
++    for (size_t i = 0; i < t.size(); i++) EXPECT_TRUE(nearly(t[i].x, t[i].y)) << i;
++    float vx, vy;
++    m.velocity(0, vx, vy);
++    EXPECT_TRUE(nearly(vx, vy));
++    EXPECT_FALSE(syn(b, m, 100));   // an empty report changes nothing
++}
++
++TEST(TouchVizEvdev, TrackingIdAloneIsANewContact) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 30);
++    feedAbs(b, m, kAbsMtPositionY, 40);
++    syn(b, m, 0);
++    feedAbs(b, m, kAbsMtTrackingId, -1);
++    EXPECT_TRUE(syn(b, m, 10));
++    EXPECT_FALSE(m.contact(0).down);
++    // The next finger lands where the last one lifted: MT-B sends no X or Y, only the id.
++    feedAbs(b, m, kAbsMtTrackingId, 2);
++    EXPECT_TRUE(syn(b, m, 20));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).downMs, 20);
++    // A new id while the slot is still down (lift and land in one report): a fresh trail.
++    feedAbs(b, m, kAbsMtPositionX, 35);
++    syn(b, m, 30);
++    EXPECT_EQ(m.contact(0).trail.size(), 2u);
++    feedAbs(b, m, kAbsMtTrackingId, 3);
++    EXPECT_TRUE(syn(b, m, 40));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).downMs, 40);
++    EXPECT_EQ(m.contact(0).trail.size(), 1u);
++}
++
++TEST(TouchVizEvdev, SlotsAndPressure) {
++    Model m;
++    EvdevBatch b;
++    b.setRanges(255, 100);
++    feedAbs(b, m, kAbsMtSlot, 0);
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 1);
++    feedAbs(b, m, kAbsMtPositionY, 2);
++    feedAbs(b, m, kAbsMtPressure, 51);
++    feedAbs(b, m, kAbsMtTouchMajor, 25);
++    feedAbs(b, m, kAbsMtSlot, 1);
++    feedAbs(b, m, kAbsMtTrackingId, 2);
++    feedAbs(b, m, kAbsMtPositionX, 100);
++    feedAbs(b, m, kAbsMtPositionY, 200);
++    syn(b, m, 0);
++    EXPECT_EQ(m.downCount(), 2);
++    EXPECT_TRUE(nearly(m.contact(0).pressure, 0.2f));
++    EXPECT_TRUE(nearly(m.contact(0).size, 0.25f));
++    EXPECT_TRUE(nearly(m.contact(1).x, 100));
++    EXPECT_TRUE(nearly(m.contact(1).pressure, 1.0f));   // none reported for it yet: full, as Android's
++    feedAbs(b, m, kAbsMtSlot, 0);
++    feedAbs(b, m, kAbsMtTrackingId, -1);
++    syn(b, m, 10);
++    EXPECT_FALSE(m.contact(0).down);
++    EXPECT_TRUE(m.contact(1).down);
++    // Out-of-range slots are ignored.
++    feedAbs(b, m, kAbsMtSlot, kMaxSlots);
++    feedAbs(b, m, kAbsMtTrackingId, 9);
++    EXPECT_FALSE(syn(b, m, 20));
++}
++
++TEST(TouchVizEvdev, NoPressureRangeReadsAsAndroidShowsIt) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 1);
++    feedAbs(b, m, kAbsMtPositionY, 1);
++    feedAbs(b, m, kAbsMtPressure, 40);
++    syn(b, m, 0);
++    EXPECT_TRUE(nearly(m.contact(0).pressure, 1.0f));
++    EXPECT_TRUE(nearly(m.contact(0).size, 0.0f));
++}
++
++TEST(TouchVizEvdev, SynDroppedSkipsToTheNextReportThenResyncs) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 10);
++    feedAbs(b, m, kAbsMtPositionY, 10);
++    syn(b, m, 0);
++    feedAbs(b, m, kAbsMtPositionX, 999);   // a partial report, then the queue overflowed
++    EXPECT_FALSE(b.feed(m, kEvSyn, kSynDropped, 0, 5, IdentityMap{}));
++    EXPECT_TRUE(b.needsResync());
++    feedAbs(b, m, kAbsMtTrackingId, -1);   // dropped with the rest of the report
++    EXPECT_FALSE(syn(b, m, 10));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_TRUE(nearly(m.contact(0).x, 10));
++    EXPECT_TRUE(b.needsResync());
++    // The device now: slot 0 lifted, slot 1 down at (50, 60) with a new id.
++    const int ids[2] = {-1, 4}, xs[2] = {0, 50}, ys[2] = {0, 60};
++    EXPECT_TRUE(b.resync(m, 1, true, ids, xs, ys, 2, 20, IdentityMap{}));
++    EXPECT_FALSE(b.needsResync());
++    EXPECT_FALSE(m.contact(0).down);
++    ASSERT_TRUE(m.contact(1).down);
++    EXPECT_TRUE(nearly(m.contact(1).y, 60));
++    // The selector came back with the state: the next event is slot 1's.
++    feedAbs(b, m, kAbsMtPositionX, 55);
++    EXPECT_TRUE(syn(b, m, 30));
++    EXPECT_TRUE(nearly(m.contact(1).x, 55));
++}
++
++TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, -5);   // IdentityMap has no place for it
++    feedAbs(b, m, kAbsMtPositionY, 5);
++    EXPECT_FALSE(syn(b, m, 0));
++    EXPECT_FALSE(m.contact(0).down);
++    feedAbs(b, m, kAbsMtPositionX, 5);
++    EXPECT_TRUE(syn(b, m, 10));
++    EXPECT_TRUE(m.contact(0).down);
++}
++
++TEST(TouchVizEvdev, SlotlessPanelFollowsBtnTouch) {
++    Model m;
++    EvdevBatch b;
++    b.setSlotted(false);
++    b.feed(m, kEvKey, kBtnTouch, 1, 0, IdentityMap{});
++    feedAbs(b, m, kAbsMtPositionX, 7);
++    feedAbs(b, m, kAbsMtPositionY, 8);
++    EXPECT_TRUE(syn(b, m, 0));
++    EXPECT_TRUE(m.contact(0).down);
++    b.feed(m, kEvKey, kBtnTouch, 0, 10, IdentityMap{});
++    EXPECT_TRUE(syn(b, m, 10));
++    EXPECT_FALSE(m.contact(0).down);
++}
++
++TEST(TouchVizEvdev, ResetLiftsWhatThePanelHeld) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 1);
++    feedAbs(b, m, kAbsMtPositionY, 1);
++    syn(b, m, 0);
++    EXPECT_TRUE(b.reset(m, 50));
++    EXPECT_FALSE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).upMs, 50);
++    EXPECT_FALSE(b.reset(m, 60));
++    // After a reset the panel starts over: a position alone is no contact.
++    feedAbs(b, m, kAbsMtPositionX, 3);
++    EXPECT_FALSE(syn(b, m, 70));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouch_test.cpp
 new file mode 100644
 index 00000000000..3991f788ba1
@@ -61071,1650 +62102,4 @@ index 00000000000..a8da110cd76
 +    forget(p[0]);
 +    close(p[0]);
 +    close(p[1]);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-new file mode 100644
-index 00000000000..ae2d8974893
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-@@ -0,0 +1,803 @@
-+// Xbox-style triggers (NanoTriggerPins.h): the emulators' saved L2/R2 key pins (104/105) moved to the
-+// trigger axes, each case on its own, with the owner's Cube files of 2026-12-15 (the l2dump) where
-+// there is one; then the run over a scratch folder: once per emulator (recorded in the sidecar),
-+// never while the emulator runs, Azahar at every run.
-+
-+#include <gtest/gtest.h>
-+
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <fstream>
-+#include <sstream>
-+#include <string>
-+#include <utility>
-+#include <vector>
-+
-+#include "NanoOwnedFiles.h"
-+#include "NanoTriggerPins.h"
-+#include "nano_test_fs.h"
-+#include "nano_test_util.h"
-+
-+using namespace android;
-+
-+namespace {
-+
-+std::string slurp(const std::string& path) {
-+    std::ifstream f(path, std::ios::binary);
-+    std::stringstream s;
-+    s << f.rdbuf();
-+    return s.str();
-+}
-+
-+void put(const std::string& path, const std::string& text) {
-+    for (size_t i = 1; i < path.size(); i++)
-+        if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
-+    std::ofstream(path, std::ios::binary) << text;
-+}
-+
-+// The owner's retroarch.cfg, the lines that matter (l2dump/retroarch.cfg 298-299, 1494-1530, 2822-2823).
-+const char kRaOwner[] =
-+    "input_load_state_axis = \"nul\"\n"
-+    "input_load_state_btn = \"104\"\n"
-+    "input_player1_l2 = \"nul\"\n"
-+    "input_player1_l2_axis = \"nul\"\n"
-+    "input_player1_l2_btn = \"104\"\n"
-+    "input_player1_l2_mbtn = \"nul\"\n"
-+    "input_player1_r2 = \"nul\"\n"
-+    "input_player1_r2_axis = \"nul\"\n"
-+    "input_player1_r2_btn = \"105\"\n"
-+    "input_player1_r2_mbtn = \"nul\"\n"
-+    "input_save_state_axis = \"nul\"\n"
-+    "input_save_state_btn = \"105\"\n";
-+const char kRaOwnerAfter[] =
-+    "input_load_state_axis = \"+6\"\n"
-+    "input_load_state_btn = \"nul\"\n"
-+    "input_player1_l2 = \"nul\"\n"
-+    "input_player1_l2_axis = \"nul\"\n"
-+    "input_player1_l2_btn = \"nul\"\n"
-+    "input_player1_l2_mbtn = \"nul\"\n"
-+    "input_player1_r2 = \"nul\"\n"
-+    "input_player1_r2_axis = \"nul\"\n"
-+    "input_player1_r2_btn = \"nul\"\n"
-+    "input_player1_r2_mbtn = \"nul\"\n"
-+    "input_save_state_axis = \"+7\"\n"
-+    "input_save_state_btn = \"nul\"\n";
-+
-+// The owner's GCPadNew.ini (l2dump/dolphin/GCPadNew.ini), as Dolphin's detect made it.
-+const std::string kGcPad = std::string("[GCPad1]\n") +
-+    "Device = Android/1/Xbox Wireless Controller\n"
-+    "Triforce/Coin = Select\n"
-+    "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n"
-+    "Buttons/A = `Button A`\n"
-+    "Buttons/Z = `Button L1`\n"
-+    "C-Stick/Left = `Axis 11-`\n"
-+    "Triggers/L = `Button L2`\n"
-+    "Triggers/R = `Button R2`\n"
-+    "Triggers/L-Analog = `Axis 17+`&`Axis 23+`\n"
-+    "Triggers/R-Analog = `Axis 18+`&`Axis 22+`\n"
-+    "D-Pad/Up = `Axis 16-`\n"
-+    "[GCPad2]\n"
-+    "Device = Android/1/Xbox Wireless Controller\n"
-+    "[GCPad3]\n"
-+    "Device = Android/1/Xbox Wireless Controller\n"
-+    "[GCPad4]\n"
-+    "Device = Android/1/Xbox Wireless Controller\n";
-+
-+// An Azahar preferences file after its Auto-map (InputBindingSetting.kt applyDefaultButtonMapping:
-+// an int per key, the setting's text, its reverse mapping), beside the Thimsy hotkey sets.
-+const char kAzaharAutoMapped[] =
-+    "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
-+    "<map>\n"
-+    "    <string name=\"button_a\">Xbox Wireless Controller: Button B</string>\n"
-+    "    <int name=\"InputMapping_HostAxis_104\" value=\"707\" />\n"
-+    "    <string name=\"button_zl\">Button L2</string>\n"
-+    "    <string name=\"InputMapping_ReverseMapping_button_zl\">InputMapping_HostAxis_104</string>\n"
-+    "    <int name=\"InputMapping_HostAxis_105\" value=\"708\" />\n"
-+    "    <string name=\"button_zr\">Button R2</string>\n"
-+    "    <string name=\"InputMapping_ReverseMapping_button_zr\">InputMapping_HostAxis_105</string>\n"
-+    "    <set name=\"InputMapping_HostAxis_132\">\n"
-+    "        <string>10005</string>\n"
-+    "    </set>\n"
-+    "</map>\n";
-+const char kAzaharOnAxes[] =
-+    "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
-+    "<map>\n"
-+    "    <string name=\"button_a\">Xbox Wireless Controller: Button B</string>\n"
-+    "    <string name=\"button_zl\">Axis 17+</string>\n"
-+    "    <string name=\"InputMapping_ReverseMapping_button_zl\">InputMapping_HostAxis_17</string>\n"
-+    "    <string name=\"button_zr\">Axis 18+</string>\n"
-+    "    <string name=\"InputMapping_ReverseMapping_button_zr\">InputMapping_HostAxis_18</string>\n"
-+    "    <set name=\"InputMapping_HostAxis_132\">\n"
-+    "        <string>10005</string>\n"
-+    "    </set>\n"
-+    "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"707\" />\n"
-+    "    <int name=\"InputMapping_HostAxis_17_GuestOrientation\" value=\"0\" />\n"
-+    "    <boolean name=\"InputMapping_HostAxis_17_Inverted\" value=\"false\" />\n"
-+    "    <int name=\"InputMapping_HostAxis_18_GuestButton\" value=\"708\" />\n"
-+    "    <int name=\"InputMapping_HostAxis_18_GuestOrientation\" value=\"0\" />\n"
-+    "    <boolean name=\"InputMapping_HostAxis_18_Inverted\" value=\"false\" />\n"
-+    "</map>\n";
-+
-+// The places of a scratch install under t.
-+trigpins::Places places(const nanotest::TempDir& t) {
-+    trigpins::Places p;
-+    p.raConfigs = {t / "ra/files/retroarch.cfg", t / "card/retroarch/retroarch.cfg"};
-+    p.raDefaultConfigDir = t / "ra/config";
-+    p.dolphinConfigDirs = {t / "dolphin/Config"};
-+    p.ppssppSystemDir = t / "PSP/SYSTEM";
-+    p.seedlessKeymaps = {t / "seedless/keymap.xml"};
-+    p.seedlessConfig = t / "seedless/seedless_config.xml";
-+    p.yabaKeymaps = {t / "yaba/keymap_v2.json", t / "yaba/keymap_player2_v2.json"};
-+    p.azaharPrefs = t / "azahar/prefs.xml";
-+    p.azaharConfigDir = t / "azahar/user/config";
-+    p.sidecar = t / "owned.json";
-+    return p;
-+}
-+
-+// Azahar 2127.1.1's own default config.ini (default_ini.h) with `binds` ("key = value" lines) put on its
-+// "key =" lines, as Azahar's settings writer leaves them.
-+std::string azaharIni(const std::vector<std::pair<std::string, std::string>>& binds) {
-+    std::string t = slurp(nanotest::fixture("azahar/config-2127.1.1-default.ini"));
-+    for (const auto& b : binds) {
-+        const size_t at = t.find("\n" + b.first + " =\n");
-+        if (at == std::string::npos) return std::string();
-+        t.replace(at + 1, b.first.size() + 2, b.first + " = " + b.second);
-+    }
-+    return t;
-+}
-+const char kZlKey[] = "engine:gamepad,code:104";
-+const char kZrKey[] = "engine:gamepad,code:105";
-+const char kZlAxis[] = "engine:gamepad,axis:17,threshold:0.5,direction:1";
-+const char kZrAxis[] = "engine:gamepad,axis:18,threshold:0.5,direction:1";
-+
-+}  // namespace
-+
-+// ---- RetroArch ----
-+
-+TEST(TriggerPinsRetroArch, TheOwnersPinsAndStateHotkeys) {
-+    // Player 1's L2/R2 pins become nul (the pad's autoconfig, +6/+7, decides); Select + L2 / R2
-+    // (load / save state) move to the axes +6 / +7.
-+    std::string t = kRaOwner;
-+    EXPECT_TRUE(trigpins::retroarchPins(&t));
-+    EXPECT_EQ(std::string(kRaOwnerAfter), t);
-+    EXPECT_FALSE(trigpins::retroarchPins(&t));   // a second run changes nothing
-+}
-+
-+TEST(TriggerPinsRetroArch, TheUsersOwnBindsStay) {
-+    const std::string mine =
-+        "input_player1_l2_btn = \"99\"\ninput_player1_l2_axis = \"nul\"\n"     // L2 on a face button
-+        "input_player1_r2_btn = \"105\"\ninput_player1_r2_axis = \"+9\"\n"    // an axis of the user's own as well
-+        "input_player2_l2_btn = \"104\"\ninput_player2_l2_axis = \"-3\"\n"
-+        "input_player1_l2_mbtn = \"104\"\n"                                     // a mouse button, not a key
-+        "input_rewind_btn = \"1104\"\n"
-+        "video_driver = \"104\"\n";
-+    std::string t = mine;
-+    EXPECT_FALSE(trigpins::retroarchPins(&t));
-+    EXPECT_EQ(mine, t);
-+}
-+
-+TEST(TriggerPinsRetroArch, OtherBindsOnTheTriggerKeysMoveToTheAxis) {
-+    // A player's swapped triggers and a face button on L2 keep working from the axis; a hotkey with no
-+    // axis line gets one after it; any player's pins (an override's player 2) become nul.
-+    std::string t =
-+        "input_player1_l2_btn = \"105\"\n"
-+        "input_player1_l2_axis = \"nul\"\n"
-+        "input_player1_a_btn = \"104\"\n"
-+        "input_player2_r2_btn = \"105\"\n"
-+        "input_toggle_fast_forward_btn = \"105\"\n"
-+        "input_enable_hotkey_btn = \"109\"";
-+    EXPECT_TRUE(trigpins::retroarchPins(&t));
-+    EXPECT_EQ(std::string("input_player1_l2_btn = \"nul\"\n"
-+                          "input_player1_l2_axis = \"+7\"\n"
-+                          "input_player1_a_btn = \"nul\"\n"
-+                          "input_player1_a_axis = \"+6\"\n"
-+                          "input_player2_r2_btn = \"nul\"\n"
-+                          "input_toggle_fast_forward_btn = \"nul\"\n"
-+                          "input_toggle_fast_forward_axis = \"+7\"\n"
-+                          "input_enable_hotkey_btn = \"109\""), t);
-+}
-+
-+TEST(TriggerPinsRetroArch, LineEndsAndTheLastLineAreKept) {
-+    std::string t = "a = \"1\"\r\ninput_save_state_btn = \"105\"";
-+    EXPECT_TRUE(trigpins::retroarchPins(&t));
-+    EXPECT_EQ(std::string("a = \"1\"\r\ninput_save_state_btn = \"nul\"\ninput_save_state_axis = \"+7\""), t);
-+    std::string crlf = "input_load_state_btn = \"104\"\r\ninput_load_state_axis = \"nul\"\r\n";
-+    EXPECT_TRUE(trigpins::retroarchPins(&crlf));
-+    EXPECT_EQ(std::string("input_load_state_btn = \"nul\"\r\ninput_load_state_axis = \"+6\"\r\n"), crlf);
-+}
-+
-+TEST(TriggerPinsRetroArch, TheConfigFolder) {
-+    EXPECT_EQ(std::string("/storage/00000000-0000-0000-0000-000000000001/emulator_config/retroarch/config"),
-+              trigpins::retroarchConfigDir("a = \"1\"\nrgui_config_directory = "
-+                                           "\"/storage/00000000-0000-0000-0000-000000000001/emulator_config/retroarch/config\"\n"));
-+    EXPECT_EQ(std::string(), trigpins::retroarchConfigDir("rgui_config_directory = \"default\"\n"));
-+    EXPECT_EQ(std::string(), trigpins::retroarchConfigDir("video_driver = \"vulkan\"\n"));
-+}
-+
-+// ---- Dolphin ----
-+
-+TEST(TriggerPinsDolphin, TheOwnersGameCubePad) {
-+    // The digital L/R click comes from the axis (at Triggers/Threshold, 90 by default); the analog
-+    // lines and everything else stay.
-+    std::string t = kGcPad;
-+    EXPECT_TRUE(trigpins::dolphinPins(&t, "Xbox Wireless Controller"));
-+    std::string want = kGcPad;
-+    want.replace(want.find("`Button L2`"), 11, "`Axis 17+`");
-+    want.replace(want.find("`Button R2`"), 11, "`Axis 18+`");
-+    EXPECT_EQ(want, t);
-+    EXPECT_FALSE(trigpins::dolphinPins(&t, "Xbox Wireless Controller"));
-+}
-+
-+TEST(TriggerPinsDolphin, QualifiedTokensAndOtherDevices) {
-+    const std::string in =
-+        "[Wiimote1]\r\n"
-+        "Device = Android/0/Some Other Pad\r\n"
-+        "Classic/Triggers/L = `Button L2`\r\n"                                                  // another pad's: stays
-+        "Classic/Triggers/R = `Android/2/Xbox Wireless Controller:Button R2` | `Button R1`\r\n"   // names the pad
-+        "[Profile]\r\n"
-+        "Device = Android/3/Xbox Wireless Controller\r\n"
-+        "Triggers/L = (`Button L2` & !`Button A`)\r\n"
-+        "Buttons/Z = `Android/0/Some Other Pad:Button L2`\r\n";
-+    std::string t = in;
-+    EXPECT_TRUE(trigpins::dolphinPins(&t, "Xbox Wireless Controller"));
-+    EXPECT_EQ(std::string("[Wiimote1]\r\n"
-+                          "Device = Android/0/Some Other Pad\r\n"
-+                          "Classic/Triggers/L = `Button L2`\r\n"
-+                          "Classic/Triggers/R = `Android/2/Xbox Wireless Controller:Axis 18+` | `Button R1`\r\n"
-+                          "[Profile]\r\n"
-+                          "Device = Android/3/Xbox Wireless Controller\r\n"
-+                          "Triggers/L = (`Axis 17+` & !`Button A`)\r\n"
-+                          "Buttons/Z = `Android/0/Some Other Pad:Button L2`\r\n"), t);
-+    // A pad given another name (gammapad's device_name): only that one.
-+    std::string other = kGcPad;
-+    EXPECT_FALSE(trigpins::dolphinPins(&other, "My Pad"));
-+    EXPECT_EQ(kGcPad, other);
-+}
-+
-+// ---- PPSSPP ----
-+
-+TEST(TriggerPinsPpsspp, FastForwardAndPauseKeepOnlyTheAxes) {
-+    // The owner's (l2dump/ppsspp_controls.ini) and the shipped payload's lines; a byte order mark kept.
-+    std::string t = std::string("\xEF\xBB\xBF") + "[General]\nX = 10-104\n[ControlMapping]\n"
-+        "Fast-forward = 10-4036,10-105,10-4044,1-136,0-136\n"
-+        "Pause = 10-4034,10-104,10-4046,0-4\n"
-+        "Rewind = 10-4036,10-105,1-62\n";
-+    EXPECT_TRUE(trigpins::ppssppPins(&t));
-+    EXPECT_EQ(std::string("\xEF\xBB\xBF") + "[General]\nX = 10-104\n[ControlMapping]\n"
-+              "Fast-forward = 10-4036,10-4044,1-136,0-136\n"
-+              "Pause = 10-4034,10-4046,0-4\n"
-+              "Rewind = 10-4036,1-62\n", t);
-+    EXPECT_FALSE(trigpins::ppssppPins(&t));
-+}
-+
-+TEST(TriggerPinsPpsspp, AUsersOwnKeyBindMovesToTheAxis) {
-+    std::string t = "[ControlMapping]\r\nCircle = 10-104\r\nL = 10-102:10-105,11-104\r\nCross = 10-96,10-96\r\n";
-+    EXPECT_TRUE(trigpins::ppssppPins(&t));
-+    // A second pad's (11-) is its own; a list with no trigger key is left exactly as it is.
-+    EXPECT_EQ(std::string("[ControlMapping]\r\nCircle = 10-4034\r\nL = 10-102:10-4036,11-104\r\nCross = 10-96,10-96\r\n"), t);
-+}
-+
-+// ---- Azahar ----
-+
-+TEST(TriggerPinsAzahar, AutoMappedZlZrGoToTheAxes) {
-+    std::string t = kAzaharAutoMapped;
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::azaharPins(&t, &left));
-+    EXPECT_EQ(std::string(kAzaharOnAxes), t);
-+    EXPECT_TRUE(left.empty());
-+    EXPECT_FALSE(trigpins::azaharPins(&t, &left));   // nothing on the keys any more
-+}
-+
-+TEST(TriggerPinsAzahar, ASetKeepsItsOtherButtons) {
-+    // A key mapped by hand (a set): ZL leaves it, A (700) stays and is named; the bare
-+    // InputMapping_HostAxis_17 (keycode 17's set) is never written.
-+    std::string t =
-+        "<map>\n"
-+        "    <set name=\"InputMapping_HostAxis_104\">\n"
-+        "        <string>707</string>\n"
-+        "        <string>700</string>\n"
-+        "    </set>\n"
-+        "</map>\n";
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::azaharPins(&t, &left));
-+    EXPECT_EQ(std::string("<map>\n"
-+                          "    <set name=\"InputMapping_HostAxis_104\">\n"
-+                          "        <string>700</string>\n"
-+                          "    </set>\n"
-+                          "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"707\" />\n"
-+                          "    <int name=\"InputMapping_HostAxis_17_GuestOrientation\" value=\"0\" />\n"
-+                          "    <boolean name=\"InputMapping_HostAxis_17_Inverted\" value=\"false\" />\n"
-+                          "    <string name=\"button_zl\">Axis 17+</string>\n"
-+                          "    <string name=\"InputMapping_ReverseMapping_button_zl\">InputMapping_HostAxis_17</string>\n"
-+                          "</map>\n"), t);
-+    EXPECT_EQ(1u, left.size());
-+    EXPECT_EQ(std::string::npos, t.find("name=\"InputMapping_HostAxis_17\""));
-+}
-+
-+TEST(TriggerPinsAzahar, AnAxisTheUserBoundElsewhereKeepsTheKey) {
-+    // The left trigger already presses L (773) by the user's choice: ZL stays on key 104, named.
-+    const std::string in =
-+        "<map>\n"
-+        "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"773\" />\n"
-+        "    <int name=\"InputMapping_HostAxis_104\" value=\"707\" />\n"
-+        "</map>\n";
-+    std::string t = in;
-+    std::vector<std::string> left;
-+    EXPECT_FALSE(trigpins::azaharPins(&t, &left));
-+    EXPECT_EQ(in, t);
-+    EXPECT_EQ(1u, left.size());
-+    // ZL already on the axis by a pull (orientation 1, inverted: what Azahar writes) and on the key
-+    // too: only the key's binding goes, the user's axis entries stay as they are.
-+    std::string both =
-+        "<map>\n"
-+        "    <int name=\"InputMapping_HostAxis_17_GuestOrientation\" value=\"1\" />\n"
-+        "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"707\" />\n"
-+        "    <boolean name=\"InputMapping_HostAxis_17_Inverted\" value=\"true\" />\n"
-+        "    <int name=\"InputMapping_HostAxis_104\" value=\"707\" />\n"
-+        "</map>\n";
-+    EXPECT_TRUE(trigpins::azaharPins(&both, &left));
-+    EXPECT_EQ(std::string("<map>\n"
-+                          "    <int name=\"InputMapping_HostAxis_17_GuestOrientation\" value=\"1\" />\n"
-+                          "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"707\" />\n"
-+                          "    <boolean name=\"InputMapping_HostAxis_17_Inverted\" value=\"true\" />\n"
-+                          "    <string name=\"button_zl\">Axis 17+</string>\n"
-+                          "    <string name=\"InputMapping_ReverseMapping_button_zl\">InputMapping_HostAxis_17</string>\n"
-+                          "</map>\n"), both);
-+}
-+
-+TEST(TriggerPinsAzahar, TheOwnersFileHasNothingToMove) {
-+    // l2dump: only button_a and InputMapping_HostAxis_97, an empty set for 96.
-+    const std::string in =
-+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
-+        "    <string name=\"button_a\">Xbox Wireless Controller: Button B</string>\n"
-+        "    <set name=\"InputMapping_HostAxis_96\" />\n"
-+        "    <set name=\"InputMapping_HostAxis_97\">\n        <string>700</string>\n    </set>\n"
-+        "</map>\n";
-+    std::string t = in;
-+    EXPECT_FALSE(trigpins::azaharPins(&t, nullptr));
-+    EXPECT_EQ(in, t);
-+}
-+
-+// Azahar 2127.0 on: config.ini's [Controls] (InputMappingSetting.kt). Auto-map on the Xbox pad
-+// (GamepadHelper.commonButtonMappings) puts ZL/ZR on KEYCODE_BUTTON_L2/R2.
-+TEST(TriggerPinsAzahar, Config2127AutoMappedZlZrGoToTheAxes) {
-+    const std::string in = azaharIni({{"button_a", "engine:gamepad,code:97"}, {"button_zl", kZlKey}, {"button_zr", kZrKey},
-+                                      {"hotkey_quicksave", "engine:gamepad,code:132"}});
-+    ASSERT_FALSE(in.empty());
-+    std::string t = in;
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
-+    EXPECT_EQ(azaharIni({{"button_a", "engine:gamepad,code:97"}, {"button_zl", kZlAxis}, {"button_zr", kZrAxis},
-+                         {"hotkey_quicksave", "engine:gamepad,code:132"}}), t);
-+    EXPECT_TRUE(left.empty());
-+    EXPECT_FALSE(trigpins::azaharIniPins(&t, &left));   // nothing on the keys any more
-+    // The default file (nothing bound) and the file before 2127 (no [Controls] binds) are left alone.
-+    std::string def = azaharIni({});
-+    EXPECT_FALSE(trigpins::azaharIniPins(&def, &left));
-+    EXPECT_EQ(azaharIni({}), def);
-+}
-+
-+TEST(TriggerPinsAzahar, Config2127AnAxisTheUserBoundElsewhereKeepsTheKey) {
-+    // The left trigger already presses L by the user's choice: ZL stays on key 104, named. The other
-+    // way (direction -1) is not the trigger's, so ZR moves; a hotkey on 105 is named, not moved.
-+    const std::string in = azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5,direction:1"},
-+                                      {"button_zl", kZlKey}, {"button_zr", kZrKey},
-+                                      {"cstick_up", "engine:gamepad,axis:18,direction:-1"},
-+                                      {"hotkey_swap", "engine:gamepad,code:105"}});
-+    std::string t = in;
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
-+    EXPECT_EQ(azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5,direction:1"},
-+                         {"button_zl", kZlKey}, {"button_zr", kZrAxis},
-+                         {"cstick_up", "engine:gamepad,axis:18,direction:-1"},
-+                         {"hotkey_swap", "engine:gamepad,code:105"}}), t);
-+    ASSERT_EQ(2u, left.size());
-+    EXPECT_EQ("button_zl stays on key 104: axis 17 presses button_l", left[0]);
-+    EXPECT_EQ("hotkey_swap is on key 105, which the triggers no longer send", left[1]);
-+}
-+
-+TEST(TriggerPinsAzahar, Config2127LineEndsAndOtherSections) {
-+    // CRLF kept; only [Controls] counts (a key of that name elsewhere is not a binding). Azahar's own
-+    // reader would take the key from any section, but it always writes these keys under [Controls], so
-+    // the difference is deliberate and only a hand-edited file shows it.
-+    std::string t = "[Core]\r\nbutton_zl = engine:gamepad,code:104\r\n[Controls]\r\nbutton_zl =engine:gamepad,code:104\r\n"
-+                    "button_zr = engine:keyboard,code:105";
-+    EXPECT_TRUE(trigpins::azaharIniPins(&t, nullptr));
-+    EXPECT_EQ(std::string("[Core]\r\nbutton_zl = engine:gamepad,code:104\r\n[Controls]\r\nbutton_zl =") + kZlAxis +
-+              "\r\nbutton_zr = engine:keyboard,code:105", t);
-+}
-+
-+TEST(TriggerPinsAzahar, Config2127AnAxisWithNoDirectionTakesNothing) {
-+    // Azahar ignores an axis binding without a direction (InputMappingManager.register keys axes by axis
-+    // and direction), and direction 2 never matches a pushed axis: neither keeps ZL / ZR off the axes.
-+    const std::string in = azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5"},
-+                                      {"button_r", "engine:gamepad,axis:18,threshold:0.5,direction:2"},
-+                                      {"button_zl", kZlKey}, {"button_zr", kZrKey}});
-+    std::string t = in;
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
-+    EXPECT_EQ(azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5"},
-+                         {"button_r", "engine:gamepad,axis:18,threshold:0.5,direction:2"},
-+                         {"button_zl", kZlAxis}, {"button_zr", kZrAxis}}), t);
-+    EXPECT_TRUE(left.empty());
-+    // "+1" is direction 1 to Azahar (toIntOrNull): that one does keep ZL on its key.
-+    t = azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5,direction:+1"}, {"button_zl", kZlKey}});
-+    left.clear();
-+    EXPECT_FALSE(trigpins::azaharIniPins(&t, &left));
-+    ASSERT_EQ(1u, left.size());
-+    EXPECT_EQ("button_zl stays on key 104: axis 17 presses button_l", left[0]);
-+}
-+
-+TEST(TriggerPinsAzahar, Config2127AsAzaharResavesIt) {
-+    // config.ini as Azahar re-saves it after Auto-map on the Xbox pad (ini4j: "key = value", every unset
-+    // key "key = " with a trailing space, blank lines gone): only the ZL / ZR lines change.
-+    const std::string in = slurp(nanotest::fixture("azahar/config-2127.1.1-automap-resaved.ini"));
-+    ASSERT_NE(std::string::npos, in.find("\nbutton_zl = engine:gamepad,code:104\n"));
-+    ASSERT_NE(std::string::npos, in.find("\nhotkey_quicksave = \n"));
-+    std::string want = in;
-+    want.replace(want.find("\nbutton_zl = engine:gamepad,code:104\n"), 37, std::string("\nbutton_zl = ") + kZlAxis + "\n");
-+    want.replace(want.find("\nbutton_zr = engine:gamepad,code:105\n"), 37, std::string("\nbutton_zr = ") + kZrAxis + "\n");
-+    std::string t = in;
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
-+    EXPECT_EQ(want, t);
-+    EXPECT_TRUE(left.empty());
-+    EXPECT_FALSE(trigpins::azaharIniPins(&t, &left));
-+}
-+
-+// ---- SeedlessDS ----
-+
-+TEST(TriggerPinsSeedless, LAndROnTheTriggerKeysAreCleared) {
-+    // DS L / R on L2 / R2 (in any of its three profiles) are pressed by its analog-trigger path; the
-+    // key binds go (-1, its own "cleared"). A special on a trigger key is named: SeedlessDS has no
-+    // other way to press it.
-+    std::string t =
-+        "<map>\n"
-+        "    <int name=\"k_8\" value=\"104\" />\n"
-+        "    <int name=\"k_9\" value=\"105\" />\n"
-+        "    <int name=\"p1_k_8\" value=\"104\" />\n"
-+        "    <int name=\"p2_k_9\" value=\"103\" />\n"
-+        "    <int name=\"s_4\" value=\"105\" />\n"
-+        "    <int name=\"s_1\" value=\"136\" />\n"
-+        "    <int name=\"_KeyMapVer\" value=\"2\" />\n"
-+        "</map>\n";
-+    std::vector<std::string> left;
-+    EXPECT_TRUE(trigpins::seedlessPins(&t, &left));
-+    EXPECT_EQ(std::string("<map>\n"
-+                          "    <int name=\"k_8\" value=\"-1\" />\n"
-+                          "    <int name=\"k_9\" value=\"-1\" />\n"
-+                          "    <int name=\"p1_k_8\" value=\"-1\" />\n"
-+                          "    <int name=\"p2_k_9\" value=\"103\" />\n"
-+                          "    <int name=\"s_4\" value=\"105\" />\n"
-+                          "    <int name=\"s_1\" value=\"136\" />\n"
-+                          "    <int name=\"_KeyMapVer\" value=\"2\" />\n"
-+                          "</map>\n"), t);
-+    ASSERT_EQ(1u, left.size());
-+    EXPECT_EQ(0u, left[0].find("s_4"));
-+    left.clear();
-+    EXPECT_FALSE(trigpins::seedlessPins(&t, &left));
-+    // A DS A on L2 is named, not cleared (the analog path presses only L/R).
-+    std::string a = "<map>\n    <int name=\"k_4\" value=\"104\" />\n</map>\n";
-+    left.clear();
-+    EXPECT_FALSE(trigpins::seedlessPins(&a, &left));
-+    EXPECT_EQ(1u, left.size());
-+}
-+
-+// ---- YabaSanshiro 2 ----
-+
-+TEST(TriggerPinsYaba, KeyCodesBecomeTheAxisCodes) {
-+    std::string t =
-+        "{\"BUTTON_UP\":-2147450864,\"BUTTON_LEFT_TRIGGER\":104,\"BUTTON_RIGHT_TRIGGER\": 105,"
-+        "\"BUTTON_A\":96,\"PERANALOG_AXIS_LTRIGGER\":104,\"PERANALOG_AXIS_RTRIGGER\":105,"
-+        "\"MENU\":1104,\"IS_LTRIGGER_ANALOG\":false}";
-+    EXPECT_TRUE(trigpins::yabaPins(&t));
-+    EXPECT_EQ(std::string("{\"BUTTON_UP\":-2147450864,\"BUTTON_LEFT_TRIGGER\":-2147483631,\"BUTTON_RIGHT_TRIGGER\": -2147483630,"
-+                          "\"BUTTON_A\":96,\"PERANALOG_AXIS_LTRIGGER\":-1879048175,\"PERANALOG_AXIS_RTRIGGER\":-1879048174,"
-+                          "\"MENU\":1104,\"IS_LTRIGGER_ANALOG\":false}"), t);
-+    EXPECT_FALSE(trigpins::yabaPins(&t));
-+    // The owner's (axis 17/18) and the app's own default for an Xbox pad (BRAKE/GAS): nothing to do.
-+    std::string owner = "{\"BUTTON_LEFT_TRIGGER\":-2147483631,\"BUTTON_RIGHT_TRIGGER\":-2147483630}";
-+    std::string fresh = "{\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,"
-+                        "\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,\"MENU\":4}";
-+    EXPECT_FALSE(trigpins::yabaPins(&owner));
-+    EXPECT_FALSE(trigpins::yabaPins(&fresh));
-+}
-+
-+// ---- the run ----
-+
-+TEST(TriggerPinsRun, OnceForEachEmulatorThenNever) {
-+    nanotest::TempDir t("trigpins");
-+    const trigpins::Places p = places(t);
-+    // RetroArch: the default config naming its config folder on the "card", the launch config there,
-+    // and a game override (with player 1's pin) in a core's folder.
-+    put(t / "ra/files/retroarch.cfg", std::string(kRaOwner) + "rgui_config_directory = \"" + (t / "card/config") + "\"\n");
-+    put(t / "card/retroarch/retroarch.cfg", std::string(kRaOwner) + "rgui_config_directory = \"default\"\n");
-+    put(t / "card/config/Beetle PSX HW/Game.cfg", "input_player1_l2_btn = \"104\"\n");
-+    put(t / "ra/config/mGBA/mGBA.cfg", "input_player1_r2_btn = \"105\"\ninput_player1_r2_axis = \"+7\"\n");
-+    put(t / "dolphin/Config/GCPadNew.ini", kGcPad);
-+    put(t / "dolphin/Config/Profiles/GCPad/Mine.ini", "[Profile]\nDevice = Android/1/Xbox Wireless Controller\nTriggers/R = `Button R2`\n");
-+    put(t / "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-4034,10-104\n");
-+    put(t / "PSP/SYSTEM/ULUS10041_ppsspp.ini", "[ControlMapping]\nFast-forward = 10-105\n");
-+    put(t / "seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n");
-+    put(t / "yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}");
-+    put(t / "azahar/prefs.xml", kAzaharAutoMapped);
-+
-+    trigpins::Result r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.ppsspp == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.yaba == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string(kRaOwnerAfter) + "rgui_config_directory = \"" + (t / "card/config") + "\"\n",
-+              slurp(t / "ra/files/retroarch.cfg"));
-+    EXPECT_EQ(std::string(kRaOwnerAfter) + "rgui_config_directory = \"default\"\n", slurp(t / "card/retroarch/retroarch.cfg"));
-+    EXPECT_EQ(std::string("input_player1_l2_btn = \"nul\"\n"), slurp(t / "card/config/Beetle PSX HW/Game.cfg"));
-+    EXPECT_EQ(std::string("input_player1_r2_btn = \"105\"\ninput_player1_r2_axis = \"+7\"\n"),
-+              slurp(t / "ra/config/mGBA/mGBA.cfg"));   // the user's own axis
-+    EXPECT_NE(std::string::npos, slurp(t / "dolphin/Config/GCPadNew.ini").find("Triggers/L = `Axis 17+`\n"));
-+    EXPECT_EQ(std::string("[Profile]\nDevice = Android/1/Xbox Wireless Controller\nTriggers/R = `Axis 18+`\n"),
-+              slurp(t / "dolphin/Config/Profiles/GCPad/Mine.ini"));
-+    EXPECT_EQ(std::string("[ControlMapping]\nPause = 10-4034\n"), slurp(t / "PSP/SYSTEM/controls.ini"));
-+    EXPECT_EQ(std::string("[ControlMapping]\nFast-forward = 10-4036\n"), slurp(t / "PSP/SYSTEM/ULUS10041_ppsspp.ini"));
-+    EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"-1\" />\n</map>\n"), slurp(t / "seedless/keymap.xml"));
-+    EXPECT_EQ(std::string("{\"BUTTON_LEFT_TRIGGER\":-2147483631}"), slurp(t / "yaba/keymap_v2.json"));
-+    EXPECT_EQ(std::string(kAzaharOnAxes), slurp(t / "azahar/prefs.xml"));
-+    EXPECT_EQ(10u, r.changed.size());
-+    for (const std::string& id : {trigpins::retroarchStepId(t / "ra/files/retroarch.cfg"),
-+                                  trigpins::retroarchStepId(t / "card/retroarch/retroarch.cfg"),
-+                                  std::string(trigpins::kDolphinId), std::string(trigpins::kPpssppId),
-+                                  std::string(trigpins::kSeedlessId), std::string(trigpins::kYabaId)})
-+        EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, id)) << id;
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kRetroArchId));   // only per config
-+
-+    // The user puts a pin back (with digital triggers switched on, say): the one-time steps leave it.
-+    put(t / "ra/files/retroarch.cfg", kRaOwner);
-+    put(t / "seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n");
-+    // Azahar's Auto-map run again: moved again, at every run.
-+    put(t / "azahar/prefs.xml", kAzaharAutoMapped);
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kAlreadyDone);
-+    EXPECT_TRUE(r.seedless == trigpins::Ran::kAlreadyDone);
-+    EXPECT_EQ(std::string(kRaOwner), slurp(t / "ra/files/retroarch.cfg"));
-+    EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"), slurp(t / "seedless/keymap.xml"));
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string(kAzaharOnAxes), slurp(t / "azahar/prefs.xml"));
-+    ASSERT_EQ(1u, r.changed.size());
-+    EXPECT_EQ(p.azaharPrefs, r.changed[0]);
-+}
-+
-+// Azahar 2127: its config.ini and each per-game file in config/custom are done at every run, beside the
-+// SharedPreferences (2127 takes them over at its first run); never while Azahar runs; no user folder
-+// set yet (no config dir) is not a failure.
-+TEST(TriggerPinsRun, Azahar2127ConfigAndPerGameFiles) {
-+    nanotest::TempDir t("trigpins");
-+    trigpins::Places p = places(t);
-+    const std::string automap = azaharIni({{"button_zl", kZlKey}, {"button_zr", kZrKey}});
-+    const std::string onAxes = azaharIni({{"button_zl", kZlAxis}, {"button_zr", kZrAxis}});
-+    const std::string game = "[Controls]\nbutton_zl = engine:gamepad,code:104\n";
-+    put(t / "azahar/user/config/config.ini", automap);
-+    put(t / "azahar/user/config/custom/0004000000055D00.ini", game);
-+    put(t / "azahar/user/config/custom/notes.txt", game);
-+    p.running = {"org.azahar_emu.azahar"};
-+    trigpins::Result r = trigpins::run(p);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kRunning);
-+    EXPECT_EQ(automap, slurp(t / "azahar/user/config/config.ini"));
-+    p.running.clear();
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
-+    EXPECT_EQ(onAxes, slurp(t / "azahar/user/config/config.ini"));
-+    EXPECT_EQ(std::string("[Controls]\nbutton_zl = ") + kZlAxis + "\n", slurp(t / "azahar/user/config/custom/0004000000055D00.ini"));
-+    EXPECT_EQ(game, slurp(t / "azahar/user/config/custom/notes.txt"));
-+    ASSERT_EQ(2u, r.changed.size());
-+    // Auto-map again: moved again.
-+    put(t / "azahar/user/config/config.ini", automap);
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
-+    EXPECT_EQ(onAxes, slurp(t / "azahar/user/config/config.ini"));
-+    // No user folder set: only the preferences are looked at.
-+    p.azaharConfigDir.clear();
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kNoFile);
-+}
-+
-+// The pad still has its L2/R2 keys (the Switch Pro, Xbox 360/One or DualShock identity, digital_triggers
-+// on, gammapad off): 104/105 still arrive and the axes may not, so nothing moves, nothing is recorded and
-+// no file is written. Once the pad is analog-only, every step runs.
-+TEST(TriggerPinsRun, NothingMovesWhileThePadHasItsTriggerKeys) {
-+    nanotest::TempDir t("trigpins");
-+    trigpins::Places p = places(t);
-+    put(t / "ra/files/retroarch.cfg", kRaOwner);
-+    put(t / "dolphin/Config/GCPadNew.ini", kGcPad);
-+    put(t / "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n");
-+    put(t / "seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n");
-+    put(t / "yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}");
-+    put(t / "azahar/prefs.xml", kAzaharAutoMapped);
-+    p.padAnalogOnly = false;
-+    trigpins::Result r = trigpins::run(p);
-+    for (trigpins::Ran ran : {r.retroarch, r.dolphin, r.ppsspp, r.seedless, r.yaba, r.azahar})
-+        EXPECT_TRUE(ran == trigpins::Ran::kNoFile);
-+    EXPECT_TRUE(r.changed.empty());
-+    EXPECT_TRUE(r.notes.empty());
-+    EXPECT_EQ(0u, r.looked);
-+    EXPECT_EQ(std::string(kRaOwner), slurp(t / "ra/files/retroarch.cfg"));
-+    EXPECT_EQ(std::string(kGcPad), slurp(t / "dolphin/Config/GCPadNew.ini"));
-+    EXPECT_EQ(std::string("[ControlMapping]\nPause = 10-104\n"), slurp(t / "PSP/SYSTEM/controls.ini"));
-+    EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"), slurp(t / "seedless/keymap.xml"));
-+    EXPECT_EQ(std::string("{\"BUTTON_LEFT_TRIGGER\":104}"), slurp(t / "yaba/keymap_v2.json"));
-+    EXPECT_EQ(std::string(kAzaharAutoMapped), slurp(t / "azahar/prefs.xml"));
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::retroarchStepId(t / "ra/files/retroarch.cfg")));
-+    for (const char* id : {trigpins::kDolphinId, trigpins::kPpssppId, trigpins::kSeedlessId, trigpins::kYabaId})
-+        EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, id)) << id;
-+    // The pad made analog-only later (the default identity again): the steps run then.
-+    p.padAnalogOnly = true;
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string("[ControlMapping]\nPause = 10-4034\n"), slurp(t / "PSP/SYSTEM/controls.ini"));
-+}
-+
-+// The probe's rule: the virtual pad's node found, with neither trigger key.
-+TEST(TriggerPinsRun, ThePadIsAnalogOnlyWithoutBothTriggerKeys) {
-+    EXPECT_TRUE(trigpins::padAnalogOnly(true, false, false));
-+    EXPECT_FALSE(trigpins::padAnalogOnly(true, true, true));    // digital_triggers on, another identity
-+    EXPECT_FALSE(trigpins::padAnalogOnly(true, true, false));
-+    EXPECT_FALSE(trigpins::padAnalogOnly(true, false, true));
-+    EXPECT_FALSE(trigpins::padAnalogOnly(false, false, false)); // no gammapad node
-+}
-+
-+TEST(TriggerPinsRun, NotWhileTheEmulatorRuns) {
-+    nanotest::TempDir t("trigpins");
-+    trigpins::Places p = places(t);
-+    put(t / "ra/files/retroarch.cfg", kRaOwner);
-+    put(t / "dolphin/Config/GCPadNew.ini", kGcPad);
-+    put(t / "azahar/prefs.xml", kAzaharAutoMapped);
-+    p.running = {"com.retroarch.aarch64", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar"};
-+    trigpins::Result r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kRunning);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kRunning);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kRunning);
-+    EXPECT_EQ(std::string(kRaOwner), slurp(t / "ra/files/retroarch.cfg"));
-+    EXPECT_EQ(kGcPad, slurp(t / "dolphin/Config/GCPadNew.ini"));
-+    EXPECT_EQ(std::string(kAzaharAutoMapped), slurp(t / "azahar/prefs.xml"));
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::retroarchStepId(t / "ra/files/retroarch.cfg")));
-+    // Closed: done at the next provisioning.
-+    p.running.clear();
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string(kRaOwnerAfter), slurp(t / "ra/files/retroarch.cfg"));
-+}
-+
-+TEST(TriggerPinsRun, NoFileYetOrOneThatCannotBeWrittenIsTriedAgain) {
-+    nanotest::TempDir t("trigpins");
-+    const trigpins::Places p = places(t);
-+    trigpins::Result r = trigpins::run(p);   // nothing set up
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kNoFile);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kNoFile);
-+    EXPECT_TRUE(r.azahar == trigpins::Ran::kNoFile);
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kDolphinId));
-+    // A link in a settings file's place is never followed: not recorded, so tried again.
-+    put(t / "elsewhere.ini", kGcPad);
-+    put(t / "dolphin/Config/x", "");
-+    ASSERT_EQ(0, symlink((t / "elsewhere.ini").c_str(), (t / "dolphin/Config/GCPadNew.ini").c_str()));
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kFailed);
-+    EXPECT_EQ(kGcPad, slurp(t / "elsewhere.ini"));
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kDolphinId));
-+    // With nothing to change, a file that is there records the step (a fresh install's payload).
-+    put(t / "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-4034\n");
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.ppsspp == trigpins::Ran::kDone);
-+    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, trigpins::kPpssppId));
-+    EXPECT_TRUE(r.changed.empty());
-+}
-+
-+TEST(TriggerPinsRun, TheCardsLaunchConfigIsDoneWhenItIsThere) {
-+    // The first provisioning after the update came before the card was mounted: Nano's launch config
-+    // was the internal default (raLaunchConfigNow's fallback), so only that one was there. The card's
-+    // config (the owner's live one) is done at a later provisioning, once it is mounted; another card
-+    // later gets its own step too.
-+    nanotest::TempDir t("trigpins");
-+    trigpins::Places p = places(t);
-+    p.raConfigs = {t / "ra/files/retroarch.cfg", t / "ra/files/retroarch.cfg"};   // the card not mounted
-+    put(t / "ra/files/retroarch.cfg", kRaOwner);
-+    put(t / "card/retroarch/retroarch.cfg", kRaOwner);
-+    trigpins::Result r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string(kRaOwnerAfter), slurp(t / "ra/files/retroarch.cfg"));
-+    EXPECT_EQ(std::string(kRaOwner), slurp(t / "card/retroarch/retroarch.cfg"));   // not reached
-+    ASSERT_EQ(1u, r.changed.size());   // the same config twice: done once
-+    // Mounted: the card's config is the launch config now.
-+    p.raConfigs = {t / "ra/files/retroarch.cfg", t / "card/retroarch/retroarch.cfg"};
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string(kRaOwnerAfter), slurp(t / "card/retroarch/retroarch.cfg"));
-+    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, trigpins::retroarchStepId(t / "card/retroarch/retroarch.cfg")));
-+    // Then never again for either (a pin the user puts back stays).
-+    put(t / "card/retroarch/retroarch.cfg", kRaOwner);
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kAlreadyDone);
-+    EXPECT_EQ(std::string(kRaOwner), slurp(t / "card/retroarch/retroarch.cfg"));
-+    // A launch config named but not there yet (its card's folder still empty): tried again.
-+    p.raConfigs = {t / "ra/files/retroarch.cfg", t / "card2/retroarch/retroarch.cfg"};
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kNoFile);
-+    put(t / "card2/retroarch/retroarch.cfg", kRaOwner);
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string(kRaOwnerAfter), slurp(t / "card2/retroarch/retroarch.cfg"));
-+}
-+
-+TEST(TriggerPinsRun, ARecordedStepReadsNothing) {
-+    // Provisioning runs at every overlay raise: once a step is recorded, its files are neither read
-+    // nor listed (Result::looked counts the configs read and folders listed to find them). (A
-+    // config that is not there yet, such as the card's before it is mounted, is tried each time: one
-+    // open that fails.)
-+    nanotest::TempDir t("trigpins");
-+    trigpins::Places p = places(t);
-+    p.raConfigs = {t / "ra/files/retroarch.cfg"};   // launch config = default
-+    put(t / "ra/files/retroarch.cfg", kRaOwner);
-+    put(t / "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-4034\n");
-+    put(t / "dolphin/Config/GCPadNew.ini", kGcPad);
-+    put(t / "seedless/keymap.xml", "<map>\n</map>\n");
-+    put(t / "yaba/keymap_v2.json", "{}");
-+    trigpins::Result r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.ppsspp == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
-+    EXPECT_TRUE(r.yaba == trigpins::Ran::kDone);
-+    EXPECT_LT(0u, r.looked);
-+    // Each file now has a pin again and its folder a new override / per-game file with one: a step
-+    // that read or listed would change them.
-+    put(t / "ra/files/retroarch.cfg", kRaOwner);
-+    put(t / "ra/config/mGBA/mGBA.cfg", "input_player1_l2_btn = \"104\"\n");
-+    put(t / "PSP/SYSTEM/ULUS10041_ppsspp.ini", "[ControlMapping]\nFast-forward = 10-105\n");
-+    r = trigpins::run(p);
-+    EXPECT_TRUE(r.retroarch == trigpins::Ran::kAlreadyDone);
-+    EXPECT_TRUE(r.ppsspp == trigpins::Ran::kAlreadyDone);
-+    EXPECT_EQ(std::string("input_player1_l2_btn = \"104\"\n"), slurp(t / "ra/config/mGBA/mGBA.cfg"));
-+    EXPECT_EQ(std::string("[ControlMapping]\nFast-forward = 10-105\n"), slurp(t / "PSP/SYSTEM/ULUS10041_ppsspp.ini"));
-+    EXPECT_TRUE(r.changed.empty());
-+    EXPECT_EQ(0u, r.looked);
-+}
-+
-+TEST(TriggerPinsSeedless, AnalogTriggersSwitchedOff) {
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff(""));
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n</map>\n"));
-+    EXPECT_TRUE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n</map>\n"));
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"x_AnalogTriggers\" value=\"false\" />\n</map>\n"));
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_Other\" value=\"false\" />\n</map>\n"));
-+}
-+
-+TEST(TriggerPinsRun, SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff) {
-+    // The user turned SeedlessDS's analog triggers off (D7 keeps that): DS L / R keep their L2 / R2
-+    // key binds, so persist.gammaos.gamepad.digital_triggers=1 still brings the old behaviour back.
-+    // The step is recorded (nothing was lost) and the kept binds are named in the log.
-+    nanotest::TempDir t("trigpins");
-+    const trigpins::Places p = places(t);
-+    const std::string keymap = "<map>\n    <int name=\"k_8\" value=\"104\" />\n    <int name=\"k_9\" value=\"105\" />\n</map>\n";
-+    put(t / "seedless/keymap.xml", keymap);
-+    put(t / "seedless/seedless_config.xml", "<map>\n    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n</map>\n");
-+    trigpins::Result r = trigpins::run(p);
-+    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
-+    EXPECT_EQ(keymap, slurp(t / "seedless/keymap.xml"));
-+    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, trigpins::kSeedlessId));
-+    EXPECT_TRUE(r.changed.empty());
-+    bool named = false;
-+    for (const auto& n : r.notes) named = named || n.find("_AnalogTriggers is off") != std::string::npos;
-+    EXPECT_TRUE(named);
-+    // With the path on (or unset: the app's default), they are cleared, as before.
-+    nanotest::TempDir u("trigpins");
-+    const trigpins::Places q = places(u);
-+    put(u / "seedless/keymap.xml", keymap);
-+    put(u / "seedless/seedless_config.xml", "<map>\n    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n</map>\n");
-+    r = trigpins::run(q);
-+    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
-+    EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"-1\" />\n    <int name=\"k_9\" value=\"-1\" />\n</map>\n"),
-+              slurp(u / "seedless/keymap.xml"));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTypec_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTypec_test.cpp
-new file mode 100644
-index 00000000000..c730b6f931e
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTypec_test.cpp
-@@ -0,0 +1,831 @@
-+#include <gtest/gtest.h>
-+
-+#include "NanoTypec.h"
-+
-+#include <functional>
-+#include <string>
-+#include <utility>
-+#include <vector>
-+
-+using namespace android;
-+
-+namespace {
-+
-+typec::View view(bool partner, const char* role, const char* pd, const char* type = "dual", bool plugged = true,
-+                 bool dp = false) {
-+    typec::View v;
-+    v.plugged = plugged || partner;
-+    v.partner = partner;
-+    v.powerRole = role;
-+    v.pd = pd;
-+    v.portType = type;
-+    v.displayPort = dp;
-+    v.dpCapable = true;
-+    v.partnerForMs = partner ? typec::kHostWaitMs : 0;   // past the wait for a computer to enumerate
-+    return v;
-+}
-+
-+}  // namespace
-+
-+TEST(Typec, CurrentChoiceIsTheBracketedOne) {
-+    EXPECT_EQ(typec::current("source [sink]"), "sink");
-+    EXPECT_EQ(typec::current("[dual] source sink"), "dual");
-+    EXPECT_EQ(typec::current("[source] sink"), "source");
-+    EXPECT_EQ(typec::current("source sink"), "");
-+    EXPECT_EQ(typec::current(""), "");
-+}
-+
-+TEST(Typec, PicksThePortThatNegotiates) {
-+    // The RG Cube: the PMIC's port (sees the plug, cannot negotiate or be set) and the PD port.
-+    EXPECT_EQ(typec::pdPort({{"port0", false, "0.0"}, {"port1", true, "3.0"}}), "port1");
-+    EXPECT_EQ(typec::pdPort({{"port1", true, "3.0"}, {"port0", false, "0.0"}}), "port1");
-+    EXPECT_EQ(typec::pdPort({{"port0", true, "0.0"}}), "");   // settable but no PD: nothing to negotiate with
-+    EXPECT_EQ(typec::pdPort({{"port0", false, "2.0"}}), "");  // read-only
-+    EXPECT_EQ(typec::pdPort({}), "");
-+    EXPECT_EQ(typec::pdPort({{"port0", true, "0"}, {"port1", true, "3"}}), "port1");   // older kernels: "%d"
-+}
-+
-+TEST(Typec, OffersPowerToAPartnerThatDidNotNegotiate) {
-+    const typec::Step s = typec::step(view(true, "sink", "no"), "", 1000, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "source");
-+    EXPECT_EQ(s.state, "flip:1000");
-+}
-+
-+TEST(Typec, LeavesEverythingElseAlone) {
-+    EXPECT_EQ(typec::step(view(true, "sink", "yes"), "", 1000, 0).write, nullptr);    // a PD charger
-+    EXPECT_EQ(typec::step(view(true, "sink", ""), "", 1000, 0).write, nullptr);       // PD unknown
-+    EXPECT_EQ(typec::step(view(true, "source", "no"), "", 1000, 0).write, nullptr);   // the Cube supplies already
-+    EXPECT_EQ(typec::step(view(false, "sink", ""), "", 1000, 0).write, nullptr);      // still negotiating
-+    EXPECT_EQ(typec::step(view(true, "sink", "no", "sink"), "", 1000, 0).write, nullptr);   // not dual role
-+    typec::View pc = view(true, "sink", "no");
-+    pc.host = true;   // a computer is connected: file transfer is not interrupted
-+    EXPECT_EQ(typec::step(pc, "", 1000, 0).write, nullptr);
-+    typec::View applying = view(true, "sink", "no");
-+    applying.hold = true;   // the USB mode is being applied: wait
-+    EXPECT_EQ(typec::step(applying, "", 1000, 0).write, nullptr);
-+    EXPECT_EQ(typec::step(applying, "", 1000, 0).state, "");
-+    typec::View low = view(true, "sink", "no");
-+    low.batteryLow = true;
-+    EXPECT_EQ(typec::step(low, "", 1000, 0).write, nullptr);
-+    typec::View other = view(true, "sink", "no");
-+    other.dpCapable = false;   // a device with no picture over USB-C
-+    EXPECT_EQ(typec::step(other, "", 1000, 0).write, nullptr);
-+}
-+
-+TEST(Typec, KeepsTheSourceRoleWithAMonitor) {
-+    EXPECT_EQ(typec::step(view(false, "source", ""), "flip:1000", 2000, 0).write, nullptr);   // re-attaching
-+    EXPECT_EQ(typec::step(view(true, "sink", "no", "source"), "flip:1000", 1200, 0).write, nullptr);
-+    // Negotiated, the DisplayPort mode not shown yet: waits.
-+    EXPECT_EQ(typec::step(view(true, "source", "yes", "source"), "flip:1000", 8000, 0).write, nullptr);
-+    EXPECT_EQ(typec::step(view(true, "source", "", "source"), "flip:1000", 8000, 0).write, nullptr);
-+    const typec::Step s = typec::step(view(true, "source", "yes", "source", true, true), "flip:1000", 8500, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "dual");
-+    EXPECT_EQ(s.state, "kept:8500");
-+}
-+
-+TEST(Typec, GivesTheSourceRoleBackToWhatIsNoMonitor) {
-+    // Took power without negotiating (a cheap power bank): at once.
-+    typec::Step s = typec::step(view(true, "source", "no", "source"), "flip:1000", 2500, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "sink");
-+    EXPECT_EQ(s.state, "sink:2500");
-+    // Negotiated but never showed DisplayPort (a phone): at the deadline.
-+    s = typec::step(view(true, "source", "yes", "source"), "flip:1000", 1000 + typec::kFlipSinkMs, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "sink");
-+    EXPECT_EQ(typec::step(view(false, "", "", "sink"), "sink:2500", 3000, 0).write, nullptr);
-+    s = typec::step(view(true, "sink", "no", "sink"), "sink:2500", 4000, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "dual");
-+    EXPECT_EQ(s.state, "tried:4000");
-+    s = typec::step(view(false, "", "", "sink"), "sink:2500", 2500 + typec::kSinkWaitMs, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "dual");
-+}
-+
-+TEST(Typec, WaitsLongerWhileSomethingIsAttached) {
-+    // Something attached to the source-only port takes up to ~7 s to settle as a sink.
-+    EXPECT_EQ(typec::step(view(false, "source", "", "source", true), "flip:1000", 1000 + typec::kFlipWaitMs, 0).write,
-+              nullptr);
-+    EXPECT_STREQ(typec::step(view(false, "source", "", "source", true), "flip:1000", 1000 + typec::kFlipSinkMs, 0).write,
-+                 "dual");
-+}
-+
-+TEST(Typec, BackToDualWhenNothingTakesPower) {
-+    EXPECT_EQ(typec::step(view(false, "source", "", "dual", false), "flip:1000", 1000 + typec::kFlipWaitMs - 1, 1100)
-+                  .write,
-+              nullptr);
-+    const typec::Step s =
-+        typec::step(view(false, "source", "", "dual", false), "flip:1000", 1000 + typec::kFlipWaitMs, 1100);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "dual");
-+    EXPECT_EQ(s.state, "tried:" + std::to_string(1000 + typec::kFlipWaitMs));
-+    // A time from later (another clock) or a garbled property does not keep the port one-role.
-+    EXPECT_STREQ(typec::step(view(false, "source", ""), "flip:9000", 1000, 0).write, "dual");
-+    EXPECT_STREQ(typec::step(view(false, "source", ""), "flip:", 1000, 0).write, "dual");
-+    EXPECT_STREQ(typec::step(view(false, "", ""), "sink:x", 1000, 0).write, "dual");
-+}
-+
-+TEST(Typec, OnceUntilAnUnplug) {
-+    // The charger is back as the source after the try: not tried again.
-+    EXPECT_EQ(typec::step(view(true, "sink", "no"), "tried:6000", 9000, 0).write, nullptr);
-+    EXPECT_EQ(typec::step(view(true, "sink", "no"), "tried:6000", 9000, 0).state, "tried:6000");
-+    // Out briefly is not an unplug; out kUnplugMs (after the try has settled) is.
-+    const int64_t out = 6000 + typec::kSettleMs + 1000;
-+    EXPECT_EQ(typec::step(view(false, "", "", "dual", false), "tried:6000", out + typec::kUnplugMs - 1, out).state,
-+              "tried:6000");
-+    EXPECT_EQ(typec::step(view(false, "", "", "dual", false), "tried:6000", out + typec::kUnplugMs, out).state, "");
-+    // Out since before the try ended counts only from when it settled.
-+    EXPECT_EQ(typec::step(view(false, "", "", "dual", false), "tried:6000", 6000 + typec::kSettleMs, 5000).state,
-+              "tried:6000");
-+}
-+
-+TEST(Typec, AChargerIsTriedOnceNotOverAndOver) {
-+    // A non-PD charger: the PD port's partner appears only once its hard resets end (~6 s), the flip
-+    // finds nothing, and the plug is out during the flip itself. The time out during the flip must not
-+    // count as an unplug after it.
-+    int64_t now = 10000;
-+    std::string state;
-+    typec::Step s = typec::step(view(true, "sink", "no"), state, now, 0);
-+    ASSERT_STREQ(s.write, "source");
-+    state = s.state;
-+    const int64_t outSince = now + 100;   // the charger cannot attach to a source-only port
-+    now += typec::kFlipWaitMs;
-+    s = typec::step(view(false, "", "", "source", false), state, now, outSince);
-+    ASSERT_STREQ(s.write, "dual");
-+    state = s.state;
-+    // The plug is seen again within a second of dual role; the PD partner some 6 s later.
-+    s = typec::step(view(false, "", "", "dual", false), state, now + 900, outSince);
-+    EXPECT_EQ(s.state, state);
-+    for (int64_t t = now + 1000; t < now + 7000; t += 500) {
-+        s = typec::step(view(t >= now + 6000, "sink", "no", "dual", true), state, t, 0);
-+        EXPECT_EQ(s.write, nullptr) << t;
-+        EXPECT_EQ(s.state, state) << t;
-+    }
-+}
-+
-+TEST(Typec, AComputerSeenOnceIsLeftAloneAllPlugInLong) {
-+    typec::View pc = view(false, "", "", "dual", true);
-+    pc.host = true;   // seen before the PD port's partner settles
-+    typec::Step s = typec::step(pc, "", 1000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:1000");
-+    // Later its link is down (MTP set up again, the computer asleep): still left alone.
-+    s = typec::step(view(true, "sink", "no"), s.state, 7000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:1000");
-+}
-+
-+TEST(Typec, AMonitorReseatedAtOnceIsTriedAgain) {
-+    std::string state = "kept:5000";
-+    EXPECT_EQ(typec::step(view(true, "source", "yes", "dual", true, true), state, 6000, 0).state, state);
-+    // Its PD partner gone, however briefly, once settled: the next plug-in is tried.
-+    EXPECT_EQ(typec::step(view(false, "", "", "dual", true), state, 5000 + typec::kSettleMs - 1, 0).state, state);
-+    EXPECT_EQ(typec::step(view(false, "", "", "dual", true), state, 5000 + typec::kSettleMs, 0).state, "");
-+}
-+
-+TEST(Typec, AMonitorPluggedInAgainIsTriedAgain) {
-+    std::string state = "tried:5000";
-+    typec::Step s = typec::step(view(true, "source", "yes", "dual", true, true), state, 20000, 0);   // working
-+    EXPECT_EQ(s.state, state);
-+    s = typec::step(view(false, "", "", "dual", false), state, 30000 + typec::kUnplugMs, 30000);   // unplugged
-+    EXPECT_EQ(s.state, "");
-+    s = typec::step(view(true, "sink", "no"), "", 40000, 0);   // plugged in again, the monitor supplying
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "source");
-+}
-+
-+TEST(Typec, FindsThePdPortByWhatItCanDo) {
-+    // The dock device tree's c2c mode: the PMIC registers no port, so the PD port alone, as port0.
-+    EXPECT_EQ(typec::pdPort({{"port0", true, "3.0"}}), "port0");
-+    EXPECT_EQ(typec::pdPort({{"port2", true, "2.0"}}), "port2");
-+    // The data role file reads like the power role's.
-+    EXPECT_EQ(typec::current("host [device]"), "device");
-+    EXPECT_EQ(typec::current("[host] device"), "host");
-+}
-+
-+TEST(Typec, LeavesDocksAlone) {
-+    typec::View dock = view(true, "sink", "yes");
-+    dock.dataRole = "host";   // a PD dock that powers the Cube and made it the USB host
-+    typec::Step s = typec::step(dock, "", 1000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:1000");
-+    // A dock that powers the Cube as a host without PD: never made source-only.
-+    typec::View plain = view(true, "sink", "no");
-+    plain.dataRole = "host";
-+    s = typec::step(plain, "", 1000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:1000");
-+    // A PD charger (the Cube a USB device): left alone too, once per plug-in.
-+    typec::View charger = view(true, "sink", "yes");
-+    charger.dataRole = "device";
-+    s = typec::step(charger, "", 1000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:1000");
-+    EXPECT_EQ(typec::step(charger, s.state, 9000, 0).state, "tried:1000");
-+    // Something that powers the Cube as a device without PD is still offered power.
-+    typec::View monitor = view(true, "sink", "no");
-+    monitor.dataRole = "device";
-+    s = typec::step(monitor, "", 1000, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "source");
-+    // Not settled yet (no partner on the PD port): nothing decided.
-+    typec::View early = view(false, "sink", "");
-+    early.dataRole = "host";
-+    EXPECT_EQ(typec::step(early, "", 1000, 0).state, "");
-+}
-+
-+TEST(Typec, ADockBackDuringTheTryEndsIt) {
-+    // The port is source-only, yet the partner comes back powering the Cube as its USB host.
-+    typec::View dock = view(true, "sink", "yes", "source");
-+    dock.dataRole = "host";
-+    typec::Step s = typec::step(dock, "flip:1000", 3000, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "dual");
-+    EXPECT_EQ(s.state, "tried:3000");
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("a dock powers the Cube"), std::string::npos);
-+    // Then left alone until an unplug.
-+    dock.portType = "dual";
-+    EXPECT_EQ(typec::step(dock, s.state, 8000, 0).write, nullptr);
-+    EXPECT_EQ(typec::step(dock, s.state, 8000, 0).state, "tried:3000");
-+    // A sink as a USB device during the try is the try's own re-attach: it waits as before.
-+    typec::View device = view(true, "sink", "no", "source");
-+    device.dataRole = "device";
-+    EXPECT_EQ(typec::step(device, "flip:1000", 1200, 0).write, nullptr);
-+    EXPECT_EQ(typec::step(device, "flip:1000", 1200, 0).state, "flip:1000");
-+}
-+
-+TEST(Typec, ANewPartnerGetsTimeToEnumerateFirst) {
-+    // A computer on a USB-A to C cable: no PD, so it looks like a monitor until it enumerates the Cube.
-+    typec::View pc = view(true, "sink", "no");
-+    pc.partnerForMs = 500;
-+    typec::Step s = typec::step(pc, "", 1500, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "");
-+    pc.partnerForMs = typec::kHostWaitMs - 1;
-+    EXPECT_EQ(typec::step(pc, "", 5000, 0).write, nullptr);
-+    // It did, within the wait: left alone all plug-in long.
-+    pc.host = true;
-+    s = typec::step(pc, "", 5000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:5000");
-+    pc.host = false;   // its link down later (MTP set up again): still left alone
-+    pc.partnerForMs = 60000;
-+    EXPECT_EQ(typec::step(pc, s.state, 61000, 0).write, nullptr);
-+    // A monitor is tried once the wait is over.
-+    typec::View monitor = view(true, "sink", "no");
-+    monitor.partnerForMs = typec::kHostWaitMs;
-+    EXPECT_STREQ(typec::step(monitor, "", 5000, 0).write, "source");
-+}
-+
-+TEST(Typec, AComputerWaitsForTheUsbMode) {
-+    // A computer's USB-C port without PD (Type-C current, so it looks like a monitor), first plug-in
-+    // after boot with USB debugging off: the Cube has no gadget until Nano sets the USB mode up, and
-+    // Nano does that only once the port has been a USB device for 3 s, about 5 s after the plug-in.
-+    // The try waits for it, so the computer enumerates the Cube first and is never cut.
-+    typec::View pc = view(true, "sink", "no");
-+    pc.opMode = "1.5A";
-+    pc.usbOnline = true;
-+    for (int64_t t = typec::kHostWaitMs; t < 5000; t += 500) {
-+        pc.partnerForMs = t;
-+        pc.hold = typec::usbHold(false, -1, true, t);   // typed a computer's port, mode not applied yet
-+        const typec::Step s = typec::step(pc, "", 1000 + t, 0);
-+        EXPECT_EQ(s.write, nullptr) << t;
-+        EXPECT_EQ(s.state, "") << t;
-+    }
-+    // Applied at 5 s: held 3 s more, while the computer enumerates the Cube.
-+    pc.partnerForMs = 6500;
-+    pc.hold = typec::usbHold(false, 1500, false, pc.partnerForMs);
-+    EXPECT_EQ(typec::step(pc, "", 7500, 0).write, nullptr);
-+    pc.partnerForMs = 7000;
-+    pc.host = true;   // it did: left alone all plug-in long
-+    pc.hold = typec::usbHold(false, 2000, false, pc.partnerForMs);
-+    const typec::Step s = typec::step(pc, "", 8000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:8000");
-+    // A monitor with the same current and type, once its USB mode is set up, is tried: the current
-+    // and the type alone never stop a try (a USB-A port's default current included).
-+    for (const char* mode : {"default", "1.5A", "3.0A", ""}) {
-+        typec::View monitor = view(true, "sink", "no");
-+        monitor.opMode = mode;
-+        monitor.usbOnline = true;
-+        monitor.partnerForMs = 9000;
-+        monitor.hold = typec::usbHold(false, 4000, false, monitor.partnerForMs);
-+        EXPECT_STREQ(typec::step(monitor, "", 9000, 0).write, "source") << mode;
-+    }
-+}
-+
-+TEST(Typec, TheUsbModeHoldsTheTryBack) {
-+    EXPECT_TRUE(typec::usbHold(true, -1, false, 1000));    // an apply runs
-+    EXPECT_TRUE(typec::usbHold(false, -1, true, 1000));    // typed a computer's port, not applied yet
-+    EXPECT_TRUE(typec::usbHold(false, typec::kHoldAppliedMs - 1, false, 1000));
-+    EXPECT_FALSE(typec::usbHold(false, typec::kHoldAppliedMs, false, 1000));
-+    EXPECT_FALSE(typec::usbHold(false, -1, false, 1000));
-+    EXPECT_TRUE(typec::usbHold(true, 0, true, 0));         // no partner yet
-+    // Never past kHoldMaxMs from the plug-in: a monitor is tried even if the mode never gets applied.
-+    EXPECT_FALSE(typec::usbHold(true, 0, true, typec::kHoldMaxMs));
-+    typec::View monitor = view(true, "sink", "no");
-+    monitor.partnerForMs = typec::kHoldMaxMs;
-+    monitor.hold = typec::usbHold(false, -1, true, monitor.partnerForMs);
-+    EXPECT_STREQ(typec::step(monitor, "", 20000, 0).write, "source");
-+}
-+
-+TEST(Typec, NothingIsTriedWhileAsleep) {
-+    // The screen off (Nano's sleep, or Android's): a charger that did not negotiate is not cut, and
-+    // nothing is decided, so the plug-in is tried once the screen is on.
-+    typec::View off = view(true, "sink", "no");
-+    off.asleep = true;
-+    typec::Step s = typec::step(off, "", 9000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "");
-+    off.partnerForMs = 600000;
-+    EXPECT_EQ(typec::step(off, "", 600000, 0).write, nullptr);
-+    off.asleep = false;   // the screen on again
-+    s = typec::step(off, "", 601000, 0);
-+    ASSERT_NE(s.write, nullptr);
-+    EXPECT_STREQ(s.write, "source");
-+    // A try already running ends as before with the screen off.
-+    typec::View gone = view(false, "source", "", "dual", false);
-+    gone.asleep = true;
-+    EXPECT_STREQ(typec::step(gone, "flip:1000", 1000 + typec::kFlipWaitMs, 1100).write, "dual");
-+}
-+
-+TEST(Typec, AFullBatteryLeavesAChargerAlone) {
-+    // A wall charger (typed one by the charger manager) with the battery full: never cut.
-+    typec::View charger = view(true, "sink", "no");
-+    charger.opMode = "3.0A";
-+    charger.acOnline = true;
-+    charger.batteryFull = true;
-+    typec::Step s = typec::step(charger, "", 9000, 0);
-+    EXPECT_EQ(s.write, nullptr);
-+    EXPECT_EQ(s.state, "tried:9000");
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("the battery is full"), std::string::npos);
-+    // Left alone for the rest of the plug-in, and the same while asleep.
-+    EXPECT_EQ(typec::step(charger, s.state, 30000, 0).write, nullptr);
-+    charger.asleep = true;
-+    EXPECT_EQ(typec::step(charger, "", 9000, 0).state, "tried:9000");
-+    // A USB-A charger (only the default USB current) once typed a wall charger; not before, as a
-+    // monitor's port may give only the default current too.
-+    typec::View brick = view(true, "sink", "no");
-+    brick.opMode = "default";
-+    brick.batteryFull = true;
-+    EXPECT_STREQ(typec::step(brick, "", 9000, 0).write, "source");
-+    brick.acOnline = true;
-+    EXPECT_EQ(typec::step(brick, "", 9000, 0).write, nullptr);
-+    EXPECT_EQ(typec::step(brick, "", 9000, 0).state, "tried:9000");
-+    typec::View defaultMonitor = view(true, "sink", "no");
-+    defaultMonitor.opMode = "default";
-+    defaultMonitor.usbOnline = true;
-+    defaultMonitor.batteryFull = true;
-+    EXPECT_STREQ(typec::step(defaultMonitor, "", 9000, 0).write, "source");
-+    // Below full: tried as before (normal charging is unchanged).
-+    typec::View charging = view(true, "sink", "no");
-+    charging.opMode = "3.0A";
-+    charging.acOnline = true;
-+    EXPECT_STREQ(typec::step(charging, "", 9000, 0).write, "source");
-+    // Full, but what powers the Cube offers Type-C current and is no wall charger (a monitor): tried,
-+    // so its picture still comes up.
-+    typec::View monitor = view(true, "sink", "no");
-+    monitor.opMode = "1.5A";
-+    monitor.batteryFull = true;
-+    EXPECT_STREQ(typec::step(monitor, "", 9000, 0).write, "source");
-+    monitor.usbOnline = true;
-+    EXPECT_STREQ(typec::step(monitor, "", 9000, 0).write, "source");
-+    // Full and negotiated (a PD charger): left alone as always.
-+    typec::View pd = view(true, "sink", "yes");
-+    pd.acOnline = true;
-+    pd.batteryFull = true;
-+    EXPECT_EQ(typec::step(pd, "", 9000, 0).write, nullptr);
-+}
-+
-+namespace {
-+
-+// A dock the Cube powers under a PD contract, as the USB host, past every wait: the swap is asked.
-+typec::SwapView dock() {
-+    typec::SwapView w;
-+    w.enabled = true;
-+    w.plugged = w.partner = true;
-+    w.powerRole = "source";
-+    w.dataRole = "host";
-+    w.portType = "dual";
-+    w.opMode = "usb_power_delivery";
-+    w.pd = "yes";
-+    w.productType = typec::kAmaType;   // the multi-function dock reports an alternate mode adapter
-+    w.contractForMs = typec::kSwapAfterMs;
-+    w.upForMs = typec::kBootQuietMs;
-+    return w;
-+}
-+
-+typec::SwapView unplugged() {
-+    typec::SwapView w = dock();
-+    w.plugged = w.partner = false;
-+    w.powerRole = w.dataRole = w.opMode = w.pd = "";
-+    w.productType = -1;
-+    w.contractForMs = 0;
-+    return w;
-+}
-+
-+}  // namespace
-+
-+TEST(Typec, SwapAsksAPoweredDockOnce) {
-+    typec::SwapStep s = typec::swapStep(dock(), "", 50000, 0);
-+    EXPECT_TRUE(s.ask);
-+    EXPECT_EQ(s.state, "ask:50000");
-+    ASSERT_NE(s.log, nullptr);
-+    // A hub too. Asked once: the next steps only wait for the answer.
-+    typec::SwapView hub = dock();
-+    hub.productType = typec::kHubType;
-+    EXPECT_TRUE(typec::swapStep(hub, "", 50000, 0).ask);
-+    s = typec::swapStep(dock(), s.state, 50500, 0);
-+    EXPECT_FALSE(s.ask);
-+    EXPECT_EQ(s.state, "ask:50000");
-+}
-+
-+TEST(Typec, SwapIsNotAskedOtherwise) {
-+    std::vector<std::pair<std::string, typec::SwapView>> cases;
-+    auto with = [&cases](const char* what, const std::function<void(typec::SwapView&)>& f) {
-+        typec::SwapView w = dock();
-+        f(w);
-+        cases.emplace_back(what, w);
-+    };
-+    with("no stage 1c", [](typec::SwapView& w) { w.enabled = false; });
-+    with("just booted", [](typec::SwapView& w) { w.upForMs = typec::kBootQuietMs - 1; });
-+    with("a computer", [](typec::SwapView& w) { w.host = true; });
-+    with("adb over the network", [](typec::SwapView& w) { w.adb = true; });
-+    with("asleep", [](typec::SwapView& w) { w.asleep = true; });
-+    with("the monitor fix's try", [](typec::SwapView& w) { w.typecState = "flip:1000"; });
-+    with("the monitor fix gives power back", [](typec::SwapView& w) { w.typecState = "sink:1000"; });
-+    with("a monitor kept", [](typec::SwapView& w) { w.typecState = "kept:1000"; });
-+    with("no partner", [](typec::SwapView& w) { w.partner = false; });
-+    with("the Cube takes power", [](typec::SwapView& w) { w.powerRole = "sink"; });
-+    with("the Cube a USB device", [](typec::SwapView& w) { w.dataRole = "device"; });
-+    with("source-only port", [](typec::SwapView& w) { w.portType = "source"; });
-+    with("no PD", [](typec::SwapView& w) { w.pd = "no"; });
-+    with("no contract (a replugged dock charger)", [](typec::SwapView& w) { w.opMode = "default"; });
-+    with("Type-C current only", [](typec::SwapView& w) { w.opMode = "3.0A"; });
-+    with("contract too new", [](typec::SwapView& w) { w.contractForMs = typec::kSwapAfterMs - 1; });
-+    with("a peripheral (a phone)", [](typec::SwapView& w) { w.productType = 2; });
-+    with("an unknown identity", [](typec::SwapView& w) { w.productType = -1; });
-+    with("undefined type", [](typec::SwapView& w) { w.productType = 0; });
-+    for (const auto& c : cases) {
-+        const typec::SwapStep s = typec::swapStep(c.second, "", 50000, 0);
-+        EXPECT_FALSE(s.ask) << c.first;
-+        EXPECT_EQ(s.state, "") << c.first;   // nothing decided: asked once that changes
-+    }
-+    // The monitor fix done for the plug-in (tried:) does not stop the swap: that state only ends its own tries.
-+    typec::SwapView w = dock();
-+    w.typecState = "tried:1000";
-+    EXPECT_TRUE(typec::swapStep(w, "", 50000, 0).ask);
-+}
-+
-+TEST(Typec, SwapEndsInTheRoles) {
-+    // Accepted: the Cube takes power from the dock.
-+    typec::SwapView sink = dock();
-+    sink.powerRole = "sink";
-+    typec::SwapStep s = typec::swapStep(sink, "ask:50000", 52000, 0);
-+    EXPECT_EQ(s.state, "done:50000");
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("took the source role"), std::string::npos);
-+    // Refused, or no answer: the Cube still the source when the wait is over.
-+    EXPECT_EQ(typec::swapStep(dock(), "ask:50000", 50000 + typec::kSwapWaitMs - 1, 0).state, "ask:50000");
-+    s = typec::swapStep(dock(), "ask:50000", 50000 + typec::kSwapWaitMs, 0);
-+    EXPECT_EQ(s.state, "done:50000");
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("kept the Cube"), std::string::npos);
-+    // Dropped out (a hard reset, a blind port), however briefly: the swap goes off at once.
-+    s = typec::swapStep(unplugged(), "ask:50000", 51000, 51000);
-+    EXPECT_EQ(s.state, "off:50000");
-+    EXPECT_FALSE(s.ask);
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("no more swaps until a restart"), std::string::npos);
-+    // A time from later or a garbled one: done from now, never asked at once.
-+    EXPECT_EQ(typec::swapStep(dock(), "ask:90000", 50000, 0).state, "done:50000");
-+    EXPECT_EQ(typec::swapStep(dock(), "ask:x", 50000, 0).state, "done:50000");
-+    EXPECT_EQ(typec::swapStep(dock(), "what", 50000, 0).state, "done:50000");
-+}
-+
-+TEST(Typec, SwapOffUntilARestart) {
-+    const std::string off = "off:50000";
-+    for (int64_t t = 60000; t < 2000000; t += 100000) {
-+        EXPECT_EQ(typec::swapStep(unplugged(), off, t, 55000).state, off) << t;
-+        const typec::SwapStep s = typec::swapStep(dock(), off, t, 0);
-+        EXPECT_FALSE(s.ask) << t;
-+        EXPECT_EQ(s.state, off) << t;
-+    }
-+}
-+
-+TEST(Typec, SwapOncePerPlugInAndNotTooOften) {
-+    const std::string done = "done:50000";
-+    // Still plugged (the dock's charger pulled: the Cube is its source again at once): not asked again.
-+    EXPECT_FALSE(typec::swapStep(dock(), done, 50000 + 2 * typec::kSwapQuietMs, 0).ask);
-+    EXPECT_EQ(typec::swapStep(dock(), done, 50000 + 2 * typec::kSwapQuietMs, 0).state, done);
-+    // Unplugged soon after: still done until kSwapQuietMs from the ask.
-+    const int64_t out = 50000 + typec::kSwapWaitMs + 5000;
-+    EXPECT_EQ(typec::swapStep(unplugged(), done, 50000 + typec::kSwapQuietMs - 1, out).state, done);
-+    EXPECT_EQ(typec::swapStep(unplugged(), done, 50000 + typec::kSwapQuietMs, out).state, "");
-+    EXPECT_EQ(typec::swapStep(unplugged(), done, out + typec::kSwapUnplugMs - 1, out).state, done);
-+    // Out only briefly (a hard reset's re-attach), past the quiet time: not an unplug.
-+    const int64_t late = 50000 + typec::kSwapQuietMs + 10000;
-+    EXPECT_EQ(typec::swapStep(unplugged(), done, late + typec::kSwapUnplugMs - 1, late).state, done);
-+    EXPECT_EQ(typec::swapStep(unplugged(), done, late + typec::kSwapUnplugMs, late).state, "");
-+    // Plugged in again after that: asked again, once.
-+    EXPECT_TRUE(typec::swapStep(dock(), "", late + 20000, 0).ask);
-+}
-+
-+TEST(Typec, SwapNeverLoopsWithADockThatFails) {
-+    // A dock that drops out for 3 s every 40 s (hard resets and re-attaches), the Cube its source
-+    // whenever it is there. Played for an hour, twice a second: one ask in all.
-+    std::string state;
-+    int asks = 0;
-+    int64_t unpluggedSince = 0;
-+    for (int64_t t = 40000; t < 40000 + 3600000; t += 500) {
-+        const bool gone = (t / 1000) % 40 < 3;   // 3 s gone every 40 s
-+        if (gone && unpluggedSince == 0) unpluggedSince = t;
-+        if (!gone) unpluggedSince = 0;
-+        const typec::SwapStep s = typec::swapStep(gone ? unplugged() : dock(), state, t, unpluggedSince);
-+        if (s.ask) asks++;
-+        state = s.state;
-+    }
-+    EXPECT_EQ(asks, 1);
-+    // One that drops out right after the ask: off, and never asked again.
-+    state.clear();
-+    asks = 0;
-+    for (int64_t t = 40000; t < 40000 + 3600000; t += 500) {
-+        const bool gone = t >= 43000 && (t / 1000) % 60 < 10;   // 10 s gone every minute after the ask
-+        const typec::SwapStep s = typec::swapStep(gone ? unplugged() : dock(), state, t, gone ? 43000 : 0);
-+        if (s.ask) asks++;
-+        state = s.state;
-+    }
-+    EXPECT_EQ(asks, 1);
-+    EXPECT_EQ(state, "off:40000");
-+    // A dock that always refuses, plugged in for an hour: one ask.
-+    state.clear();
-+    asks = 0;
-+    for (int64_t t = 40000; t < 40000 + 3600000; t += 500) {
-+        const typec::SwapStep s = typec::swapStep(dock(), state, t, 0);
-+        if (s.ask) asks++;
-+        state = s.state;
-+    }
-+    EXPECT_EQ(asks, 1);
-+    EXPECT_EQ(state, "done:40000");
-+}
-+
-+TEST(Typec, SwapReadsTheIdentityAndTheAdbLink) {
-+    EXPECT_EQ(typec::productType("0x28000000"), typec::kAmaType);
-+    EXPECT_EQ(typec::productType("0xec0004b4"), typec::kAmaType);   // host and device capable, modal, AMA
-+    EXPECT_EQ(typec::productType("0x08000000"), typec::kHubType);
-+    EXPECT_EQ(typec::productType("0x10000000"), 2);   // a peripheral
-+    EXPECT_EQ(typec::productType("0x0"), 0);
-+    EXPECT_EQ(typec::productType(""), -1);
-+    EXPECT_EQ(typec::productType("zz"), -1);
-+    EXPECT_EQ(typec::productType("0x28000000 "), -1);
-+    const std::string tcp =
-+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
-+        "   0: 00000000:15B3 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1\n"
-+        "   1: 0100007F:1F90 0100007F:D2F4 01 00000000:00000000 00:00000000 00000000     0        0 2 1\n";
-+    EXPECT_FALSE(typec::adbConnected(tcp, 5555));   // listening only
-+    EXPECT_TRUE(typec::adbConnected(tcp, 8080));
-+    const std::string tcp6 =
-+        "  sl  local_address                         remote_address                        st\n"
-+        "   0: 0000000000000000FFFF00000100007F:15B3 0000000000000000FFFF00000100007F:C350 01 0\n";
-+    EXPECT_TRUE(typec::adbConnected(tcp6, 5555));
-+    EXPECT_FALSE(typec::adbConnected(tcp6, 5556));
-+    EXPECT_FALSE(typec::adbConnected("", 5555));
-+    EXPECT_FALSE(typec::adbConnected("header only\n", 5555));
-+}
-+
-+namespace {
-+
-+// The dock without its charger, as on the Cube (dp_dock_findings.md DK2, DK3): the Cube powers it under
-+// a 900 mA contract, its USB hub is up, DisplayPort is configured, and hot-plug never comes.
-+typec::NoticeView unpowered(int64_t dpForMs = typec::kNoticeHpdMs) {
-+    typec::NoticeView w;
-+    w.plugged = w.partner = true;
-+    w.powerRole = "source";
-+    w.opMode = "usb_power_delivery";
-+    w.pd = "yes";
-+    w.productType = typec::kAmaType;
-+    w.dpConfigured = true;
-+    w.usbHub = true;
-+    w.dpForMs = dpForMs;
-+    return w;
-+}
-+
-+typec::NoticeView gone() { return typec::NoticeView(); }
-+
-+}  // namespace
-+
-+TEST(Typec, NoticeReadsTheDisplayPortMode) {
-+    EXPECT_TRUE(typec::dpModeConfigured("yes", "USB [sink]"));   // DK3's sysfs: configured, the dock as UFP_D
-+    EXPECT_TRUE(typec::dpModeConfigured("yes", "USB [source] sink"));
-+    EXPECT_TRUE(typec::dpModeConfigured("yes", ""));               // no displayport group: entered is enough
-+    EXPECT_FALSE(typec::dpModeConfigured("yes", "[USB] source sink"));   // entered, not configured yet
-+    EXPECT_FALSE(typec::dpModeConfigured("yes", "USB source sink"));     // no current choice
-+    EXPECT_FALSE(typec::dpModeConfigured("no", "USB [sink]"));
-+    EXPECT_FALSE(typec::dpModeConfigured("", ""));
-+}
-+
-+TEST(Typec, NoticeTheDockNeedsItsCharger) {
-+    // Hot-plug can come about 7 s after the configure with the charger in (DK1): nothing before kNoticeHpdMs.
-+    typec::NoticeStep s = typec::noticeStep(unpowered(typec::kNoticeHpdMs - 1), "", 30000, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    EXPECT_EQ(s.state, "d");   // a dock under a contract, the Cube its source
-+    s = typec::noticeStep(unpowered(), s.state, 30500, 0);
-+    EXPECT_EQ(s.notice, typec::kNoticeCharger);
-+    EXPECT_EQ(s.state, "dc");
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("needs its own charger"), std::string::npos);
-+    // Once per plug-in.
-+    s = typec::noticeStep(unpowered(100000), s.state, 130000, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    EXPECT_EQ(s.state, "dc");
-+    // The monitor fix done for the plug-in (tried:) and a swap that ended do not hold it back.
-+    typec::NoticeView w = unpowered();
-+    w.typecState = "tried:1000";
-+    w.swapState = "done:1000";
-+    EXPECT_EQ(typec::noticeStep(w, "", 30000, 0).notice, typec::kNoticeCharger);
-+    // Configured without a contract (no identity read): the hub and DisplayPort are enough.
-+    w = unpowered();
-+    w.opMode = "default";
-+    w.productType = -1;
-+    s = typec::noticeStep(w, "", 30000, 0);
-+    EXPECT_EQ(s.notice, typec::kNoticeCharger);
-+    EXPECT_EQ(s.state, "c");
-+}
-+
-+TEST(Typec, NoticeNotShownOtherwise) {
-+    std::vector<std::pair<std::string, typec::NoticeView>> cases;
-+    auto with = [&cases](const char* what, const std::function<void(typec::NoticeView&)>& f) {
-+        typec::NoticeView w = unpowered();
-+        f(w);
-+        cases.emplace_back(what, w);
-+    };
-+    with("the picture is up", [](typec::NoticeView& w) { w.hotPlug = true; });
-+    with("an HDMI adapter (no USB hub)", [](typec::NoticeView& w) { w.usbHub = false; });
-+    with("DisplayPort not configured", [](typec::NoticeView& w) { w.dpConfigured = false; });
-+    with("a dock with its charger powers the Cube", [](typec::NoticeView& w) { w.powerRole = "sink"; });
-+    with("the role unreadable", [](typec::NoticeView& w) { w.powerRole = ""; });
-+    with("no partner (a hard reset)", [](typec::NoticeView& w) { w.partner = false; });
-+    with("the monitor fix's try", [](typec::NoticeView& w) { w.typecState = "flip:1000"; });
-+    with("the monitor fix gives power back", [](typec::NoticeView& w) { w.typecState = "sink:1000"; });
-+    with("a monitor the Cube powers", [](typec::NoticeView& w) { w.typecState = "kept:1000"; });
-+    with("a swap asked", [](typec::NoticeView& w) { w.swapState = "ask:1000"; });
-+    for (const auto& c : cases) {
-+        const typec::NoticeStep s = typec::noticeStep(c.second, "", 30000, 0);
-+        EXPECT_EQ(s.notice, 0) << c.first;
-+        EXPECT_EQ(s.log, nullptr) << c.first;
-+    }
-+}
-+
-+TEST(Typec, NoticeWaitsForTheScreen) {
-+    typec::NoticeView w = unpowered();
-+    w.asleep = true;
-+    typec::NoticeStep s = typec::noticeStep(w, "", 30000, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    EXPECT_EQ(s.state, "d");
-+    s = typec::noticeStep(unpowered(), s.state, 60000, 0);
-+    EXPECT_EQ(s.notice, typec::kNoticeCharger);
-+}
-+
-+TEST(Typec, NoticePlugTheDockInAgain) {
-+    // Under a contract first (the dock seen), then its charger plugged in: it re-attaches and answers no
-+    // offer ("Dock charger replug"), the Cube still its source, with no contract.
-+    typec::NoticeView w = unpowered(0);
-+    typec::NoticeStep s = typec::noticeStep(w, "", 30000, 0);
-+    EXPECT_EQ(s.state, "d");
-+    w.opMode = "3.0A";
-+    w.productType = -1;   // no identity without a contract
-+    w.dpConfigured = false;
-+    w.noContractForMs = typec::kNoticeContractMs - 1;
-+    s = typec::noticeStep(w, s.state, 40000, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    w.noContractForMs = typec::kNoticeContractMs;
-+    s = typec::noticeStep(w, s.state, 40500, 0);
-+    EXPECT_EQ(s.notice, typec::kNoticeReplug);
-+    EXPECT_EQ(s.state, "dr");
-+    ASSERT_NE(s.log, nullptr);
-+    EXPECT_NE(std::string(s.log).find("plugged in again"), std::string::npos);
-+    s = typec::noticeStep(w, s.state, 90000, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    // After the charger notice too: each notice once.
-+    EXPECT_EQ(typec::noticeStep(w, "dc", 40500, 0).notice, typec::kNoticeReplug);
-+    EXPECT_EQ(typec::noticeStep(w, "dc", 40500, 0).state, "dcr");
-+    // Asleep: it waits for the screen too.
-+    typec::NoticeView dark = w;
-+    dark.asleep = true;
-+    EXPECT_EQ(typec::noticeStep(dark, "d", 40500, 0).notice, 0);
-+    // No dock seen in this plug-in (a USB stick, a keyboard: no PD at all): nothing.
-+    typec::NoticeView stick = w;
-+    stick.pd = "no";
-+    stick.opMode = "default";
-+    s = typec::noticeStep(stick, "", 40500, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    EXPECT_EQ(s.state, "");
-+    // A phone (a peripheral) under a contract is no dock.
-+    typec::NoticeView phone = unpowered(0);
-+    phone.productType = 2;
-+    EXPECT_EQ(typec::noticeStep(phone, "", 30000, 0).state, "");
-+}
-+
-+TEST(Typec, NoticeOncePerPlugIn) {
-+    // Out for less than kNoticeUnplugMs (a hard reset's re-attach, the charger pulled): the same plug-in.
-+    EXPECT_EQ(typec::noticeStep(gone(), "dc", 50000 + typec::kNoticeUnplugMs - 1, 50000).state, "dc");
-+    EXPECT_EQ(typec::noticeStep(gone(), "dc", 50000 + typec::kNoticeUnplugMs, 50000).state, "");
-+    EXPECT_EQ(typec::noticeStep(gone(), "dc", 60000, 0).state, "dc");   // no unplug time yet
-+    // Garbled: as if both were shown (the dock still counts as seen).
-+    typec::NoticeStep s = typec::noticeStep(unpowered(), "what", 30000, 0);
-+    EXPECT_EQ(s.notice, 0);
-+    EXPECT_EQ(s.state, "dcr");
-+    EXPECT_EQ(typec::noticeStep(gone(), "what", 30000, 0).state, "cr");
-+    // The unpowered dock on the Cube for an hour, twice a second, out 3 s every 40 s (hard resets): one
-+    // notice. Out 10 s each minute (a new plug-in each time): one notice each time.
-+    for (const int outSec : {3, 10}) {
-+        const int every = outSec == 3 ? 40 : 60;
-+        const int64_t span = outSec == 3 ? 3600000 : 570000;   // the second: 10 plug-ins of 15 s or more
-+        std::string state;
-+        int notices = 0;
-+        int64_t since = 0, unpluggedSince = 0;
-+        for (int64_t t = 30000; t < 30000 + span; t += 500) {
-+            const bool out = (t / 1000) % every < outSec;
-+            if (out && unpluggedSince == 0) unpluggedSince = t;
-+            if (!out) unpluggedSince = 0;
-+            if (out) since = 0;
-+            else if (since == 0) since = t;
-+            const typec::NoticeStep r =
-+                    typec::noticeStep(out ? gone() : unpowered(t - since), state, t, unpluggedSince);
-+            if (r.notice) notices++;
-+            state = r.state;
-+        }
-+        EXPECT_EQ(notices, outSec == 3 ? 1 : 10) << outSec;
-+    }
-+}
-+
-+TEST(Typec, NoticeStaysWhileTrue) {
-+    // Build 44: the notice stays on screen while the dock without power is still on the Cube.
-+    // The plug-in-again notice: the Cube its source with no PD contract.
-+    typec::NoticeView lost = unpowered();
-+    lost.opMode = "3.0A";
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeCharger, unpowered(), 30000, 0));
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeReplug, lost, 30000, 0));
-+    // No partner for a moment while the plug is still in (a hard reset): still true.
-+    typec::NoticeView w = unpowered();
-+    w.partner = false;
-+    w.powerRole = "";
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeCharger, w, 30000, 0));
-+    // Out for less than kNoticeGoneMs (the unplug that ends the plug-in): still true; this long: it goes.
-+    // No unplug time yet: still true.
-+    EXPECT_EQ(typec::kNoticeGoneMs, typec::kNoticeUnplugMs);
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeCharger, gone(), 50000 + typec::kNoticeGoneMs - 1, 50000));
-+    EXPECT_FALSE(typec::noticeHolds(typec::kNoticeCharger, gone(), 50000 + typec::kNoticeGoneMs, 50000));
-+    EXPECT_FALSE(typec::noticeHolds(typec::kNoticeReplug, gone(), 50000 + typec::kNoticeGoneMs, 50000));
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeCharger, gone(), 60000, 0));
-+    // The dock got power: it powers the Cube. Each notice goes.
-+    w = unpowered();
-+    w.powerRole = "sink";
-+    EXPECT_FALSE(typec::noticeHolds(typec::kNoticeCharger, w, 30000, 0));
-+    w.opMode = "3.0A";
-+    EXPECT_FALSE(typec::noticeHolds(typec::kNoticeReplug, w, 30000, 0));
-+    // The picture came: the charger notice goes. The plug-in-again notice is about the lost contract,
-+    // so it stays, until the contract is back.
-+    w = lost;
-+    w.hotPlug = true;
-+    EXPECT_FALSE(typec::noticeHolds(typec::kNoticeCharger, w, 30000, 0));
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeReplug, w, 30000, 0));
-+    w.opMode = "usb_power_delivery";
-+    EXPECT_FALSE(typec::noticeHolds(typec::kNoticeReplug, w, 30000, 0));
-+    w.pd = "no";   // a contract needs the partner to speak PD
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeReplug, w, 30000, 0));
-+    // A contract with the charger notice: it stays (the Cube powers the dock under one).
-+    EXPECT_TRUE(typec::noticeHolds(typec::kNoticeCharger, unpowered(), 30000, 0));
-+    // No notice, or an unknown one: nothing to keep.
-+    EXPECT_FALSE(typec::noticeHolds(0, unpowered(), 30000, 0));
-+    EXPECT_FALSE(typec::noticeHolds(7, unpowered(), 30000, 0));
-+}
-+
-+TEST(Typec, NoticeLastsUntilTheDockChanges) {
-+    // The dock without its charger, twice a second for 10 minutes: shown once, on screen all the time.
-+    // Then the dock out for 4 s (a hard reset, a slow re-attach): still on screen. Then out for good:
-+    // gone kNoticeGoneMs later.
-+    std::string state;
-+    int up = 0, notices = 0;
-+    int64_t t = 30000;
-+    for (; t < 630000; t += 500) {
-+        const typec::NoticeStep r = typec::noticeStep(unpowered(t - 30000), state, t, 0);
-+        state = r.state;
-+        if (r.notice) { up = r.notice; notices++; }
-+        else if (up && !typec::noticeHolds(up, unpowered(t - 30000), t, 0)) up = 0;
-+        if (t >= 30000 + typec::kNoticeHpdMs) {
-+            EXPECT_EQ(up, typec::kNoticeCharger) << t;
-+        }
-+    }
-+    EXPECT_EQ(notices, 1);
-+    const int64_t out = t;
-+    for (; t < out + 4000; t += 500) {
-+        EXPECT_TRUE(typec::noticeHolds(up, gone(), t, out)) << t;
-+    }
-+    EXPECT_FALSE(typec::noticeHolds(up, gone(), out + typec::kNoticeGoneMs, out));
 +}

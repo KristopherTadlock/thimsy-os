@@ -35,8 +35,15 @@ KEYS = {
     "L": 0x136, "R": 0x137, "L2": 0x138, "R2": 0x139,
     "SELECT": 0x13A, "START": 0x13B, "MODE": 0x13C, "L3": 0x13D, "R3": 0x13E,
     "ENTER": 28, "ESC": 1, "BACK": 158, "HOME": 172, "POWER": 116, "VOLUME_UP": 115, "VOLUME_DOWN": 114,
+    "BTN_TOUCH": 0x14A,
 }
-ABS = {"X": 0x00, "Y": 0x01, "RX": 0x03, "RY": 0x04, "HAT0X": 0x10, "HAT0Y": 0x11}
+# The touchscreen's multi-touch axes (protocol B) as an "events" step and a device's "abs" name them.
+ABS = {"X": 0x00, "Y": 0x01, "RX": 0x03, "RY": 0x04, "HAT0X": 0x10, "HAT0Y": 0x11,
+       "MT_SLOT": 0x2F, "MT_TOUCH_MAJOR": 0x30, "MT_POSITION_X": 0x35, "MT_POSITION_Y": 0x36,
+       "MT_TRACKING_ID": 0x39, "MT_PRESSURE": 0x3A}
+# An "events" step's types and SYN codes by name.
+EV_TYPES = {"SYN": EV_SYN, "KEY": EV_KEY, "ABS": EV_ABS}
+SYN_CODES = {"REPORT": 0, "DROPPED": 3}
 BUS_VIRTUAL = 6
 DEFAULT_PAD = {
     "node": "event0", "name": "Thimsy Gamepad", "bus": BUS_VIRTUAL, "vendor": 21576, "product": 1, "version": 1,
@@ -57,15 +64,21 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
          "expect_no_event", "expect_shader", "expect_order", "expect_no_launch",
-         "press", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
+         "press", "events", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
-               "emulators", "caps", "http", "overlay", "quick_resume")
+               "emulators", "caps", "http", "overlay", "quick_resume", "settings",
+               "touch_viz_nano_draws")
 # boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
 # "firmware" (the default: a preview, always allowed, always ready) or "linux" (no preview, allowed
 # only with persist.thimsy.qr.closed=graceful, ready at once), so a scenario runs the Linux branch of
 # the shared boot resume.
 QUICK_RESUME_BOOTS = ("firmware", "linux")
+# boot.settings: the host's settings tables (FakeSettings.h), {"values": {"<store>:<key>": text},
+# "unsupported": ["<store>" or "<store>:<key>"]}; the stores global, secure and system take values.
+SETTINGS_STORES = ("prop", "global", "secure", "system")
+# boot.touch_viz_nano_draws: the host's answer to platform/seams/TouchViz.h's nanoDraws() (true, as
+# Linux's, unless false: as the firmware's, where Android's framework draws the touches; parity-13).
 # boot.overlay: nano-headless runs as `--overlay`, the instance Linux's stage starts over a game
 # (main_headless.cpp, W40-D3c, CU-W40-D3-6): the fake display leaves the panel to the game and the menu
 # goes through the overlay layer (FakeOverlayLayer.h). Its input comes through the "feed" step, as
@@ -87,7 +100,10 @@ CAP_FIELDS = ("GlobalShaders", "ShaderStatusEveryCustomType", "CustomShaders", "
 # Linux's shader answers today (platform/linux/Capabilities.cpp, with the shader hook and bundles
 # shipped); the other Caps keep the host's defaults.
 LINUX_CAPS = {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False}
-EXPECT_FIELDS = ("present_count_at_least", "prop", "event", "exited")
+EXPECT_FIELDS = ("present_count_at_least", "prop", "event", "after", "none", "exited")
+# expect.after: the "event" must come later than the last event matching "after" (both of the current
+# process), e.g. a show after a hide. expect.none: no event of the current process matches it (a
+# step that holds at once: wait first).
 # expect_shader: what libthimsy-shade's runner reads from the jail's store, through its
 # thimsy-shade-settings tool (THIMSY_SHADE_SETTINGS; make -C linux/src/libthimsy-shade tools).
 SHADER_FIELDS = ("enabled", "type", "params", "orientation")
@@ -146,6 +162,39 @@ def abs_code(name: Any) -> int:
     if isinstance(name, str) and name.upper() in ABS:
         return ABS[name.upper()]
     raise ScenarioError("unknown axis %r" % (name,))
+
+
+def event_code(kind: int, name: Any) -> int:
+    """An "events" item's code: a key for KEY, an axis for ABS, REPORT or DROPPED for SYN, or a number."""
+    if kind == EV_KEY:
+        return key_code(name)
+    if kind == EV_ABS:
+        return abs_code(name)
+    if isinstance(name, int) and not isinstance(name, bool) and 0 <= name <= 0xF:
+        return name
+    if isinstance(name, str) and name.upper() in SYN_CODES:
+        return SYN_CODES[name.upper()]
+    raise ScenarioError("unknown SYN code %r" % (name,))
+
+
+def event_items(items: Any) -> List[Tuple[int, int, int]]:
+    """An "events" step's [type, code, value] items as numbers: type SYN, KEY or ABS (or a number),
+    code by name as key_code, abs_code and SYN_CODES take them, value an integer."""
+    if not isinstance(items, list) or not items:
+        raise ScenarioError("events lists [type, code, value] items")
+    out = []
+    for it in items:
+        if not isinstance(it, list) or len(it) != 3:
+            raise ScenarioError("an events item is [type, code, value]")
+        t, c, v = it
+        if isinstance(t, str) and t.upper() in EV_TYPES:
+            t = EV_TYPES[t.upper()]
+        if t not in (EV_SYN, EV_KEY, EV_ABS) or isinstance(t, bool):
+            raise ScenarioError("an events item's type is SYN, KEY or ABS")
+        if not isinstance(v, int) or isinstance(v, bool) or not -2 ** 31 <= v < 2 ** 31:
+            raise ScenarioError("an events item's value is an integer")
+        out.append((t, event_code(t, c), v))
+    return out
 
 
 def _check_prop_cond(c: Any, where: str) -> None:
@@ -267,13 +316,24 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: boot.overlay is true or false" % where)
         if v.get("quick_resume", "firmware") not in QUICK_RESUME_BOOTS:
             raise ScenarioError("%s: boot.quick_resume is %s" % (where, " or ".join(QUICK_RESUME_BOOTS)))
+        if not isinstance(v.get("touch_viz_nano_draws", True), bool):
+            raise ScenarioError("%s: boot.touch_viz_nano_draws is true or false" % where)
+        _check_settings(v.get("settings", {}), where)
+        for d in v.get("devices", []):
+            props = d.get("props", []) if isinstance(d, dict) else []
+            if not isinstance(props, list) or not all(isinstance(x, int) and not isinstance(x, bool) and
+                                                      0 <= x < 32 for x in props):
+                raise ScenarioError("%s: a device's props are INPUT_PROP_* numbers" % where)
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
         if "prop" in v:
             _check_prop_cond(v["prop"], where)
-        if "event" in v:
-            _check_event_match(v["event"], where, "expect.event")
+        for k in ("event", "after", "none"):
+            if k in v:
+                _check_event_match(v[k], where, "expect.%s" % k)
+        if "after" in v and "event" not in v:
+            raise ScenarioError("%s: expect.after goes with expect.event" % where)
     elif kind in ("expect_prop", "expect_persist"):
         _check_prop_cond(v, where)
         if kind == "expect_persist" and not v["key"].startswith("persist."):
@@ -309,6 +369,10 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         key_code(v)
         if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):
             raise ScenarioError("%s: hold_ms is a non-negative integer" % where)
+    elif kind == "events":
+        event_items(v)
+        if "device" in step and not isinstance(step["device"], str):
+            raise ScenarioError("%s: device names a node (eventN)" % where)
     elif kind == "feed":
         if not isinstance(v, list) or not v:
             raise ScenarioError("%s: feed lists events" % where)
@@ -365,6 +429,22 @@ def feed_lines(item: Dict[str, Any]) -> List[Any]:
     code = key_code(item["press"])
     return ["feed %d %d 1" % (EV_KEY, code), "feed %d 0 0" % EV_SYN, item.get("hold_ms", 80),
             "feed %d %d 0" % (EV_KEY, code), "feed %d 0 0" % EV_SYN]
+
+
+def _check_settings(settings: Any, where: str) -> None:
+    """boot.settings, as HostConfig.cpp parses it (FakeSettings.h)."""
+    if not isinstance(settings, dict) or set(settings) - {"values", "unsupported"}:
+        raise ScenarioError("%s: boot.settings takes values and unsupported" % where)
+    values = settings.get("values", {})
+    if not isinstance(values, dict) or not all(
+            isinstance(k, str) and k.split(":", 1)[0] in SETTINGS_STORES[1:] and ":" in k and k.split(":", 1)[1]
+            and isinstance(x, str) for k, x in values.items()):
+        raise ScenarioError("%s: boot.settings.values maps \"<global|secure|system>:<key>\" to text" % where)
+    unsupported = settings.get("unsupported", [])
+    if not isinstance(unsupported, list) or not all(
+            isinstance(x, str) and x.split(":", 1)[0] in SETTINGS_STORES and (":" not in x or x.split(":", 1)[1])
+            for x in unsupported):
+        raise ScenarioError("%s: boot.settings.unsupported lists \"<store>\" or \"<store>:<key>\"" % where)
 
 
 def _relative_path(p: Any) -> bool:
@@ -433,6 +513,8 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         dev = {"path": "/dev/input/" + d["node"], "name": d.get("name", ""), "bus": d.get("bus", BUS_VIRTUAL),
                "vendor": d.get("vendor", 0), "product": d.get("product", 0), "version": d.get("version", 1),
                "keys": [key_code(k) for k in d.get("keys", [])], "abs": []}
+        if d.get("props"):
+            dev["props"] = list(d["props"])   # INPUT_PROP_*: 1 is DIRECT, a touchscreen
         for a in d.get("abs", []):
             axis = {"code": abs_code(a["code"])}
             for k in ("value", "min", "max", "fuzz", "flat", "resolution"):
@@ -465,6 +547,10 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         cfg["caps"] = dict(caps)
     if boot.get("quick_resume", "firmware") != "firmware":
         cfg["quick_resume_boot"] = boot["quick_resume"]
+    if boot.get("settings"):
+        cfg["settings"] = boot["settings"]
+    if "touch_viz_nano_draws" in boot:
+        cfg["touch_viz_nano_draws"] = bool(boot["touch_viz_nano_draws"])
     return cfg
 
 
@@ -475,6 +561,14 @@ def input_events(code: int, value: int, now: Optional[float] = None) -> bytes:
     usec = int((t - sec) * 1e6)
     fmt = "llHHi"
     return struct.pack(fmt, sec, usec, EV_KEY, code, value) + struct.pack(fmt, sec, usec, EV_SYN, 0, 0)
+
+
+def raw_events(items: List[Tuple[int, int, int]], now: Optional[float] = None) -> bytes:
+    """An "events" step's items as struct input_event records, as written (no SYN_REPORT added)."""
+    t = time.time() if now is None else now
+    sec = int(t)
+    usec = int((t - sec) * 1e6)
+    return b"".join(struct.pack("llHHi", sec, usec, typ, code, value) for typ, code, value in items)
 
 
 class Events:
@@ -751,6 +845,8 @@ class HeadlessRun:
                 raise ScenarioFailure("%s: events that must not happen: %s" % (where, json.dumps(bad)))
         elif kind == "press":
             self.press(key_code(v), step.get("hold_ms", 80), step.get("device"))
+        elif kind == "events":
+            self.fifos.write(step.get("device") or self.layout.devices[0], raw_events(event_items(v)))
         elif kind == "feed":
             for item in v:
                 for line in feed_lines(item):
@@ -808,9 +904,18 @@ class HeadlessRun:
             return False
         if "prop" in v and not match_value(self.prop_now(v["prop"]["key"]), v["prop"]):
             return False
+        evs = self.events.since_start()
         if "event" in v:
-            if not any(event_matches(e, v["event"]) for e in self.events.since_start()):
+            start = 0
+            if "after" in v:   # later than the last event matching "after"
+                last = [i for i, e in enumerate(evs) if event_matches(e, v["after"])]
+                if not last:
+                    return False
+                start = last[-1] + 1
+            if not any(event_matches(e, v["event"]) for e in evs[start:]):
                 return False
+        if "none" in v and any(event_matches(e, v["none"]) for e in evs):
+            return False
         if "exited" in v and (not self.running()) != bool(v["exited"]):
             return False
         return True

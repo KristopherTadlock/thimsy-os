@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "ヌンチャクの傾き (後ろ)",
  "Nunchuk tilt left": "ヌンチャクの傾き (左)",
  "Nunchuk tilt right": "ヌンチャクの傾き (右)",
- "It is still running.": "まだ実行中です。"
+ "It is still running.": "まだ実行中です。",
+ "Set an SSH password for root": "root の SSH パスワードを設定",
+ "The password was not set; debugging stays off": "パスワードは設定されませんでした。デバッグはオフのままです",
+ "Setting the password...": "パスワードを設定しています...",
+ "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
+ "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。"
 }

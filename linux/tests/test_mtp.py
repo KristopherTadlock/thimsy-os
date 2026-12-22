@@ -41,7 +41,9 @@ GADGET = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG
 # there only with TASK_IO_ACCOUNTING, which depends on TASK_XACCT (it counts rchar and wchar),
 # which depends on TASKSTATS (the kernel's init/Kconfig).
 IO_COUNTS = ("CONFIG_TASKSTATS", "CONFIG_TASK_XACCT", "CONFIG_TASK_IO_ACCOUNTING")
-OPTIONS = GADGET + IO_COUNTS
+# USB Debugging's CDC NCM function beside MTP (parity-14; board/rk3566/linux.d/usb-debug.fragment).
+NCM = ("CONFIG_USB_CONFIGFS_NCM", "CONFIG_USB_F_NCM")
+OPTIONS = GADGET + IO_COUNTS + NCM
 
 
 class TestKernel(unittest.TestCase):

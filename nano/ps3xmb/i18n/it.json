@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "Inclina Nunchuk (indietro)",
  "Nunchuk tilt left": "Inclina Nunchuk (sinistra)",
  "Nunchuk tilt right": "Inclina Nunchuk (destra)",
- "It is still running.": "È ancora in esecuzione."
+ "It is still running.": "È ancora in esecuzione.",
+ "Set an SSH password for root": "Imposta una password SSH per root",
+ "The password was not set; debugging stays off": "La password non è stata impostata; il debug resta disattivato",
+ "Setting the password...": "Impostazione della password...",
+ "File transfer restarts: the copy in progress stops": "Il trasferimento file si riavvia: la copia in corso si interrompe",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Accedi tramite SSH con la password o la chiave che hai impostato, tramite il cavo USB.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Accedi tramite SSH con la password o la chiave che hai impostato, via Wi-Fi su una rete che consenti."
 }

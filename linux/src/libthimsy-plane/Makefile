@@ -45,7 +45,7 @@ HAVE_SYS := $(shell $(PKG_CONFIG) --exists libdrm gbm egl glesv2 2>/dev/null && 
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
 CORE_NAMES := core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane core/osk core/lease core/stack
-SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad shell/sample shell/osk shell/lease
+SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad shell/sample shell/shot shell/osk shell/lease
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl

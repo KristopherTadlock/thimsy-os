@@ -4117,5 +4117,11 @@
  "Nunchuk tilt back": "เอียง Nunchuk (ถอยหลัง)",
  "Nunchuk tilt left": "เอียง Nunchuk (ซ้าย)",
  "Nunchuk tilt right": "เอียง Nunchuk (ขวา)",
- "It is still running.": "ยังทำงานอยู่"
+ "It is still running.": "ยังทำงานอยู่",
+ "Set an SSH password for root": "ตั้งรหัสผ่าน SSH สำหรับ root",
+ "The password was not set; debugging stays off": "ไม่ได้ตั้งรหัสผ่าน การดีบักยังคงปิดอยู่",
+ "Setting the password...": "กำลังตั้งรหัสผ่าน...",
+ "File transfer restarts: the copy in progress stops": "การถ่ายโอนไฟล์เริ่มใหม่: การคัดลอกที่กำลังทำอยู่จะหยุด",
+ "Log in over SSH with the password or key you set, through the USB cable.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่านสาย USB",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต"
 }

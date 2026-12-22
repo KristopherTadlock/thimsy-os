@@ -139,3 +139,19 @@ TEST(IdlePolicy, TheDimLevelIsLowerButNeverOff) {
     EXPECT_EQ(1, dimLevel(8));      // never off
     EXPECT_EQ(1, dimLevel(1));
 }
+
+// Stay Awake While Charging (parity-13): pauseTimer waits while it is on and outside power is
+// in; holdScreen does not change (PowerManagerService honours the setting for the overlay).
+TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {
+    EXPECT_TRUE(pauseTimer(only(&MenuState::stayAwakeOnPower)));
+    EXPECT_FALSE(holdScreen(only(&MenuState::stayAwakeOnPower)));
+}
+
+TEST(IdlePolicy, StayAwakeSettingValues) {
+    EXPECT_FALSE(stayAwakeSettingOn(""));
+    EXPECT_FALSE(stayAwakeSettingOn("0"));
+    EXPECT_TRUE(stayAwakeSettingOn("1"));    // AC
+    EXPECT_TRUE(stayAwakeSettingOn("2"));    // USB
+    EXPECT_TRUE(stayAwakeSettingOn("7"));    // all, what Nano writes
+    EXPECT_TRUE(stayAwakeSettingOn("true"));
+}

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..8a681432594 100644
+index 727476b8ab2..6bf0a8f240d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -374,7 +374,7 @@ index 727476b8ab2..8a681432594 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -2555,10 +2555,16 @@ index 727476b8ab2..8a681432594 100644
 + "Nunchuk tilt back": "ヌンチャクの傾き (後ろ)",
 + "Nunchuk tilt left": "ヌンチャクの傾き (左)",
 + "Nunchuk tilt right": "ヌンチャクの傾き (右)",
-+ "It is still running.": "まだ実行中です。"
++ "It is still running.": "まだ実行中です。",
++ "Set an SSH password for root": "root の SSH パスワードを設定",
++ "The password was not set; debugging stays off": "パスワードは設定されませんでした。デバッグはオフのままです",
++ "Setting the password...": "パスワードを設定しています...",
++ "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
++ "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..eeabde4eeb1 100644
+index 88e9a1716f1..851e8ac2bf3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -2933,7 +2939,7 @@ index 88e9a1716f1..eeabde4eeb1 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -5114,14 +5120,20 @@ index 88e9a1716f1..eeabde4eeb1 100644
 + "Nunchuk tilt back": "눈차크 기울이기 (뒤)",
 + "Nunchuk tilt left": "눈차크 기울이기 (왼쪽)",
 + "Nunchuk tilt right": "눈차크 기울이기 (오른쪽)",
-+ "It is still running.": "아직 실행 중입니다."
++ "It is still running.": "아직 실행 중입니다.",
++ "Set an SSH password for root": "root의 SSH 비밀번호 설정",
++ "The password was not set; debugging stays off": "비밀번호가 설정되지 않았습니다. 디버깅은 꺼진 상태로 유지됩니다",
++ "Setting the password...": "비밀번호 설정 중...",
++ "File transfer restarts: the copy in progress stops": "파일 전송이 다시 시작됩니다: 진행 중인 복사가 중단됩니다",
++ "Log in over SSH with the password or key you set, through the USB cable.": "설정한 비밀번호나 키로 USB 케이블을 통해 SSH에 로그인합니다.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "설정한 비밀번호나 키로 허용한 네트워크의 Wi-Fi를 통해 SSH에 로그인합니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..528fc920047
+index 00000000000..3d0f82f5dde
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4121 @@
+@@ -0,0 +1,4127 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -9241,10 +9253,16 @@ index 00000000000..528fc920047
 + "Nunchuk tilt back": "Vipp Nunchuk (tilbake)",
 + "Nunchuk tilt left": "Vipp Nunchuk (venstre)",
 + "Nunchuk tilt right": "Vipp Nunchuk (høyre)",
-+ "It is still running.": "Det kjører fortsatt."
++ "It is still running.": "Det kjører fortsatt.",
++ "Set an SSH password for root": "Angi et SSH-passord for root",
++ "The password was not set; debugging stays off": "Passordet ble ikke angitt; feilsøking forblir av",
++ "Setting the password...": "Angir passordet...",
++ "File transfer restarts: the copy in progress stops": "Filoverføringen starter på nytt: kopieringen som pågår, stopper",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, gjennom USB-kabelen.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..9978aa0ece2 100644
+index 4b29a41811b..ce084c8056f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -9619,7 +9637,7 @@ index 4b29a41811b..9978aa0ece2 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -11800,10 +11818,16 @@ index 4b29a41811b..9978aa0ece2 100644
 + "Nunchuk tilt back": "Nunchuk kantelen (achteruit)",
 + "Nunchuk tilt left": "Nunchuk kantelen (links)",
 + "Nunchuk tilt right": "Nunchuk kantelen (rechts)",
-+ "It is still running.": "Het draait nog."
++ "It is still running.": "Het draait nog.",
++ "Set an SSH password for root": "Stel een SSH-wachtwoord in voor root",
++ "The password was not set; debugging stays off": "Het wachtwoord is niet ingesteld; foutopsporing blijft uit",
++ "Setting the password...": "Wachtwoord instellen...",
++ "File transfer restarts: the copy in progress stops": "Bestandsoverdracht start opnieuw: de lopende kopie stopt",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via de USB-kabel.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..7b7f8c19710 100644
+index 15afaff1086..572b9deea55 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -12182,7 +12206,7 @@ index 15afaff1086..7b7f8c19710 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -14363,10 +14387,16 @@ index 15afaff1086..7b7f8c19710 100644
 + "Nunchuk tilt back": "Przechylenie Nunchuka (do tyłu)",
 + "Nunchuk tilt left": "Przechylenie Nunchuka (w lewo)",
 + "Nunchuk tilt right": "Przechylenie Nunchuka (w prawo)",
-+ "It is still running.": "Nadal działa."
++ "It is still running.": "Nadal działa.",
++ "Set an SSH password for root": "Ustaw hasło SSH dla użytkownika root",
++ "The password was not set; debugging stays off": "Hasło nie zostało ustawione; debugowanie pozostaje wyłączone",
++ "Setting the password...": "Ustawianie hasła...",
++ "File transfer restarts: the copy in progress stops": "Przesyłanie plików uruchamia się ponownie: trwające kopiowanie zostaje przerwane",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez kabel USB.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..ee1ed1771e6 100644
+index 319c4a507b1..f700c4fcdc8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -14741,7 +14771,7 @@ index 319c4a507b1..ee1ed1771e6 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -16922,10 +16952,16 @@ index 319c4a507b1..ee1ed1771e6 100644
 + "Nunchuk tilt back": "Inclinar Nunchuk (trás)",
 + "Nunchuk tilt left": "Inclinar Nunchuk (esquerda)",
 + "Nunchuk tilt right": "Inclinar Nunchuk (direita)",
-+ "It is still running.": "Ainda está em execução."
++ "It is still running.": "Ainda está em execução.",
++ "Set an SSH password for root": "Definir uma senha SSH para root",
++ "The password was not set; debugging stays off": "A senha não foi definida; a depuração continua desligada",
++ "Setting the password...": "Definindo a senha...",
++ "File transfer restarts: the copy in progress stops": "A transferência de arquivos reinicia: a cópia em andamento é interrompida",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Entre por SSH com a senha ou chave que você definiu, pelo cabo USB.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Entre por SSH com a senha ou chave que você definiu, por Wi-Fi em uma rede que você permite."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..603b829b02f 100644
+index 82805fed7da..ea4d4a1dbf1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -17300,7 +17336,7 @@ index 82805fed7da..603b829b02f 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -19481,14 +19517,20 @@ index 82805fed7da..603b829b02f 100644
 + "Nunchuk tilt back": "Наклон нунчака (назад)",
 + "Nunchuk tilt left": "Наклон нунчака (влево)",
 + "Nunchuk tilt right": "Наклон нунчака (вправо)",
-+ "It is still running.": "Всё ещё работает."
++ "It is still running.": "Всё ещё работает.",
++ "Set an SSH password for root": "Задайте пароль SSH для root",
++ "The password was not set; debugging stays off": "Пароль не задан; отладка остаётся выключенной",
++ "Setting the password...": "Установка пароля...",
++ "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..0d9f15f7828
+index 00000000000..5dec0f10bd1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4121 @@
+@@ -0,0 +1,4127 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -23608,14 +23650,20 @@ index 00000000000..0d9f15f7828
 + "Nunchuk tilt back": "Luta Nunchuk (bakåt)",
 + "Nunchuk tilt left": "Luta Nunchuk (vänster)",
 + "Nunchuk tilt right": "Luta Nunchuk (höger)",
-+ "It is still running.": "Det körs fortfarande."
++ "It is still running.": "Det körs fortfarande.",
++ "Set an SSH password for root": "Ange ett SSH-lösenord för root",
++ "The password was not set; debugging stays off": "Lösenordet angavs inte; felsökning förblir avstängd",
++ "Setting the password...": "Anger lösenordet...",
++ "File transfer restarts: the copy in progress stops": "Filöverföringen startar om: den pågående kopieringen avbryts",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Logga in via SSH med lösenordet eller nyckeln du angav, genom USB-kabeln.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..0bbcc717f00
+index 00000000000..a1a0abf3b66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4121 @@
+@@ -0,0 +1,4127 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -27735,10 +27783,16 @@ index 00000000000..0bbcc717f00
 + "Nunchuk tilt back": "เอียง Nunchuk (ถอยหลัง)",
 + "Nunchuk tilt left": "เอียง Nunchuk (ซ้าย)",
 + "Nunchuk tilt right": "เอียง Nunchuk (ขวา)",
-+ "It is still running.": "ยังทำงานอยู่"
++ "It is still running.": "ยังทำงานอยู่",
++ "Set an SSH password for root": "ตั้งรหัสผ่าน SSH สำหรับ root",
++ "The password was not set; debugging stays off": "ไม่ได้ตั้งรหัสผ่าน การดีบักยังคงปิดอยู่",
++ "Setting the password...": "กำลังตั้งรหัสผ่าน...",
++ "File transfer restarts: the copy in progress stops": "การถ่ายโอนไฟล์เริ่มใหม่: การคัดลอกที่กำลังทำอยู่จะหยุด",
++ "Log in over SSH with the password or key you set, through the USB cable.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่านสาย USB",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..8becf5ed8b3 100644
+index 858e735ad3e..46e61e6707b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -28113,7 +28167,7 @@ index 858e735ad3e..8becf5ed8b3 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1941,2181 @@
+@@ -1897,5 +1941,2187 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -30294,10 +30348,16 @@ index 858e735ad3e..8becf5ed8b3 100644
 + "Nunchuk tilt back": "Nunchuk eğme (geri)",
 + "Nunchuk tilt left": "Nunchuk eğme (sola)",
 + "Nunchuk tilt right": "Nunchuk eğme (sağa)",
-+ "It is still running.": "Hâlâ çalışıyor."
++ "It is still running.": "Hâlâ çalışıyor.",
++ "Set an SSH password for root": "root için bir SSH parolası belirleyin",
++ "The password was not set; debugging stays off": "Parola belirlenmedi; hata ayıklama kapalı kalıyor",
++ "Setting the password...": "Parola belirleniyor...",
++ "File transfer restarts: the copy in progress stops": "Dosya aktarımı yeniden başlıyor: devam eden kopyalama duruyor",
++ "Log in over SSH with the password or key you set, through the USB cable.": "Belirlediğiniz parola veya anahtarla USB kablosu üzerinden SSH ile oturum açın.",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..8ce3531e3e1 100644
+index cfdda019e0b..519d9f72b74 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -30673,7 +30733,7 @@ index cfdda019e0b..8ce3531e3e1 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1957,2165 @@
+@@ -1913,5 +1957,2171 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -32838,10 +32898,16 @@ index cfdda019e0b..8ce3531e3e1 100644
 + "Nunchuk tilt back": "双节棍倾斜 (后)",
 + "Nunchuk tilt left": "双节棍倾斜 (左)",
 + "Nunchuk tilt right": "双节棍倾斜 (右)",
-+ "It is still running.": "仍在运行。"
++ "It is still running.": "仍在运行。",
++ "Set an SSH password for root": "为 root 设置 SSH 密码",
++ "The password was not set; debugging stays off": "未设置密码；调试保持关闭",
++ "Setting the password...": "正在设置密码...",
++ "File transfer restarts: the copy in progress stops": "文件传输将重新开始：正在进行的复制会停止",
++ "Log in over SSH with the password or key you set, through the USB cable.": "使用您设置的密码或密钥，通过 USB 线缆以 SSH 登录。",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您设置的密码或密钥，在您允许的网络上通过 Wi-Fi 以 SSH 登录。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..fec01a8c920 100644
+index dfca5685285..669d5eeb44e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -33217,7 +33283,7 @@ index dfca5685285..fec01a8c920 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1957,2165 @@
+@@ -1913,5 +1957,2171 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -35382,5 +35448,11 @@ index dfca5685285..fec01a8c920 100644
 + "Nunchuk tilt back": "雙節棍傾斜 (後)",
 + "Nunchuk tilt left": "雙節棍傾斜 (左)",
 + "Nunchuk tilt right": "雙節棍傾斜 (右)",
-+ "It is still running.": "仍在執行。"
++ "It is still running.": "仍在執行。",
++ "Set an SSH password for root": "為 root 設定 SSH 密碼",
++ "The password was not set; debugging stays off": "未設定密碼；偵錯保持關閉",
++ "Setting the password...": "正在設定密碼...",
++ "File transfer restarts: the copy in progress stops": "檔案傳輸將重新開始：進行中的複製會停止",
++ "Log in over SSH with the password or key you set, through the USB cable.": "使用您設定的密碼或金鑰，透過 USB 傳輸線以 SSH 登入。",
++ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。"
  }

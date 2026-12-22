@@ -31,8 +31,9 @@ class FakeUsbIo : public usb::UsbIo {
     explicit FakeUsbIo(FakeServices* svc) : svc_(svc) {}
 
     bool udcExists(const std::string& udc) override { return udcPresent && udc == "fcc00000.usb"; }
-    bool prepare(const usb::Gadget& g, const std::string& model, const std::string& serial, std::string* err) override {
-        prepared = g.udc + " " + model + " " + serial;
+    bool prepare(const usb::Gadget& g, const std::string& model, const std::string& serial, bool debug,
+                 std::string* err) override {
+        prepared = g.udc + " " + model + " " + serial + (debug ? " debug" : "");
         if (!prepareOk) *err = "configfs has no usb_gadget";
         return prepareOk;
     }
@@ -58,6 +59,7 @@ class FakeUsbIo : public usb::UsbIo {
         }
         return releaseResult;
     }
+    void debugLink(bool up) override { calls.push_back(up ? "debuglink up" : "debuglink down"); }
     void pause(Ms ms) override { paused += ms; }
     pid_t liveConnection(const std::string& u) override { return u == "fcc00000.usb" ? live : 0; }
     int watchExit(pid_t) override {
@@ -631,4 +633,52 @@ TEST(UsbModule, ADeviceThatReadsItsUdcBindsFirstAndSeesTheComputerAfter) {
     r.advance(2 * usb::kPollMs);
     EXPECT_EQ(r.svc.spawned.size(), 2u);
     EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+}
+
+// USB Debugging (parity-14): the debug link (the NCM device's address and udhcpd) follows a
+// configured gadget with NCM linked and goes at unplug; sys.thimsy.usb.debug says where it is.
+TEST(UsbModule, TheDebugLinkFollowsAConfiguredGadget) {
+    UsbRig r;
+    r.startModule();
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "off");
+    r.setKey(usb::kDebugKey, "1");
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "waiting");
+    EXPECT_FALSE(r.io->count("debuglink up"));
+    r.connect();
+    // The responder started on a gadget with NCM linked.
+    EXPECT_NE(r.io->prepared.find(" debug"), std::string::npos);
+    EXPECT_TRUE(r.io->count("debuglink up"));
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "up");
+    r.io->calls.clear();
+    r.cable("USB=0\nSDP=0\n");
+    EXPECT_TRUE(r.io->count("debuglink down"));
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "waiting");
+    // Off: no link, whatever the cable does.
+    r.setKey(usb::kDebugKey, "0");
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "off");
+    r.io->calls.clear();
+    r.connect();
+    EXPECT_FALSE(r.io->count("debuglink up"));
+    EXPECT_EQ(r.io->prepared.find(" debug"), std::string::npos);
+}
+
+// The gadget's shape changes with USB Debugging, so a connection that is up ends and a new one
+// starts on the new gadget (unbind, stop, prepare, start, bind), as a responder restart does.
+TEST(UsbModule, TogglingUsbDebuggingWhileConnectedStartsAFreshConnection) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    const pid_t first = r.svc.pids[0];
+    EXPECT_EQ(r.io->prepared.find(" debug"), std::string::npos);
+    r.io->calls.clear();
+    r.setKey(usb::kDebugKey, "1");
+    EXPECT_TRUE(r.io->count("unbind"));
+    EXPECT_TRUE(r.io->count("stop " + std::to_string(first)));
+    ASSERT_GE(r.svc.spawned.size(), 2u);
+    EXPECT_NE(r.io->prepared.find(" debug"), std::string::npos);
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    EXPECT_EQ(r.key(usb::kStateKey), "connected");
+    EXPECT_TRUE(r.io->count("debuglink up"));
+    EXPECT_EQ(r.key(usb::kDebugStateKey), "up");
 }
