@@ -231,6 +231,8 @@ class FakeLauncher : public nanoplat::Launcher {
         }
         std::string error;
         if (!launch(request, &error)) ALOGW("fake launcher: launch by %s not started: %s", trigger, error.c_str());
+        // As the framework and Linux's launcher say it: the home's exit path waits for it (up to 10 s).
+        property_set("sys.gammaos.nano.app_launched", "1");
     }
 
     struct Written {

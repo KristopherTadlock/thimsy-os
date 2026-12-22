@@ -56,6 +56,13 @@ inline void canvasMatrix(const float install[4], float out[4]) {
     out[3] = -install[3];
 }
 
+// Whether a canvas takes that matrix at all: a turn, or a panel flip alone (drmBuildInstallMatrix
+// carries the flips, and the home forces its matrix path for a flip at a 0-degree install). With
+// neither it keeps the identity it has always drawn with, and no matrix path (sDrmGlRotation).
+inline bool takesCanvasMatrix(int deg, bool flipH, bool flipV) {
+    return normalized(deg) != 0 || flipH || flipV;
+}
+
 // A panel flip key's value (persist.gammaos.nano.drm_flip_h/_v): on when it starts with 1, t, T, y
 // or Y, as drmEarlySplash has always read it; anything else (unset included) is off.
 inline bool panelFlipOn(const std::string& value) {

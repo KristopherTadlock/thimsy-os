@@ -308,7 +308,7 @@ drive is another partition and is kept (OQ-RESET, OA-83;
   localtime -> /usr/share/zoneinfo/Etc/UTC   (/etc/localtime links here; Nano rewrites it)
 /storage/.config/retroarch/
 /storage/thimsy/        the card's thimsy/ folder (install.json)
-/storage/emulated/0/
+/storage/emulated/0/Android/   looked at on every boot: Nano starts no game without it
 /storage/self/primary -> /storage/emulated/0
 /storage/.config/ppsspp/ scummvm/ drastic/ flycast/ mupen64plus/
                         yabasanshiro2/ seedlessds/

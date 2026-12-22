@@ -347,3 +347,24 @@ TEST_F(Captured, AlwaysFatalAborts) {
     LOG_ALWAYS_FATAL_IF(false, "not fatal");  // and this process goes on
     LOG_FATAL_IF(false);
 }
+
+// The end of Nano's main: the status given, what was printed written, and no static object destroyed
+// under the threads left behind.
+TEST(Log, EndProcessLeavesTheGlobalsAlone) {
+    std::string err;
+    const int status = runChild(
+            [] {
+                static struct Global {
+                    ~Global() { fputs("destroyed", stderr); }
+                } global;
+                (void)global;
+                static char buf[256];
+                setvbuf(stderr, buf, _IOFBF, sizeof(buf));
+                fputs("the last line", stderr);
+                nanocompat::endProcess(7);
+            },
+            &err);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 7);
+    EXPECT_EQ(err, "the last line");
+}
