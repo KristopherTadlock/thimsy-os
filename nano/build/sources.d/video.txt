@@ -1,0 +1,5 @@
+# The video library's container bounds and the log's stream addresses: header-only (NanoVidContainer.h,
+# NanoLogUrl.h), reached from NanoMenuVideo.cpp, NanoVideo.cpp, NanoHls.cpp and NanoAudio.cpp in [core].
+[test-unit]
+test/unit/NanoLogUrl_test.cpp
+test/unit/NanoVidContainer_test.cpp

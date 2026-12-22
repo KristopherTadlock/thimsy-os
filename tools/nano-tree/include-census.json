@@ -167,6 +167,7 @@
     "nano:NanoAudio.h",
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
+    "nano:NanoLogUrl.h",
     "nano:NanoPlatform.h",
     "nano:NanoTsDescramble.h",
     "shim:compat/include/log/log.h",
@@ -573,6 +574,7 @@
   "NanoHls.cpp": {
    "includes": [
     "nano:NanoHls.h",
+    "nano:NanoLogUrl.h",
     "nano:NanoMediaFetch.h",
     "nano:platform/seams/Http.h",
     "shim:compat/include/android/log.h"
@@ -1745,11 +1747,13 @@
     "nano:NanoHls.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoLogUrl.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoTextWrap.h",
     "nano:NanoTsDescramble.h",
+    "nano:NanoVidContainer.h",
     "nano:NanoVideo.h",
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/android/log.h",
@@ -2233,6 +2237,7 @@
    "includes": [
     "lib:gles:GLES2/gl2ext.h",
     "nano:NanoHls.h",
+    "nano:NanoLogUrl.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
     "shim:compat/include/android/log.h",
@@ -6481,6 +6486,12 @@
     "nano:NanoLocaleCode.h"
    ]
   },
+  "test/unit/NanoLogUrl_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLogUrl.h"
+   ]
+  },
   "test/unit/NanoLowMem_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6880,6 +6891,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoUtf8Case.h"
+   ]
+  },
+  "test/unit/NanoVidContainer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoVidContainer.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoWifiResult_test.cpp": {
@@ -10567,6 +10585,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoLogUrl_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoLowMem_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10934,6 +10958,12 @@
    "needs": {}
   },
   "test/unit/NanoUtf8Case_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoVidContainer_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

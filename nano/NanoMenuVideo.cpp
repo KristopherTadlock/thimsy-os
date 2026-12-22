@@ -18,6 +18,8 @@
 #include "NanoJson.h"
 #include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
+#include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
+#include "NanoLogUrl.h"   // a stream in the log without its login
 
 #include <algorithm>
 #include <cstdint>
@@ -1226,6 +1228,7 @@ std::vector<NanoMenu::VidCue> NanoMenu::vidParseSrt(const std::string& textIn) {
         for (char c : txt) { if (c == '<') intag = true; else if (c == '>') intag = false;
                              else if (!intag) clean += (c == '|' ? '\n' : c); }
         clean = trim(clean);
+        vidbox::cutCueText(clean);
         if (!clean.empty() && end > start) { VidCue cu; cu.t = start; cu.d = end - start; cu.text = clean; cues.push_back(cu); }
     }
     return cues;
@@ -1243,7 +1246,8 @@ void NanoMenu::vidReadEmbeddedCues(const std::string& file, int trackIdx, std::v
         AMediaExtractor_selectTrack(ex, trackIdx);
         std::vector<std::pair<double, std::string>> raw;
         std::vector<uint8_t> buf(8192);
-        for (int guard = 0; guard < 100000; guard++) {
+        size_t held = 0;                               // text kept so far
+        for (int guard = 0; guard < 100000 && held < vidbox::kMaxCueBytes; guard++) {
             ssize_t n = AMediaExtractor_readSampleData(ex, buf.data(), buf.size());
             if (n < 0) break;
             int64_t pts = AMediaExtractor_getSampleTime(ex);
@@ -1255,15 +1259,17 @@ void NanoMenu::vidReadEmbeddedCues(const std::string& file, int trackIdx, std::v
                 else if (len == 0) txt.clear();            // clear-cue sample (gap)
                 else txt.assign((char*)buf.data(), n);     // raw text fallback (subrip-style)
             }
-            raw.push_back({start, txt});
+            vidbox::cutCueText(txt);
+            held += txt.size();
+            raw.push_back({start, std::move(txt)});
             if (!AMediaExtractor_advance(ex)) break;
         }
         for (size_t k = 0; k < raw.size(); k++) {
             if (raw[k].second.empty()) continue;
             double end = (k + 1 < raw.size()) ? raw[k + 1].first : raw[k].first + 3.0;
             if (end <= raw[k].first) end = raw[k].first + 3.0;
-            VidCue c; c.t = raw[k].first; c.d = end - raw[k].first; c.text = raw[k].second;
-            out.push_back(c);
+            VidCue c; c.t = raw[k].first; c.d = end - raw[k].first; c.text = std::move(raw[k].second);
+            out.push_back(std::move(c));
         }
     }
     AMediaExtractor_delete(ex);
@@ -1282,77 +1288,32 @@ namespace {
 // Standalone chapter item the free parsers fill (NanoMenu::VidChapter is private).
 struct ChapItem { double t = 0.0; std::string title; };
 
-static bool vidPreadAll(int fd, int64_t off, void* buf, size_t len) {
-    uint8_t* p = (uint8_t*)buf; size_t got = 0;
-    while (got < len) {
-        ssize_t n = pread(fd, p + got, len - got, off + (int64_t)got);
-        if (n <= 0) return false;
-        got += (size_t)n;
-    }
-    return true;
-}
-static inline uint16_t vidRdU16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
-static inline uint32_t vidRdU32(const uint8_t* p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-}
-static inline uint64_t vidRdU64(const uint8_t* p) {
-    uint64_t v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | p[i]; return v;
-}
-
-// --- MP4/MOV box helpers ---------------------------------------------------
-// Find the first child box of fourcc within [start,end); returns its payload range.
-static bool mp4FindBox(int fd, int64_t start, int64_t end, const char* fourcc,
-                       int64_t& payOff, int64_t& payLen) {
-    int64_t o = start;
-    while (o + 8 <= end) {
-        uint8_t hdr[16];
-        if (!vidPreadAll(fd, o, hdr, 8)) return false;
-        uint64_t sz = vidRdU32(hdr); int hdrLen = 8;
-        if (sz == 1) { if (!vidPreadAll(fd, o + 8, hdr + 8, 8)) return false; sz = vidRdU64(hdr + 8); hdrLen = 16; }
-        else if (sz == 0) sz = (uint64_t)(end - o);
-        if (sz < (uint64_t)hdrLen || o + (int64_t)sz > end) break;
-        if (!memcmp(hdr + 4, fourcc, 4)) { payOff = o + hdrLen; payLen = (int64_t)sz - hdrLen; return true; }
-        o += (int64_t)sz;
-    }
-    return false;
-}
-// Collect the payload ranges of every child box of fourcc within [start,end).
-static void mp4EachBox(int fd, int64_t start, int64_t end, const char* fourcc,
-                       std::vector<std::pair<int64_t, int64_t>>& out) {
-    int64_t o = start;
-    while (o + 8 <= end) {
-        uint8_t hdr[16];
-        if (!vidPreadAll(fd, o, hdr, 8)) return;
-        uint64_t sz = vidRdU32(hdr); int hdrLen = 8;
-        if (sz == 1) { if (!vidPreadAll(fd, o + 8, hdr + 8, 8)) return; sz = vidRdU64(hdr + 8); hdrLen = 16; }
-        else if (sz == 0) sz = (uint64_t)(end - o);
-        if (sz < (uint64_t)hdrLen || o + (int64_t)sz > end) return;
-        if (!memcmp(hdr + 4, fourcc, 4)) out.push_back({o + hdrLen, (int64_t)sz - hdrLen});
-        o += (int64_t)sz;
-    }
-}
+// The reads, the box walk and the bounds are NanoVidContainer.h's (vidbox), host-tested.
+using vidbox::rdU16;
+using vidbox::rdU32;
+using vidbox::rdU64;
 
 // Read the QuickTime chapter text track (sample text = U16-BE length + UTF-8),
 // times from stts/mdhd, sample file offsets from stsc/stco|co64/stsz.
-static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd,
+static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd, int64_t fsize,
                             std::vector<ChapItem>& out) {
     std::vector<std::pair<int64_t, int64_t>> traks;
-    mp4EachBox(fd, moovOff, moovEnd, "trak", traks);
+    vidbox::eachBox(fd, moovOff, moovEnd, "trak", vidbox::kMaxTraks, traks);
     if (traks.empty()) return false;
     std::vector<uint32_t> trackIds(traks.size(), 0);
     std::vector<uint32_t> chapIds;
     for (size_t i = 0; i < traks.size(); i++) {
         int64_t tOff = traks[i].first, tEnd = tOff + traks[i].second, off, len;
-        if (mp4FindBox(fd, tOff, tEnd, "tkhd", off, len) && len >= 24) {
+        if (vidbox::findBox(fd, tOff, tEnd, "tkhd", off, len) && len >= 24) {
             uint8_t b[24];
-            if (vidPreadAll(fd, off, b, 24)) trackIds[i] = (b[0] == 1) ? vidRdU32(b + 20) : vidRdU32(b + 12);
+            if (vidbox::readAt(fd, off, b, 24)) trackIds[i] = (b[0] == 1) ? rdU32(b + 20) : rdU32(b + 12);
         }
         int64_t trefOff, trefLen;
-        if (mp4FindBox(fd, tOff, tEnd, "tref", trefOff, trefLen)) {
+        if (vidbox::findBox(fd, tOff, tEnd, "tref", trefOff, trefLen)) {
             int64_t chapOff, chapLen;
-            if (mp4FindBox(fd, trefOff, trefOff + trefLen, "chap", chapOff, chapLen)) {
-                for (int64_t k = 0; k + 4 <= chapLen; k += 4) {
-                    uint8_t b[4]; if (vidPreadAll(fd, chapOff + k, b, 4)) chapIds.push_back(vidRdU32(b));
+            if (vidbox::findBox(fd, trefOff, trefOff + trefLen, "chap", chapOff, chapLen)) {
+                for (int64_t k = 0; k + 4 <= chapLen && chapIds.size() < vidbox::kMaxTraks; k += 4) {
+                    uint8_t b[4]; if (vidbox::readAt(fd, chapOff + k, b, 4)) chapIds.push_back(rdU32(b));
                 }
             }
         }
@@ -1365,81 +1326,68 @@ static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd,
     if (chapTrak < 0) return false;
 
     int64_t tOff = traks[chapTrak].first, tEnd = tOff + traks[chapTrak].second;
-    int64_t mdiaOff, mdiaLen; if (!mp4FindBox(fd, tOff, tEnd, "mdia", mdiaOff, mdiaLen)) return false;
+    int64_t mdiaOff, mdiaLen; if (!vidbox::findBox(fd, tOff, tEnd, "mdia", mdiaOff, mdiaLen)) return false;
     int64_t mdiaEnd = mdiaOff + mdiaLen;
     uint32_t timescale = 1000;
     int64_t mdhdOff, mdhdLen;
-    if (mp4FindBox(fd, mdiaOff, mdiaEnd, "mdhd", mdhdOff, mdhdLen)) {
-        uint8_t b[24]; if (vidPreadAll(fd, mdhdOff, b, 24)) timescale = (b[0] == 1) ? vidRdU32(b + 20) : vidRdU32(b + 12);
+    if (vidbox::findBox(fd, mdiaOff, mdiaEnd, "mdhd", mdhdOff, mdhdLen)) {
+        uint8_t b[24]; if (vidbox::readAt(fd, mdhdOff, b, 24)) timescale = (b[0] == 1) ? rdU32(b + 20) : rdU32(b + 12);
     }
     if (timescale == 0) timescale = 1000;
-    int64_t minfOff, minfLen; if (!mp4FindBox(fd, mdiaOff, mdiaEnd, "minf", minfOff, minfLen)) return false;
-    int64_t stblOff, stblLen; if (!mp4FindBox(fd, minfOff, minfOff + minfLen, "stbl", stblOff, stblLen)) return false;
+    int64_t minfOff, minfLen; if (!vidbox::findBox(fd, mdiaOff, mdiaEnd, "minf", minfOff, minfLen)) return false;
+    int64_t stblOff, stblLen; if (!vidbox::findBox(fd, minfOff, minfOff + minfLen, "stbl", stblOff, stblLen)) return false;
     int64_t stblEnd = stblOff + stblLen;
 
     std::vector<double> times;
     int64_t off, len;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stts", off, len)) {
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stts", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) {
-            uint32_t n = vidRdU32(hb + 4); uint64_t cum = 0;
-            for (uint32_t e = 0; e < n && e < 100000; e++) {
-                uint8_t eb[8]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 8, eb, 8)) break;
-                uint32_t cnt = vidRdU32(eb), delta = vidRdU32(eb + 4);
-                for (uint32_t s = 0; s < cnt && times.size() < 100000; s++) { times.push_back((double)cum / timescale); cum += delta; }
+        if (vidbox::readAt(fd, off, hb, 8)) {
+            const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 8); uint64_t cum = 0;
+            for (uint32_t e = 0; e < n; e++) {
+                uint8_t eb[8]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 8, eb, 8)) break;
+                uint32_t cnt = rdU32(eb), delta = rdU32(eb + 4);
+                for (uint32_t s = 0; s < cnt && times.size() < vidbox::kMaxTableEntries; s++) { times.push_back((double)cum / timescale); cum += delta; }
             }
         }
     }
     std::vector<uint32_t> sizes;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stsz", off, len)) {
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stsz", off, len)) {
         uint8_t hb[12];
-        if (vidPreadAll(fd, off, hb, 12)) {
-            uint32_t uniform = vidRdU32(hb + 4), cnt = vidRdU32(hb + 8);
-            if (uniform != 0) { for (uint32_t s = 0; s < cnt && s < 100000; s++) sizes.push_back(uniform); }
-            else for (uint32_t s = 0; s < cnt && s < 100000; s++) {
-                uint8_t sb[4]; if (!vidPreadAll(fd, off + 12 + (int64_t)s * 4, sb, 4)) break; sizes.push_back(vidRdU32(sb));
+        if (vidbox::readAt(fd, off, hb, 12)) {
+            uint32_t uniform = rdU32(hb + 4), cnt = rdU32(hb + 8);
+            if (uniform != 0) { for (uint32_t s = 0; s < cnt && s < vidbox::kMaxTableEntries; s++) sizes.push_back(uniform); }
+            else for (uint32_t s = 0, n = vidbox::tableEntries(cnt, len, 12, 4); s < n; s++) {
+                uint8_t sb[4]; if (!vidbox::readAt(fd, off + 12 + (int64_t)s * 4, sb, 4)) break; sizes.push_back(rdU32(sb));
             }
         }
     }
     std::vector<uint64_t> chunkOff;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stco", off, len)) {
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stco", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) { uint32_t n = vidRdU32(hb + 4);
-            for (uint32_t e = 0; e < n && e < 100000; e++) { uint8_t eb[4]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 4, eb, 4)) break; chunkOff.push_back(vidRdU32(eb)); } }
-    } else if (mp4FindBox(fd, stblOff, stblEnd, "co64", off, len)) {
+        if (vidbox::readAt(fd, off, hb, 8)) { const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 4);
+            for (uint32_t e = 0; e < n; e++) { uint8_t eb[4]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 4, eb, 4)) break; chunkOff.push_back(rdU32(eb)); } }
+    } else if (vidbox::findBox(fd, stblOff, stblEnd, "co64", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) { uint32_t n = vidRdU32(hb + 4);
-            for (uint32_t e = 0; e < n && e < 100000; e++) { uint8_t eb[8]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 8, eb, 8)) break; chunkOff.push_back(vidRdU64(eb)); } }
+        if (vidbox::readAt(fd, off, hb, 8)) { const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 8);
+            for (uint32_t e = 0; e < n; e++) { uint8_t eb[8]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 8, eb, 8)) break; chunkOff.push_back(rdU64(eb)); } }
     }
-    struct Stsc { uint32_t first, spc; };
-    std::vector<Stsc> stsc;
-    if (mp4FindBox(fd, stblOff, stblEnd, "stsc", off, len)) {
+    std::vector<vidbox::ChunkRun> stsc;
+    if (vidbox::findBox(fd, stblOff, stblEnd, "stsc", off, len)) {
         uint8_t hb[8];
-        if (vidPreadAll(fd, off, hb, 8)) { uint32_t n = vidRdU32(hb + 4);
-            for (uint32_t e = 0; e < n && e < 100000; e++) { uint8_t eb[12]; if (!vidPreadAll(fd, off + 8 + (int64_t)e * 12, eb, 12)) break; stsc.push_back({vidRdU32(eb), vidRdU32(eb + 4)}); } }
+        if (vidbox::readAt(fd, off, hb, 8)) { const uint32_t n = vidbox::tableEntries(rdU32(hb + 4), len, 8, 12);
+            for (uint32_t e = 0; e < n; e++) { uint8_t eb[12]; if (!vidbox::readAt(fd, off + 8 + (int64_t)e * 12, eb, 12)) break; stsc.push_back({rdU32(eb), rdU32(eb + 4)}); } }
     }
-    // Resolve each sample's absolute file offset.
-    std::vector<int64_t> sampleOff;
-    if (!chunkOff.empty() && !stsc.empty() && !sizes.empty()) {
-        size_t si = 0;
-        for (size_t ci = 0; ci < chunkOff.size() && si < sizes.size(); ci++) {
-            uint32_t spc = stsc.back().spc;
-            for (size_t e = 0; e < stsc.size(); e++) {
-                uint32_t fc = stsc[e].first, nextfc = (e + 1 < stsc.size()) ? stsc[e + 1].first : 0xffffffffu;
-                if ((uint32_t)(ci + 1) >= fc && (uint32_t)(ci + 1) < nextfc) { spc = stsc[e].spc; break; }
-            }
-            int64_t o = (int64_t)chunkOff[ci];
-            for (uint32_t s = 0; s < spc && si < sizes.size(); s++) { sampleOff.push_back(o); o += sizes[si]; si++; }
-        }
-    }
+    // Each sample's place in the file.
+    const std::vector<int64_t> sampleOff = vidbox::sampleOffsets(chunkOff, stsc, sizes, fsize);
     size_t ns = sampleOff.size();
     if (times.size() < ns) ns = times.size();
     if (sizes.size() < ns) ns = sizes.size();
-    for (size_t s = 0; s < ns; s++) {
-        uint32_t sz = sizes[s]; if (sz < 2 || sz > 4096) continue;
+    for (size_t s = 0; s < ns && out.size() < vidbox::kMaxChapters; s++) {   // in time order already
+        uint32_t sz = sizes[s]; if (sz < 2 || sz > 4096 || sampleOff[s] < 0) continue;
         std::vector<uint8_t> buf(sz);
-        if (!vidPreadAll(fd, sampleOff[s], buf.data(), sz)) continue;
-        uint32_t tl = vidRdU16(buf.data()); if (tl > sz - 2) tl = sz - 2;
+        if (!vidbox::readAt(fd, sampleOff[s], buf.data(), sz)) continue;
+        uint32_t tl = rdU16(buf.data()); if (tl > sz - 2) tl = sz - 2;
         std::string title((char*)buf.data() + 2, tl);
         // QuickTime text samples are UTF-8 (ffmpeg/Handbrake); honour a UTF-16-BE BOM if present.
         if (tl >= 2 && (uint8_t)title[0] == 0xFE && (uint8_t)title[1] == 0xFF) {
@@ -1463,17 +1411,17 @@ static bool mp4ChapterTrack(int fd, int64_t moovOff, int64_t moovEnd,
 // then per chapter: u64 start (100ns units) + u8 title-len + UTF-8 title.
 static bool mp4Chpl(int fd, int64_t moovOff, int64_t moovEnd, std::vector<ChapItem>& out) {
     int64_t udtaOff, udtaLen;
-    if (!mp4FindBox(fd, moovOff, moovEnd, "udta", udtaOff, udtaLen)) return false;
+    if (!vidbox::findBox(fd, moovOff, moovEnd, "udta", udtaOff, udtaLen)) return false;
     int64_t chplOff, chplLen;
-    if (!mp4FindBox(fd, udtaOff, udtaOff + udtaLen, "chpl", chplOff, chplLen) || chplLen < 9) return false;
-    uint8_t hb[9]; if (!vidPreadAll(fd, chplOff, hb, 9)) return false;
+    if (!vidbox::findBox(fd, udtaOff, udtaOff + udtaLen, "chpl", chplOff, chplLen) || chplLen < 9) return false;
+    uint8_t hb[9]; if (!vidbox::readAt(fd, chplOff, hb, 9)) return false;
     int count = hb[8];
     int64_t p = chplOff + 9, end = chplOff + chplLen;
     for (int i = 0; i < count && p + 9 <= end; i++) {
-        uint8_t eb[9]; if (!vidPreadAll(fd, p, eb, 9)) break;
-        uint64_t start100ns = vidRdU64(eb); int len2 = eb[8]; p += 9;
+        uint8_t eb[9]; if (!vidbox::readAt(fd, p, eb, 9)) break;
+        uint64_t start100ns = rdU64(eb); int len2 = eb[8]; p += 9;
         std::string title;
-        if (len2 > 0 && p + len2 <= end) { std::vector<uint8_t> tb(len2); if (vidPreadAll(fd, p, tb.data(), len2)) title.assign((char*)tb.data(), len2); }
+        if (len2 > 0 && p + len2 <= end) { std::vector<uint8_t> tb(len2); if (vidbox::readAt(fd, p, tb.data(), len2)) title.assign((char*)tb.data(), len2); }
         p += len2;
         ChapItem ch; ch.t = (double)start100ns / 1e7; ch.title = title; out.push_back(ch);
     }
@@ -1482,9 +1430,9 @@ static bool mp4Chpl(int fd, int64_t moovOff, int64_t moovEnd, std::vector<ChapIt
 
 static bool vidParseMp4Chapters(int fd, int64_t fsize, std::vector<ChapItem>& out) {
     int64_t moovOff, moovLen;
-    if (!mp4FindBox(fd, 0, fsize, "moov", moovOff, moovLen)) return false;
+    if (!vidbox::findBox(fd, 0, fsize, "moov", moovOff, moovLen)) return false;
     int64_t moovEnd = moovOff + moovLen;
-    if (mp4ChapterTrack(fd, moovOff, moovEnd, out)) return true;   // QuickTime chapter track
+    if (mp4ChapterTrack(fd, moovOff, moovEnd, fsize, out)) return true;   // QuickTime chapter track
     out.clear();
     return mp4Chpl(fd, moovOff, moovEnd, out);                     // Nero chpl fallback
 }
@@ -1495,11 +1443,11 @@ static bool vidParseMp4Chapters(int fd, int64_t fsize, std::vector<ChapItem>& ou
 static int64_t ebmlVint(int fd, int64_t& pos, int64_t end, bool keepMarker, bool* unknownSize = nullptr) {
     if (unknownSize) *unknownSize = false;
     if (pos >= end) return -1;
-    uint8_t first; if (!vidPreadAll(fd, pos, &first, 1)) return -1;
+    uint8_t first; if (!vidbox::readAt(fd, pos, &first, 1)) return -1;
     int len = 0; uint8_t mask = 0x80;
     for (len = 1; len <= 8; len++) { if (first & mask) break; mask >>= 1; }
     if (len > 8 || pos + len > end) return -1;
-    uint8_t b[8]; if (!vidPreadAll(fd, pos, b, len)) return -1;
+    uint8_t b[8]; if (!vidbox::readAt(fd, pos, b, len)) return -1;
     pos += len;
     uint64_t v = keepMarker ? b[0] : (uint64_t)(b[0] & (mask - 1));
     bool allOnes = (uint64_t)(b[0] & (mask - 1)) == (uint64_t)(mask - 1);
@@ -1513,7 +1461,7 @@ static int64_t ebmlVint(int fd, int64_t& pos, int64_t end, bool keepMarker, bool
 static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<ChapItem>& out, int depth) {
     if (depth > 8) return;
     int64_t pos = start;
-    while (pos < end) {
+    while (pos < end && out.size() < vidbox::kMaxChapterItems) {
         int64_t id = ebmlVint(fd, pos, end, true);
         if (id < 0) break;
         bool unk = false;
@@ -1535,7 +1483,7 @@ static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<
                 if (cid == 0x91) {                // ChapterTimeStart (ns)
                     int n = (int)(ce - cs); if (n > 8) n = 8;
                     uint8_t bb[8]; uint64_t v = 0;
-                    if (n > 0 && vidPreadAll(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; t = (double)v / 1e9; }
+                    if (n > 0 && vidbox::readAt(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; t = (double)v / 1e9; }
                 } else if (cid == 0x80) {         // ChapterDisplay
                     int64_t q = cs;
                     while (q < ce) {
@@ -1546,7 +1494,7 @@ static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<
                         int64_t ds = q, de = q + dsz; if (de > ce || de < ds) de = ce;
                         if (did == 0x85 && dsz > 0 && dsz < 4096 && title.empty()) {   // ChapterString UTF-8
                             std::vector<uint8_t> tb(dsz);
-                            if (vidPreadAll(fd, ds, tb.data(), dsz)) title.assign((char*)tb.data(), dsz);
+                            if (vidbox::readAt(fd, ds, tb.data(), dsz)) title.assign((char*)tb.data(), dsz);
                         }
                         q = de;
                     }
@@ -1577,8 +1525,9 @@ static std::string mkvSubToText(const std::string& in, bool isAss) {
         for (; i < s.size() && commas < 8; i++) if (s[i] == ',') commas++;
         s = (commas == 8) ? s.substr(i) : s;   // Text field only (else keep whole - malformed)
         std::string o; o.reserve(s.size());
+        bool closes = true;                    // a '}' may still follow (looked for once when none does)
         for (size_t k = 0; k < s.size(); k++) {
-            if (s[k] == '{') { size_t e = s.find('}', k); if (e != std::string::npos) { k = e; continue; } }
+            if (closes && s[k] == '{') { size_t e = s.find('}', k); if (e != std::string::npos) { k = e; continue; } closes = false; }
             if (s[k] == '\\' && k + 1 < s.size() && (s[k+1] == 'N' || s[k+1] == 'n')) { o += '\n'; k++; continue; }
             if (s[k] == '\\' && k + 1 < s.size() && s[k+1] == 'h') { o += ' '; k++; continue; }  // hard space
             o += s[k];
@@ -1586,8 +1535,9 @@ static std::string mkvSubToText(const std::string& in, bool isAss) {
         s.swap(o);
     } else {
         std::string o; o.reserve(s.size());
+        bool closes = true;
         for (size_t k = 0; k < s.size(); k++) {
-            if (s[k] == '<') { size_t e = s.find('>', k); if (e != std::string::npos) { k = e; continue; } }  // <i>/<b>
+            if (closes && s[k] == '<') { size_t e = s.find('>', k); if (e != std::string::npos) { k = e; continue; } closes = false; }  // <i>/<b>
             if (s[k] == '\r') continue;
             o += s[k];
         }
@@ -1676,12 +1626,12 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
                 int64_t csz = ebmlVint(fd, p, dEnd, false); if (csz < 0) break;
                 int64_t cs = p, ce = p + csz; if (ce > dEnd) ce = dEnd;
                 if (cid == 0x2AD7B1) { int n = (int)(ce - cs); if (n > 8) n = 8; uint8_t bb[8]; uint64_t v = 0;
-                                       if (n > 0 && vidPreadAll(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; if (v) tcScale = (int64_t)v; } }
+                                       if (n > 0 && vidbox::readAt(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; if (v) tcScale = (int64_t)v; } }
                 p = ce;
             }
         } else if (id == 0x1654AE6B) {                  // Tracks -> TrackEntry(s)
             int64_t p = dStart;
-            while (p < dEnd) {
+            while (p < dEnd && subs.size() < vidbox::kMaxSubTracks) {
                 int64_t cid = ebmlVint(fd, p, dEnd, true); if (cid < 0) break;
                 int64_t csz = ebmlVint(fd, p, dEnd, false); if (csz < 0) break;
                 int64_t cs = p, ce = p + csz; if (ce > dEnd) ce = dEnd;
@@ -1692,12 +1642,12 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
                         int64_t eid = ebmlVint(fd, q, ce, true); if (eid < 0) break;
                         int64_t esz = ebmlVint(fd, q, ce, false); if (esz < 0) break;
                         int64_t es = q, ee = q + esz; if (ee > ce) ee = ce;
-                        if (eid == 0xD7) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidPreadAll(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } t.num = (int)v; }
-                        else if (eid == 0x83) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidPreadAll(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } type = (int)v; }
-                        else if (eid == 0x86 && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.codec.assign((char*)cb.data(), esz); }
-                        else if (eid == 0x536E && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.name.assign((char*)cb.data(), esz); }
-                        else if (eid == 0x22B59C && esz > 0 && esz < 32) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.lang.assign((char*)cb.data(), esz); }
-                        else if (eid == 0x63A2 && esz > 0 && esz < 131072) { std::vector<uint8_t> cb(esz); if (vidPreadAll(fd, es, cb.data(), esz)) t.codecPrivate.assign((char*)cb.data(), esz); }   // CodecPrivate (ASS [V4+ Styles] header), cap 128KB
+                        if (eid == 0xD7) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidbox::readAt(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } t.num = (int)v; }
+                        else if (eid == 0x83) { uint8_t bb[8]; int nn = (int)(ee - es); if (nn > 8) nn = 8; uint64_t v = 0; if (nn > 0 && vidbox::readAt(fd, es, bb, nn)) { for (int i = 0; i < nn; i++) v = (v << 8) | bb[i]; } type = (int)v; }
+                        else if (eid == 0x86 && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.codec.assign((char*)cb.data(), esz); }
+                        else if (eid == 0x536E && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.name.assign((char*)cb.data(), esz); }
+                        else if (eid == 0x22B59C && esz > 0 && esz < 32) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.lang.assign((char*)cb.data(), esz); }
+                        else if (eid == 0x63A2 && esz > 0 && esz < 131072) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.codecPrivate.assign((char*)cb.data(), esz); }   // CodecPrivate (ASS [V4+ Styles] header), cap 128KB
                         q = ee;
                     }
                     if (type == 0x11 && !t.codec.empty()) subs.push_back(std::move(t));   // 0x11 = subtitle
@@ -1716,34 +1666,39 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
 // the track number and, only on a match, read the tiny subtitle text. This is the difference between
 // reading ~all of a multi-GB file (buffering whole clusters) and reading only headers + sub payloads.
 static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tcScale,
-                                int wantTrack, bool isAss, std::vector<MkvRawCue>& raw) {
+                                int wantTrack, bool isAss, std::vector<MkvRawCue>& raw, size_t& held) {
     int64_t clusterTC = 0;
+    auto full = [&]() { return raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes; };
     auto emitBlock = [&](int64_t bStart, int64_t bEnd, int64_t durTicks) {
         if (bEnd - bStart < 4) return;
         int64_t p = bStart;
         int64_t trk = ebmlVint(fd, p, bEnd, false);      // block track number (vint, marker stripped)
         if (trk != wantTrack) return;                    // not our track -> payload never read
-        uint8_t hdr[3]; if (!vidPreadAll(fd, p, hdr, 3)) return;
+        uint8_t hdr[3]; if (!vidbox::readAt(fd, p, hdr, 3)) return;
         int16_t rel = (int16_t)((hdr[0] << 8) | hdr[1]); uint8_t flags = hdr[2]; p += 3;
         if (flags & 0x06) return;                        // laced subtitle block (rare) -> skip
         int64_t textLen = bEnd - p;
-        if (textLen <= 0 || textLen > 4ll * 1024 * 1024) return;
+        if (textLen <= 0 || textLen > vidbox::kMaxCueRaw) return;
         std::string txt((size_t)textLen, '\0');
-        if (!vidPreadAll(fd, p, (uint8_t*)&txt[0], textLen)) return;
+        if (!vidbox::readAt(fd, p, (uint8_t*)&txt[0], textLen)) return;
         std::string disp = mkvSubToText(txt, isAss);
         if (disp.empty() && !isAss) return;              // ASS: keep (may be pure tags/positioned)
-        int64_t startNs = (clusterTC + rel) * tcScale;
-        int64_t durNs = (durTicks >= 0) ? durTicks * tcScale : -1;
-        raw.push_back({ startNs, durNs, disp, isAss ? txt : std::string() });
+        vidbox::cutCueText(disp);
+        const int64_t startNs = vidbox::ticksToNs(clusterTC, rel, tcScale);
+        if (startNs < 0) return;                         // a time that does not fit
+        const int64_t durNs = (durTicks >= 0) ? vidbox::ticksToNs(durTicks, 0, tcScale) : -1;
+        if (!isAss) txt.clear();
+        held += disp.size() + txt.size();
+        raw.push_back({ startNs, durNs, std::move(disp), std::move(txt) });
     };
     int64_t pos = cStart;
-    while (pos < cEnd) {
+    while (pos < cEnd && !full()) {
         int64_t id = ebmlVint(fd, pos, cEnd, true); if (id < 0) break;
         bool unk = false; int64_t sz = ebmlVint(fd, pos, cEnd, false, &unk); if (sz < 0) break;
         int64_t dStart = pos, dEnd = unk ? cEnd : pos + sz; if (dEnd > cEnd || dEnd < dStart) dEnd = cEnd;
         if (id == 0xE7) {                                // Timecode (cluster base, ticks)
             int n = (int)(dEnd - dStart); if (n > 8) n = 8; uint8_t bb[8]; int64_t v = 0;
-            if (n > 0 && vidPreadAll(fd, dStart, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; clusterTC = v; }
+            if (n > 0 && vidbox::readAt(fd, dStart, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; clusterTC = v; }
         } else if (id == 0xA3) {                         // SimpleBlock
             emitBlock(dStart, dEnd, -1);
         } else if (id == 0xA0) {                         // BlockGroup: Block (0xA1) + BlockDuration (0x9B)
@@ -1753,7 +1708,7 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
                 int64_t csz = ebmlVint(fd, p, dEnd, false); if (csz < 0) break;
                 int64_t cs = p, ce = p + csz; if (ce > dEnd) ce = dEnd;
                 if (cid == 0xA1) { blkS = cs; blkE = ce; }
-                else if (cid == 0x9B) { int n = (int)(ce - cs); if (n > 8) n = 8; uint8_t bb[8]; int64_t v = 0; if (n > 0 && vidPreadAll(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; durTicks = v; } }
+                else if (cid == 0x9B) { int n = (int)(ce - cs); if (n > 8) n = 8; uint8_t bb[8]; int64_t v = 0; if (n > 0 && vidbox::readAt(fd, cs, bb, n)) { for (int i = 0; i < n; i++) v = (v << 8) | bb[i]; durTicks = v; } }
                 p = ce;
             }
             if (blkS >= 0) emitBlock(blkS, blkE, durTicks);
@@ -1768,14 +1723,15 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
 static void mkvReadSubCues(int fd, int64_t segStart, int64_t segEnd, int64_t tcScale, int trackNum,
                            bool isAss, std::vector<MkvRawCue>& raw) {
     int64_t pos = segStart;
+    size_t held = 0;                                     // text kept so far
     for (int guard = 0; guard < 500000 && pos + 4 < segEnd; guard++) {
         int64_t id = ebmlVint(fd, pos, segEnd, true); if (id < 0) break;
         bool unk = false; int64_t size = ebmlVint(fd, pos, segEnd, false, &unk); if (size < 0) break;
         int64_t dStart = pos, dEnd = unk ? segEnd : pos + size; if (dEnd > segEnd || dEnd < dStart) dEnd = segEnd;
         if (id == 0x1F43B675)                            // Cluster: pread-walk, skip non-sub payloads
-            mkvParseClusterFast(fd, dStart, dEnd, tcScale, trackNum, isAss, raw);
+            mkvParseClusterFast(fd, dStart, dEnd, tcScale, trackNum, isAss, raw, held);
         pos = dEnd;
-        if (raw.size() > 50000) break;
+        if (raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes) break;
     }
     std::sort(raw.begin(), raw.end(), [](const MkvRawCue& a, const MkvRawCue& b) { return a.startNs < b.startNs; });
 }
@@ -1826,7 +1782,7 @@ void NanoMenu::vidParseChapters(const std::string& file) {
     int64_t fsize = st.st_size;
     std::vector<ChapItem> tmp;
     uint8_t magic[8];
-    if (vidPreadAll(fd, 0, magic, 8)) {
+    if (vidbox::readAt(fd, 0, magic, 8)) {
         if (magic[0] == 0x1A && magic[1] == 0x45 && magic[2] == 0xDF && magic[3] == 0xA3)
             vidParseMkvChapters(fd, fsize, tmp);     // Matroska / WebM
         else
@@ -1834,7 +1790,7 @@ void NanoMenu::vidParseChapters(const std::string& file) {
     }
     ::close(fd);
     std::sort(tmp.begin(), tmp.end(), [](const ChapItem& a, const ChapItem& b) { return a.t < b.t; });
-    if (tmp.size() > 200) tmp.resize(200);
+    if (tmp.size() > vidbox::kMaxChapters) tmp.resize(vidbox::kMaxChapters);
     for (const ChapItem& c : tmp) { VidChapter v; v.t = c.t; v.title = c.title; mVidChapters.push_back(v); }
     VLOGI("NanoMenu: vidParseChapters %s -> %zu chapters", file.c_str(), mVidChapters.size());
 }
@@ -1849,7 +1805,7 @@ void NanoMenu::vidReadMkvEmbeddedSubs(const std::string& file) {
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size <= 16) { ::close(fd); return; }
     uint8_t magic[4];
-    if (!vidPreadAll(fd, 0, magic, 4) ||
+    if (!vidbox::readAt(fd, 0, magic, 4) ||
         !(magic[0] == 0x1A && magic[1] == 0x45 && magic[2] == 0xDF && magic[3] == 0xA3)) { ::close(fd); return; }
     int64_t tcScale = 1000000, segStart = -1, segEnd = st.st_size;
     std::vector<MkvSubTrk> subs;
@@ -1906,8 +1862,8 @@ void NanoMenu::parseAssHeader(const std::string& cp, const std::string& codecId,
         std::string keyL = lower(assTrim(line.substr(0, colon)));
         std::string val = assTrim(line.substr(colon + 1));
         if (sect == INFO) {
-            if (keyL == "playresx") { int v = atoi(val.c_str()); if (v > 0) out.assPlayResX = v; }
-            else if (keyL == "playresy") { int v = atoi(val.c_str()); if (v > 0) out.assPlayResY = v; }
+            if (keyL == "playresx") { int v = vidbox::styleInt(val, 0, 32768); if (v > 0) out.assPlayResX = v; }
+            else if (keyL == "playresy") { int v = vidbox::styleInt(val, 0, 32768); if (v > 0) out.assPlayResY = v; }
             else if (keyL == "wrapstyle") { out.assWrapStyle = atoi(val.c_str()); }
             else if (keyL == "scaledborderandshadow") { out.assScaledBorder = (lower(val).find("yes") != std::string::npos); }
         } else if (sect == STYLES) {
@@ -1926,7 +1882,7 @@ void NanoMenu::parseAssHeader(const std::string& cp, const std::string& codecId,
                 st.name = get("name");
                 if (st.name.empty()) continue;
                 std::string v;
-                if (!(v = get("fontsize")).empty()) st.fontSizePx = (float)atof(v.c_str());
+                if (!(v = get("fontsize")).empty()) st.fontSizePx = vidbox::styleFloat(v, 0.0f, 4096.0f);
                 std::string pc = get("primarycolour"); if (pc.empty()) pc = get("primarycolor");
                 if (!pc.empty()) parseAssColor(pc, st.pr, st.pg, st.pb, st.pa);
                 std::string oc = get("outlinecolour");
@@ -1936,15 +1892,15 @@ void NanoMenu::parseAssHeader(const std::string& cp, const std::string& codecId,
                 if (!oc.empty()) parseAssColor(oc, st.ro, st.go, st.bo, st.ao);
                 if (!(v = get("bold")).empty()) st.bold = (atoi(v.c_str()) != 0);
                 if (!(v = get("italic")).empty()) st.italic = (atoi(v.c_str()) != 0);
-                if (!(v = get("outline")).empty()) st.outlinePx = (float)atof(v.c_str());
+                if (!(v = get("outline")).empty()) st.outlinePx = vidbox::styleFloat(v, 0.0f, 4096.0f);
                 if (!(v = get("alignment")).empty()) {
                     int a = atoi(v.c_str());
                     if (ssaGlobal || sectV4Legacy) a = ssaToNumpad(a);
                     st.alignment = (a >= 1 && a <= 9) ? a : 2;
                 }
-                if (!(v = get("marginl")).empty()) st.marginL = atoi(v.c_str());
-                if (!(v = get("marginr")).empty()) st.marginR = atoi(v.c_str());
-                if (!(v = get("marginv")).empty()) st.marginV = atoi(v.c_str());
+                if (!(v = get("marginl")).empty()) st.marginL = vidbox::styleInt(v, -32768, 32768);
+                if (!(v = get("marginr")).empty()) st.marginR = vidbox::styleInt(v, -32768, 32768);
+                if (!(v = get("marginv")).empty()) st.marginV = vidbox::styleInt(v, -32768, 32768);
                 out.assStyles[st.name] = st;
             }
         }
@@ -1964,7 +1920,8 @@ void NanoMenu::parseAssEvent(const std::string& raw, const std::map<std::string,
     c.order = !f[0].empty() ? atoi(f[0].c_str()) : fileOrder;
     c.layer = atoi(f[1].c_str());
     std::string styleName = assTrim(f[2]);
-    int eML = atoi(f[4].c_str()), eMR = atoi(f[5].c_str()), eMV = atoi(f[6].c_str());
+    const int eML = vidbox::styleInt(f[4], -32768, 32768), eMR = vidbox::styleInt(f[5], -32768, 32768),
+              eMV = vidbox::styleInt(f[6], -32768, 32768);
     AssStyle st;                                         // base style: exact -> Default -> first -> hard default
     { auto it = styles.find(styleName);
       if (it == styles.end()) it = styles.find("Default");
@@ -2019,10 +1976,14 @@ void NanoMenu::parseAssEvent(const std::string& raw, const std::map<std::string,
             }
             else if (name == "an") { int a = atoi(arg.c_str()); if (a >= 1 && a <= 9) c.alignment = a; }
             else if (name == "a")  { c.alignment = ssaToNumpad(atoi(arg.c_str())); }
-            else if (name == "pos" || name == "move") { float x = 0, y = 0; std::string in = inside();
-                                                        if (sscanf(in.c_str(), "%f,%f", &x, &y) == 2) { c.hasPos = true; c.posX = x; c.posY = y; } }
-            else if (name == "fs")  { float v = (float)atof(arg.c_str()); if (v > 0) c.fontSizePx = v; }
-            else if (name == "fscy"){ float v = (float)atof(arg.c_str()); if (v > 0) c.fontSizePx *= v / 100.0f; }
+            else if (name == "pos" || name == "move") { const std::string in = inside();
+                                                        const size_t cm = in.find(',');
+                                                        const std::string y = cm == std::string::npos ? std::string() : in.substr(cm + 1);
+                                                        if (vidbox::startsNumber(in) && vidbox::startsNumber(y)) {
+                                                            c.hasPos = true;
+                                                            c.posX = vidbox::styleFloat(in, -1e6f, 1e6f); c.posY = vidbox::styleFloat(y, -1e6f, 1e6f); } }
+            else if (name == "fs")  { float v = vidbox::styleFloat(arg, 0.0f, 4096.0f); if (v > 0) c.fontSizePx = v; }
+            else if (name == "fscy"){ float v = vidbox::styleFloat(arg, 0.0f, 10000.0f); if (v > 0) c.fontSizePx = fminf(4096.0f, c.fontSizePx * v / 100.0f); }
             else if (name == "c" || name == "1c") parseAssColor(arg, c.pr, c.pg, c.pb, c.pa);
             else if (name == "3c") parseAssColor(arg, c.ro, c.go, c.bo, c.ao);
             else if (name == "1a") c.pa = parseAssAlpha(arg);
@@ -2051,7 +2012,8 @@ void NanoMenu::parseAssEvent(const std::string& raw, const std::map<std::string,
     }
     while (!out.empty() && (out.back() == '\n' || out.back() == ' ' || out.back() == '\t' || out.back() == '\r')) out.pop_back();
     if (out.empty()) { c.styled = false; c.text.clear(); return; }   // pure drawing/tag cue -> draw nothing
-    c.text = out; c.styled = true;
+    vidbox::cutCueText(out);
+    c.text = std::move(out); c.styled = true;
 }
 
 // Draw one positioned/coloured/sized ASS cue (worker already resolved styles+tags into c). Render thread.
@@ -2280,9 +2242,11 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
         ::close(fd);
     }
     // embedded text-sub cues (separate extractor pass per track)
-    for (size_t s = 0; s < embSubIdx.size(); s++) {
+    size_t held = 0;   // all tracks together: every one stays in memory
+    for (size_t s = 0; s < embSubIdx.size() && held < vidbox::kMaxCueBytes; s++) {
         VidSubTrk t; t.external = false; t.embIdx = embSubIdx[s]; t.name = embSubName[s];
         vidReadEmbeddedCues(file, embSubIdx[s], t.cues);
+        for (const VidCue& c : t.cues) held += sizeof(VidCue) + c.text.size();
         if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
     }
     // Matroska embedded subtitles: the platform extractor lists NONE, so demux the container directly
@@ -2649,6 +2613,7 @@ void NanoMenu::vidAudioSwitchJoin() {
 // ===========================================================================
 static std::string vFmtTime(double s) {
     if (s < 0) s = 0;
+    if (s > 359999.0) s = 359999.0;         // 99:59:59: a chapter may claim any time
     int t = (int)s;                         // floor (web Math.floor), not round, so 12.7s reads 0:12
     int h = t / 3600, m = (t % 3600) / 60, sec = t % 60;
     char b[24];
@@ -2747,7 +2712,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     // teardown is still pending, DEFER - videoTick spawns the worker the moment the decoder frees.
     // The spinner shows during the defer; nothing blocks the render thread.
     if (mVidPrevCodecFreed.load(std::memory_order_acquire)) {
-        VLOGI("vidBeginOpen: spawn worker stream=%d file=%s", (int)mVidIsStream, p.isStream ? p.url.c_str() : p.file.c_str());
+        VLOGI("vidBeginOpen: spawn worker stream=%d file=%s", (int)mVidIsStream, p.isStream ? logUrl(p.url).c_str() : p.file.c_str());
         vidSpawnOpenWorker();
     } else {
         VLOGI("vidBeginOpen: defer worker (prev codec not freed) stream=%d", (int)mVidIsStream);
