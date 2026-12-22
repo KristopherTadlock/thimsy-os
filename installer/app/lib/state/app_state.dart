@@ -1408,14 +1408,18 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _runPreseed(String d, String profile) async {
+    // One tick, one run: a retry that fails for another reason (another
+    // card now mounted there) hides the box, and must not leave it ticked
+    // for the run after.
+    final force = preseedForce;
+    preseedForce = false;
     try {
       preseedResult = await engine.preseed(
         device: d,
         profile: profile,
         root: preseedRoot.trim(),
-        force: preseedForce,
+        force: force,
       );
-      preseedForce = false;
     } on EngineException catch (e) {
       preseedError = e.event;
       preseedLogPath = e.logPath;

@@ -590,7 +590,25 @@ std::map<std::string, ImageDefault>::const_iterator findImageDefault(
     const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id) {
     auto it = defaults.find(romDir);
     if (it == defaults.end()) it = defaults.find(id);
+    for (const std::string* uid : {&romDir, &id}) {
+        if (it != defaults.end()) return it;
+        it = std::find_if(defaults.begin(), defaults.end(),
+                          [uid](const auto& d) { return esdesys::emuCatalogPlatformOf(d.first, *uid); });
+    }
     return it;
+}
+
+int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
+                       const std::vector<Player>& players) {
+    const auto it = findImageDefault(defaults, uid, uid);
+    if (it == defaults.end()) return -1;
+    const ImageDefault& d = it->second;
+    for (size_t i = 0; i < players.size(); i++) {
+        const Player& p = players[i];
+        if (d.coreSo.empty() ? !p.libretro && p.package == d.package : p.libretro && p.coreSo == d.coreSo)
+            return (int)i;
+    }
+    return -1;
 }
 
 void takeImageDefaults(std::vector<SeededLaunch>* systems,

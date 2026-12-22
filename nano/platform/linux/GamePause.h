@@ -52,8 +52,10 @@
 //
 // Every verb goes out without waiting, from the caller's thread (the render thread), so a busy stage
 // never stalls a frame: a stage connect or send that would wait (its backlog is full) drops the
-// request with a log line, and the game keeps running, ungated, as it does with no stage at all. The
-// gate is closed only after the stage took the `pause`, so pause and resume stay paired.
+// request with a log line. A dropped `pause` leaves the game running, ungated, as it does with no
+// stage at all: the gate is closed only after the stage took the `pause`. A dropped `resume` leaves the
+// game held, the gate closed again and the hold kept, and the next hide sends it again, as the
+// firmware's failed resume does. So pause and resume stay paired.
 #pragma once
 
 #include <functional>

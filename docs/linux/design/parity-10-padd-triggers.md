@@ -28,7 +28,7 @@ Every padd device behaves as gammapad's `TriggerGate` does: the L2/R2 hotkeys fi
 
 ## Not in scope
 
-- Thimsy Gamepad's identity (Xbox 045e:0b13 vs Thimsy 5448:0001): an owner question already open (CU-SYNC54-6, FEATURE-GAPS C-3).
+- Thimsy Gamepad's identity (Xbox 045e:0b13 vs Thimsy 5448:0001): decided by the owner, OA-76 Q12: Linux keeps 5448:0001 (PARITY.md section 3).
 - Making Thimsy Gamepad's triggers analog axes on devices without them (controls.md "Merge room", OA-77 follow-up 4).
 - The Calibrate Analog Sticks regression from SYNC54 (#110's right stick on `ABS_Z`/`ABS_RZ`): fixed in shared code by one added commit in the #110-#113 stack (owner, 2026-12-20), not here.
 - Android. gammapad is unchanged.

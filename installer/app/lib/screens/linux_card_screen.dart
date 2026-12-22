@@ -105,6 +105,22 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
     return v is List ? [for (final x in v) x.toString()] : const [];
   }
 
+  /// One list of the storage report under its heading, cut at 50 paths
+  /// with the number left out; nothing when it is empty.
+  List<Widget> _pathList(AppLocalizations l, String title, List<String> paths) {
+    const shown = 50;
+    return [
+      if (paths.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        for (final path in paths.take(shown))
+          Text(path, textDirection: TextDirection.ltr),
+        if (paths.length > shown)
+          Text(l.linuxListMore('${paths.length - shown}')),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -117,6 +133,10 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
     final games = gamesBytes is num ? formatBytes(gamesBytes.toInt()) : '—';
     final keptChanged = _reportList(s, 'kept_changed');
     final unplaced = _reportList(s, 'unplaced');
+    final failed = _reportList(s, 'failed');
+    // Files that did not land are never a success, though the job ran to
+    // its end (a full or fake-capacity card).
+    final incomplete = failed.isNotEmpty && !s.storageRunDry;
     return StepPage(
       title: l.linuxCardTitle,
       subtitle: l.linuxCardSubtitle,
@@ -438,9 +458,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
         if (storage.ok) ...[
           const SizedBox(height: 12),
           Notice(
-            key: const ValueKey('storage-done'),
-            icon: Icons.check_circle,
-            title: s.storageRunDry
+            key: ValueKey(incomplete ? 'storage-incomplete' : 'storage-done'),
+            icon: incomplete ? Icons.warning_amber_outlined : Icons.check_circle,
+            title: incomplete
+                ? l.linuxStorageIncomplete('${failed.length}')
+                : s.storageRunDry
                 ? l.linuxStoragePreviewDone
                 : l.linuxStorageDone,
             body: (s.storageRunDry
@@ -452,35 +474,14 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
               '${keptChanged.length}',
               '${unplaced.length}',
             ),
-            color: Colors.green,
+            color: incomplete
+                ? Theme.of(context).colorScheme.error
+                : Colors.green,
           ),
-          if (_reportList(s, 'copied').isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              l.linuxStorageCopied,
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            for (final path in _reportList(s, 'copied').take(50))
-              Text(path, textDirection: TextDirection.ltr),
-          ],
-          if (keptChanged.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              l.linuxStorageKeptChanged,
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            for (final path in keptChanged.take(50))
-              Text(path, textDirection: TextDirection.ltr),
-          ],
-          if (unplaced.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              l.linuxStorageUnplaced,
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            for (final path in unplaced.take(50))
-              Text(path, textDirection: TextDirection.ltr),
-          ],
+          ..._pathList(l, l.linuxStorageFailed, failed),
+          ..._pathList(l, l.linuxStorageCopied, _reportList(s, 'copied')),
+          ..._pathList(l, l.linuxStorageKeptChanged, keptChanged),
+          ..._pathList(l, l.linuxStorageUnplaced, unplaced),
         ],
         const SizedBox(height: 24),
 
@@ -500,15 +501,16 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           onChanged: s.setPreseedRoot,
         ),
         // Replacing is offered only after the engine kept an existing
-        // choice, never as a pre-ticked override.
-        if (s.preseedError?.code == 'bad_input')
+        // choice, never as a pre-ticked override, nor for a refusal that
+        // replacing does not answer (the wrong card or folder).
+        if (s.preseedError?.code == 'preseed_exists')
           CheckboxListTile(
             key: const ValueKey('preseed-force'),
-          contentPadding: EdgeInsets.zero,
-          value: s.preseedForce,
-          onChanged: busy ? null : (v) => s.setPreseedForce(v ?? false),
-          title: Text(l.linuxPreseedForce),
-        ),
+            contentPadding: EdgeInsets.zero,
+            value: s.preseedForce,
+            onChanged: busy ? null : (v) => s.setPreseedForce(v ?? false),
+            title: Text(l.linuxPreseedForce),
+          ),
         FilledButton.icon(
           key: const ValueKey('run-preseed'),
           onPressed:

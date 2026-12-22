@@ -376,6 +376,7 @@ void main() {
     expect(result.data['copied'], contains('ROMs/gb/game.gb'));
     expect(result.data['unplaced'], contains('mystery.zip'));
     expect(result.data['kept_changed'], isA<List>());
+    expect(result.data['failed'], isEmpty);
     final preseed = sample('preseed.jsonl');
     expect(preseed.of<ResultEvent>().single.str('profile'), 'medium');
     final refused = sample('error-drive-protected.jsonl');

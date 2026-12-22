@@ -40,8 +40,11 @@ message: whether a unit keeps its BL31 that way is a Phase 0 check
 The FIT's BL31 images are those with os = "arm-trusted-firmware" (binman's
 and Rockchip's make_fit_atf.py's atf-N). `swap` writes atf-1..atf-N from the
 source's segments (the one holding the entry point first), points each
-configuration's firmware at atf-1 when it named a BL31 image, puts atf-2..N
-in its loadables where the old ones were, and recomputes the new images'
+configuration's firmware at atf-1 when it named a BL31 image, puts the rest
+in its loadables where the old ones were (the default configuration gets
+them at the end of its loadables when it named no BL31 at all, or nothing
+would load the new BL31; another configuration that names none is left
+alone), and recomputes the new images'
 hash nodes (crc32, md5, sha1, sha256). A FIT with signature nodes is
 refused (it cannot be re-signed here). External data keeps its kind
 (data-offset or data-position), each image 512-byte aligned; embedded data
@@ -575,20 +578,19 @@ def _new_bl31_nodes(template: Node, segs: Sequence[Segment], external: bool) -> 
     return nodes
 
 
-def _fix_config(cfg: Node, old: Sequence[str], new: Sequence[str]) -> None:
-    fw = cfg.str("firmware")
+def _fix_config(cfg: Node, old: Sequence[str], new: Sequence[str], is_default: bool) -> None:
+    fw_was_bl31 = cfg.str("firmware") in old
+    loadables = cfg.strlist("loadables")
+    if not (is_default or fw_was_bl31 or any(x in old for x in loadables or [])):
+        return  # a variant that loads no BL31 keeps loading none
     rest = list(new)
-    fw_was_bl31 = fw in old
     if fw_was_bl31:
         cfg.set("firmware", enc_str(new[0]))
         rest = rest[1:]
-    loadables = cfg.strlist("loadables")
     if loadables is None:
-        if fw_was_bl31 and rest:
+        if rest:
             cfg.set("loadables", enc_strlist(rest))
         return
-    if not fw_was_bl31 and not any(x in old for x in loadables):
-        return  # this configuration loads no BL31: leave it
     first = next((i for i, x in enumerate(loadables) if x in old), len(loadables))
     kept_before = [x for x in loadables[:first] if x not in old]
     kept_after = [x for x in loadables[first:] if x not in old]
@@ -623,8 +625,9 @@ def swap(blob: bytes, segs: Sequence[Segment], max_size: Optional[int] = UBOOT_P
     at = images.children.index(old[0])
     images.children = images.children[:at] + new_nodes + \
         [n for n in images.children[at:] if not is_bl31(n)]
+    default = default_config(configs)
     for cfg in configs.children:
-        _fix_config(cfg, old_names, new_names)
+        _fix_config(cfg, old_names, new_names, cfg is default)
 
     external = [n for n in images.children if not n.has("data")]
     for n in external:  # placeholders of the final width, so the FDT's size is known
