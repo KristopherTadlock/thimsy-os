@@ -52,8 +52,8 @@ TEST(PlayerSlots, EveryPlayersDeviceHasTheFixedIdentityAndPlayerOnesLayout) {
     b.plug(&z);
     EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
     for (int n : {2, 3, 4}) {
-        EXPECT_EQ(b.host.layouts[n].padKeys, b.router->layout().padKeys);
-        EXPECT_EQ(b.host.layouts[n].padAbs.size(), b.router->layout().padAbs.size());
+        EXPECT_EQ(b.host.layouts[n].padKeys, b.router->merger()->layout().padKeys);
+        EXPECT_EQ(b.host.layouts[n].padAbs.size(), b.router->merger()->layout().padAbs.size());
         EXPECT_TRUE(b.host.layouts[n].keysKeys.empty());
         EXPECT_EQ(b.host.get(pp::kPlayerKeyPrefix + std::to_string(n)),
                   "event" + std::to_string(20 + n) + " 5448:0001 Thimsy Player " + std::to_string(n));

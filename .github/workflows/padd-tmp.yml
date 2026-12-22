@@ -27,7 +27,7 @@ jobs:
         run: |
           rc=0
           make -C linux/src/thimsy-padd MEM_FLOOR_KB=1000000 -k -j4 check > /tmp/padd.log 2>&1 || rc=$?
-          grep -nE 'error|Error|FAILED|failed|Failure|runtime error|AddressSanitizer|SUMMARY' /tmp/padd.log | head -n 200 || true
+          grep -nE 'error|Error|FAILED|failed|Failure|runtime error|AddressSanitizer|SUMMARY' /tmp/padd.log | grep -v 'sh -c' | cut -c1-300 | head -n 200 || true
           echo "=== the end"; tail -n 5 /tmp/padd.log
           exit $rc
       - name: What failed
@@ -37,7 +37,7 @@ jobs:
           import re
           t = open('/tmp/padd.log', errors='replace').read()
           t = t.split('== padd-replay goldens')[0]
-          t = re.sub(r'(?m)^\[ (RUN  |     OK).*\n', '', t)
+          t = re.sub(r'(?m)^(\[ (RUN  |     OK)|sh -c).*\n', '', t)
           print(t[-60000:])
           PY
       - name: Goldens

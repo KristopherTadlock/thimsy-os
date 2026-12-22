@@ -583,7 +583,7 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                     if (pid == kBuiltInCaseId) continue;
                     EXPECT_EQ(b.router->playerOf(pid), player) << "pad " << pid;
                     // Its LEDs show its player, merged (1) or its own number; waiting, nothing new.
-                    if (player > 0) EXPECT_EQ(b.host.lit.count(pid) ? b.host.lit[pid] : 0, player) << "pad " << pid;
+                    EXPECT_TRUE(player == 0 || (b.host.lit.count(pid) && b.host.lit[pid] == player)) << "pad " << pid;
                     now[pid] = player;
                     if (player > 0) places.push_back({handle, player});
                     auto was = before.find(pid);
