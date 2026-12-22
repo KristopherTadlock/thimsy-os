@@ -4,14 +4,16 @@
 #
 ################################################################################
 
-# YabaSanshiro 2 at the Android app's version and fork: Thimsy's build 7
+# YabaSanshiro 2 at the Android app's version and fork: Thimsy's build 8
 # of 1.20.55 (tools/yabasanshiro2/build.sh: YABA_VERSION, THIMSY_BUILD),
 # the Saturn default on Linux (CU-YABA2-LINUX-1). The source is the GPL
 # distribution devMiyax publishes; the fork's patch series
 # (tools/yabasanshiro2/patches) is applied whole, so the core is the
 # APK's: square-screen centring, fast-forward as a core state and
 # custom shaders included. The Android app's parts of the series edit
-# files the Linux build does not compile. Thimsy's Linux frontend
+# files the Linux build does not compile (build 8's 0012 is one; its
+# rule, players follow their device, is the frontend's
+# yaba_linux_players.h). Thimsy's Linux frontend
 # (tools/yabasanshiro2/linux, an SDL2 port) is copied in as the
 # yabause/src/thimsy port. Both arrive in the yabasanshiro2 tarball
 # linux/build.sh archives from tools/yabasanshiro2 (the
@@ -33,7 +35,7 @@ YABASANSHIRO2_LICENSE_FILES = LICENSE yabause/COPYING.txt \
 	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE
 # SDL through its sdl2 pkg-config module: Thimsy's SDL2, or sdl2-compat
 # on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-# host-python3: nine of the fork's eleven patch scripts run python3 -I
+# host-python3: ten of the fork's twelve patch scripts run python3 -I
 # from the post-patch hook. Dependencies are not guaranteed built
 # before the patch step, so the scripts call bare python3: Buildroot
 # itself requires a host python3, and its PATH puts $(HOST_DIR)/bin
@@ -57,7 +59,7 @@ YABASANSHIRO2_EXTRA_DOWNLOADS = \
 # SH-2 dynarec, GLES through EGL (USE_EGL: async rendering, as Android),
 # SDL sound, no Vulkan on Mali (decision D11), no OpenAL/OpenSL, no SSF
 # player. Option names read from yabause/src/CMakeLists.txt 2026-12-19;
-# checked at the first build (TODO.md YABA2-LINUX).
+# configured with them natively 2026-12-21 (CU-YABA8-LINUX-2).
 YABASANSHIRO2_CONF_OPTS = \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DYAB_PORTS=thimsy \
@@ -71,6 +73,20 @@ YABASANSHIRO2_CONF_OPTS = \
 	-DYAB_WANT_OPENAL=OFF \
 	-DYAB_WANT_OPENSL=OFF \
 	-DYAB_USE_SSF=OFF
+
+# The app is built by clang against bionic; GCC 14 against glibc needs:
+# _XOPEN_SOURCE: the project asks for -std=c99 on aarch64, where glibc
+# hides ftruncate and fileno (memory.c), an error since GCC 14.
+# -Wno-error=incompatible-pointer-types: a warning for clang, an error
+# since GCC 14 (vidogl.c, ygles.c and yglshaderes.c).
+# -fno-strict-aliasing: those calls write a 32-bit colour through a
+# 16-bit pointer.
+# BUILD_SHARED_LIBS: Buildroot turns it on, which would make the core a
+# libyabause.so that nothing installs.
+YABASANSHIRO2_CONF_OPTS += \
+	-DBUILD_SHARED_LIBS=OFF \
+	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -D_XOPEN_SOURCE=700 -fno-strict-aliasing -Wno-error=incompatible-pointer-types" \
+	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -fno-strict-aliasing"
 
 # The fork and the frontend, from linux/build.sh's archive of
 # tools/yabasanshiro2 (an extra download, above). The series runs in
@@ -92,6 +108,19 @@ YABASANSHIRO2_CONF_OPTS = \
 # (YAB_PORTS=thimsy, Vulkan off), so libpng is not downloaded; the
 # grep below fails the build if that stops being true, instead of
 # letting a version bump download at build time.
+#
+# scsp.cpp: the sound thread's wait between frames has a branch for
+# Android and one for Linux that does not compile (it passes a timespec
+# to time() and ctime()); Linux takes the app's.
+#
+# thr-linux.cpp: the handler of the signal that wakes a core thread is
+# commented out of its sigaction, so the signal's default action ends the
+# emulator when the sound stops at exit.
+#
+# src/CMakeLists.txt builds the GLES core (USE_EGL) only when it finds
+# desktop OpenGL, which the image does not have. external_libchdr.cmake
+# hands libchdr's own CMake no toolchain on Linux, so a cross build would
+# compile it for the host.
 define YABASANSHIRO2_APPLY_THIMSY_FORK
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "yabasanshiro2: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
@@ -114,11 +143,26 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 		bash $(@D)/thimsy-tools/patches/$$file $(@D) || exit 1; \
 	done < $(@D)/thimsy-tools/patches/series
 	cp -R $(@D)/thimsy-tools/linux $(@D)/yabause/src/thimsy
+	$(SED) 's/^#if defined(ANDROID)/#if defined(ANDROID) || defined(ARCH_IS_LINUX)/' \
+		$(@D)/yabause/src/scsp.cpp
+	@grep -q '^#if defined(ANDROID) || defined(ARCH_IS_LINUX)' $(@D)/yabause/src/scsp.cpp || { \
+		echo "yabasanshiro2: scsp.cpp changed shape; the sound thread's wait is not the app's"; exit 1; }
+	$(SED) 's/^   static struct sigaction sa;/& sa.sa_handler = dummy_sighandler;/' \
+		$(@D)/yabause/src/thr-linux.cpp
+	@grep -q '^   static struct sigaction sa; sa.sa_handler = dummy_sighandler;' $(@D)/yabause/src/thr-linux.cpp || { \
+		echo "yabasanshiro2: thr-linux.cpp changed shape; the wake signal has no handler"; exit 1; }
+	$(SED) 's/if (OPENGL_FOUND )/if (OPENGL_FOUND OR USE_EGL)/' $(@D)/yabause/src/CMakeLists.txt
+	@grep -q 'if (OPENGL_FOUND OR USE_EGL)' $(@D)/yabause/src/CMakeLists.txt || { \
+		echo "yabasanshiro2: src/CMakeLists.txt changed shape; the GLES core needs desktop OpenGL"; exit 1; }
 	mkdir -p $(@D)/libchdr-src
 	tar -xzf $(YABASANSHIRO2_DL_DIR)/$(YABASANSHIRO2_LIBCHDR) -C $(@D)/libchdr-src --strip-components=1
 	$(SED) 's|GIT_REPOSITORY.*|SOURCE_DIR "$(@D)/libchdr-src"|' \
 		$(@D)/yabause/CMake/Packages/external_libchdr.cmake
 	$(SED) '/GIT_TAG/d' $(@D)/yabause/CMake/Packages/external_libchdr.cmake
+	$(SED) 's|set(ADDITIONAL_CMAKE_ARGS "")|set(ADDITIONAL_CMAKE_ARGS -DCMAKE_TOOLCHAIN_FILE=$${CMAKE_TOOLCHAIN_FILE})|' \
+		$(@D)/yabause/CMake/Packages/external_libchdr.cmake
+	@grep -q 'ARGS -DCMAKE_TOOLCHAIN_FILE=' $(@D)/yabause/CMake/Packages/external_libchdr.cmake || { \
+		echo "yabasanshiro2: external_libchdr.cmake changed shape; libchdr would be built for the host"; exit 1; }
 	@! grep -q 'GIT_REPOSITORY' $(@D)/yabause/CMake/Packages/external_libchdr.cmake || { \
 		echo "yabasanshiro2: external_libchdr.cmake still downloads libchdr"; exit 1; }
 	$(SED) 's|^\(    zlib\)[[:space:]]*$$|\1\n    EXCLUDE_FROM_ALL TRUE|' \

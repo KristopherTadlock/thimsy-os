@@ -1,0 +1,3 @@
+hash=yes
+fetch=yes
+build=["thimsy_v8_0_release"]

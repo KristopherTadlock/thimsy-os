@@ -1,0 +1,47 @@
+. ci/env.sh
+O="$THIMSY_BUILD_DIR/output-$1"
+bad=0
+fail() { echo "FAIL: $*"; bad=1; }
+check_elf() { # PACKAGE FILE
+  P="$O/per-package/$1/target" f="$P/$2"
+  echo "=== $1: $2 ($(stat -c %s "$f") bytes)"
+  readelf -h "$f" | grep -E 'Class|Type|Machine'
+  readelf -h "$f" | grep -q AArch64 || fail "$2 is not aarch64"
+  readelf -d "$f" | grep -E 'NEEDED|RPATH|RUNPATH' || true
+  ! readelf -d "$f" | grep -E 'RPATH|RUNPATH' | grep -q '/build' || fail "$2 has an RPATH to the build folder"
+  # Everything it needs, and what those need, inside this package's own target folder.
+  seen=" " queue=$(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  while [ -n "$queue" ]; do
+    set -- $queue; so=$1; shift; queue="$*"
+    case "$seen" in *" $so "*) continue ;; esac
+    seen="$seen$so "
+    p=""
+    for d in lib usr/lib usr/lib/thimsy; do [ -e "$P/$d/$so" ] && { p="$P/$d/$so"; break; }; done
+    if [ -z "$p" ]; then fail "$so is not in the target folder"; continue; fi
+    r=$(readelf -d "$p" | sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p')
+    echo "  $so -> ${p#"$P"} ($(readelf -h "$p" | sed -n 's/ *Machine: *//p'))${r:+ runpath $r}"
+    queue="$queue $(readelf -d "$p" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
+  done
+  echo "  build folder names in the file: $(strings "$f" | grep -c '/build/' || true)"
+}
+check_elf seedlessds usr/bin/seedlessds
+check_elf yabasanshiro2 usr/bin/yabasanshiro2
+S="$O/per-package/seedlessds/target/usr/share/seedlessds"
+(cd "$S" && find . -type f | sort | xargs ls -l)
+[ "$(cat "$S/prefs-version")" = 111 ] || fail prefs-version
+for f in game_database.xml config/LC_default.dat system/nds_bios_arm7_replacement.bin system/nds_bios_arm9_replacement.bin; do
+  [ -s "$S/$f" ] || fail "$f is missing"
+done
+cmp <(cd "$S/shaders" && find . -type f | sort) \
+  <(cd "$O"/build/seedlessds-*/app/src/main/assets/shaders && find . -type f | sort) || fail "the shaders differ"
+echo '--- what each package installed'
+grep -hE '^(seedlessds|yabasanshiro2),' "$O"/build/packages-file-list.txt "$O"/build/{seedlessds,yabasanshiro2}-*/.files-list*.txt 2>/dev/null | sort -u | head -100
+echo '--- under qemu: the programs load with the target folder'"'"'s own libraries'
+sudo apt-get install -y -q qemu-user-static >/dev/null
+for p in seedlessds yabasanshiro2; do
+  P="$O/per-package/$p/target"
+  qemu-aarch64-static -cpu cortex-a53 -L "$P" "$P"/lib/ld-linux-aarch64.so.1 --library-path "$P/lib:$P/usr/lib:$P/usr/lib/thimsy" --list "$P/usr/bin/$p" || fail "$p does not load"
+  HOME=/tmp/h-$p SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 60 qemu-aarch64-static -cpu cortex-a53 -L "$P" \
+    -E LD_LIBRARY_PATH="$P/usr/lib/thimsy" "$P/usr/bin/$p" 2>&1 | head -20 || true
+done
+exit $bad

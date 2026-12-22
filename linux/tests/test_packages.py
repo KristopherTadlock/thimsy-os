@@ -281,6 +281,15 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("EXCLUDE_FROM_ALL TRUE|", mk)
         self.assertIn("grep -Eq 'EXCLUDE_FROM_ALL[[:space:]]+TRUE'", mk)
         self.assertIn("external_(libpng|curl)", mk)
+        # What GCC 14, glibc and an image without desktop OpenGL need, and
+        # libchdr built for the target (CU-YABA8-LINUX-2). Each source edit
+        # has a guard, so a version bump cannot lose it silently.
+        for opt in ("-DBUILD_SHARED_LIBS=OFF", "$(TARGET_CFLAGS) -D_XOPEN_SOURCE=700",
+                    "-Wno-error=incompatible-pointer-types", "$(TARGET_CXXFLAGS) -fno-strict-aliasing"):
+            self.assertIn(opt, mk)
+        for guard in ("defined(ANDROID) || defined(ARCH_IS_LINUX)", "sa.sa_handler = dummy_sighandler;",
+                      "if (OPENGL_FOUND OR USE_EGL)", "ARGS -DCMAKE_TOOLCHAIN_FILE="):
+            self.assertRegex(mk, "@grep -q '[^']*" + re.escape(guard))
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertIn("archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2", build)
         frag = (LINUX / "configs/fragments/features/yabasanshiro2.fragment").read_text(encoding="utf-8")
