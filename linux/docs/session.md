@@ -880,11 +880,14 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 |---|---|---|
 | vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002` |
 | exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
-| ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec` |
+| ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec,nosymfollow` |
 
 FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27) and group `library`
 (ROOT-ORDERS-2), which the games and the apps are in: files and folders 0775.
 Nothing on the card changes, so Android sees the same card.
+
+`nosymfollow`: Nano, File Transfer, Syncthing and root follow no symbolic link on a card, so none leads
+them off it (ROOT-ORDERS-2). A launched game or app does follow them, in its own view.
 
 Every drive mount carries `nosuid` and `nodev`: the options above say so, and on a device the
 session's own mount calls add both whatever the options say (`kDriveMountFlags` in

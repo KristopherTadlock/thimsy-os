@@ -72,7 +72,8 @@ struct MountAttr {
 static_assert(sizeof(MountAttr) == 32, "struct mount_attr is 32 bytes (MOUNT_ATTR_SIZE_VER0)");
 
 // The flags a MS_REMOUNT | MS_BIND sets on one mount (the rest belong to the superblock).
-constexpr unsigned long kPerMountFlags = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | MS_NODIRATIME | MS_RELATIME;
+constexpr unsigned long kPerMountFlags =
+        MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | MS_NODIRATIME | MS_RELATIME | kNoSymFollow;
 
 // The per-mount flags set again with the mapping (MountSys::setIdmap). The idmapped copy inherits
 // them from the staging mount; setting them in the same call keeps nosuid and nodev certain.

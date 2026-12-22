@@ -53,6 +53,9 @@ std::unique_ptr<Mounter> makeCommandMounter(std::string mountProg, std::string u
 // filesystem or the caller can't (tmpfs, no CAP_LINUX_IMMUTABLE).
 bool setImmutable(const std::string& dir, std::string* err);
 
+// MS_NOSYMFOLLOW (kernel 5.10), which older headers lack.
+constexpr unsigned long kNoSymFollow = 256;
+
 // Splits mount(8) options into mount(2) flags and the filesystem's data string.
 void splitMountOptions(const std::string& options, unsigned long* flags, std::string* data);
 

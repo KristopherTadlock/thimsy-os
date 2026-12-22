@@ -211,7 +211,7 @@ TEST(Classify, MountOptionsAndChecks) {
               "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002");
     EXPECT_EQ(mountOptions("exfat", false), "dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002");
     EXPECT_EQ(mountOptions("exfat", true), "ro,dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002");
-    EXPECT_EQ(mountOptions("ext4", false), "noatime,nodev,nosuid,noexec");
+    EXPECT_EQ(mountOptions("ext4", false), "noatime,nodev,nosuid,noexec,nosymfollow");
     // Every drive is nosuid and nodev (the syscall mounter adds both again, W8-IDMAP-13).
     for (const char* fs : {"vfat", "exfat", "ext4"}) {
         for (bool ro : {false, true}) {
@@ -520,14 +520,14 @@ TEST(VolumeManager, OnlyWritableExtDrivesAreMountedForNano) {
     VolAction a = checkedExt(&m);
     ASSERT_EQ(a.kind, VolActKind::Mount);
     EXPECT_TRUE(a.forNano);
-    EXPECT_EQ(a.options, "noatime,nodev,nosuid,noexec");
+    EXPECT_EQ(a.options, "noatime,nodev,nosuid,noexec,nosymfollow");
     EXPECT_EQ(a.mountPoint, std::string("/storage/") + kExtId);
 
     VolumeManager ro;
     a = checkedExt(&ro, true);
     ASSERT_EQ(a.kind, VolActKind::Mount);
     EXPECT_FALSE(a.forNano);
-    EXPECT_EQ(a.options, "ro,noatime,nodev,nosuid,noexec");
+    EXPECT_EQ(a.options, "ro,noatime,nodev,nosuid,noexec,nosymfollow");
 
     // A root Nano: mounted as they are.
     PolicyConfig rootNano;
@@ -590,7 +590,7 @@ TEST(VolumeManager, AReadOnlyFallbackWaitsForTheUsersDecision) {
     EXPECT_EQ(a[0].dev, "mmcblk2p1");
     EXPECT_EQ(a[0].fs, "ext4");
     EXPECT_EQ(a[0].mountPoint, std::string("/storage/") + kExtId);
-    EXPECT_EQ(a[0].options, "noatime,nodev,nosuid,noexec");
+    EXPECT_EQ(a[0].options, "noatime,nodev,nosuid,noexec,nosymfollow");
     EXPECT_TRUE(a[0].forNano);
 
     EXPECT_TRUE(m.onTakeOwnershipDone("mmcblk2p1", true, true, "").empty());

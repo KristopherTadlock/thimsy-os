@@ -258,6 +258,10 @@ TEST(Mounter, OptionsSplitIntoFlagsAndData) {
     splitMountOptions("ro,rw,dirsync", &flags, &data);
     EXPECT_EQ(flags, static_cast<unsigned long>(MS_RDONLY | MS_DIRSYNC));
     EXPECT_EQ(data, "");
+    // A flag of mount(2) and no word for the file system, which would refuse the drive for it.
+    splitMountOptions("noatime,nosymfollow", &flags, &data);
+    EXPECT_EQ(flags, static_cast<unsigned long>(MS_NOATIME) | 256ul);
+    EXPECT_EQ(data, "");
 }
 
 TEST(Proc, SpawnWaitAndPidFiles) {
