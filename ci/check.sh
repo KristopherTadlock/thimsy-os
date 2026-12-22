@@ -41,7 +41,7 @@ cmp <(cd "$S/shaders" && find . -type f | sort) \
 echo '--- what each package installed'
 grep -hE '^(seedlessds|yabasanshiro2),' "$O"/build/packages-file-list.txt "$O"/build/{seedlessds,yabasanshiro2}-*/.files-list*.txt 2>/dev/null | sort -u | head -100 || true
 echo '--- under qemu: the programs load with the target folder'"'"'s own libraries'
-sudo apt-get install -y -q qemu-user-static >/dev/null
+sudo apt-get update -q >/dev/null; sudo apt-get install -y -q qemu-user-static >/dev/null
 for p in seedlessds yabasanshiro2; do
   P="$O/per-package/$p/target"
   qemu-aarch64-static -cpu cortex-a53 -L "$P" "$P"/lib/ld-linux-aarch64.so.1 --library-path "$P/lib:$P/usr/lib:$P/usr/lib/thimsy" --list "$P/usr/bin/$p" || fail "$p does not load"
