@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import time
 import unittest
@@ -140,6 +141,9 @@ class TestPerfProfiles(WorldCase):
 
 # --- S00base's factory reset --------------------------------------------------------------------------
 
+ORDER = "erase-2\n"   # S00base's RESET_ORDER, the session's kOrder
+
+
 @needs_sh
 @needs_links
 class TestFactoryReset(WorldCase):
@@ -158,10 +162,11 @@ class TestFactoryReset(WorldCase):
         self.w.write("storage/thimsy/install.json", "{}\n")
         self.w.write("storage/lost+found/x", "x\n")
         self.w.write("storage/.hidden-by-user", "x\n")
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/mmcblk1p4 /storage ext4 rw 0 0\n")
 
     def test_erases_settings_and_state_and_keeps_the_rest(self) -> None:
         self.fill()
-        self.w.write("storage/.factory-reset", "1\n")
+        self.w.write("storage/.factory-reset", ORDER)
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         root = self.w.root
@@ -192,15 +197,97 @@ class TestFactoryReset(WorldCase):
 
     def test_nothing_erased_while_a_drive_is_mounted(self) -> None:
         self.fill()
-        self.w.write("storage/.factory-reset", "1\n")
+        self.w.write("storage/.factory-reset", ORDER)
         self.w.reboot()
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
                                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n"
                                     "/dev/mmcblk1p6 /storage/9602-C755 exfat rw 0 0\n")
         self.w.run(INITD + "/S00base", "start")
         self.assertTrue((self.w.root / "storage/.config/thimsy/persist.props").exists())
-        self.assertTrue((self.w.root / "storage/.factory-reset").exists())
-        self.assertIn("a drive is mounted under /storage; nothing erased", self.w.boot_log())
+        self.assertFalse((self.w.root / "storage/.factory-reset").exists())   # not kept armed
+        self.assertIn("a drive is mounted under /storage: nothing erased", self.w.boot_log())
+
+    def test_nothing_erased_while_the_mounts_cannot_be_read(self) -> None:
+        self.fill()
+        self.w.write("storage/.factory-reset", ORDER)
+        self.w.reboot()
+        text = (self.w.root / (INITD + "/S00base")).read_text(encoding="utf-8")
+        # The kernel's mounts gone after /storage is mounted: only factory_reset reads them again.
+        self.w.write(INITD + "/S00base", text.replace(
+            "\nfactory_reset() {\n", "\nfactory_reset() {\n\trm -f \"$R/proc/mounts\"\n", 1))
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/.config/thimsy/persist.props").read_text())
+        self.assertFalse((self.w.root / "storage/.factory-reset").exists())
+        self.assertIn("the mounts cannot be read: nothing erased", self.w.boot_log())
+
+    def test_the_order_is_the_session_s(self) -> None:
+        header = (LINUX / "src/thimsy-session/src/modules/FactoryReset.h").read_text(encoding="utf-8")
+        script = (LINUX / "board/common/rootfs-overlay" / (INITD + "/S00base")).read_text(encoding="utf-8")
+        self.assertIn('kOrder = "%s";' % ORDER.replace("\n", "\\n"), header)
+        self.assertIn("\nRESET_ORDER=%s\n" % ORDER.strip(), script)
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root writes in a folder without w")
+    def test_an_immutable_mount_point_is_erased_with_the_rest(self) -> None:
+        """The session's mount points are immutable: rm fails on them. Before, the first one (its name sorts
+        before every dot name) ended the erase with the settings still there."""
+        self.fill()
+        point = self.w.root / "storage/9602-C755"
+        self.w.write("storage/9602-C755/x", "x\n")
+        os.chmod(str(point), 0o555)   # as an immutable folder: nothing in it can go
+        self.w.write("storage/.factory-reset", ORDER)
+        self.w.reboot()
+        self.w.clear_calls()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse(point.exists())
+        self.assertFalse((self.w.root / "storage/.config/retroarch/retroarch.cfg").exists())
+        self.assertFalse((self.w.root / "storage/.factory-reset").exists())
+        self.assertIn(["-i", "/storage/9602-C755"], [c["args"] for c in self.w.calls() if c["tool"] == "chattr"])
+        self.assertIn("factory reset done\n", self.w.read("dev/kmsg"))
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root writes in a folder without w")
+    def test_a_name_that_stays_does_not_stop_the_rest(self) -> None:
+        self.fill()
+        self.w.write("storage/0-stuck/deep/x", "x\n")
+        os.chmod(str(self.w.root / "storage/0-stuck/deep"), 0o555)   # chattr reaches only the first level
+        self.w.write("storage/.factory-reset", ORDER)
+        self.w.reboot()
+        try:
+            self.w.run(INITD + "/S00base", "start")
+            self.assertTrue((self.w.root / "storage/0-stuck").exists())
+            self.assertFalse((self.w.root / "storage/.config/retroarch/retroarch.cfg").exists())
+            self.assertFalse((self.w.root / "storage/.hidden-by-user").exists())
+            # Said, and not tried again: the next boot would erase the new settings.
+            self.assertFalse((self.w.root / "storage/.factory-reset").exists())
+            self.assertIn("factory reset: /storage/0-stuck was not erased", self.w.boot_log())
+            self.assertIn("factory reset done, but not erased: /storage/0-stuck", self.w.read("dev/kmsg"))
+        finally:
+            os.chmod(str(self.w.root / "storage/0-stuck/deep"), 0o755)
+
+    def test_an_order_from_an_earlier_image_is_dropped(self) -> None:
+        for old in ("1\n", "", "erase-1\n"):
+            with self.subTest(order=old):
+                self.fill()
+                self.w.write("storage/.factory-reset", old)
+                self.w.reboot()
+                self.w.run(INITD + "/S00base", "start")
+                self.assertTrue((self.w.root / "storage/.config/thimsy/persist.props").read_text())
+                self.assertFalse((self.w.root / "storage/.factory-reset").exists())
+                self.assertIn("Restore Default Settings asks again", self.w.boot_log())
+
+    def test_a_power_cut_erases_again(self) -> None:
+        """Cut anywhere before the order goes: what is left is a store in part erased and the order."""
+        self.fill()
+        shutil.rmtree(str(self.w.root / "storage/.config/thimsy"))   # the first names were erased
+        self.w.write("storage/.factory-reset", ORDER)
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse((self.w.root / "storage/.config/retroarch/retroarch.cfg").exists())
+        self.assertTrue((self.w.root / "storage/.config/thimsy/.tree-v3").exists())
+        # A second boot erases nothing more.
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertIn("wifi", self.w.read("storage/.config/thimsy/persist.props"))
 
 
 # --- D15swap ----------------------------------------------------------------------------------------

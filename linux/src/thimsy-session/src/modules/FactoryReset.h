@@ -11,7 +11,9 @@
 // Nano's state, RetroArch's configuration; and /storage/emulated/0, Android's internal storage)
 // and keeps the games drive, as Android's reset erases userdata and keeps the microSD card. The
 // first-boot tree and the default settings are then made again (S00base, S01props). The flag is
-// removed last, so a power cut during the erase erases again at the next boot.
+// removed last, so a power cut during the erase erases again at the next boot; it is removed after one
+// full pass even when a name could not be erased, and S00base drops an order it does not know, so no
+// order waits for a later boot (CU-FIRST-IMAGE-4).
 //
 // Refused while /storage is not the data partition (a tmpfs boot keeps nothing, so the flag would
 // vanish and the reset would quietly do nothing).
@@ -27,6 +29,8 @@ namespace session {
 namespace factoryreset {
 
 constexpr const char* kFlag = "/storage/.factory-reset";
+// The flag's text: S00base's RESET_ORDER. An earlier version's order ("1") is dropped, not carried out.
+constexpr const char* kOrder = "erase-2\n";
 
 // The filesystem type /proc/mounts gives for the mount point, or "" when it is not listed.
 std::string mountType(const std::string& procMounts, const std::string& mountPoint);

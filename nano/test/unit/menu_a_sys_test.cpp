@@ -50,6 +50,16 @@ TEST(MenuASys, RestoreDefaultSettingsErasesOnYesWhereWired) {
     EXPECT_FALSE(menusys::restoreDefaultsConfirmErases(-1, true));
 }
 
+// Where Yes erases, the confirm says what goes and what stays; elsewhere it is the template's text.
+TEST(MenuASys, RestoreDefaultSettingsSaysWhatGoes) {
+    const char* tmpl = "Restores the system software to its default settings.";
+    EXPECT_STREQ(menusys::restoreDefaultsText(tmpl, false), tmpl);
+    const std::string text = menusys::restoreDefaultsText(tmpl, true);
+    for (const char* part : {"Erases", "restarts", "Wi-Fi networks", "Bluetooth devices", "passwords", "emulator settings",
+                             "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
+        EXPECT_NE(text.find(part), std::string::npos) << part;
+}
+
 // Nano writes the key padd watches (thimsy-padd's core/Xform.h names it from the same header).
 TEST(MenuASys, TheCalibratingKeyIsTheOnePaddWatches) {
     EXPECT_STREQ(padxform::kCalibratingKey, "sys.gammaos.gamepad.calibrating");

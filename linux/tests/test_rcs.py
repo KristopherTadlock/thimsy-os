@@ -156,7 +156,7 @@ class World:
 
     PY_TOOLS = ["sfdisk", "mkfs.exfat", "thimsy-readfile"]
     SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "modprobe", "thimsy-prop",
-                "thimsy-padd", "amixer", "alsactl", "dd", "chown", "dropbear",
+                "thimsy-padd", "amixer", "alsactl", "dd", "chown", "chattr", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
                 "sha256sum", "thimsy-btagent", "bluealsa", "thimsy-btaudio"]
     # The trivial fakes: log the call (as rcs_fake_tool.log_call does), fail
@@ -182,6 +182,10 @@ mount)
 	*" mount-vfat "*) [ "$1 $2" = "-t vfat" ] && exit 32 ;;
 	*" mount-exfat "*) [ "$1 $2" = "-t exfat" ] && exit 32 ;;
 	esac
+	;;
+chattr)
+	# "chattr -i DIR": the tests' immutable folder is one its owner cannot write.
+	[ "$1" = -i ] && chmod u+w "$2"
 	;;
 sha256sum)
 	# the real one (the fake's directory is not on PATH)
@@ -2443,7 +2447,7 @@ class TestSshStatic(unittest.TestCase):
         bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
-                    "CONFIG_MV=y", "CONFIG_FLOCK=y"):
+                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y"):
             self.assertIn(opt, bb.splitlines())
 
     def test_helpers_checked_and_made_executable(self) -> None:

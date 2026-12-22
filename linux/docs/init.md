@@ -290,10 +290,13 @@ stamps are removed.
 before its reboot: it erases everything on the data partition but the card's
 `thimsy/` folder and `lost+found` (`/storage/.config`, `/storage/emulated`,
 `/storage/self`), so the tree and S01props' default settings are made again,
-and removes the flag last (a power cut erases again). Nothing is erased while
-a drive is mounted under `/storage`, or on a tmpfs `/storage`. The games
-drive is another partition and is kept (OQ-RESET, OA-83;
-`linux/docs/session.md`, System modules).
+and removes the flag last (a power cut erases again). The session's mount
+points are immutable, so each name's flag is cleared first; a name that stays
+is logged and the rest is erased. The order is good for one full pass: it is
+dropped, with nothing erased, when it is an earlier version's, while a drive is
+mounted under `/storage`, or when the mounts cannot be read (CU-FIRST-IMAGE-4).
+On a tmpfs `/storage` nothing is erased. The games drive is another partition
+and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
 
 ```
 /storage/.config/thimsy/

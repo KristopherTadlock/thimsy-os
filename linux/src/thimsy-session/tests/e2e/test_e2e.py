@@ -1856,7 +1856,7 @@ class SystemModules(PersistKeys, SessionCase):
 
     def test_09_restore_default_settings_reboots(self):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")
-        self.assertEqual(self.r.read("/storage/.factory-reset"), "1\n")
+        self.assertEqual(self.r.read("/storage/.factory-reset"), "erase-2\n")
         wait_for(lambda: self.ran("reboot"), what="the reboot")
 
 
