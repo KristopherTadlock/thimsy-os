@@ -48,7 +48,6 @@
 #include "yaba_linux_players.h"
 
 extern "C" {
-#include "../config.h"
 #include "../cdbase.h"
 #include "../cs0.h"
 #include "../cs2.h"

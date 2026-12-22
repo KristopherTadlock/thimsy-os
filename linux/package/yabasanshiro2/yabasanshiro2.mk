@@ -81,7 +81,10 @@ YABASANSHIRO2_CONF_OPTS = \
 # since GCC 14 (vidogl.c, ygles.c and yglshaderes.c).
 # -fno-strict-aliasing: those calls write a 32-bit colour through a
 # 16-bit pointer.
+# BUILD_SHARED_LIBS: Buildroot turns it on, which would make the core a
+# libyabause.so that nothing installs.
 YABASANSHIRO2_CONF_OPTS += \
+	-DBUILD_SHARED_LIBS=OFF \
 	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -D_XOPEN_SOURCE=700 -fno-strict-aliasing -Wno-error=incompatible-pointer-types" \
 	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -fno-strict-aliasing"
 
@@ -109,6 +112,11 @@ YABASANSHIRO2_CONF_OPTS += \
 # scsp.cpp: the sound thread's wait between frames has a branch for
 # Android and one for Linux that does not compile (it passes a timespec
 # to time() and ctime()); Linux takes the app's.
+#
+# src/CMakeLists.txt builds the GLES core (USE_EGL) only when it finds
+# desktop OpenGL, which the image does not have. external_libchdr.cmake
+# hands libchdr's own CMake no toolchain on Linux, so a cross build would
+# compile it for the host.
 define YABASANSHIRO2_APPLY_THIMSY_FORK
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "yabasanshiro2: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
@@ -135,11 +143,18 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 		$(@D)/yabause/src/scsp.cpp
 	@grep -q '^#if defined(ANDROID) || defined(ARCH_IS_LINUX)' $(@D)/yabause/src/scsp.cpp || { \
 		echo "yabasanshiro2: scsp.cpp changed shape; the sound thread's wait is not the app's"; exit 1; }
+	$(SED) 's/if (OPENGL_FOUND )/if (OPENGL_FOUND OR USE_EGL)/' $(@D)/yabause/src/CMakeLists.txt
+	@grep -q 'if (OPENGL_FOUND OR USE_EGL)' $(@D)/yabause/src/CMakeLists.txt || { \
+		echo "yabasanshiro2: src/CMakeLists.txt changed shape; the GLES core needs desktop OpenGL"; exit 1; }
 	mkdir -p $(@D)/libchdr-src
 	tar -xzf $(YABASANSHIRO2_DL_DIR)/$(YABASANSHIRO2_LIBCHDR) -C $(@D)/libchdr-src --strip-components=1
 	$(SED) 's|GIT_REPOSITORY.*|SOURCE_DIR "$(@D)/libchdr-src"|' \
 		$(@D)/yabause/CMake/Packages/external_libchdr.cmake
 	$(SED) '/GIT_TAG/d' $(@D)/yabause/CMake/Packages/external_libchdr.cmake
+	$(SED) 's|set(ADDITIONAL_CMAKE_ARGS "")|set(ADDITIONAL_CMAKE_ARGS -DCMAKE_TOOLCHAIN_FILE=$${CMAKE_TOOLCHAIN_FILE})|' \
+		$(@D)/yabause/CMake/Packages/external_libchdr.cmake
+	@grep -q 'ARGS -DCMAKE_TOOLCHAIN_FILE=' $(@D)/yabause/CMake/Packages/external_libchdr.cmake || { \
+		echo "yabasanshiro2: external_libchdr.cmake changed shape; libchdr would be built for the host"; exit 1; }
 	@! grep -q 'GIT_REPOSITORY' $(@D)/yabause/CMake/Packages/external_libchdr.cmake || { \
 		echo "yabasanshiro2: external_libchdr.cmake still downloads libchdr"; exit 1; }
 	$(SED) 's|^\(    zlib\)[[:space:]]*$$|\1\n    EXCLUDE_FROM_ALL TRUE|' \
