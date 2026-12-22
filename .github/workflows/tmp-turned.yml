@@ -33,3 +33,32 @@ jobs:
         run: python3 -m unittest discover -s linux/tests -p 'test_sdl_patch.py'
   vkms:
     uses: ./.github/workflows/turned-vkms.yml
+  sdl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: mesa
+        with:
+          path: ~/mesa
+          key: turned-mesa-26.3.3-1
+      - name: build Mesa 26.3.3
+        if: steps.mesa.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/mesa
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v ~/mesa:/opt/t debian:trixie bash /src/.github/tmp-turned/quick.sh mesa
+      - name: build both patched SDLs, the hook and the probe
+        run: |
+          docker run --name gpubuild -v "$GITHUB_WORKSPACE:/src:ro" -v ~/mesa:/opt/t debian:trixie bash /src/.github/tmp-turned/quick.sh sdl
+          docker commit gpubuild gputest:1 >/dev/null
+      - name: vkms
+        run: |
+          modinfo vkms >/dev/null 2>&1 || { sudo apt-get -qq update; sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"; }
+          sudo modprobe udmabuf || true; sudo modprobe vkms enable_overlay=1 enable_writeback=1; ls -l /dev/dri /sys/class/drm
+      - name: run
+        run: |
+          n=$(basename "$(ls -d /sys/class/drm/card*-Virtual-* | head -1)" | cut -d- -f1); n=${n#card}
+          docker run --privileged -v /dev:/dev -v /sys:/sys -v "$GITHUB_WORKSPACE:/src:ro" -v ~/mesa:/opt/t -e CARD=$n gputest:1 bash /src/.github/tmp-turned/run.sh

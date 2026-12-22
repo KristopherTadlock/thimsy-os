@@ -16,7 +16,7 @@ Only the destruction of a window changes, never a frame.
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-@@ -1759,6 +1759,30 @@ static void KMSDRM_GBMDeinit(SDL_VideoDevice *_this, SDL_DisplayData *dispdata)
+@@ -1784,6 +1784,30 @@ static void KMSDRM_GBMDeinit(SDL_VideoDevice *_this, SDL_DisplayData *dispdata)
      viddata->gbm_init = false;
  }
  
@@ -47,7 +47,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  static void KMSDRM_DestroySurfaces(SDL_VideoDevice *_this, SDL_Window *window)
  {
      SDL_VideoData *viddata = _this->internal;
-@@ -1770,6 +1794,9 @@ static void KMSDRM_DestroySurfaces(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -1795,6 +1819,9 @@ static void KMSDRM_DestroySurfaces(SDL_VideoDevice *_this, SDL_Window *window)
      // Thimsy: the rotating plane off and copy (i)'s scanout surface gone first.
      KMSDRM_Thimsy_DestroySurfacesBegin(_this, window);
  #endif

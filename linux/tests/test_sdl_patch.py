@@ -522,20 +522,103 @@ class VulkanTest(unittest.TestCase):
                 for h in f["hunks"]:
                     self.assertFalse([b for b in h[4] if b[:1] == "-"], (name, rel))
 
-    def test_a_turned_panel_is_refused_before_a_window_is_made(self):
-        # The driver's display surface has the identity transform only, so the program's OpenGL ES path
-        # must be taken: SDL_Vulkan_LoadLibrary fails before it opens the loader.
+    def test_a_turned_panel_is_refused_only_without_a_hook_that_turns_it(self):
+        # The driver's display surface has the identity transform only: the plane hook turns the picture
+        # (CU-TURN-1). Where it is missing, older or declines, SDL_Vulkan_LoadLibrary fails before it opens the
+        # loader, so the program takes its OpenGL ES path before it makes a window.
         for name, fail in (("sdl2", "return -1;"), ("sdl3", "return false;")):
             hunk = [h for h in self.patch(name)[KMS + "SDL_kmsdrmvulkan.c"]["hunks"]
-                    if any("KMSDRM_Thimsy_VulkanRefused()" in b for b in h[4])]
+                    if any("KMSDRM_Thimsy_VulkanRefused(_this)" in b for b in h[4])]
             self.assertEqual(len(hunk), 1, name)
             text = "\n".join(b[1:] for b in hunk[0][4])
-            self.assertLess(text.index("Vulkan already loaded"), text.index("KMSDRM_Thimsy_VulkanRefused()"), name)
-            self.assertIn(fail, text[text.index("KMSDRM_Thimsy_VulkanRefused()"):], name)
-            refused = self.body(name, "int KMSDRM_Thimsy_VulkanRefused(void)")
-            self.assertIn("KMSDRM_Thimsy_Rotation()", refused)
-            self.assertIn('SDL_getenv("THIMSY_TURN_COPY")', refused)
+            self.assertLess(text.index("Vulkan already loaded"), text.index("KMSDRM_Thimsy_VulkanRefused("), name)
+            self.assertIn(fail, text[text.index("KMSDRM_Thimsy_VulkanRefused("):], name)
+            refused = self.body(name, "int KMSDRM_Thimsy_VulkanRefused(SDL_VideoDevice *_this)")
+            self.assertIn("if (turned > 0 && !turns) {\n        turns = KMSDRM_Thimsy_CardTurns(_this) == 1;", refused, name)
             self.assertEqual(refused.count("SDL_SetError("), refused.count("return 1;"), name)
+            # The question is asked on a descriptor of its own, and nothing of it is left.
+            card = self.card(name)
+            asks = card[card.index("int KMSDRM_Thimsy_CardTurns("):]
+            asks = asks[:asks.index("\n}\n")]
+            steps = [asks.index(s) for s in ("KMSDRM_Thimsy_OpenCard(", "turns = KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON);",
+                                             "    KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);\n    close(fd);")]
+            self.assertEqual(steps, sorted(steps), name)
+
+    def test_the_hook_has_the_turn_before_the_driver_reads_the_modes(self):
+        for name in SERIES:
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            steps = [create.index(s) for s in (
+                "fd = KMSDRM_Thimsy_OpenVulkanCard(_this);", "copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);",
+                "KMSDRM_Thimsy_TurnFd(copy, THIMSY_TURN_OFF);", "if (!turn_on(fd, copy)) {", "gpu = pick_gpu(",
+                "result = vk.AcquireDrmDisplay(gpu, copy, display);",
+                "if (hook_turn() > 0 && (s_vk.copy < 0 || KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON) != 1)) {", "pick_mode(&vk, gpu, display")]
+            self.assertEqual(steps, sorted(steps), name)
+            both = self.body(name, "static int turn_on(int fd, int copy)")
+            for one in ("fd", "copy"):
+                self.assertIn("KMSDRM_Thimsy_TurnFd(%s, THIMSY_TURN_ON)" % one, both, name)
+            self.assertIn("return turned == 0 || (fd == 1 && copy == 1);", both, name)
+
+    def test_every_way_out_takes_the_turn_back(self):
+        # The hook's table is by number: one left behind would turn an OpenGL ES window that SDL turns itself.
+        for name in SERIES:
+            for fn in ("static void close_card(void)", "void KMSDRM_Thimsy_VulkanWindowGone(",
+                       "void KMSDRM_Thimsy_VulkanLetGo("):
+                body = self.body(name, fn)
+                self.assertLess(body.index("turn_off();"), body.index("KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);"),
+                                (name, fn))
+            off = self.body(name, "static void turn_off(void)")
+            self.assertLess(off.index("s_vk.copy, THIMSY_TURN_OFF"), off.index("s_vk.fd, THIMSY_TURN_OFF"), name)
+            self.assertIn("s_vk.copy = -1;", off, name)  # a later window's copy may get the number
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            for var in ("copy", "fd"):  # every close in it, of either descriptor
+                closes = [m.start() for m in re.finditer(r"\n +close\(%s\);" % var, create)]
+                self.assertEqual(len(closes), 2, (name, var))
+                for at in closes:
+                    self.assertIn("KMSDRM_Thimsy_TurnFd(%s, THIMSY_TURN_OFF);" % var, create[at - 120:at], (name, var))
+            opened = self.card(name)
+            opened = opened[opened.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
+            self.assertIn("KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);", opened[:opened.index("\n}\n")], name)
+
+    def test_a_program_that_turns_itself_is_not_turned_twice(self):
+        # hakuX runs with THIMSY_SDL_ROTATE=0 and turns its own picture: nothing is registered for it. The session's
+        # THIMSY_TURN_COPY says that the hook turns the program all the same.
+        for name in SERIES:
+            turn = self.body(name, "static int hook_turn(void)")
+            off = turn[turn.index('!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)'):]
+            self.assertLess(off.index("return -1;"), off.index("return turned > 0 ? turned : 0;"), name)
+            for how in ('"1"', '"auto"'):
+                self.assertIn("SDL_strcmp(copy, %s) == 0" % how, off[:off.index("return -1;")], name)
+            on = self.body(name, "static int turn_on(int fd, int copy)")
+            self.assertLess(on.index("if (turned < 0) {\n        return 1;"), on.index("THIMSY_TURN_ON"), name)
+
+    def test_the_fallback_mode_is_the_panel_as_the_driver_sees_it(self):
+        for name in SERIES:
+            size = self.body(name, "static void mode_size(")
+            self.assertIn("THIMSY_LogicalSize(turned, mode->hdisplay, mode->vdisplay, &lw, &lh);", size, name)
+            pick = self.body(name, "static int pick_mode(")
+            self.assertIn("mode_size(&dispdata->original_mode, &sizes[1][0], &sizes[1][1]);", pick, name)
+            self.assertNotIn("hdisplay", pick, name)
+
+    def test_the_turn_values_are_the_hooks(self):
+        header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
+        want = dict(re.findall(r"(?m)^#define (THIMSY_TURN_\w+) (\d)$", header))
+        for name in SERIES:
+            have = dict(re.findall(r"(?m)^#define (THIMSY_TURN_\w+) (\d)$", new_file(name, KMS + "SDL_kmsdrm_thimsy.h")))
+            self.assertEqual(have, {k: want[k] for k in ("THIMSY_TURN_OFF", "THIMSY_TURN_ON", "THIMSY_TURN_SELF")}, name)
+
+    def test_sdl_says_that_it_turns_its_own_windows(self):
+        # THIMSY_TURN_COPY=auto turns every program that does not say so (a port's own SDL): Thimsy's does, for
+        # each descriptor it opens, unless its turn is off.
+        for name in SERIES:
+            own = new_file(name, KMS + "SDL_kmsdrm_thimsy.c")
+            own = own[own.index("void KMSDRM_Thimsy_TurnsItself(int fd)"):]
+            own = own[:own.index("\n}\n")]
+            for part in ('SDL_strcmp(copy, "auto") == 0', 'THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)',
+                         "KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_SELF)"):
+                self.assertIn(part, own, name)
+            lease = "\n".join(p.read_text(encoding="utf-8") for p in series_files(name) if "dual-screen-lease" in p.name)
+            self.assertIn("+    const int fd = KMSDRM_Thimsy_OpenCardFile(path, flags);\n+    KMSDRM_Thimsy_TurnsItself(fd);",
+                          lease, name)
 
     def test_environment_documented(self):
         header = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_vulkan.h")
@@ -626,7 +709,8 @@ class VulkanTest(unittest.TestCase):
             self.assertIn("buffer_id != 0", self.body(name, "static int swapchain_alive(void)"), name)
             gone = self.body(name, "void KMSDRM_Thimsy_VulkanWindowGone(")
             self.assertLess(gone.index("s_vk.busy = swapchain_alive();"), gone.index("s_vk.window = NULL;"), name)
-            self.assertIn("if (!s_vk.busy) {\n            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);", gone, name)
+            self.assertIn("if (!s_vk.busy) {\n            turn_off();\n            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);",
+                          gone, name)
             self.assertIn("if (!swapchain_alive()) {\n        close_card();",
                           self.body(name, "void KMSDRM_Thimsy_VulkanQuit("), name)
             self.assertIn("if (s_vk.window || s_vk.busy) {\n            KMSDRM_Thimsy_TakeVulkanCard(s_vk.fd);",

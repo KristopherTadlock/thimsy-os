@@ -3959,7 +3959,14 @@ static void scenario_turn_fd_two_numbers(void) {
     CHECK(vk_first(&v) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the mode set by the other one:\n%s", fk_log());
     v.g.fd = a;
     CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "a flip by the first:\n%s", fk_log());
-    CHECK(thimsy_plane_turn_fd(b, THIMSY_TURN_OFF) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "one closed: still shown");
+    v.g.fd = b;
+    CHECK(vk_flip(&v, 0) == 0, "and one by the second");
+    close(b); /* the driver closes its own before SDL says so */
+    CHECK(thimsy_plane_turn_fd(b, THIMSY_TURN_OFF) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "the one that showed the last frame closed: still shown");
+    v.g.fd = a;
+    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the first goes on:
+%s", fk_log());
     CHECK(thimsy_plane_turn_fd(a, THIMSY_TURN_OFF) == 0 && fk_plane_fb(CLUSTER0) == 0 &&
               fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0,
           "both: given back");

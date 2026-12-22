@@ -342,6 +342,7 @@ void tp_turn_release_locked(void) {
 TP_EXPORT int thimsy_plane_turn_fd(int fd, int how) {
     turn_reg* r;
     int i, ok;
+    if (how == THIMSY_TURN_OFF && !tp_turn_any()) return 0; /* nothing registered: the hook need not start */
     tp_real_resolve();
     if (tp_g.forked || fd < 0 || !thimsy_plane_ready() || tp_real.drmModeGetPropertyBlob == NULL ||
         tp_real.drmSetClientCap == NULL)
@@ -351,11 +352,19 @@ TP_EXPORT int thimsy_plane_turn_fd(int fd, int how) {
     r = how == THIMSY_TURN_OFF ? reg_of(fd) : reg_checked(fd);
     if (how == THIMSY_TURN_OFF) {
         const int was = owned(r);
+        const dev_t dev = was ? r->dev : 0; /* not fd's file now: the driver may have closed it */
+        const ino_t ino = was ? r->ino : 0;
         if (r != NULL) reg_drop(r);
         if (was) {
-            int left = 0;
-            for (i = 0; i < REGS; i++) left += owned(&s_regs[i]);
-            if (T.fd == fd || left == 0) {
+            int left = 0, same = -1;
+            for (i = 0; i < REGS; i++) {
+                if (!owned(&s_regs[i])) continue;
+                left++;
+                if (T.fd == fd && s_regs[i].dev == dev && s_regs[i].ino == ino) same = s_regs[i].fd;
+            }
+            if (same >= 0) {
+                T.fd = same; /* another number of the card goes on: its picture stays */
+            } else if (T.fd == fd || left == 0) {
                 tp_turn_release_locked();
                 tp_turn_forget_locked();
                 tp_turn_select_locked(-1);
