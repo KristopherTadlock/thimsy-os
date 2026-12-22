@@ -67,6 +67,8 @@ INFRAS = {
     "python-package", "libretro-core-package", "libretro-cmake-core-package",
     "golang-package",
 }
+# <PKG>_... names pkg-generic.mk's inner-generic-package assigns itself, over the recipe's value.
+BUILDROOT_OWN_VARS = {"NAME", "RAWNAME", "PKGDIR", "BASENAME", "BASENAME_RAW", "DIR", "SRCDIR", "DL_DIR", "TYPE"}
 # Variables a recipe may set that are not its own: hooks lists and the cores'
 # shared list (package/libretro/libretro.mk).
 SHARED_VARS = {"TARGET_FINALIZE_HOOKS", "ROOTFS_PRE_CMD_HOOKS", "LIBRETRO_CORE_NAMES"}
@@ -323,6 +325,9 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         for n, var in recipe.assigned:
             if var not in allowed and not var.startswith(prefix + "_"):
                 rep.error("%s:%d: %s is not %s_..." % (rel_mk, n, var, prefix))
+            elif var.startswith(prefix + "_") and var[len(prefix) + 1:] in BUILDROOT_OWN_VARS:
+                rep.error("%s:%d: %s is Buildroot's own (inner-generic-package sets it), so the recipe reads "
+                          "Buildroot's value (CU-FIRST-IMAGE-9)" % (rel_mk, n, var))
         for define in recipe.defines:
             if define not in SHARED_VARS and not define.startswith(prefix + "_"):
                 rep.error("%s: define %s is not %s_..." % (rel_mk, define, prefix))

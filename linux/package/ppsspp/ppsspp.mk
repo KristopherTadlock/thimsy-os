@@ -18,12 +18,13 @@ PPSSPP_SITE_METHOD = git
 PPSSPP_GIT_SUBMODULES = YES
 PPSSPP_LICENSE = GPL-2.0+
 PPSSPP_LICENSE_FILES = LICENSE.TXT
-# SDL is reached through its sdl2 pkg-config module: Thimsy's SDL2, or
-# sdl2-compat on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib libpng
+# PPSSPP 2.0 left SDL2 for SDL3 and SDL3_ttf, and does not configure without
+# them: Thimsy's SDL3, with the same hook and rotation patches as its SDL2
+# (CU-FIRST-IMAGE-10). libcurl is for its HTTPS (the store, achievements): the
+# headers here, the library opened at run time.
+PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl
 # GLES through EGL, no Vulkan on Mali (decision D11), the bundled FFmpeg, no
-# X11 or Wayland; option names from PPSSPP's CMakeLists.txt as remembered
-# (guess, checked at the first build).
+# X11 or Wayland.
 PPSSPP_CONF_OPTS = \
 	-DARM64=ON \
 	-DUSING_EGL=ON \

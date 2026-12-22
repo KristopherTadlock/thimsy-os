@@ -8,6 +8,7 @@ config BR2_PACKAGE_FLYCAST
 	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43; wave 3 merge)
 	select BR2_PACKAGE_ZLIB
 	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_LIBCURL
 	help
 	  Flycast, the Dreamcast, Naomi and Atomiswave emulator, as
 	  its SDL2 standalone at the Android app's version (2.7),
