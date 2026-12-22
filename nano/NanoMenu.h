@@ -2247,6 +2247,9 @@ private:
                         std::vector<std::string>* names, std::vector<std::string>* haveDirs);
     std::string esdeDefaultStarPath(bool filled);   // materialise ES-DE's built-in rating star svg, return its path
     std::unordered_map<std::string, std::string> mEsdeMediaPath;  // "rom\x1ftype" -> resolved file ("" = none)
+    // The game a gameselector picked for a system and media type, with the list size it was picked from.
+    struct EsdeGsPick { size_t idx = 0, count = 0; std::string rom; };
+    std::unordered_map<std::string, EsdeGsPick> mEsdeGsPick;   // forgotten with the media paths
     int64_t mEsdeMediaMissFlushMs = 0;            // when esdeGameMediaPath last checked the media folders
     uint32_t mEsdeMediaRootsPresent = 0;          // which media folders were readable then (bit per root)
     void esdeForgetMediaMisses();

@@ -49,6 +49,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <cerrno>
 
 #include <cctype>
+#include <cmath>               // std::isfinite
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
@@ -499,6 +500,7 @@ void NanoMenu::esdePrebuildStart() {
         k.colorScheme = fl[5]; k.aspectRatio = fl[6]; k.fontSize = fl[7]; k.locale = fl[8];
         k.sysTheme = fl[9]; k.sysName = fl[10];
         k.aspect = strtof(fl[11].c_str(), nullptr);
+        if (!std::isfinite(k.aspect)) continue;
         mEsdePredict.emplace_back(fl[0], std::move(k));
     }
 
@@ -588,6 +590,12 @@ std::string NanoMenu::esdeStandInVariant(const std::string& selVariant, int sysI
 
 // Remember (k) or forget (nullptr) the build for a record tag; the file is rewritten on a change.
 void NanoMenu::esdePredictRecord(const char* tag, const EsdeBuildKey* k) {
+    if (k) {   // a name from the theme that holds the file's own separators would read back as other records
+        for (const std::string* f : {&k->set, &k->dir, &k->selVariant, &k->variant, &k->colorScheme, &k->aspectRatio,
+                                     &k->fontSize, &k->locale, &k->sysTheme, &k->sysName})
+            if (f->find_first_of("\x1f\n") != std::string::npos) { k = nullptr; break; }
+        if (k && !std::isfinite(k->aspect)) k = nullptr;
+    }
     size_t i = 0;
     while (i < mEsdePredict.size() && mEsdePredict[i].first != tag) i++;
     if (k) {
@@ -1021,13 +1029,14 @@ static std::vector<unsigned char> esdeBase64Decode(const char* s, size_t n) {
     for (int i = 0; i < 64; i++) T[(unsigned char)A[i]] = (int8_t)i;
     std::vector<unsigned char> out;
     out.reserve(n * 3 / 4 + 3);
-    int val = 0, bits = -8;
+    uint32_t val = 0;   // only its low bits are read; a signed one would overflow
+    int bits = -8;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
         if (c == '=') break;
         int8_t d = T[c];
         if (d < 0) continue;                       // skip newlines/whitespace/invalid
-        val = (val << 6) | d; bits += 6;
+        val = (val << 6) | (uint32_t)d; bits += 6;
         if (bits >= 0) { out.push_back((unsigned char)((val >> bits) & 0xFF)); bits -= 8; }
     }
     return out;
@@ -1553,8 +1562,7 @@ NanoMenu::EsdeSvg NanoMenu::esdeRasterSvg(const std::string& path, int boxW, int
     int capH = mHeight > 0 ? std::min(mHeight, 2048) : 2048;
     if (boxW > capW) boxW = capW;
     if (boxH > capH) boxH = capH;
-    char key[600];
-    snprintf(key, sizeof(key), "%s@%dx%d", path.c_str(), boxW, boxH);
+    const std::string key = path + "@" + std::to_string(boxW) + "x" + std::to_string(boxH);
     auto it = mEsdeSvgCache.find(key);
     if (it != mEsdeSvgCache.end()) return it->second;
 
@@ -1709,10 +1717,15 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
         }
     }
     size_t stride = AImageDecoder_getMinimumStride(dec);
+    // All the frames stay on the GPU: 64 MB of them at most (some decoders give native size only).
+    const size_t frameBytes = (size_t)tw * (size_t)th * 4, kAnimBytes = 64u << 20;
+    if (frameBytes > kAnimBytes) {
+        AImageDecoder_delete(dec); close(fd); mEsdeAnimCache[path] = anim; return nullptr;
+    }
     std::vector<unsigned char> buf(stride * (size_t)th), tight;
     AImageDecoderFrameInfo* fi = AImageDecoderFrameInfo_create();
     const int kMaxFrames = 240;   // backstop for a pathological file; a normal loop is far shorter
-    for (int i = 0; i < kMaxFrames; i++) {
+    for (int i = 0; i < kMaxFrames && (size_t)(i + 1) * frameBytes <= kAnimBytes; i++) {
         if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) != ANDROID_IMAGE_DECODER_SUCCESS)
             break;
         const unsigned char* up = buf.data();
@@ -1808,6 +1821,7 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
 }
 
 void NanoMenu::esdeForgetMediaMisses() {
+    mEsdeGsPick.clear();
     for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();)
         it = it->second.empty() ? mEsdeMediaPath.erase(it) : std::next(it);
 }
@@ -1963,23 +1977,26 @@ bool NanoMenu::androidGamesIcon(const std::string& path) {
 }
 
 // Delete Game's media: every file the media lookups would find for the game (each media folder,
-// each of its system folders and names, every media type and file type), unless another game of
-// the system has the same media name (two files of one game title share their media).
+// each of its system folders and names, every media type and file type), except those another game
+// finds too (two files of one game title, or two systems with one media folder, share their media).
 int NanoMenu::esdeDeleteGameMedia(const std::string& romPath, int sysIdx, const std::vector<std::string>& gone) {
     std::vector<std::string> sysDirs, names;
     if (!esdeMediaLayout(romPath, sysIdx, &sysDirs, &names, nullptr) || names.empty()) return 0;
-    if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) {
-        std::vector<std::string> others = mXmbSystems[sysIdx].roms;
-        for (const auto& kv : mHiddenGames) others.push_back(kv.second);   // a hidden game keeps its media
-        for (const auto& other : others) {
-            if (other == romPath || std::find(gone.begin(), gone.end(), other) != gone.end()) continue;
-            std::vector<std::string> od, on;
-            if (!esdeMediaLayout(other, sysIdx, &od, &on, nullptr)) continue;
-            if (std::find(od.begin(), od.end(), sysDirs[0]) == od.end()) continue;   // another system folder
-            for (const auto& n : on)
-                names.erase(std::remove(names.begin(), names.end(), n), names.end());
-        }
-    }
+    std::set<std::string> shared;   // "<system folder>/<name>" another game finds its media under
+    auto keepOf = [&](const std::string& other, int si) {
+        // A name of its media is part of its path: most games are passed over by that alone.
+        if (std::none_of(names.begin(), names.end(),
+                         [&](const std::string& n) { return other.find(n) != std::string::npos; }))
+            return;
+        if (other == romPath || std::find(gone.begin(), gone.end(), other) != gone.end()) return;
+        std::vector<std::string> od, on;
+        if (!esdeMediaLayout(other, si, &od, &on, nullptr)) return;
+        for (const auto& d : od)
+            for (const auto& n : on) shared.insert(d + "/" + n);
+    };
+    for (int si = 0; si < (int)mXmbSystems.size(); si++)
+        for (const auto& r : mXmbSystems[si].roms) keepOf(r, si);
+    for (const auto& kv : mHiddenGames) keepOf(kv.second, sysIdx);   // a hidden game keeps its media
     static const char* const kSubdirs[] = {"covers", "backcovers", "3dboxes", "physicalmedia", "marquees",
                                            "miximages", "screenshots", "titlescreens", "fanart", "manuals",
                                            "videos"};
@@ -1989,6 +2006,7 @@ int NanoMenu::esdeDeleteGameMedia(const std::string& romPath, int sysIdx, const 
             for (const char* sub : kSubdirs)
                 for (const auto& nm : names)
                     for (const char* const* ext = esdeMediaExts(sub); *ext; ext++) {
+                        if (shared.count(sd + "/" + nm)) break;
                         const std::string p = root + sd + "/" + sub + "/" + nm + *ext;
                         if (unlink(p.c_str()) != 0) continue;
                         deleted++;
@@ -2004,6 +2022,7 @@ int NanoMenu::esdeDeleteGameMedia(const std::string& romPath, int sysIdx, const 
 }
 
 void NanoMenu::esdeForgetGameMedia(const std::string& romPath) {
+    mEsdeGsPick.clear();
     const std::string prefix = romPath + "\x1f";
     for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();)
         it = it->first.compare(0, prefix.size(), prefix) == 0 ? mEsdeMediaPath.erase(it) : std::next(it);
@@ -2273,6 +2292,13 @@ struct NanoMenu::EsdeGamelistPool {
         }
     }
     static void parse(const EsdeGamelistInput& in, std::vector<std::pair<std::string, ScrapeEntry>>* out) {
+        // The whole file becomes a tree in memory, several times its size: ten thousand games are some 15 MB.
+        struct stat sb;
+        if (stat(in.path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) return;
+        if (sb.st_size > 64 * 1024 * 1024) {
+            ALOGW("esde: %s is too large to read (%lld bytes)", in.path.c_str(), (long long)sb.st_size);
+            return;
+        }
         tinyxml2::XMLDocument doc;
         if (doc.LoadFile(in.path.c_str()) != tinyxml2::XML_SUCCESS) return;
         tinyxml2::XMLElement* root = doc.FirstChildElement("gameList");
@@ -2369,7 +2395,8 @@ void NanoMenu::esdeEnsureGamelistLoaded(int sysIdx, int mode) {
         struct stat sb;
         if (stat(path.c_str(), &sb) != 0) continue;
         const long long m = (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec;
-        mtime = mtime < 0 ? m : mtime * 31 + m;
+        // Unsigned: nanoseconds times 31 leave a long long. Kept above the "none there" values.
+        mtime = mtime < 0 ? m : (long long)(((unsigned long long)mtime * 31ULL + (unsigned long long)m) >> 1);
         size = size < 0 ? (long long)sb.st_size : size * 31 + (long long)sb.st_size;
     }
     if (mtime == st.mtime && size == st.size && st.roms == sys.roms.size()) return;
@@ -2608,7 +2635,7 @@ static std::string esdeLastPlayedString(const std::string& iso) {
 // element's <defaultValue> first (ES-DE substitutes it for the "unknown" default; TextComponent.cpp:388).
 static std::string esdePlayTimeString(const std::string& secsStr) {
     long secs = 0;
-    if (!secsStr.empty()) { secs = strtol(secsStr.c_str(), nullptr, 10); if (secs < 0) secs = 0; }
+    if (!secsStr.empty()) secs = std::clamp(strtol(secsStr.c_str(), nullptr, 10), 0L, 2000000000L);
     int hour = (int)(secs / 3600), min = (int)((secs % 3600) / 60), sec = (int)(secs % 60);
     auto pl = [](int n, const char* one, const char* many) {
         char b[64];
@@ -2630,6 +2657,7 @@ static std::string esdePlayTimeString(const std::string& secsStr) {
 // the value with the shortest form (no trailing zeros), matching ES-DE's default stringstream output.
 static std::string esdeRatingValue(const std::string& rating) {
     float r = rating.empty() ? 0.0f : strtof(rating.c_str(), nullptr);
+    if (!std::isfinite(r)) r = 0.0f;
     float stars = (std::round(r / 0.1f) / 10.0f) * 5.0f;
     char buf[16]; snprintf(buf, sizeof(buf), "%g", (double)stars);
     return buf;
@@ -2664,6 +2692,7 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
     static const char* kDir = "/data/system/nano_esde_themes/.defaults";
     std::string path = std::string(kDir) + (filled ? "/star_filled.svg" : "/star_unfilled.svg");
     if (access(path.c_str(), R_OK) != 0) {
+        mkdir(kEsdeDataDir, 0755);   // not there on a device with only the build's own themes
         mkdir(kDir, 0755);
         if (FILE* f = fopen(path.c_str(), "wb")) {
             const char* svg = filled ? kStarFilledSvg : kStarUnfilledSvg;
@@ -2819,16 +2848,6 @@ void NanoMenu::renderEsde() {
     }
 
     // --- small element helpers (lambdas so they can reach the private GL primitives) ---
-    auto texFor = [&](const std::string& path) -> GLuint {
-        if (path.empty()) return 0;
-        // SVG rasterization is a follow-up; skip .svg so we fall back to text/name.
-        if (path.size() > 4 && path.compare(path.size() - 4, 4, ".svg") == 0) return 0;
-        auto it = mEsdeTexCache.find(path);
-        if (it != mEsdeTexCache.end()) return it->second;
-        GLuint t = loadColorIconTexAbs(path.c_str());
-        mEsdeTexCache[path] = t;   // cache 0 too, to avoid re-decoding a missing file
-        return t;
-    };
     auto rectOf = [&](const nanoesde::Element* e, float& x, float& y, float& w, float& h) {
         float px = e->getPair("pos", 0, 0), py = e->getPair("pos", 1, 0);
         float sw = e->getPair("size", 0, 0), sh = e->getPair("size", 1, 0);
@@ -2849,7 +2868,8 @@ void NanoMenu::renderEsde() {
     // (H/W)x too large.
     const float fontDim = (float)std::min(mWidth, mHeight);
     auto fontPx = [&](const nanoesde::Element* e, float defNorm) -> float {
-        return e->getF("fontSize", defNorm) * fontDim / (float)FONT_CHAR_H;
+        const float f = e->getF("fontSize", defNorm);
+        return (f >= 0.0f && f <= 1.5f ? f : defNorm) * fontDim / (float)FONT_CHAR_H;   // ES-DE's range; not NaN
     };
     // True when an element is a screen-covering, effectively-opaque background (a theme wallpaper:
     // full-screen <image>/<video>/<animation> or a full-screen solid colour band). ES-DE has no
@@ -3617,7 +3637,7 @@ void NanoMenu::renderEsde() {
             // (romBoxartTex self-caps at 96). Saturation is applied via the FX shader per cell
             // (below); brightness/gradients are still no-ops; dimming folds into the RGB tint,
             // opacity into alpha.
-            auto clampf = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
+            auto clampf = [](float v, float lo, float hi) { return !(v >= lo) ? lo : (v > hi ? hi : v); };   // NaN: lo
             auto mixf = [](float a, float b, float t) { return a + (b - a) * t; };
             // ES-DE grid imageSaturation / unfocusedItemSaturation (GridComponent): every cover is
             // desaturated toward these, per-cell by focus. Constant for the element; the per-cell
@@ -3664,7 +3684,8 @@ void NanoMenu::renderEsde() {
             }
             int columns = 0;
             { float acc = hMargin * 2.0f;
-              for (;;) { acc += itemW; if (columns != 0) acc += spX; if (acc > w) break; ++columns; } }
+              // At most 100: the theme's size can be no number (never reached) or a huge one.
+              while (columns < 100) { acc += itemW; if (columns != 0) acc += spX; if (!(acc <= w)) break; ++columns; } }
             if (columns < 1) columns = 1;
             mEsdeGridColumns = columns;
             int rowsTotal = (count + columns - 1) / columns;
@@ -3673,7 +3694,8 @@ void NanoMenu::renderEsde() {
             visRows -= (vMargin / h) * visRows * 2.0f;
             visRows += (spY / h) * visRows;
             if (!fractionalRows) visRows = floorf(visRows);
-            if (visRows <= 0.0f) visRows = 1.0f;
+            if (!(visRows > 0.0f)) visRows = 1.0f;
+            if (visRows > 1000.0f) visRows = 1000.0f;
 
             // Scroll toward the cursor's row (clamped, no wrap = LIST_PAUSE_AT_END).
             int cursorRow = sel / columns;
@@ -4034,13 +4056,13 @@ void NanoMenu::renderEsde() {
             float lineSp = primary->getF("lineSpacing", 1.5f);
             lineSp = lineSp < 0.5f ? 0.5f : (lineSp > 3.0f ? 3.0f : lineSp);
             float rowH = fontPx(primary, 0.045f) * FONT_CHAR_H * lineSp;
-            if (rowH < 1) rowH = mHeight * 0.06f;
+            if (!(rowH >= 1)) rowH = mHeight * 0.06f;
             if (touchRec) esdeTouchListZone(touchArea, gamelist, TouchZones::kUpDown, rowH);
             // ES-DE TextListComponent fits ceil-ish rows: floor((size.y + lineSpacingHeight/2) /
             // entrySize) where lineSpacingHeight = entrySize - fontSize. This can fit one more row
             // than a plain floor(h/entrySize) when the remainder is at least half the extra spacing.
             float lineSpacingH = rowH - fontPx(primary, 0.045f) * FONT_CHAR_H;
-            int rows = h > 0 ? (int)((h + lineSpacingH * 0.5f) / rowH) : 8; if (rows < 1) rows = 8;
+            int rows = h > 0 ? (int)std::min(1000.0f, (h + lineSpacingH * 0.5f) / rowH) : 8; if (rows < 1) rows = 8;
             int first = sel - rows / 2; if (first < 0) first = 0;
             if (first > count - rows) first = count - rows > 0 ? count - rows : 0;
             float primC[4]; colorOf(primary, "primaryColor", 0.85f, 0.85f, 0.85f, 1, primC);
@@ -4257,13 +4279,30 @@ void NanoMenu::renderEsde() {
         // Stable starting pick (hashed so it does not flicker per frame). Prefer a game that actually
         // has the requested media so a background screenshot renders even on a sparsely-scraped
         // library: scan from the pick, returning the first rom whose media exists; else the raw pick.
-        size_t h = std::hash<std::string>{}(mXmbSystems[esdeFocSys].shortname + ":" + selName);
+        const std::string pickOf = mXmbSystems[esdeFocSys].shortname + ":" + selName;
+        size_t h = std::hash<std::string>{}(pickOf);
         size_t startIdx = h % roms.size();
+        // The search goes through the whole list when no game has that media: once, not every frame.
+        EsdeGsPick& pick = mEsdeGsPick[mXmbSystems[esdeFocSys].id + "\x1f" + pickOf + "\x1f" + imageType];
+        if (pick.count == roms.size() && roms[pick.idx] == pick.rom) return pick.rom;
+        size_t idx = startIdx;
         for (size_t i = 0; i < roms.size(); ++i) {
-            const std::string& r = roms[(startIdx + i) % roms.size()];
-            if (!esdeGameMediaPath(r, imageType).empty()) return r;
+            const size_t at = (startIdx + i) % roms.size();
+            if (!esdeGameMediaPath(roms[at], imageType).empty()) { idx = at; break; }
         }
-        return roms[startIdx];
+        // By key again: the search can forget the picks with the media paths.
+        mEsdeGsPick[mXmbSystems[esdeFocSys].id + "\x1f" + pickOf + "\x1f" + imageType] = {idx, roms.size(), roms[idx]};
+        return roms[idx];
+    };
+    // The focused system's favourites, counted at most once per frame however many elements show them.
+    int esdeFocFavs = -1;
+    auto favCount = [&]() {
+        if (esdeFocFavs < 0) {
+            esdeFocFavs = 0;
+            for (const auto& r : mXmbSystems[esdeFocSys].roms)
+                if (esdeIsFavorite(r, esdeMetaFor(r))) esdeFocFavs++;
+        }
+        return esdeFocFavs;
     };
 
     // --- draw every element in zIndex order ---
@@ -4672,13 +4711,9 @@ void NanoMenu::renderEsde() {
             // entry or search filters here, so the folder/filter string variants are not emitted.
             if (t == "gamelistinfo" && !mEsdeSysList.empty() && mEsdeSysSel < (int)mEsdeSysList.size()) {
                 const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-                int total = (int)sys.roms.size(), favs = 0;
                 // Count a game as a favourite from either nano's own store or the ES-DE <favorite>
                 // metadata, so the counter matches the control and the textlist star indicator.
-                for (const auto& r : sys.roms) {
-                    const ScrapeEntry* se = esdeMetaFor(r);
-                    if (esdeIsFavorite(r, se)) favs++;
-                }
+                int total = (int)sys.roms.size(), favs = favCount();
                 s = "\xEF\x84\x9B " + std::to_string(total) +      // U+F11B controller
                     "  \xEF\x80\x85 " + std::to_string(favs);      // U+F005 star
             }
@@ -4759,11 +4794,7 @@ void NanoMenu::renderEsde() {
                     // emit the raw number. A game counts as a favorite from nano's own store or the
                     // ES-DE <favorite> metadata (the focused system's gamelist is already loaded).
                     int total = (int)sys.roms.size();
-                    int favs = 0;
-                    for (const auto& r : sys.roms) {
-                        const ScrapeEntry* se = esdeMetaFor(r);
-                        if (esdeIsFavorite(r, se)) favs++;
-                    }
+                    const int favs = favCount();
                     auto plural = [](int n, const char* one, const char* many) {
                         char b[64];
                         snprintf(b, sizeof(b), n == 1 ? one : many, n);
@@ -5208,6 +5239,7 @@ void NanoMenu::renderEsde() {
                 const ScrapeEntry* se = esdeMetaFor(curRom);
                 if (se && !se->rating.empty()) {
                     frac = (float)atof(se->rating.c_str());
+                    if (!(frac >= 0.0f)) frac = 0.0f;       // below zero, or no number
                     if (frac > 20.0f) frac /= 100.0f;       // 0..100
                     else if (frac > 5.0f) frac /= 20.0f;    // 0..20 (ScreenScraper raw)
                     else if (frac > 1.0f) frac /= 5.0f;     // 0..5
@@ -5510,8 +5542,10 @@ void NanoMenu::renderEsde() {
                                        (float)a.w, (float)a.h, bc[0], bc[1], bc[2], bc[3]);
                 // Controller overlay: the specific controller icon, scaled by controllerSize, centred.
                 if (active[i].slot == "controller" && !active[i].controller.empty()) {
+                    // The gamelist's text: a name, not a path to some other picture.
+                    const bool named = active[i].controller.find('/') == std::string::npos;
                     std::string cp = esdeAssetPath("controllers", active[i].controller + ".svg");
-                    if (access(cp.c_str(), R_OK) != 0)
+                    if (!named || access(cp.c_str(), R_OK) != 0)
                         cp = esdeAssetPath("controllers", "unknown.svg");
                     int os = (int)roundf(bs * ctrlSize); if (os < 1) os = 1;
                     EsdeSvg ov = esdeArtTex(cp, os, os);
@@ -6472,7 +6506,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
     GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
     GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp);
     GLboolean sciss = glIsEnabled(GL_SCISSOR_TEST);
-    if (!esdeEnsureFbo(&mEsdeTextRotFbo, &mEsdeTextRotTex, fw, fh)) return;
+    if (!esdeEnsureFbo(&mEsdeTextRotFbo, &mEsdeTextRotTex, fw, fh)) {
+        glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);   // or the rest of the frame goes into it
+        return;
+    }
     mEsdeTextRotW = fw; mEsdeTextRotH = fh;
     glBindFramebuffer(GL_FRAMEBUFFER, mEsdeTextRotFbo);
     glViewport(0, 0, fw, fh);
