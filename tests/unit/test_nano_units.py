@@ -1673,7 +1673,7 @@ class UsbDockWiring(util.TestCase):
         # dock gone among those reasons.
         self.assertIn("    } else if (shown && !typec::noticeHolds(shown, w, now, mTypecUnpluggedMs)) {\n", mtp)
         # The periodic ROM rescan and the library scans that wait for storage.
-        self.assertIn("(now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {", menu)
+        self.assertIn("(now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {", menu)
         for kind in ("music", "photo", "video"):
             self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
         # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
@@ -2418,7 +2418,7 @@ class GamelistWriterWiring(util.TestCase):
         # A start that fails after it ends the process, so the USB-C lock is not kept by a Nano that shows nothing.
         ready = SdAdoptWiring.body(menu, "status_t NanoMenu::readyToRun() {")
         self.assertIn("    const status_t r = readyToRunSetup();\n", ready)
-        self.assertIn("    if (r != NO_ERROR && mTypecThreadStarted) {\n", ready)
+        self.assertIn("    if (r != NO_ERROR) {\n", ready)
         self.assertIn("        _exit(1);\n", ready)
 
 
@@ -2456,7 +2456,7 @@ class LaunchHangWiring(util.TestCase):
         self.assertIn('property_set("sys.gammaos.nano.launch_begun", ', o)
         # A launch begun after the cancelled one owns the shared signals and killing: never cleared under it.
         self.assertIn("const uint32_t launchGen = mLaunchGen.fetch_add(1) + 1;", o)
-        self.assertEqual(worker[:start].count("if (mLaunchGen.load() != launchGen) return;"), 2)
+        self.assertEqual(worker[:start].count("if (mLaunchGen.load() != launchGen) return;"), 3)   # a refused switch too
 
     def test_the_launch_closes_what_the_framework_says_runs_before_it_starts(self):
         o = self.overlay
