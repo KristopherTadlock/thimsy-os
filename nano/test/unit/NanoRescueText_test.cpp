@@ -4,6 +4,9 @@
 
 #include "NanoRescueText.h"
 
+#include <stdlib.h>
+#include <unistd.h>
+
 #include <string>
 #include <vector>
 
@@ -15,8 +18,10 @@ using namespace android::nanorescuetext;
 
 namespace {
 
-// A font the host running the test is likely to have, for the FreeType path; the device paths
-// (fontsFor) do not exist on a host.
+// The folders a program gives (its platform's); these exist nowhere.
+const FontDirs kDirs = {"/xmb", "/sys"};
+
+// A font the host running the test is likely to have, for the FreeType path.
 std::string hostFont() {
     for (const char* path : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
                              "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
@@ -60,26 +65,26 @@ TEST(RescueText, LocaleCodeIsNanoRescuesRule) {
 }
 
 TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
-    const std::vector<Font> en = fontsFor("en");
+    const std::vector<Font> en = fontsFor("en", kDirs);
     ASSERT_EQ(en.size(), 2u);
-    EXPECT_EQ(en[0].path, "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf");
-    EXPECT_EQ(en[1].path, "/system/fonts/Roboto-Regular.ttf");
+    EXPECT_EQ(en[0].path, "/xmb/ps3-rodin-regular.ttf");
+    EXPECT_EQ(en[1].path, "/sys/Roboto-Regular.ttf");
 
     // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-    EXPECT_EQ(fontsFor("ja").back().index, 0);
-    EXPECT_EQ(fontsFor("ko").back().index, 1);
-    EXPECT_EQ(fontsFor("zh-cn").back().index, 2);
-    EXPECT_EQ(fontsFor("zh-tw").back().index, 3);
-    EXPECT_EQ(fontsFor("ja").back().path, "/system/fonts/NotoSansCJK-Regular.ttc");
-    EXPECT_EQ(fontsFor("ar").back().path, "/system/fonts/NotoNaskhArabic-Regular.ttf");
-    EXPECT_EQ(fontsFor("he").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
-    EXPECT_EQ(fontsFor("th").back().path, "/system/fonts/NotoSansThai-Regular.ttf");
-    EXPECT_EQ(fontsFor("es").size(), 2u);   // Latin scripts need no third face
+    EXPECT_EQ(fontsFor("ja", kDirs).back().index, 0);
+    EXPECT_EQ(fontsFor("ko", kDirs).back().index, 1);
+    EXPECT_EQ(fontsFor("zh-cn", kDirs).back().index, 2);
+    EXPECT_EQ(fontsFor("zh-tw", kDirs).back().index, 3);
+    EXPECT_EQ(fontsFor("ja", kDirs).back().path, "/sys/NotoSansCJK-Regular.ttc");
+    EXPECT_EQ(fontsFor("ar", kDirs).back().path, "/sys/NotoNaskhArabic-Regular.ttf");
+    EXPECT_EQ(fontsFor("he", kDirs).back().path, "/sys/NotoSansHebrew-Regular.ttf");
+    EXPECT_EQ(fontsFor("th", kDirs).back().path, "/sys/NotoSansThai-Regular.ttf");
+    EXPECT_EQ(fontsFor("es", kDirs).size(), 2u);   // Latin scripts need no third face
     // The same answers however the caller spells the code.
-    EXPECT_EQ(fontsFor("iw").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
-    EXPECT_EQ(fontsFor("ZH-TW").back().index, 3);
-    EXPECT_EQ(fontsFor("zh-Hant").back().index, 3);
-    EXPECT_EQ(fontsFor("").size(), 2u);
+    EXPECT_EQ(fontsFor("iw", kDirs).back().path, "/sys/NotoSansHebrew-Regular.ttf");
+    EXPECT_EQ(fontsFor("ZH-TW", kDirs).back().index, 3);
+    EXPECT_EQ(fontsFor("zh-Hant", kDirs).back().index, 3);
+    EXPECT_EQ(fontsFor("", kDirs).size(), 2u);
 }
 
 TEST(RescueText, NoFontIsTheBitmapFontInEnglish) {
@@ -132,12 +137,31 @@ TEST(RescueText, EdgesDoNotCrashOrRunAway) {
     EXPECT_LE(text.measure("Close Game", 1 << 24), text.measure("Close Game", 512));
 }
 
-TEST(RescueText, LoadLocaleOnAHostWithoutTheDevicePathsFallsBack) {
+TEST(RescueText, LoadLocaleWithoutTheFontsFallsBackToEnglishBitmapText) {
     Text text;
-    // Without the shipped fonts and translations at their device paths this is English bitmap
-    // text, not a crash; with them (a device) it is Spanish FreeType. Either draws.
-    EXPECT_EQ(loadLocale(text, "es-ES"), "es");
-    EXPECT_FALSE(text.translate("Close Game").empty());
+    EXPECT_EQ(loadLocale(text, "es-ES", kDirs), "es");
+    EXPECT_EQ(text.faceCount(), 0u);
+    EXPECT_FALSE(text.translatable());
+    EXPECT_EQ(text.translate("Close Game"), "Close Game");
     EXPECT_GT(ink(text.render(text.translate("Close Game"), 32)), 0);
+    android::i18nLoad("en");
+}
+
+// The fonts come from the folders the program names: a face put under the system folder's name for
+// the language is the one that draws, and it is the only one there.
+TEST(RescueText, LoadLocaleTakesTheFontsFromTheFoldersItIsGiven) {
+    const std::string font = hostFont();
+    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
+    char dir[] = "/tmp/rescuefontsXXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != nullptr);
+    const std::string face = std::string(dir) + "/NotoSansThai-Regular.ttf";
+    ASSERT_EQ(symlink(font.c_str(), face.c_str()), 0);
+    Text text;
+    EXPECT_EQ(loadLocale(text, "th-TH", {"/xmb", dir}), "th");
+    EXPECT_EQ(text.faceCount(), 1u);
+    EXPECT_EQ(loadLocale(text, "ja-JP", {"/xmb", dir}), "ja");   // the Thai face is not Japanese's
+    EXPECT_EQ(text.faceCount(), 0u);
+    unlink(face.c_str());
+    rmdir(dir);
     android::i18nLoad("en");
 }

@@ -952,7 +952,7 @@ void NanoMenu::resumeMusicPlayer() {
 void NanoMenu::mpAudioCmd(MpAudioCmd cmd, double arg, const std::string& path, bool radio) {
     if (!mMpAudioStarted) {
         mMpAudioStarted = true;
-        std::thread(&NanoMenu::mpAudioWorker, this).detach();
+        std::thread([this, running = mWorkerExit.enter()] { mpAudioWorker(); }).detach();
     }
     {
         std::lock_guard<std::mutex> lk(mMpAudioMutex);
@@ -975,7 +975,8 @@ void NanoMenu::mpAudioWorker() {
         MpAudioReq req;
         {
             std::unique_lock<std::mutex> lk(mMpAudioMutex);
-            mMpAudioCv.wait(lk, [this] { return !mMpAudioQueue.empty(); });
+            mMpAudioCv.wait(lk, [this] { return mWorkerExit.quitting() || !mMpAudioQueue.empty(); });
+            if (mWorkerExit.quitting()) return;
             req = mMpAudioQueue.front();
             mMpAudioQueue.pop_front();
         }
