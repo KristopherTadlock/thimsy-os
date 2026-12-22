@@ -18,13 +18,19 @@ stage() {
   fi
 }
 IFS='|' read -ra all <ci/stages
+bad=0
 for s in "${all[@]}"; do
   # shellcheck disable=SC2086
-  stage $s
+  stage $s && continue
+  bad=1
+  # The two programs do not need each other: one's failure still lets the other build.
+  case $s in *seedlessds*) ;; *) break ;; esac
 done
+echo "Kconfig loops reported: $(cat "$REPORT"/stage-*.log | grep -c 'recursive dependency detected' || true)"
 cp "$THIMSY_BUILD_DIR/output-$T/.config" "$REPORT/config.txt"
 if [ -x "$THIMSY_BUILD_DIR/output-$T/per-package/yabasanshiro2/target/usr/bin/yabasanshiro2" ]; then
   bash ci/check.sh "$T"
   stage legal-info-clean legal-info-prepare seedlessds-legal-info yabasanshiro2-legal-info
   bash ci/check-legal.sh "$T"
 fi
+exit $bad
