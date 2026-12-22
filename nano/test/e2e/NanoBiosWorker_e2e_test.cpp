@@ -1190,3 +1190,19 @@ TEST_F(BiosE2e, Joey64sSlotUsesTheLayoutsFolder) {
   EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
   EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
 }
+
+// hakuX on Linux (CU-HAKUX-LINUX-4): the console files go where its definition says, not in Android's app folder.
+TEST_F(BiosE2e, HakuXsConsoleFilesUseTheLayoutsFolder) {
+  const std::string console = "/storage/.local/share/hakux/files/console";
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "com.rfandango.haku_x"; };
+  env.layout.slotDirs = {{"hakux", console}, {"hakux_c", "/storage/.local/share/hakux/files/native/hdd/Partition2"}};
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  const std::string eeprom = pattern(256, 77);
+  put(folder + "/xbox/eeprom.bin", eeprom);
+  const InstallProgress p = install();
+  EXPECT_TRUE(p.done) << allLines(p);
+  EXPECT_EQ(eeprom, get(root + console + "/eeprom.bin")) << allLines(p);
+}

@@ -1,0 +1,5 @@
+# hakuX, the Xbox emulator (CU-HAKUX-LINUX-1): the fork's Linux release
+# tarball, started through /usr/share/thimsy/hakux/hakux-run
+# (mods/emulators/hakux.json, hakux-app.json). Every tier; the definitions
+# show it only where a device has a Vulkan driver for it and 2 GB of memory.
+BR2_PACKAGE_HAKUX=y

@@ -698,6 +698,8 @@ TEST(BiosCatalog, The64ddIplAlsoGoesToJoey64WhereALayoutFixesItsFolder) {
 
 // The names a layout gives the slots are the definitions' bios slots (NanoEmuDefs and the schema's enum).
 TEST(BiosCatalog, LayoutNamesAreTheDefinitionsSlots) {
+  EXPECT_STREQ(slotLayoutName(SLOT_HAKUX), "hakux");
+  EXPECT_STREQ(slotLayoutName(SLOT_HAKUX_C), "hakux_c");
   EXPECT_STREQ(slotLayoutName(SLOT_RA), "retroarch");
   EXPECT_STREQ(slotLayoutName(SLOT_RA_FOLDER), "retroarch");
   EXPECT_STREQ(slotLayoutName(SLOT_PPSSPP_FONT), "ppsspp_font");

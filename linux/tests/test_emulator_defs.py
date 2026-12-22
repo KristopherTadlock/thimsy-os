@@ -69,7 +69,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "joey64-app", "mednafen-psx-hw",
+            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "hakux", "hakux-app", "joey64", "joey64-app", "mednafen-psx-hw",
             "mednafen-saturn", "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
             "seedlessds",
             "swanstation",
@@ -360,12 +360,16 @@ class DefaultsTest(unittest.TestCase):
 
     # CU-YABA2-LINUX-1: the YabaSanshiro 2 standalone is Saturn's Linux default on
     # every family; Beetle Saturn stays a pick where mednafen-saturn.json shows it.
+    NO_XBOX = ("h700", "rk3326", "rk3399", "s922x")
     BEETLE_SATURN = ("rk3588", "sm8250", "sm8550", "sm8650", "sm8750")
 
     def test_every_family_gets_the_light_defaults(self):
         for family, ram in list(FAMILIES.items()) + [("", 0)]:
             with self.subTest(family=family or "unknown"):
-                self.assertEqual(image_defaults(self.defs, family, ram), dict(self.LIGHT))
+                want = dict(self.LIGHT)
+                if family not in self.NO_XBOX:   # CU-HAKUX-LINUX-2: only with a Vulkan driver and 2 GB
+                    want["xbox"] = "com.rfandango.haku_x"
+                self.assertEqual(image_defaults(self.defs, family, ram), want)
 
     def test_beetle_saturn_is_a_pick_never_the_default(self):
         """Beetle Saturn shows only on the strong families and no default names it."""
@@ -680,8 +684,8 @@ class Joey64Test(unittest.TestCase):
         self.assertIn("JOEY64_HOME=${JOEY64_HOME:-%s}" % home, run)
         self.assertIn("home=${JOEY64_HOME:-%s}" % home, first)
 
-    def test_only_joey64_opts_into_vulkan(self):
-        # D11's amendment (CU-JOEY64-LINUX-9): PanVK's opt-in is joey64-run's, on RK3566; no definition,
+    def test_only_the_wrappers_opt_into_vulkan(self):
+        # D11's amendment (CU-JOEY64-LINUX-9, CU-HAKUX-LINUX-5): PanVK's opt-in is joey64-run's and hakux-run's, on RK3566; no definition,
         # RetroArch preset or other launch names Vulkan.
         for name, d in self.defs.items():
             text = json.dumps(d)
@@ -696,6 +700,41 @@ class Joey64Test(unittest.TestCase):
                 txt = p.read_text(encoding="utf-8", errors="replace")
                 self.assertNotIn("PAN_I_WANT", txt, p)
                 self.assertNotRegex(txt, r'video_driver\s*=\s*"vulkan"', p)
+
+
+class HakuxTest(unittest.TestCase):
+    """hakuX (CU-HAKUX-LINUX-2): Xbox where a device can run it, and its library in Applications."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = definitions()
+
+    def test_the_definitions(self):
+        d, a = self.defs["hakux"], self.defs["hakux-app"]
+        self.assertEqual((d["kind"], a["kind"]), ("standalone", "app"))
+        self.assertEqual((d["packages"], d["systems"]), (["com.rfandango.haku_x"], ["xbox"]))
+        home = d["config"]["home"]
+        self.assertEqual({b["slot"]: b["dir"] for b in d["bios"]},
+                         {"hakux": "{home}/files/console", "hakux_c": "{home}/files/native/hdd/Partition2"})
+        for key in ("packages", "systems", "defaults", "bios"):
+            self.assertNotIn(key, a)
+        (g,), (e,) = d["launch"]["linux"], a["launch"]["linux"]
+        self.assertEqual(g["argv"], ["/usr/share/thimsy/hakux/hakux-run", "{file.path}"])
+        self.assertEqual(e["argv"], g["argv"][:1])
+        self.assertEqual(g["env"], {"HOME": "/storage", "HAKUX_HOME": home})
+        self.assertEqual((g["hook"], g["display"], g["rotation"]), ("preload", "kms", {"mode": "none"}))
+        for key in ("env", "hook", "display", "sdl", "rotation", "close", "first_frame_timeout_s", "exit_key"):
+            self.assertEqual(e[key], g[key], key)
+        run = (LINUX / "package" / "hakux" / "hakux-run").read_text(encoding="utf-8")
+        self.assertIn("HAKUX_HOME=${HAKUX_HOME:-%s}" % home, run)
+
+    def test_shown_with_vulkan_and_two_gigabytes(self):
+        for name in ("hakux", "hakux-app"):
+            devices = self.defs[name]["devices"]
+            self.assertTrue(visible(devices, "rk3566", 1980))     # the ARC-D
+            self.assertFalse(visible(devices, "rk3566", 990))     # the ARC-S
+            self.assertFalse(visible(devices, "h700", 990))
+            self.assertTrue(visible(devices, "rk3588", 8192))
 
 
 class PackagingTest(unittest.TestCase):

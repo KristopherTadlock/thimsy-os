@@ -1,0 +1,51 @@
+################################################################################
+#
+# hakux
+#
+################################################################################
+
+# hakuX's Linux build from Kristopher's fork (CU-HAKUX-LINUX-1): the release tarball the fork attaches to a
+# tagged version, pinned by SHA-256, as Joey64's (package joey64, CU-JOEY64-LINUX-1). Nothing is compiled
+# here: Buildroot has no offline Gradle path, and the tarball is the fork's checked release. It is built for
+# this image: aarch64, armv8-a, against a glibc no newer than the image's; the install's ELF check below
+# refuses one that needs a newer GLIBC_ version or a library the image lacks.
+# The hashes wait for the fork's first Linux release (TODO(G10), pin_hashes.py), as Joey64's do.
+HAKUX_VERSION = 1.3.0
+HAKUX_SOURCE = hakux-$(HAKUX_VERSION)-linux-aarch64.tar.gz
+HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/linux-v$(HAKUX_VERSION)
+# legal-info keeps the corresponding source: the fork at the tagged commit, which SOURCE.txt names.
+HAKUX_ACTUAL_SOURCE_TARBALL = hakux-$(HAKUX_VERSION)-source.tar.gz
+HAKUX_ACTUAL_SOURCE_SITE = $(call github,KristopherTadlock,hakuX,linux-v$(HAKUX_VERSION))
+HAKUX_LICENSE = GPL-3.0+ (hakuX), GPL-2.0 with Classpath-exception-2.0 (JRE), \
+	Apache-2.0 (Compose, Kotlin, Skiko, font), BSD-3-Clause (Skia), Zlib (SDL3), MIT (stb)
+HAKUX_LICENSE_FILES = \
+	share/hakux/licenses/hakux.txt \
+	share/hakux/licenses/gpl-3.0.txt \
+	share/hakux/licenses/gpl-2.0-classpath.txt \
+	share/hakux/licenses/apache-2.0.txt \
+	share/hakux/licenses/skia.txt \
+	share/hakux/licenses/sdl3.txt \
+	share/hakux/licenses/stb.txt \
+	share/hakux/SOURCE.txt
+HAKUX_STRIP_COMPONENTS = 1
+# Run-time libraries the tarball takes from the image: SDL2 (Thimsy's, the plane hook linked in) for the
+# app's window; the game program has its own SDL3 for pads and sound. The Vulkan driver is the GPU pack's.
+HAKUX_DEPENDENCIES = host-python3 alsa-lib libdrm mesa3d thimsy-sdl2 vulkan-loader zlib
+
+# /usr/lib/hakux/                     the tarball as it is (bin/hakux, lib/hakux-game, runtime/, share/hakux/)
+# /usr/bin/hakux                      a link to its supervisor
+# /usr/share/thimsy/hakux/hakux-run   the definitions' argv[0]
+# hakuX writes nothing under /usr/lib/hakux; its own update check only tells of a newer release.
+define HAKUX_INSTALL_TARGET_CMDS
+	test -x $(@D)/bin/hakux && test -x $(@D)/lib/hakux-game || { \
+		echo "hakux: no bin/hakux or lib/hakux-game in $(HAKUX_SOURCE)"; exit 1; }
+	rm -rf $(TARGET_DIR)/usr/lib/hakux
+	mkdir -p $(TARGET_DIR)/usr/lib/hakux $(TARGET_DIR)/usr/bin
+	cp -a $(@D)/. $(TARGET_DIR)/usr/lib/hakux/
+	ln -sfn ../lib/hakux/bin/hakux $(TARGET_DIR)/usr/bin/hakux
+	$(INSTALL) -D -m 0755 $(HAKUX_PKGDIR)/hakux-run $(TARGET_DIR)/usr/share/thimsy/hakux/hakux-run
+	$(HOST_DIR)/bin/python3 $(BR2_EXTERNAL_THIMSY_PATH)/tools/elf_deps.py \
+		--tree $(TARGET_DIR)/usr/lib/hakux --target $(TARGET_DIR)
+endef
+
+$(eval $(generic-package))

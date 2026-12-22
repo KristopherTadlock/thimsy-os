@@ -35,6 +35,10 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   `/usr/share/thimsy/joey64/joey64-run`, which answers Joey64's first-run questions as the game's
   user (`mods/joey64/seed.sh`, shared with Android's setup) and execs `/usr/bin/joey64`
   (docs/linux/DECISIONS.md CU-JOEY64-LINUX).
+- `hakux.json` is hakuX's Linux build (Kristopher's fork, package `hakux`), standing for Android's
+  hakuX and the xbox default where the device has a Vulkan driver and 2 GB of memory;
+  `hakux-app.json` lists its library in Applications. Both start
+  `/usr/share/thimsy/hakux/hakux-run` (docs/linux/DECISIONS.md CU-HAKUX-LINUX).
 - `portmaster.json` runs a port from the PortMaster playlist, and `portmaster-gui.json`
   (kind `app`) is PortMaster's own browser, which Nano lists in Applications with every
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md

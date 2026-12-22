@@ -961,6 +961,8 @@ const char* slotLayoutName(int kind) {
         case SLOT_SCUMMVM: return "scummvm";
         case SLOT_FLYCAST: return "flycast";
         case SLOT_JOEY64: return "joey64";
+        case SLOT_HAKUX: return "hakux";
+        case SLOT_HAKUX_C: return "hakux_c";
         default: return "";
     }
 }

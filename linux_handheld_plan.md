@@ -686,7 +686,7 @@ Checked 2026-11-24 against each project's release assets.
 | Dolphin | `org.dolphinemu.dolphinemu` | no official aarch64 binary; ROCKNIX builds it | `-u`, `DOLPHIN_EMU_USERPATH` | no *(guess)* |
 | Azahar (3DS) | `org.azahar_emu.azahar` | no official aarch64 Linux build | XDG dirs | no |
 | PS2 | ARMSX2 | ARMSX2 2.9.6 Linux arm64 AppImage | PCSX2-style `inis/` *(guess)* | no |
-| Xbox | hakuX (Android only) | xemu aarch64 AppImage | `xemu.toml` *(guess)* | no |
+| Xbox | hakuX | hakuX's Linux build, Kristopher's fork (CU-HAKUX-LINUX; was the xemu AppImage) | `HAKUX_HOME` | hard disk no; savestates by a link |
 | Vita | Vita3K | aarch64 AppImage; needs Vulkan | `config.yml` `pref-path` | no |
 | ScummVM | `org.scummvm.scummvm` | our recipe (ROCKNIX builds it) | `--config`, `scummvm.ini` | yes |
 | PlayStation standalone | - | DuckStation exists but **can't be shipped configured** | - | - |
