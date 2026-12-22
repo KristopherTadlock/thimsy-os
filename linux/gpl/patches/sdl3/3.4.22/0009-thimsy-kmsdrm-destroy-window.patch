@@ -1,0 +1,59 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (Linux GPU drivers, 2026-12-22; docs/linux/DECISIONS.md CU-GPU-LINUX-6); run on vkms on GitHub Actions, not yet on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 9/9] kmsdrm: destroy a window without touching freed memory
+
+A page flip's event carries a pointer into the window's data, and
+KMSDRM_DestroySurfaces has its wait for the last flip commented out
+(upstream's loop has no time limit). SDL keeps the card open between
+windows, so the event stayed queued and the next window's first wait
+wrote into the freed window (valgrind: KMSDRM_FlipHandler, invalid
+write). The last flip is waited for here, half a second at most.
+
+Only the destruction of a window changes, never a frame.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -1752,6 +1752,30 @@
+     viddata->gbm_init = false;
+ }
+ 
++#ifdef SDL_THIMSY
++/* Thimsy: the last flip's event points into the window's data, so it is read before that is freed; the
++   next window would read it else, on the same descriptor. Half a second at most (upstream's own wait
++   has no limit, and is commented out below). */
++static void KMSDRM_Thimsy_FinishFlip(SDL_VideoData *viddata, SDL_WindowData *windata)
++{
++    drmEventContext ev;
++    int i;
++
++    SDL_zero(ev);
++    ev.version = DRM_EVENT_CONTEXT_VERSION;
++    ev.page_flip_handler = KMSDRM_FlipHandler;
++    for (i = 0; windata->waiting_for_flip && viddata->drm_fd >= 0 && i < 10; i++) {
++        struct pollfd pfd;
++        pfd.fd = viddata->drm_fd;
++        pfd.events = POLLIN;
++        pfd.revents = 0;
++        if (poll(&pfd, 1, 50) > 0 && (pfd.revents & POLLIN)) {
++            KMSDRM_drmHandleEvent(viddata->drm_fd, &ev);
++        }
++    }
++}
++#endif
++
+ static void KMSDRM_DestroySurfaces(SDL_VideoDevice *_this, SDL_Window *window)
+ {
+     SDL_VideoData *viddata = _this->internal;
+@@ -1762,6 +1786,9 @@
+ #ifdef SDL_THIMSY
+     // Thimsy: the rotating plane off and copy (i)'s scanout surface gone first.
+     KMSDRM_Thimsy_DestroySurfacesBegin(_this, window);
++#endif
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_FinishFlip(viddata, windata);
+ #endif
+ 
+     /**********************************************/

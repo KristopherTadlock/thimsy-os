@@ -297,9 +297,9 @@ class KeyboardTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
             # The keyboard, Dual Screen's lease (DUAL-1b), then the Vulkan surface that uses the lease
             # (CU-GPU-LINUX-2).
-            # SDL2 has one more, the order SDL3 destroys a window in (CU-GPU-LINUX-6).
-            files = [p for p in series_files(name) if "release-buffers-first" not in p.name]
-            self.assertEqual(len(series_files(name)) - len(files), 1 if name == "sdl2" else 0)
+            # The last one is about a window's end (CU-GPU-LINUX-6).
+            files = series_files(name)[:-1]
+            self.assertIn("destroy-window", series_files(name)[-1].name)
             last = len(files)
             self.assertEqual([p.name for p in files[-3:]],
                              ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (last - 2),
@@ -408,20 +408,33 @@ class KeyboardTest(unittest.TestCase):
 
 
 class DestroyWindowTest(unittest.TestCase):
+    """A window's end touches no freed memory (DECISIONS.md CU-GPU-LINUX-6)."""
+
+    def hunks(self, name: str) -> list:
+        files = parse_patch(series_files(name)[-1])
+        self.assertEqual(sorted(files), [KMS + "SDL_kmsdrmvideo.c"], name)
+        hunks = files[KMS + "SDL_kmsdrmvideo.c"]["hunks"]
+        self.assertFalse([b for h in hunks for b in h[4] if b[:1] == "-"], name)
+        return ["\n".join(h[4]) for h in hunks]
+
+    def test_the_last_flips_event_is_read_before_the_window_is_freed(self):
+        # Its event points into the window's data; left queued, the next window's wait wrote there.
+        for name in SERIES:
+            text = "\n".join(self.hunks(name))
+            self.assertIn("windata->waiting_for_flip && viddata->drm_fd >= 0 && i < 10", text, name)  # it ends
+            self.assertIn("poll(&pfd, 1, 50)", text, name)
+            self.assertIn("+    KMSDRM_Thimsy_FinishFlip(viddata, windata);", text, name)
+
     def test_sdl2_releases_the_buffers_before_the_egl_surface(self):
-        # DECISIONS.md CU-GPU-LINUX-6: after eglDestroySurface Mesa has freed what a release writes to.
-        files = parse_patch(series_files("sdl2")[-1])
-        self.assertEqual(sorted(files), [KMS + "SDL_kmsdrmvideo.c"])
-        (h,) = files[KMS + "SDL_kmsdrmvideo.c"]["hunks"]
-        text = "\n".join(h[4])
-        self.assertFalse([b for b in h[4] if b[:1] == "-"])
-        for buf in ("bo", "next_bo"):
-            call = "+        KMSDRM_gbm_surface_release_buffer(windata->gs, windata->%s);" % buf
-            release = text.index(call.replace("+        ", "+            ") if buf == "bo" else call)
+        # After eglDestroySurface Mesa has freed what a release writes to. SDL3 has the right order.
+        text = self.hunks("sdl2")[-1]
+        for release, buf in (("+            KMSDRM_gbm_surface_release_buffer(windata->gs, windata->bo);", "bo"),
+                             ("+        KMSDRM_gbm_surface_release_buffer(windata->gs, windata->next_bo);", "next_bo")):
             forget = text.index("+        windata->%s = NULL;" % buf)  # upstream's own release then does nothing
-            self.assertLess(release, forget)
+            self.assertLess(text.index(release), forget)
             self.assertLess(forget, text.index("/* Destroy the EGL surface */"))
         self.assertIn("windata->bo != windata->next_bo", text)  # one buffer is given back once
+        self.assertNotIn("release_buffer", "\n".join(self.hunks("sdl3")))
 
 
 class VulkanTest(unittest.TestCase):
