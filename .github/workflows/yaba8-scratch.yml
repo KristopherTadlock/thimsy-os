@@ -24,7 +24,7 @@ jobs:
       - name: Fork applied by the recipe's own hook
         run: bash ci-yaba8/apply.sh
       - name: Build
-        run: bash ci-yaba8/build.sh
+        run: bash ci-yaba8/src.sh && bash ci-yaba8/build.sh
       - name: Pads
         run: bash ci-yaba8/pads.sh
       - if: always()
