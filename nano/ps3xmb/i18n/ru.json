@@ -1,4 +1,8 @@
 {
+ "Flycast's defaults for this pad": "Настройки Flycast по умолчанию для этого контроллера",
+ "This game may use its own mapping": "Игра может использовать своё назначение кнопок",
+ "Player %d": "Игрок %d",
+ "This controller": "Этот контроллер",
  "\n\nAccept this device?": "\n\nПринять это устройство?",
  "\n\nPass Key:  ": "\n\nКод доступа:  ",
  "    [Blocked]": "    [Заблокировано]",

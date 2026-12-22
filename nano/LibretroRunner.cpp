@@ -9,9 +9,11 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "LibretroRunner.h"
+#include "NanoAtomicFile.h"
 
 #include <dlfcn.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -84,7 +86,14 @@ static std::vector<uint8_t> readFile(const std::string& path) {
     struct stat st;
     if (fstat(fd, &st) == 0 && st.st_size > 0) {
         data.resize(st.st_size);
-        read(fd, data.data(), st.st_size);
+        size_t done = 0;
+        while (done < data.size()) {
+            const ssize_t n = read(fd, data.data() + done, data.size() - done);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            done += (size_t)n;
+        }
+        if (done < data.size()) data.clear();   // never a part of a state or a save
     }
     close(fd);
     return data;
@@ -143,18 +152,7 @@ static std::vector<uint8_t> tryDecompressRzip(const std::vector<uint8_t>& data) 
 }
 
 static bool writeFile(const std::string& path, const void* data, size_t size) {
-    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return false;
-    const uint8_t* p = (const uint8_t*)data;
-    size_t remaining = size;
-    while (remaining > 0) {
-        ssize_t w = write(fd, p, remaining);
-        if (w <= 0) { close(fd); return false; }
-        p += w;
-        remaining -= w;
-    }
-    close(fd);
-    return true;
+    return android::atomicfile::writeFile(path, std::string((const char*)data, size));
 }
 
 

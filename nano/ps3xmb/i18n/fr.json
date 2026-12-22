@@ -1,4 +1,8 @@
 {
+ "Flycast's defaults for this pad": "Valeurs par défaut de Flycast pour cette manette",
+ "This game may use its own mapping": "Ce jeu peut utiliser sa propre configuration",
+ "Player %d": "Joueur %d",
+ "This controller": "Cette manette",
  "\n\nAccept this device?": "\n\nAccepter cet appareil?",
  "\n\nPass Key:  ": "\n\nClé d'accès:  ",
  "    [Blocked]": "    [Bloqué]",

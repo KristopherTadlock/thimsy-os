@@ -155,6 +155,7 @@ constexpr size_t kMaxThemeFiles = 512;
 constexpr size_t kMaxThemeBytes = 16u << 20;
 constexpr size_t kMaxThemeValue = 64u << 10;
 constexpr size_t kMaxThemeExpanded = 16u << 20;
+constexpr size_t kMaxThemeElements = 2000;   // in one view: each is drawn in every frame, the rest are left out
 
 // A fully parsed ES-DE theme for one system, resolved for the selected variant /
 // colorScheme / aspectRatio / fontSize. Load is cheap enough to run on a system change

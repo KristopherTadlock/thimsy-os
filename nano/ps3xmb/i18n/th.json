@@ -1,4 +1,8 @@
 {
+ "Flycast's defaults for this pad": "ค่าเริ่มต้นของ Flycast สำหรับคอนโทรลเลอร์นี้",
+ "This game may use its own mapping": "เกมนี้อาจใช้การจับคู่ปุ่มของตัวเอง",
+ "Player %d": "ผู้เล่น %d",
+ "This controller": "คอนโทรลเลอร์ตัวนี้",
  "   (Live)": "   (สด)",
  "   (Paused)": "   (หยุดชั่วคราว)",
  "  (External)": "  (ภายนอก)",

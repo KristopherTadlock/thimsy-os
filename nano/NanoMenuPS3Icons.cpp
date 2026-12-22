@@ -48,6 +48,7 @@
 #define STBI_ONLY_PNG
 #define STBI_ONLY_BMP
 #define STBI_NO_FAILURE_STRINGS
+#define STBI_MAX_DIMENSIONS 16384   // NanoImageCap.h's kMaxSide, for a call that does not ask it
 #include "stb_image.h"
 
 #include <GLES2/gl2.h>

@@ -1279,7 +1279,7 @@ static constexpr int kAppGridCols = 5;
 static const char* const kAppGridPrompt = "Search apps";   // the keyboard prompt and the bar's placeholder
 
 bool NanoMenu::minimaAppGridActive() const {
-    return mMinimaTheme && mPs3Xmb && !mPs3Stack.empty() && mPs3Stack.back().title == "Applications";
+    return mMinimaTheme && mPs3Xmb && applicationsViewOpen();
 }
 
 int NanoMenu::minimaAppGridPos() const {

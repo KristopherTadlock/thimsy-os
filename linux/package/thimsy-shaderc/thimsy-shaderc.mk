@@ -19,7 +19,7 @@
 THIMSY_SHADERC_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 THIMSY_SHADERC_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-shaderc
 THIMSY_SHADERC_SITE_METHOD = local
-THIMSY_SHADERC_LICENSE = Apache-2.0 or MIT; Public Domain or MIT (stb_image.h)
+THIMSY_SHADERC_LICENSE = Apache-2.0 or MIT; Public Domain (stb_image.h)
 THIMSY_SHADERC_LICENSE_FILES = nano/LICENSE nano/shaderc/LICENSE.MIT nano/stb_image.h
 THIMSY_SHADERC_DEPENDENCIES = glslang spirv-cross
 THIMSY_SHADERC_SUBDIR = nano/shaderc

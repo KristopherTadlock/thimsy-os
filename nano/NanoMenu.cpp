@@ -3839,19 +3839,7 @@ if (sRingPrimedCount >= 2) {
                                     if (sVsyncEnabled) {
                                         if (sDrmFd >= 0 && !sDrmDisplays.empty() &&
                                             !sDrmVblankBroken && sDrmDisplays.size() <= 1) {
-                                            union drm_wait_vblank vbl = {};
-                                            vbl.request.type = (enum drm_vblank_seq_type)(
-                                                    _DRM_VBLANK_RELATIVE
-                                                    | ((sDrmPrimaryIdx & 0x1f)
-                                                       << _DRM_VBLANK_HIGH_CRTC_SHIFT));
-                                            vbl.request.sequence = 1;
-                                            int64_t vblT0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
-                                            ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
-                                            int64_t vblElapsed =
-                                                    systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - vblT0;
-                                            if (vblElapsed > 100000) {
-                                                sDrmVblankBroken = true;
-                                            }
+                                            drmWaitPrimaryVblank();
                                         }
                                         drmDrainPageFlipEvents();
                                     } else {

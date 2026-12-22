@@ -39,6 +39,7 @@
 #include "NanoMenuPS3Globe.h"
 #include "NanoMenuPS3Data.h"
 #include "NanoAtomicFile.h"  // saving nano_categories.json
+#include "NanoImageCap.h"    // loadRgba: a picture too large is not decoded
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
 #include "NanoOrientToken.h" // orienttoken::targetPackage: the row over a ROM game (parity item 20)
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
@@ -9472,8 +9473,8 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
                 "/data/system/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg",
                 "/system/etc/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg" };
             for (const char* p : paths) {
-                int w = 0, h = 0, n = 0;
-                stbi_uc* d = stbi_load(p, &w, &h, &n, 4);
+                int w = 0, h = 0;
+                stbi_uc* d = nanoimage::loadRgba(p, &w, &h);
                 if (!d) continue;
                 glGenTextures(1, &mCinfoTex);
                 glBindTexture(GL_TEXTURE_2D, mCinfoTex);

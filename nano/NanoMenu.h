@@ -3466,6 +3466,7 @@ private:
     void   buildBoxartSources(Ps3Level& out);
     void   boxartApplyPick(const std::string& srcFile);  // copy the picked image into the cover cache + refresh
     void   resetBoxart(const std::string& romPath);      // remove a game's custom cover from the cache + manifest
+    void scraperUnlinkArt(const std::string& path) const;   // deletes a picture of the index, inside the art folders only
     // Date and Time settings (functional). Date Format / Time Format are nano-
     // local display choices the clock honours; Daylight Saving reflects the real
     // current DST state (tm_isdst, refreshed each frame in drawPs3Clock) and the
@@ -5362,6 +5363,7 @@ private:
     std::deque<SaDecReq> mSaDecQueue;
     std::vector<SaDecRes> mSaDecDone;
     std::set<std::string> mSaDecInFlight;        // dedup key = target-tagged path
+    std::map<std::string, int64_t> mSaDecFailed; // the same key: when that file last did not decode (uptime ms)
     std::atomic<bool> mSaDecStop{false};
     std::atomic<bool> mSaDecStarted{false};
     std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results

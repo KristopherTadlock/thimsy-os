@@ -902,7 +902,7 @@ void NanoMenu::ndsBumperSkip(int dir) {
 // tickNavRepeat, seeding the item ease each step so it scrolls smoothly (not a snap).
 void NanoMenu::tickAutoScroll() {
     if (mPs3AutoScrollTarget < 0) return;
-    if (mPs3Stack.empty() || mPs3Stack.back().title != "Applications") { mPs3AutoScrollTarget = -1; return; }
+    if (!applicationsViewOpen()) { mPs3AutoScrollTarget = -1; return; }
     if (mNavHeldDir != NavDir::None) { mPs3AutoScrollTarget = -1; return; }   // user takes over
     int n = (int)mPs3Stack.back().items.size();
     if (n <= 0) { mPs3AutoScrollTarget = -1; return; }

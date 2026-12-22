@@ -1,4 +1,8 @@
 {
+ "Flycast's defaults for this pad": "Flycast-Standardbelegung für diesen Controller",
+ "This game may use its own mapping": "Dieses Spiel nutzt eventuell eine eigene Belegung",
+ "Player %d": "Spieler %d",
+ "This controller": "Dieser Controller",
  "\n\nAccept this device?": "\n\nDieses Gerät akzeptieren?",
  "\n\nPass Key:  ": "\n\nPass-Schlüssel:  ",
  "    [Blocked]": "    [Gesperrt]",

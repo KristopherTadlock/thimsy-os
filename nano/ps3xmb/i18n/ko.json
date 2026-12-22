@@ -1,4 +1,8 @@
 {
+ "Flycast's defaults for this pad": "이 컨트롤러의 Flycast 기본값",
+ "This game may use its own mapping": "이 게임은 자체 매핑을 사용할 수 있습니다",
+ "Player %d": "플레이어 %d",
+ "This controller": "이 컨트롤러",
  "\n\nAccept this device?": "\n\n이 기기를 승인하시겠습니까?",
  "\n\nPass Key:  ": "\n\n패스키:  ",
  "    [Blocked]": "    [차단됨]",

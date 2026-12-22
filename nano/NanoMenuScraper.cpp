@@ -25,6 +25,7 @@
 #include "NanoScraper.h"
 #include "NanoScrapePlan.h"   // which games a scrape leaves out
 #include "NanoJson.h"
+#include "NanoImageCap.h"  // loadRgba: a picture too large is not decoded
 #include "NanoSdAdopt.h"   // a damaged index set aside
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "platform/seams/StorePaths.h"   // a card's paths under its other ids (G2)
@@ -697,6 +698,13 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
 // Remove a game's custom (or scraped) cover: delete the cover file, drop it from the
 // manifest (erasing the whole entry only when nothing else is left), and free the live
 // texture so the generic cartridge icon returns immediately.
+void NanoMenu::scraperUnlinkArt(const std::string& path) const {
+    if (path.empty() || path.find("/../") != std::string::npos) return;
+    for (const std::string& dir : {mScrapeCacheDir, std::string(kScrapeDefaultDir), esdeDataDir() + "/downloaded_media"})
+        if (dir.size() > 1 && path.compare(0, dir.size() + 1, dir + "/") == 0) { unlink(path.c_str()); return; }
+    ALOGW("scraper: %s is outside the art folders; left there", path.c_str());
+}
+
 void NanoMenu::resetBoxart(const std::string& romPath) {
     if (romPath.empty()) return;
     scraperEnsureLoaded();
@@ -713,7 +721,7 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
         if (&i->second == old) { mi = i; break; }
     if (mi != mScrapeIndex.end()) {
         ScrapeEntry& e = mi->second;
-        if (!e.box.empty() && !(e.artKept & 1)) unlink(e.box.c_str());   // a picture the ES-DE folder had stays
+        if (!(e.artKept & 1)) scraperUnlinkArt(e.box);   // a picture the ES-DE folder had stays
         e.artKept &= ~1;
         e.box.clear();
         // Nothing else worth keeping (no fanart, no metadata) -> drop the entry entirely.
@@ -736,9 +744,9 @@ bool NanoMenu::scraperBoxartEnabled() {
 // long side. *outAR = the TRUE source aspect (width/height).
 bool NanoMenu::scraperDecodeRGBACpu(const std::string& path, int maxDim, int* outW,
                                     int* outH, float* outAR, std::vector<uint8_t>& out) {
-    int w = 0, h = 0, n = 0;
-    stbi_uc* d = stbi_load(path.c_str(), &w, &h, &n, 4);
-    if (!d || w <= 0 || h <= 0) { if (d) stbi_image_free(d); return false; }
+    int w = 0, h = 0;
+    stbi_uc* d = nanoimage::loadRgba(path.c_str(), &w, &h);
+    if (!d) return false;
     if (outAR) *outAR = (float)w / (float)h;
     int sw = w, sh = h;
     int longSide = w > h ? w : h;
@@ -806,7 +814,7 @@ void NanoMenu::saStopArtWorker() {
     mSaDecStarted.store(false);
     mSaDecGen.fetch_add(1);                   // drop any in-flight/finished results
     std::lock_guard<std::mutex> lk(mSaDecMutex);
-    mSaDecQueue.clear(); mSaDecDone.clear(); mSaDecInFlight.clear();
+    mSaDecQueue.clear(); mSaDecDone.clear(); mSaDecInFlight.clear(); mSaDecFailed.clear();
 }
 
 // Worker: pop a request, decode RGBA off-thread (NO GL), publish for the drain.
@@ -837,7 +845,10 @@ void NanoMenu::saArtThreadFunc() {
         }
         std::lock_guard<std::mutex> lk(mSaDecMutex);
         mSaDecInFlight.erase(saTagKey(req.target, req.path));
-        if (ok && req.gen == mSaDecGen.load()) mSaDecDone.push_back(std::move(res));
+        if (req.gen == mSaDecGen.load()) {
+            if (ok) mSaDecDone.push_back(std::move(res));
+            else mSaDecFailed[saTagKey(req.target, req.path)] = android::uptimeMillis();
+        }
         FrameFlag::wake();   // uploaded on the next frame
     }
 }
@@ -849,6 +860,12 @@ void NanoMenu::saRequestArt(const std::string& path, int maxDim, int target, con
         std::lock_guard<std::mutex> lk(mSaDecMutex);
         std::string tk = saTagKey(target, path);
         if (mSaDecInFlight.count(tk)) return;     // already queued / decoding
+        // A file that did not decode is asked for in every frame: not read again for half a minute.
+        const auto failed = mSaDecFailed.find(tk);
+        if (failed != mSaDecFailed.end()) {
+            if (android::uptimeMillis() - failed->second < 30000) return;
+            mSaDecFailed.erase(failed);
+        }
         mSaDecInFlight.insert(tk);
         SaDecReq r; r.path = path; r.maxDim = maxDim; r.target = target; r.key = key; r.gen = mSaDecGen.load();
         mSaDecQueue.push_back(std::move(r));
@@ -1280,8 +1297,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
         auto it = mScrapeIndex.find(key);
         if (it == mScrapeIndex.end()) return;
         // A picture the ES-DE folder already had stays (only the entry goes).
-        if (!it->second.box.empty() && !(it->second.artKept & 1)) unlink(it->second.box.c_str());
-        if (!it->second.fan.empty() && !(it->second.artKept & 2)) unlink(it->second.fan.c_str());
+        if (!(it->second.artKept & 1)) scraperUnlinkArt(it->second.box);
+        if (!(it->second.artKept & 2)) scraperUnlinkArt(it->second.fan);
         mScrapeIndex.erase(it);
         cleared++;
     };

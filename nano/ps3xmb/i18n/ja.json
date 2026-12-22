@@ -1,4 +1,8 @@
 {
+ "Flycast's defaults for this pad": "このコントローラー用の Flycast のデフォルト",
+ "This game may use its own mapping": "このゲームは独自の割り当てを使う場合があります",
+ "Player %d": "プレイヤー%d",
+ "This controller": "このコントローラー",
  "\n\nAccept this device?": "\n\nこのデバイスを受け入れますか?",
  "\n\nPass Key:  ": "\n\nパスキー:  ",
  "    [Blocked]": "    [ブロック済み]",

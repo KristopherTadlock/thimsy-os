@@ -6,6 +6,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoEsdeTheme.h"
+#include "NanoJson.h"   // njson::nonFinite
 
 #include <tinyxml2.h>
 
@@ -329,6 +330,12 @@ static void parseColor(const std::string& in, Prop& out) {
     out.v[3] = (val & 0xFF) / 255.0f;
 }
 
+// A theme's number: not "nan" or "inf" (0), and within +-10000, far past any position, size or time.
+static float themeNumber(float f) {
+    if (android::njson::nonFinite(f)) return 0.0f;
+    return f < -10000.0f ? -10000.0f : f > 10000.0f ? 10000.0f : f;
+}
+
 static int splitFloats(const std::string& in, float* out, int max) {
     int n = 0;
     const char* p = in.c_str();
@@ -338,7 +345,7 @@ static int splitFloats(const std::string& in, float* out, int max) {
         char* end = nullptr;
         float f = strtof(p, &end);
         if (end == p) break;
-        out[n++] = f;
+        out[n++] = themeNumber(f);
         p = end;
     }
     return n;
@@ -714,7 +721,9 @@ void Theme::parseViews(XMLElement* node, const std::string& baseDir) {
                     auto enames = splitNames(e->Attribute("name"));
                     if (enames.empty()) continue;              // name is mandatory
                     for (auto& ename : enames) {
-                        Element& elem = view.elements[etype + "\x1f" + ename];
+                        const std::string ekey = etype + "\x1f" + ename;
+                        if (view.elements.size() >= kMaxThemeElements && !view.elements.count(ekey)) continue;
+                        Element& elem = view.elements[ekey];
                         elem.type = etype; elem.name = ename;
                         for (XMLElement* p = e->FirstChildElement(); p; p = p->NextSiblingElement()) {
                             // Attribute-keyed custom icons (systemstatus customIcon,
@@ -757,7 +766,7 @@ void Theme::parseViews(XMLElement* node, const std::string& baseDir) {
                                     break;
                                 case PT_STRING: pr.s = val; break;
                                 case PT_UINT: pr.u = (unsigned)strtoul(val.c_str(), nullptr, 10); break;
-                                case PT_FLOAT: pr.f = strtof(val.c_str(), nullptr); break;
+                                case PT_FLOAT: pr.f = themeNumber(strtof(val.c_str(), nullptr)); break;
                                 case PT_BOOL: pr.b = (val == "true" || val == "1"); break;
                             }
                             elem.props[p->Name()] = pr;
