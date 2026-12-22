@@ -587,7 +587,10 @@ def release_problems(tree: Tree, m: Merge) -> List[str]:
            "(Buildroot's default is root login with an empty password)")
     for sym, what in (("BR2_PACKAGE_ANDROID_TOOLS_ADBD", "adbd"),
                       ("BR2_PACKAGE_ANDROID_TOOLS_ADB", "adb"),
-                      ("BR2_TARGET_GENERIC_GETTY", "a serial getty")):
+                      ("BR2_TARGET_GENERIC_GETTY", "a serial getty"),
+                      ("BR2_PACKAGE_GDB", "gdb"), ("BR2_PACKAGE_GDB_SERVER", "gdbserver"),
+                      ("BR2_PACKAGE_STRACE", "strace"), ("BR2_PACKAGE_EVTEST", "evtest"),
+                      ("BR2_PACKAGE_THIMSY_DEVTOOLS", "the developer tools")):
         if m.is_y(sym):
             # The catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by
             # default; MTP-B) overrides I37 for USB Debugging only: adbd in every image, off

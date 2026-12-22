@@ -849,6 +849,18 @@ class Scratch(unittest.TestCase):
         self.build()
         self.assertEqual(self.check()[0], 0)
 
+    def test_debuggers_stay_in_the_dev_images(self):
+        for sym in ("BR2_PACKAGE_GDB_SERVER", "BR2_PACKAGE_STRACE", "BR2_PACKAGE_EVTEST"):
+            with self.subTest(sym=sym):
+                self.feature("console", sym + "=y\n")
+                self.build()
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("(%s=y)" % sym, err)
+        self.feature("console", "# tiers: dev\nBR2_PACKAGE_STRACE=y\n")
+        self.build()
+        self.assertEqual(self.check()[0], 0)
+
     def test_adbd_only_from_the_usb_debugging_fragment(self):
         # The catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by default;
         # MTP-B): USB Debugging puts adbd in every image, off by default (MTP-B's adbd.fragment);

@@ -130,6 +130,18 @@ if [ "$(cfg BR2_TARGET_ENABLE_ROOT_LOGIN)" = y ] || [ "$(cfg BR2_TARGET_GENERIC_
 else
 	build_type=release
 fi
+# A release tier whose .config has either after all (a default no fragment turned
+# off, or another package's "select") would start SSH at boot. Only a tier: a
+# hardware pack's own tree has both by default and nothing of it but modules and
+# firmware reaches a card.
+case " $* " in
+*" tier "*)
+	if [ "$build_type" = dev ] && [ "$(cfg BR2_THIMSY_FLAVOUR_RELEASE)" = y ]; then
+		echo "20-build-props.sh: a release tier with root login or a serial getty (BR2_TARGET_ENABLE_ROOT_LOGIN, BR2_TARGET_GENERIC_GETTY in $config)" >&2
+		exit 1
+	fi
+	;;
+esac
 
 epoch=${SOURCE_DATE_EPOCH:-}
 if [ -z "$epoch" ]; then

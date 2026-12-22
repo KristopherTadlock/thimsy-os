@@ -4519,6 +4519,25 @@ class TestPostBuild(unittest.TestCase):
                 out[k] = v
         return out
 
+    def test_a_release_tier_with_a_getty_or_root_login_stops(self) -> None:
+        """What Buildroot's .config really has, not the fragments (defconfig.py --check): its default
+        is a getty, which would make a release ro.thimsy.build.type=dev, with SSH on at boot."""
+        target = self.tmp / "target"
+        target.mkdir()
+        cfg = self.tmp / ".config"
+        script = posix(LINUX / "board/common/post-build.d/20-build-props.sh")
+        env = {"BR2_CONFIG": posix(cfg), "BR2_EXTERNAL_THIMSY_PATH": ""}
+        for flavour, extra, args, ok in (
+                ("RELEASE", "BR2_TARGET_GENERIC_GETTY=y\n", ("tier", "v8_2"), False),
+                ("RELEASE", "BR2_TARGET_ENABLE_ROOT_LOGIN=y\n", ("tier", "v8_2"), False),
+                ("RELEASE", "", ("tier", "v8_2"), True),
+                ("DEV", "BR2_TARGET_GENERIC_GETTY=y\n", ("tier", "v8_2"), True),
+                ("RELEASE", "BR2_TARGET_GENERIC_GETTY=y\n", ("hw", "rk3566", "--family=rk3566"), True)):
+            with self.subTest(flavour=flavour, extra=extra, args=args):
+                write_lf(cfg, "BR2_THIMSY_FLAVOUR_%s=y\n%s" % (flavour, extra))
+                r = self.sh(script, posix(target), *args, env=env)
+                self.assertEqual(r.returncode == 0, ok, r.stderr)
+
     def test_build_props(self) -> None:
         dev = self.build_props('BR2_ARCH="aarch64"\nBR2_TARGET_ENABLE_ROOT_LOGIN=y\n'
                                'BR2_DEFCONFIG="/x/configs/thimsy_v8_2_defconfig"\n',
