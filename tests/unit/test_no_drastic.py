@@ -48,7 +48,8 @@ def naming_lines(path):
     if b"\0" in data[:8192]:
         return []
     text = data.decode("utf-8", "replace")
-    # "...IsStandalone" and the like: "needsEmu" holds "dsEmu" across two words.
+    # Not the decision's own name, nor "dsEmu" across two words ("needsEmu").
+    text = text.replace("CU-DRASTIC-REMOVE", "")
     return [line.strip() for line in text.splitlines()
             if any(m.group(0) != "dsEmu" for m in NAME.finditer(line))]
 
