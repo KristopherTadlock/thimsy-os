@@ -1059,10 +1059,10 @@ index 00000000000..cb4a854fe28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
 new file mode 100644
-index 00000000000..deb4a22b00e
+index 00000000000..4fcd5bb6346
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
-@@ -0,0 +1,1111 @@
+@@ -0,0 +1,1124 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1744,15 +1744,27 @@ index 00000000000..deb4a22b00e
 +    return n;
 +}
 +
++/* A number of a preset's row: 0 for text, "nan" and "inf" (told by their letters: -ffast-math folds a NaN
++ * check away), and within +-1e9. */
++static inline float gs_param_number_(const char* text) {
++    const char* p = text;
++    int ok;
++    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
++    if (*p == '+' || *p == '-') p++;
++    if (*p != '.' && !(*p >= '0' && *p <= '9')) return 0.0f;
++    return gs_clampf(gs_parse_float(text, &ok), -1e9f, 1e9f);
++}
++
 +/* Parses one line (len bytes, no newline needed; a trailing \r is ignored). 0 for an empty line or
-+ * one with fewer than six fields. Numbers are strtof's (0 for text). A step that is not above 0
-+ * becomes (max - min) / 100, then 0.01 if that is not above 0 either; the decimals follow the step
++ * one with fewer than six fields. Numbers are strtof's (gs_param_number_). A step that is not above 0
++ * becomes (max - min) / 100, then 0.01 if that is not above 0 either, and one under a ten-thousandth of
++ * the range becomes that; the decimals follow the step
 + * (0 from 1, 1 from 0.1, 2 from 0.01, else 3), as Nano's Parameters rows always did. */
 +static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_meta* out) {
 +    const char* f[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
 +    size_t flen[6] = {0, 0, 0, 0, 0, 0};
 +    size_t pos = 0, start = 0;
-+    int n = 0, ok;
++    int n = 0;
 +    char num[64];
 +    if (len > 0 && line[len - 1] == '\r') len--;
 +    if (len == 0) return 0;
@@ -1775,15 +1787,16 @@ index 00000000000..deb4a22b00e
 +    gs_copy_field_(out->id, sizeof(out->id), f[0], flen[0]);
 +    gs_copy_field_(out->desc, sizeof(out->desc), f[1], flen[1]);
 +    gs_copy_field_(num, sizeof(num), f[2], flen[2]);
-+    out->initial = gs_parse_float(num, &ok);
++    out->initial = gs_param_number_(num);
 +    gs_copy_field_(num, sizeof(num), f[3], flen[3]);
-+    out->min = gs_parse_float(num, &ok);
++    out->min = gs_param_number_(num);
 +    gs_copy_field_(num, sizeof(num), f[4], flen[4]);
-+    out->max = gs_parse_float(num, &ok);
++    out->max = gs_param_number_(num);
 +    gs_copy_field_(num, sizeof(num), f[5], flen[5]);
-+    out->step = gs_parse_float(num, &ok);
++    out->step = gs_param_number_(num);
 +    if (out->step <= 0.0f) out->step = (out->max - out->min) / 100.0f;
 +    if (out->step <= 0.0f) out->step = 0.01f;
++    if (out->step < (out->max - out->min) / 10000.0f) out->step = (out->max - out->min) / 10000.0f;
 +    out->decimals = out->step >= 1.0f ? 0 : (out->step >= 0.1f ? 1 : (out->step >= 0.01f ? 2 : 3));
 +    return 1;
 +}

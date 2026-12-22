@@ -15143,10 +15143,10 @@ index 00000000000..8e83c66bb65
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
 new file mode 100644
-index 00000000000..5d56265107e
+index 00000000000..0443bce94c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,57 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15191,6 +15191,8 @@ index 00000000000..5d56265107e
 +        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
 +    }
 +}
++
++void quit(const std::string& pkg) { nanoseam::apps::forceStop(pkg); }
 +
 +// The overlay poll's and the worker's comparisons, moved unchanged: system_server's win_drawn_pkg,
 +// and the resumed package.
@@ -15395,6 +15397,39 @@ index 00000000000..a31bab2117d
 +}
 +
 +}  // namespace overlaylayer
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/PadAxes.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/PadAxes.cpp
+new file mode 100644
+index 00000000000..e26bc42c442
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/PadAxes.cpp
+@@ -0,0 +1,27 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's PadAxes (platform/seams/PadAxes.h).
++
++#include "platform/seams/PadAxes.h"
++
++namespace nanoseam {
++namespace padaxes {
++
++bool rightStickOnRxRy() { return false; }
++
++}  // namespace padaxes
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/PadOpen.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/PadOpen.cpp
 new file mode 100644
@@ -16235,10 +16270,10 @@ index 00000000000..c43cc77f9a8
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp
 new file mode 100644
-index 00000000000..533cc95d1bd
+index 00000000000..72938e846ba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,168 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16261,7 +16296,8 @@ index 00000000000..533cc95d1bd
 +// saturation, the orientation's auto-rotate coupling and the gamepad config_version bump). The
 +// Parallax recomposition stays in NanoMenuSettingsTree.cpp's writeSettingValue, after this write: it
 +// is Nano's own model (one Nano preference recomposed from three), the same on every platform.
-+// Every setting is supported, and a write always reports success, as before the move.
++// Every setting is supported. A write reports whether the store took the value: property_set refuses
++// one of PROPERTY_VALUE_MAX bytes or more, and `settings put` ends with an error. The hooks run either way.
 +
 +#include <cstdio>
 +#include <cstdlib>
@@ -16316,12 +16352,13 @@ index 00000000000..533cc95d1bd
 +    }
 +}
 +
-+void writeSettingValue(SettingSource src, const std::string& key,
++bool writeSettingValue(SettingSource src, const std::string& key,
 +                       const std::string& val) {
-+    if (key.empty()) return;
++    if (key.empty()) return false;
++    bool stored = false;
 +    switch (src) {
 +    case SettingSource::kProp:
-+        property_set(key.c_str(), val.c_str());
++        stored = property_set(key.c_str(), val.c_str()) == 0;
 +        break;
 +    case SettingSource::kGlobal:
 +    case SettingSource::kSecure:
@@ -16330,7 +16367,7 @@ index 00000000000..533cc95d1bd
 +                       : (src == SettingSource::kSecure) ? "secure" : "system";
 +        const std::string cmd = std::string("settings put ") + ns + " " + nanolaunch::shellQuote(key) +
 +                                " " + nanolaunch::shellQuote(val) + " 2>/dev/null";
-+        (void)system(cmd.c_str());
++        stored = system(cmd.c_str()) == 0;
 +        break;
 +    }
 +    default:
@@ -16383,6 +16420,7 @@ index 00000000000..533cc95d1bd
 +        char nb[16]; snprintf(nb, sizeof(nb), "%ld", v + 1);
 +        property_set("persist.gammaos.gamepad.config_version", nb);
 +    }
++    return stored;
 +}
 +
 +class FirmwareSettings : public nanoplat::Settings {
@@ -16394,8 +16432,7 @@ index 00000000000..533cc95d1bd
 +    }
 +
 +    bool write(SettingSource source, const std::string& key, const std::string& value) override {
-+        writeSettingValue(source, key, value);
-+        return true;
++        return writeSettingValue(source, key, value);
 +    }
 +};
 +
@@ -17471,6 +17508,39 @@ index 00000000000..43578507592
 +}
 +
 +}  // namespace wificonfig
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/WiredNet.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/WiredNet.cpp
+new file mode 100644
+index 00000000000..63dafa82aa5
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/WiredNet.cpp
+@@ -0,0 +1,27 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's WiredNet (platform/seams/WiredNet.h).
++
++#include "platform/seams/WiredNet.h"
++
++namespace nanoseam {
++namespace wirednet {
++
++bool automatic() { return true; }
++
++}  // namespace wirednet
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/WriteBuffer.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/WriteBuffer.cpp
 new file mode 100644
@@ -19274,10 +19344,10 @@ index 00000000000..fa479754596
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
 new file mode 100644
-index 00000000000..b63ae65d038
+index 00000000000..f0b96a4179e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,82 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19346,6 +19416,11 @@ index 00000000000..b63ae65d038
 +// not called: the platform parks it and starts `pkg` over it. False: nothing was started or parked.
 +bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool parkOld = false);
 +void giveUp(const std::string& pkg);
++// Quit to the home: the app under the overlay is closed with nothing started after it. Android: the
++// force-stop (blocks for it, as before). Linux: the stage's `close`, whose ladder lets the game save; it
++// does not wait, and the session brings the home back once the game has gone. The caller has let a held
++// game through first (GamePause::stopping).
++void quit(const std::string& pkg);
 +
 +// The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's
 +// launchReady and startFailed judge them; the rule stays shared): it has drawn its first frame, and
@@ -19599,6 +19674,51 @@ index 00000000000..28c16639be9
 +};
 +
 +}  // namespace overlaylayer
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/PadAxes.h b/frameworks/base/cmds/gammaos-nano/platform/seams/PadAxes.h
+new file mode 100644
+index 00000000000..241000cced0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/PadAxes.h
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// PadAxes: the codes the pad Nano reads sends its right stick on, for the calibration wizard and the
++// controller test (Gamepad Settings > Calibrate & Test). The wizard saves the right stick's calibration
++// under these codes, and the platform's controller service looks it up by them.
++//
++// Each platform:
++//   Android (platform/firmware/PadAxes.cpp): false. gammapad's virtual pad has an Xbox Wireless
++//     Controller's axes, the right stick on ABS_Z/ABS_RZ (NanoPadAxes.h has the rule and its one exception).
++//   Linux (platform/linux/PadAxes.cpp): true. thimsy-padd's pads follow the kernel's gamepad.rst: the
++//     right stick on ABS_RX/ABS_RY, the analog triggers on ABS_Z/ABS_RZ (docs/linux/controls.md 11.8;
++//     CU-PADD-XFORM-6).
++//   The host (platform/host/PadAxes.cpp): false, as Android.
++//
++// A constant of the platform: any thread, never blocks.
++#pragma once
++
++namespace nanoseam {
++namespace padaxes {
++
++// True where the right stick is always ABS_RX/ABS_RY and the triggers are ABS_Z/ABS_RZ.
++bool rightStickOnRxRy();
++
++}  // namespace padaxes
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/PadOpen.h b/frameworks/base/cmds/gammaos-nano/platform/seams/PadOpen.h
 new file mode 100644
@@ -20680,10 +20800,10 @@ index 00000000000..245df0f73ae
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SyncthingPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SyncthingPaths.h
 new file mode 100644
-index 00000000000..9d8a92cdeea
+index 00000000000..bbc2e72e636
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SyncthingPaths.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,122 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20745,6 +20865,40 @@ index 00000000000..9d8a92cdeea
 +// "localhost", Linux's the image's hostname ("thimsy"). The client renames a device that still has
 +// it to the product model, once.
 +std::string factoryDeviceName();
++
++// Whether a path has a ".." part. Such a folder is refused on every platform before the rules below:
++// they look at a path's beginning, and ".." would lead out of the place they allowed.
++inline bool climbs(const std::string& path) {
++    for (size_t at = 0; at <= path.size();) {
++        size_t end = path.find('/', at);
++        if (end == std::string::npos) end = path.size();
++        if (end - at == 2 && path.compare(at, 2, "..") == 0) return true;
++        at = end + 1;
++    }
++    return false;
++}
++
++// The folder name for a label another device offered (its folder's id when the label has nothing
++// usable): one path part that FAT and exFAT take too, never hidden, "." or "..".
++inline std::string folderNameFor(const std::string& label, const std::string& id) {
++    for (const std::string* from : {&label, &id}) {
++        std::string name;
++        for (char c : *from) {
++            const unsigned char u = (unsigned char)c;
++            const bool bad = u < 0x20 || u == 0x7f || std::string("/\\:*?\"<>|").find(c) != std::string::npos;
++            name += bad ? '_' : c;
++        }
++        name.erase(0, name.find_first_not_of(" ."));   // all of it when there is nothing else
++        if (name.size() > 120) {
++            size_t cut = 120;
++            while (cut > 0 && ((unsigned char)name[cut] & 0xC0) == 0x80) cut--;   // a whole UTF-8 character
++            name.resize(cut);
++        }
++        while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
++        if (!name.empty()) return name;
++    }
++    return "folder";
++}
 +
 +// The path the daemon is given for a folder the user picked or typed: the raw storage path on the
 +// firmware, the path as it is on Linux (with the links resolved: /sdcard, /storage/self/primary,
@@ -21076,6 +21230,45 @@ index 00000000000..e9136cd1152
 +bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip);
 +
 +}  // namespace wificonfig
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WiredNet.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WiredNet.h
+new file mode 100644
+index 00000000000..2b44083665a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/WiredNet.h
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// WiredNet: whether the platform brings up a wired (USB Ethernet) adapter by itself, so that Internet
++// Connection Settings can offer Wired Connection. Nothing sets one up by hand on either platform.
++//
++//   Android (platform/firmware/WiredNet.cpp): true. Android gives an adapter an automatic address.
++//   Linux (platform/linux/WiredNet.cpp): false. The session's network script handles wlan only.
++//   The host (platform/host/WiredNet.cpp): true, as Android.
++//
++// A constant of the platform: any thread, never blocks.
++#pragma once
++
++namespace nanoseam {
++namespace wirednet {
++
++bool automatic();
++
++}  // namespace wirednet
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h
 new file mode 100644
