@@ -908,6 +908,11 @@ class Emulators {
     // Linux: yes, its defaults are the definitions' (Saturn's is the YabaSanshiro 2 standalone,
     // CU-YABA2-LINUX-1). The firmware: no, Android's auto-add pick is unchanged.
     virtual bool autoAddTakesImageDefault() = 0;
+    // What can run here is known now, so a choice made from coreInstalled and catalogAppReady is not
+    // made too early (the split-off folders heal, once per config). The firmware: RetroArch's cores
+    // folder and the package list can be read, which a cold boot has only after the unlock. Linux: the
+    // emulator definitions loaded and there are some. One look, no wait; the render thread asks.
+    virtual bool choicesReady() = 0;
     // The image's default emulator for each system it has one for, which Nano writes into the
     // device's store of defaults on its first run (OA-38). Empty when the image's defaults are the
     // systems shared code already reads: the firmware's are the build's nano_systems.json, else

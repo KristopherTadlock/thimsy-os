@@ -101,7 +101,7 @@ Nano hides a system until its folder has games (unchanged shared rule), so the l
 1. Fresh card: Game Systems lists the kept systems (about 35, with Ports); `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` is there.
 2. The home shows a system for each pack-in game whose emulator is installed, including Sega CD, 32X and, with plan item 3, the Atari, PC Engine and MSX ones.
 3. Start the GBA pack-in game: RetroArch runs `mgba` (its title in RetroArch's Quick Menu > Information).
-4. A system whose emulator is not installed on this device (for example Saturn on RK3566 before #119) is not shown and is marked off in Game Systems.
+4. A system whose emulator is not installed on this device (for example Saturn on an image built without `BR2_PACKAGE_YABASANSHIRO2`) is not shown and is marked off in Game Systems.
 5. Restore Default Settings: after the wizard, the same list comes back.
 
 ## Acceptance criteria

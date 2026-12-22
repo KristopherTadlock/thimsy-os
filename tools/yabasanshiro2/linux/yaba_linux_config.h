@@ -15,8 +15,10 @@
 #ifndef YABA_LINUX_CONFIG_H
 #define YABA_LINUX_CONFIG_H
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 struct YabaLinuxConfig {
   int filter = 0;             /* pref_filter: 0 none .. 6 CRT NewPixie, 7 custom (patch 0010) */
@@ -202,12 +204,8 @@ inline bool yabaJsonString(const std::string& text, size_t* pos, std::string* ou
   return false;
 }
 
-/* The frontend's pad map from keymap_v2.json's text: names[slot] is the SDL name the slot reads.
- * Every slot starts at its default; a key whose value is a known SDL name replaces it (the last
- * such value of a repeated key wins, as org.json keeps); anything else -- an unknown name, a
- * number, a key the frontend does not play (MENU), text that is not a JSON object -- keeps the
- * default. Returns false when the text is not a JSON object at all. */
-inline bool yabaParseKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
+/* yabaParseKeymap's reading: names as read so far when it stops at text that is no JSON object. */
+inline bool yabaReadKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
   for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
   size_t pos = text.find_first_not_of(" \t\r\n");
   if (pos == std::string::npos || text[pos] != '{') return false;
@@ -233,6 +231,18 @@ inline bool yabaParseKeymap(const std::string& text, std::string names[kYabaPadS
       pos = end;
     }
   }
+}
+
+/* The frontend's pad map from keymap_v2.json's text: names[slot] is the SDL name the slot reads.
+ * Every slot starts at its default; a key whose value is a known SDL name replaces it (the last
+ * such value of a repeated key wins, as org.json keeps); anything else -- an unknown name, a
+ * number, a key the frontend does not play (MENU), text that is not a JSON object -- keeps the
+ * default. Returns false, every slot at its default, when the text is not a
+ * JSON object, one that breaks off partway included. */
+inline bool yabaParseKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
+  if (yabaReadKeymap(text, names)) return true;
+  for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
+  return false;
 }
 
 /* The keymap the frontend writes when there is none: the defaults above. */
@@ -262,6 +272,36 @@ inline std::string yabaStateDirName(const std::string& code) {
   while (!out.empty() && out.front() == '_') out.erase(out.begin());
   while (!out.empty() && out.back() == '_') out.pop_back();
   return out.empty() ? "unknown" : out;
+}
+
+/* A game keeps its 10 newest states, as the app does (StateListFragment's
+ * checkMaxFileCount, by the file's time). */
+constexpr size_t kYabaMaxStates = 10;
+
+struct YabaStateFile {
+  std::string name;     /* the file's name in states/<code>/ */
+  long long mtime = 0;
+};
+
+/* The states to remove after `saved` was written: the oldest .yss files past
+ * the limit (the name decides equal times). `saved` counts but is never
+ * removed, so a clock that went back does not lose the state just made. */
+inline std::vector<std::string> yabaStatesToDrop(const std::vector<YabaStateFile>& files,
+                                                 const std::string& saved) {
+  std::vector<YabaStateFile> states;
+  size_t count = 0;
+  for (const YabaStateFile& f : files) {
+    if (f.name.size() < 4 || f.name.compare(f.name.size() - 4, 4, ".yss") != 0) continue;
+    count++;
+    if (f.name != saved) states.push_back(f);
+  }
+  std::sort(states.begin(), states.end(), [](const YabaStateFile& a, const YabaStateFile& b) {
+    return a.mtime != b.mtime ? a.mtime < b.mtime : a.name < b.name;
+  });
+  std::vector<std::string> drop;
+  for (size_t i = 0; i < states.size() && count > kYabaMaxStates; i++, count--)
+    drop.push_back(states[i].name);
+  return drop;
 }
 
 #endif

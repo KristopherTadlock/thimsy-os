@@ -141,8 +141,8 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Write thimsy/install.json (the preselected Linux profile) on a
-    /// mounted data partition.
+    /// Write thimsy/install.json (the chosen Linux profile, for the
+    /// first-boot wizard) on a mounted data partition.
     Preseed {
         #[arg(long)]
         device: String,

@@ -5345,10 +5345,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..1a3f628b8d8
+index 00000000000..a50cea075b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1133 @@
+@@ -0,0 +1,1138 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6259,6 +6259,11 @@ index 00000000000..1a3f628b8d8
 +    // Linux: yes, its defaults are the definitions' (Saturn's is the YabaSanshiro 2 standalone,
 +    // CU-YABA2-LINUX-1). The firmware: no, Android's auto-add pick is unchanged.
 +    virtual bool autoAddTakesImageDefault() = 0;
++    // What can run here is known now, so a choice made from coreInstalled and catalogAppReady is not
++    // made too early (the split-off folders heal, once per config). The firmware: RetroArch's cores
++    // folder and the package list can be read, which a cold boot has only after the unlock. Linux: the
++    // emulator definitions loaded and there are some. One look, no wait; the render thread asks.
++    virtual bool choicesReady() = 0;
 +    // The image's default emulator for each system it has one for, which Nano writes into the
 +    // device's store of defaults on its first run (OA-38). Empty when the image's defaults are the
 +    // systems shared code already reads: the firmware's are the build's nano_systems.json, else
@@ -23570,10 +23575,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..b17cfc57292
+index 00000000000..8a72f84e0da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,648 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24166,7 +24171,25 @@ index 00000000000..b17cfc57292
 +    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id) {
 +    auto it = defaults.find(romDir);
 +    if (it == defaults.end()) it = defaults.find(id);
++    for (const std::string* uid : {&romDir, &id}) {
++        if (it != defaults.end()) return it;
++        it = std::find_if(defaults.begin(), defaults.end(),
++                          [uid](const auto& d) { return esdesys::emuCatalogPlatformOf(d.first, *uid); });
++    }
 +    return it;
++}
++
++int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
++                       const std::vector<Player>& players) {
++    const auto it = findImageDefault(defaults, uid, uid);
++    if (it == defaults.end()) return -1;
++    const ImageDefault& d = it->second;
++    for (size_t i = 0; i < players.size(); i++) {
++        const Player& p = players[i];
++        if (d.coreSo.empty() ? !p.libretro && p.package == d.package : p.libretro && p.coreSo == d.coreSo)
++            return (int)i;
++    }
++    return -1;
 +}
 +
 +void takeImageDefaults(std::vector<SeededLaunch>* systems,
@@ -24206,10 +24229,10 @@ index 00000000000..b17cfc57292
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..8b8426652d1
+index 00000000000..15a25f3f20c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,335 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24353,9 +24376,12 @@ index 00000000000..8b8426652d1
 +};
 +
 +// The default stored for a system: by its ROM folder, else by its id (the
-+// store's keys, OA-38); defaults.end() when there is none. The one lookup
-+// takeImageDefaults and NanoMenu::emuDefaultFields both make, so a seeded
-+// system and a system adopted from a card find the same default.
++// store's keys, OA-38), else, for either in turn, under the name the emulator
++// catalog calls by it ("wonderswan" for "ws": esdesys::emuCatalogPlatformOf), so
++// a system the catalog made has its image default too; defaults.end() when there
++// is none. The one lookup takeImageDefaults, NanoMenu::emuDefaultFields and
++// imageDefaultPlayer make, so a seeded system, one adopted from a card and one
++// Nano adds by itself find the same default.
 +std::map<std::string, ImageDefault>::const_iterator findImageDefault(
 +    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
 +
@@ -24390,6 +24416,14 @@ index 00000000000..8b8426652d1
 +
 +// How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 +std::string playerLabel(const std::string& name);
++
++// The player of a catalog platform (`uid`, its id) that is its image default
++// (findImageDefault), as an index into players; -1 when there is no default or it is
++// not among them. What a system Nano adds by itself starts with where the image's
++// defaults are the platform's own (CU-YABA2-LINUX-1): NanoMenu::emuAutoAddPick asks
++// it of the players that run.
++int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
++                       const std::vector<Player>& players);
 +
 +// A platform's players in the emulator picker's order: those that run (all of them, *noneReady set,
 +// when none does), RetroArch cores first, then by label (case-insensitive).

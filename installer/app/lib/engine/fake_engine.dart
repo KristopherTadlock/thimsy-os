@@ -61,6 +61,9 @@ class FakeEngine extends Engine {
   /// tests change it between preview and Prepare for a swapped card.
   String? storageRootId = 'fake-root-1';
 
+  /// The files the fake storage job could not copy (`failed`).
+  List<String> storageFailed = const [];
+
   /// Windows: whether Unisoc's USB driver is installed (after `drivers --install`).
   bool _driverInstalled = false;
 
@@ -1022,6 +1025,7 @@ class FakeEngine extends Engine {
             'copied': ['ROMs/gb/game.gb', 'bios/scph1001.bin'],
             'kept_identical': ['ES-DE/gamelists/gb/gamelist.xml'],
             'kept_changed': ['ROMs/gb/notes.txt'],
+            'failed': storageFailed,
             'unplaced': ['mystery.zip'],
           }),
       ],

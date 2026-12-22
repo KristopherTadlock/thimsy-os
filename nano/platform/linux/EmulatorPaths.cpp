@@ -81,6 +81,7 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<emudefs::Defin
     layout->slotDirs.clear();
     layout->scummvmIni.clear();
     layout->scummvmExtraDefault.clear();
+    layout->yaba2Ini.clear();
     for (const emudefs::Definition& d : defs) {
         for (const emudefs::BiosTarget& t : d.bios) {
             if (layout->slotDirs.count(t.slot)) continue;   // the first definition's target wins
@@ -92,6 +93,8 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<emudefs::Defin
                 continue;
             }
             layout->slotDirs[t.slot] = dir;
+            // Its bios= names a file of this folder, so both come from the one definition.
+            if (t.slot == "yabasanshiro2") layout->yaba2Ini = d.configMain;
         }
         if (layout->scummvmIni.empty() && d.gameList == "scummvm_ini") layout->scummvmIni = d.configMain;
     }
@@ -289,6 +292,10 @@ bool romSeedPlainFoldersFor(const std::vector<emudefs::Definition>& defs, const 
     return package == kJoey64Package && !romSeedSettingsFileFor(defs, package).empty();
 }
 
+bool romSeedWriterOnPlatformFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
+    return package == "com.retroarch.aarch64" || !romSeedSettingsFileFor(defs, package).empty();
+}
+
 std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs, bool state) {
     const emudefs::Definition* ra = emudefs::libretroFrontend(defs);
     if (!ra || ra->configHome.empty()) return std::string();
@@ -404,14 +411,13 @@ std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 
 // romseed on Linux (C2, SYNC54 slice 2): an emulator is installed when its definition can run
 // here, by the rule the BIOS installer uses (romSeedInstalledFor). RetroArch's config is the
-// menu's (Launcher seam); Flycast's emu.cfg and PPSSPP's ppsspp.ini are their definitions'
-// config.main (romSeedSettingsFileFor); every other writer is an Android app's and inert.
+// menu's (Launcher seam); the other writers that run here are those with a settings file
+// (romSeedSettingsFileFor: Flycast, PPSSPP, Joey64); the rest are Android apps' and inert.
 bool romSeedInstalled(const std::string& package) {
     return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
 }
 bool romSeedWriterOnPlatform(const std::string& package) {
-    return package == "com.retroarch.aarch64" || package == "com.flycast.emulator" ||
-           package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold";
+    return nanolinux::romSeedWriterOnPlatformFor(defs(), package);
 }
 std::string romSeedSettingsFile(const std::string& package) {
     return nanolinux::romSeedSettingsFileFor(defs(), package);
@@ -431,6 +437,9 @@ bool romSeedReady() {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     return volumes != nullptr && nanolinux::drivesSettled(*volumes);
 }
+// The same drives, for the split-off folders heal: a look at a card not mounted yet would find no
+// games there and end the heal for good.
+bool romFoldersReady() { return romSeedReady(); }
 // RetroArch's "default" folders on Linux (CU-W40-C1-7): saves/ and states/ beside its config,
 // from its definition (retroarchDefaultDirFor). The shipped retroarch.cfg keeps saves and states
 // beside the ROM (savefiles_in_content_dir, LIBRARY-FORMAT.md 4.17), which overrides these; they

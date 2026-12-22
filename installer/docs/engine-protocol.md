@@ -599,7 +599,7 @@ A failed `drivers` ends with the current state:
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
 `bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
-`drive_changed`, `write_failed`, `verify_failed`.
+`drive_changed`, `write_failed`, `verify_failed`, `preseed_exists`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
@@ -626,7 +626,8 @@ A failed `drivers` ends with the current state:
 - `cancelled`: the app went away before the first write was confirmed.
 - `drive_protected` (`sdcard-write`): the chosen drive may not be written
   -- a system disk, a partition, a fixed internal disk, a drive in use
-  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, or a file.
+  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, a file, or
+  one that could not be opened (no permission; the message says why).
   Nothing was written.
 - `drive_too_small` (`sdcard-write`): the card is smaller than the device's
   `min_card_bytes`, than the image, or leaves under 64 MiB for the games
@@ -642,6 +643,9 @@ A failed `drivers` ends with the current state:
   (a read error, a lost backup GPT, a sector that differs, or its cache
   could not be dropped first). The card was erased and written; the card
   may be failing, fake-capacity or write-protected.
+- `preseed_exists` (`preseed`): the data root already holds a different
+  `thimsy/install.json`; it was kept. The one refusal `--force` answers, so
+  offer replacing for this code only.
 
 ### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
@@ -706,15 +710,24 @@ formats and never deletes. `.thimsy-installer.json` on the card records
 what the installer wrote (path + sha256 + origin): a pack-in refreshes
 only its own unmodified files, the user's ROMs/BIOS never overwrite a
 differing file, and anything else that differs is the user's, kept and
-reported in `kept_changed`. Links are never followed on either side.
+reported in `kept_changed`. The pack-ins about to be written are recorded
+before the first copy, so a run that is stopped never turns one into the
+user's; the next run also removes the temporary copies a stopped run left
+beside the files it was writing (LIBRARY-FORMAT.md 4.28). Links are never followed on either side.
 Only a distinctive extension places a ROM by extension (generic ones
 like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
-links and unusable names). Result carries `root_id` (an opaque identity token for the mounted
+links, unusable names and folders that can't be read). A drive's own
+`System Volume Information`, `$RECYCLE.BIN` and `lost+found` are passed
+over without a word. Result carries `root_id` (an opaque identity token for the mounted
 root: device/inode plus the volume UUID/partition UUID on Linux
 where udev publishes them -- for FAT/exFAT the UUID is the volume
 serial; `statfs` f_fsid is only the block device number there, so it
 is not used -- volume serial on Windows, or `null`), `folders_made`,
-`copied`, `kept_identical`, `kept_changed`, `unplaced`. The real run
+`copied`, `kept_identical`, `kept_changed`, `failed`, `unplaced`. A file
+that could not be copied (it can't be read, or the card is full, faulty or
+failed its read-back) is in `failed`, with a `warn` that says why, and the
+rest still goes on: `ok` stays `true`, so a caller must read `failed`
+before it says the card is ready. The real run
 repeats the preview's `root_id` as `--confirm-root-id` (empty when
 the preview reported `null`), so a different card mounted at the same
 path between preview and Prepare is `drive_changed` before anything
@@ -728,17 +741,18 @@ this computer's system root (`/`, the system drive's root on Windows) is
 `bad_input`. Stages: `storage_layout`, then `storage_copy` once for each of
 pack-ins, ROMs and BIOS that was given; progress counts the files of each.
 Each copy is read back from the card before it replaces anything
-(`verify_failed` for that file when it does not match, reported with a
-`warn` and the file kept as it was): Linux drops the cache first
+(a copy that does not match is `failed`, and a file already there stays as
+it was): Linux drops the cache first
 (`posix_fadvise`), macOS reads with `F_NOCACHE`, Windows re-opens the
 copy with `FILE_FLAG_NO_BUFFERING`.
 
 ### `preseed --device ID --profile PROFILE --root DIR [--force] --json`
 Writes `thimsy/install.json` on a mounted data partition: the Linux
-profile the first-boot wizard preselects (A65/D12), as bare keys
+profile the first-boot wizard is to preselect (A65/D12; the wizard does
+not read it yet, TODO.md D9b), as bare keys
 `{"device":…,"installer":…,"profile":…}` and nothing else: thimsy-prop
 prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
-An existing different file is kept unless `--force` (the same device and
+An existing different file is kept unless `--force` (`preseed_exists`; the same device and
 profile from an older installer is a no-op); `--force` overrides neither
 links nor a `thimsy/device.json` naming another device, or one that does
 not parse or names no device (`bad_input`).

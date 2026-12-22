@@ -4644,6 +4644,67 @@ TEST(ButtonMapLinux, YabaSanshiro2Keymap) {
     EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by YabaSanshiro 2, defaults shown"));
 }
 
+// The values the frontend takes (yaba_linux_config.h's yabaPadName) and what it plays for each.
+TEST(ButtonMapLinux, YabaSanshiro2KeymapValues) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    const ReaderEnv e = linuxEnvAt(r);
+    const std::string keymap = r + "/storage/.config/yabasanshiro2/keymap_v2.json";
+    const ReadResult defaults = readEmulator(e, yabaGame(), cat());
+    // No SDL name, another type, or a repeated key ending in one: the slot's default, or the last name.
+    writeFile(keymap, "{\"BUTTON_A\":\"zz\",\"BUTTON_B\":96,\"BUTTON_X\":\"y\",\"BUTTON_X\":\"zz\"}");
+    ReadResult rr = readEmulator(e, yabaGame(), cat());
+    EXPECT_EQ(Source::kConfig, rr.source);
+    EXPECT_EQ(bind(defaults, "btn-a")->in, bind(rr, "btn-a")->in);
+    EXPECT_EQ(bind(defaults, "btn-b")->in, bind(rr, "btn-b")->in);
+    EXPECT_EQ(bind(defaults, "btn-y")->in, bind(rr, "btn-x")->in);
+    // A stick on a button: its positive side. A name with no input on Thimsy Gamepad: none shown.
+    writeFile(keymap, "{\"BUTTON_A\":\"rightx\",\"BUTTON_B\":\"righty\",\"BUTTON_X\":\"leftx\","
+                      "\"BUTTON_Y\":\"lefty\",\"BUTTON_C\":\"paddle1\",\"BUTTON_Z\":\"touchpad\"}");
+    rr = readEmulator(e, yabaGame(), cat());
+    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x03, 1)}, bind(rr, "btn-a")->in);
+    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x04, 1)}, bind(rr, "btn-b")->in);
+    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x00, 1)}, bind(rr, "btn-x")->in);
+    EXPECT_EQ(std::vector<Input>{Input::evAbs(0x01, 1)}, bind(rr, "btn-y")->in);
+    EXPECT_TRUE(bind(rr, "btn-c")->in.empty());
+    EXPECT_TRUE(bind(rr, "btn-z")->in.empty());
+}
+
+// bmapsize56 on the Linux builds' own files: read up to 16 MB, and one that is there but unread is
+// said to be, never shown as the defaults.
+TEST(ButtonMapLinux, SettingsFilesPastOneMegabyteAndUnread) {
+    {
+        nanotest::TempDir t("bmaplinux");
+        const std::string r = realDir(t);
+        const std::string keymap = r + "/storage/.config/yabasanshiro2/keymap_v2.json";
+        writeFile(keymap, "{\"BUTTON_A\":\"b\",\"BUTTON_B\":\"a\"}");
+        const ReadResult small = readEmulator(linuxEnvAt(r), yabaGame(), cat());
+        growPast(keymap, 2u << 20);
+        const ReadResult rr = readEmulator(linuxEnvAt(r), yabaGame(), cat());
+        EXPECT_EQ(Source::kConfig, rr.source);
+        EXPECT_EQ(bind(small, "btn-a")->in, bind(rr, "btn-a")->in);
+    }
+    const struct { const char* file; const char* emulator; const char* console; const char* name; } kUnread[] = {
+        {"/storage/.config/yabasanshiro2/keymap_v2.json", "yabasanshiro2", "saturn", "YabaSanshiro 2"},
+        {"/storage/.config/drastic/config/drastic.cfg", "drastic", "nds", "DraStic"},
+        {"/storage/.config/mupen64plus/mupen64plus.cfg", "mupen64plus-fz", "n64", "Mupen64Plus"},
+    };
+    for (const auto& c : kUnread) {
+        nanotest::TempDir t("bmaplinux");
+        const std::string r = realDir(t);
+        const std::string note = std::string(c.name) + "'s settings file could not be read";
+        ReadResult rr = readEmulator(linuxEnvAt(r), game(c.emulator, c.console), cat());
+        EXPECT_NE(Source::kUnknown, rr.source) << c.name;   // no file
+        EXPECT_FALSE(hasNoteIn(rr.notes, note.c_str())) << c.name;
+        pastTheLimit(r + c.file);
+        rr = readEmulator(linuxEnvAt(r), game(c.emulator, c.console), cat());
+        EXPECT_EQ(Source::kUnknown, rr.source) << c.name;
+        EXPECT_TRUE(rr.binds.empty()) << c.name;
+        ASSERT_FALSE(rr.notes.empty()) << c.name;
+        EXPECT_EQ(note, rr.notes[0]);
+    }
+}
+
 // Flycast on Linux (CU-PARITY-11): SDL_<pad>.cfg's joystick numbers through the pad in hand,
 // a hat bind, analog binds and the screenshot hotkey.
 TEST(ButtonMapLinux, FlycastSdlMapping) {
