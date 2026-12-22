@@ -3,8 +3,9 @@
 sha256  888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde  libarchive-3.8.9.tar.xz
 sha256  328efa04ea996dd38916b1247a8cf176ac29b85caf92174e34d31998de4174d2  unarr-1.1.1.tar.xz
 sha256  8ac221acdca8b6f6dd110120763af42b3707363752fc04e63c7bbff76774a445  lzma920.tar.bz2
-# The git tarball of the pinned fork commit with its submodules, as Buildroot packs it.
-# sha256  <hash>  seedlessds-00e46d75193279a89227f7e346e4e80653269a42-git4.tar.gz
+# The git tarball of the pinned fork commit with its submodules, as Buildroot 2026.08.2 packs it:
+# the same from two separate downloads on GitHub runners, 2026-12-22.
+sha256  15ffca3ed18b76a8ce05087e0f5d9ac4a9e39e68bc200f2c02e15936e359ad4d  seedlessds-00e46d75193279a89227f7e346e4e80653269a42-git4.tar.gz
 # The licence files at the pinned commits, hashed 2026-12-22.
 sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE
 sha256  24d553b08c674642e8a868751425f38ed72a1fadde9aceb629a95142d8e81d63  LICENSING.md
