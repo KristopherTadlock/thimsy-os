@@ -430,7 +430,6 @@ static void test_turn(void) {
     {
         /* The same conversion tp_panel_rotation makes from THIMSY_PANEL_ROTATION's text. */
         static const char* const kSession[] = {"0", "90", "180", "270"};
-        int k;
         for (k = 0; k < 4; k++)
             CHECK(tp_turn_clockwise(atoi(kSession[k])) == tp_panel_rotation(kSession[k]), "as the panel's: %s",
                   kSession[k]);

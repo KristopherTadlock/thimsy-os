@@ -707,7 +707,8 @@ void tp_menu_quad_forget_locked(void);
  * tick. */
 #define TP_BFI_WAIT_VBLANK ((int64_t)-1)
 
-/* 1 while persist.gammaos.bfi.enable is on (atomic; the interposers' fast check while it is off). */
+/* 1 while persist.gammaos.bfi.enable is on, and after it is turned off until the thread has nothing
+ * left to send or take away (atomic; the interposers' fast check while it is off). */
 int tp_bfi_on_fast(void);
 /* 1 while BFI has page-flip events queued for the game (atomic). */
 int tp_bfi_events_fast(void);
@@ -716,7 +717,8 @@ void tp_bfi_publish_settings(const ts_store* store);
 /* 1 while BFI runs: enabled, the hook's thread up, no menu, not stacked, not disabled. */
 int tp_bfi_active_locked(void);
 /* The interposers, tp_g.lock held, BFI on: 1 when the game's frame is held for a content refresh
- * (the call returns 0 to the game at once), 0 to go on as without BFI. An atomic hold copies req. */
+ * (the call returns 0 to the game at once), or, while BFI stops, for the thread's next tick; 0 to go
+ * on as without BFI. An atomic hold copies req. */
 int tp_bfi_hold_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data);
 int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data,
                               const tp_atomic_scan* scan);

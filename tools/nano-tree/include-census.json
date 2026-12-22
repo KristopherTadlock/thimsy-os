@@ -5986,6 +5986,7 @@
   "test/host/headless/tests/firmware_appskb_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoAppRefresh.h",
     "nano:platform/host/HostControl.h",
     "nano:platform/host/ShellGateHost.h",
     "nano:platform/seams/Apps.h",

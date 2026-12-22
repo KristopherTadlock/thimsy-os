@@ -107,6 +107,9 @@
  *                   never left waiting and runs at the shown rate
  *   bfi_toggle      bfi.enable written during the game: BFI starts and stops without a relaunch, the
  *                   game goes on
+ *   bfi_stops_legacy, bfi_stops_atomic
+ *                   bfi.enable off and on eight times under a running game (layer, ctm): neither the
+ *                   hook's thread nor the game commits behind the other's pending commit
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
@@ -2634,6 +2637,11 @@ static void scenario_retarget_bfi(void) {
     int old_lease, fd, i, r;
     write_settings(kOn);
     fd = retarget_start(&st, &old_lease, fbs);
+    /* BFI fills its black buffer through a map of the lease's file: the stand-ins cover the fake's
+     * windows, as bfi_game_start's memfd does. */
+    CHECK(ftruncate(old_lease, (off_t)(FK_DUMB_MAP_STRIDE * BFI_HANDLES)) == 0 &&
+              ftruncate(st.lease_fd, (off_t)(FK_DUMB_MAP_STRIDE * BFI_HANDLES)) == 0,
+          "room for the dumb buffers' windows");
     sleep_ms(50);
     fk_log_clear();
     for (i = 0; i < 40; i++) {
@@ -3073,6 +3081,50 @@ static void scenario_bfi_toggle(void) {
 }
 
 /* A connected rescue link (thimsy-session gives every staged launch one) is not a menu: BFI runs. */
+/* BFI turned off and on again and again under a game that flips as fast as its events come, with the
+ * kernel's own rule (a commit behind one still pending is refused): at the hand-over between the
+ * hook's thread and the game neither ever meets the other's commit, and no flip is left without its
+ * event. */
+static void bfi_stops(int atomic, const char* mode, const char* what) {
+    bfi_game b;
+    char on[160], off[160];
+    int i, flips;
+    snprintf(on, sizeof(on), "persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=%s\npersist.gammaos.bfi.black_floor=0.1\n", mode);
+    snprintf(off, sizeof(off), "persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=%s\npersist.gammaos.bfi.black_floor=0.1\n", mode);
+    write_settings(on);
+    dev_h700();
+    fk_crtc_colour(CRTC, 0);
+    bfi_game_start(&b, atomic, 60000);
+    fk_strict_flips(1);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    for (i = 0; i < 8; i++) {
+        sleep_ms(150 + 5 * i); /* another place in the refresh each time */
+        write_settings(off);
+        sleep_ms(120 + 3 * i);
+        write_settings(on);
+    }
+    sleep_ms(200);
+    write_settings(off);
+    sleep_ms(300);
+    flips = bfi_count(&b.flips);
+    sleep_ms(200);
+    CHECK(bfi_count(&b.flips) >= flips + 6, "%s: the game goes on (%d -> %d flips)", what, flips, bfi_count(&b.flips));
+    bfi_stop(&b);
+    CHECK(fk_log_count("busy") == 0, "%s: no commit behind a pending one:\n%s", what, fk_log());
+    CHECK(fk_plane_fb(PRIMARY) == b.g.fbs[0] || fk_plane_fb(PRIMARY) == b.g.fbs[1], "%s: a game frame on screen", what);
+    bfi_events_ok(&b, what);
+    no_violations();
+}
+
+static void scenario_bfi_stops_legacy(void) { bfi_stops(0, "layer", "legacy, layer"); }
+
+static void scenario_bfi_stops_atomic(void) {
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 1 1\ndim 0.5\n");
+    bfi_stops(1, "ctm", "atomic, ctm");
+}
+
 static void scenario_bfi_rescue_link(void) {
     overlay r;
     bfi_game b;
@@ -3149,6 +3201,7 @@ static const scenario kScenarios[] = {
     {"lease_open", scenario_lease_open},       {"osk_overlay_gone", scenario_osk_overlay_gone},
     {"bfi_off", scenario_bfi_off},             {"bfi_legacy", scenario_bfi_legacy},
     {"bfi_atomic_120", scenario_bfi_atomic_120}, {"bfi_ctm", scenario_bfi_ctm},
+    {"bfi_stops_legacy", scenario_bfi_stops_legacy}, {"bfi_stops_atomic", scenario_bfi_stops_atomic},
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
     {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_fence", scenario_bfi_fence},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
