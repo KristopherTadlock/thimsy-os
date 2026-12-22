@@ -311,7 +311,8 @@ def run(padd, made):
     check("back, it has its number", until(lambda: padd.slots().get(pads[1].uniq, (0, 0))[1] == 2), padd.slots())
     check("and the same device", nodes().get("Thimsy Player 2") == node, nodes().get("Thimsy Player 2"))
     pads[1].key(BTN_SOUTH, 1)
-    check("the game reads it as before", two.read(1.0) == [(EV_KEY, BTN_SOUTH, 1)])
+    got = two.read(1.0)
+    check("the game reads it as before", got == [(EV_KEY, BTN_SOUTH, 1)], got)
 
     # padd stops and starts again: every controller keeps its number and id.
     before = {u: s for u, s in padd.slots().items()}
