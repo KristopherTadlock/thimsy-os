@@ -1,0 +1,30 @@
+#!/bin/bash
+# In the same container, privileged: the probe's cases on vkms with lavapipe.
+set -uo pipefail
+ls -l /dev/dri /dev/udmabuf 2>&1; grep -H . /sys/class/drm/card*/device/driver/module/drivers 2>/dev/null; ls -l /sys/class/drm/
+export LD_LIBRARY_PATH=/opt/t/lib SDL_VIDEODRIVER=kmsdrm SDL_VIDEO_DRIVER=kmsdrm SDL_VIDEO_EGL_DRIVER=libEGL.so.1 XDG_RUNTIME_DIR=/tmp
+export VK_DRIVER_FILES=$(ls /opt/t/share/vulkan/icd.d/lvp_icd*.json) LIBGL_DRIVERS_PATH=/opt/t/lib/dri EGL_LOG_LEVEL=warning
+export SDL_KMSDRM_DEVICE_INDEX=${CARD:-0} SDL_VIDEO_KMSDRM_DEVICE_INDEX=${CARD:-0} SDL_KMSDRM_REQUIRE_DRM_MASTER=1 LIBSEAT_BACKEND=noop
+bad=0
+t() { # name, expected line, then env and command
+  local n=$1 want=$2; shift 2; echo "::group::$n"
+  timeout 120 env "$@" > /tmp/o 2>&1; local rc=$?; cat /tmp/o; echo "exit $rc"; echo "::endgroup::"
+  if grep -qE "$want" /tmp/o; then echo "PASS $n: $(grep -E 'NO |RESULT' /tmp/o | tr '\n' ' ')"; else echo "FAIL $n (wanted $want): $(tail -3 /tmp/o | tr '\n' ' ')"; bad=1; fi
+}
+for v in 2 3; do P=/opt/t/probe$v
+  t "SDL$v GLES alone" 'RESULT vulkan=0 gles=0' PROBE_ORDER=g $P 20
+  t "SDL$v Vulkan frames, then GLES" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_STATE=1 $P 30
+  t "SDL$v GLES, Vulkan, GLES, Vulkan" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_ORDER=gvgv $P 10
+  t "SDL$v second surface and window" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 PROBE_TWICE=1 $P 10
+  t "SDL$v window size without a mode" 'VULKAN SURFACE, window 1024x768' LVP_TEST_ANY_CARD=1 PROBE_SIZE=333x222 $P 5
+  t "SDL$v driver refuses the card" 'NO VULKAN SURFACE: Thimsy: no Vulkan device can show' $P 5
+  grep -q 'gles=0' /tmp/o || bad=1
+  t "SDL$v instance without the extension" 'RESULT vulkan=1 gles=0' LVP_TEST_ANY_CARD=1 PROBE_KHR_ONLY=1 $P 5
+  t "SDL$v panel turned 90" 'NO VULKAN WINDOW: Thimsy: no Vulkan surface on a panel turned by' LVP_TEST_ANY_CARD=1 THIMSY_PANEL_ROTATION=90 $P 5
+  grep -q 'gles=0' /tmp/o || bad=1
+  t "SDL$v turned copy" "NO VULKAN WINDOW: Thimsy: no Vulkan surface under the plane hook" LVP_TEST_ANY_CARD=1 THIMSY_PANEL_ROTATION=90 THIMSY_SDL_ROTATE=0 THIMSY_TURN_COPY=1 $P 5
+  t "SDL$v program turns its own picture" 'RESULT vulkan=0 gles=0' LVP_TEST_ANY_CARD=1 THIMSY_PANEL_ROTATION=90 THIMSY_SDL_ROTATE=0 $P 5
+  t "SDL$v no Vulkan driver" 'RESULT vulkan=1 gles=0|RESULT vulkan=2 gles=0' VK_DRIVER_FILES=/nonexistent.json $P 5
+  t "SDL$v no Vulkan loader" 'RESULT vulkan=2 gles=0' SDL_VULKAN_LIBRARY=/nonexistent.so $P 5
+done
+exit $bad
