@@ -26,7 +26,7 @@ namespace bm = android::bmap;
 namespace {
 
 constexpr int kPad = -1;  // Chords::kBuiltIn: Thimsy Gamepad
-constexpr int kP2 = 2;    // a mirror
+constexpr int kP2 = 2;    // another controller
 constexpr int64_t kMs = 1000000;
 
 KeyEdge down(uint16_t code) { return KeyEdge{code, true}; }
@@ -157,7 +157,7 @@ TEST(ButtonActionsTest, EachControllerHasItsOwnPresses) {
     b.controllerGone(kP2);
     due.clear();
     b.tick(1000 * kMs, &due);
-    EXPECT_TRUE(due.empty());  // the mirror went: its press is forgotten
+    EXPECT_TRUE(due.empty());  // the pad went: its press is forgotten
 }
 
 TEST(ButtonActionsTest, KeysGoneAreForgottenWithoutFiring) {
@@ -232,7 +232,7 @@ TEST(ButtonActionsTest, WithAbxySwapARuleIsForTheButtonThePadSendsItsCodeFor) {
     EXPECT_EQ(b.seenCode(kPad, BTN_WEST), 0x134);
     b.setSeen(false, {});
     EXPECT_EQ(b.seenCode(kPad, BTN_NORTH), 0x134);
-    // An xpad pad's left button is BTN_X (0x133) in its own codes: with Swap on its mirror sends the
+    // An xpad pad's left button is BTN_X (0x133) in its own codes: with Swap on its device sends the
     // top button's code for it, 0x134 in gammapad's space. Shoulders and keyboard keys never swap.
     b.setControllerCodes(kP2, bm::PadCodes::XInput);
     EXPECT_EQ(b.seenCode(kP2, BTN_X), 0x133);

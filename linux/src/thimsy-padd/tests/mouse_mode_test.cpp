@@ -266,7 +266,7 @@ class Host : public RouterHost {
     void padEvents(const std::vector<OutEvent>& evs) override {
         for (const OutEvent& e : evs) calls.push_back(show(e));
     }
-    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    void playerEvents(int, const std::vector<OutEvent>&) override {}
     std::string get(const std::string& key) override {
         auto it = store.find(key);
         return it == store.end() ? std::string() : it->second;
@@ -276,8 +276,8 @@ class Host : public RouterHost {
         calls.push_back("set " + key + "=" + value);
     }
     void summonTap(int, int, int32_t) override {}
-    bool createMirror(int, int, std::string*) override { return false; }
-    void destroyMirror(int, int) override {}
+    bool createPlayer(int, const Layout&, std::string*) override { return false; }
+    void destroyPlayer(int) override {}
     void mouseDevice(bool on) override { calls.push_back(on ? "mouse made" : "mouse gone"); }
     bool has(const std::string& c) const {
         for (const std::string& x : calls) {

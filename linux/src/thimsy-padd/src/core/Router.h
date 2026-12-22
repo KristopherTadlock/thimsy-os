@@ -8,34 +8,44 @@
 //
 // In: the built-in pad's merger made and its sources' events; an external pad grabbed, its events,
 // its removal; a settings change (any watched key, Nano's reassignment requests among them); time.
-// Out, through the host: Thimsy Gamepad's, each mirror's and the tap's events; which external pads
-// get a mirror and which is merged into Thimsy Gamepad; the store writes Nano's overlay, its External
-// Controllers sub-section and the session read (summons, the button map's device, the quit request,
-// intercept cleared by the emergency hold, the players and the pads); the tap's summon records.
+// Out, through the host: Thimsy Gamepad's, each other player's and the tap's events; which players' devices
+// stand and which player every external pad is; the store writes Nano's overlay, its External Controllers
+// sub-section and the session read (summons, the button map's device, the quit request, intercept cleared by
+// the emergency hold, the players and the pads); the slots file; the tap's summon records.
 //
-// External pads and Merge Controllers (controls.md 4.7 and 4.11; OA-76 Q1, OA-77): the rule
-// before the player slots, core/PadPlanV1.h's PlayerPlan, decides each pad's place in every display
-// mode. (gammapad and Nano follow nano/NanoPadMerge.h's owner56-1 plan; the Router moves to it with
-// the per-player devices, docs/linux/DECISIONS.md CU-SYNC57-6.)
-// With Merge Controllers on (the default) one external controller is merged into Thimsy Gamepad, so
-// the built-in controls and that pad are player 1 together; every other pad has its own mirror with
-// its own number, 2 and up. With it off every external pad has its own mirror from 2. Numbers are
-// assigned once: a pad takes the lowest free number when it comes (1 too while merge is on and no pad
-// is merged) and keeps it until it goes; nobody is promoted or renumbered when another pad goes. The
-// player moves a pad in Nano's External Controllers sub-section, which writes a request to
-// sys.thimsy.padd.assign (thimsy/padd_protocol.h): padd applies it once by PlayerPlan::assign (a
-// number another pad holds is swapped) and publishes every pad's place in sys.thimsy.padd.pads, by a
-// handle never given twice while padd runs (handleOf), so a request for a pad that went is no one's.
-// A pad changing place with a button held (its mirror to Thimsy Gamepad, or back, or to a new number)
-// has it let go where it was and suppressed where it goes until it is released, unseen by the hotkey
-// layer: the row pressed on that pad is one press. The merged pad feeds Thimsy Gamepad rather than a
-// mirror tagged player 1, because games must see one player-1 pad: RetroArch reserves one device per
-// port and an SDL single-player game reads one pad, Thimsy Gamepad never goes away (player 1 keeps
-// its identity and mapping files, I13 and Q12), and gammapad merges into its one virtual pad the same
-// way. Its buttons reach Thimsy Gamepad by position (core/Merger.h's mergedRoutes) and its face
-// buttons carry the external tag; the hotkey layer reads it as the built-in controller, as Android
-// reads gammapad's one device. Whether merge is on is read on every settings change:
-// persist.gammaos.gamepad.merge_external (padmerge::mergeOn).
+// Player slots (controls.md 4.2 to 4.13; DECISIONS.md OA-85; player_slots_plan.md 5, 7 and 19): which player
+// each controller is comes from the planner Nano and gammapad use, nano/NanoPadMerge.h's PlayerPlan. The
+// built-in controls are always player 1. With Merge Controllers on (the default) the first external
+// controller is player 1 too; every other takes the lowest free number and keeps it, nobody is renumbered
+// when one comes or goes, the 17th waits (grabbed and silent), and a number set by hand may be shared.
+//
+// A player is a device: "Thimsy Gamepad" is player 1, "Thimsy Player N" the others, all with one identity
+// and one set of buttons and axes (core/Merger.h), whatever pads are behind them, so an emulator is bound to
+// each once, by name. Every pad of a player is a member of that player's Merger: a button is down while any
+// of them holds it. A controller is what the planner numbers: a pad's nodes with one controller key
+// (core/PadSlots.h's placeNode) are one member, and two pads behind one USB receiver are two.
+//
+//   - A pad changing player, joining or leaving with a button held has it let go where it was and suppressed
+//     where it goes until it is released, unseen by the hotkey layer, so no press is stuck and none counts
+//     twice. A change of plan is applied as a whole (reconcile): pads let go first, then the devices that are
+//     missing are made, the pads join, and only then a device nobody needs goes, so no node vanishes and comes
+//     back.
+//   - A player's device stays while a game runs (core/PadSlots.h's SlotLifecycle): one whose last pad dropped
+//     out is idle until the session ends, and an app that needs its players there from the start (Joey64) has
+//     standby devices. The session is Nano's (sys.gammaos.gamepad.session), else the launch in front's
+//     package; a parked app keeps its own; the launch gone, it ends kSessionEndNs later, so a switch of
+//     launch or a park does not take a device away and bring it back.
+//   - Players 2 to 16 play games only (decideGate): while Nano's menu has the pad, with no launch in front, or
+//     over the number of players the app takes (players.txt), their devices are silent, what they held let go.
+//     They never reach the tap, the hotkey layer, Back's hold, Mouse Mode, Browser Mode, Custom Button
+//     Actions or Start+Select; they get no ABXY Swap and no combos, and never send a key only player 1 may
+//     (playerOneOnlyKey). The other pad settings (core/Xform.h) apply to every player.
+//
+// Nano's External Controllers sub-section (thimsy/padd_protocol.h): assign, identify, vibrate and their
+// answers; the slots file and sys.thimsy.padd.slots_gen after every change; sys.thimsy.padd.pads and merged as
+// before. The file also carries the numbers over a restart of padd: of the same boot and the same Merge
+// setting, every controller found in the first scan (begin's scanning, settled) gets its number and its id
+// back, and one that left keeps its remembered number.
 //
 // Settings are read from the store on applySettings (as Control does on the device): ABXY Swap, the
 // pad settings (core/Xform.h: transforms, remaps, combos, blacklist, the user calibration and whether
@@ -43,8 +53,7 @@
 // (chordConfigFrom), PWM Enable and Intensity (motorLevel), Merge Controllers, a new reassignment
 // request, and for the hotkey router the running launch (sys.thimsy.stage.pid, else
 // sys.thimsy.game.pid), its definition (sys.thimsy.game.definition) and whether the device sleeps
-// (sys.thimsy.power.state). Each applies to the merger, to every mirror and to the hotkey layer in
-// that order.
+// (sys.thimsy.power.state).
 //
 // Intercept is a lease (overlay.md section 8, guard 3; PADD-ROUTER, Q-5), not a store key: it is on
 // while some tap connection holds a lease. A summon gives one to every connected tap client (the
@@ -55,7 +64,7 @@
 // whatever it says (the daemon writes "0" at start). A change of intercept is told to the host first
 // (the daemon grabs the keyboards, whose events then go to the tap; rumble is left playing, as on
 // nano-144, controls.md P-38), then every held output is let go and every axis
-// centred in one batch on each device (Merger and Mirror), then the hotkey layer and the router hear
+// centred in one batch on each device (Merger), then the hotkey layer and the router hear
 // it, then the mirror key is written.
 //
 // The hotkey layer's actions (overlay.md 4.2, 5.2 and 5.3, thimsy/padd_protocol.h): a summon gives the
@@ -92,18 +101,17 @@
 //
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
-// pad's event is asked of the dock wake before the merger or a mirror sees it; a button asks the
+// pad's event is asked of the dock wake before a merger sees it; a button asks the
 // session's "wake" (sys.thimsy.session.request), at most once per 2 s, and the game (or Nano's
 // menu) does not get it.
 //
-// sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
-// whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;
-// sys.thimsy.padd.merged for the merged pad; and sys.thimsy.padd.pads, every pad's handle and player.
+// sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every player whose device came or
+// went; sys.thimsy.padd.merged for the merged pad; and sys.thimsy.padd.pads, every pad's id and player.
 //
 // Player LEDs and lightbars (controls.md 4.12; OA-76 Q7): whenever an external pad's player changes
-// (it came, it was merged or unmerged, it was reassigned, Merge Controllers was turned), the host is
-// asked to show the new number on the pad's own LEDs (RouterHost::lights; the daemon writes them with
-// nano/NanoPadLights.h, as gammapad is to on Android). The merged pad shows 1, every other its own.
+// (it came, it was reassigned, Merge Controllers was turned), the host is asked to show the new number on
+// the pad's own LEDs (RouterHost::lights; the daemon writes them with nano/NanoPadLights.h, as gammapad
+// does on Android). A waiting pad's are left as they are.
 #pragma once
 
 #include <cstdint>
@@ -121,11 +129,12 @@
 #include "core/DockWake.h"
 #include "core/HotkeyRouter.h"
 #include "core/Merger.h"
-#include "core/Mirror.h"
 #include "core/MouseMode.h"
-#include "core/PadPlanV1.h"
+#include "NanoPadMerge.h"
+#include "core/PadSlots.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
+#include "core/PressWatch.h"
 #include "core/Rumble.h"
 #include "core/StartSelect.h"
 
@@ -137,38 +146,59 @@ class RouterHost {
     virtual ~RouterHost() = default;
     // Thimsy Gamepad's, Thimsy Keys' and the tap's events (each OutEvent's dev says which).
     virtual void padEvents(const std::vector<OutEvent>& evs) = 0;
-    // A mirror's events: Dev::Pad for the mirror, Dev::Tap for the tap (from that player).
-    virtual void mirrorEvents(int player, const std::vector<OutEvent>& evs) = 0;
+    // Another player's events, for its device (Dev::Pad only: players 2 to 16 never reach the tap).
+    virtual void playerEvents(int player, const std::vector<OutEvent>& evs) = 0;
     // The config store: a key's value, "" when unset; a write.
     virtual std::string get(const std::string& key) = 0;
     virtual void set(const std::string& key, const std::string& value) = 0;
     // A summon batch on the tap (TapServer::sendSummon).
     virtual void summonTap(int player, int which, int32_t seq) = 0;
-    // An external pad gets its own player: make its mirror, with this number in its phys
-    // (core/PadClass.h's mirrorPhys). *eventNode: the mirror's /dev/input name ("" unknown). False when
-    // it could not be made; the router then forgets the pad and asks abandonPad.
-    virtual bool createMirror(int id, int player, std::string* eventNode) = 0;
-    // Its mirror goes (UI_DEV_DESTROY): the pad left, or it is about to be merged. The pad's node
-    // stays as it is (grabbed and hidden) unless it left.
-    virtual void destroyMirror(int id, int player) = 0;
-    // The pad now feeds Thimsy Gamepad (on), or no longer does (off).
-    virtual void mergedChanged(int id, bool on) {
+    // Player N's (2 to 16) device is made, "Thimsy Player N", with this layout (core/PadClass.h's playerPhys).
+    // *eventNode: its /dev/input name ("" unknown). False when it could not be made: its pads keep their
+    // number, silent, and the router asks again at the next change of a pad or a setting.
+    virtual bool createPlayer(int player, const Layout& layout, std::string* eventNode) = 0;
+    // It goes (UI_DEV_DESTROY): everything it held was let go first.
+    virtual void destroyPlayer(int player) = 0;
+    // External pad `id` now feeds player `player`'s device (0: none, it waits). Called once per change,
+    // after what it held on its old player's device was let go: the force feedback a game had it play is the
+    // old player's and ends here.
+    virtual void padMoved(int id, int player) {
         (void)id;
-        (void)on;
+        (void)player;
     }
-    // The pad's state now (EVIOCGKEY, EVIOCGABS), which a new mirror or the merge starts from; false
-    // when it cannot be read.
+    // Whether an external pad's node still answers (EVIOCGVERSION): one that is re-enumerating leaves a dead
+    // node for a moment, whose place its new one takes.
+    virtual bool padConnected(int id) {
+        (void)id;
+        return true;
+    }
+    // Buzz this pad for the sub-section's Vibrate (core/PadSlots.h's kVibrateMagnitude for kVibrateLengthMs).
+    // False when it would not.
+    virtual bool buzz(int id) {
+        (void)id;
+        return false;
+    }
+    // The slots file (thimsy/padd_protocol.h's kSlotsFile) as an earlier padd left it ("" none, or not to be
+    // trusted), and a new one written whole; false when it was not.
+    virtual std::string savedSlots() { return ""; }
+    virtual bool saveSlots(const std::string& text) {
+        (void)text;
+        return false;
+    }
+    // This boot's id (/proc/sys/kernel/random/boot_id): a slots file of another boot is not read.
+    virtual std::string bootId() { return ""; }
+    // players.txt's text (kPlayersFile), read once at begin.
+    virtual std::string playersTable() { return ""; }
+    // The pad's state now (EVIOCGKEY, EVIOCGABS), which it joins a player's device with; false when it cannot
+    // be read.
     virtual bool padState(int id, std::set<uint16_t>* keys, std::map<uint16_t, int32_t>* abs) {
         (void)id;
         (void)keys;
         (void)abs;
         return false;
     }
-    // A pad whose mirror could not be made, which the router has forgotten: let it go.
-    virtual void abandonPad(int id) { (void)id; }
-    // The pad's player changed (it came, merged, unmerged or was reassigned): show player on its LEDs
-    // (1 while merged). Once per change, after the change's mirrors and merges and before the players
-    // are published.
+    // The pad's player changed (it came, was reassigned, Merge Controllers was turned): show player on its
+    // LEDs. Once per change, after the pads moved and before the players are published.
     virtual void lights(int id, int player) {
         (void)id;
         (void)player;
@@ -220,11 +250,12 @@ class Router {
     // ---- Thimsy Gamepad ----
 
     // Makes the pad's merger from the sources found (caps[i]: source i's, when found), with its face
-    // tag, the hotkey layer's key hook and room for a merged pad (core/Merger.h). Returns its layout,
-    // which the pad's uinput setup needs.
+    // tag, the hotkey layer's key hook and room for external pads (core/Merger.h). Returns its layout, which
+    // the pad's uinput setup needs and every other player's device takes.
     const Layout& attachPad(const std::vector<std::optional<SourceCaps>>& caps);
-    // The pad's uinput device stands; eventNode: its /dev/input name ("" unknown). Applies the
-    // settings, merges the pad Merge Controllers merged before the pad stood, and publishes the players.
+    // The pad's uinput device stands; eventNode: its /dev/input name ("" unknown). Applies the settings, makes
+    // the other players' devices and joins the pads that came before it (Thimsy Gamepad is always the first
+    // device made), and publishes the players.
     void padReady(const std::string& eventNode, int64_t nowNs);
     const Merger* merger() const { return merger_.get(); }
     // A source found after the pad was made (hotplug).
@@ -237,64 +268,74 @@ class Router {
 
     // ---- external pads ----
 
-    // A pad the host has grabbed (id: its handle, 0 or more). Merge Controllers places it: its own
-    // player (the host makes its mirror: createMirror; the mirror's core takes the face tag
-    // core/PadClass.h's faceTagForExternal gives, its code family (padCodesOf) for its swap, its tag
-    // and the hotkey layer, the key hook, ABXY Swap and intercept as the store has them), or merged
-    // into Thimsy Gamepad by position. The players are published.
+    // A pad the host has grabbed (id: the host's own number for the node, 0 or more). It joins the controller
+    // it is a node of, or is a new one, and the plan places it. Before settled (begin's scanning) it only
+    // waits for the rest of the first scan.
     void padArrived(int id, const NodeInfo& info, const SourceCaps& caps, int64_t nowNs);
-    // One of its events, to its mirror or to Thimsy Gamepad.
+    // One of its events, to its player's device; nothing while it waits.
     void externalEvent(int id, const SourceEvent& e, int64_t nowNs);
     bool externalNeedsSync(int id) const;
     void syncExternal(int id, const std::set<uint16_t>& keys, const std::map<uint16_t, int32_t>& abs,
                       int64_t nowNs);
-    // The pad went away, or its node failed: what it held is let go (on its mirror, or on Thimsy
-    // Gamepad), the hotkey layer forgets its mirror's controller, its number is free again (nobody
-    // else moves), and the players are published.
+    // The pad went away, or its node failed: what it held is let go on its player's device; with the
+    // controller's last node its number is free and remembered (nobody else moves; a waiting controller takes
+    // it), and the players are published.
     void padLeft(int id, int64_t nowNs);
-    // A pad's player: 1 while merged, its own number while mirrored, 0 for an unknown id.
-    int playerOf(int id) const { return plan_.playerOf(id); }
-    // The pad's handle, its id in sys.thimsy.padd.pads and in Nano's requests: given when it arrives
-    // and never given again while this padd runs, so a request for a pad that went (its host id
-    // reused by a pad that came after it) or one an earlier padd listed names no pad and changes
-    // nothing. -1 for an unknown id.
+    // A pad's player: 1 to 16, 0 while it waits and for an unknown id.
+    int playerOf(int id) const;
+    // The controller's id in the slots file, sys.thimsy.padd.pads and Nano's commands; -1 for an unknown id.
+    // Given when it arrives and never to another while this padd runs, so a command for one that went names
+    // nobody. The built-in controls are kBuiltInMember.
     int handleOf(int id) const;
-    bool isMerged(int id) const;
-    std::optional<int> mergedPad() const { return plan_.merged(); }
-    const Mirror* mirror(int player) const;
-    bool hasMirror(int player) const { return mirror(player) != nullptr; }
+    static constexpr int kBuiltInMember = 1;
+    std::optional<int> mergedPad() const;
+    // Player N's (2 to 16) device; null when it does not stand.
+    const Merger* player(int n) const { return n >= 2 && n <= kMaxPlayers ? players_[n].core.get() : nullptr; }
+    // Whether players past the first may play now, and how many the app takes (core/PadSlots.h).
+    const android::padslots::GateDecision& gate() const { return gate_; }
+    android::padslots::SlotLife life(int player) const { return lifecycle_.life(player); }
+    const std::string& session() const { return lifecycle_.session(); }
 
     // ---- Merge Controllers and the External Controllers sub-section ----
 
-    // Before any pad is placed: Merge Controllers as the store has it, so a pad present at start goes
-    // straight to its place; a reassignment request already in the store is an earlier padd's, never
-    // acted on; and the handles start from the time (handleOf), so this padd's are not an earlier
-    // one's (from 0 when nowNs is 0, as in a replay).
-    void begin(int64_t nowNs);
+    // Before any pad is placed: Merge Controllers as the store has it; players.txt; the slots file of an
+    // earlier padd in this boot; an assign, vibrate or session command already in the store is an earlier
+    // one's, never acted on, but identify's state and a runner's session stand. The ids start from the time
+    // (from 2 when nowNs is 0, as in a replay) and above the file's. scanning: the first scan follows, and
+    // its pads are placed together by settled, so what the file knew gets its number back first and the rest
+    // come in boot order.
+    void begin(int64_t nowNs, bool scanning = false);
+    void settled(int64_t nowNs);
+    // Pads that turn up together (one scan's) are placed together too: gather, their padArrived, settled.
+    void gather() { settling_ = true; }
+    // Whether begin found this boot's slots file: padd was here before, and no pad is still on its way.
+    bool restoring() const { return restoredBoot_; }
     bool merging() const { return plan_.merge(); }
-    // Gives pad `id` (the host's id, not its handle) the number `player` (PlayerPlan::assign: a
-    // number another pad holds is swapped), as a request in sys.thimsy.padd.assign asks for the
-    // pad's handle; the players are published. False when the rule refuses it (an unknown pad, a
-    // number out of range, 1 with merge off, the number it has).
+    // Gives pad `id` (the host's number, not its handle) the player `player`, 0 for Automatic, as a request in
+    // sys.thimsy.padd.assign does for the handle; the players are published. False when nothing changed.
     bool assign(int id, int player, int64_t nowNs);
+    bool identifying() const { return identifyActive_; }
 
     // ---- rumble ----
 
     // Where a game's rumble on Thimsy Gamepad goes (nano/NanoRumbleRoute.h, gammapad's rule): the
-    // Vibration Device if it names the merged pad, or another device found by name (found: the host
+    // Vibration Device if it names one of player 1's pads, or another device found by name (found: the host
     // knows it; Direct, with its name); otherwise the pad of player 1 pressed last: the built-in pad
-    // means the device's motor, the merged pad its own rumble, or nothing when it has none.
+    // means the device's motor, an external one its own rumble, or nothing when it has none.
     struct RumbleTarget {
-        enum class Kind { BuiltIn, Merged, Direct, None };
+        enum class Kind { BuiltIn, Pad, Direct, None };
         Kind kind = Kind::BuiltIn;
-        int id = -1;       // Merged: the pad
+        int id = -1;       // Pad: the external pad
         std::string name;  // Direct: the Vibration Device's name
         // The built-in motor's path, which PWM Enable and Intensity act on (core/Rumble.h's
         // motorCommand): the motor itself, or the device the Vibration Device names (gammapad's direct
-        // path); not a merged pad's own rumble.
+        // path); not an external pad's own rumble.
         bool motor() const { return kind == Kind::BuiltIn || kind == Kind::Direct; }
     };
     RumbleTarget rumbleTarget(const std::function<bool(const std::string&)>& found) const;
+    // Where a game's rumble on another player's device goes: every one of that player's pads with a motor,
+    // never the handheld's own.
+    std::vector<int> rumblePads(int player) const;
     // PWM Enable and PWM Intensity as the last applySettings read them.
     const MotorLevel& motorLevel() const { return motor_; }
 
@@ -337,25 +378,41 @@ class Router {
     void setBrowserLowMemory(bool low) { browserLowMemory_ = low; browser_.setLowMemory(low); }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
-    // Android's bmap_dev form of a player's pad: "vid:pid::name" (no descriptor on Linux); "" when
-    // no pad has that number.
-    std::string padIdentity(int player) const;
+    // Android's bmap_dev form of player 1's device: "vid:pid::name" (no descriptor on Linux).
+    static std::string padIdentity();
 
  private:
-    using Change = plan1::PlayerPlan::Change;
+    static constexpr int kMaxPlayers = android::padslots::kMaxPlayers;
+    // How long after its launch went a session of an app Nano did not announce ends: long enough for the
+    // session's park, resume and switch, which take the launch's keys away for a moment.
+    static constexpr int64_t kSessionEndNs = 5000 * 1000000LL;
+    // One external node.
     struct PadRec {
         NodeInfo info;
         SourceCaps caps;
-        int player = 0;       // its own number while mirrored
-        bool merged = false;  // fed into Thimsy Gamepad
-        std::unique_ptr<Mirror> core;
+        int member = 0;    // the controller it belongs to
+        int player = -1;   // the player it feeds; 0 while it waits, -1 before it was placed
+        int source = -1;   // its place in that player's Merger; -1 when it is in none (the device is not there)
+        PressWatch press;
+    };
+    // One controller: a member of the plan, with its nodes.
+    struct MemberRec {
+        std::string key, baseKey;  // core/PadSlots.h's placeNode
+        bool planned = false;
+        std::set<int> nodes;       // pads_ ids
+        int lit = 0;               // the player its LEDs were last asked to show (0: none yet)
+        int64_t vibratedMs = 0;    // its last Vibrate
+    };
+    // Another player's device.
+    struct PlayerRec {
+        std::unique_ptr<Merger> core;
         std::string eventNode;
-        int lit = 0;  // the player its LEDs were last asked to show (0: none yet)
+        bool failed = false;  // it could not be made (logged once)
     };
     // lastPressed_ for the built-in pad (an external pad's id is 0 or more).
     static constexpr int kBuiltInPress = -2;
 
-    KeyHook hookFor(int controller);
+    KeyHook builtInHook();
     // Thimsy Gamepad's events, through Mouse Mode (core/MouseMode.h), to the host.
     void emitPad(std::vector<OutEvent> evs);
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
@@ -366,13 +423,13 @@ class Router {
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
-    // The trigger chord (core/Chords.h's triggerChord) to the Merger and every Mirror, on a
+    // The trigger chord (core/Chords.h's triggerChord) to player 1's Merger, on a
     // change only. Called after the batch that changed it has been emitted (runActions,
     // setIntercept), never from inside a device's flush: the hook runs there, and a device
     // flushed again from inside it would show a key the hook is about to withhold. A trigger
     // pulled in the same batch as the function button reaches the hook as a chord press
     // (Chords takes function presses first) and is kept, and a device holds a trigger axis at
-    // rest while the hook keeps its L2/R2 key (Mirror::desired, Merger::gateApply), and the
+    // rest while the hook keeps its L2/R2 key (Merger::gateApply), and the
     // chord, once on, claims that trigger (TriggerGate::claim, in setTriggerChord). So the game
     // never reads that pull, as on Android, where xpad reports the buttons before the axes in
     // each packet and gammapad gates each event in order, the chord already on at the axis.
@@ -395,40 +452,58 @@ class Router {
     void flushHotkeys();
     // The button actions that fired (and came due), carried out: taps, store writes, notes.
     void runButtonActions();
-    // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on the controller's own
-    // pad: down at once, up HotkeyRouter::kTapNs later, as a key's tap on Thimsy Keys is. A press
+    // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on Thimsy
+    // Gamepad: down at once, up HotkeyRouter::kTapNs later, as a key's tap on Thimsy Keys is. A press
     // and its release in one batch is one a game that reads the pad's state once a frame never sees.
-    // releasePadTaps lets go the taps that came due (all: every one; controller: only that one's):
-    // every one before the menu takes the pad, a mirror's before it goes.
+    // releasePadTaps lets go the taps that came due (all: every one, before the menu takes the pad).
     // A tap's release (tapUp) is not sent while the player holds that button themselves
-    // (playerHolds: the controller's merger or mirror shows it down): the device has one state per
+    // (the merger shows it down): the device has one state per
     // key, so the release would let the held button go for the game. The button then goes up when
     // the player lets go.
-    void emitTo(int controller, const std::vector<OutEvent>& evs);
-    bool playerHolds(int controller, uint16_t code) const;
-    void tapUp(int controller, uint16_t code);
-    void padTap(int controller, uint16_t code);
-    void releasePadTaps(bool all, int controller = -1);
+    void tapUp(uint16_t code);
+    void padTap(uint16_t code);
+    void releasePadTaps(bool all);
     // A Launch App action (CU-W40-D5-9).
     void openApp(const std::string& definition);
     void publishPlayers(bool clear = false);
     // Asks the host to light every pad whose player is not the one its LEDs show.
     void showPlayers();
     void applyMerge();
-    // A new request in sys.thimsy.padd.assign (thimsy/padd_protocol.h's parseAssign), acted on once;
-    // its id is a handle, and one no connected pad has changes nothing.
-    void applyAssign();
-    // The pad is gone from pads_ and its handle with it (never given again).
-    void forget(int id);
-    // PlayerPlan::assign's changes applied; false when the rule refused.
-    bool reassign(int id, int player);
-    void applyChanges(const std::vector<Change>& changes);
-    void startMirror(int id, int player);
-    void stopMirror(int id);
-    void startMerge(int id);
-    void attachMergedNow(int id);
-    void stopMerge(int id);
-    const PadRec* mirrorRec(int player) const;
+
+    // ---- player slots ----
+
+    // Which member a node belongs to (gammapad's registerMemberNode): the built-in controls for a key-only
+    // node of the handheld, a member with its controller key, or a new one.
+    int placeMember(const PadRec& p);
+    int newHandle();
+    // Numbers every member not planned yet, together: those the slots file knew first, then the rest in boot
+    // order (gammapad's planPendingMembers). Ends in reconcile.
+    void planPending();
+    // Makes the devices and the pads' places what the plan says, in the order that loses nothing (above),
+    // then the LEDs, the players and the slots file.
+    void reconcile();
+    void detachPad(int id, PadRec& p);
+    void attachPadTo(int id, PadRec& p, int player);
+    bool makePlayer(int player);
+    // The settings one player's device is made with and follows.
+    void applyTo(int player, Merger* core, std::vector<OutEvent>* out);
+    // Nano's commands in the store, each acted on once.
+    void applyCommands();
+    void applyVibrate(int member, int64_t seq);
+    // The session follows the launch in front (above).
+    void followSession();
+    // The launch in front: its package, else its definition's id; "" with none.
+    std::string frontPackage();
+    // Whether the session keeps this package behind the home.
+    bool parked(const std::string& pkg);
+    void startSession(const std::string& pkg, bool fromLaunch);
+    void endSession();
+    // decideGate for the launch, the session and the menu, and every other player's device with it.
+    void updateGate();
+    // One of a controller's events while identify is on.
+    void reportPress(int member, PressWatch* watch, const SourceEvent& e);
+    void publishSlots();
+    int64_t nowMs() const { return now_ / 1000000; }
 
     PadSpec spec_;
     RouterHost* host_;
@@ -436,16 +511,34 @@ class Router {
     std::set<uint16_t> builtInKeys_;  // the keys of the device's own pad (no merge room)
     bool padReady_ = false;
     std::string padEventNode_;
-    std::map<int, PadRec> pads_;  // id -> an external pad
-    plan1::PlayerPlan plan_;
-    std::string lastAssign_;  // sys.thimsy.padd.assign's value last read
-    // Handles (handleOf): id -> handle and handle -> id, for the connected pads. The next one counts
-    // up from begin's start and wraps at kHandleSpan, skipping any still held, so the pads key stays
-    // short (8 pads of "999999:8" fit thimsy/padd_protocol.h's kValueMax).
+    std::vector<std::optional<SourceCaps>> builtInCaps_;
+    std::vector<PressWatch> builtInPress_;  // by source
+    std::map<int, PadRec> pads_;            // id -> an external pad
+    std::map<int, MemberRec> members_;      // handle -> a controller, the built-in one among them
+    PlayerRec players_[android::padslots::kMaxPlayers + 1];  // 2 to 16
+    android::padmerge::PlayerPlan plan_;
+    android::padslots::SlotLifecycle lifecycle_;
+    android::padslots::PlayersTable table_;
+    android::padslots::GateDecision gate_;
+    android::padxform::Config xform_;  // players 2 to 16's: no combos, no user calibration
+    bool settling_ = false;            // the first scan: pads wait for settled
+    android::padslots::SlotsFile restored_;  // the earlier padd's, until the first plan
+    bool restoredValid_ = false;
+    bool restoredBoot_ = false;
+    std::string bootId_;
+    std::string slotsText_;  // the slots file as last written
+    int64_t slotsGen_ = 0;
+    android::padslots::SeqTracker assignSeq_, vibrateSeq_, identifySeq_, sessionSeqs_;
+    int64_t sessionSeq_ = 0;        // Nano's last session command, the slots file's answer to it
+    bool sessionFromLaunch_ = false;
+    int64_t sessionEndAt_ = -1;     // when the session of a launch that went ends
+    bool identifyOn_ = false;       // Nano's command
+    bool identifyActive_ = false;   // and Nano has the pad
+    android::padslots::PressReporter pressReports_;
+    // Handles count up from begin's start and wrap at kHandleSpan, skipping any still held, so the pads key
+    // stays short.
     static constexpr int kHandleSpan = 1000000;
-    std::map<int, int> handles_;
-    std::map<int, int> handleIds_;
-    int nextHandle_ = 0;
+    int nextHandle_ = kBuiltInMember + 1;
     int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
     Chords chords_;
     bool triggerChord_ = false;  // the last triggerChord() told to the devices
@@ -490,7 +583,6 @@ class Router {
     int goHomeFails_ = 0;
     // The gamepad buttons button actions hold down, and when each is let go (padTap).
     struct PadTap {
-        int controller;
         uint16_t code;
         int64_t upAt;
     };

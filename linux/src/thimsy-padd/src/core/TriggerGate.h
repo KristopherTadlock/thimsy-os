@@ -5,7 +5,7 @@
 // HOTKEYS.md item 7, the owner's decision of 2026-12-16). Pure: no I/O, no clock. Written from
 // the documented rules of Android's gammapad TriggerGate, not copied: padd is MIT.
 //
-// One instance per padd device (a Mirror, the Merger), two triggers: 0 left, 1 right, on the
+// One instance, in Thimsy Gamepad's Merger, two triggers: 0 left, 1 right, on the
 // 0..255 scale scaleTrigger gives. A side with no key of its own (an xpad pad's ABS_Z/ABS_RZ
 // with no BTN_TL2/BTN_TR2) gets a synthetic key edge for the hotkey layer at half travel, let
 // go below three eighths, so function + L2/R2 fires from it; the edge is the hook's only and
@@ -35,9 +35,9 @@ class TriggerGate {
     // Clears every side's state and the chord.
     void configure(TriggerSide left, TriggerSide right);
 
-    // The out-parameters below (edges, drop, outputs) may be null. padd's devices (Mirror,
-    // Merger) pass null and read the state back in their own flush instead -- syntheticDown()
-    // into the hook's key set, blocked() into the axis they write -- because a device emits the
+    // The out-parameters below (edges, drop, outputs) may be null. The Merger
+    // passes null and reads the state back in their own flush instead -- syntheticDown()
+    // into the hook's key set, blocked() into the axis they write -- because it emits the
     // difference between what it should show and what it showed, never single edges; the
     // out-parameters give the same answers edge by edge, for the gate's own tests.
 
@@ -50,7 +50,7 @@ class TriggerGate {
     // changes: a 0 for a trigger the chord takes, the raw value back for one it lets go.
     // There is no separate reset for lost input, as gammapad's TriggerGate has: the Router
     // turns the chord off here whenever Chords' triggerChord() goes false (a game ending, the
-    // menu, a pad's keys gone), and a lost pad goes through releaseKeys (Mirror::drop).
+    // menu, a pad's keys gone), and a lost pad goes through releaseKeys.
     void setChord(bool on, std::vector<std::pair<int, int>>* outputs);
 
     // Just after the chord came on: trigger t was not the game's then, because the hotkey layer
@@ -64,7 +64,7 @@ class TriggerGate {
     // key is sent again until its trigger is let go and pulled afresh.
     void releaseKeys(std::vector<KeyEdge>* edges);
 
-    // A trigger held when its device takes the pad (a Mirror's adopting sync, a merged pad
+    // A trigger held when its device takes the pad (an external pad
     // attaching): it counts as held from before, so a chord already on lets it through until
     // it is let go, and its synthetic key is unseen until it is released and pulled afresh.
     void adopt(int t, int v255);

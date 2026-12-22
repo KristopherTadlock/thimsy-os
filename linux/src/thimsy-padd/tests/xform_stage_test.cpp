@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The pad settings' output stage in Thimsy Gamepad's merger and in a mirror (core/Xform.h,
+// The pad settings' output stage in Thimsy Gamepad's merger and in another player's (core/Xform.h,
 // docs/linux/controls.md 11.8): a setting changed with a key held, a combo when the menu opens, the
 // user calibration on the built-in stick only and left out while Nano's wizard is open, a face
-// button's tag through a remap, a mirror read by position (an xpad pad's left button, an
-// hid-microsoft pad's right stick) and a trigger target on a pad's own trigger axis.
+// button's tag through a remap, a pad read by position (an xpad pad's left button, an
+// hid-microsoft pad's right stick) and a trigger target on a layout with trigger axes.
 #include <linux/input.h>
 
 #include <map>
@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "core/Merger.h"
-#include "core/Mirror.h"
 #include "core/Xform.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
@@ -70,22 +69,6 @@ px::Config config(const std::map<std::string, std::string>& values) {
         auto it = values.find(key);
         return it == values.end() ? std::string() : it->second;
     });
-}
-
-std::vector<std::string> feedMirror(Mirror& m, const std::vector<padd_test::In>& evs) {
-    std::vector<OutEvent> out;
-    for (const padd_test::In& e : evs) {
-        SourceEvent s;
-        s.type = e.type;
-        s.code = e.code;
-        s.value = e.value;
-        m.process(s, &out);
-    }
-    SourceEvent syn;
-    syn.type = EV_SYN;
-    syn.code = SYN_REPORT;
-    m.process(syn, &out);
-    return padd_test::fmt(out);
 }
 
 AbsInfo range(int32_t min, int32_t max) {
@@ -162,9 +145,7 @@ TEST(XformStage, TheUserCalibrationIsTheBuiltInSticksAndWaitsForTheWizard) {
     SourceCaps ext;
     ext.keys = {BTN_SOUTH};
     ext.abs[ABS_X] = range(-32768, 32767);
-    out.clear();
-    ASSERT_TRUE(m->attachMerged(ext, 2, &out));
-    EXPECT_EQ(feed(*m, m->mergedSource(), {{EV_ABS, ABS_X, 16384}}), (Strings{"pad ABS_X 16384", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, m->attachMember(ext, 2), {{EV_ABS, ABS_X, 16384}}), (Strings{"pad ABS_X 16384", "pad SYN_REPORT 0"}));
 }
 
 TEST(XformStage, TheWizardSeesTheSticksWithoutTheTransforms) {
@@ -183,25 +164,36 @@ TEST(XformStage, AFaceButtonKeepsItsTagThroughARemap) {
     std::vector<OutEvent> out;
     SourceCaps ext;
     ext.keys = {BTN_SOUTH, BTN_EAST};
-    ASSERT_TRUE(m->attachMerged(ext, 2, &out));
+    const int x = m->attachMember(ext, 2);
     m->setXform(config({{px::kRemapButtonsKey, "304:305"}}), &out);
     EXPECT_TRUE(out.empty());
     // The merged pad's bottom button reaches games as the right one, with the merged pad's tag.
-    EXPECT_EQ(feed(*m, m->mergedSource(), {{EV_KEY, BTN_SOUTH, 1}}),
+    EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_SOUTH, 1}}),
               (Strings{"pad MSC_SERIAL 2", "pad BTN_EAST 1", "pad SYN_REPORT 0"}));
-    EXPECT_EQ(feed(*m, m->mergedSource(), {{EV_KEY, BTN_SOUTH, 0}}),
+    EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_SOUTH, 0}}),
               (Strings{"pad MSC_SERIAL 2", "pad BTN_EAST 0", "pad SYN_REPORT 0"}));
 }
 
-TEST(XformStage, AMirrorIsReadByPosition) {
-    // remap_btn 307:308 is gammapad's left button to its top one: on an xpad pad that is its own 307
-    // (X, the left button) to its own 308 (Y, the top one).
-    Mirror m(xpad(), 2, android::bmap::PadCodes::XInput);
+// Another player's device: Thimsy Gamepad's layout with trigger axes, as a device whose device.json has them.
+std::unique_ptr<Merger> playerTwo() {
+    Layout l = merger()->layout();
+    l.padAbs[ABS_Z] = range(0, 255);
+    l.padAbs[ABS_RZ] = range(0, 255);
+    std::unique_ptr<Merger> m(new Merger(l));
+    m->setFaceTag(2);
+    return m;
+}
+
+TEST(XformStage, AnotherPlayersPadIsReadByPosition) {
+    // remap_btn 307:308 is the left button to the top one in gammapad's numbers: an xpad pad's own 307 is its
+    // left button (X), which its player's device has as BTN_WEST.
+    std::unique_ptr<Merger> m = playerTwo();
+    const int x = m->attachMember(xpad(), 2, android::bmap::PadCodes::XInput);
     std::vector<OutEvent> out;
-    m.setXform(config({{px::kRemapButtonsKey, "307:308"}}), &out);
+    m->setXform(config({{px::kRemapButtonsKey, "307:308"}}), &out);
     EXPECT_TRUE(out.empty());
-    EXPECT_EQ(feedMirror(m, {{EV_KEY, BTN_X, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
-    EXPECT_EQ(feedMirror(m, {{EV_KEY, BTN_X, 0}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_X, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_NORTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_X, 0}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_NORTH 0", "pad SYN_REPORT 0"}));
 }
 
 TEST(XformStage, AnHidMicrosoftPadsRightStickIsItsZAndRZ) {
@@ -213,25 +205,28 @@ TEST(XformStage, AnHidMicrosoftPadsRightStickIsItsZAndRZ) {
     c.abs[ABS_RZ] = range(0, 65535);
     c.abs[ABS_BRAKE] = range(0, 1023);
     c.abs[ABS_GAS] = range(0, 1023);
-    Mirror m(c, 2, android::bmap::PadCodes::XInput);
+    std::unique_ptr<Merger> m = playerTwo();
+    const int x = m->attachMember(c, 2, android::bmap::PadCodes::XInput);
     std::vector<OutEvent> out;
-    m.setXform(config({{px::kInvertRightKey, "1"}}), &out);
+    m->setXform(config({{px::kInvertRightKey, "1"}}), &out);
     EXPECT_TRUE(out.empty());
-    // ABS_Z is the right stick's X: full right (65535, rest 32768) comes out full left.
-    EXPECT_EQ(feedMirror(m, {{EV_ABS, ABS_Z, 65535}}), (Strings{"pad ABS_Z 1", "pad SYN_REPORT 0"}));
+    // ABS_Z is the right stick's X: full right comes out full left, on ABS_RX.
+    feed(*m, x, {{EV_ABS, ABS_Z, 65535}});
+    EXPECT_LE(m->shown(EV_ABS, ABS_RX), -32766);
+    EXPECT_EQ(m->shown(EV_ABS, ABS_Z), 0);
     // ABS_BRAKE is a trigger, which Invert Right Stick leaves alone.
-    EXPECT_EQ(feedMirror(m, {{EV_ABS, ABS_BRAKE, 700}}), (Strings{"pad ABS_BRAKE 700", "pad SYN_REPORT 0"}));
+    feed(*m, x, {{EV_ABS, ABS_BRAKE, 1023}});
+    EXPECT_EQ(m->shown(EV_ABS, ABS_Z), 255);
 }
 
-TEST(XformStage, ATriggerTargetIsThePadsOwnTriggerAxis) {
-    // Button to Trigger Axis 312:10 (L2 to ABS_BRAKE) on an xpad pad, whose left trigger is ABS_Z.
-    SourceCaps c = xpad();
-    c.keys.insert(BTN_TL2);
-    Mirror m(c, 2, android::bmap::PadCodes::XInput);
+TEST(XformStage, ATriggerTargetIsTheDevicesTriggerAxis) {
+    // Button to Trigger Axis 310:10 (L1 to ABS_BRAKE, gammapad's number for the left trigger).
+    std::unique_ptr<Merger> m = playerTwo();
+    const int x = m->attachMember(xpad(), 2, android::bmap::PadCodes::XInput);
     std::vector<OutEvent> out;
-    m.setXform(config({{px::kButtonAxesKey, "312:10"}}), &out);
-    EXPECT_EQ(feedMirror(m, {{EV_KEY, BTN_TL2, 1}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
-    EXPECT_EQ(feedMirror(m, {{EV_KEY, BTN_TL2, 0}}), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
+    m->setXform(config({{px::kButtonAxesKey, "310:10"}}), &out);
+    EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_TL, 1}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_TL, 0}}), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
 }
 
 TEST(XformStage, NormalisedValuesRoundTrip) {

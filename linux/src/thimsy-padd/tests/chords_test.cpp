@@ -446,10 +446,10 @@ TEST_F(ChordsTest, AComboChangeDropsAnArmedChordAtOnce) {
 }
 
 TEST_F(ChordsTest, APadGoingAwayWhileHoldingTheFunctionButtonIsNoTap) {
-    // The router forgets the controller before its mirror reports the releases (core/Router.h).
+    // The router forgets the controller before its device reports the releases (core/Router.h).
     key(2, BTN_MODE, true, 0);
     chords.controllerGone(2);
-    key(2, BTN_MODE, false, 500);  // the mirror's drop
+    key(2, BTN_MODE, false, 500);  // the pad's drop
     tick(5000);
     EXPECT_TRUE(actions.empty());
     // The built-in pad's function button is a first press again.

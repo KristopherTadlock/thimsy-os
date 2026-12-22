@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// Thimsy Gamepad's mapping for SDL and RetroArch, made from the pad's own layout
-// (docs/linux/controls.md P-1, P-8, P-56, P-57). Pure. padd writes them at start, beside its tap:
+// The players' devices' mapping for SDL and RetroArch, made from Thimsy Gamepad's own layout, which all of
+// them have (docs/linux/controls.md P-1, P-8, P-56, P-57 and 4.2). Pure. padd writes them at start, beside
+// its tap:
 //
 //   /run/thimsy/input/gamecontrollerdb.txt                 SDL_GAMECONTROLLERCONFIG_FILE (Nano's
 //                                                          launcher sets it for every game)
-//   /run/thimsy/input/autoconfig/udev/Thimsy Gamepad.cfg   RetroArch's udev joypad autoconfig
+//                                                          (one line: SDL looks it up by the identity)
+//   /run/thimsy/input/autoconfig/udev/Thimsy Gamepad.cfg   RetroArch's udev joypad autoconfig, and one
+//   /run/thimsy/input/autoconfig/udev/Thimsy Player N.cfg  for each player 2 to 16
 //
 // One file shipped in the image cannot serve every device: a mapping names buttons and axes by
 // index, and the index of a button depends on which buttons the pad declares, which device.json
@@ -46,8 +49,11 @@ std::string sdlGuid(uint16_t bus, uint16_t vendor, uint16_t product, uint16_t ve
 // "platform:Linux," and a newline.
 std::string sdlMapping(const Layout& l);
 
-// RetroArch's autoconfig file for Thimsy Gamepad with this layout (input_driver "udev").
-std::string retroarchAutoconfig(const Layout& l);
+// RetroArch's autoconfig file for one device with this layout (input_driver "udev"), and its name under
+// kInputDir. playerDeviceName: "Thimsy Gamepad" for player 1, "Thimsy Player N" for the others.
+std::string retroarchAutoconfig(const Layout& l, const std::string& name = kPadName);
+std::string playerDeviceName(int player);
+std::string retroarchAutoconfigFile(int player);
 
 // Where they go: thimsy/padd_protocol.h, whose kSdlMappingPath Nano's launcher gives every game.
 using thimsy::padd::kInputDir;
