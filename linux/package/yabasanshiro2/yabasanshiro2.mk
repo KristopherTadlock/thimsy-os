@@ -74,6 +74,17 @@ YABASANSHIRO2_CONF_OPTS = \
 	-DYAB_WANT_OPENSL=OFF \
 	-DYAB_USE_SSF=OFF
 
+# The app is built by clang against bionic; GCC 14 against glibc needs:
+# _XOPEN_SOURCE: the project asks for -std=c99 on aarch64, where glibc
+# hides ftruncate and fileno (memory.c), an error since GCC 14.
+# -Wno-error=incompatible-pointer-types: a warning for clang, an error
+# since GCC 14 (vidogl.c, ygles.c and yglshaderes.c).
+# -fno-strict-aliasing: those calls write a 32-bit colour through a
+# 16-bit pointer.
+YABASANSHIRO2_CONF_OPTS += \
+	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -D_XOPEN_SOURCE=700 -fno-strict-aliasing -Wno-error=incompatible-pointer-types" \
+	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -fno-strict-aliasing"
+
 # The fork and the frontend, from linux/build.sh's archive of
 # tools/yabasanshiro2 (an extra download, above). The series runs in
 # its own order, each script with the source top as its argument, as
@@ -94,6 +105,10 @@ YABASANSHIRO2_CONF_OPTS = \
 # (YAB_PORTS=thimsy, Vulkan off), so libpng is not downloaded; the
 # grep below fails the build if that stops being true, instead of
 # letting a version bump download at build time.
+#
+# scsp.cpp: the sound thread's wait between frames has a branch for
+# Android and one for Linux that does not compile (it passes a timespec
+# to time() and ctime()); Linux takes the app's.
 define YABASANSHIRO2_APPLY_THIMSY_FORK
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "yabasanshiro2: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
@@ -116,6 +131,10 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 		bash $(@D)/thimsy-tools/patches/$$file $(@D) || exit 1; \
 	done < $(@D)/thimsy-tools/patches/series
 	cp -R $(@D)/thimsy-tools/linux $(@D)/yabause/src/thimsy
+	$(SED) 's/^#if defined(ANDROID)/#if defined(ANDROID) || defined(ARCH_IS_LINUX)/' \
+		$(@D)/yabause/src/scsp.cpp
+	@grep -q '^#if defined(ANDROID) || defined(ARCH_IS_LINUX)' $(@D)/yabause/src/scsp.cpp || { \
+		echo "yabasanshiro2: scsp.cpp changed shape; the sound thread's wait is not the app's"; exit 1; }
 	mkdir -p $(@D)/libchdr-src
 	tar -xzf $(YABASANSHIRO2_DL_DIR)/$(YABASANSHIRO2_LIBCHDR) -C $(@D)/libchdr-src --strip-components=1
 	$(SED) 's|GIT_REPOSITORY.*|SOURCE_DIR "$(@D)/libchdr-src"|' \
