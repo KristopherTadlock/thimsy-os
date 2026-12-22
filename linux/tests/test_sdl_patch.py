@@ -461,6 +461,23 @@ class RecipeTest(unittest.TestCase):
         self.assertFalse((LINUX / "package" / "thimsy-sdl2" / "thimsy-sdl2.hash").exists())
 
 
+class OutOfSourceTest(unittest.TestCase):
+    def test_sdl2_and_its_add_ons_build_outside_their_source(self):
+        # The first lines of their CMakeLists.txt stop an in-tree build, Buildroot's
+        # default for a CMake package (the first real build, CU-SEEDLESS-PIN-4).
+        for pkg in ("thimsy-sdl2", "thimsy-sdl2-image", "thimsy-sdl2-mixer", "thimsy-sdl2-ttf"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            var = pkg.upper().replace("-", "_") + "_SUPPORTS_IN_SOURCE_BUILD"
+            self.assertRegex(mk, r"(?m)^%s = NO$" % var, pkg)
+
+    def test_no_run_path_to_the_build_folder(self):
+        # SDL_RPATH (on by default) puts -Wl,-rpath,<staging>/usr/lib in sdl2.pc and
+        # sdl3.pc: SeedlessDS came out of the first build with that RUNPATH.
+        for pkg in ("thimsy-sdl2", "thimsy-sdl3"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertRegex(mk, r"(?m)^\t-DSDL_RPATH=OFF \\$", pkg)
+
+
 class FragmentTest(unittest.TestCase):
     def test_every_tier_and_no_buildroot_sdl2(self):
         frag = LINUX / "configs" / "fragments" / "features" / "sdl.fragment"
@@ -473,6 +490,12 @@ class FragmentTest(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^BR2_PACKAGE_SDL2\w*=y", f.name)
         for cfg in (LINUX / "package").glob("*/Config.in"):
             self.assertNotIn("select BR2_PACKAGE_SDL2\n", cfg.read_text(encoding="utf-8"), cfg.parent.name)
+        # Refused in the .mk: in Config.in it is a recursive dependency through
+        # ffplay, Kodi, Python and thimsy-portmaster (CU-SEEDLESS-PIN-4).
+        sdl2 = LINUX / "package" / "thimsy-sdl2"
+        self.assertNotRegex((sdl2 / "Config.in").read_text(encoding="utf-8"), r"(?m)^\s*depends on .*BR2_PACKAGE_SDL2\b")
+        self.assertRegex((sdl2 / "thimsy-sdl2.mk").read_text(encoding="utf-8"),
+                         r"ifeq \(\$\(BR2_PACKAGE_THIMSY_SDL2\)\$\(BR2_PACKAGE_SDL2\),yy\)\n\$\(error ")
         for mk in (LINUX / "package").glob("*/*.mk"):
             for line in mk.read_text(encoding="utf-8").splitlines():
                 if "_DEPENDENCIES" in line and "=" in line:

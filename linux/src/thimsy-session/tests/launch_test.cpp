@@ -676,6 +676,7 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     launch::overlayEnvironment(g, true, exists, &e);
     EXPECT_EQ(e.get("SDL_VIDEODRIVER"), "kmsdrm");
     EXPECT_EQ(e.get("SDL_JOYSTICK_HIDAPI"), "0");
+    EXPECT_EQ(e.get("SDL_JOYSTICK_DISABLE_UDEV"), "1");   // a pad that joins mid-game is seen
     EXPECT_EQ(e.get("THIMSY_OVERLAY_SOCK"), "/run/thimsy/overlay.sock");
     EXPECT_EQ(e.get("THIMSY_RESCUE_SOCK"), "/run/thimsy/rescue.sock");   // the CPU Quick Menu (D13c)
     EXPECT_EQ(e.get("LD_PRELOAD"), std::string(launch::kSdlLib32) + ":" + launch::kHookLib32);

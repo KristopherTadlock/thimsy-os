@@ -198,6 +198,8 @@ class Cache:
         return code == 0
 
     def has_commit(self, sha: str) -> bool:
+        if not self.exists():  # a fresh clone: the callers say to run nano_tree.py fetch
+            return False
         code, out, _ = self.git_rc("cat-file", "-t", sha)
         return code == 0 and out.strip() == b"commit"
 

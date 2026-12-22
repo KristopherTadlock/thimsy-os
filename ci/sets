@@ -1,0 +1,10 @@
+base|toolchain
+gfx|mesa3d thimsy-sdl2 thimsy-sdl3 libcurl zlib freetype
+three-cores|libretro-fbneo libretro-mgba libretro-bsnes
+cores-a|libretro-snes9x libretro-genesis-plus-gx libretro-picodrive libretro-sameboy libretro-mesen libretro-fceumm libretro-pcsx-rearmed libretro-gpsp libretro-doublecherrygb libretro-mednafen-saturn
+cores-b|libretro-mame2003-plus libretro-stella libretro-prosystem libretro-a5200 libretro-mednafen-lynx libretro-gearcoleco libretro-bluemsx libretro-mednafen-vb libretro-mednafen-ngp libretro-mednafen-pce-fast libretro-mednafen-wswan libretro-fake08 libretro-opera
+daemons|libthimsy thimsy-session thimsy-padd thimsy-btagent thimsy-charge thimsy-eq thimsy-update thimsy-sharefs thimsy-ziparchive lzma-sdk p7zip thimsy-pdf-render umtprd thimsy-shaderc syncthing thimsy-emulators thimsy-hotkeys thimsy-shaders thimsy-ffmpeg bluez-alsa wpa_supplicant dropbear exfatprogs dosfstools util-linux alsa-utils busybox
+retroarch|retroarch retroarch-assets retroarch-joypad-autoconfig libretro-melondsds libretro-swanstation libretro-mednafen-psx-hw
+standalone-a|ppsspp flycast
+standalone-b|scummvm mupen64plus
+nano|thimsy-nano thimsy-data thimsy-stage libthimsy-plane libthimsy-shade libthimsy-audioroute thimsy-gpu-pack thimsy-fonts thimsy-sdl2-image thimsy-sdl2-mixer thimsy-sdl2-ttf thimsy-portmaster

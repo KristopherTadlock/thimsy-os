@@ -1,0 +1,154 @@
+# SCRATCH, never merged: the packages of the first image that nothing has built yet.
+name: First image CI
+
+on:
+  push:
+    branches: [linux-first-image-ci]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: first-image-ci-${{ github.sha }}
+
+env:
+  THIMSY_GUARD_LOAD_MAX: "100"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      base: ${{ steps.p.outputs.base }}
+      base_run: ${{ steps.p.outputs.base_run }}
+      gfx: ${{ steps.p.outputs.gfx }}
+      gfx_run: ${{ steps.p.outputs.gfx_run }}
+      early: ${{ steps.p.outputs.early }}
+      late: ${{ steps.p.outputs.late }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: cat ci/plan | tee -a "$GITHUB_OUTPUT"
+
+  base:
+    needs: plan
+    if: needs.plan.outputs.base == 'yes'
+    name: Toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - run: bash ci/build.sh base
+      - run: bash ci/pack.sh base
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tree-base
+          path: /home/runner/tree-base.tar.zst
+          compression-level: 0
+          retention-days: 3
+
+  early:
+    needs: [plan, base]
+    if: "!cancelled() && needs.plan.outputs.early != '[]' && needs.base.result != 'failure'"
+    name: ${{ matrix.set }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        set: ${{ fromJSON(needs.plan.outputs.early) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tree-base
+          path: /home/runner
+          run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash ci/unpack.sh base
+      - run: bash ci/build.sh ${{ matrix.set }}
+        timeout-minutes: 330
+      - if: always()
+        run: bash ci/report.sh ${{ matrix.set }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-${{ matrix.set }}
+          path: /home/runner/report
+          retention-days: 14
+
+  gfx:
+    needs: [plan, base]
+    if: "!cancelled() && needs.plan.outputs.gfx == 'yes' && needs.base.result != 'failure'"
+    name: Mesa and SDL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tree-base
+          path: /home/runner
+          run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash ci/unpack.sh base
+      - run: bash ci/build.sh gfx
+      - if: always()
+        run: bash ci/report.sh gfx
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-gfx
+          path: /home/runner/report
+          retention-days: 14
+      - run: bash ci/pack.sh gfx
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tree-gfx
+          path: /home/runner/tree-gfx.tar.zst
+          compression-level: 0
+          retention-days: 3
+
+  late:
+    needs: [plan, gfx]
+    if: "!cancelled() && needs.plan.outputs.late != '[]' && needs.gfx.result != 'failure'"
+    name: ${{ matrix.set }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        set: ${{ fromJSON(needs.plan.outputs.late) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tree-gfx
+          path: /home/runner
+          run-id: ${{ needs.plan.outputs.gfx_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash ci/unpack.sh gfx
+      - run: bash ci/build.sh ${{ matrix.set }}
+        timeout-minutes: 330
+      - if: always()
+        run: bash ci/report.sh ${{ matrix.set }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-${{ matrix.set }}
+          path: /home/runner/report
+          retention-days: 14

@@ -1,0 +1,6 @@
+base=yes
+base_run=
+gfx=yes
+gfx_run=
+early=["three-cores","cores-a","cores-b","daemons"]
+late=["retroarch","standalone-a","standalone-b","nano"]
