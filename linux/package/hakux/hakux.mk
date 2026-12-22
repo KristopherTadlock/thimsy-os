@@ -9,7 +9,6 @@
 # here: Buildroot has no offline Gradle path, and the tarball is the fork's checked release. It is built for
 # this image: aarch64, armv8-a, against a glibc no newer than the image's; the install's ELF check below
 # refuses one that needs a newer GLIBC_ version or a library the image lacks.
-# The hashes wait for the fork's first Linux release (TODO(G10), pin_hashes.py), as Joey64's do.
 HAKUX_VERSION = 1.3.0
 HAKUX_SOURCE = hakux-$(HAKUX_VERSION)-linux-aarch64.tar.gz
 HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/linux-v$(HAKUX_VERSION)
@@ -17,15 +16,36 @@ HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/linux-
 HAKUX_ACTUAL_SOURCE_TARBALL = hakux-$(HAKUX_VERSION)-source.tar.gz
 HAKUX_ACTUAL_SOURCE_SITE = $(call github,KristopherTadlock,hakuX,linux-v$(HAKUX_VERSION))
 HAKUX_LICENSE = GPL-3.0+ (hakuX), GPL-2.0 with Classpath-exception-2.0 (JRE), \
-	Apache-2.0 (Compose, Kotlin, Skiko, font), BSD-3-Clause (Skia), Zlib (SDL3), MIT (stb)
+	Apache-2.0 (Compose, Kotlin, Skiko), OFL-1.1 (font), BSD-3-Clause (Skia), Zlib (SDL3), \
+	GPL-2.0, LGPL-2.1+, MIT, BSD-2-Clause and others (the game program parts)
 HAKUX_LICENSE_FILES = \
 	share/hakux/licenses/hakux.txt \
 	share/hakux/licenses/gpl-3.0.txt \
+	share/hakux/licenses/linux-app.txt \
 	share/hakux/licenses/gpl-2.0-classpath.txt \
 	share/hakux/licenses/apache-2.0.txt \
-	share/hakux/licenses/skia.txt \
+	share/hakux/licenses/adpcm-xq.txt \
+	share/hakux/licenses/adrenotools.txt \
+	share/hakux/licenses/cephes.txt \
+	share/hakux/licenses/fex.txt \
+	share/hakux/licenses/fmt.txt \
+	share/hakux/licenses/glslang.txt \
+	share/hakux/licenses/gpl-2.0.txt \
+	share/hakux/licenses/lgpl-2.1.txt \
+	share/hakux/licenses/nv2a_vsh_cpu.txt \
+	share/hakux/licenses/range-v3.txt \
+	share/hakux/licenses/roboto.txt \
+	share/hakux/licenses/rpmalloc.txt \
 	share/hakux/licenses/sdl3.txt \
+	share/hakux/licenses/skia.txt \
+	share/hakux/licenses/snapdragon-gsr.txt \
+	share/hakux/licenses/softfloat-3e.txt \
+	share/hakux/licenses/spirv-reflect.txt \
 	share/hakux/licenses/stb.txt \
+	share/hakux/licenses/unordered_dense.txt \
+	share/hakux/licenses/volk.txt \
+	share/hakux/licenses/vulkanmemoryallocator.txt \
+	share/hakux/licenses/xxhash.txt \
 	share/hakux/SOURCE.txt
 HAKUX_STRIP_COMPONENTS = 1
 # Run-time libraries the tarball takes from the image: SDL2 (Thimsy's, the plane hook linked in) for the
@@ -35,7 +55,7 @@ HAKUX_DEPENDENCIES = host-python3 alsa-lib libdrm mesa3d thimsy-sdl2 vulkan-load
 # /usr/lib/hakux/                     the tarball as it is (bin/hakux, lib/hakux-game, runtime/, share/hakux/)
 # /usr/bin/hakux                      a link to its supervisor
 # /usr/share/thimsy/hakux/hakux-run   the definitions' argv[0]
-# hakuX writes nothing under /usr/lib/hakux; its own update check only tells of a newer release.
+# hakuX writes nothing under /usr/lib/hakux, and has no update check on Linux.
 define HAKUX_INSTALL_TARGET_CMDS
 	test -x $(@D)/bin/hakux && test -x $(@D)/lib/hakux-game || { \
 		echo "hakux: no bin/hakux or lib/hakux-game in $(HAKUX_SOURCE)"; exit 1; }
