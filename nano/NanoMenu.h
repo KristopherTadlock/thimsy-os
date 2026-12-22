@@ -2465,6 +2465,7 @@ private:
     bool backKey(int32_t value);
     void ssReleaseTaken(const ::input_event& ev);
     void inputEventsLost(int fd);
+    void inputDrained();           // every device's queue was thrown away: nothing counts as held
     bool nextInputEvent(int fd, ::input_event& ev);
     // The platform's menu feed (platform/seams/MenuFeed.h, CU-W40-D3-1): where the menu's input comes
     // from while the game's pad is silenced (Linux: padd's tap). menuFeedPoll keeps the silence in
@@ -7095,6 +7096,8 @@ private:
     int   mTouchPanelFd = -1;
     TouchPanel& touchPanel(int fd);
     void  touchPanelsMirror();              // the gesture panel's contacts into mTouchId/SX/SY
+    int   mTouchLead = 0;                   // the slot the single-finger path follows: the finger that landed first
+    bool  touchLeadNext();                  // two thumbs on the keyboard: the followed one lifted, on to the other
     // A panel's contacts as the device holds them now (fd -1: every panel), run at the report ending a
     // drop or once that fd was read to EAGAIN; discarded: its events were dropped unread, so a slotless
     // panel's contact is let go.

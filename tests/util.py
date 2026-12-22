@@ -72,12 +72,22 @@ class TestCase(unittest.TestCase):
 
 
 def rmtree(path):
-    """rm -rf, including folders a test left without write permission."""
+    """rm -rf, including folders a test left without permissions. Only PATH and what is under it get
+    their mode changed, never the folder PATH is in (/tmp)."""
+    top = os.path.abspath(path)
+
     def fix(func, p, _exc):
-        os.chmod(os.path.dirname(p), 0o755)
+        parent = os.path.dirname(os.path.abspath(p))
+        if parent == top or parent.startswith(top + os.sep):
+            os.chmod(parent, 0o755)
+        if not os.path.lexists(p):   # gone with a folder removed below
+            return
         if os.path.isdir(p) and not os.path.islink(p):
             os.chmod(p, 0o755)
-        func(p)
+            # An unreadable folder: shutil could not list it, so its contents are still there.
+            shutil.rmtree(p, onerror=fix if func is not os.rmdir else None)
+        else:
+            func(p)
     if os.path.lexists(path):
         shutil.rmtree(path, onerror=fix)
 

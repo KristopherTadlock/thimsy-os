@@ -143,6 +143,7 @@
    "includes": [
     "nano:NanoAppFiles.h",
     "nano:NanoArcadeRemap.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",

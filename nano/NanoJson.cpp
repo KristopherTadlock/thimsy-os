@@ -17,8 +17,9 @@ struct Parser {
     const char* p;
     const char* end;
     int depth = 0;
+    size_t left;   // values still allowed
 
-    explicit Parser(const std::string& s) : p(s.c_str()), end(s.c_str() + s.size()) {}
+    Parser(const std::string& s, size_t maxValues) : p(s.c_str()), end(s.c_str() + s.size()), left(maxValues) {}
 
     void skipWs() {
         while (p < end) {
@@ -113,7 +114,8 @@ struct Parser {
 
     bool parseValue(Value* out) {
         skipWs();
-        if (p >= end) return false;
+        if (p >= end || left == 0) return false;
+        left--;
         char c = *p;
         switch (c) {
             case '{':
@@ -296,10 +298,10 @@ void serializeTo(std::string& out, const Value& v, bool pretty, int depth) {
 
 } // namespace
 
-bool parse(const std::string& text, Value* out) {
+bool parse(const std::string& text, Value* out, size_t maxValues) {
     if (!out) return false;
     *out = Value();
-    Parser parser(text);
+    Parser parser(text, maxValues);
     if (!parser.parseValue(out)) return false;
     // Allow trailing whitespace only.
     parser.skipWs();

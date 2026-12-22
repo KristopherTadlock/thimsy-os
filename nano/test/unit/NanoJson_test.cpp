@@ -123,3 +123,17 @@ TEST(NanoJson, RoundTrip) {
     o.set("b") = Value::makeString("x");
     EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
 }
+
+// Another app's file can be 16 MB of "[0,0,...": the reader says how many values it takes.
+TEST(NanoJson, ValueLimit) {
+    Value v;
+    const std::string text = "{\"a\":[1,2],\"b\":null}";   // the object, the list, 1, 2, null
+    EXPECT_TRUE(parse(text, &v, 5));
+    EXPECT_FALSE(parse(text, &v, 4));
+    EXPECT_FALSE(parse("1", &v, 0));
+    std::string many = "[0";
+    for (int i = 0; i < 200000; i++) many += ",0";
+    many += "]";
+    EXPECT_FALSE(parse(many, &v, 100000));
+    EXPECT_TRUE(parse(many, &v));   // no limit unless asked for
+}

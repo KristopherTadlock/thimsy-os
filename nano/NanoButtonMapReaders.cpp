@@ -53,6 +53,12 @@ namespace bmap {
 namespace {
 
 constexpr size_t kMaxLines = 20000;   // per config file: more is not an emulator's file
+// The map is built on the menu's thread, from files that may be 16 MB (an app's library beside its
+// settings): what a row or a file may add up to is bounded too, far above anything an emulator writes.
+constexpr size_t kMaxRowInputs = 64;       // inputs of one row
+constexpr size_t kMaxRowChords = 16;       // combinations of one row, and of one hotkey list
+constexpr size_t kMaxChordInputs = 8;      // inputs held together
+constexpr size_t kMaxJsonValues = 100000;  // values of a JSON settings file
 
 std::string trim(const std::string& s) {
     size_t a = 0, b = s.size();
@@ -281,7 +287,7 @@ Input hatDir(const std::string& d) {
 }
 
 void addIn(std::vector<Input>* v, const Input& in) {
-    if (in.none()) return;
+    if (in.none() || v->size() >= kMaxRowInputs) return;
     if (std::find(v->begin(), v->end(), in) == v->end()) v->push_back(in);
 }
 
@@ -724,6 +730,7 @@ Cfg raAutoconfig(const ReaderEnv& env, const std::string& dir, const std::string
                  std::string* picked) {
     Cfg best;
     int bestScore = 0;
+    if (dev.vendor <= 0 && dev.name.empty()) return best;   // no profile can match: hundreds of files unread
     const std::string driverSub = safeName(driver) ? "/" + driver : std::string("/android");
     for (const std::string& sub : {driverSub, std::string()}) {
         const std::string full = fullPath(env, dir + sub);
@@ -1109,8 +1116,10 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     }
 
     // The joypad driver whose numbers the binds are in: Android's key codes, or udev's button numbers.
-    std::string driver = get(cfg, "input_joypad_driver");
-    if (driver.empty()) driver = paths.raJoypadDriver.empty() ? std::string("android") : paths.raJoypadDriver;
+    // The platform's wins, as its launches set it (a retroarch.cfg copied from Android says "android").
+    std::string driver = paths.raJoypadDriver;
+    if (driver.empty()) driver = get(cfg, "input_joypad_driver", "android");
+    if (driver.empty()) driver = "android";
     // The platform's folder wins over retroarch.cfg's: its launches pass it in an append config.
     std::string acDir = paths.raAutoconfigDir;
     if (acDir.empty()) acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
@@ -1118,7 +1127,9 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     std::string acName;
     // The pad RetroArch reads: on Android the one in hand; on Linux Thimsy Gamepad (padDev).
     const bool padDevKnown = paths.padDev.vendor || paths.padDev.product || !paths.padDev.name.empty();
-    const Cfg ac = raAutoconfig(env, acDir, driver, padDevKnown ? paths.padDev : env.dev, &acName);
+    // With autoconfig off RetroArch reads no profile; the platform's launches turn it on.
+    const bool autoconfig = !paths.raAutoconfigDir.empty() || cfgOn(cfg, "input_autodetect_enable", true);
+    const Cfg ac = autoconfig ? raAutoconfig(env, acDir, driver, padDevKnown ? paths.padDev : env.dev, &acName) : Cfg();
 
     // Each RetroPad id: the player's bind unless it is nul or absent, then the pad's profile.
     std::vector<Input> phys[24];
@@ -1184,7 +1195,10 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
             bool got = (perGame && safeName(romBase) && overlay(env, base + romBase + ".opt", &opts)) ||
                        (perGame && safeName(contentDir) && overlay(env, base + contentDir + ".opt", &opts));
             if (!got && get(cfg, "global_core_options", "false") != "true") got = overlay(env, base + lib + ".opt", &opts);
-            if (!got) overlay(env, cfgDir + "/retroarch-core-options.cfg", &opts);
+            // RetroArch's one file for every core, by NanoRaConfig's coreOptFor: core_options_path, else
+            // beside the config RetroArch was started with.
+            const std::string global = get(cfg, "core_options_path");
+            if (!got) overlay(env, global.empty() ? dirOf(raCfg) + "/retroarch-core-options.cfg" : raRawOf(env, global), &opts);
         }
         for (const auto& v : cm->variants) {
             bool on = true;
@@ -1380,7 +1394,7 @@ void ppssppBinds(const std::string& value, std::vector<Input>* any, std::vector<
     for (const std::string& bind : split(value, ',')) {
         std::vector<Input> chord;
         bool pad = true;
-        for (const std::string& part : split(bind, ':')) {
+        for (const std::string& part : split(bind, ':', kMaxChordInputs + 1)) {
             const size_t dash = part.find('-');
             int dev, code;
             if (dash == std::string::npos || !parseInt(part.substr(0, dash), &dev) || !parseInt(part.substr(dash + 1), &code) ||
@@ -1392,9 +1406,9 @@ void ppssppBinds(const std::string& value, std::vector<Input>* any, std::vector<
             else if (code > 0 && code < 4000) chord.push_back(Input::key(code));
             else pad = false;
         }
-        if (!pad || chord.empty()) continue;
+        if (!pad || chord.empty() || chord.size() > kMaxChordInputs) continue;
         if (chord.size() == 1) addIn(any, chord[0]);
-        else if (chords) chords->push_back(chord);
+        else if (chords && chords->size() < kMaxRowChords) chords->push_back(chord);
     }
 }
 
@@ -1812,6 +1826,8 @@ void dolphinExpression(const std::string& expr, EmuBind* b) {
     std::vector<DTok> toks;
     DNode root;
     std::vector<DAlt> alts;
+    // b may hold another key's inputs already (a trigger's button and axis): only this one's are undone.
+    const size_t in0 = b->in.size(), combos0 = b->combos.size();
     DParser parser{toks};
     if (!dolphinTokens(expr, &toks) || toks.empty() || !parser.orExpr(&root) || parser.at != toks.size() ||
         !dolphinAlts(root, &alts)) {
@@ -1828,6 +1844,8 @@ void dolphinExpression(const std::string& expr, EmuBind* b) {
         } else if (a.plain.empty() && a.toggles.empty()) {
             // !x alone (a pointer hidden unless x is held): shown as "Shown while x held".
             if (alts.size() != 1 || !a.guardsSimple || a.guards.size() != 1) {
+                b->in.erase(b->in.begin() + (ptrdiff_t)std::min(in0, b->in.size()), b->in.end());
+                b->combos.erase(b->combos.begin() + (ptrdiff_t)combos0, b->combos.end());
                 b->in.push_back(Input::other(expr));
                 b->note = "advanced";
                 return;
@@ -2279,7 +2297,8 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
         const std::string base = dir.substr(0, dir.rfind('/'));   // safePath refuses ".."
         for (const auto& name : dolphinGameInis(disc)) {
             std::string gs;
-            if (!readMovedAppFile(env, base + "/GameSettings/" + name, &gs, 256u << 10)) continue;
+            // Cheat codes are kept in these too, and take more than any settings do.
+            if (!readMovedAppFile(env, base + "/GameSettings/" + name, &gs, appdef::kMaxSettingsFile)) continue;
             const Ini gi = parseIni(gs);
             if (auto c = gi.find("Controls"); c != gi.end())
                 for (const auto& kv : c->second) controls[kv.first] = kv.second;
@@ -2461,6 +2480,12 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
         v.console = "gc";
         if (gcBinds(gcSection, &v.binds)) {
             v.headerNotes.push_back("GameCube pad");
+            // Its own Device: binds made for another pad are named so, as the Wii Remote's are.
+            ReadResult gc;
+            gc.binds.swap(v.binds);
+            dolphinDevice(env, gcSection, &gc);
+            v.binds.swap(gc.binds);
+            v.headerNotes.insert(v.headerNotes.end(), gc.notes.begin(), gc.notes.end());
             res.views.push_back(v);
         }
     }
@@ -2772,7 +2797,8 @@ ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
         if (!mp.empty() && mp[0] == '/') mapDir = mp;
     }
     const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
-    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "atomiswave";
+    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "naomi2" || ctx.systemId == "naomigd" ||
+                        ctx.systemId == "atomiswave";
     const std::string name = "SDL_" + flycastSanitize(pad) + (arcade ? "_arcade" : "") + ".cfg";
     std::string text, used;
     if (!pad.empty() && safeName(name)) {
@@ -3079,7 +3105,7 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
     static const char* const kMelonControls = "/data/data/me.magnum.melondualds/files/controller_config.json";
     const bool gotFile = readAppFile(env, kMelonControls, &text, appdef::kMaxSettingsFile);
     if (!gotFile && settingsUnread(env, kMelonControls)) return settingsUnreadResult(res, "WatermelonDS");
-    const bool parsed = gotFile && njson::parse(text, &v) && v.isObject();
+    const bool parsed = gotFile && njson::parse(text, &v, kMaxJsonValues) && v.isObject();
     const njson::Value* list = parsed ? v.find("inputMapper") : nullptr;
     bool ok = list && list->isArray();
     // The app parses the whole file or uses its defaults: an unknown input name fails it all.
@@ -3091,7 +3117,7 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
         }
     if (!ok) {
         res.source = Source::kDefaults;
-        if (parsed) res.notes.push_back("Settings file not readable by WatermelonDS, defaults shown");
+        if (gotFile) res.notes.push_back("Settings file not readable by WatermelonDS, defaults shown");
         melonDefaults(&res);
         return res;
     }
@@ -3123,12 +3149,13 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
             if (in.kind == Input::kKey && !keysTaken.insert(in.code).second) continue;
             if (anchor && anchor[0]) {
                 EmuBind* b = bindFor(&res.binds, anchor);
-                if (!chord.empty()) b->chords.push_back(chord);
-                else addIn(&b->in, in);
+                if (chord.empty()) addIn(&b->in, in);
+                else if (b->chords.size() < kMaxRowChords) b->chords.push_back(chord);
             } else if (anchor) {
                 EmuBind* b = bindFor(&res.binds, "", "Hinge");
-                addIn(&b->in, in);
-            } else if (hot) {
+                if (chord.empty()) addIn(&b->in, in);
+                else if (b->chords.size() < kMaxRowChords) b->chords.push_back(chord);
+            } else if (hot && res.hotkeys.size() < kMaxRowInputs) {
                 if (!chord.empty()) res.hotkeys.push_back({hot, chord});
                 else if (!in.none()) res.hotkeys.push_back({hot, {in}});
             }
@@ -3427,6 +3454,7 @@ const GptkPad kGptkPads[] = {
 // What a .gptk value does in the port, as a row's name: a key ("Keyboard Esc"), a mouse button or
 // the pointer; "" for no action (`"`) or a value that is not one.
 std::string gptkAction(const std::string& v) {
+    if (v.size() > 32) return std::string();   // no key's name is that long, and the row shows it whole
     if (v.empty() || v == "\"" || v == "\"\"") return std::string();
     if (v == "mouse_left") return "Left click";
     if (v == "mouse_right") return "Right click";
@@ -3611,6 +3639,7 @@ std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
     ssize_t n;
     while ((n = read(fd, buf, sizeof(buf))) > 0) c.update(buf, (size_t)n);
     close(fd);
+    if (n < 0) return std::string();   // part of the game: another game's settings
     return nanodigest::toHex(c.finish());
 }
 
@@ -3675,12 +3704,15 @@ int m64NameScore(const std::string& section, const std::string& pad) {
 // hat(<n> <dir>) parts in one string, in order. SDL numbers resolve through the pad in hand.
 std::vector<Input> m64Inputs(const ReaderPaths& p, const std::string& value) {
     std::vector<Input> out;
-    for (size_t i = 0; i < value.size();) {
+    for (size_t i = 0; i < value.size() && out.size() < kMaxRowInputs;) {
         auto part = [&](const char* word) {
             const size_t len = strlen(word);
             if (value.compare(i, len, word) != 0) return std::string();
             const size_t close = value.find(')', i + len);
-            if (close == std::string::npos) return std::string();
+            if (close == std::string::npos) {   // never closed: nothing after it is a part either
+                i = value.size();
+                return std::string();
+            }
             std::string arg = value.substr(i + len, close - i - len);
             i = close + 1;
             return arg;
@@ -4117,7 +4149,7 @@ ReadResult readHakuX(const ReaderEnv& env, const Context&) {
     static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
     const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
     if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
-    if (gotFile && njson::parse(text, &v) && v.isObject()) {
+    if (gotFile && njson::parse(text, &v, kMaxJsonValues) && v.isObject()) {
         const njson::Value* profiles = v.find("profiles");
         char model[320];
         snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
@@ -4280,7 +4312,7 @@ void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
     std::string text;
     njson::Value v;
     if (!readAppFile(env, joey64ControlsDir(env) + "hotkeys.json", &text, appdef::kMaxSettingsFile) ||
-        !njson::parse(text, &v) || !v.isObject()) {
+        !njson::parse(text, &v, kMaxJsonValues) || !v.isObject()) {
         joey64DefaultHotkeys(res);
         return;
     }
@@ -4320,7 +4352,8 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
     const std::string dir = joey64ControlsDir(env);
     std::string text;
     njson::Value all;
-    const bool haveAll = readAppFile(env, dir + "all.json", &text, appdef::kMaxSettingsFile) && njson::parse(text, &all) &&
+    const bool haveAll = readAppFile(env, dir + "all.json", &text, appdef::kMaxSettingsFile) &&
+                         njson::parse(text, &all, kMaxJsonValues) &&
                          all.isObject();
     const njson::Value* players = haveAll ? all.find("players") : nullptr;
     const njson::Value* p1 = players && players->isArray() && !players->arr.empty() ? &players->arr[0] : nullptr;
@@ -4391,7 +4424,7 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
             std::string gtext;
             njson::Value g;
             if (!stem.empty() && readAppFile(env, dir + "games/" + joey64SafeName(stem) + ".json", &gtext, 512u << 10) &&
-                njson::parse(gtext, &g) && g.isObject()) {
+                njson::parse(gtext, &g, kMaxJsonValues) && g.isObject()) {
                 const njson::Value* gp = g.find("players");
                 const njson::Value* g1 = gp && gp->isArray() && !gp->arr.empty() && gp->arr[0].isObject() ? &gp->arr[0] : nullptr;
                 if (g1) {
@@ -4527,7 +4560,7 @@ bool yabaGetInt(const njson::Value& v, int* out) {
 // loadSettings() falls back to loadDefault(): text that does not parse or a key it lacks.
 bool yabaKeymap(const std::string& text, std::map<int, int>* map) {
     njson::Value v;
-    if (!njson::parse(text, &v) || !v.isObject()) return false;
+    if (!njson::parse(text, &v, kMaxJsonValues) || !v.isObject()) return false;
     map->clear();
     for (int s = 0; s < kYSlots; s++) {
         const njson::Value* val = nullptr;
@@ -4601,7 +4634,7 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
             if (settingsUnread(env, env.paths.yabasanshiro2Keymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
         } else {
             njson::Value v;
-            if (njson::parse(text, &v) && v.isObject()) {
+            if (njson::parse(text, &v, kMaxJsonValues) && v.isObject()) {
                 res.source = Source::kConfig;
                 for (int s = 0; s < kYSlots; s++)
                     for (const auto& kv : v.obj)

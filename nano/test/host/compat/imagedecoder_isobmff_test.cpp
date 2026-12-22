@@ -819,7 +819,8 @@ std::vector<Bytes> splitAnnexB(const uint8_t* d, size_t n) {
 
 int nalType(const Bytes& nal) { return nal.empty() ? -1 : (nal[0] >> 1) & 0x3f; }
 
-// One 4:2:0 picture of a flat colour (BT.601 limited range Y, Cb, Cr) by this FFmpeg's HEVC encoder.
+// One 4:2:0 picture of a flat colour (BT.601 limited range Y, Cb, Cr) by this FFmpeg's HEVC encoder;
+// false without one that opens. An encoder that opens and then gives no picture fails the test.
 bool encodeHevc(int w, int h, int y, int cb, int cr, Hevc* out) {
     // libx265 by name first: the generic lookup may give a hardware encoder that will not open here.
     const AVCodec* codec = avcodec_find_encoder_by_name("libx265");
@@ -839,7 +840,8 @@ bool encodeHevc(int w, int h, int y, int cb, int cr, Hevc* out) {
     int opt = av_opt_set(ctx->priv_data, "preset", "ultrafast", 0);
     opt = av_opt_set(ctx->priv_data, "x265-params", "log-level=error", 0);
     (void)opt;  // other encoders lack these options
-    bool ok = avcodec_open2(ctx, codec, nullptr) >= 0;
+    const bool opened = avcodec_open2(ctx, codec, nullptr) >= 0;
+    bool ok = opened;
     AVFrame* f = ok ? av_frame_alloc() : nullptr;
     AVPacket* p = ok ? av_packet_alloc() : nullptr;
     Bytes stream;
@@ -881,6 +883,7 @@ bool encodeHevc(int w, int h, int y, int cb, int cr, Hevc* out) {
     av_packet_free(&p);
     av_frame_free(&f);
     avcodec_free_context(&ctx);
+    if (opened && !ok) ADD_FAILURE() << codec->name << " made no HEVC picture";
     return ok;
 }
 

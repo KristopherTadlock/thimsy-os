@@ -15,7 +15,8 @@ inline std::string scratchDir() {
     static const std::string dir = [] {
         const char* base = getenv("TMPDIR");
         std::string t = std::string(base && *base ? base : "/tmp") + "/nano_fuzz_XXXXXX";
-        return mkdtemp(&t[0]) ? t : std::string("/tmp");
+        if (!mkdtemp(&t[0])) abort();   // never a shared folder: two runs would write the same file
+        return t;
     }();
     return dir;
 }

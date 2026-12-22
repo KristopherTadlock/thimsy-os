@@ -1,6 +1,7 @@
 """tests/util.py run(): a program past its timeout is killed with every process it started, and the
-timeout's message says what the kill found (a D-state hang is the one thing to stop for)."""
+timeout's message says what the kill found (a D-state hang is the one thing to stop for). And rmtree()."""
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -78,6 +79,20 @@ class RunTimeoutTest(util.TestCase):
             with self.assertRaises(util.RunTimeout) as cm:
                 util.run([sys.executable, "-I", "-c", script], timeout=1)
         self.assertRegex(str(cm.exception), r"pid [0-9]+ in D state \(stuck in the kernel\); look before")
+
+
+@unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                 "folder permissions stop neither Windows nor root")
+class RmtreeTest(util.TestCase):
+    def test_locked_folders_go_and_the_parent_keeps_its_mode(self):
+        for locked in ("top", "top/sub", "top/sub/deep"):
+            self.write("parent/top/sub/deep/file", "x")
+            self.write("parent/top/sub/file", "x")
+            os.chmod(self.path("parent", locked), 0)
+            os.chmod(self.path("parent"), 0o700)
+            util.rmtree(self.path("parent", "top"))
+            self.assertFalse(os.path.lexists(self.path("parent", "top")), locked)
+            self.assertEqual(stat.S_IMODE(os.stat(self.path("parent")).st_mode), 0o700, locked)
 
 
 if __name__ == "__main__":

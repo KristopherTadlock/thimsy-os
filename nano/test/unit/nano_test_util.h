@@ -2,6 +2,7 @@
 #pragma once
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -25,11 +26,15 @@ inline std::string fixtureDir() {
 
 inline std::string fixture(const std::string& rel) { return fixtureDir() + "/" + rel; }
 
-// A fresh, empty directory under $TMPDIR (or /tmp), removed by the caller if it cares.
+// A fresh, empty directory under $TMPDIR (or /tmp), removed by the caller if it cares. Without one the
+// program ends: an empty path would put the test's files at the root of the host.
 inline std::string makeTempDir(const char* tag) {
     const char* base = getenv("TMPDIR");
     std::string t = std::string(base && *base ? base : "/tmp") + "/nano_" + tag + "_XXXXXX";
-    if (!mkdtemp(&t[0])) return std::string();
+    if (!mkdtemp(&t[0])) {
+        perror(("mkdtemp " + t).c_str());
+        abort();
+    }
     return t;
 }
 

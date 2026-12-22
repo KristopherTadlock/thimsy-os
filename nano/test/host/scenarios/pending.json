@@ -1,3 +1,3 @@
 {
-  "esde_theme_download.jsonl": "Installing a theme unpacks a zip, and nano-headless is built without NanoArchive (it needs AOSP's libziparchive and the LZMA SDK; nano/test/host/Makefile, headless)."
+  "esde_theme_download.jsonl": "Installing a theme unpacks a zip, and nano-headless is built without NanoArchive (it needs AOSP's libziparchive and the LZMA SDK; nano/test/host/Makefile, headless). Its key presses are a first guess, never played: check them when it runs."
 }

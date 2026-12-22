@@ -193,6 +193,10 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"frames": -1}',
             '{"boot": {}}\n{"capture": "../x.ppm"}',
             '{"boot": {}}\n{"expect": {"present_count_at_least": 1}, "within_ms": 0}',
+            '{"boot": {}}\n{"expect": {"present_count_at_least": 1}, "within_ms": true}',
+            '{"boot": {}}\n{"press": "A", "hold_ms": true}',
+            '{"boot": {}}\n{"expect_launch": {}}',                   # any launch: names nothing
+            '{"boot": {}}\n{"child_exit": {"after_ms": "500"}}',
             '{"boot": {}}\nnot json',
             '{"boot": {"devices": [{"node": "event0", "keys": ["WARP"]}]}}',
             '{"boot": {"volumes": {"id": "9602-C755"}}}',
@@ -916,6 +920,16 @@ class RunnerChecks(util.TestCase):
                     "core": "/cores/snes9x_libretro_android.so", "rom": "/ROMs/a.sfc", "system": "snes",
                     "intent": "", "trigger": "sys.gammaos.nano.do_launch"}
     SNES = {"kind": "Core", "core": "snes9x", "rom_endswith": "/a.sfc"}
+
+    def test_a_dead_process_ends_the_wait(self):
+        """Nothing more can come from a process that has ended: the step fails at once, not at its
+        deadline; what it had already done still counts."""
+        run = self.run_over(self.LAUNCH)
+        run.proc = _Proc(-6)
+        run.wait_for(lambda: True, 60000, "a thing that is there")
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.wait_for(lambda: False, 60000, "a frame")
+        self.assertIn("ended (status -6) before a frame", str(cm.exception))
 
     def test_the_handshake_alone_is_no_launch(self):
         """G7-launch-b: a launch is the fake launcher's event; keys written, or a clean exit after

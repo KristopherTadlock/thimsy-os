@@ -178,7 +178,8 @@ endef
 $(foreach p,$(UNIT_PROGRAMS),$(eval $(call UNIT_RULE,$(p))))
 
 # Runs the programs $(1) under the name $(2); prints each one's output and a total; fails if any
-# program fails. Totals come from the stand-in's "N tests, M failed" line, or GoogleTest's own lines.
+# program fails, or if there is none to run (a misspelt PROGRAMS=). Totals come from the stand-in's
+# "N tests, M failed" line, or GoogleTest's own lines.
 UNIT_DATA := $(UNIT_O)/data
 UNIT_ENV = NANO_TEST_FIXTURES=$(UNIT_DATA)/test/fixtures NANO_DAIJISHOU_DIR=$(UNIT_DATA)/ps3xmb/daijishou \
 	TMPDIR=$(UNIT_O)/tmp $(COMPAT_TEST_ENV)
@@ -194,7 +195,8 @@ rm -rf $(UNIT_DATA) && mkdir -p $(UNIT_DATA)/test && cp -R $(NANO)/test/fixtures
 	done
 endef
 define UNIT_RUN
-$(UNIT_DATA_SETUP); \
+$(if $(strip $(1)),,echo "nano $(2): nothing to run$(if $(PROGRAMS), (PROGRAMS=$(PROGRAMS)))" >&2; exit 1;) \
+	$(UNIT_DATA_SETUP); \
 	mkdir -p $(UNIT_O)/log $(UNIT_O)/tmp $(UNIT_O)/run; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(1); do \
 		echo "== $$t"; \
