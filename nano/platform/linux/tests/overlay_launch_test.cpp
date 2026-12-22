@@ -443,3 +443,13 @@ TEST_F(OverlayLaunchTest, AFailedStartPutsNothingInFront) {
     EXPECT_FALSE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why));
     EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", "org.ppsspp.ppsspp"));
 }
+
+// ---- quit ----
+
+TEST_F(OverlayLaunchTest, AQuitSendsTheClosingLadderNotTheKill) {
+    FakeStage stage(path_);
+    ASSERT_TRUE(stage.ok());
+    nanoseam::overlaylaunch::quit("org.ppsspp.ppsspp");
+    EXPECT_TRUE(compat_test::eventually([&] { return !stage.verbs().empty(); }));
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"close"}));
+}

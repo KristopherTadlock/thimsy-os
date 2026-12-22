@@ -158,6 +158,10 @@ void giveUp(const std::string& /*pkg*/) {
     nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close now");
 }
 
+void quit(const std::string& /*pkg*/) {
+    nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close");
+}
+
 // The package names Nano launches by are Android's; on Linux the stage writes the launch's
 // definition at the game's first frame (sys.thimsy.game.drawn, cleared between games) and the
 // session the game's pid at its spawn (cleared between games). `pkg` is never what either holds.

@@ -2437,20 +2437,33 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         } else if (!pkg.empty()) {
             std::string p = pkg;
             const overlaypause::Target heldTarget = overlayHoldTarget();
-            std::thread([p, isGame, held, heldTarget]() {
+            const uint32_t launchGen = mLaunchGen.load();
+            std::thread([this, p, isGame, held, heldTarget, launchGen]() {
                 if (isGame) {
+                    const std::set<int> pids = overlayGetPids(p.c_str());   // before the ESC, as overlayCloseRunningApp
                     // The pause lets the ESC through first (lifecycle: the game has its focus back;
                     // Linux: the hook's gate opens, though the overlay stays up as the launcher); it
                     // is not resumed as a menu close would, the launcher stays over it.
                     overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
-                    property_set("sys.gammaos.nano.qr_send_esc", "1");
-                    for (int i = 0; i < 30 && overlaySignalPackage(p.c_str(), 0) > 0; i++)
+                    // The ESC RetroArch answers is PhoneWindowManager's (overlay_esc), and the input gate
+                    // drops even that one while it is shut: opened for the wait, re-sent early as in
+                    // overlayCloseRunningApp, then shut again for the launcher. A launch the user made
+                    // from the launcher meanwhile owns the gate and the screen: this ends there.
+                    property_set("sys.gammaos.nano.drop_input", "0");
+                    property_set("sys.gammaos.nano.overlay_esc", "1");
+                    for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && overlayAnyAlive(pids) &&
+                                    mLaunchGen.load() == launchGen; i++) {
                         usleep(100000);
+                        if (i == 15 || i == 35) property_set("sys.gammaos.nano.overlay_esc", "1");
+                    }
+                    if (mLaunchGen.load() != launchGen) return;
+                    if (property_get_bool("sys.gammaos.nano.show_overlay", false))
+                        property_set("sys.gammaos.nano.drop_input", "1");
                 }
                 // Force-stop if still alive: either a non-game app, or a game
                 // that ignored the injected ESC (observed: RetroArch keeps
                 // rendering at ~33fps behind the opaque launcher forever,
-                // burning GPU/CPU the cold-boot menu never pays). The 3s ESC
+                // burning GPU/CPU the cold-boot menu never pays). The ESC
                 // grace above still gives RetroArch/DraStic their clean
                 // save-state exit when they do honor it.
                 if (!isGame && overlayHasForegroundService(p)) {
@@ -2489,8 +2502,8 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     const overlaypause::Release release = overlaypause::releaseCall(held, keepAlive, false, false);
     if (!pkg.empty() && !keepAlive) {
         overlayPauseStopping(release);
-        nanoseam::apps::forceStop(pkg);
-        ALOGI("overlay: quit -> force-stopped %s, returning to home XMB", pkg.c_str());
+        nanoseam::overlaylaunch::quit(pkg);
+        ALOGI("overlay: quit -> closed %s, returning to home XMB", pkg.c_str());
     }
     if (overlaypause::releaseBlocks(release))
         std::thread([release]() { overlayPauseRelease(release); }).detach();
