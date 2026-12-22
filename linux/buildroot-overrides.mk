@@ -15,5 +15,12 @@ override MESA3D_VERSION = 26.3.3
 override MESA3D_PKGDIR = $(BR2_EXTERNAL_THIMSY_PATH)/package/mesa3d/
 override HOST_MESA3D_PKGDIR = $(BR2_EXTERNAL_THIMSY_PATH)/package/mesa3d/
 
+# wayland-protocols 1.50 in place of 1.48. The web browser turns Wayland on, Mesa
+# then builds its Wayland platform too, and 26.3 stops below 1.49. The recipe is
+# Buildroot's here as well (its master has 1.50 with the same one); the folder
+# holds the tarball's hash.
+override WAYLAND_PROTOCOLS_VERSION = 1.50
+override WAYLAND_PROTOCOLS_PKGDIR = $(BR2_EXTERNAL_THIMSY_PATH)/package/wayland-protocols/
+
 # Buildroot's default for the option, still read: a developer's *_OVERRIDE_SRCDIR.
 -include $(CONFIG_DIR)/local.mk

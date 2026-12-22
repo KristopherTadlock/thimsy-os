@@ -105,6 +105,23 @@ class MesaVersionTest(unittest.TestCase):
         self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003"])
         self.assertIn("+  'gallium-vc4-neon',", read(patches[0]))
 
+    def test_wayland_protocols_new_enough_for_mesa(self) -> None:
+        # The web browser selects Wayland, and Mesa 26.3's meson.build then asks for >= 1.49;
+        # Buildroot 2026.08.2 has 1.48.
+        mk = read(LINUX / "buildroot-overrides.mk")
+        version = re.search(r"(?m)^override WAYLAND_PROTOCOLS_VERSION = (\d+)\.(\d+)$", mk)
+        self.assertIsNotNone(version)
+        self.assertGreaterEqual(tuple(map(int, version.groups())), (1, 49))
+        self.assertIn("override WAYLAND_PROTOCOLS_PKGDIR = "
+                      "$(BR2_EXTERNAL_THIMSY_PATH)/package/wayland-protocols/\n", mk)
+        name = "%s.%s" % version.groups()
+        pkg = LINUX / "package" / "wayland-protocols"
+        self.assertEqual([p.name for p in pkg.iterdir()], [name])
+        h = read(pkg / name / "wayland-protocols.hash")
+        for algo, n in (("sha256", 64), ("sha512", 128)):
+            self.assertRegex(h, r"(?m)^%s  [0-9a-f]{%d}  wayland-protocols-%s\.tar\.xz$" % (algo, n, re.escape(name)))
+        self.assertRegex(h, r"(?m)^sha256  [0-9a-f]{64}  COPYING$")
+
     def test_every_defconfig_reads_the_overrides(self) -> None:
         line = 'BR2_PACKAGE_OVERRIDE_FILE="$(BR2_EXTERNAL_THIMSY_PATH)/buildroot-overrides.mk"'
         for d in sorted((LINUX / "configs").glob("*_defconfig")):
