@@ -6,3 +6,6 @@ cp vdp2.c /tmp/yaba/src-vdp2.log; cp yabause.c /tmp/yaba/src-yabause.log; cp snd
 grep -rln "YuiRevokeOGLOnThisThread" . > /tmp/yaba/revoke.log
 grep -rn -A14 "YuiRevokeOGLOnThisThread\|YuiUseOGLOnThisThread" --include=*.c --include=*.cpp . | cut -c1-200 >> /tmp/yaba/revoke.log
 true
+cp vdp2.cpp /tmp/yaba/src-vdp2cpp.log; cp retro_arena/main.cpp /tmp/yaba/src-retroarena.log; cp android/jni/yui.cpp /tmp/yaba/src-androidyui.log
+cp yabause.* smpc.c vidogl.c ygles.c threads.h thr-linux.c /tmp/yaba/ ; for f in /tmp/yaba/*.c /tmp/yaba/*.cpp /tmp/yaba/*.h; do [ -e $f ] && mv $f $f.log; done
+true
