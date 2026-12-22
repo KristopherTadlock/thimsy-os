@@ -3045,6 +3045,7 @@ On an ARC, over the debug shell:
 - [ ] 7. 20 suspend and resume cycles, first in a GLES game, then in the Vulkan program over HDMI: the picture comes back and the kernel log has no GPU fault.
 - [ ] 8. Dual Screen over HDMI: a Vulkan program on the leased output, and Nano after it ends.
 - Kconfig prints "recursive dependency detected" at `make defconfig` (thimsy-sdl2, through SDL2, FFmpeg, Kodi, Python and thimsy-portmaster). The .config is still right (`--verify-config` passes in all four Panfrost tiers); break the loop.
+- A program that only makes atomic commits (every Vulkan one) gets the CPU Quick Menu only after the overlay has connected once: until then the plane hook does not know its CRTC (`tp_menu_rescue_may_connect_locked`). Take the CRTC from the program's own mode set.
 
 ## SYNC54 remaining Linux wiring slices (2026-12-18)
 Slice 01 (mechanics) merged nano-144 e71728c4; shared code is in, Linux wiring remains:
