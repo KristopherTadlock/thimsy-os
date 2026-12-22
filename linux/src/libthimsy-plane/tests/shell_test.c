@@ -2134,7 +2134,7 @@ static void scenario_rescue_modeset(void) {
  * for it: the menu's buffers are freed, and over the OpenGL ES window made next the menu comes up
  * with a cap and buffers of its own. */
 static void scenario_vulkan_gone(void) {
-    overlay r;
+    overlay o, r;
     game v, g;
     drmModeConnectorPtr c;
     drmModeAtomicReqPtr req;
@@ -2144,6 +2144,7 @@ static void scenario_vulkan_gone(void) {
     int mark;
     dev_h700();
     add_outputs(1);
+    ov_listen(&o); /* its connection finds the CRTC of a game that only commits; the CPU menu waits for that */
     sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
     drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1);
     game_buffers(&v, 640, 480);
@@ -2160,6 +2161,7 @@ static void scenario_vulkan_gone(void) {
     drmModeAtomicAddProperty(req, 30, FK_PROP_CRTC_ID, CRTC);
     CHECK(drmModeAtomicCommit(v.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0, "the Vulkan game's mode set");
     drmModeAtomicFree(req);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "hello 1 ", 1000), "the overlay connects");
     CHECK(rescue_connect(&r, mode.hdisplay, mode.vdisplay), "the menu's buffers over it: '%s'\n%s", s_got, fk_log());
     fb0 = added_fb("fmt=XB24", 0);
     mark = fk_log_lines();

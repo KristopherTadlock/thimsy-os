@@ -30,4 +30,8 @@ for v in 2 3; do P=/opt/t/probe$v
   t "SDL$v no Vulkan driver" 'RESULT vulkan=1 gles=0|RESULT vulkan=2 gles=0' VK_DRIVER_FILES=/nonexistent.json $P 5
   t "SDL$v no Vulkan loader" 'RESULT vulkan=2 gles=0' SDL_VULKAN_LIBRARY=/nonexistent.so $P 5
 done
+for i in $(seq 1 25); do
+  LVP_TEST_ANY_CARD=1 PROBE_ORDER=gvgvgvgvgvg timeout 200 gdb -q -batch -ex 'set print thread-events off' -ex run -ex 'thread apply all bt' -ex 'info sharedlibrary' --args /opt/t/probe2 7 > /tmp/o 2>&1
+  if grep -q 'received signal' /tmp/o; then echo "CRASH in run $i"; grep -v MESA-LOADER /tmp/o | tail -150; break; fi; echo "run $i fine"
+done
 exit $bad

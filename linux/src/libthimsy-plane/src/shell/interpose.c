@@ -682,6 +682,7 @@ TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
             tp_shade_teardown_locked("the game gave its atomic cap back");
             forget_prop_caches();
             display_forget_locked();
+            tp_g.drm_fd = -1; /* SDL may close it next; the next window's own comes with its first call */
         }
         pthread_mutex_unlock(&tp_g.lock);
     }
