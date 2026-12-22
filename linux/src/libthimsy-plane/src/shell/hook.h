@@ -66,6 +66,7 @@ typedef struct {
      * they see the real modes. */
     drmModeCrtcPtr (*drmModeGetCrtc)(int, uint32_t);
     int (*drmModeCreatePropertyBlob)(int, const void*, size_t, uint32_t*);
+    drmModePropertyBlobPtr (*drmModeGetPropertyBlob)(int, uint32_t); /* IN_FORMATS (turn_kms.c) */
     /* The display lease's open() and its relatives (DUAL-1, lease.c); libc's. */
     int (*open)(const char*, int, ...);
     int (*open64)(const char*, int, ...);
@@ -287,6 +288,12 @@ typedef struct {
 
     /* The turned copy (ORIENT D4c, core/turn.h; shade_pass.c). turn_deg is read once, before the
      * game's first query (tp_turn_init); the rest lives in the frame context. */
+    int turn_env, turn_env_auto; /* THIMSY_TURN_COPY's turn for this launch, and whether it said `auto` */
+    /* The turn the hook owns for one descriptor (turn_kms.c), set for each of its commits: turn_own the
+     * frames are that descriptor's; turn_must they are the copy's, and may not go out without it (never
+     * sideways); turn_fence the program's IN_FENCE_FD for the frame being copied, -1 for none. */
+    int turn_own, turn_must, turn_fence;
+    int own_gl;                 /* a program with no EGL display: the hook may make its own (shade_pass.c) */
     int turn_deg;               /* 0 off; 90, 180 or 270: the hook turns the game's frames */
     int live_turn_delta;        /* parity item 20: the live turn beyond turn_deg, clockwise as
                                    turn_deg is (the overlay's `turn <delta>` converted from the
@@ -439,6 +446,90 @@ void tp_turn_init(void);
 static inline int tp_turn_active(void) { return tp_g.turn_deg != 0 || tp_g.live_turn_delta != 0; }
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
 void tp_turn_refused_locked(const char* what);
+
+/* ---- The turn the hook owns (turn_kms.c), tp_g.lock held but for tp_turn_any ---- */
+
+/* 1 while any descriptor is registered (thimsy_plane_turn_fd): the interposers' one check. */
+int tp_turn_any(void);
+/* The clockwise turn of the modes fd's program is shown: its registration's, or env_deg. */
+int tp_turn_view_locked(int fd, int env_deg, int env_auto);
+void tp_turn_note_width_locked(int fd, uint32_t w);
+void tp_turn_view_crtc_locked(int fd, drmModeCrtcPtr c);
+/* The blob to give the program in place of blob_id (its plane's IN_FORMATS), or NULL to ask the card. */
+drmModePropertyBlobPtr tp_turn_view_blob_locked(int fd, uint32_t blob_id);
+/* 1 when fd's commits are rewritten now: registered, and something is turned. */
+int tp_turn_owns_locked(int fd);
+/* Before a commit of fd's: whose turn tp_g.turn_deg is. fd -1: none registered is left. */
+void tp_turn_select_locked(int fd);
+void tp_turn_fb_removed_locked(uint32_t fb_id);
+/* The live orientation from overlay.sock (`rotation`, or `turn` with is_delta): 1 when a registered
+ * program's frames take it, so nothing else has to. */
+int tp_turn_live_locked(int session_degrees, int is_delta);
+
+/* What a request sets that the turn has to know (interpose.c reads it from the program's request). */
+typedef struct {
+    uint32_t plane;          /* the program's plane in it, 0 for none */
+    int legacy;              /* made from a legacy call */
+    int has_fb, has_crtc;
+    uint32_t fb, crtc;
+    unsigned rect_mask;      /* bit i: rect[i] is set (SRC_X ... CRTC_H) */
+    uint64_t rect[8];
+    uint32_t mode_crtc, mode_prop;
+    uint64_t mode_blob;
+    int fence, fence_fd;     /* any fence; the plane's IN_FENCE_FD, -1 for none */
+} tp_turn_req;
+
+typedef struct {
+    drmModeAtomicReqPtr req; /* the program's request rewritten */
+    tp_atomic_scan sc;       /* as if the program had sent that one */
+    int path;
+    int moved;               /* the frames go to another plane: the menu picks its own again */
+    uint32_t prog, fb, crtc; /* the program's own state once the commit is in */
+    uint64_t rect[8];
+    unsigned rect_mask;
+    int saved, s_own, s_must, s_deg, s_delta, s_panel, s_rewrite; /* a test's: put back after it */
+    uint64_t s_rect[8];
+    uint32_t s_plane;
+} tp_turn_made;
+
+/* Rewrites base for the panel: 0 with m filled (m->req to commit), or the error for the program. first is
+ * 1 for a request seen the first time. tp_turn_end_locked follows with the commit's result, always; it
+ * returns 1 when a plane refused the frame and the same request goes again, by the copy. */
+int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v, uint32_t flags, int first,
+                         tp_turn_made* m);
+int tp_turn_end_locked(tp_turn_made* m, int r, int test);
+/* Legacy calls as requests. The mode is the panel's real one. NULL when one cannot be made. */
+drmModeAtomicReqPtr tp_turn_set_request_locked(int fd, uint32_t crtc, uint32_t fb_id, uint32_t x, uint32_t y,
+                                               const uint32_t* conns, int count, const drmModeModeInfo* mode,
+                                               tp_turn_req* v);
+void tp_turn_flip_request_locked(int fd, uint32_t crtc, uint32_t fb_id, tp_turn_req* v);
+/* 1 when a legacy mode set puts back a picture that is not the program's (Nano's, or none). */
+int tp_turn_restores_locked(int fd, uint32_t fb_id, const drmModeModeInfo* mode);
+/* The rotating plane off, and nothing turned until the next frame that is. */
+void tp_turn_plain_locked(void);
+uint32_t tp_turn_prog_plane_locked(void);
+void tp_turn_release_locked(void);
+void tp_turn_forget_locked(void); /* with no commit: the file is going, or gone */
+/* The panel's mode while the copy is the hook's to make, and the modifiers its buffers may have on the
+ * program's plane, best first (like, the program's buffer's, before the others; linear last). */
+int tp_turn_mode_locked(uint32_t* w, uint32_t* h);
+int tp_turn_copy_mods_locked(uint32_t format, uint64_t like, uint64_t* out, int max);
+/* interpose.c: a mode set of a program whose turn the hook owns, from Keep Running's re-target. */
+int tp_turned_set_crtc_locked(int fd, uint32_t crtc, uint32_t fb_id, uint32_t x, uint32_t y, const uint32_t* conns,
+                              int count, const drmModeModeInfo* mode);
+
+/* ---- The hook's own GL for a program with none (shade_pass.c), tp_g.lock held ---- */
+
+/* From here on the hook may make its own EGL display (surfaceless) and GBM device when a copy, a shader or
+ * a screenshot first needs them. begin: make them now; 0 when they cannot be made. */
+void tp_shade_own_allow_locked(void);
+int tp_shade_own_begin_locked(int fd);
+void tp_shade_own_end_locked(void);
+/* The modifiers the hook's GL can read a buffer of format with. */
+int tp_shade_import_mods_locked(uint32_t format, uint64_t* out, int max);
+/* fb_id's size, format and modifier: the hook's own buffer, the program's, or the card's answer. */
+int tp_shade_fb_like_locked(int fd, uint32_t fb_id, tp_fb* like);
+
 /* Black Frame Insertion's copy (tp_g.lock held): fb_id drawn unturned into one of the turn's scanout
  * buffers, whose id it returns; 0 to show fb_id itself (a turned game, whose frame is a copy already,
  * or the copy failed: logged once). A frame BFI shows is a copy, never the game's own buffer: the
@@ -666,6 +757,10 @@ uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped
 void tp_menu_game_commit_locked(int ok);
 void tp_menu_before_modeset_locked(void);
 void tp_menu_after_modeset_locked(void);
+/* The game's frames go to another plane with the next commit: the menu leaves its own (moves), and picks
+ * one for where they are after the commit (moved). Nothing for a menu that has not picked yet. */
+void tp_menu_plane_moves_locked(void);
+void tp_menu_plane_moved_locked(void);
 /* fb is one of the menu's own framebuffers (tp_g.lock held): never the game's frame. */
 int tp_menu_is_ours_locked(uint32_t fb);
 /* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if

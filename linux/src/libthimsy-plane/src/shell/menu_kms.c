@@ -502,7 +502,7 @@ static void read_props(uint32_t id, probed_plane* pp) {
                 }
             }
         } else if (strcmp(p->name, "IN_FORMATS") == 0) {
-            drmModePropertyBlobPtr blob = drmModeGetPropertyBlob(tp_g.drm_fd, (uint32_t)value);
+            drmModePropertyBlobPtr blob = tp_real.drmModeGetPropertyBlob(tp_g.drm_fd, (uint32_t)value);
             if (blob != NULL) {
                 tp_plane_read_in_formats(blob->data, blob->length, DRM_FORMAT_ARGB8888, &pp->info);
                 tp_plane_read_in_formats_xrgb(blob->data, blob->length, &pp->info);
@@ -1091,6 +1091,7 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
         case TP_MSG_TURN:
             /* The session's counter-clockwise delta; the copy turns clockwise (parity item 20). */
             tp_menu_heartbeat(M, now);
+            if (tp_turn_live_locked(m->degrees, 1)) break; /* the hook turns the frames (turn_kms.c) */
             tp_g.live_turn_delta = tp_turn_clockwise(m->degrees);
             tp_g.turn_frames = 0; /* log the copy's new angle once */
             tp_log("live turn: delta %d (%d clockwise; launch turn %d)", m->degrees, tp_g.live_turn_delta,
@@ -1102,6 +1103,7 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
              * rescue's hello names it. */
             tp_menu_heartbeat(M, now);
             __atomic_store_n(&tp_g.live_rotation, m->degrees, __ATOMIC_RELEASE);
+            if (tp_turn_live_locked(m->degrees, 0)) break; /* nor does the program turn anything then */
             tp_g.panel_rotation = tp_turn_clockwise(m->degrees);
             tp_log("live rotation: %d (%d clockwise for the shader)", m->degrees, tp_g.panel_rotation);
             break;
@@ -1335,6 +1337,27 @@ void tp_menu_after_modeset_locked(void) {
     }
     rescue_check_mode();
     MK->primary_rect_saved = 0;
+    tp_menu_new_config(M);
+    tp_menu_drain_locked();
+}
+
+static int s_moves; /* the menu left its plane for the game's next commit (tp_g.lock) */
+
+void tp_menu_plane_moves_locked(void) {
+    if (!MK->probed || s_moves) return;
+    tp_menu_before_modeset_locked();
+    MK->probed = 0; /* nothing puts the menu on the plane it had */
+    s_moves = 1;
+}
+
+void tp_menu_plane_moved_locked(void) {
+    if (!s_moves) return;
+    s_moves = 0;
+    if (!fd_ok()) return;
+    probe();
+    set_facts();
+    MK->primary_rect_saved = 0;
+    if (!MK->set0_sent) return;
     tp_menu_new_config(M);
     tp_menu_drain_locked();
 }

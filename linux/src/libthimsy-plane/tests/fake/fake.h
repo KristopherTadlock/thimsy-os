@@ -137,6 +137,8 @@ int fk_blobs_live(void); /* blobs made by drmModeCreatePropertyBlob and not dest
 #define FK_PROP_MODE_ID 303u
 #define FK_PROP_ACTIVE 304u
 #define FK_PROP_OUT_FENCE_PTR 305u /* a CRTC's: the kernel writes the out-fence fd at the pointer */
+#define FK_PROP_IN_FENCE_FD 306u /* a plane's, listed while fk_in_fence is on */
+void fk_in_fence(int on);
 #define FK_PROP_FB_ID 1u   /* a plane's */
 #define FK_PROP_CRTC_ID 2u /* a plane's */
 
@@ -147,6 +149,8 @@ int fk_gbm_live_bos(void);
 /* ---- EGL -------------------------------------------------------------------------------------- */
 
 void* fk_egl_display(void);
+/* The surfaceless platform the hook makes its own display on: offered unless turned off. */
+void fk_egl_surfaceless(int on);
 /* A GLES 3 context and a 640x480 window surface, current on the calling thread (a game's). */
 void fk_egl_make_game_current(void);
 void* fk_egl_game_surface(void);

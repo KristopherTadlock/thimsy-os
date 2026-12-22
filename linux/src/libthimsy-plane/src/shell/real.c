@@ -84,6 +84,7 @@ static void resolve(void) {
     LOAD(drmSetClientCap);
     LOAD(drmModeGetCrtc);
     LOAD(drmModeCreatePropertyBlob);
+    LOAD(drmModeGetPropertyBlob);
     LOAD(open);
     LOAD(open64);
     LOAD(openat);
@@ -120,7 +121,8 @@ int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id) {
  * thread; SDL asks once. drmModeCloseFB is optional (libdrm 2.4.117 and later). PLANE-DISPLAY's
  * output filter forwards drmModeGetResources, drmModeGetConnector and drmModeGetConnectorCurrent,
  * so they are required too (wave 3 merge, CU-WAVE3-3), and so are drmModeGetCrtc and
- * drmModeCreatePropertyBlob, which the turned copy's landscape view forwards (ORIENT D4c). */
+ * drmModeCreatePropertyBlob, which the turned copy's landscape view forwards (ORIENT D4c), and
+ * drmModeGetPropertyBlob, which the turn the hook owns answers itself (CU-TURN-1). */
 TP_EXPORT int thimsy_plane_ready(void) {
     const char* off = getenv("THIMSY_HOOK");
     tp_real_resolve();
@@ -133,7 +135,7 @@ TP_EXPORT int thimsy_plane_ready(void) {
            tp_real.eglSwapBuffers != NULL && tp_real.eglTerminate != NULL &&
            tp_real.drmModeGetResources != NULL && tp_real.drmModeGetConnector != NULL &&
            tp_real.drmModeGetConnectorCurrent != NULL && tp_real.drmModeGetCrtc != NULL &&
-           tp_real.drmModeCreatePropertyBlob != NULL;
+           tp_real.drmModeCreatePropertyBlob != NULL && tp_real.drmModeGetPropertyBlob != NULL;
 }
 
 /* The interposers (interpose.c). */
@@ -160,6 +162,7 @@ drmModeConnectorPtr drmModeGetConnectorCurrent(int, uint32_t);
 int drmSetClientCap(int, uint64_t, uint64_t);
 drmModeCrtcPtr drmModeGetCrtc(int, uint32_t);
 int drmModeCreatePropertyBlob(int, const void*, size_t, uint32_t*);
+drmModePropertyBlobPtr drmModeGetPropertyBlob(int, uint32_t);
 
 void* tp_interposer_for(const char* name) {
     static const struct {
@@ -187,6 +190,7 @@ void* tp_interposer_for(const char* name) {
         {"drmSetClientCap", (void*)drmSetClientCap},
         {"drmModeGetCrtc", (void*)drmModeGetCrtc},
         {"drmModeCreatePropertyBlob", (void*)drmModeCreatePropertyBlob},
+        {"drmModeGetPropertyBlob", (void*)drmModeGetPropertyBlob},
     };
     size_t i;
     if (name == NULL) return NULL;

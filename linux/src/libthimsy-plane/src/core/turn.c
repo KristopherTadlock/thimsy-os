@@ -7,7 +7,7 @@
 #include <string.h>
 
 int tp_turn_degrees(const char* turn_copy_env, int panel_rotation) {
-    if (turn_copy_env == NULL || strcmp(turn_copy_env, "1") != 0) return 0;
+    if (turn_copy_env == NULL || (strcmp(turn_copy_env, "1") != 0 && strcmp(turn_copy_env, "auto") != 0)) return 0;
     switch (panel_rotation) {
         case 90:
         case 180:

@@ -172,6 +172,7 @@ static int light(int fd, const last_state* st, uint32_t fb) {
         if (res != NULL) drmModeFreeResources(res);
     }
     if (count == 0) return 0;
+    if (tp_turn_owns_locked(fd)) return tp_turned_set_crtc_locked(fd, st->crtc, fb, 0, 0, conns, count, &mode) == 0;
     return tp_real.drmModeSetCrtc(fd, st->crtc, fb, 0, 0, conns, count, &mode) == 0;
 }
 
@@ -230,6 +231,7 @@ int tp_retarget(int fd, int err) {
     /* The old file is still open here, though its lease is gone: what the hook made on it is freed first.
      * BFI holds nothing over it (its next flip goes to the kernel as asked, bfi_kms.c). */
     tp_bfi_teardown_locked();
+    if (tp_turn_any()) tp_turn_forget_locked(); /* the registration stays: the number does */
     tp_display_forget_locked();
     tp_menu_teardown_locked("the display lease was re-targeted");
     tp_shade_teardown_locked("the display lease was re-targeted");

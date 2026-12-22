@@ -895,6 +895,18 @@ int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
     return 0;
 }
 
+/* Any fd is the card; the node it names is one that opens and does nothing. */
+char* drmGetDeviceNameFromFd2(int fd) {
+    (void)fd;
+    return strdup("/dev/null");
+}
+
+int drmDropMaster(int fd) {
+    (void)fd;
+    fk_logf("drop-master");
+    return 0;
+}
+
 drmVersionPtr drmGetVersion(int fd) {
     drmVersionPtr v = (drmVersionPtr)calloc(1, sizeof(*v));
     (void)fd;
@@ -1045,6 +1057,7 @@ void drmModeFreeResources(drmModeResPtr r) {
 
 drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t crtc_id) {
     drmModeCrtcPtr c;
+    const plane_t* shown;
     crtc_t* k;
     (void)fd;
     pthread_mutex_lock(&s_lock);
@@ -1056,6 +1069,8 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t crtc_id) {
     c = (drmModeCrtcPtr)calloc(1, sizeof(*c));
     if (c) {
         c->crtc_id = crtc_id;
+        shown = primary_of(crtc_id);
+        c->buffer_id = shown != NULL && shown->val[P_CRTC_ID] == crtc_id ? (uint32_t)shown->val[P_FB_ID] : 0;
         c->width = k->w;
         c->height = k->h;
         c->mode_valid = 1;
@@ -1125,14 +1140,18 @@ void drmModeFreePlane(drmModePlanePtr pl) {
 
 /* ---- Properties ------------------------------------------------------------------------------- */
 
+static int s_in_fence;
+
+void fk_in_fence(int on) { s_in_fence = on; }
+
 drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id, uint32_t object_type) {
     drmModeObjectPropertiesPtr o = (drmModeObjectPropertiesPtr)calloc(1, sizeof(*o));
     plane_t* p;
     int k, slot;
     (void)fd;
     if (o == NULL) return NULL;
-    o->props = (uint32_t*)calloc(P_COUNT, sizeof(uint32_t));
-    o->prop_values = (uint64_t*)calloc(P_COUNT, sizeof(uint64_t));
+    o->props = (uint32_t*)calloc(P_COUNT + 1, sizeof(uint32_t));
+    o->prop_values = (uint64_t*)calloc(P_COUNT + 1, sizeof(uint64_t));
     if (o->props == NULL || o->prop_values == NULL) return o;
     if (object_type == DRM_MODE_OBJECT_CRTC) {
         crtc_t* c;
@@ -1157,6 +1176,10 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
         pthread_mutex_unlock(&s_lock);
         return o;
     }
+    if (object_type == DRM_MODE_OBJECT_CONNECTOR && s_cap_atomic) {
+        o->props[o->count_props++] = P_CRTC_ID; /* the same property as a plane's, as in the kernel */
+        return o;
+    }
     if (object_type != DRM_MODE_OBJECT_PLANE) return o;
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(object_id);
@@ -1178,6 +1201,10 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             o->prop_values[o->count_props] = v;
             o->count_props++;
         }
+        if (s_in_fence && s_cap_atomic) {
+            o->props[o->count_props] = FK_PROP_IN_FENCE_FD;
+            o->prop_values[o->count_props++] = (uint64_t)-1;
+        }
     }
     pthread_mutex_unlock(&s_lock);
     return o;
@@ -1195,6 +1222,14 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
     int k = (int)id;
     plane_t* zp = NULL;
     (void)fd;
+    if (id == FK_PROP_IN_FENCE_FD) {
+        p = (drmModePropertyPtr)calloc(1, sizeof(*p));
+        if (p == NULL) return NULL;
+        p->prop_id = id;
+        p->flags = DRM_MODE_PROP_ATOMIC | DRM_MODE_PROP_SIGNED_RANGE;
+        snprintf(p->name, sizeof(p->name), "IN_FENCE_FD");
+        return p;
+    }
     if (id >= FK_PROP_CTM && id <= FK_PROP_OUT_FENCE_PTR) {
         static const char* const kCrtcNames[6] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE", "OUT_FENCE_PTR"};
         p = (drmModePropertyPtr)calloc(1, sizeof(*p));
@@ -1614,6 +1649,7 @@ static int item_cmp(const void* a, const void* b) {
 static const char* prop_name(uint32_t id) {
     static const char* const kCrtcNames[6] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE", "OUT_FENCE_PTR"};
     if (id >= FK_PROP_CTM && id <= FK_PROP_OUT_FENCE_PTR) return kCrtcNames[id - FK_PROP_CTM];
+    if (id == FK_PROP_IN_FENCE_FD) return "IN_FENCE_FD";
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return "zpos";
     if (id >= P_ROTATION_BASE && id < P_ROTATION_BASE + MAX_PLANES) return "rotation";
     if (id >= 1 && id < P_ZPOS) return kNames[id];

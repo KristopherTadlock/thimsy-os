@@ -375,6 +375,7 @@ static void test_turn(void) {
     /* Only on the session's ask, and only on a turned panel. */
     CHECK(tp_turn_degrees("1", 270) == 270 && tp_turn_degrees("1", 90) == 90 && tp_turn_degrees("1", 180) == 180,
           "THIMSY_TURN_COPY=1 turns by the panel's rotation");
+    CHECK(tp_turn_degrees("auto", 270) == 270 && tp_turn_degrees("auto", 0) == 0, "auto turns like 1");
     CHECK(tp_turn_degrees("1", 0) == 0 && tp_turn_degrees(NULL, 270) == 0 && tp_turn_degrees("0", 270) == 0 &&
               tp_turn_degrees("yes", 270) == 0 && tp_turn_degrees("1", 45) == 0,
           "no turn on a landscape panel, without the variable, or for anything but 1");
