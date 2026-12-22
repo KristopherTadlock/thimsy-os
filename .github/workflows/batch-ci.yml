@@ -1,0 +1,140 @@
+# SCRATCH, never merged: pull request 168's four pins (SeedlessDS, PanVK with Mesa 26.3, YabaSanshiro 2
+# build 8, Joey64) built together through linux/build.sh. ci/plan says which jobs run.
+name: Batch CI
+
+on:
+  push:
+    branches: [linux-batch-ci]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: batch-ci-${{ github.sha }}
+
+env:
+  THIMSY_GUARD_LOAD_MAX: "100"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      base: ${{ steps.p.outputs.base }}
+      base_run: ${{ steps.p.outputs.base_run }}
+      ccache_run: ${{ steps.p.outputs.ccache_run }}
+      programs: ${{ steps.p.outputs.programs }}
+      v82: ${{ steps.p.outputs.v82 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: cat ci/plan | tee -a "$GITHUB_OUTPUT"
+
+  base:
+    needs: plan
+    if: needs.plan.outputs.base == 'yes'
+    name: v8.0 toolchain, Mesa and the Vulkan loader
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - if: needs.plan.outputs.ccache_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ccache
+          path: /home/runner
+          run-id: ${{ needs.plan.outputs.ccache_run }}
+          github-token: ${{ github.token }}
+      - run: bash ci/unpack.sh ccache
+      - run: bash ci/build.sh thimsy_v8_0_release base
+        timeout-minutes: 325
+      - if: always()
+        run: bash ci/pack.sh ccache
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ccache
+          path: /home/runner/ccache.tar.zst
+          compression-level: 0
+          retention-days: 3
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-base
+          path: /home/runner/report
+          retention-days: 14
+      - run: bash ci/pack.sh tree
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tree
+          path: /home/runner/tree.tar.zst
+          compression-level: 0
+          retention-days: 3
+
+  programs:
+    needs: [plan, base]
+    if: "!cancelled() && needs.plan.outputs.programs == 'yes' && (needs.base.result == 'success' || needs.base.result == 'skipped')"
+    name: v8.0 SDL, session, SeedlessDS, YabaSanshiro 2 and Joey64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tree
+          path: /home/runner
+          run-id: ${{ needs.plan.outputs.base_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash ci/unpack.sh tree
+      - run: bash ci/build.sh thimsy_v8_0_release programs
+      - run: bash ci/check-config.sh thimsy_v8_0_release
+      - if: "!cancelled()"
+        run: bash ci/check.sh thimsy_v8_0_release programs
+      - if: "!cancelled()"
+        run: bash ci/build.sh thimsy_v8_0_release legal && bash ci/check-legal.sh thimsy_v8_0_release
+      - if: "!cancelled()"
+        name: The other tiers' configurations
+        run: bash ci/build.sh thimsy_v8_2_release config && bash ci/build.sh thimsy_v8_0 config && bash ci/build.sh thimsy_v8_2 config
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-programs
+          path: /home/runner/report
+          retention-days: 14
+
+  v82:
+    needs: [plan, base, programs]
+    if: "!cancelled() && needs.plan.outputs.v82 == 'yes' && (needs.programs.result == 'success' || needs.programs.result == 'skipped')"
+    name: v8.2 Mesa, the Vulkan loader and the SDLs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash ci/free-disk.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ccache
+          path: /home/runner
+          run-id: ${{ needs.plan.outputs.ccache_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash ci/unpack.sh ccache
+      - run: bash ci/build.sh thimsy_v8_2_release base gfx
+        timeout-minutes: 335
+      - run: bash ci/check-config.sh thimsy_v8_2_release
+      - run: bash ci/check.sh thimsy_v8_2_release gfx
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-v82
+          path: /home/runner/report
+          retention-days: 14

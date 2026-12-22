@@ -1,0 +1,5 @@
+base=yes
+base_run=
+ccache_run=
+programs=yes
+v82=yes

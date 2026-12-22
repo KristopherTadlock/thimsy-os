@@ -1,0 +1,4 @@
+toolchain
+mesa3d-source
+libthimsy-plane mesa3d
+vulkan-loader host-erofs-utils
