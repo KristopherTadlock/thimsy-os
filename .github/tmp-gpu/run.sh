@@ -9,8 +9,9 @@ export VK_LOADER_DEBUG=${VK_LOADER_DEBUG:-error}; vulkaninfo --summary 2>&1 | he
 bad=0
 t() { # name, expected line, then env and command
   local n=$1 want=$2; shift 2; echo "::group::$n"
-  timeout 120 env "$@" > /tmp/o 2>&1; local rc=$?; cat /tmp/o; echo "exit $rc"; echo "::endgroup::"
-  if grep -qE "$want" /tmp/o; then echo "PASS $n: $(grep -E 'NO |RESULT' /tmp/o | tr '\n' ' ')"; else echo "FAIL $n (wanted $want): $(tail -3 /tmp/o | tr '\n' ' ')"; bad=1; fi
+  timeout 120 env "$@" > /tmp/o 2>&1; local rc=$?; cat /tmp/o
+  if [ $rc -ge 128 ]; then bad=1; timeout 200 env "${@:1:$(($#-2))}" gdb -q -batch -ex run -ex bt -ex 'info locals' --args "${@: -2}" 2>&1 | tail -45; fi; echo "exit $rc"; echo "::endgroup::"
+  if [ $rc -lt 128 ] && grep -qE "$want" /tmp/o; then echo "PASS $n: $(grep -E 'NO |RESULT' /tmp/o | tr '\n' ' ')"; else echo "FAIL $n (wanted $want): $(tail -3 /tmp/o | tr '\n' ' ')"; bad=1; fi
 }
 for v in 2 3; do P=/opt/t/probe$v
   t "SDL$v GLES alone" 'RESULT vulkan=0 gles=0' PROBE_ORDER=g $P 20

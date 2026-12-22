@@ -7,7 +7,7 @@ V=$(apt-cache show llvm-dev | sed -n 's/^Version: 1:\([0-9]*\).*/\1/p' | sort -n
 echo "LLVM $V, $CLC"
 apt-get -qq install -y --no-install-recommends build-essential cmake ninja-build meson pkg-config git curl xz-utils ca-certificates \
   python3 python3-mako python3-yaml python3-packaging bison flex zlib1g-dev libexpat1-dev libdrm-dev libelf-dev libzstd-dev \
-  llvm-dev libclang-dev libclang-cpp-dev clang $CLC libllvmspirvlib-$V-dev spirv-tools glslang-tools libudev-dev libvulkan-dev vulkan-tools \
+  llvm-dev libclang-dev libclang-cpp-dev clang $CLC libllvmspirvlib-$V-dev spirv-tools glslang-tools libudev-dev libvulkan-dev vulkan-tools gdb \
   >/dev/null || { apt-cache search libclc; apt-cache search LLVMSPIRV; apt-cache policy llvm-dev; exit 1; }
 gcc --version | head -1; pkg-config --modversion libdrm; meson --version
 R=/src; mkdir -p /w /opt/t; cd /w
@@ -30,7 +30,7 @@ x='   .EXT_debug_utils                          = true,\n#ifdef LVP_USE_WSI_PLAT
 assert t.count(x)==1; t=t.replace(x,x+'   .KHR_get_display_properties2 = true, .KHR_display = true, .EXT_acquire_drm_display = true, .EXT_direct_mode_display = true,\n')
 open(p,'w').write(t)
 PY
-meson setup b --prefix=/opt/t --libdir=lib -Dbuildtype=release -Dplatforms= -Dglx=disabled -Degl=enabled -Dgbm=enabled \
+meson setup b --prefix=/opt/t --libdir=lib -Dbuildtype=debugoptimized -Dplatforms= -Dglx=disabled -Degl=enabled -Dgbm=enabled \
   -Dgles1=enabled -Dgles2=enabled -Dopengl=true -Dgallium-drivers=panfrost,llvmpipe,softpipe -Dvulkan-drivers=panfrost,swrast \
   -Dvulkan-manifest-per-architecture=true -Dgallium-vc4-neon=disabled -Dmicrosoft-clc=disabled -Dllvm=enabled -Dshared-llvm=enabled -Dvideo-codecs= -Dlibunwind=disabled -Dvalgrind=disabled
 ninja -C b install >/tmp/mesa.log 2>&1 || { tail -60 /tmp/mesa.log; exit 1; }
@@ -56,5 +56,5 @@ for v in 2 3; do
   ninja -C b${v}ON install >/dev/null
   nm -C b${v}ON/libSDL$v*.so | grep -c KMSDRM_Thimsy_Vulkan
 done
-gcc -Wall -o /opt/t/probe2 $R/.github/tmp-gpu/probe.c -I/opt/t/include -L/opt/t/lib -lSDL2 -Wl,-rpath,/opt/t/lib
-gcc -Wall -DUSE_SDL3 -o /opt/t/probe3 $R/.github/tmp-gpu/probe.c -I/opt/t/include -L/opt/t/lib -lSDL3 -Wl,-rpath,/opt/t/lib
+gcc -g -Wall -o /opt/t/probe2 $R/.github/tmp-gpu/probe.c -I/opt/t/include -L/opt/t/lib -lSDL2 -Wl,-rpath,/opt/t/lib
+gcc -g -Wall -DUSE_SDL3 -o /opt/t/probe3 $R/.github/tmp-gpu/probe.c -I/opt/t/include -L/opt/t/lib -lSDL3 -Wl,-rpath,/opt/t/lib

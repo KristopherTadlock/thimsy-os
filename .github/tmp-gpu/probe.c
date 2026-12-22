@@ -45,13 +45,13 @@ static int present(VkInstance inst, PFN_vkGetInstanceProcAddr gipa, VkSurfaceKHR
     vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surf, &nf, fmt);
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, 0, 0, 0, 1, &prio };
     VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qi, 0, 0, 1, ext, 0 };
-    CK(vkCreateDevice(gpu, &di, 0, &dev)); vkGetDeviceQueue(dev, 0, 0, &q);
+    SAY("%s", "next: vkCreateDevice"); CK(vkCreateDevice(gpu, &di, 0, &dev)); vkGetDeviceQueue(dev, 0, 0, &q);
     VkSwapchainCreateInfoKHR si = { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
     si.surface = surf; si.minImageCount = caps.minImageCount < 3 ? 3 : caps.minImageCount; si.imageFormat = fmt[0].format; si.imageColorSpace = fmt[0].colorSpace;
     si.imageExtent = caps.currentExtent; si.imageArrayLayers = 1; si.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     si.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; si.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     si.presentMode = VK_PRESENT_MODE_FIFO_KHR; si.clipped = 1;
-    CK(vkCreateSwapchainKHR(dev, &si, 0, &sc));
+    SAY("%s", "next: vkCreateSwapchainKHR"); CK(vkCreateSwapchainKHR(dev, &si, 0, &sc));
     vkGetSwapchainImagesKHR(dev, sc, &ni, img); SAY("swapchain: %u images, format %d", ni, si.imageFormat);
     VkCommandPoolCreateInfo pi = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, 0 };
     CK(vkCreateCommandPool(dev, &pi, 0, &pool));
