@@ -265,6 +265,8 @@ class CommittedRecipes(unittest.TestCase):
                         ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_truetype.h"),
                         ("Apache-2.0 (Roboto fonts)", "thimsy-tools/linux/Roboto-LICENSE.txt"),
                         ("MIT or public domain (JsonCpp)", "yabause/src/json/json-forwards.h"),
+                        ("Zlib (base64.h)", "yabause/src/base64.h"),
+                        ("public domain or MIT-0 (dr_flac, in libchdr)", "libchdr-src/include/dr_libs/dr_flac.h"),
                         ("MIT (crt-hyllian, NewPixie shaders)", "yabause/src/crt/README.md"),
                         ("BSD-3-Clause (FXAA shader)", "yabause/src/shaders/FXAA_DefaultES.h"),
                         ("(profile.c)", "yabause/src/profile.h")):

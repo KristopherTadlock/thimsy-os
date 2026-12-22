@@ -28,7 +28,7 @@ YABASANSHIRO2_SOURCE = yabasanshiro-src-$(YABASANSHIRO2_VERSION).tar.gz
 YABASANSHIRO2_SITE = https://d1t36rsydvwkyk.cloudfront.net
 # libchdr is linked in (below), with the lzma, zlib and zstd copies it
 # vendors under deps/; their licence texts are in the libchdr-src tree
-# the hook unpacks. The rest is third-party code in the project's own
+# the hook unpacks, with dr_flac's at the end of its header. The rest is third-party code in the project's own
 # yabause/src that this build compiles in, read in the 1.20.55 tarball
 # (CU-YABA8-LINUX-4). It has no licence files of its own, so the files
 # named are the sources that carry the notices: Musashi's readme,
@@ -38,13 +38,15 @@ YABASANSHIRO2_SITE = https://d1t36rsydvwkyk.cloudfront.net
 # extra-downloads.hash.
 YABASANSHIRO2_LICENSE = GPL-2.0+ (YabaSanshiro 2, the Thimsy fork and Linux frontend), \
 	BSD-3-Clause (libchdr), BSD-3-Clause (zstd, in libchdr), Zlib (zlib, in libchdr), public domain (LZMA SDK, in libchdr), \
+	public domain or MIT-0 (dr_flac, in libchdr), \
 	MIT (Musashi), Zlib (NanoVG, fontstash), public domain (stb_image, stb_truetype, in NanoVG), \
-	Apache-2.0 (Roboto fonts), MIT or public domain (JsonCpp), \
+	Apache-2.0 (Roboto fonts), MIT or public domain (JsonCpp), Zlib (base64.h), \
 	MIT (crt-hyllian, NewPixie shaders), public domain (crt-lottes shader), BSD-3-Clause (FXAA shader), \
 	public domain (SH-2 disassembler and assembler), free to use and redistribute (profile.c)
 YABASANSHIRO2_LICENSE_FILES = LICENSE yabause/COPYING.txt \
 	libchdr-src/LICENSE.txt libchdr-src/deps/lzma-24.05/LICENSE \
 	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE \
+	libchdr-src/include/dr_libs/dr_flac.h yabause/src/base64.h \
 	yabause/src/musashi/readme.txt yabause/src/nanovg/nanovg.h \
 	yabause/src/nanovg/fontstash.h yabause/src/nanovg/stb_image.h \
 	yabause/src/nanovg/stb_truetype.h thimsy-tools/linux/Roboto-LICENSE.txt \
