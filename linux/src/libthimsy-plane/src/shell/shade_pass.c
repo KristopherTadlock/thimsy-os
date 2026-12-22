@@ -782,7 +782,9 @@ static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_sc
         offsets[0] = gbm_bo_get_offset(s->bo, 0);
         modifier = gbm_bo_get_modifier(s->bo);
         has_mod = (game->has_modifier || count > 0) && modifier != DRM_FORMAT_MOD_INVALID;
-        fds[0] = gbm_bo_get_fd(s->bo);
+        /* Exported for writing too, which GBM's own export leaves out on a software driver: that one maps it. */
+        if (drmPrimeHandleToFD(foreign ? s_own_card : fd, handles[0], DRM_CLOEXEC | DRM_RDWR, &fds[0]) != 0)
+            fds[0] = gbm_bo_get_fd(s->bo);
         if (foreign && (fds[0] < 0 || drmPrimeFDToHandle(fd, fds[0], &handles[0]) != 0)) {
             foreign = 0; /* no handle of fd's was made */
             goto fail;
