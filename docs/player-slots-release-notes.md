@@ -1,8 +1,10 @@
 # Player slots: release notes (draft)
 
 Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
-that ships player slots; trim to the release's format. **Not shipped yet**
-(padmerge56, PR #145): written; the patch applies cleanly to BASE (`git apply --cached`) and the host tests pass, but nothing has been compiled against AOSP and nothing has run on a device. Do not publish until a build and a device pass verify it.
+that ships player slots; trim to the release's format. **First built in private test 57**
+(padmerge56, PR #145): the whole system compiles and the host tests pass,
+but nothing has run on a device yet. Do not publish until a device pass
+verifies it.
 
 ## Controllers now have players
 
