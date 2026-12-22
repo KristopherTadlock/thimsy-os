@@ -3522,19 +3522,40 @@ By Claude (autonomous; for owner audit). A review of the W40 pull requests as on
 - **CU-GROUP-W40-9, tests that never ran, run.** `NanoEsdeSystemName_test` needed libziparchive for two of its cases and was skipped whole in CI; those two are `NanoEsdeSystemArt_test` now, and `include_census.py` also reads the test helpers (`nano_test_*.h`) a test includes when it works out what it needs. The scenario of slang design test 12.8 is written, with `boot.shader_bundles` in the runner because the host has no shader compiler.
 - android-surface: `NanoMenuPS3Menu.cpp`, `NanoMenu.h`, `NanoMenu.cpp` and `shade/` (review: the same files, contents and order as before; new on Android are the preset watch, one property read each half second, and the load it does when the preset changed elsewhere), `NanoCanvasTurn.h`, `NanoMenuDrm`, `NanoMenuEffects.cpp`, `NanoMenuShaders.cpp`, `NanoMenuInput.cpp`, `NanoTouchMount.h` (review: no home turn on the firmware, where every matrix, touch and effect result is unchanged), `NanoLocaleCode.h`, `NanoMenuStrings.cpp`, `NanoRescueText` (review: the same language for every tag, but Traditional Chinese for `zh-MO` and `zh-Hant`), `NanoMenuOverlay.cpp`, `NanoMenuPS3EmuCatalog.cpp`, `NanoMenuXmb.cpp`, `NanoRomSeed.cpp`, `NanoM64Library.cpp`, the `StorageNames` seam (review: the same three names of internal storage), `platform/seams/OverlayLayer.h` (review: a new field, 0 on the firmware). Flagged for cherry-pick to nano-144 after the AOSP job.
 
-## CU-DRASTIC-REMOVE (2026-12-22): the DraStic wrapper is removed, not stubbed
+## CU-DRASTIC-REMOVE (2026-12-22): nothing in the product handles DraStic
 
-- **Owner decision:** DraStic will no longer ship, and shared code is refactored so the notion of a
-  DraStic wrapper is gone: the in-process runner/GPU/settings/JNI shim, the park session, the
-  Quick Resume DS preview, the folder rows and their emulator-definition `folders` schema, and the
-  vendored rcheevos only that player linked are deleted; generic capability (a native game's focus,
-  pause and rescue) stays under generic names.
-- **Kept:** a DraStic the user installs or supplies is an ordinary emulator app/definition
-  (hotkey profile, BIOS slot, button-map readers for its own prefs/config, SD-move group). The
-  image-stripping migration in `mods/15-update-apps.sh` stays, and a stale `qr_core="drastic"`
-  prime is cleared at boot. DS defaults are WatermelonDS on Android and SeedlessDS/melonDS on Linux.
-- **Follow-up owed:** the AOSP patch sections outside the Nano block (`frameworks/base/cmds/drastic-nano`,
-  the DrasticSf host, its rc triggers, sepolicy and the framework `populate_drastic` handler) still
-  reference the removed filegroups; deleting them is a companion nano-144/AOSP change, and the
-  Android build is not verified until it lands. Existing wrapper data (`/sdcard/drastic-nano`,
-  `/data/system/drastic-nano`, the nano cache) is left on the device, orphaned.
+- **Owner decision:** "There is a lot of code wrapping around a drastic core that doesn't apply because
+  we won't ship drastic. WE can clean up the code a lot by removing the special handling." Asked whether
+  that includes the support for a copy the user installs, the owner said to start.
+- **What goes, on both builds:** the in-process player (runner, GPU, settings, JNI shim, its vendored
+  rcheevos), its session in the display, the overlay, the pause, the rescue, the launch guard and the
+  player slots, the Quick Resume DS preview, the folder rows, and for the app: the hotkey profile, the
+  Button Map readers, the BIOS slot, the settings sync, the Move Emulator Files part, the player limit,
+  the storage grant with its MediaProvider exemption, and the ESC save before a close or a shutdown. In
+  the framework patches the checks on its session go, `nano_cache.sh`, init.rc and the policy lose their
+  parts for it, and the build files of `cmds/drastic-nano` and `packages/apps/DrasticSf` are deleted, so
+  neither is built (their other upstream sources stay in the base tree, unbuilt).
+- **A DraStic the user installs is an ordinary app.** It starts from Applications or as a system's
+  emulator, Back held stops it as any app, and it saves by its own means. A saved system that names
+  `com.dsemu.drastic` keeps it; where it is not installed, the launch does what it does for any missing
+  emulator (OA-38's default where it applies, else "emulator not installed"). DS games run in
+  WatermelonDS by default on Android and SeedlessDS on Linux.
+- **What stays:** `mods/15-update-apps.sh` takes it out of the base image. One start of the home clears an
+  older image's state: a Quick Resume primed for that player, and the performance mode a DS game had
+  parked. DraStic's rows in Daijishou's and ES-DE's own lists stay, as in the published files, so a user
+  who installs it can pick it *(an owner question: keep or drop the rows)*. The generic parts with a real
+  user stay under generic names: a native game's focus, pause and rescue (Linux), `NanoDsLayout`
+  (WatermelonDS, SeedlessDS), and `GammaEqDsp.h`, whose only user is now Linux's thimsy-eq.
+  `tests/unit/test_no_drastic.py` keeps the rest out.
+- **User data is not touched.** It stays where it was: on Android `drastic-nano` on internal storage, or
+  the folder in `persist.gammaos.drastic.data_dir` (saves, states, cheats), the app's own data, the card's
+  `emulator_config/drastic` and `emulator_config/drastic-nano`, `/data/system/drastic-nano`, and the old
+  caches `/data/system/nano_cache/drastic` and `/data/system/nano_drastic_*.txt` *(an owner question: may
+  the caches be deleted once)*; on Linux `/storage/.config/drastic`, which the first boot no longer makes
+  or gives to nano.
+- **What a user of DraStic loses:** Nano no longer syncs its settings to the card or points it at the
+  folder again when the card gets a new id: where Move Emulator Files had moved the folder, the user picks
+  it again in DraStic. The 128 KB and 512 KB DS firmware files left the BIOS list with it.
+- **Proof:** the host tests and scenarios. The changed framework sections were checked against the pinned
+  base files with `git apply --check`. No AOSP build and no device run: the Soong graph without the two
+  modules and the policy without their labels are proven by the next AOSP build.

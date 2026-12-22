@@ -67,7 +67,7 @@ TEST(MoveGate, EveryEmulatorIsKnown) {
                             "com.seedlessds.app", "me.magnum.melondualds"})
         EXPECT_TRUE(isEmulatorPkg(pkg)) << pkg;
     EXPECT_FALSE(isEmulatorPkg(kSettings));
-    EXPECT_FALSE(isEmulatorPkg("com.dsemu.drastic"));   // no emulator of the image: Nano moves nothing of it
+    EXPECT_FALSE(isEmulatorPkg("org.example.ds"));   // no emulator of the image: Nano moves nothing of it
     EXPECT_FALSE(isEmulatorPkg(""));
 }
 

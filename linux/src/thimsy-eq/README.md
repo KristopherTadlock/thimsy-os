@@ -2,8 +2,9 @@
 
 Settings > EQ on Android runs GammaEQ: a parametric EQ, a crystalizer, a bass limiter, a mid
 protector and a stereo widener, tuned for the handheld's speaker. AudioFlinger runs the chain on
-its normal mixer (`nano/GammaEqDsp.h` is the same chain for an emulator's own sink). On Linux there is no AudioFlinger: thimsy-eq is the chain as an alsa-lib
-plugin, `libasound_module_pcm_thimsyeq.so` ("type thimsyeq"), in "default" for every program the
+its normal mixer. On Linux there is no AudioFlinger: thimsy-eq is the same chain
+(`nano/GammaEqDsp.h`) as an alsa-lib plugin, `libasound_module_pcm_thimsyeq.so`
+("type thimsyeq"), in "default" for every program the
 session starts (FEATURE-GAPS S-15; `docs/linux/DECISIONS.md` CU-EQ).
 
 Written, not compiled (OA-36). Apache-2.0, as Nano: it compiles `nano/GammaEqDsp.h`. It links
@@ -48,7 +49,7 @@ No key or file is read on the audio thread, and nothing runs per video frame. Wi
 
 ## The gate (src/EqGate.h)
 
-Android's rule, as the AAudio sink applies it:
+Android's rule, with the headphone jack checked beside the route:
 
 ```
 on = enable && (force || !speakerOnly || (speakerRouted && !headphones))

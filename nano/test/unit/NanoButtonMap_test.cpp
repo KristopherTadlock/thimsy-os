@@ -697,7 +697,7 @@ TEST(ButtonMapContext, OverAnApp) {
     EXPECT_EQ(Context::kNone, resolveContext(over(""), catalog()).kind);
     EXPECT_EQ("watermelonds", resolveContext(over("me.magnum.melondualds"), catalog()).emulator);
     // An app the user installed that no hotkey profile names has no map of its own.
-    EXPECT_EQ(Context::kNone, resolveContext(over("com.dsemu.drastic"), catalog()).kind);
+    EXPECT_EQ(Context::kNone, resolveContext(over("org.example.ds"), catalog()).kind);
     in = over("org.mozilla.firefox");
     in.browserPkgs = "org.mozilla.*, com.brave.browser";
     EXPECT_EQ(Context::kBrowser, resolveContext(in, catalog()).kind);

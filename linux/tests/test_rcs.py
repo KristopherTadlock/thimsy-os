@@ -969,7 +969,7 @@ class TestS00Base(WorldCase):
 
     # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
-    GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
+    GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm",
                   "/storage/.config/flycast", "/storage/.config/mupen64plus", "/storage/.config/yabasanshiro2",
                   "/storage/.config/seedlessds",
                   "/storage/.local", "/storage/.cache", "/storage/ports"]
@@ -1041,7 +1041,7 @@ class TestS00Base(WorldCase):
         cfg = self.w.root / "storage/.config/thimsy"
         for d in self.GAME_TREES:
             shutil.rmtree(str(self.w.root / d.lstrip("/")))
-        self.w.write("storage/.config/drastic/config/drastic.cfg", "roots\n")
+        self.w.write("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini", "roots\n")
         (cfg / ".tree-v3").unlink()
         (cfg / ".tree-v1").write_text("", encoding="utf-8")
         (cfg / ".owner").write_text("2\n", encoding="utf-8")
@@ -1052,7 +1052,7 @@ class TestS00Base(WorldCase):
         for d in self.GAME_TREES:
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
             self.assertIn(d, owned)
-        self.assertEqual(self.w.read("storage/.config/drastic/config/drastic.cfg"), "roots\n")
+        self.assertEqual(self.w.read("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"), "roots\n")
         self.assertTrue((cfg / ".tree-v3").exists())
         self.assertFalse((cfg / ".tree-v1").exists())
         self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
@@ -1462,7 +1462,7 @@ class TestS00Base(WorldCase):
                   "ssh", "home/root/.ssh"):
             self.assertTrue((cfg / d).is_dir(), d)
         for d in ("storage/emulated/0/Android", "storage/.config/retroarch", "storage/thimsy",
-                  "storage/.config/ppsspp", "storage/.config/scummvm", "storage/.config/drastic",
+                  "storage/.config/ppsspp", "storage/.config/scummvm",
                   "storage/.config/flycast", "storage/.config/mupen64plus",
                   "storage/.config/yabasanshiro2",
                   "storage/.local/share", "storage/.cache", "storage/ports"):

@@ -319,7 +319,7 @@ drive is another partition and is kept (OQ-RESET, OA-83;
 /storage/thimsy/        the card's thimsy/ folder (install.json)
 /storage/emulated/0/Android/   looked at on every boot: Nano starts no game without it
 /storage/self/primary -> /storage/emulated/0
-/storage/.config/ppsspp/ scummvm/ drastic/ flycast/ mupen64plus/
+/storage/.config/ppsspp/ scummvm/ flycast/ mupen64plus/
                         yabasanshiro2/ seedlessds/
                         the standalone emulators' config homes
 /storage/.local/share/  XDG's data home (Flycast's BIOS and VMUs, saves)

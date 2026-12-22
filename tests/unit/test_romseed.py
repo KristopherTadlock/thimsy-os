@@ -43,7 +43,7 @@ class RomSeedTriggers(util.TestCase):
         self.assertRegex(auto_add, r"buildPs3Cats\(\);\n(?:    //[^\n]*\n)*    romSeedFollow\(\);\n\n    if \(mBulkAddQuiet && added == 0")
         self.assertIn("    hakuxFoldersFollow();\n    romSeedFollow();\n    esdeStoreSaveSystems();",
                       function_body(xmb, "void NanoMenu::saveSystemsConfig(bool quiet) {"))
-        self.assertIn("        hakuxFoldersFollow();\n        romSeedFollow();\n", menu)
+        self.assertIn("\n    hakuxFoldersFollow();\n    romSeedFollow();\n", menu)   # the home's start
         # At the overlay's return to the home (malisx2up53 added its own follower beside them).
         self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
                       "                romSeedFollow();\n", menu)

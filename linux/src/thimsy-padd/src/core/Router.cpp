@@ -1282,7 +1282,7 @@ void Router::runActions() {
                     break;
                 case ChordAction::Kind::Menu:
                     // No Nano menu over this game: the profile's own "menu" action (RetroArch's
-                    // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
+                    // MENU_TOGGLE, a standalone's menu key; overlay.md 4.5), run here, not left as a request.
                     hot_.run("menu", now_, &hotOut_);
                     break;
                 case ChordAction::Kind::GoHome:

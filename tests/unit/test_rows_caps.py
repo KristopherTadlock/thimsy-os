@@ -114,7 +114,7 @@ class RowGates(util.TestCase):
         system = read(SYSTEM)
         self.assertEqual(system.count('if (resumePower && menurows::quickResumeOn(\n'
                                       '                property_get_bool("persist.gammaos.nano.quick_resume", true), '
-                                      'mRowCaps)) {'), 2)
+                                      'mRowCaps)) {'), 1)
         self.assertNotIn('resumePower &&\n            property_get_bool("persist.gammaos.nano.quick_resume"',
                          system)
 

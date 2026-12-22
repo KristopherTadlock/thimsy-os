@@ -11132,7 +11132,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
 };
 
 // The choices a row's dialog offers: the L3 + R3 combo only where the built-in controller has
-// stick clicks, and Screen Orientation's Auto only with an accelerometer (settingrows::listOptionsShown, as the Settings tree's; W40-D4b).
+// stick clicks, and Screen Orientation's Auto only with an accelerometer
+// (settingrows::listOptionsShown, as the Settings tree's; W40-D4b).
 static std::string ps3BindingOptions(const Ps3SettingBinding* b) {
     if (b->options == kHotkeyCombos && !devkeys::current().stickClicks) return kHotkeyCombosNoSticks;
     if (b->key != nullptr && strcmp(b->key, settingrows::kScreenOrientationKey) == 0) {

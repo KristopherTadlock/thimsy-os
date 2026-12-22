@@ -851,6 +851,8 @@
   },
   "NanoMenuDrmBuffers.cpp": {
    "includes": [
+    "android:cutils/native_handle.h",
+    "android:vndk/hardware_buffer.h",
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
     "lib:gles:GLES2/gl2.h",
@@ -863,9 +865,7 @@
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
     "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/android/hardware_buffer.h",
-    "stub:compat/stubs/include/cutils/native_handle.h",
-    "stub:compat/stubs/include/vndk/hardware_buffer.h"
+    "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
   "NanoMenuDrmBuffers.h": {
@@ -7395,6 +7395,10 @@
     "gammaos-nano"
    ],
    "needs": {
+    "android": [
+     "cutils/native_handle.h",
+     "vndk/hardware_buffer.h"
+    ],
     "lib:egl": [
      "EGL/egl.h",
      "EGL/eglext.h"
@@ -7409,9 +7413,7 @@
      "drm_mode.h"
     ],
     "stub": [
-     "android/hardware_buffer.h",
-     "cutils/native_handle.h",
-     "vndk/hardware_buffer.h"
+     "android/hardware_buffer.h"
     ]
    }
   },

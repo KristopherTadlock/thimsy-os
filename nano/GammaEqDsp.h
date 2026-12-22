@@ -1,11 +1,11 @@
-// GammaEQ processing for an emulator's AAudio sink.
+// The GammaEQ chain as a header, for the Linux build's thimsy-eq (linux/src/thimsy-eq), its only user.
 //
 // The chain below is a verbatim copy of the GammaEQ modules in
 // frameworks/av/services/audioflinger/Threads.cpp (speaker PEQ, low band protector, mid
 // protector, CrystalizerLite, StereoWidenerHB, their property reloads and the global gains).
-// AudioFlinger applies them on its normal mixer write; an AAudio MMAP stream never passes
-// through that mixer, so the sink applies the same chain itself, in the same order and at
-// the same 48 kHz, driven by the same persist.sys.spk.* / persist.sys.gammaeq.* properties.
+// AudioFlinger applies them on its normal mixer write; Linux has no AudioFlinger, so thimsy-eq
+// applies the same chain itself, in the same order and at the same 48 kHz, driven by the same
+// persist.sys.spk.* / persist.sys.gammaeq.* properties.
 // Keep the two copies identical: a change to the AudioFlinger chain belongs here too.
 #pragma once
 #include <cutils/properties.h>

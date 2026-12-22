@@ -304,7 +304,7 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         for field in ("VERSION", "SITE", "LICENSE", "LICENSE_FILES"):
             if not recipe.vars.get("%s_%s" % (prefix, field)):
                 if field == "LICENSE_FILES" and recipe.vars.get(prefix + "_REDISTRIBUTE") == "NO":
-                    # A closed binary legal-info does not redistribute (drastic, CU-EMU-DEFS): its
+                    # A closed binary legal-info does not redistribute: its
                     # licence file is named once its archive has been looked at. A name for a
                     # file the archive lacks would stop --publish's legal-info, so until then the
                     # variable is left out and the package is pending, not wrong.

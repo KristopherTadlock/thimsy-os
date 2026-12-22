@@ -81,13 +81,13 @@ TEST(MissRecord, APortWithNoRomUsesItsLastArgument) {
 
 TEST(MissRecord, OtherGamesAreKeyedByDefinitionAndRom) {
     LaunchInfo l;
-    l.definition = "drastic";
+    l.definition = "seedlessds";
     l.rom = "/storage/roms/nds/Pokémon (Europe).nds";
     const std::string key = missKey(l);
-    EXPECT_EQ(key.compare(0, kMissPrefix.size() + 8, kMissPrefix + "drastic."), 0) << key;
+    EXPECT_EQ(key.compare(0, kMissPrefix.size() + 11, kMissPrefix + "seedlessds."), 0) << key;
     EXPECT_TRUE(thimsy::isValidKey(key)) << key;
     l.rom.clear();
-    EXPECT_EQ(missKey(l), kMissPrefix + "drastic");
+    EXPECT_EQ(missKey(l), kMissPrefix + "seedlessds");
     l.definition.clear();
     EXPECT_EQ(missKey(l), "");
 }

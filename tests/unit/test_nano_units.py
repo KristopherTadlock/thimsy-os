@@ -2247,7 +2247,6 @@ class MoveGateWiring(util.TestCase):
         pkgs |= set(re.findall(r'\{"[a-z0-9]+", "([a-z0-9_]+(?:\.[a-z0-9_]+)+)"', items))
         self.assertGreaterEqual(len(pkgs), 13)
         self.assertEqual(sorted(pkgs - known), [])
-        self.assertNotIn("com.gammaos.drasticsf", known)   # the removed DS wrapper's host
 
     def test_the_wait_shows_the_move(self):
         """A launch that hits the look after a game's move shows its progress (the copy modal, Circle

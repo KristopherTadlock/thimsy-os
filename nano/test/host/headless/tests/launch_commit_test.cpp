@@ -175,7 +175,7 @@ TEST_F(LaunchCommit, GameWithoutACore) {
 // between them (xmb_return_*, app_drawn), which stay at the site.
 TEST_F(LaunchCommit, QuickResumeHandOffAroundTheSitesOtherWrites) {
     commitLaunch(LaunchTuple()
-            .app("com.dsemu.drastic")
+            .app("org.ppsspp.ppsspp")
             .intent("file")
             .rom("")
             .core(""));
@@ -189,7 +189,7 @@ TEST_F(LaunchCommit, QuickResumeHandOffAroundTheSitesOtherWrites) {
             .handoffFired("1")
             .pendingExit("0")
             .doLaunch("1"));
-    EXPECT_EQ(take(), "launch_app=com.dsemu.drastic\n"
+    EXPECT_EQ(take(), "launch_app=org.ppsspp.ppsspp\n"
                       "launch_intent=file\n"
                       "launch_rom=\n"
                       "launch_core=\n"

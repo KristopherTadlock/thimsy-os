@@ -28,7 +28,7 @@ BOOT_SEQUENCE = os.path.join(ROOT, "nano", "NanoBootSequence.cpp")
 
 # sha256 of nano/main.cpp from firmwareBootSteps() to the end (main() included), whitespace collapsed,
 # when main_linux.cpp's list was last checked.
-MAIN_FINGERPRINT = "f35dd62dcb945e4781eb61679a056844c428abd53ff17f38e2ed0fa2217dae7a"
+MAIN_FINGERPRINT = "e0aceb68beeb438b40d603e2c27246ac94666a5d57f0c39da36a2cc7f73c3937"
 
 
 def fingerprint(text: str) -> str:
@@ -94,7 +94,7 @@ class MainCpp(unittest.TestCase):
         self.assertEqual(main.count("nanoBootSequence("), 1)
         # The moved steps are gone from main(); the overlay instance keeps its own.
         tail = main[main.index("gEarlyDrmFd = fd;"):]
-        for gone in ("setpriority(", "drm_active", "new NanoMenu()", "startThreadPool()", "drasticNano"):
+        for gone in ("setpriority(", "drm_active", "new NanoMenu()", "startThreadPool()"):
             self.assertNotIn(gone, tail)
 
     def test_firmware_steps(self):

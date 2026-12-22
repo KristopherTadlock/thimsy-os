@@ -178,7 +178,7 @@ These rows follow `HOTKEYS.md` and PhoneWindowManager. `overlay.md` 5.2 has the 
 | P-54 | Nano's home reads every pad | Every `/dev/input/event*`, raw, without a grab | The same (`NanoMenuInput.cpp`:76-88; `InputPolicy.h`:15-21) | The same | Nano now finds mirrors where the originals were. No change, apart from P-10 |
 | P-55 | Nano's own chords on the home (Start + Select, function + Select, function + Start, the button map) | `NanoMenuInput.cpp`:3107-3130, 4048-4056 | The same code | Unchanged | padd withholds nothing on the home (P-26) |
 | P-56 | RetroArch's pads | Android pads, with input_player1 binds swapped to positions (`mods/10-update-emulators.sh`:186-208) | udev joypad driver; no autoconfig ships and no binds are set. *Since LAUNCH-NANO (written, uncompiled): the append config names Thimsy Gamepad's profile and the shipped udev set, and pins the ports (11.3 items 1 and 2)* | Thimsy Gamepad and every mirror mapped by position | Autoconfig for Thimsy Gamepad, plus the udev autoconfig set for common pads, which match mirrors by name and vid:pid *(guess: check C-1)*. Player reservations (4.7) |
-| P-57 | SDL standalones (DraStic, PPSSPP, ScummVM, ports) | Android apps with provisioned controls | SDL's evdev joystick with its built-in mapping list; nothing for Thimsy Gamepad | Mapped by position | `SDL_GAMECONTROLLERCONFIG_FILE` points at a file with the Thimsy Gamepad line. Mirrors use SDL's built-in mappings, which are by GUID (C-1) |
+| P-57 | SDL standalones (SeedlessDS, PPSSPP, ScummVM, ports) | Android apps with provisioned controls | SDL's evdev joystick with its built-in mapping list; nothing for Thimsy Gamepad | Mapped by position | `SDL_GAMECONTROLLERCONFIG_FILE` points at a file with the Thimsy Gamepad line. Mirrors use SDL's built-in mappings, which are by GUID (C-1) |
 | P-58 | Hotkey binds provisioned in each emulator | NanoHotkeys at launch and when the overlay is raised | None | The same | NanoHotkeys with Linux paths (`overlay.md` 5.2) |
 | P-59 | A docked device asleep wakes on any pad's button or hat | `DockWake.h` (P43:189814) | Built (W40-D7d, CU-W40-D7-4, CU-SESSION-ROWS-2): docked on outside power a sleep is the session's doze; padd asks `wake` under a game, and at the home too except while Nano's own sleep loop holds the screen off (`sys.gammaos.nano.screenoff` is `1`), which wakes on the button itself | Q9 answered | Not run on a device. A suspended device (undocked or on battery) is not woken by a pad: nano-144 does nothing there either |
 
@@ -872,7 +872,6 @@ Built and tested in the cloud on `step/w40-d5b-padd-actions`; not run on a devic
     - `ThimsyHotkeyController.java` 64-302;
     - InputDispatcher.cpp 102-139, 1197-1326, 4631-4819;
     - gammapad `InputTransformer.cpp` 270-272, `GamepadManager.cpp` 1056-1089, `VirtualGamepad` (P43:190956-190975), `RumbleRoute.h` 45-109, `DockWake.h` (P43:189814), `InstanceLock.h` (P43:190682), and `gammapad/test/InputTransformer_test.cpp` (P43:191220);
-    - drastic-nano `InputMap.cpp` 134-136, 540-541, 588-658, 780-783, 842-900, 960-968;
   - `HOTKEYS.md` (21-36, 81-111, 206-241, 257-295, 379-420);
   - `README.md` (110-152, 583-599);
   - `OWNER_DECISIONS_43.md` (490-524);

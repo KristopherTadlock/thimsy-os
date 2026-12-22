@@ -1,5 +1,7 @@
 # Linux feature gaps against Android
 
+**Since 2026-12-22 Nano has no DS player of its own and no handling of DraStic (DECISIONS.md, CU-DRASTIC-REMOVE).** What this document says of drastic-nano, DrasticRunner and DraStic is history.
+
 > **Rule.** Any change that drops, defers, stubs or hides an Android feature on the Linux build adds a row here, or updates the row that covers it, in the same commit. This includes moving a file to `[firmware]` or `[dropped-linux]` in `nano/build/sources.txt`, refusing a command in `ShellGate`, making a key store-only in `tools/nano-tree/control-keys.json`, reporting a `Cap` as false, or changing a release row in `linux_handheld_plan.md` 5.4. A row leaves this list only when Linux has the feature, or the owner has said in `DECISIONS.md` that Linux will not.
 
 > **Parity (OA-72).** Android and Linux behave the same for nearly all features: a behaviour decided for Linux reaches Android too, and the other way round, unless a platform truly cannot do it; such an exception is a row here (a Linux gap in areas 1 to 9, a Linux-only feature in area 10). Android's half of each Linux decision, with the Android changes still to make, is in [`PARITY.md`](PARITY.md).

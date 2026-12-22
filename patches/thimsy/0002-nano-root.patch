@@ -19728,15 +19728,25 @@ index e4ca3c88f67..00000000000
 -} // namespace fakejni
 -} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h b/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h
-index 414583df1b3..1caa5c5dac3 100644
+index 414583df1b3..90ddbc4e211 100644
 --- a/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h
 +++ b/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h
-@@ -1,4 +1,4 @@
+@@ -1,11 +1,11 @@
 -// GammaEQ processing for the drastic-nano AAudio sink.
-+// GammaEQ processing for an emulator's AAudio sink.
++// The GammaEQ chain as a header, for the Linux build's thimsy-eq (linux/src/thimsy-eq), its only user.
  //
  // The chain below is a verbatim copy of the GammaEQ modules in
  // frameworks/av/services/audioflinger/Threads.cpp (speaker PEQ, low band protector, mid
+ // protector, CrystalizerLite, StereoWidenerHB, their property reloads and the global gains).
+-// AudioFlinger applies them on its normal mixer write; an AAudio MMAP stream never passes
+-// through that mixer, so the sink applies the same chain itself, in the same order and at
+-// the same 48 kHz, driven by the same persist.sys.spk.* / persist.sys.gammaeq.* properties.
++// AudioFlinger applies them on its normal mixer write; Linux has no AudioFlinger, so thimsy-eq
++// applies the same chain itself, in the same order and at the same 48 kHz, driven by the same
++// persist.sys.spk.* / persist.sys.gammaeq.* properties.
+ // Keep the two copies identical: a change to the AudioFlinger chain belongs here too.
+ #pragma once
+ #include <cutils/properties.h>
 diff --git a/frameworks/base/cmds/gammaos-nano/GammaRgbProcess.h b/frameworks/base/cmds/gammaos-nano/GammaRgbProcess.h
 new file mode 100644
 index 00000000000..e10e7010953
