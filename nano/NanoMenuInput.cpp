@@ -4085,7 +4085,12 @@ void NanoMenu::pollInput() {
                 // per-handler sites already do this (the DSi carousel, dialogs); this is the catch-all
                 // for the rest (the PS3 XMB direct tap, the option-menu Start). The overlay instance
                 // hands off differently (overlayLaunchGame, no fade-then-exit), so it is exempt.
-                if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0)
+                // Not while the key that launched is still down: this is then the SYN_REPORT of its own
+                // press, and the hand-off waits for its release (below), or the game starts with A pressed.
+                // Either face button, as the confirm button may be swapped; a release seen here (Enter on
+                // the number pad, a swapped button) starts it too.
+                if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0
+                    && !keyHeld(BTN_SOUTH) && !keyHeld(BTN_EAST) && !keyHeld(KEY_ENTER) && !keyHeld(KEY_KPENTER))
                     mLaunchFadeStart = uptimeMillis();
                 continue;
             }
