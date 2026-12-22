@@ -1782,7 +1782,7 @@ const std::vector<const char*>& uiStrings() {
         // the badge's notes, from the readers
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
-        "Joey64's controls file could not be read",
+        "Joey64's controls file could not be read", "%s's settings file could not be read",
         "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
         "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",

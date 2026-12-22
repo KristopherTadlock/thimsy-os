@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Näppäinprofiili %s",
  "Macros not shown": "Makroja ei näytetä",
  "Joey64's controls file could not be read": "Joey64:n ohjaintiedostoa ei voitu lukea",
+ "%s's settings file could not be read": "Kohteen %s asetustiedostoa ei voitu lukea",
  "Mapping read from DraStic profile 1 (assumed)": "Määritys luettu DraStic-profiilista 1 (oletettu)",
  "Mapping: %s": "Määritys: %s",
  "No reader for %s": "Asetuksia ei voi lukea: %s",

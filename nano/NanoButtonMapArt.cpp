@@ -1413,7 +1413,7 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
 
     cv.clip = L.body;
     const int dy = L.body.y - (int)lroundf(scroll);
-    const float lw = std::max(1.5f, L.bodyPx / 12.0f);
+    const float lw = std::max(2.0f, L.bodyPx / 9.0f);   // 2.1 px on the Cube, 4 px at 1080p (owner, test 54)
     std::unique_ptr<NSVGrasterizer, void (*)(NSVGrasterizer*)> rast(nullptr, nsvgDeleteRasterizer);
     for (const auto& it : L.items) {
         if (it.y + it.h <= scroll || it.y >= scroll + L.body.h) continue;

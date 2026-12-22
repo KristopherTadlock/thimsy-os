@@ -3281,7 +3281,8 @@ static void emuRepointAbsent(const std::string& card, const std::function<bool(c
             if (S_ISDIR(st.st_mode)) { if (depth < 3) walk(path, depth + 1); continue; }
             const size_t dot = name.find_last_of('.');
             const std::string ext = dot == std::string::npos ? "" : name.substr(dot);
-            if (!S_ISREG(st.st_mode) || st.st_size > (1 << 20)
+            // To the settings limit (bmapsize56): PPSSPP's ppsspp.ini names the card in its recent list.
+            if (!S_ISREG(st.st_mode) || (uint64_t)st.st_size > appdef::kMaxSettingsFile
                 || (ext != ".cfg" && ext != ".ini" && ext != ".txt" && ext != ".xml" && ext != ".yml" && ext != ".json"))
                 continue;
             std::string t;
@@ -3475,6 +3476,8 @@ std::string NanoMenu::emuSdSlotCard() {
 // homes calls this.
 void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
     if (pkg.empty()) return;
+    // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
+    nanoseam::apps::waitWhileAppRefreshes(pkg);
     const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
     if (!card.empty()) {
         char v[PROPERTY_VALUE_MAX] = {};

@@ -9905,10 +9905,10 @@ index 00000000000..517afa3ed3e
 +done
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..e3050a6e92b
+index 00000000000..1799bf6929c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,98 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9944,6 +9944,7 @@ index 00000000000..e3050a6e92b
 +
 +#include <string>
 +
++#include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 +#include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 +#include "NanoSdMove.h"   // runArgv
 +
@@ -9999,6 +10000,10 @@ index 00000000000..e3050a6e92b
 +}
 +
 +const char* plainAppIntentFile() { return "/data/system/nano_launch_intent.txt"; }
++
++void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
++
++void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -12671,10 +12676,10 @@ index 00000000000..ec304c48cae
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
 new file mode 100644
-index 00000000000..5b209c92538
+index 00000000000..e12948ceb1f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,42 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12696,6 +12701,8 @@ index 00000000000..5b209c92538
 +
 +#include "platform/seams/HotkeyPaths.h"
 +
++#include "platform/seams/ShaderCompile.h"
++
 +namespace nanoseam {
 +
 +std::vector<std::string> hotkeyProfileDirs() {
@@ -12708,6 +12715,11 @@ index 00000000000..5b209c92538
 +
 +// The /proc scan in NanoHotkeys.cpp names Android packages; nothing to add.
 +std::set<std::string> hotkeyRunningEmulators() { return {}; }
++
++// mods/54-shaders.sh's folder, copied into GammaShader (the folder the Android rules name).
++std::pair<std::string, std::string> hotkeyShaderCopy() {
++    return {"/system/etc/nano_shaders", shadercompile::rootPath(shadercompile::Root::GammaShader)};
++}
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
@@ -17050,10 +17062,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..d721d7751bd
+index 00000000000..06d5f47d5c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,116 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17088,6 +17100,11 @@ index 00000000000..d721d7751bd
 +//     once as having worked.
 +//   The host (platform/host/Apps.cpp): records each call (FakeSys.h's record), so a scenario can check
 +//     which stops and grants the shared code asked for.
++//
++//   Images' apps (owner54-7, CU-SYNC56-5): Android brings an app the image carries in a newer build of
++//     the same version (Thimsy's YabaSanshiro 2 builds keep their versionCode) to the image's build at the
++//     home, with `pm install -r` (NanoMenuAppRefresh.cpp, firmware only; its logic, NanoAppRefresh.cpp,
++//     is host-tested). Linux updates every program with the A/B image, so nothing is refreshed there.
 +//
 +// Threads: any. forceStop and forceStopWithin block until the stop has run (Android: until `am`
 +// returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns; the
@@ -17149,6 +17166,19 @@ index 00000000000..d721d7751bd
 +// Linux "" (no framework intent file: a definition launch starts the program itself).
 +// The host: Android's. Any thread; reads nothing.
 +const char* plainAppIntentFile();
++
++// At the home's start and back at the home after a game (NanoMenu.cpp): the image's apps brought to the
++// image's build (owner54-7). Android: nanoapprefresh::appRefreshFollow() (NanoMenuAppRefresh.cpp), which
++// runs once per process when there is nothing left and returns at once (its work is on its own thread).
++// Linux: nothing (no package installer; the A/B image updates every program). The host: records
++// "refreshImageApps". UI thread; never blocks.
++void refreshImageApps();
++
++// Before every launch of `package` (NanoMenu::emuSettingsSyncLaunch): waits while this process installs
++// that package's image build (pm freezes it; a launch meanwhile would fail). Android:
++// nanoapprefresh::waitWhileInstalling(package), at most 60 s, returning at once when nothing is being
++// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
++void waitWhileAppRefreshes(const std::string& package);
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -17972,10 +18002,10 @@ index 00000000000..461ab9d0c61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
 new file mode 100644
-index 00000000000..ed4e410076c
+index 00000000000..48dec9f0062
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,68 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17999,6 +18029,7 @@ index 00000000000..ed4e410076c
 +
 +#include <set>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +namespace nanoseam {
@@ -18032,6 +18063,15 @@ index 00000000000..ed4e410076c
 +// Android packages there). Linux: the launcher's list (a Linux game's process is not named
 +// by package, so the scan could never see it). Any thread; reads the session's game pid.
 +std::set<std::string> hotkeyRunningEmulators();
++
++// Thimsy's shaders the image ships for the emulators' shader rules (owner54-6, mods/54-shaders.sh),
++// and the folder provisioning copies them into, file by file where missing, before the rules run
++// (NanoHotkeys.h Host::shaderImage/shaderFolder; CU-SYNC56-4). Firmware and host:
++// {"/system/etc/nano_shaders", GammaShader on internal storage as the ShaderCompile seam names it
++// (rootPath(Root::GammaShader), "/data/media/0/GammaShader")}. Linux: {"", ""}, no copy: its rules
++// name the files the retroarch package installs (/usr/share/retroarch/shaders/shaders_glsl/thimsy).
++// Any thread; reads nothing.
++std::pair<std::string, std::string> hotkeyShaderCopy();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h

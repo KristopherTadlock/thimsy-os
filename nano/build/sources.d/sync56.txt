@@ -1,0 +1,6 @@
+# CU-SYNC56-5: nano-144 1db06f9f's owner54-7 logic (NanoAppRefresh.cpp, pure, host-tested) and its test, in
+# gammaos_nano_unit_tests (Android.bp) and the host build alike. Its device runner, NanoMenuAppRefresh.cpp,
+# is [firmware] (tools/nano-tree/split_decisions.d/sync56.json), reached only through the Apps seam.
+[test-unit]
+NanoAppRefresh.cpp
+test/unit/NanoAppRefresh_test.cpp

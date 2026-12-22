@@ -22,6 +22,7 @@
 #include <cutils/properties.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "compat_test_util.h"
@@ -62,4 +63,12 @@ TEST(HotkeyPaths, TheSameFoldersAsPadd) {
 TEST(HotkeyPaths, LaunchRootIsTheConfigHomes) {
     EXPECT_STREQ(nanoseam::hotkeyLaunchRoot(), "/storage/.config/");
     EXPECT_FALSE(nanoseam::hotkeyAndroidEmulatorFiles());
+}
+
+// owner54-6 (CU-SYNC56-4): no shader copy on Linux. Its RetroArch rules name the files the retroarch
+// package installs (shaders_glsl/thimsy), so provisioning makes no GammaShader folder and copies nothing.
+TEST(HotkeyPaths, NoShaderCopy) {
+    const std::pair<std::string, std::string> copy = nanoseam::hotkeyShaderCopy();
+    EXPECT_EQ(copy.first, "");
+    EXPECT_EQ(copy.second, "");
 }

@@ -33,6 +33,11 @@
 //   The host (platform/host/Apps.cpp): records each call (FakeSys.h's record), so a scenario can check
 //     which stops and grants the shared code asked for.
 //
+//   Images' apps (owner54-7, CU-SYNC56-5): Android brings an app the image carries in a newer build of
+//     the same version (Thimsy's YabaSanshiro 2 builds keep their versionCode) to the image's build at the
+//     home, with `pm install -r` (NanoMenuAppRefresh.cpp, firmware only; its logic, NanoAppRefresh.cpp,
+//     is host-tested). Linux updates every program with the A/B image, so nothing is refreshed there.
+//
 // Threads: any. forceStop and forceStopWithin block until the stop has run (Android: until `am`
 // returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns; the
 // launches block until their command has run. Never call them from the render loop: the callers
@@ -93,6 +98,19 @@ bool appPresent(const std::string& package);
 // Linux "" (no framework intent file: a definition launch starts the program itself).
 // The host: Android's. Any thread; reads nothing.
 const char* plainAppIntentFile();
+
+// At the home's start and back at the home after a game (NanoMenu.cpp): the image's apps brought to the
+// image's build (owner54-7). Android: nanoapprefresh::appRefreshFollow() (NanoMenuAppRefresh.cpp), which
+// runs once per process when there is nothing left and returns at once (its work is on its own thread).
+// Linux: nothing (no package installer; the A/B image updates every program). The host: records
+// "refreshImageApps". UI thread; never blocks.
+void refreshImageApps();
+
+// Before every launch of `package` (NanoMenu::emuSettingsSyncLaunch): waits while this process installs
+// that package's image build (pm freezes it; a launch meanwhile would fail). Android:
+// nanoapprefresh::waitWhileInstalling(package), at most 60 s, returning at once when nothing is being
+// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
+void waitWhileAppRefreshes(const std::string& package);
 
 }  // namespace apps
 }  // namespace nanoseam

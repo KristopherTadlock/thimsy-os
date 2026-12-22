@@ -68,6 +68,8 @@
      "note": "sysfs: class (backlight, power_supply), devices, power, module, dev."},
     {"root": "/system", "disposition": "not-a-path",
      "note": "A suffix (<dir>/system: DraStic's and Flycast's BIOS folders). The root's /system holds only the links below."},
+    {"root": "/system/*", "disposition": "not-a-path",
+     "note": "A prefix: NanoAppRefresh.cpp takes an apps.list source only when it starts with /system/ (owner54-7; firmware-only since CU-SYNC56-5, reached through the Apps seam)."},
     {"root": "/system/bin", "disposition": "link", "linux": "/usr/libexec/thimsy/android-bin",
      "note": "The curated wrappers (empty in the alpha). Programs named here pass through the shell gate first, which translates /system/bin/<posix tool> and refuses Android tools."},
     {"root": "/system/etc", "disposition": "link", "linux": "/usr/share/thimsy/system/etc",

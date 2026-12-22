@@ -49,6 +49,10 @@ std::set<std::string> hotkeyRunningEmulators() {
     return plat.launcher ? plat.launcher->runningEmulators() : std::set<std::string>();
 }
 
+// No copy: the Linux rules name the shaders the retroarch package installs
+// (/usr/share/retroarch/shaders/shaders_glsl/thimsy, CU-SYNC56-4), and Linux has no GammaShader for them.
+std::pair<std::string, std::string> hotkeyShaderCopy() { return {std::string(), std::string()}; }
+
 std::vector<std::string> hotkeyProfileDirs() {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get(android::nanoemudefs::kSafeModeKey, v, "");

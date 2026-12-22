@@ -117,6 +117,11 @@
     "nano:NanoBiosUtil.h"
    ]
   },
+  "NanoAppRefresh.cpp": {
+   "includes": [
+    "nano:NanoAppRefresh.h"
+   ]
+  },
   "NanoAppSuspendClient.cpp": {
    "includes": [
     "android:binder/Binder.h",
@@ -136,6 +141,7 @@
   },
   "NanoArcadeRemap.cpp": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoArcadeRemap.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoJson.h",
@@ -362,11 +368,13 @@
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDigest.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "NanoButtonMapReaders.h": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoButtonMap.h"
    ]
   },
@@ -719,6 +727,7 @@
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoTriggerKeys.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/Hud.h",
@@ -809,6 +818,17 @@
     "stub:compat/stubs/include/android/looper.h",
     "stub:compat/stubs/include/android/sensor.h",
     "stub:compat/stubs/include/binder/IBinder.h"
+   ]
+  },
+  "NanoMenuAppRefresh.cpp": {
+   "includes": [
+    "nano:NanoAppRefresh.h",
+    "nano:NanoHakuxSetup.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuUtils.h",
+    "nano:NanoSdMove.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuAudioBands.cpp": {
@@ -1738,6 +1758,7 @@
   "NanoMenuXmb.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoAppFiles.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
@@ -2413,6 +2434,7 @@
   },
   "platform/firmware/Apps.cpp": {
    "includes": [
+    "nano:NanoAppRefresh.h",
     "nano:NanoLaunch.h",
     "nano:NanoSdMove.h",
     "nano:platform/seams/Apps.h"
@@ -2575,7 +2597,8 @@
   },
   "platform/firmware/HotkeyPaths.cpp": {
    "includes": [
-    "nano:platform/seams/HotkeyPaths.h"
+    "nano:platform/seams/HotkeyPaths.h",
+    "nano:platform/seams/ShaderCompile.h"
    ]
   },
   "platform/firmware/Http.cpp": {
@@ -6022,6 +6045,12 @@
     "nano:NanoLaunch.h"
    ]
   },
+  "test/unit/NanoAppRefresh_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAppRefresh.h"
+   ]
+  },
   "test/unit/NanoArcadeRemap_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6506,6 +6535,7 @@
   "test/unit/NanoProvisionFile_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoOwnedFiles.h",
     "nano:NanoProvisionFile.h",
     "nano:test/unit/nano_test_fs.h"
    ]
@@ -7011,6 +7041,13 @@
     "gammaos_nano_filejob_tests",
     "gammaos_nano_unit_tests",
     "nano-buttonmap"
+   ],
+   "needs": {}
+  },
+  "NanoAppRefresh.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -7622,6 +7659,27 @@
      "ui/PixelFormat.h",
      "ui/Rect.h",
      "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
+  "NanoMenuAppRefresh.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h"
     ]
    }
   },
@@ -10054,6 +10112,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAppRefresh_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoArcadeRemap_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10953,6 +11017,8 @@
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
    "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
+   "NanoAppRefresh.cpp": "owner54-7's logic (pure: apps.list, `pm path`, `pm install -r` through its Env), reached only by NanoMenuAppRefresh.cpp; host-tested in [test-unit], so its /system/bin/pm literals stay out of Linux's [core]",
+   "NanoMenuAppRefresh.cpp": "owner54-7's runner: `pm install -r` of the image's apps.list builds at the home (the firmware's Apps seam calls it); Linux updates every program with the A/B image",
    "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
    "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
    "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",

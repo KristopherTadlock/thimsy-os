@@ -308,8 +308,10 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     ui->scene = bmart::sceneFor(ui->result, ui->pad);
     ui->scene.pal = pal;
     ui->pal = pal;
-    ui->table = false;
-    ui->view = 0;
+    // Not mapped: a drawing of "Name: —" chips says only what the hint says, at a third of the size
+    // (owner, test 54: "unreadable"). Open on the table (the last view); Y goes to the drawing.
+    ui->table = ui->result.source == bmap::Source::kNotMapped && !ui->result.drawing.empty();
+    ui->view = ui->table ? ui->result.views.size() + 1 : 0;
     (void)w; (void)h;
     return true;
 }

@@ -30,6 +30,7 @@
 #include <iterator>
 #include <set>
 
+#include "NanoAppFiles.h"
 #include "NanoButtonMapArcade.h"
 #include "NanoJson.h"
 #include "NanoOwnedFiles.h"
@@ -90,7 +91,11 @@ Choice nextChoice(Choice c, const std::string& core) {
 
 namespace {
 
-constexpr size_t kMaxSmall = 1u << 20;
+constexpr size_t kMaxSmall = 1u << 20;   // Nano's own choices file
+// RetroArch's own settings (retroarch.cfg, retroarch-core-options.cfg with every core's options, .opt and
+// override files): read as the Button Map's readers read them (bmapsize56), so a large file is not taken
+// for none (RetroArch's defaults: remaps on).
+constexpr size_t kMaxRaSettings = appdef::kMaxSettingsFile;
 
 // A whole small file, no link followed; false when missing, not a file or larger than max.
 bool readSmall(const std::string& path, std::string* out, size_t max = kMaxSmall) {
@@ -451,10 +456,11 @@ bool mameProfilesOn(const Cfg& cfg, const std::string& cfgDir, const std::string
     std::string text;
     const std::string base = cfgDir + "/MAME/";
     const bool perGame = value(cfg, "game_specific_options", "true") == "true";
-    bool got = (perGame && safeName(stem) && readSmall(raw(base + stem + ".opt"), &text)) ||
-               (perGame && safeName(contentDir) && readSmall(raw(base + contentDir + ".opt"), &text));
-    if (!got && value(cfg, "global_core_options", "false") != "true") got = readSmall(raw(base + "MAME.opt"), &text);
-    if (!got) got = readSmall(raw(cfgDir + "/retroarch-core-options.cfg"), &text);
+    bool got = (perGame && safeName(stem) && readSmall(raw(base + stem + ".opt"), &text, kMaxRaSettings)) ||
+               (perGame && safeName(contentDir) && readSmall(raw(base + contentDir + ".opt"), &text, kMaxRaSettings));
+    if (!got && value(cfg, "global_core_options", "false") != "true")
+        got = readSmall(raw(base + "MAME.opt"), &text, kMaxRaSettings);
+    if (!got) got = readSmall(raw(cfgDir + "/retroarch-core-options.cfg"), &text, kMaxRaSettings);
     return got && value(parseCfg(text), "mame_buttons_profiles") == "enabled";
 }
 
@@ -470,7 +476,7 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
     }
     auto raw = [&](const std::string& p) { return l.raw ? l.raw(p) : p; };
     std::string cfgText;
-    readSmall(raw(l.raConfig.empty() ? l.defaultCfg : l.raConfig), &cfgText);
+    readSmall(raw(l.raConfig.empty() ? l.defaultCfg : l.raConfig), &cfgText, kMaxRaSettings);
     const Cfg cfg = parseCfg(cfgText);
     if (value(cfg, "auto_remaps_enable", "true") == "false") {
         say("RetroArch's remap files are off");
@@ -492,7 +498,7 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
     if (value(cfg, "auto_overrides_enable", "true") == "true") {
         for (const std::string& n : {lib, contentDir, stem}) {
             std::string text;
-            if (safeName(n) && readSmall(raw(cfgDir + "/" + lib + "/" + n + ".cfg"), &text))
+            if (safeName(n) && readSmall(raw(cfgDir + "/" + lib + "/" + n + ".cfg"), &text, kMaxRaSettings))
                 for (const auto& kv : parseCfg(text)) inForce[kv.first] = kv.second;
         }
     }

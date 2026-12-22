@@ -3594,6 +3594,7 @@
  "Key map profile %s": "按鍵設定檔 %s",
  "Macros not shown": "未顯示巨集",
  "Joey64's controls file could not be read": "無法讀取 Joey64 的控制設定檔",
+ "%s's settings file could not be read": "無法讀取 %s 的設定檔",
  "Mapping read from DraStic profile 1 (assumed)": "對應讀取自 DraStic 設定檔 1（推測）",
  "Mapping: %s": "對應：%s",
  "No reader for %s": "尚不支援讀取 %s",

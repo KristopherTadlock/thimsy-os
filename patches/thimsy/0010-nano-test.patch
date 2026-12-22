@@ -10296,10 +10296,10 @@ index 00000000000..a8b031b1e5c
 +    main(sys.argv[1], sys.argv[2])
 diff --git a/frameworks/base/cmds/gammaos-nano/tools/nano_buttonmap.cpp b/frameworks/base/cmds/gammaos-nano/tools/nano_buttonmap.cpp
 new file mode 100644
-index 00000000000..243b05fa758
+index 00000000000..5c4dded886c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/tools/nano_buttonmap.cpp
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,150 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10413,7 +10413,9 @@ index 00000000000..243b05fa758
 +        const bmart::Palette pal = scene.pal;
 +        scene = bmart::sceneFor(r, pad);
 +        scene.pal = pal;
-+        scene.table = r.drawing.empty() || v.getBool("table");
++        // As Nano opens it: not mapped opens on the table (the drawing is one Y away; "drawing": true).
++        scene.table = r.drawing.empty() || v.getBool("table") ||
++                      (r.source == bmap::Source::kNotMapped && !v.getBool("drawing"));
 +        if (!i18n.empty()) {
 +            std::string text;
 +            if (!readFile(i18n, &text)) { perror(i18n.c_str()); return 1; }

@@ -1,3 +1,501 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
+index 599bb83a06f..350815a1a37 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
+@@ -150,16 +150,27 @@ extern int sDrmFd;
+ extern std::vector<DrmDisplay> sDrmDisplays;
+ extern bool sDrmActive;
+ extern int sDrmRotationDeg;
++// The user's turn of the DRM-direct home on top of the install rotation (the Screen Orientation row,
++// NanoCanvasTurn.h homeTurnFor; ORIENT W40-D4b). A platform sets it before readyToRun (Linux's
++// Display); 0 where the platform turns the home another way (Android: WindowManager) or not at all.
++extern int sDrmHomeTurnDeg;
++// The turn the DRM-direct home draws with: sDrmRotationDeg and sDrmHomeTurnDeg (canvasturn::contentTurn).
++// sDrmRotationDeg alone stays the panel's install, which the PRIME y-flip rule reads.
++int drmContentTurnDeg();
+ extern bool sDrmZeroCopy;
+ extern bool sDrmGlRotation;
+ extern bool sDrmYFlipForPrime;
+ // User-requested orientation correction for panels that scan out mirrored
+ // relative to the logical image. Read from persist.gammaos.nano.drm_flip_h
+-// and persist.gammaos.nano.drm_flip_v at boot by drmEarlySplash(). Applied
+-// to sDrmRotMat in initShaders() so vertex-space rendering is pre-flipped
+-// before PRIME scanout, and surfaced to fragment-space FX/XMB shaders via
+-// uXFlip and the composed uYFlip so procedural wallpapers stay consistent
+-// with the corrected vertex orientation. Defaults false (no-op).
++// and persist.gammaos.nano.drm_flip_v by drmReadFlipProps(): at boot by
++// drmEarlySplash() for the home, and at startScanout by the Linux overlay
++// process, which never splashes (its canvas over a game is flipped as the
++// home is, nanoSetCanvasTurn). Applied to sDrmRotMat in initShaders() so
++// vertex-space rendering is pre-flipped before PRIME scanout, and surfaced
++// to fragment-space FX/XMB shaders via uXFlip and the composed uYFlip so
++// procedural wallpapers stay consistent with the corrected vertex
++// orientation. Defaults false (no-op); cleared where a monitor is shown
++// instead of the panel (the flips correct the panel, never a monitor).
+ extern bool sDrmFlipH;
+ extern bool sDrmFlipV;
+ extern bool sDrmVblankBroken;
+@@ -238,6 +249,48 @@ extern int sRingPrimedCount;
+ extern int sDrmPrimaryIdx;
+ extern int64_t sDrmRescanDeadlineNs;
+ 
++// The platform's output (DISP-OUT, Linux's Docked; the firmware never sets these, so external
++// connectors stay Android's and drmEarlySplash behaves as before). sDrmPlatformOutput: the platform
++// names Nano's output. Then sDrmOutputConnector is the connector Nano shows on alone, an external one
++// (HDMI) included, every other CRTC turned off once it is lit; 0 means the panels, and a CRTC an
++// external connector still drives (Nano's own docked picture from before) is turned off first.
++// sDrmOutputModePick, when set, returns the index of the output's mode in the connector's list (-1:
++// the mode the connector marks preferred, else its first).
++extern bool sDrmPlatformOutput;
++extern uint32_t sDrmOutputConnector;
++extern int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count);
++// Nano's primary display is the platform's output connector (always false for the firmware).
++bool drmOnPlatformOutput();
++// The platform's panel refresh pick (DISPLAY-2, S-25b; set only while sDrmPlatformOutput, never by
++// the firmware): when set, drmTryAddDisplay hands it a panel connector's modes and the mode it is
++// about to light, and lights the one whose index it returns instead (-1: the mode as it is).
++extern int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
++                                const struct drm_mode_modeinfo* current);
++// The platform's frame hook (DISPLAY-2; never set by the firmware): called on the render thread at
++// each present (drmFlipRingSlot and drmPushFrame), after the last flip has landed or been queued a
++// frame earlier and before the next commit, so a blocking property commit it makes (the CRTC's
++// colour) waits for that flip and never races it. It must cost nothing when it has nothing to do:
++// no key or file read (the Linux display checks one atomic flag).
++extern void (*sDrmPlatformFrameHook)();
++// The platform's stop hook (DUAL-1b2, CU-DUAL-9; never set by the firmware): called on the render thread
++// at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
++// and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
++extern void (*sDrmPlatformStopHook)();
++// The platform's two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1; never set by the firmware, which
++// reads Android's properties). sDrmPanelMainPortHook: the video port (the CRTC's index on the card)
++// of the panel that takes the menus, in place of persist.gammaos.nano.primary_display (-1: none
++// named, the first). sDrmPanelMountTurnHook: the degrees the panel on video port `port` is mounted
++// turned, in place of persist.gsf.rot.<port> (0: none). Asked for ports 0 to 3; one panel is
++// half-turned, the lowest port with a turn (sDrmSecondaryRotDeg and sDrmVp1DisplayIdx are then that
++// port's, where the firmware's are always port 1's).
++extern int (*sDrmPanelMainPortHook)();
++extern int (*sDrmPanelMountTurnHook)(int port);
++// The platform's displays-changed hook (never set by the firmware): called on the main loop after
++// drmRescanDisplays lights a panel that came up late in the boot window, so the platform can
++// publish what is lit now (Linux: sys.thimsy.display.panel_main, which the splash wrote when only
++// one panel was up and nothing rewrote until the next take-back).
++extern void (*sDrmDisplaysChangedHook)();
++
+ // ---------------------------------------------------------------------------
+ // DRM function declarations
+ // ---------------------------------------------------------------------------
+@@ -251,6 +304,10 @@ void drmPaceWithoutVsync();
+ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out);
+ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stage);
+ void drmRescanDisplays();
++// Read the panel's flip keys (persist.gammaos.nano.drm_flip_h/_v) into sDrmFlipH/sDrmFlipV, as
++// drmEarlySplash does for the home. The overlay process, which starts no splash, calls it at
++// startScanout when its canvas is on the panel (Linux's Display; the host's fake display).
++void drmReadFlipProps();
+ void drmEarlySplash(int existingFd = -1);
+ // Tear down everything drmEarlySplash() set up: RMFB the dumb buffer fb_ids,
+ // DROP_MASTER, close the DRM fd, clear sDrmActive/sDrmDisplays/sDrmZeroCopy,
+@@ -334,6 +391,19 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
+ // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
+ // DRM-direct. See the definition in NanoMenuDrm.cpp.
+ void nanoSetOverlayRenderRotation(int rot);
++// A canvas Nano draws turned (NanoCanvasTurn.h; the Linux overlay over a portrait panel, ORIENT): its
++// turn (0, 90, 180, 270) and its size. A turn, or a panel flip with no turn, sets sDrmRotMat to the
++// home's install matrix for it (less the scanout y-flip, the flips included) and sDrmGlRotation; 0
++// with no flip leaves the matrix alone. No-op DRM-direct.
++void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
++// The turn of what Nano draws into: the DRM-direct home's (drmContentTurnDeg), else a turned canvas's
++// (0 when neither turns).
++int nanoTargetTurnDeg();
++// Whether what Nano draws into is turned: the DRM-direct home's GL rotation, or a turned canvas.
++bool nanoTargetTurned();
++// The frame's viewport: the target's own size when it is turned (the DRM zero-copy AHB, a turned
++// canvas), else the layout's (logicalW x logicalH).
++void nanoTargetViewport(int logicalW, int logicalH);
+ // Re-commit the modeset + reset flip bookkeeping after a kernel
+ // suspend/resume cycle (resume re-enables the CRTCs with no planes; every
+ // legacy page flip then EBUSYs forever). Call once at the wake point, on
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp
+new file mode 100644
+index 00000000000..237880f8876
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp
+@@ -0,0 +1,257 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The buffer back end of NanoMenuDrm.cpp's render targets (docs/linux/IMPLEMENTATION.md B.8):
++// drmAllocAhbTarget allocates an AHardwareBuffer, imports it as an EGL image bound to a
++// texture and an FBO, and best-effort as a DRM framebuffer (PRIME, with the gralloc AFBC
++// modifier in AFBC mode). Moved here verbatim from NanoMenuDrm.cpp, so that NanoMenuDrm.cpp's
++// KMS and flip logic no longer calls gralloc or the vendor AHardwareBuffer API, and another
++// platform can link its own back end against NanoMenuDrmBuffers.h instead of this file.
++// Includes: NanoMenuDrm.cpp's own list, so the moved code sees the same declarations, plus
++// <sys/ioctl.h> for ioctl().
++
++#define LOG_TAG "GammaOSNano"
++
++#include <sched.h>
++#include <condition_variable>
++#include <mutex>
++#include <atomic>
++#include <algorithm>
++#include <vector>
++#include <thread>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/mman.h>
++#include <poll.h>
++#include <string.h>
++#include <errno.h>
++
++#include <cutils/properties.h>
++#include <utils/Log.h>
++#include <utils/SystemClock.h>
++#include <utils/Timers.h>
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++
++#include <drm.h>
++#include <drm_mode.h>
++#include <drm_fourcc.h>
++
++#include <android/hardware_buffer.h>
++#include <vndk/hardware_buffer.h>  // AHardwareBuffer_getNativeHandle
++#include <cutils/native_handle.h>  // native_handle_t layout
++#include <ui/GraphicBufferMapper.h>  // gralloc metadata (AFBC modifier/layout)
++#include <ui/GraphicTypes.h>         // ui::PlaneLayout
++#include <sys/ioctl.h>
++
++#include "NanoMenuDrmBuffers.h"
++
++namespace android {
++
++// Build an AHB-backed FBO of the given dimensions. Fills out `target` on
++// success; leaves it zeroed and returns false on failure. Factored out so we
++// can allocate both primary and secondary render targets from the same code.
++bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
++                        AhbRenderTarget* target, const char* label) {
++    AHardwareBuffer_Desc desc = {};
++    desc.width = w;
++    desc.height = h;
++    desc.layers = 1;
++    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
++    // CPU_READ_OFTEN is required on RK3568 Mali gralloc for the AHB
++    // to be allocated LINEAR (ABGR8888). Removing it picks an AFBC
++    // compressed / tiled layout and DRM_IOCTL_MODE_ADDFB2 rejects
++    // with EINVAL, breaking PRIME. COMPOSER_OVERLAY is a hint that
++    // the buffer is for direct composition -- some gralloc impls
++    // use it to pick a DRM-scanout-friendly (coherent, linear)
++    // layout. Kept alongside CPU_READ so the blit fallback path
++    // still has a CPU mapping if PRIME ever fails at runtime.
++    desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
++                 AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
++                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |
++                 AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
++    // AFBC mode (rk356x + Low Latency): drop CPU_READ_OFTEN so Mali gralloc
++    // allocates an AFBC-compressed buffer. On RK3568 the Cluster planes (which,
++    // unlike the Smart planes, do NOT carry the per-VP output-pipeline offset
++    // that desyncs the two DSI panels) can ONLY scan AFBC. The DRM import below
++    // tags the fb with the matching AFBC modifier and the flip drives Cluster.
++    // If any of that fails we fall back to linear+Smart (drmFbId stays 0).
++    if (sDrmAfbcMode) {
++        desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
++                     AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
++                     AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++    }
++    if (AHardwareBuffer_allocate(&desc, &target->ahb) != 0 || !target->ahb) {
++        ALOGW("NanoMenu DRM zero-copy: AHardwareBuffer_allocate(%s) failed", label);
++        return false;
++    }
++
++    EGLClientBuffer clientBuf = sEglGetNativeClientBufferANDROID(target->ahb);
++    if (!clientBuf) {
++        ALOGW("NanoMenu DRM zero-copy: eglGetNativeClientBufferANDROID(%s) failed", label);
++        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
++        return false;
++    }
++
++    EGLint imgAttrs[] = { EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE };
++    target->eglImage = sEglCreateImageKHR(eglDpy, EGL_NO_CONTEXT,
++                                           EGL_NATIVE_BUFFER_ANDROID, clientBuf, imgAttrs);
++    if (target->eglImage == EGL_NO_IMAGE_KHR) {
++        ALOGW("NanoMenu DRM zero-copy: eglCreateImageKHR(%s) failed", label);
++        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
++        return false;
++    }
++
++    glGenTextures(1, &target->glTexture);
++    glBindTexture(GL_TEXTURE_2D, target->glTexture);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    sGlEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)target->eglImage);
++    if (glGetError() != GL_NO_ERROR) {
++        ALOGW("NanoMenu DRM zero-copy: glEGLImageTargetTexture2DOES(%s) failed", label);
++        glDeleteTextures(1, &target->glTexture); target->glTexture = 0;
++        sEglDestroyImageKHR(eglDpy, target->eglImage); target->eglImage = EGL_NO_IMAGE_KHR;
++        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
++        return false;
++    }
++
++    glGenFramebuffers(1, &target->glFbo);
++    glBindFramebuffer(GL_FRAMEBUFFER, target->glFbo);
++    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                           GL_TEXTURE_2D, target->glTexture, 0);
++    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    if (status != GL_FRAMEBUFFER_COMPLETE) {
++        ALOGW("NanoMenu DRM zero-copy: AHB FBO(%s) incomplete 0x%x", label, status);
++        glDeleteFramebuffers(1, &target->glFbo); target->glFbo = 0;
++        glDeleteTextures(1, &target->glTexture); target->glTexture = 0;
++        sEglDestroyImageKHR(eglDpy, target->eglImage); target->eglImage = EGL_NO_IMAGE_KHR;
++        AHardwareBuffer_release(target->ahb); target->ahb = nullptr;
++        return false;
++    }
++
++    target->w = w;
++    target->h = h;
++
++    // Best-effort DRM PRIME import: try to make this AHB directly
++    // scanout-able by the DRM panel, so drmFlipRingSlot can page flip
++    // straight to it instead of CPU-blit'ing AHB->dumb buffer.
++    //
++    // Sequence: native_handle's first fd is the dma-buf for the AHB's
++    // backing store -> PRIME_FD_TO_HANDLE in our DRM context returns
++    // a GEM handle -> ADDFB2 with DRM_FORMAT_ABGR8888 (matches AHB's
++    // R8G8B8A8 memory order) gives us a fb_id.
++    //
++    // If any step fails (driver doesn't accept foreign dma-buf imports,
++    // or the AHB has a non-trivial gralloc layout), we leave drmFbId=0
++    // and the flip path falls back to the blit path. So this is a
++    // no-risk experiment.
++    target->drmFbId = 0;
++    target->drmGemHandle = 0;
++    if (sDrmFd >= 0) {
++        const native_handle_t* nh = AHardwareBuffer_getNativeHandle(target->ahb);
++        if (nh && nh->numFds > 0) {
++            int dmabufFd = nh->data[0];
++            // Pull the AHB's stride (in pixels) for fb pitch.
++            AHardwareBuffer_Desc d = {};
++            AHardwareBuffer_describe(target->ahb, &d);
++            uint32_t pitch = d.stride * 4;  // R8G8B8A8 = 4 bytes/px
++
++            // AFBC mode: the linear pitch/offset/modifier are all wrong for a
++            // compressed buffer -- the kernel's fb size checks then reject
++            // ADDFB2 (EINVAL). Query gralloc for the REAL modifier and plane
++            // layout (byte stride + offset) so the import matches Mali's exact
++            // AFBC allocation. This is what drm_hwcomposer does for SF.
++            unsigned long long afbcMod = 0;
++            if (sDrmAfbcMode) {
++                using android::GraphicBufferMapper;
++                using android::ui::PlaneLayout;
++                auto& gm = GraphicBufferMapper::get();
++                uint64_t realMod = 0;
++                if (gm.getPixelFormatModifier(nh, &realMod) == android::OK &&
++                    realMod != 0) {
++                    afbcMod = (unsigned long long)realMod;
++                }
++                std::vector<PlaneLayout> layouts;
++                if (gm.getPlaneLayouts(nh, &layouts) == android::OK &&
++                    !layouts.empty()) {
++                    if (layouts[0].strideInBytes > 0)
++                        pitch = (uint32_t)layouts[0].strideInBytes;
++                }
++                // A prop override still wins, for A/B tuning if gralloc lies.
++                unsigned long long ov = (unsigned long long)property_get_int64(
++                        "sys.gammaos.drastic_nano.afbc_mod", 0);
++                if (ov) afbcMod = ov;
++                ALOGW("NanoMenu DRM AFBC: gralloc modifier=0x%llx pitch=%u (%s)",
++                      afbcMod, pitch, label);
++            }
++
++            struct drm_prime_handle ph = {};
++            ph.fd = dmabufFd;
++            ph.flags = 0;
++            ph.handle = 0;
++            if (ioctl(sDrmFd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) == 0
++                && ph.handle != 0) {
++                struct drm_mode_fb_cmd2 cmd = {};
++                cmd.width = w;
++                cmd.height = h;
++                cmd.pixel_format = DRM_FORMAT_ABGR8888;
++                cmd.flags = 0;
++                cmd.handles[0] = ph.handle;
++                cmd.pitches[0] = pitch;
++                cmd.offsets[0] = 0;
++                // AFBC mode: tag the fb with the real gralloc AFBC modifier so
++                // the Cluster planes accept it and decode the exact layout.
++                if (sDrmAfbcMode && afbcMod) {
++                    cmd.flags = DRM_MODE_FB_MODIFIERS;
++                    cmd.modifier[0] = afbcMod;
++                }
++                if (ioctl(sDrmFd, DRM_IOCTL_MODE_ADDFB2, &cmd) == 0
++                    && cmd.fb_id != 0) {
++                    target->drmFbId = cmd.fb_id;
++                    target->drmGemHandle = ph.handle;
++                    ALOGW("NanoMenu DRM PRIME: AHB(%s) imported as fb_id=%u "
++                          "(gem=%u dmabuf_fd=%d pitch=%u mod=0x%llx)",
++                          label, target->drmFbId, target->drmGemHandle,
++                          dmabufFd, pitch, afbcMod);
++                } else {
++                    ALOGW("NanoMenu DRM PRIME: ADDFB2 failed for AHB(%s) "
++                          "(errno=%d) -- will fall back to blit path",
++                          label, errno);
++                    // GEM handle leaks slightly; close via GEM_CLOSE
++                    struct drm_gem_close gc = {};
++                    gc.handle = ph.handle;
++                    ioctl(sDrmFd, DRM_IOCTL_GEM_CLOSE, &gc);
++                }
++            } else {
++                ALOGW("NanoMenu DRM PRIME: PRIME_FD_TO_HANDLE failed for "
++                      "AHB(%s) (errno=%d) -- will fall back to blit path",
++                      label, errno);
++            }
++        }
++    }
++
++    ALOGW("NanoMenu DRM zero-copy: AHB(%s) ENABLED — fbo=%u tex=%u (%ux%u) drmFb=%u",
++          label, target->glFbo, target->glTexture, w, h, target->drmFbId);
++    return true;
++}
++
++} // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.h
+new file mode 100644
+index 00000000000..00290e36aba
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.h
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The buffer back end of NanoMenuDrm.cpp's render targets. Android's is NanoMenuDrmBuffers.cpp
++// (AHardwareBuffer and gralloc); another platform links its own file in its place. The whole
++// contract is docs/linux/IMPLEMENTATION.md B.8; in short:
++//
++// Allocate: drmAllocAhbTarget(eglDpy, w, h, target, label) is called by drmSetupZeroCopy() for
++//   each of the AHB_RING_DEPTH slots of sAhbRingPrimary (all or none) and, with more than one
++//   display, of sAhbRingSecondary (all or none; the secondary displays mirror the primary
++//   otherwise), at the panel's native size (twice the height in AFBC mode), on the thread that
++//   owns the EGL context. On success it fills `ahb` (non-null: the flip path reads it as "this
++//   slot exists"), `eglImage`, `glTexture` and `glFbo` (an R8G8B8A8 colour attachment, complete),
++//   `w` and `h`, and `drmFbId`/`drmGemHandle` (0 when the DRM import failed); it leaves `scanFbo`
++//   alone and GL_FRAMEBUFFER bound to 0. On failure it returns false and owns nothing.
++// Import: a target with drmFbId != 0 is page-flipped directly (DRM_FORMAT_ABGR8888, the GL
++//   image's row 0 in the buffer's first row, so drmSetupZeroCopy() adds a Y-flip to sDrmRotMat).
++//   A target with drmFbId == 0 is valid on Android only: the flip path then CPU-reads it through
++//   AHardwareBuffer_describe/_lock/_unlock and copies it into the display's dumb buffer.
++// Free: there is no free function. NanoMenuDrm.cpp frees a target inline (drmStop(), and the
++//   unwind loops of drmSetupZeroCopy()): the FBO, the texture, the EGL image
++//   (sEglDestroyImageKHR), in drmStop() only the framebuffer (RMFB) and the GEM handle
++//   (GEM_CLOSE on sDrmFd), then AHardwareBuffer_release(ahb). A back end that is not
++//   AHardwareBuffer therefore also provides AHardwareBuffer_release (and _describe, _lock,
++//   _unlock) for its own handles.
++
++#ifndef GAMMAOS_NANO_MENU_DRM_BUFFERS_H
++#define GAMMAOS_NANO_MENU_DRM_BUFFERS_H
++
++#include "NanoMenuDrm.h"
++
++namespace android {
++
++// Also declared in NanoMenuDrm.h, which NanoMenuDrm.cpp's callers include.
++bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
++                        AhbRenderTarget* target, const char* label);
++
++} // namespace android
++
++#endif // GAMMAOS_NANO_MENU_DRM_BUFFERS_H
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp
+index d7a8e265ed8..4406877fc48 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp
+@@ -27,6 +27,7 @@
+ 
+ #include "NanoMenu.h"
+ #include "NanoMenuDrm.h"
++#include "NanoCanvasTurn.h"
+ #include "NanoMenuPS3.h"
+ #include "NanoMenuPS3Bg.h"
+ 
+@@ -207,12 +208,24 @@ void NanoMenu::renderEffect() {
+     // otherwise render at the panel-native orientation while the UI is turned - the "music
+     // visualizers face the wrong way after a hardware rotate" bug. DRM-direct keys off the fixed
+     // install angle (unchanged); force-SF keys off nano's runtime self-rotation (mOverlayRotation).
+-    // 90/270 swap X/Y (uCoordSwap); 180/270 add the half-turn (both axis flips). These compose with
+-    // the DRM PRIME Y-flip and the user panel flips (XOR: two negations cancel).
++    // 90/270 swap X/Y (uCoordSwap); the half-turn (both axis flips) is canvasturn::effectHalfTurn
++    // on the force-SurfaceFlinger branch, and effectHalfTurnForHomeTurn on the DRM-direct home,
++    // whose panel matrix can reverse the home turn's sense. These compose with the DRM PRIME
++    // Y-flip and the user panel flips (XOR: two negations cancel).
+     bool fxRotXFlip = false, fxRotYFlip = false;
+     float coordSwap;
+-    if (sDrmActive) {
+-        coordSwap = (sDrmRotationDeg == 90 || sDrmRotationDeg == 270) ? 1.0f : 0.0f;
++    if (sDrmActive || nanoTargetTurnDeg() != 0) {
++        // DRM-direct, or a turned canvas (the Linux overlay, ORIENT): the target's own turn. The
++        // canvas's matrix leaves out the home's scanout y-flip, and so does sDrmYFlipForPrime there.
++        // The swap follows the content turn (the install and the home's Screen Orientation turn,
++        // W40-D4b). The half turn follows the home turn alone, in the sense the panel matrix
++        // gives it (CU-W40-D4-5, canvasturn::effectHalfTurnForHomeTurn): with no home turn the
++        // install angle's fragment turn is nano-144's own, swap alone, and the overlay's canvas
++        // (which the row does not turn) is likewise unchanged.
++        coordSwap = canvasturn::swapsAxes(nanoTargetTurnDeg()) ? 1.0f : 0.0f;
++        if (sDrmActive)
++            fxRotXFlip = fxRotYFlip = canvasturn::effectHalfTurnForHomeTurn(
++                    sDrmRotationDeg, sDrmHomeTurnDeg, sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV);
+     } else {
+         // coordSwap alone rotates the sampling by -90 (device-verified: that renders the effect
+         // upside-down at the 90 self-rotation), so the +90 case (q==1) needs the extra half-turn
+@@ -309,7 +322,7 @@ void NanoMenu::renderEffect() {
+             if (!(mRenderingPanel == 0 && drawTopVideoWallpaper()))
+                 drawWallpaperFill(mRenderingPanel);
+             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+-                          sDrmActive && sDrmGlRotation, false);
++                          nanoTargetTurned(), false);
+             // ps3bg built the work texture as the bare gradient (the wave is off with a wallpaper). Paint the
+             // wallpaper into it so the glass icons, the frosted submenu/dialog backdrops and the PSP clock
+             // lens + glow all sample the wallpaper instead of the gradient (matches what is on the panel).
+@@ -318,7 +331,7 @@ void NanoMenu::renderEffect() {
+             // Wave on -> the cloth wave composites (over any wallpaper, which stays hidden until the wave is
+             // turned off). Wave off with no wallpaper -> just the calm per-month gradient.
+             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+-                          sDrmActive && sDrmGlRotation);
++                          nanoTargetTurned());
+         }
+     }
+ }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 index 2d621760914..c70bb8f555b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
@@ -46488,7 +46986,7 @@ index 0fa4e98c671..03d6f311940 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..bc954daa5b5 100644
+index a0824b29e6e..81b7dea22c6 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -46499,7 +46997,7 @@ index a0824b29e6e..bc954daa5b5 100644
  #include <math.h>
  #include <strings.h>
  #include <inttypes.h>
-@@ -42,12 +43,36 @@
+@@ -42,12 +43,37 @@
  
  #include "NanoMenuDrm.h"
  #include "NanoMenuUtils.h"
@@ -46513,6 +47011,7 @@ index a0824b29e6e..bc954daa5b5 100644
 +#include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 +#include "NanoPlatform.h"       // Emulators: which cores and apps can run here (W8-EMU)
 +#include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
++#include "NanoAppFiles.h"     // appdef::kMaxSettingsFile: retroarch.cfg read for the disc save and state folders
 +#include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
 +#include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
 +#include "NanoSystemsHeal.h"
@@ -46537,7 +47036,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
  // ---------------------------------------------------------------------------
  // Mupen64Plus AE direct launch. The stock VIEW intent goes SplashActivity ->
-@@ -61,12 +86,6 @@
+@@ -61,12 +87,6 @@
  // instead of 35 to 45 s. Zips and 7z archives keep the stock path (the gallery extracts
  // them); any read failure also falls back to the stock intent.
  // ---------------------------------------------------------------------------
@@ -46550,7 +47049,7 @@ index a0824b29e6e..bc954daa5b5 100644
  static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::string& crc,
                           std::string& headerName) {
      int fd = open(romPath.c_str(), O_RDONLY | O_CLOEXEC);
-@@ -81,8 +100,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
+@@ -81,8 +101,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
      else if (hdr[0] == 0x37 && hdr[1] == 0x80) fmt = V64;
      else if (hdr[0] == 0x40 && hdr[1] == 0x12) fmt = N64;
      else { close(fd); return false; }
@@ -46562,7 +47061,7 @@ index a0824b29e6e..bc954daa5b5 100644
      char key[640];
      snprintf(key, sizeof key, "%s|%lld|%lld|", romPath.c_str(), (long long)st.st_size, (long long)st.st_mtime);
      {
-@@ -101,10 +121,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
+@@ -101,10 +122,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
          }
      }
      lseek(fd, 0, SEEK_SET);
@@ -46575,7 +47074,7 @@ index a0824b29e6e..bc954daa5b5 100644
      bool haveFirst = false;
      for (;;) {
          ssize_t n = read(fd, buf.data(), buf.size());
-@@ -117,22 +136,20 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
+@@ -117,22 +137,20 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
              for (size_t i = 0; i + 3 < len; i += 4) { std::swap(buf[i], buf[i + 3]); std::swap(buf[i + 1], buf[i + 2]); }
          }
          if (!haveFirst) { memcpy(first.data(), buf.data(), 64); haveFirst = true; }
@@ -46605,7 +47104,7 @@ index a0824b29e6e..bc954daa5b5 100644
      {
          std::ofstream cf(cachePath, std::ios::app);
          cf << key << md5Hex << '|' << crc << '|' << headerName << '\n';
-@@ -166,6 +183,16 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
+@@ -166,6 +184,16 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
          return false;
      std::string md5, crc, hname;
      if (!mupenRomMeta(romPath, md5, crc, hname)) return false;
@@ -46622,7 +47121,7 @@ index a0824b29e6e..bc954daa5b5 100644
      std::string good = mupenGoodName(pkg, md5);
      std::string display = romPath;
      { size_t ls = display.rfind('/'); if (ls != std::string::npos) display = display.substr(ls + 1);
-@@ -177,36 +204,23 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
+@@ -177,36 +205,23 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
      std::string appPath = romPath;
      if (appPath.rfind("/data/media/0/", 0) == 0) appPath = "/storage/emulated/0/" + appPath.substr(14);
      else if (appPath.rfind("/mnt/media_rw/", 0) == 0) appPath = "/storage/" + appPath.substr(14);
@@ -46673,7 +47172,7 @@ index a0824b29e6e..bc954daa5b5 100644
      ALOGI("NanoMenu: mupen direct launch md5=%s crc=%s name='%s' good='%s'", md5.c_str(), crc.c_str(),
            hname.c_str(), good.c_str());
      return true;
-@@ -214,6 +228,13 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
+@@ -214,6 +229,13 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
  
  namespace android {
  
@@ -46687,7 +47186,7 @@ index a0824b29e6e..bc954daa5b5 100644
  // ---------------------------------------------------------------------------
  // XMB system definitions (from Daijisho database)
  // ---------------------------------------------------------------------------
-@@ -244,9 +265,9 @@ static const SystemDef kXmbSystemDefs[] = {
+@@ -244,9 +266,9 @@ static const SystemDef kXmbSystemDefs[] = {
      {"Game Boy Advance","GBA",  "gba",          "gpsp_libretro_android.so",                  "", "",
       0.36f, 0.25f, 0.63f, ".gba"},
      {"Nintendo 64",     "N64",  "n64",          "",
@@ -46700,7 +47199,7 @@ index a0824b29e6e..bc954daa5b5 100644
      {"Nintendo DS",     "NDS",  "nds",          "",
       "com.dsemu.drastic",
       "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top",
-@@ -262,7 +283,7 @@ static const SystemDef kXmbSystemDefs[] = {
+@@ -262,7 +284,7 @@ static const SystemDef kXmbSystemDefs[] = {
      {"PSP",             "PSP",  "psp",          "",
       "org.ppsspp.ppsspp",
       "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top",
@@ -46709,7 +47208,7 @@ index a0824b29e6e..bc954daa5b5 100644
      {"Dreamcast",       "DC",   "dreamcast",    "",
       "com.flycast.emulator",
       "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}",
-@@ -291,8 +312,17 @@ static void sortRomEntriesByDisplayName(std::vector<std::string>& roms,
+@@ -291,8 +313,17 @@ static void sortRomEntriesByDisplayName(std::vector<std::string>& roms,
  // ---------------------------------------------------------------------------
  
  void NanoMenu::initXmbSystems() {
@@ -46727,7 +47226,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      // Migrate any legacy cache dir ownership: older nano builds ran as
      // uid graphics and left /data/system/nano_xmb_cache/ as 0700
-@@ -331,9 +361,16 @@ void NanoMenu::initXmbSystems() {
+@@ -331,9 +362,16 @@ void NanoMenu::initXmbSystems() {
      // (/data/system/nano_systems.json), readable at early boot before user
      // unlock. On first run / missing file / parse error, seed it from the
      // built-in defaults so behavior is byte-for-byte unchanged.
@@ -46745,7 +47244,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      for (auto& sys : mXmbSystems) {
          // Legacy per-system prop overrides keyed on the original built-in
-@@ -352,7 +389,8 @@ void NanoMenu::initXmbSystems() {
+@@ -352,7 +390,8 @@ void NanoMenu::initXmbSystems() {
              property_get(propKey, propBuf, "");
              if (propBuf[0]) sys.coreSo = propBuf;
          }
@@ -46755,7 +47254,7 @@ index a0824b29e6e..bc954daa5b5 100644
          // Disabled systems are never scanned and never appear in Game; they
          // hold no ROM cache in memory.
          if (!sys.enabled) continue;
-@@ -360,6 +398,13 @@ void NanoMenu::initXmbSystems() {
+@@ -360,6 +399,13 @@ void NanoMenu::initXmbSystems() {
          // Load this system's cached ROM list (DE storage, keyed on stable id).
          loadRomCacheForSystem(sys);
      }
@@ -46769,7 +47268,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      int enabledCount = 0;
      for (const auto& s : mXmbSystems) if (s.enabled) enabledCount++;
-@@ -469,6 +514,7 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -469,6 +515,7 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
      if (!mShowDisplayNames) {
          buildRomDisplayNames(roms, displayNames);
          sortRomEntriesByDisplayName(roms, displayNames);
@@ -46777,7 +47276,7 @@ index a0824b29e6e..bc954daa5b5 100644
          return;
      }
      if (displayNames.empty()) buildRomDisplayNames(roms, displayNames);
-@@ -479,6 +525,10 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -479,6 +526,10 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
          // no Display Name therefore keep the file name and sort alongside the named ones below.
          const std::string* ov = romNameOverrideFor(roms[i]);
          if (ov && !ov->empty()) { displayNames[i] = *ov; continue; }
@@ -46788,7 +47287,7 @@ index a0824b29e6e..bc954daa5b5 100644
          const ScrapeEntry* se = scrapeEntryFor(roms[i]);
          if (se && !se->title.empty()) { displayNames[i] = se->title; continue; }
          // DSi theme: the title from the DS cartridge's own banner, when the user has not
-@@ -489,6 +539,105 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -489,6 +540,105 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
          }
      }
      sortRomEntriesByDisplayName(roms, displayNames);
@@ -46894,7 +47393,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
-@@ -511,6 +660,10 @@ void NanoMenu::applyRomNameOverridesToRecents() {
+@@ -511,6 +661,10 @@ void NanoMenu::applyRomNameOverridesToRecents() {
          if (!mShowDisplayNames) { e.displayName = romDisplayName(e.romPath); continue; }
          const std::string* ov = romNameOverrideFor(e.romPath);
          if (ov && !ov->empty()) { e.displayName = *ov; continue; }
@@ -46905,7 +47404,7 @@ index a0824b29e6e..bc954daa5b5 100644
          const ScrapeEntry* se = scrapeEntryFor(e.romPath);
          if (se && !se->title.empty()) { e.displayName = se->title; continue; }
          if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
-@@ -568,14 +721,54 @@ static int launchTypeFromStr(const std::string& s) {
+@@ -568,14 +722,54 @@ static int launchTypeFromStr(const std::string& s) {
      return NanoMenu::XLT_LIBRETRO_CORE;
  }
  
@@ -46964,7 +47463,7 @@ index a0824b29e6e..bc954daa5b5 100644
      o.set("shortname") = njson::Value::makeString(sys.shortname);
      o.set("romDir") = njson::Value::makeString(sys.romDir);
      o.set("launchType") = njson::Value::makeString(launchTypeToStr(sys.launchType));
-@@ -583,15 +776,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
+@@ -583,15 +777,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
      o.set("package") = njson::Value::makeString(sys.packageName);
      o.set("launchArgs") = njson::Value::makeString(sys.launchArgs);
      o.set("intentTemplate") = njson::Value::makeString(sys.launchIntent);
@@ -46981,7 +47480,7 @@ index a0824b29e6e..bc954daa5b5 100644
      if (!sys.disabledDefaultFolders.empty()) {
          njson::Value dd = njson::Value::makeArray();
          for (const auto& d : sys.disabledDefaultFolders) dd.arr.push_back(njson::Value::makeString(d));
-@@ -626,6 +811,12 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -626,6 +812,12 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      sys.id = o.getString("id");
      sys.builtin = o.getBool("builtin", false);
      sys.enabled = o.getBool("enabled", true);
@@ -46994,7 +47493,7 @@ index a0824b29e6e..bc954daa5b5 100644
      sys.order = o.getInt("order", 0);
      sys.name = o.getString("displayName");
      sys.shortname = o.getString("shortname");
-@@ -635,18 +826,8 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -635,18 +827,8 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      sys.packageName = o.getString("package");
      sys.launchArgs = o.getString("launchArgs");
      sys.launchIntent = o.getString("intentTemplate");
@@ -47015,7 +47514,7 @@ index a0824b29e6e..bc954daa5b5 100644
      sys.disabledDefaultFolders.clear();
      if (const njson::Value* dd = o.find("disabledDefaultFolders")) {
          if (dd->isArray())
-@@ -681,6 +862,45 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -681,6 +863,45 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      return sys;
  }
  
@@ -47061,7 +47560,7 @@ index a0824b29e6e..bc954daa5b5 100644
  // Nanosecond mtime stamp of nano_systems.json, or -1 when absent. The resident
  // overlay and the DRM home are separate processes sharing the file; each tracks
  // the stamp of its own last load/save (mSystemsCfgStamp) and reloads when an
-@@ -710,34 +930,33 @@ bool NanoMenu::loadSystemsConfig() {
+@@ -710,34 +931,33 @@ bool NanoMenu::loadSystemsConfig() {
          ALOGW("NanoMenu: nano_systems.json parse failed; reseeding from defaults");
          return false;
      }
@@ -47117,7 +47616,7 @@ index a0824b29e6e..bc954daa5b5 100644
      mXmbSystems.clear();
      mXmbSystems.reserve(kNumXmbSystemDefs);
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
-@@ -769,23 +988,202 @@ void NanoMenu::seedSystemsConfig() {
+@@ -769,23 +989,202 @@ void NanoMenu::seedSystemsConfig() {
      saveSystemsConfig();
  }
  
@@ -47326,7 +47825,7 @@ index a0824b29e6e..bc954daa5b5 100644
      }
      size_t off = 0;
      bool ok = true;
-@@ -796,29 +1194,774 @@ void NanoMenu::saveSystemsConfig() {
+@@ -796,29 +1195,774 @@ void NanoMenu::saveSystemsConfig() {
      }
      fsync(fd);
      close(fd);
@@ -48112,7 +48611,7 @@ index a0824b29e6e..bc954daa5b5 100644
      int idx = -1;
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
          if (sys.id == kXmbSystemDefs[i].romDir) { idx = i; break; }
-@@ -839,89 +1982,15 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
+@@ -839,89 +1983,15 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
      sys.scanSources.clear();
      sys.disabledDefaultFolders.clear();
      char ref[24]; snprintf(ref, sizeof(ref), "builtin:%d", idx); sys.iconRef = ref;
@@ -48206,7 +48705,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  // ---- ES-DE-style bulk auto-add (scan a ROMs root, add every recognised system folder) ----
-@@ -935,57 +2004,6 @@ static std::string autoAddLower(const std::string& in) {
+@@ -935,57 +2005,6 @@ static std::string autoAddLower(const std::string& in) {
      return o;
  }
  
@@ -48264,7 +48763,7 @@ index a0824b29e6e..bc954daa5b5 100644
  // Broad ROM-extension set used only for the bulk-add "does this folder hold ROMs" gate on the worker
  // thread (where the specific system's exts are not yet known). Deliberately lenient: the alias match
  // already excludes non-system folders, so this only needs to reject a matched-but-empty folder.
-@@ -993,22 +2011,33 @@ static const char* kBulkAddGenericExts =
+@@ -993,22 +2012,33 @@ static const char* kBulkAddGenericExts =
      ".nes,.fds,.unf,.unif,.sfc,.smc,.fig,.swc,.bs,.gb,.gbc,.gba,.agb,.n64,.z64,.v64,.ndd,.nds,.dsi,"
      ".md,.gen,.smd,.bin,.sms,.sg,.gg,.pce,.sgx,.cue,.ccd,.chd,.iso,.cdi,.gdi,.mdf,.mds,.img,.pbp,"
      ".cso,.m3u,.a26,.a78,.lnx,.ws,.wsc,.ngp,.ngc,.npc,.col,.int,.vec,.d64,.t64,.prg,.crt,.adf,.dsk,"
@@ -48302,7 +48801,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      // Snapshot the catalog's (platformId -> first index) so the worker never races a catalog reload.
      std::vector<std::pair<std::string,int>> catIds;
-@@ -1019,6 +2048,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1019,6 +2049,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
  
      std::thread([this, root, catIds]() {
          std::vector<BulkAddCand> cands;
@@ -48311,7 +48810,7 @@ index a0824b29e6e..bc954daa5b5 100644
          DIR* d = opendir(root.c_str());
          if (d) {
              struct dirent* de;
-@@ -1031,19 +2062,11 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1031,19 +2063,11 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
                  struct stat st;
                  if (stat(full.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
  
@@ -48335,7 +48834,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
                  BulkAddCand c; c.folder = full; c.catIdx = ci; cands.push_back(std::move(c));
              }
-@@ -1054,19 +2077,28 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1054,19 +2078,28 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
              mBulkAddResults = std::move(cands);
          }
          mBulkAddDone.store(true, std::memory_order_release);
@@ -48364,7 +48863,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      // Find an existing system that already represents a platform/folder (attach rather than duplicate).
      auto findExisting = [&](const std::string& folderLower, const std::string& platformIdLower) -> int {
-@@ -1081,6 +2113,13 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1081,6 +2114,13 @@ void NanoMenu::gsAutoAddTick() {
      };
  
      int added = 0, linked = 0, needEmu = 0;
@@ -48378,7 +48877,7 @@ index a0824b29e6e..bc954daa5b5 100644
      for (const auto& c : cands) {
          if (c.catIdx < 0 || c.catIdx >= (int)mEmuCatalog.size()) continue;
          const std::string full = c.folder;
-@@ -1090,55 +2129,104 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1090,55 +2130,104 @@ void NanoMenu::gsAutoAddTick() {
          std::string platformId = mEmuCatalog[c.catIdx].platformId;
          std::string platformIdLower = autoAddLower(platformId);
          int ex = findExisting(nameLower, platformIdLower);
@@ -48503,7 +49002,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  // Build the ordered, de-duplicated list of directories to scan for a system's
-@@ -1147,7 +2235,9 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1147,7 +2236,9 @@ void NanoMenu::gsAutoAddTick() {
  // empty scanSources behave as before), expanded across the system's ES-DE /
  // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
  // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
@@ -48514,7 +49013,7 @@ index a0824b29e6e..bc954daa5b5 100644
      std::vector<std::string> scanPaths;
  
      // 0. User-chosen scan sources (highest priority). safuri sources scan via
-@@ -1158,6 +2248,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1158,6 +2249,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
          else if (src.type == 1 && !src.rawHint.empty())
              scanPaths.push_back(src.rawHint);
      }
@@ -48529,7 +49028,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      const std::string romDir = sys.romDir;
      // Default folder aliases to scan. scanSources are authoritative when set (documented contract):
-@@ -1200,7 +2298,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1200,7 +2299,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
              if (!directDir.empty()) scanPaths.push_back(directDir);
          }
      };
@@ -48538,7 +49037,7 @@ index a0824b29e6e..bc954daa5b5 100644
          // A share is bind-mounted into /storage as well as /mnt/shares, so without this it gets
          // scanned twice for the same ROMs. Over a network that is slow rather than merely
          // redundant, and it produces duplicate entries; the share pass covers it once.
-@@ -1268,6 +2366,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
+@@ -1268,6 +2367,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
      return "";
  }
  
@@ -48560,7 +49059,7 @@ index a0824b29e6e..bc954daa5b5 100644
  // Lowercase a string in place (ASCII only) -- the scanners already do this inline
  // per site; the recursive helpers below reuse this single copy.
  static std::string romLower(const std::string& in) {
-@@ -1409,31 +2522,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1409,31 +2523,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          scanSystemDir(s, depth + 1, maxDepth, exts, seenNames, outRoms, outM3u, cnt);
  }
  
@@ -48598,7 +49097,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
-@@ -1493,102 +2589,58 @@ static int romScanMaxDepth() {
+@@ -1493,102 +2590,58 @@ static int romScanMaxDepth() {
      bool on = (buf[0] == '1' || strcasecmp(buf, "true") == 0);
      return on ? kRomScanMaxDepth : 0;
  }
@@ -48740,7 +49239,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
          // Build extension set from comma-separated list
          std::set<std::string> exts;
-@@ -1626,7 +2678,9 @@ void NanoMenu::scanRomPaths() {
+@@ -1626,7 +2679,9 @@ void NanoMenu::scanRomPaths() {
          // Scan ALL candidate paths and merge results
          for (const auto& candidatePath : scanPaths) {
              int pathRomCount = 0;
@@ -48751,7 +49250,7 @@ index a0824b29e6e..bc954daa5b5 100644
                            sys.roms, m3uPaths, pathRomCount);
  
              if (pathRomCount > 0) {
-@@ -1691,7 +2745,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1691,7 +2746,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
      auto& sys = mXmbSystems[sysIdx];
      if (!sys.enabled) return false;   // disabled systems are never scanned
  
@@ -48761,7 +49260,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      // Build extension set
      std::set<std::string> exts;
-@@ -1723,7 +2779,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1723,7 +2780,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
  
      for (const auto& candidatePath : scanPaths) {
          int pathRomCount = 0;
@@ -48772,7 +49271,7 @@ index a0824b29e6e..bc954daa5b5 100644
                        newRoms, m3uPaths, pathRomCount);
  
          if (pathRomCount > 0) {
-@@ -1808,10 +2866,20 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1808,10 +2867,20 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
      return changed;
  }
  
@@ -48794,7 +49293,7 @@ index a0824b29e6e..bc954daa5b5 100644
      mBgScanThreadRunning = true;
      ALOGI("NanoMenu: launching background scan thread");
      std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
-@@ -1824,10 +2892,7 @@ void NanoMenu::forceRescanAllSystems() {
+@@ -1824,10 +2893,7 @@ void NanoMenu::forceRescanAllSystems() {
  // the scanned flags so the fresh bg scan re-derives the library with the new
  // settings and republishes it to the render thread.
  void NanoMenu::romRescanFromSettings() {
@@ -48806,7 +49305,7 @@ index a0824b29e6e..bc954daa5b5 100644
      mXmbRomScanDone = false;
      forceRescanAllSystems();
  }
-@@ -1843,9 +2908,13 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1843,9 +2909,13 @@ void NanoMenu::bgScanThreadFunc() {
          const auto& sys = mXmbSystems[si];
          auto& res = results[si];
          res.valid = false;
@@ -48820,7 +49319,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
          // Build extension set
          std::set<std::string> exts;
-@@ -1874,7 +2943,9 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1874,7 +2944,9 @@ void NanoMenu::bgScanThreadFunc() {
  
          for (const auto& cp : scanPaths) {
              int cnt = 0;
@@ -48831,7 +49330,7 @@ index a0824b29e6e..bc954daa5b5 100644
              if (cnt > 0) {
                  res.activePaths.push_back(cp);
                  res.valid = true;
-@@ -1921,30 +2992,17 @@ void NanoMenu::loadXmbRecent() {
+@@ -1921,30 +2993,17 @@ void NanoMenu::loadXmbRecent() {
      if (rd <= 0) return;
      content.resize(rd);
  
@@ -48871,7 +49370,7 @@ index a0824b29e6e..bc954daa5b5 100644
          mXmbRecent.push_back(std::move(e));
      }
      if (dropHiddenRecents()) saveXmbRecent();   // a game hidden by the other nano process
-@@ -1952,23 +3010,33 @@ void NanoMenu::loadXmbRecent() {
+@@ -1952,23 +3011,33 @@ void NanoMenu::loadXmbRecent() {
      ALOGD("NanoMenu: loaded %zu recent XMB entries", mXmbRecent.size());
  }
  
@@ -48913,7 +49412,7 @@ index a0824b29e6e..bc954daa5b5 100644
      mXmbCollections.clear();
      FILE* f = fopen(kCollectionsFile, "r");
      if (!f) return;
-@@ -1990,6 +3058,7 @@ void NanoMenu::loadCollections() {
+@@ -1990,6 +3059,7 @@ void NanoMenu::loadCollections() {
  }
  
  void NanoMenu::saveCollections() {
@@ -48921,7 +49420,7 @@ index a0824b29e6e..bc954daa5b5 100644
      int fd = open(kCollectionsFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
      if (fd < 0) return;
      chmod(kCollectionsFile, 0644);
-@@ -2005,6 +3074,8 @@ void NanoMenu::saveCollections() {
+@@ -2005,6 +3075,8 @@ void NanoMenu::saveCollections() {
  // Resolve a stored ROM path to a live (system, rom) index so a collection game reuses the normal
  // PS3_ROM launch/boxart/option-menu path. Returns false if the game's system is gone or disabled.
  bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int* romIdx) {
@@ -48930,7 +49429,7 @@ index a0824b29e6e..bc954daa5b5 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,9 +3084,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,9 +3085,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -48945,7 +49444,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  void NanoMenu::buildCollectionsSubmenu(Ps3Level& out) {
-@@ -2065,7 +3140,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2065,7 +3141,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -48956,7 +49455,7 @@ index a0824b29e6e..bc954daa5b5 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +3152,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +3153,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -48966,7 +49465,7 @@ index a0824b29e6e..bc954daa5b5 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +3161,101 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +3162,101 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -49084,7 +49583,7 @@ index a0824b29e6e..bc954daa5b5 100644
      saveFavorites();
  }
  
-@@ -2160,27 +3289,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2160,27 +3290,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -49148,7 +49647,7 @@ index a0824b29e6e..bc954daa5b5 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +3353,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +3354,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -49159,7 +49658,7 @@ index a0824b29e6e..bc954daa5b5 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2260,6 +3421,247 @@ void NanoMenu::hideGame(const std::string& romPath) {
+@@ -2260,6 +3422,247 @@ void NanoMenu::hideGame(const std::string& romPath) {
      refreshListsAfterHide();
  }
  
@@ -49407,7 +49906,7 @@ index a0824b29e6e..bc954daa5b5 100644
  void NanoMenu::unhideGame(const std::string& key) {
      if (!mHiddenGames.erase(key)) return;
      saveHiddenGames();
-@@ -2297,7 +3699,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3700,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -49417,7 +49916,7 @@ index a0824b29e6e..bc954daa5b5 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,54 +3785,42 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,54 +3786,42 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -49500,7 +49999,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  // Tell the user a game's emulator/core is not on the device, instead of launching into a black
-@@ -2437,10 +3828,10 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,10 +3829,10 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -49515,7 +50014,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  // Drop Recently Played entries whose ROM file is gone, so a rescan (or a deleted game) does not
-@@ -2472,13 +3863,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3864,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -49531,7 +50030,7 @@ index a0824b29e6e..bc954daa5b5 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,7 +3877,28 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,7 +3878,28 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -49560,7 +50059,7 @@ index a0824b29e6e..bc954daa5b5 100644
      XmbRecentEntry e;
      // roms[] contains full paths -- use directly, convert for app access
      e.romPath = sys.roms[gameIdx];
-@@ -2500,25 +3912,17 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2500,25 +3913,17 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      e.coreSo = sys.coreSo;
      e.launchPkg = sys.launchPkg;
      e.launchIntent = sys.launchIntent;
@@ -49594,7 +50093,7 @@ index a0824b29e6e..bc954daa5b5 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2526,11 +3930,21 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2526,11 +3931,21 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
  // ---------------------------------------------------------------------------
  
  void NanoMenu::handleLeft() {
@@ -49618,7 +50117,7 @@ index a0824b29e6e..bc954daa5b5 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2542,6 +3956,7 @@ void NanoMenu::handleLeft() {
+@@ -2542,6 +3957,7 @@ void NanoMenu::handleLeft() {
          // the root, else the category/submenu cards). A modal (chooser/dialog) keeps XMB nav.
          // A settings LIST level: LEFT walks up to the parent (a vertical list has no horizontal move).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavBack(); else ndsNavHoriz(-1); }
@@ -49626,7 +50125,7 @@ index a0824b29e6e..bc954daa5b5 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3979,21 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3980,21 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -49650,7 +50149,7 @@ index a0824b29e6e..bc954daa5b5 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2581,6 +4006,7 @@ void NanoMenu::handleRight() {
+@@ -2581,6 +4007,7 @@ void NanoMenu::handleRight() {
          // (the ">" chevron rows); on a leaf (toggle / action) RIGHT does NOTHING, so a
          // drifting stick / temperamental d-pad diagonal cannot confirm it (confirm is X/A).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) { if (ps3FocusOpensSubmenu()) ndsNavSelect(false); } else ndsNavHoriz(+1); }
@@ -49658,7 +50157,7 @@ index a0824b29e6e..bc954daa5b5 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +4028,537 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +4029,537 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -49940,7 +50439,7 @@ index a0824b29e6e..bc954daa5b5 100644
 +    const std::string content = nanolaunch::appVisiblePath(m3u);
 +    nanodiscs::SaveDir dir;
 +    dir.defaultDir = nanoseam::retroarchDefaultSaveDir();   // savefile_directory "default" (the Cube's)
-+    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
++    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
 +    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
 +    return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
 +}
@@ -49952,7 +50451,7 @@ index a0824b29e6e..bc954daa5b5 100644
 +    nanodiscs::SaveDir dir;
 +    dir.defaultDir = nanoseam::retroarchDefaultStateDir();   // savestate_directory "default" (the Cube's)
 +    dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
-+    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
++    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
 +    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
 +    return nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content);
 +}
@@ -50196,7 +50695,7 @@ index a0824b29e6e..bc954daa5b5 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4570,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4571,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -50204,7 +50703,7 @@ index a0824b29e6e..bc954daa5b5 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4593,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4594,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -50219,7 +50718,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,6 +4612,25 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,6 +4613,25 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -50245,7 +50744,7 @@ index a0824b29e6e..bc954daa5b5 100644
          // The emulator that opens this game may not be on the device (a core was never installed, or
          // the standalone app was uninstalled). Warn instead of black-screening on launch.
          if (re.standalone) {
-@@ -2654,48 +4639,76 @@ void NanoMenu::launchXmbGame() {
+@@ -2654,48 +4640,76 @@ void NanoMenu::launchXmbGame() {
              showEmuMissingMsg(re.displayName, false); return;
          }
  
@@ -50347,7 +50846,7 @@ index a0824b29e6e..bc954daa5b5 100644
                  if (mQuickResumeEnabled) {
                      setQrRomPath(re.romPath);
                      android::base::SetProperty(
-@@ -2746,20 +4759,26 @@ void NanoMenu::launchXmbGame() {
+@@ -2746,20 +4760,26 @@ void NanoMenu::launchXmbGame() {
              }
          } else {
              std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
@@ -50381,7 +50880,7 @@ index a0824b29e6e..bc954daa5b5 100644
                  size_t dotPos = gameName.rfind('.');
                  if (dotPos != std::string::npos) gameName.erase(dotPos);
                  android::base::SetProperty(
-@@ -2776,10 +4795,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4796,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -50394,7 +50893,7 @@ index a0824b29e6e..bc954daa5b5 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4808,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4809,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -50407,7 +50906,7 @@ index a0824b29e6e..bc954daa5b5 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,8 +4820,28 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,8 +4821,28 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -50438,7 +50937,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      std::string romPath = sys.roms[gameIdx];
      if (romPath.find("/data/media/0/") == 0) {
-@@ -2826,50 +4866,49 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,50 +4867,49 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -50521,7 +51020,7 @@ index a0824b29e6e..bc954daa5b5 100644
          {
              const char* intentFile = "/data/system/nano_launch_intent.txt";
              int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-@@ -2877,16 +4916,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2877,16 +4917,18 @@ void NanoMenu::launchXmbGame() {
                  write(ifd, tabIntent.c_str(), tabIntent.size());
                  close(ifd);
                  chmod(intentFile, 0644);
@@ -50545,7 +51044,7 @@ index a0824b29e6e..bc954daa5b5 100644
              if (mQuickResumeEnabled) {
                  setQrRomPath(romPath);
                  android::base::SetProperty(
-@@ -2927,6 +4968,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2927,6 +4969,7 @@ void NanoMenu::launchXmbGame() {
                  // Record in Recently Played, same as the normal launch tail (this
                  // intercept returns before that call), so drastic-nano games show
                  // up in the Recently Played row.
@@ -50553,7 +51052,7 @@ index a0824b29e6e..bc954daa5b5 100644
                  addXmbRecent(sysIdx, gameIdx);
                  mDrasticNanoPending = true;
                  mSearchActive = false;
-@@ -2943,22 +4985,28 @@ void NanoMenu::launchXmbGame() {
+@@ -2943,22 +4986,28 @@ void NanoMenu::launchXmbGame() {
      } else {
          // RetroArch core
          std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -50590,7 +51089,7 @@ index a0824b29e6e..bc954daa5b5 100644
              size_t dotPos = gameName.rfind('.');
              if (dotPos != std::string::npos) gameName.erase(dotPos);
              android::base::SetProperty(
-@@ -2972,20 +5020,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2972,20 +5021,18 @@ void NanoMenu::launchXmbGame() {
      }
  
      // Record in recently played
@@ -50617,7 +51116,7 @@ index a0824b29e6e..bc954daa5b5 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +5041,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +5042,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -50630,7 +51129,7 @@ index a0824b29e6e..bc954daa5b5 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3110,8 +5156,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +5157,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -50641,7 +51140,7 @@ index a0824b29e6e..bc954daa5b5 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5290,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5291,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -50654,7 +51153,7 @@ index a0824b29e6e..bc954daa5b5 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5303,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5304,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -54274,1231 +54773,3 @@ index 00000000000..e7953199211
 +}
 +
 +}  // namespace nanogate
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
-new file mode 100644
-index 00000000000..6fc14383e6d
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
-@@ -0,0 +1,1172 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The game's pause under Nano's overlays (OA-69 Q4, OA-71, OA-72; docs/linux/overlay.md 2A.5 and
-+// 2A.8; thimsy-os PLAN.md section 1.4), shared by Android and Linux. Pure: the standard library and
-+// Nano's pure headers only, no property read and no platform call, so the host unit tests run it as
-+// it is (test/unit/NanoOverlayPause_test.cpp).
-+//
-+// When: Nano holds the game for a set of reasons and keeps it paused while the set is not empty.
-+// kReasonMenu is one raise the user summons over a running app (the Quick Menu, Applications, the
-+// button map or the power-hold menu; raiseHolds), so the button map opened from the Quick Menu, or the
-+// Quick Menu reached from the map, keeps the one pause. kReasonClock is the PSP clock's Freeze App
-+// Under Clock. NanoMenuOverlay.cpp keeps the Hold on its render thread.
-+//
-+// Which call lets the game go when it leaves the overlay: releaseCall (Release below), the one rule
-+// for every exit (NanoMenuOverlay.cpp's overlayPauseRelease carries it out).
-+//
-+// How: the platform (nanoplat::GamePause, NanoPlatform.h). Android runs the driver the game's hotkey
-+// profile names (Driver below; platform/firmware/GamePause.cpp): by default `appctl`, nano-144's
-+// freeze through system_server's thimsy_app_control (W34-1). Linux asks the stage for reason `menu`
-+// and closes the plane hook's gate (platform/linux/GamePause.cpp). Android's driver logic that needs
-+// no device (the profile lookup, the worker's queue and its state, the respawn record) is here too, so
-+// the host tests run it; the firmware file keeps only the binder calls, am, the UDP socket, /proc,
-+// kill and file I/O. RetroArch's command-port rules are NanoRetroArchCmd.h's, shared with Linux's
-+// stage.
-+#pragma once
-+
-+#include <stdint.h>
-+
-+#include <deque>
-+#include <set>
-+#include <functional>
-+#include <string>
-+#include <utility>
-+#include <vector>
-+
-+#include "NanoFocus.h"
-+#include "NanoPackageMatch.h"
-+#include "NanoRetroArchCmd.h"
-+
-+namespace android {
-+namespace overlaypause {
-+
-+// "Pause the game under the overlays": one key on both builds (tools/nano-tree/prefs.json). It
-+// gates kReasonMenu only; the PSP clock has its own (persist.gammaos.nano.pspclock.freezeapp).
-+constexpr const char* kSettingKey = "persist.gammaos.nano.overlay.pause";
-+constexpr bool kSettingDefault = true;   // OA-69 Q4: paused by default
-+
-+// Why Nano holds the game: a set of these bits.
-+enum Reason : unsigned {
-+    kReasonMenu = 1u << 0,    // a raise of the overlay the user summoned over the app (raiseHolds)
-+    kReasonClock = 1u << 1,   // the PSP clock's Freeze App Under Clock
-+};
-+
-+// What the platform is asked to do after a change of the set.
-+enum class Op {
-+    kNone,      // nothing changes for the game
-+    kPause,     // the first reason arrived: pause the game
-+    kChange,    // the set changed and is still not empty: the platform is told the new set (Android
-+                // pauses the menu and the clock in different ways; Linux has one pause for both)
-+    kResume,    // the last reason left: undo Nano's pause, as a menu close does
-+    kAbandon,   // the game is closing while held: drop the pause without handing the game its run back
-+};
-+
-+// ---- which raises hold the game (nano-144's NanoSuspendPlan.h, W34-1) ----
-+
-+// What an overlay raise is for.
-+enum class RaiseKind {
-+    QuickMenu,      // qs_summon=1
-+    Applications,   // qs_summon=2
-+    ButtonMap,      // qs_summon=3 (the controller view)
-+    PowerHold,      // the power button held over an app (show_overlay=1 without a summon code)
-+    Keyboard,       // the Nano Keyboard (OSK) over an app's text field
-+    Prompt,         // a Nano pop-up (NanoPrompt)
-+    Toast,
-+    ControlCenter,  // the dual screen's bottom-panel dashboard
-+    Clock,          // the PSP clock shown without a summon over the app (its own setting, kReasonClock)
-+};
-+
-+// Only the raises the user summons hold the game. The keyboard, pop-ups, toasts, the dual screen
-+// Control Center and the clock shown by itself never do: the app must keep running under them (the
-+// keyboard types into it).
-+inline bool raiseKindHolds(RaiseKind kind) {
-+    switch (kind) {
-+    case RaiseKind::QuickMenu:
-+    case RaiseKind::Applications:
-+    case RaiseKind::ButtonMap:
-+    case RaiseKind::PowerHold:
-+        return true;
-+    default:
-+        return false;
-+    }
-+}
-+
-+// The raise kind for a summon code (sys.gammaos.nano.qs_summon, NanoOverlayRaise.h): a plain
-+// show_overlay=1 without a code is the power-hold menu.
-+inline RaiseKind raiseKindForSummon(int summon) {
-+    switch (summon) {
-+    case 1: return RaiseKind::QuickMenu;
-+    case 2: return RaiseKind::Applications;
-+    case 3: return RaiseKind::ButtonMap;
-+    default: return RaiseKind::PowerHold;
-+    }
-+}
-+
-+// Whether a raise holds the game for kReasonMenu: the setting is on, the raise is one the user
-+// summoned (raiseKindHolds), and it is over an app or game that has focus (NanoFocus.h: never Nano's
-+// own menus, and never the launcher's wallpaper). The button map raised alone holds at once, as the
-+// Quick Menu does; with nothing to map the raise goes down again at once, and so does the hold.
-+inline bool raiseHolds(bool settingOn, bool wallpaper, RaiseKind kind, nanofocus::FocusKind focus) {
-+    return settingOn && !wallpaper && focus != nanofocus::FocusKind::None && raiseKindHolds(kind);
-+}
-+
-+// Whether the mouse is Nano's under a touch-only raise of this kind (sys.gammaos.nano.mouse_hold): a menu
-+// the user summoned or the keyboard they type with, which Nano's cursor operates. Not a pop-up, toast or
-+// clock that came by itself: a game driven by a mouse keeps it (nothing takes the game's controller).
-+// (nano-144 dualfocus48, from NanoSuspendPlan.h; W39-SYNC035B.)
-+inline bool raiseTakesMouse(RaiseKind kind) {
-+    switch (kind) {
-+    case RaiseKind::QuickMenu:
-+    case RaiseKind::Applications:
-+    case RaiseKind::ButtonMap:
-+    case RaiseKind::PowerHold:
-+    case RaiseKind::Keyboard:
-+    case RaiseKind::ControlCenter:
-+        return true;
-+    default:
-+        return false;
-+    }
-+}
-+
-+// What an overlay raise does to the app with focus, to its input and to Nano's own reading of the pad
-+// (nano-144 dualfocus48, owner decisions D1 and R2; ported from NanoSuspendPlan.h, W39-SYNC035B). Single
-+// screen (and a Dual Screen with no game on the main screen) is what it always was: the raise drops the
-+// app's input, Nano reads the pad, and the user-summoned menus hold the game (freeze: the caller still
-+// gates it on the setting and the wallpaper, raiseHolds, and holds through GamePause, kReasonMenu). In
-+// Dual Screen over a game on the main screen the Quick Menu, the Applications view and the power-hold
-+// menu are touch-only on the second screen: the game keeps running, keeps the controller (no drop of its
-+// input), and Nano does not read the pad for them. The keyboard for the game's own text field, the
-+// controller view (it is the pad's own screen) and pop-ups need the pad, so they are as on a single screen.
-+struct Treatment {
-+    bool freeze = false;     // the raise holds the app with focus (kReasonMenu, gated by raiseHolds)
-+    bool dropInput = true;   // the app's input is dropped while the overlay is up
-+    bool readPad = true;     // Nano acts on the pad (d-pad, sticks and buttons) for the overlay
-+};
-+
-+// A raise of this kind is touch-only on the second screen when a game runs on the main screen.
-+inline bool dualTouchOnlyKind(RaiseKind kind) {
-+    return kind == RaiseKind::QuickMenu || kind == RaiseKind::Applications || kind == RaiseKind::PowerHold;
-+}
-+
-+// dualOverGame: Dual Screen, the second screen can show Nano's UI, and a game or app runs on the main
-+// screen (NanoMenu::dualGameOnMain). promptFromMainApp: a pop-up (RaiseKind::Prompt) the main screen's
-+// app asked for (an emulator's USB permission). Owner, 2026-12-08: in Dual Screen pop-ups go to the
-+// second screen, touch-only, and never take the controller, unless they come from the game itself:
-+// then they stay on the main screen and take it.
-+//
-+// secondPad (swaproles49; unreachable since the owner chose the single screen menu for no mouse,
-+// swaproles-2, so production always passes false): the built-in screen is the main screen and the second
-+// screen is a monitor with no mouse. The game keeps running (no hold) but does not read the controller
-+// while the menu is up (dropInput), and Nano reads it.
-+inline Treatment raiseTreatment(RaiseKind kind, nanofocus::FocusKind focus, bool dualOverGame,
-+                                bool promptFromMainApp = true, bool secondPad = false) {
-+    Treatment t;
-+    const bool touchOnlyKind =
-+            dualTouchOnlyKind(kind) || (kind == RaiseKind::Prompt && !promptFromMainApp);
-+    if (dualOverGame && focus != nanofocus::FocusKind::None && touchOnlyKind) {
-+        t.freeze = false;
-+        t.dropInput = false;
-+        t.readPad = false;
-+        return t;
-+    }
-+    t.freeze = focus != nanofocus::FocusKind::None && raiseKindHolds(kind);
-+    // The controller view still takes the pad, but in Dual Screen over a game it does not hold it: the
-+    // overlay never pauses the game there (owner rule R2).
-+    if ((dualOverGame || secondPad) && kind == RaiseKind::ButtonMap) t.freeze = false;
-+    if (secondPad && focus != nanofocus::FocusKind::None && dualTouchOnlyKind(kind)) t.freeze = false;
-+    return t;
-+}
-+
-+// A pad event, by Linux input type and code: a gamepad or d-pad button, a trigger-happy button, a
-+// stick, trigger or hat axis, or an arrow or Enter key (the d-pad of a device that reports keys).
-+// Not the Anbernic or Home function button (BTN_MODE, F10), Back, Power, Volume, the touchscreen, a
-+// mouse or a physical keyboard's letters: those stay Nano's while a touch-only menu is up, so the
-+// button chord still reaches the Quick Menu and Home (owner rule R1).
-+inline bool isPadEvent(int type, int code) {
-+    constexpr int kEvKey = 1, kEvAbs = 3;
-+    if (type == kEvKey) {
-+        if (code >= 0x130 && code <= 0x13e) return code != 0x13c;   // BTN_SOUTH..BTN_THUMBR, not BTN_MODE
-+        if (code >= 0x220 && code <= 0x223) return true;            // BTN_DPAD_*
-+        if (code >= 0x2c0 && code <= 0x2e7) return true;            // BTN_TRIGGER_HAPPY*
-+        return code == 103 || code == 105 || code == 106 || code == 108 || code == 28;   // arrows, Enter
-+    }
-+    if (type == kEvAbs) {
-+        return (code >= 0 && code <= 5) || code == 9 || code == 10 || code == 0x10 || code == 0x11;
-+    }
-+    return false;
-+}
-+
-+// Things the overlay does while the game is held, and what each needs first (PLAN.md section 1.4).
-+enum class Action {
-+    Hide,                  // the overlay goes away (Back, Resume, the function button)
-+    Close,                 // Close Game / Close App
-+    KillAll,               // Kill All Apps
-+    LaunchOther,           // a game or app started from the overlay (the old one saves and quits on Esc)
-+    PowerWithQuickResume,  // Power Off / Restart while Quick Resume saves the game first
-+    PowerPlain,            // Power Off / Restart with nothing to save (the game still gets its Esc)
-+    Orientation,           // Screen Orientation (the app lays itself out again)
-+    MoveScreen,            // Move to Other Screen, Second Screen moves
-+    ScreenOff,             // the screen turns off with the overlay up
-+    MenuOnly,              // anything that changes only system state (brightness, Wi-Fi, settings)
-+};
-+
-+enum class Need {
-+    Resume,      // GamePause::resume (the overlay goes away)
-+    Close,       // GamePause::closeGame: no resume first (a frozen or hung app closes the same)
-+    LetRun,      // GamePause::letRun, then act: the app must run to do its part (Kill All: thawed
-+                 // before its force-stop, as nano-144 does)
-+    Nothing,     // stay as it is
-+};
-+
-+inline Need needFor(Action a) {
-+    switch (a) {
-+    case Action::Hide: return Need::Resume;
-+    case Action::Close: return Need::Close;
-+    case Action::KillAll:
-+    case Action::LaunchOther:
-+    case Action::PowerWithQuickResume:
-+    case Action::PowerPlain:
-+    case Action::Orientation:
-+    case Action::MoveScreen: return Need::LetRun;
-+    case Action::ScreenOff:
-+    case Action::MenuOnly: return Need::Nothing;
-+    }
-+    return Need::Nothing;
-+}
-+
-+// The reasons Nano holds the game for. Each change returns the Op the platform carries out; the game
-+// is paused exactly while reasons() is not 0. Not thread-safe: one thread owns it.
-+class Hold {
-+ public:
-+    // Adds `reason`. kPause when the set was empty, kChange when it grew.
-+    Op add(unsigned reason) {
-+        const unsigned before = mReasons;
-+        mReasons |= reason;
-+        if (before == 0 && mReasons != 0) return Op::kPause;
-+        return mReasons != before ? Op::kChange : Op::kNone;
-+    }
-+    // Removes `reason`. kResume when it was the last one, kChange when others are left.
-+    Op remove(unsigned reason) {
-+        if ((mReasons & reason) == 0) return Op::kNone;
-+        mReasons &= ~reason;
-+        return mReasons == 0 ? Op::kResume : Op::kChange;
-+    }
-+    // The game is going away (Close Game, Kill All, a launch over it, a power-off): every reason is
-+    // dropped, and kAbandon when it was held, never kResume (Close Game does not resume the game
-+    // first).
-+    Op close() {
-+        const bool was = mReasons != 0;
-+        mReasons = 0;
-+        return was ? Op::kAbandon : Op::kNone;
-+    }
-+    unsigned reasons() const { return mReasons; }
-+    bool paused() const { return mReasons != 0; }
-+    bool holds(unsigned reason) const { return (mReasons & reason) != 0; }
-+
-+ private:
-+    unsigned mReasons = 0;
-+};
-+
-+// How the platform lets go of a game Nano held when it leaves the overlay: Close Game, Kill All, a
-+// launch from the overlay over it, the drastic hand-off, a power-off, and the microSD move's
-+// RetroArch stop. One rule for every exit, so they cannot drift apart.
-+enum class Release {
-+    kNone,              // Nano did not hold it: nothing to do
-+    kResume,            // kept running, and nothing starts over it: GamePause::resume (returns at once)
-+    kResumeKept,        // kept running, and another app starts over it: GamePause::resumeKept, which
-+                        // blocks until the pause is undone, so it never lands on that app
-+    kAbandonExitKey,    // closing through its exit key: GamePause::abandon(true), before the key
-+    kAbandonAfterGone,  // closed without a key (force-stopped, Close Game): GamePause::abandon(false),
-+                        // after it
-+};
-+
-+// held: Hold::close() returned kAbandon (or, off the render thread, the microSD move's RetroArch stop
-+// read NanoMenu's mGameHeldRetroArch at that moment). keptRunning: the app stays alive (Keep Running
-+// in Background, a foreground service). exitKey: it is asked to quit through its exit key
-+// (RetroArch's and DraStic's Esc). nextAppStarts: another app is started over it right after (a
-+// launch from the overlay, drastic-nano).
-+//
-+// A kept app with nothing started over it gets a plain resume: the overlay launcher (an SF layer) or
-+// Nano's DRM home takes the screen, not an activity, so the pause activity's finish cannot land on
-+// another app, and those exits run on the render thread, which must not wait for it.
-+inline Release releaseCall(bool held, bool keptRunning, bool exitKey, bool nextAppStarts) {
-+    if (!held) return Release::kNone;
-+    if (keptRunning) return nextAppStarts ? Release::kResumeKept : Release::kResume;
-+    return exitKey ? Release::kAbandonExitKey : Release::kAbandonAfterGone;
-+}
-+
-+// Whether the call blocks (abandon and resumeKept, NanoPlatform.h): its caller runs off the render
-+// thread, except on a power-off path, which already blocks it for seconds.
-+inline bool releaseBlocks(Release r) {
-+    return r == Release::kResumeKept || r == Release::kAbandonExitKey || r == Release::kAbandonAfterGone;
-+}
-+
-+// Whether the exit calls GamePause::stopping before its stop (the force-stop or Close Game's close on
-+// Android; on Linux the stage's `close`, or `close now` for Close Game): an app closed without its
-+// exit key. A gated game on Linux could not read the ladder's QUIT or SIGTERM until abandon(false)
-+// after it, and would lose its save-on-exit to the ladder's SIGKILL; stopping opens the gate first
-+// and returns at once (NanoPlatform.h). Close Game's `close now` sends the game nothing and kills it
-+// at once (DECISIONS.md OA-80). The firmware's stopping does nothing: its force-stop and its
-+// terminate are hard kills, of a frozen app too.
-+inline bool releaseStopsFirst(Release r) {
-+    return r == Release::kAbandonAfterGone;
-+}
-+
-+// ---- Android's drivers (platform/firmware/GamePause.cpp; Linux has the hook's gate instead) ----
-+
-+// ShaderControl's pause activity (Driver::kLifecycle below): singleInstance, in its own task, so
-+// while it is in front the ResumedActivity is this component and not the game. It is never the app
-+// under the overlay: NanoMenuOverlay.cpp's foreground resolve treats it as no app, so a raise while
-+// a resume is still finishing it falls back to the launch's package rather than pausing, closing or
-+// keeping ShaderControl in the game's place. Matched by component, so ShaderControl's own UI can
-+// still be the foreground app.
-+constexpr const char* kPauseActivityPackage = "com.gammaos.shadercontrol";
-+constexpr const char* kPauseActivity = "com.gammaos.shadercontrol/.NanoPauseActivity";
-+
-+// `component` ("package/class", as dumpsys prints it, with the class short or in full) is the pause
-+// activity.
-+inline bool isPauseActivity(const std::string& component) {
-+    const std::string pkg = kPauseActivityPackage;
-+    if (component.size() <= pkg.size() || component.compare(0, pkg.size(), pkg) != 0 ||
-+        component[pkg.size()] != '/') {
-+        return false;
-+    }
-+    const std::string cls = component.substr(pkg.size() + 1);
-+    return cls == ".NanoPauseActivity" || cls == pkg + ".NanoPauseActivity";
-+}
-+
-+// How the Android build pauses a game: the "pause" object of its hotkey profile (mods/hotkeys/*.json,
-+// HOTKEYS.md), {"driver": ..., "fallback": ...}.
-+enum class Driver {
-+    kAppCtl,         // "appctl" (the default, nano-144's suspend): system_server's thimsy_app_control
-+                     // freezes the app as Android's cached-app freezer does (binder first, then the
-+                     // cgroup v2 freezer), pausing its audio players before and starting them after
-+                     // (2b25591a); the drastic-nano session, which has no package, by its cgroup
-+    kLifecycle,      // "lifecycle": ShaderControl's transparent NanoPauseActivity in front of the game,
-+                     // which gets onPause and loses focus and pauses itself, audio included. The PSP
-+                     // clock's pause (clockChoice)
-+    kRetroArchCmd,   // "retroarch_cmd": RetroArch's command port on 127.0.0.1:55355, GET_STATUS then
-+                     // PAUSE_TOGGLE only when it is playing
-+    kSigStop,        // "sigstop": SIGSTOP and SIGCONT of the package's processes; opt-in only, since a
-+                     // binder call into a stopped app waits (the deadlock NanoMenuOverlay.cpp recorded)
-+    kNone,           // "none": the game keeps running under the menu
-+};
-+
-+inline const char* driverName(Driver d) {
-+    switch (d) {
-+    case Driver::kAppCtl: return "appctl";
-+    case Driver::kLifecycle: return "lifecycle";
-+    case Driver::kRetroArchCmd: return "retroarch_cmd";
-+    case Driver::kSigStop: return "sigstop";
-+    case Driver::kNone: return "none";
-+    }
-+    return "none";
-+}
-+
-+// `name` as a driver; `otherwise` for "" and for a name it does not know.
-+inline Driver driverFromName(const std::string& name, Driver otherwise) {
-+    if (name == "appctl") return Driver::kAppCtl;
-+    if (name == "lifecycle") return Driver::kLifecycle;
-+    if (name == "retroarch_cmd") return Driver::kRetroArchCmd;
-+    if (name == "sigstop") return Driver::kSigStop;
-+    if (name == "none") return Driver::kNone;
-+    return otherwise;
-+}
-+
-+// A profile's choice: the driver, and the one used when it cannot take hold of the game
-+// (thimsy_app_control refuses, RetroArch's port does not answer, the pause activity does not start,
-+// the package has no process).
-+struct Choice {
-+    Driver first = Driver::kAppCtl;
-+    Driver fallback = Driver::kNone;
-+};
-+
-+// The profile's "driver" and "fallback" strings ("" when absent): appctl, then none, by default. A
-+// fallback equal to the driver adds nothing, so it becomes none.
-+inline Choice choiceFrom(const std::string& driver, const std::string& fallback) {
-+    Choice c;
-+    c.first = driverFromName(driver, Driver::kAppCtl);
-+    c.fallback = driverFromName(fallback, Driver::kNone);
-+    if (c.fallback == c.first) c.fallback = Driver::kNone;
-+    return c;
-+}
-+
-+// The PSP clock's choice from the profile's: never a freeze. Freeze App Under Clock pauses the game
-+// through its own lifecycle, as nano-144 does (pspClockFreezeApp: "NOT SIGSTOP or the cgroup
-+// freezer"), so appctl becomes lifecycle; a profile's other drivers stay.
-+inline Choice clockChoice(Choice c) {
-+    if (c.first == Driver::kAppCtl) c.first = Driver::kLifecycle;
-+    if (c.fallback == Driver::kAppCtl) c.fallback = Driver::kLifecycle;
-+    if (c.fallback == c.first) c.fallback = Driver::kNone;
-+    return c;
-+}
-+
-+// RetroArch's command port (NanoRetroArchCmd.h, the one copy Linux's stage shares): GET_STATUS's
-+// answer, and PAUSE_TOGGLE only when it is playing, toggled back only if Nano toggled it.
-+using thimsyra::RaStatus;
-+using thimsyra::parseRaStatus;
-+using thimsyra::raToggleAtPause;
-+using thimsyra::raToggleAtResume;
-+
-+// A hotkey profile's "pause" object and its packages (nanohotkeys::Profile, read by the firmware).
-+struct ProfilePause {
-+    std::vector<std::string> packages;
-+    std::string driver;     // "" when the profile has no "pause" object
-+    std::string fallback;
-+};
-+
-+// The choice of the profile whose packages name `pkg` (exact or a prefix with '*', NanoPackageMatch.h;
-+// the first such profile wins), else the "*" profile's (fallback.json; the last one listed), else
-+// appctl then none.
-+inline Choice choiceForPackage(const std::vector<ProfilePause>& profiles, const std::string& pkg) {
-+    const ProfilePause* any = nullptr;
-+    for (const auto& p : profiles) {
-+        for (const auto& e : p.packages) {
-+            if (e == "*") {
-+                any = &p;
-+                continue;
-+            }
-+            if (nanopkg::packageMatches(e, pkg)) return choiceFrom(p.driver, p.fallback);
-+        }
-+    }
-+    return any ? choiceFrom(any->driver, any->fallback) : Choice();
-+}
-+
-+// What kAbandon does with the driver holding the game. A closing game is never resumed the way a
-+// menu close resumes it; a driver whose pause keeps an exit key from the game lets it through first,
-+// and one that would otherwise stay behind (the activity in front, a stopped or frozen process) is
-+// cleared once the game is gone. A game kept running while another app starts over it (Keep Running
-+// in Background, a foreground service; nanoplat::GamePause::resumeKept) is not closing: every
-+// driver's pause is undone as a menu close undoes it, RetroArch's PAUSE_TOGGLE included, so Nano
-+// never leaves it paused in the background with no record left to undo it.
-+enum class Undo {
-+    kNothing,         // nothing to undo: RetroArch quits while paused, and is not toggled back
-+    kBeforeExitKey,   // undo, and (lifecycle) wait for the game to be in front, then the exit key
-+    kAfterGameGone,   // wait for the game's processes to end (bounded), then undo
-+    kResume,          // kept running: undo as a menu close does, and (lifecycle) wait for the game to
-+                      // be in front, so the pause activity never lands on the next app
-+};
-+
-+inline Undo abandonUndo(Driver d, bool exitKey, bool keptRunning) {
-+    if (keptRunning) return d == Driver::kNone ? Undo::kNothing : Undo::kResume;
-+    switch (d) {
-+    case Driver::kAppCtl:      // a frozen app reads no key: thawed first (nano-144's resume-and-wait)
-+    case Driver::kLifecycle:
-+    case Driver::kSigStop:
-+        return exitKey ? Undo::kBeforeExitKey : Undo::kAfterGameGone;
-+    case Driver::kRetroArchCmd:
-+    case Driver::kNone:
-+        return Undo::kNothing;
-+    }
-+    return Undo::kNothing;
-+}
-+
-+// ---- Android's respawn record ----
-+
-+// What the worker holds through lifecycle, retroarch_cmd or sigstop, written to
-+// /data/local/tmp/.nano_overlay_paused before it acts, so a later overlay process undoes it if this one
-+// dies while it holds the game: "<driver> <toggled> <package>\n". appctl needs none: system_server
-+// resumes what a dead overlay suspended (its death token), and a frozen native session is in the
-+// frozen marker that the overlay's start-up pass and its SIGTERM handler thaw.
-+struct PauseRecord {
-+    Driver driver = Driver::kNone;
-+    bool toggled = false;   // retroarch_cmd: Nano sent PAUSE_TOGGLE
-+    std::string package;    // "" when the record has none
-+};
-+
-+inline std::string formatRecord(const PauseRecord& r) {
-+    return std::string(driverName(r.driver)) + (r.toggled ? " 1 " : " 0 ") + r.package + "\n";
-+}
-+
-+// The record in `text`; false when it names no driver Nano knows or has no toggled flag (empty, cut
-+// short, or not a record), and then *out is left as it was.
-+inline bool parseRecord(const std::string& text, PauseRecord* out) {
-+    std::vector<std::string> words;
-+    size_t i = 0;
-+    while (i < text.size() && words.size() < 3) {
-+        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r')) i++;
-+        size_t j = i;
-+        while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r') j++;
-+        if (j > i) words.push_back(text.substr(i, j - i));
-+        i = j;
-+    }
-+    if (words.size() < 2 || (words[1] != "0" && words[1] != "1")) return false;
-+    const Driver d = driverFromName(words[0], Driver::kNone);
-+    if (d == Driver::kNone && words[0] != "none") return false;   // not a driver Nano knows
-+    out->driver = d;
-+    out->toggled = words[1] == "1";
-+    out->package = words.size() > 2 ? words[2] : std::string();
-+    return true;
-+}
-+
-+// What a respawned overlay does about a record an earlier one left.
-+enum class Recovery {
-+    kNothing,          // nothing of Nano's is left on the game
-+    kFinishActivity,   // lifecycle: the pause activity is still there; finish it
-+    kToggleBack,       // retroarch_cmd: Nano toggled it and RetroArch is still paused; PAUSE_TOGGLE
-+};
-+
-+// The probes are asked only for the record's own driver: whether NanoPauseActivity is still running
-+// (dumpsys), and RetroArch's GET_STATUS now. Stopped pids (sigstop) are NanoMenuOverlay.cpp's frozen
-+// marker's, continued before this runs; appctl and "none" left no record.
-+inline Recovery recoverAction(const PauseRecord& r, const std::function<bool()>& activityRunning,
-+                              const std::function<RaStatus()>& raStatusNow) {
-+    switch (r.driver) {
-+    case Driver::kLifecycle:
-+        return activityRunning() ? Recovery::kFinishActivity : Recovery::kNothing;
-+    case Driver::kRetroArchCmd:
-+        return (r.toggled && raToggleAtResume(true, raStatusNow())) ? Recovery::kToggleBack : Recovery::kNothing;
-+    case Driver::kAppCtl:
-+    case Driver::kSigStop:
-+    case Driver::kNone:
-+        return Recovery::kNothing;
-+    }
-+    return Recovery::kNothing;
-+}
-+
-+// ---- Android's worker: its queue and its state (platform/firmware/GamePause.cpp runs them) ----
-+//
-+// One worker carries every request out in the order the overlay made them, so a resume can never
-+// land before the pause it follows (nano-144's NanoAppSuspendClient worker and its RequestQueue,
-+// folded in here, W34-1). Each request carries when it was made (madeNs, the client's request clock),
-+// and thimsy_app_control carries out only the latest request per package, so a suspend that lands
-+// late, after its resume, is dropped as superseded instead of freezing the app again.
-+
-+// What a request acts on: the app's package, or a native process by pid (the drastic-nano session,
-+// which has no package).
-+struct Target {
-+    std::string pkg;
-+    int pid = 0;
-+
-+    bool native() const { return pkg.empty() && pid > 0; }
-+    bool valid() const { return !pkg.empty() || pid > 0; }
-+    bool operator==(const Target& o) const { return pkg == o.pkg && pid == o.pid; }
-+    bool operator!=(const Target& o) const { return !(*this == o); }
-+    bool operator<(const Target& o) const { return pkg != o.pkg ? pkg < o.pkg : pid < o.pid; }
-+};
-+
-+// How a driver's call ended.
-+enum class Sent {
-+    kOk,        // it took effect
-+    kFailed,    // it did not (a definite answer)
-+    kUnknown,   // no answer in time: system_server may still carry it out (a binder call cannot be
-+                // cancelled), so a suspend with no answer may freeze the app later
-+    kRetry,     // a suspend that froze nothing because the app's binder was busy (nano-144
-+                // NOT_FROZEN): the app runs, and the suspend is sent again a little later
-+};
-+
-+// thimsy_app_control's statuses (NanoAppSuspendClient.h names them for the callers, the same
-+// values), and the client's own (negative). nano-144's NanoSuspendPlan.h status, ported at
-+// CU-SYNC54: kNotFrozen is new in builds 52-54.
-+namespace status {
-+constexpr int kOk = 0;
-+constexpr int kPartial = 1;       // some of the app's processes frozen (or the service failed inside)
-+constexpr int kUnsupported = 2;
-+constexpr int kRefused = 3;
-+constexpr int kNotRunning = 4;
-+constexpr int kDenied = 5;
-+constexpr int kSuperseded = 6;
-+constexpr int kNotFrozen = 7;     // nothing could be frozen (binder busy every try): ask again later
-+constexpr int kNoService = -1;
-+constexpr int kTimedOut = -2;
-+constexpr int kTransport = -3;
-+}  // namespace status
-+
-+// One thimsy_app_control operation, for sentOutcome.
-+enum class AppCtlOp { kSuspend, kResume, kTerminate };
-+
-+// How the service's status ends a request. No answer (stuck, or the call failed on the way) is
-+// kUnknown: a suspend may still land, so a resume must follow it. A suspend that froze nothing
-+// (kNotFrozen: Dolphin's binder busy at the raise, build 52) is kRetry: it was a success before,
-+// so the game ran on under the menu. A resume that found nothing frozen, or lost to a later
-+// request, ended this process's suspension all the same.
-+inline Sent sentOutcome(AppCtlOp op, int st) {
-+    if (st == status::kTimedOut || st == status::kTransport) return Sent::kUnknown;
-+    switch (op) {
-+    case AppCtlOp::kSuspend:
-+        if (st == status::kNotFrozen) return Sent::kRetry;
-+        return st == status::kOk || st == status::kPartial ? Sent::kOk : Sent::kFailed;
-+    case AppCtlOp::kResume:
-+        return st == status::kOk || st == status::kNotRunning || st == status::kSuperseded ? Sent::kOk
-+                                                                                            : Sent::kFailed;
-+    case AppCtlOp::kTerminate:
-+        return st == status::kOk || st == status::kNotRunning ? Sent::kOk : Sent::kFailed;
-+    }
-+    return Sent::kFailed;
-+}
-+
-+// The delay before each further try of a suspend that froze nothing (Sent::kRetry), in ms: the
-+// service already tried for ~150 ms; these give the app's binder a little longer, then it is given
-+// up (the game runs under the menu, as before, and the next raise tries again). -1: no try left.
-+inline int64_t suspendRetryDelayMs(int attempt) {
-+    constexpr int64_t kDelays[] = {200, 400, 800};
-+    return attempt >= 0 && attempt < (int)(sizeof(kDelays) / sizeof(kDelays[0])) ? kDelays[attempt] : -1;
-+}
-+
-+// A key's name for the logs: which key closed the Quick Menu or the Button Map (diagnostics,
-+// build 52: PPSSPP lost its sound after the map; Back and L2 are bound to PPSSPP's own Pause).
-+// Linux evdev codes.
-+inline const char* closeKeyName(int code) {
-+    switch (code) {
-+    case 1: return "Esc";
-+    case 28: return "Enter";
-+    case 68: return "F10 (function)";
-+    case 102: return "Home";
-+    case 116: return "Power";
-+    case 158: return "Back";
-+    case 0x111: return "mouse right";
-+    case 0x130: return "South (A)";
-+    case 0x131: return "East (B)";
-+    case 0x133: return "North (X)";
-+    case 0x134: return "West (Y)";
-+    case 0x136: return "L1";
-+    case 0x137: return "R1";
-+    case 0x138: return "L2";
-+    case 0x139: return "R2";
-+    case 0x13a: return "Select";
-+    case 0x13b: return "Start";
-+    case 0x13c: return "Mode";
-+    default: return "other";
-+    }
-+}
-+
-+// Whether a pause is to be asked for: not yet asked in this raise, or asked and the app is not
-+// (or no longer going to be) suspended - the suspend gave up (busy) or failed, and a later call
-+// in the same raise asks again. Not while one is waiting, in flight or scheduled to be tried
-+// again (clientEffective), so no duplicate is queued.
-+inline bool needsSuspend(bool raiseSuspended, bool clientEffective) {
-+    return !raiseSuspended || !clientEffective;
-+}
-+
-+// One call of nanoplat::GamePause, in the order the overlay made them.
-+enum class Kind { kPause, kResume, kAbandon, kLetRun, kClose, kRecover, kWait };
-+
-+struct Request {
-+    Kind kind = Kind::kPause;
-+    Target target;             // kPause, kClose: the game under the overlay; kResume: only this
-+                               // game when valid (resumeTarget), every held game when not
-+    unsigned reasons = 0;      // kPause: the hold's set of reasons now (Hold::reasons())
-+    bool exitKey = false;      // kAbandon: abandon(true)
-+    bool keptRunning = false;  // kAbandon from resumeKept: the game stays, so its pause is undone
-+    int64_t madeNs = 0;        // when the overlay made the call (0: when the driver sends it)
-+    int attempt = 0;           // kPause: which try this is (0 first; suspendRetryDelayMs between)
-+    int64_t dueMs = 0;         // kPause retry: not before this uptime ms (0: at once)
-+};
-+
-+// The worker's queue, with tickets for the calls that wait (abandon, resumeKept, letRun, closeGame,
-+// waitSent). Not thread-safe: the platform holds its mutex around every call; any thread posts, the
-+// worker takes.
-+//
-+// A suspend that froze nothing (Sent::kRetry) is not retried inline on the worker (SYNC54 slice 5,
-+// nano-144's scheduled retries): the worker hands the request back (Outcome::retry) and the platform
-+// schedules it here again under its first ticket (scheduleRetry), due after suspendRetryDelayMs. While
-+// it waits, later requests run first: a resume (of that game, or of every game), an abandon, a letRun,
-+// a close of that game, or any new pause cancels it (post() settles its ticket), so a game the menu
-+// already let go is never frozen by a retry that lands after its resume. A waitSent behind it still
-+// waits for it: its ticket settles only when the retry is carried out, given up or cancelled.
-+class PauseQueue {
-+ public:
-+    // Adds `r`; its ticket, which done() reaches once the worker has carried r out, skipped it, or
-+    // cancelled it as a scheduled retry (below). Posting a request that lets the game go, or a new
-+    // pause, cancels a scheduled retry it supersedes.
-+    uint64_t post(Request r) {
-+        if (r.kind == Kind::kPause)
-+            for (const Entry& e : mQueue)
-+                if (isRetry(e.request) && e.request.target == r.target && e.request.attempt > r.attempt)
-+                    r.attempt = e.request.attempt;   // the tries stay bounded (cancelRetriesFor)
-+        cancelRetriesFor(r);
-+        const uint64_t ticket = ++mPosted;
-+        mQueue.push_back(Entry{std::move(r), ticket});
-+        return ticket;
-+    }
-+    bool empty() const { return mQueue.empty(); }
-+
-+    // The scheduled retry waiting now, for the platform's read-back (GamePause::held): its target,
-+    // or an invalid Target when none waits.
-+    Target retryTarget() const {
-+        for (const Entry& e : mQueue)
-+            if (isRetry(e.request)) return e.request.target;
-+        return Target();
-+    }
-+    // When the front request may run: 0 when it may now (or nothing waits), else its due time.
-+    // A request behind a waiting retry that may run now (its canceller was already taken with it,
-+    // or a recover) makes this 0: take() reaches it.
-+    int64_t nextDueMs(int64_t nowMs) const {
-+        for (size_t i = 0; i < mQueue.size(); i++) {
-+            const Request& r = mQueue[i].request;
-+            if (!isRetry(r) || r.dueMs <= nowMs) return 0;
-+            // A waiting retry: only a request behind it that neither cancels it (post() removed
-+            // it then) nor waits for it may run first: a recover, or a resume/close of another
-+            // game. A waitSent behind it waits.
-+            for (size_t j = i + 1; j < mQueue.size(); j++) {
-+                const Request& b = mQueue[j].request;
-+                if (b.kind == Kind::kRecover) return 0;
-+                if ((b.kind == Kind::kResume || b.kind == Kind::kClose) && b.target.valid() &&
-+                    b.target != r.target)
-+                    return 0;
-+            }
-+            return r.dueMs;
-+        }
-+        return 0;
-+    }
-+
-+    // One step of the worker: the request to carry out (run), and the tickets it settles (its own,
-+    // and a paired resume's in the skip below).
-+    struct Next {
-+        Request request;
-+        bool run = true;
-+        uint64_t ticket = 0;
-+        uint64_t pairedTicket = 0;   // the resume taken with a skipped pause, else 0
-+        uint64_t count = 1;          // requests settled, as before (for logs and old tests)
-+    };
-+    // The front request that may run at nowMs; call only when !empty() and nextDueMs(nowMs) == 0.
-+    //   - A close waiting behind it: a pause, resume or letRun is not carried out. The game is closed
-+    //     as it is, frozen or not, never thawed first (a frozen or hung app closes the same).
-+    //   - A pause with its resume right behind it while the worker holds nothing (the menu opened and
-+    //     closed before the pause reached the game) is taken with that resume, and neither runs.
-+    //     While a game is held the pair is not skipped: the pause does nothing then, and the resume
-+    //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
-+    //     run and a scheduled retry too: its resume must still forget it. A resume of another game
-+    //     does not pair with this pause.
-+    //   - A scheduled retry not yet due is stepped over only by a request that cancels it (post()
-+    //     already removed it then) or a recover; a waitSent behind it waits, so the caller must not
-+    //     take while nextDueMs says the retry is the next thing due.
-+    Next take(bool held, int64_t nowMs = 0) {
-+        size_t at = 0;
-+        while (at < mQueue.size() && isRetry(mQueue[at].request) && mQueue[at].request.dueMs > nowMs) at++;
-+        Next n;
-+        n.request = std::move(mQueue[at].request);
-+        n.ticket = mQueue[at].ticket;
-+        mQueue.erase(mQueue.begin() + (long)at);
-+        const Kind k = n.request.kind;
-+        if ((k == Kind::kPause || k == Kind::kResume || k == Kind::kLetRun) && closeWaits()) {
-+            n.run = false;
-+            return n;
-+        }
-+        if (k == Kind::kPause && !held && !mQueue.empty() && mQueue.front().request.kind == Kind::kResume &&
-+            (!mQueue.front().request.target.valid() || mQueue.front().request.target == n.request.target)) {
-+            n.pairedTicket = mQueue.front().ticket;
-+            mQueue.pop_front();
-+            n.run = false;
-+            n.count = 2;
-+        }
-+        return n;
-+    }
-+    // The worker has carried out (or skipped) n.
-+    void finish(const Next& n) {
-+        settle(n.ticket);
-+        if (n.pairedTicket) settle(n.pairedTicket);
-+    }
-+    // n's pause froze nothing and is tried again at dueMs, under n's ticket (so a waitSent behind
-+    // it still waits). False when a request already queued cancels it (a resume of its game posted
-+    // while the worker was trying): the ticket settles instead and nothing is scheduled.
-+    bool scheduleRetry(const Next& n, Request r, int64_t dueMs) {
-+        for (const Entry& e : mQueue)
-+            if (cancels(e.request, r.target)) {
-+                settle(n.ticket);
-+                return false;
-+            }
-+        r.dueMs = dueMs;
-+        mQueue.push_front(Entry{std::move(r), n.ticket});
-+        return true;
-+    }
-+    bool done(uint64_t ticket) const { return ticket <= mDoneWatermark || mSettledAhead.count(ticket) != 0; }
-+
-+ private:
-+    struct Entry {
-+        Request request;
-+        uint64_t ticket;
-+    };
-+    static bool isRetry(const Request& r) { return r.kind == Kind::kPause && r.attempt > 0; }
-+    // Whether posting `r` cancels a scheduled retry of `t`: the game is let go (a resume of it or
-+    // of every game, an abandon, a letRun, its close), or a new pause supersedes the old ask (the
-+    // same game with a new set of reasons, or another game raised over it).
-+    static bool cancels(const Request& r, const Target& t) {
-+        switch (r.kind) {
-+        case Kind::kPause:
-+        case Kind::kAbandon:
-+        case Kind::kLetRun:
-+            return true;
-+        case Kind::kResume:
-+            return !r.target.valid() || r.target == t;
-+        case Kind::kClose:
-+            return r.target == t;
-+        case Kind::kRecover:
-+        case Kind::kWait:
-+            return false;
-+        }
-+        return false;
-+    }
-+    void cancelRetriesFor(const Request& r) {
-+        for (size_t i = 0; i < mQueue.size();) {
-+            if (isRetry(mQueue[i].request) && cancels(r, mQueue[i].request.target)) {
-+                // A new pause of the same game keeps the try count, so the retries stay bounded
-+                // however often the reasons change while the app's binder is busy.
-+                settle(mQueue[i].ticket);
-+                mQueue.erase(mQueue.begin() + (long)i);
-+            } else {
-+                i++;
-+            }
-+        }
-+    }
-+    void settle(uint64_t ticket) {
-+        if (ticket == 0 || done(ticket)) return;
-+        if (ticket == mDoneWatermark + 1) {
-+            mDoneWatermark = ticket;
-+            while (mSettledAhead.erase(mDoneWatermark + 1) != 0) mDoneWatermark++;
-+        } else {
-+            mSettledAhead.insert(ticket);
-+        }
-+    }
-+    bool closeWaits() const {
-+        for (const Entry& e : mQueue)
-+            if (e.request.kind == Kind::kClose) return true;
-+        return false;
-+    }
-+
-+    std::deque<Entry> mQueue;
-+    std::set<uint64_t> mSettledAhead;   // settled out of order (a cancelled retry ahead of its resume)
-+    uint64_t mPosted = 0;
-+    uint64_t mDoneWatermark = 0;
-+};
-+
-+// What the worker does to the game, one driver at a time: the firmware's binder calls, am start,
-+// RetroArch's UDP port, /proc, kill and the record file.
-+class Drivers {
-+ public:
-+    virtual ~Drivers() = default;
-+    virtual Choice choiceFor(const std::string& pkg) = 0;                 // the game's hotkey profile
-+    virtual Sent engage(Driver d, const Target& t, int64_t madeNs) = 0;   // never kNone
-+    virtual Sent undo(Driver d, const Target& t, int64_t madeNs) = 0;     // engage's pause, undone as a menu close does
-+    virtual void waitInFront(const std::string& pkg) = 0;                 // bounded
-+    virtual void waitGone(const Target& t) = 0;                           // bounded
-+    virtual void close(const Target& t, int64_t madeNs) = 0;              // Close Game: the firmware's terminate
-+    virtual void forget(Driver d) = 0;                                    // drop what engage recorded for d
-+    virtual void recoverRecord() = 0;                                     // the respawn record (recoverAction)
-+};
-+
-+// What the worker did with one request, for its log line.
-+struct Outcome {
-+    enum What {
-+        kNothing, kPaused, kLeftRunning, kResumed, kStillPaused, kLeftForClose, kResumedKept, kLetRun,
-+        kClosed, kRecovered,
-+    };
-+    What what = kNothing;
-+    Driver driver = Driver::kNone;   // the driver that holds (or held) the game
-+    Driver tried = Driver::kNone;    // kPaused, kLeftRunning: the first choice, when it could not hold
-+    bool fellBack = false;
-+    bool exitKey = false;            // kLeftForClose
-+    bool clock = false;              // the clock's hold, not the menu's
-+    Target target;
-+    // The pause froze nothing (Sent::kRetry) and is tried again: the platform schedules
-+    // retryRequest after retryDelayMs (PauseQueue::scheduleRetry), it does not sleep on the
-+    // worker. The game is not held yet, but the ask stands (PauseWorker::heldTarget).
-+    bool retry = false;
-+    Request retryRequest;
-+    int64_t retryDelayMs = 0;
-+};
-+
-+// The worker's state: what it holds, for the menu and for the clock, and with which driver. Touched
-+// by the worker thread alone.
-+//
-+// The two holds are kept apart because Android pauses them differently (nano-144): the menu's raise
-+// freezes the app (appctl), while the PSP clock's Freeze App Under Clock only fronts the pause activity
-+// (clockChoice). The clock stands aside while the menu holds the game: a frozen app cannot run onPause,
-+// and the activity would only queue behind the freeze. The menu summoned on the clock's layer during
-+// its retract freezes the app too, and the clock's close then finishes its activity. Two holds with
-+// the same driver share one engagement.
-+//
-+// The rules nano-144's request queue kept, here:
-+//   - a pause of a game already held does nothing, and so does a resume of one that is not;
-+//   - a pause with no answer (Sent::kUnknown) counts as held, so its resume still goes out; a definite
-+//     failure leaves the game running, and the driver's fallback is tried;
-+//   - a resume that failed or had no answer leaves it held: the next hide tries again;
-+//   - Close Game closes the game as it is, never resumed first, and the menu's freeze ends with it;
-+//   - a raise over another app lets the earlier hold go before it holds the new one;
-+//   - a menu hold let run (letRun) is not taken again until a new raise: a change of the clock's
-+//     reason while the menu is up leaves the app running (nano-144's overlayEnsureAppRunning forgot
-+//     the suspend), so the clock alone starts or finishes its activity;
-+//   - a suspend that froze nothing (Sent::kRetry) is scheduled again (Outcome::retry), never slept
-+//     out on the worker, and a resume, abandon, letRun or close that reaches the worker first
-+//     forgets it: the game is let go, not frozen after its resume (SYNC54 slice 5);
-+//   - a resume naming a game (resumeTarget) lets only that game go: a main screen change's waiting
-+//     resume can no longer thaw a different game a newer raise holds.
-+class PauseWorker {
-+ public:
-+    explicit PauseWorker(Drivers& drivers) : mDrivers(drivers) {}
-+
-+    Outcome handle(const Request& r) {
-+        switch (r.kind) {
-+        case Kind::kPause:
-+            return hold(r);
-+        case Kind::kResume: {
-+            if (!r.target.valid() || mLetRun == r.target) mLetRun = Target();
-+            if (!r.target.valid() || mPending == r.target) mPending = Target();
-+            const Outcome m = (!r.target.valid() || mMenu.target == r.target)
-+                                      ? letGo(mMenu, r.madeNs, Outcome::kResumed)
-+                                      : Outcome();
-+            const Outcome c = (!r.target.valid() || mClock.target == r.target)
-+                                      ? letGo(mClock, r.madeNs, Outcome::kResumed)
-+                                      : Outcome();
-+            return m.what != Outcome::kNothing ? m : c;
-+        }
-+        case Kind::kAbandon: {
-+            mLetRun = Target();
-+            mPending = Target();
-+            const Outcome m = leave(mMenu, r);
-+            const Outcome c = leave(mClock, r);
-+            return m.what != Outcome::kNothing ? m : c;
-+        }
-+        case Kind::kLetRun:
-+            // A suspend still scheduled to be tried again is forgotten (the queue cancelled it):
-+            // the game must run for the action, and the hold's later changes do not freeze it
-+            // again, as a let-run freeze is not taken again.
-+            if (mPending.valid() && !mMenu.held()) {
-+                mLetRun = mPending;
-+                mPending = Target();
-+                Outcome o;
-+                o.what = Outcome::kLetRun;
-+                o.target = mLetRun;
-+                return o;
-+            }
-+            mPending = Target();
-+            // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
-+            // out again). The other drivers' pauses leave it able to: their exits go through abandon.
-+            if (mMenu.driver != Driver::kAppCtl) return Outcome();
-+            return letRun(r.madeNs);
-+        case Kind::kClose: {
-+            mLetRun = Target();
-+            if (mPending == r.target) mPending = Target();
-+            mDrivers.close(r.target, r.madeNs);
-+            Outcome o;
-+            o.what = Outcome::kClosed;
-+            o.target = r.target;
-+            // The terminate ends the freeze: no resume follows. Another driver's pause is cleared by
-+            // the abandon(false) after the close, once the game has gone.
-+            if (mMenu.driver == Driver::kAppCtl && mMenu.target == r.target) drop(mMenu);
-+            return o;
-+        }
-+        case Kind::kRecover: {
-+            mDrivers.recoverRecord();
-+            Outcome o;
-+            o.what = Outcome::kRecovered;
-+            return o;
-+        }
-+        case Kind::kWait:
-+            return Outcome();   // waitSent's ticket: everything before it has been carried out
-+        }
-+        return Outcome();
-+    }
-+
-+    bool held() const { return mMenu.held() || mClock.held(); }
-+    // The worker's read-back for one game (GamePause::held): held now, or a suspend of it is
-+    // scheduled to be tried again, so the ask still stands (needsSuspend's clientEffective).
-+    bool heldTarget(const Target& t) const {
-+        return t.valid() && ((mMenu.held() && mMenu.target == t) || (mClock.held() && mClock.target == t) ||
-+                             mPending == t);
-+    }
-+    const Target& pending() const { return mPending; }
-+    // What PauseQueue::take asks: the worker holds the game, or remembers a menu hold it let run.
-+    // Either way a pause with its resume behind it is not skipped: the resume must forget it.
-+    bool remembers() const { return held() || mLetRun.valid() || mPending.valid(); }
-+    // The driver that holds the game: the menu's, else the clock's.
-+    Driver driver() const { return mMenu.held() ? mMenu.driver : mClock.driver; }
-+    Driver menuDriver() const { return mMenu.driver; }
-+    Driver clockDriver() const { return mClock.driver; }
-+    const Target& target() const { return mMenu.held() ? mMenu.target : mClock.target; }
-+    const Target& menuTarget() const { return mMenu.target; }    // invalid while not held
-+    const Target& clockTarget() const { return mClock.target; }  // invalid while not held
-+    // While idle and holding the game through lifecycle, the worker starts the pause activity again
-+    // every 30 s, half its 60 s watchdog.
-+    bool rearmDue() const { return mMenu.driver == Driver::kLifecycle || mClock.driver == Driver::kLifecycle; }
-+
-+ private:
-+    struct Layer {
-+        Driver driver = Driver::kNone;
-+        Target target;
-+        bool held() const { return driver != Driver::kNone; }
-+    };
-+
-+    const Layer& other(const Layer& l) const { return &l == &mMenu ? mClock : mMenu; }
-+    // The other hold has the game through the same driver: one engagement for both.
-+    bool shared(const Layer& l, Driver d) const { return d != Driver::kNone && other(l).driver == d; }
-+
-+    // A native game can only be frozen: the menu's driver for it is appctl, whatever the profile says.
-+    Choice menuChoice(const Target& t) {
-+        if (t.native()) return Choice{Driver::kAppCtl, Driver::kNone};
-+        return mDrivers.choiceFor(t.pkg);
-+    }
-+
-+    // The menu's freeze thawed so the app can act: forgotten as a resume forgets it, and remembered
-+    // as let run, so the hold's later changes do not freeze it again.
-+    Outcome letRun(int64_t madeNs) {
-+        const Target t = mMenu.target;
-+        const Outcome o = letGo(mMenu, madeNs, Outcome::kLetRun);
-+        if (!mMenu.held()) mLetRun = t;
-+        return o;
-+    }
-+
-+    Outcome hold(const Request& r) {
-+        // A fresh pause supersedes a scheduled retry (the queue cancelled it); only the retry
-+        // itself (its try count carried, same game) keeps the pending ask.
-+        if (!(r.attempt > 0 && mPending == r.target)) mPending = Target();
-+        Outcome o;
-+        const bool menu = (r.reasons & kReasonMenu) != 0;
-+        const bool clock = (r.reasons & kReasonClock) != 0;
-+        // The menu's reason still there for the app it let run: the same raise, so not taken again.
-+        // Its reason gone, or a raise over another app, ends it.
-+        const bool wasLetRun = menu && mLetRun.valid() && mLetRun == r.target;
-+        if (!wasLetRun) mLetRun = Target();
-+        if (menu && mMenu.held() && mMenu.target != r.target) {
-+            // A raise over another app: the earlier one's hold goes first (its resume is retried once).
-+            undoLayer(mMenu, r.madeNs);
-+            drop(mMenu);
-+        }
-+        if (menu && !mMenu.held()) {
-+            if (r.target.valid() && !wasLetRun) o = take(mMenu, r, menuChoice(r.target));
-+        } else if (!menu && mMenu.held()) {
-+            o = letGo(mMenu, r.madeNs, Outcome::kResumed);
-+        }
-+        if (o.retry) return o;   // the clock stands aside while the menu's ask is scheduled again
-+        Outcome c;
-+        if (clock && !mClock.held() && !mMenu.held()) {
-+            if (!r.target.pkg.empty()) c = take(mClock, r, clockChoice(menuChoice(r.target)));
-+        } else if (!clock && mClock.held()) {
-+            c = letGo(mClock, r.madeNs, Outcome::kResumed);
-+        }
-+        c.clock = c.what != Outcome::kNothing || c.retry;
-+        return o.what != Outcome::kNothing || o.retry ? o : c;
-+    }
-+
-+    // The choice's driver, else its fallback; held only when one of them took hold. A driver that
-+    // froze nothing (Sent::kRetry: the app's binder busy) is scheduled again, not fallen back from
-+    // and not slept out here; once the tries are spent the game is left running, as nano-144 gave
-+    // up, and the next raise asks again.
-+    Outcome take(Layer& l, const Request& r, const Choice& c) {
-+        const Target& t = r.target;
-+        Outcome o;
-+        o.target = t;
-+        Driver d = c.first;
-+        Sent sent = engage(l, d, t, r.madeNs);
-+        if (sent == Sent::kRetry) return retryOutcome(o, r, d);
-+        if (sent == Sent::kFailed) {
-+            o.fellBack = true;
-+            o.tried = d;
-+            d = c.fallback;
-+            sent = engage(l, d, t, r.madeNs);
-+            if (sent == Sent::kRetry) return retryOutcome(o, r, d);
-+            if (sent == Sent::kFailed) d = Driver::kNone;
-+        }
-+        mPending = Target();
-+        if (d != Driver::kNone) {
-+            l.driver = d;
-+            l.target = t;
-+        }
-+        o.what = d != Driver::kNone ? Outcome::kPaused : Outcome::kLeftRunning;
-+        o.driver = d;
-+        return o;
-+    }
-+    Outcome retryOutcome(Outcome o, const Request& r, Driver d) {
-+        const int64_t delay = suspendRetryDelayMs(r.attempt);
-+        if (delay < 0) {
-+            mPending = Target();
-+            o.what = Outcome::kLeftRunning;   // given up: the game runs under the menu
-+            o.driver = Driver::kNone;
-+            o.tried = d;
-+            return o;
-+        }
-+        mPending = r.target;
-+        o.retry = true;
-+        o.retryRequest = r;
-+        o.retryRequest.attempt = r.attempt + 1;
-+        o.retryDelayMs = delay;
-+        o.driver = d;
-+        return o;
-+    }
-+    // A pause with no answer counts as held: the call may still land, so its resume must go out.
-+    // kRetry is its own answer: nothing was frozen, and the ask is scheduled again.
-+    Sent engage(const Layer& l, Driver d, const Target& t, int64_t madeNs) {
-+        if (d == Driver::kNone || shared(l, d)) return Sent::kOk;
-+        return mDrivers.engage(d, t, madeNs);
-+    }
-+
-+    Sent undoLayer(const Layer& l, int64_t madeNs) {
-+        if (shared(l, l.driver)) return Sent::kOk;   // the other hold keeps it: only this one ends
-+        return mDrivers.undo(l.driver, l.target, madeNs);
-+    }
-+
-+    // As a menu close: undone, and forgotten once undone; a resume that failed or had no answer
-+    // leaves it held, so the next hide tries again.
-+    Outcome letGo(Layer& l, int64_t madeNs, Outcome::What what) {
-+        if (!l.held()) return Outcome();
-+        Outcome o = outcome(l, what);
-+        if (undoLayer(l, madeNs) == Sent::kOk) drop(l);
-+        else o.what = Outcome::kStillPaused;
-+        return o;
-+    }
-+
-+    // The game is closing (never resumed as a menu close resumes it), or kept running under the next
-+    // app (resumed as a menu close resumes it): abandonUndo. Forgotten either way.
-+    Outcome leave(Layer& l, const Request& r) {
-+        if (!l.held()) return Outcome();
-+        Outcome o = outcome(l, r.keptRunning ? Outcome::kResumedKept : Outcome::kLeftForClose);
-+        o.exitKey = r.exitKey;
-+        const bool mine = !shared(l, l.driver);
-+        switch (abandonUndo(l.driver, r.exitKey, r.keptRunning)) {
-+        case Undo::kNothing:
-+            break;
-+        case Undo::kBeforeExitKey:
-+        case Undo::kResume:
-+            if (mine) {
-+                mDrivers.undo(l.driver, l.target, r.madeNs);
-+                if (l.driver == Driver::kLifecycle) mDrivers.waitInFront(l.target.pkg);
-+            }
-+            break;
-+        case Undo::kAfterGameGone:
-+            if (mine) {
-+                mDrivers.waitGone(l.target);
-+                mDrivers.undo(l.driver, l.target, r.madeNs);
-+            }
-+            break;
-+        }
-+        drop(l);
-+        return o;
-+    }
-+
-+    void drop(Layer& l) {
-+        if (l.held() && !shared(l, l.driver)) mDrivers.forget(l.driver);
-+        l = Layer();
-+    }
-+
-+    Outcome outcome(const Layer& l, Outcome::What what) const {
-+        Outcome o;
-+        o.what = what;
-+        o.driver = l.driver;
-+        o.target = l.target;
-+        o.clock = &l == &mClock;
-+        return o;
-+    }
-+
-+    Drivers& mDrivers;
-+    Layer mMenu;    // kReasonMenu's hold
-+    Layer mClock;   // kReasonClock's hold
-+    Target mLetRun;  // the app the menu's hold let run (letRun), until the hold ends or a new raise
-+    Target mPending; // a suspend scheduled to be tried again (Outcome::retry), not held yet
-+};
-+
-+}  // namespace overlaypause
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
-new file mode 100644
-index 00000000000..99b09ceca42
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
-@@ -0,0 +1,44 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// What a raise of the overlay prepares (NanoMenuOverlay.cpp). PhoneWindowManager asks for the
-+// raise on the chord's press (sys.gammaos.nano.qs_summon); the button map shows alone over the
-+// game, so its raise skips the XMB's lists and GPU working set and the map draws at once.
-+#pragma once
-+
-+namespace android {
-+namespace overlayraise {
-+
-+// sys.gammaos.nano.qs_summon
-+constexpr int kSummonNone = 0;
-+constexpr int kSummonQuickMenu = 1;     // the function button let go on its own
-+constexpr int kSummonApplications = 2;  // function button + Start
-+constexpr int kSummonButtonMap = 3;     // function button + the Button Map Button
-+
-+// The raise is for the button map alone over a running app: the XMB waits.
-+inline bool mapOnly(int summon, bool wallpaper) { return summon == kSummonButtonMap && !wallpaper; }
-+
-+// A raise that left the XMB waiting catches up once the overlay is up and the map alone is not
-+// what it shows (the map closed into the menu, or another summon opened it).
-+inline bool catchUp(bool deferred, bool shown, bool mapAloneUp) { return deferred && shown && !mapAloneUp; }
-+
-+// The offscreen wave behind the scrim (overlay.wave, or the music player's Waves visualizer) feeds
-+// the XMB's glass icons. The map alone draws none, and a deferred raise left the wave shut down with
-+// the parked GPU working set: drawing it would reload it, unfrozen, on the map's first frame.
-+inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
-+
-+}  // namespace overlayraise
-+}  // namespace android

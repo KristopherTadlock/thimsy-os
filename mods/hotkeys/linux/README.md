@@ -18,6 +18,16 @@ an Android emulator's and is not installed on Linux.
   Android's files and are dropped).
 - `name`, `note`: replace the shared text.
 
+A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
+`"requires"` only when it is set once (`"mode": "once"`, or `"onceFile": true`):
+the sharp bilinear defaults (owner54-6, docs/linux/DECISIONS.md CU-SYNC56-7).
+Its `requires` names a file the image installs under `/usr/share/`, Thimsy's
+shaders in `/usr/share/retroarch/shaders/shaders_glsl/thimsy/` (the retroarch
+package's copy of `mods/shaders/thimsy`), never a user's file;
+`linux/tests/test_hotkey_profiles.py` holds both. A once rule's record is the
+`<file>#once` entry of Nano's ownership sidecar (`/data/system/nano_pads_owned.json`,
+under `/storage/.config/thimsy/data`), which a factory reset clears.
+
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
 profile; inside an action, a `"linux"` object replaces the action on Linux.
 

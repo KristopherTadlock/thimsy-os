@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Tastetildelingsprofil %s",
  "Macros not shown": "Makroer vises ikke",
  "Joey64's controls file could not be read": "Joey64s kontrolfil kunne ikke læses",
+ "%s's settings file could not be read": "Indstillingsfilen for %s kunne ikke læses",
  "Mapping read from DraStic profile 1 (assumed)": "Tildeling læst fra DraStic-profil 1 (antaget)",
  "Mapping: %s": "Tildeling: %s",
  "No reader for %s": "Kan ikke læse indstillinger fra %s",

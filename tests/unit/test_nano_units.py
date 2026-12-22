@@ -52,6 +52,8 @@ PROGRAM_HEADERS = {
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
+    # owner54-7: the image's YabaSanshiro 2 build in place of an older one, at the home (NanoAppRefresh).
+    "apprefresh": ("NanoAppRefresh.h", "NanoAppRefresh.cpp", "test/unit/NanoAppRefresh_test.cpp"),
     "usbguard": ("NanoUsbGuard.h", "NanoUsbGuard.cpp", "test/unit/NanoUsbGuard_test.cpp"),
     "writebuffer": ("NanoWriteBuffer.h", "NanoWriteBuffer.cpp", "test/unit/NanoWriteBuffer_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
@@ -187,7 +189,8 @@ PLAIN = {
                     "test/unit/NanoSystemsHeal_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
-    "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
+    "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoAppFiles.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h",
+                     "NanoRaConfig.h",
                      "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
                      "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
                      "test/fixtures/buttonmap/arcade/fbneo.tsv"),
@@ -426,6 +429,14 @@ class HostTests(util.TestCase):
                      "ButtonMapAzahar.Config2127IniIsRead", "ButtonMapAzahar.Config2127KeyAndAxisDirections",
                      "ButtonMapAzahar.Config2127NothingBoundAndBeforeTheFirstRun",
                      "ButtonMapAzahar.Config2127AsAzaharResavesIt",
+                     # bmapsize56: Azahar's SharedPreferences past 1 MB (its game list) still lead to
+                     # config.ini; a settings file that is there but unread is said so, never "not mapped"
+                     "ButtonMapAzahar.PreferencesWithALargeGameListStillLeadToConfigIni",
+                     "ButtonMapAzahar.UnreadPreferencesAreNotNotMapped", "ButtonMapRead.SettingsFilesPastOneMegabyte",
+                     # bmapsize56 review: the owner's case (user folder on the card), and a link or a
+                     # folder at a settings file's path is no file (never "could not be read")
+                     "ButtonMapAzahar.CardTreeUserFolderWithALargeGameList",
+                     "ButtonMapRead.LinkOrFolderAtASettingsFileIsNoFile",
                      "ButtonMapXboxPad.PpssppDefaultsUseTheTriggerAxes",
                      "ButtonMapXboxPad.EmulatorsThatPressTheKeyFromTheAxis",
                      "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys",
@@ -603,8 +614,12 @@ class HostTests(util.TestCase):
                       menu)
         # Back at the home in the overlay (app_launched 1 -> 0): the same three.
         self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
-                      "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n            }\n",
+                      "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n"
+                      "                nanoseam::apps::refreshImageApps();\n            }\n",
                       menu)
+        # owner54-7's refresh through the Apps seam (CU-SYNC56-5): the firmware's answer is NanoMenuAppRefresh's.
+        self.assertIn("        nanoseam::apps::refreshImageApps();  // owner54-7", menu)
+        self.assertNotIn("nanoapprefresh::", menu)
         glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuMaliSx2.cpp")
         self.assertIsNotNone(glue)
         for want in ("nanohakux::packageRunning(pkg)", "runArgv(args, out, timeoutMs)", "isPrimaryStorageReady()",
@@ -850,6 +865,23 @@ class HostTests(util.TestCase):
                      "Discs.PickerWindowFollowsTheSelection"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_app_settings_files_have_one_limit(self):
+        """bmapsize56 review: the menu reads retroarch.cfg (the disc save and state folders) to Nano's one
+        settings limit, appdef::kMaxSettingsFile, as the button map does (4 MB before); hotkey provisioning
+        reads Azahar's SharedPreferences (its game list past 1 MB) bounded and through no link
+        (readSettingsFile, Provision.AppSettingsReadIsBoundedAndFollowsNoLink), never with Nano's
+        unbounded own-file read."""
+        patch = util.thimsy_patch(text=True)   # the series (CU-SYNC54-18)
+        xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
+        for fn in ("readSaveSettings", "readStateSettings"):
+            self.assertIn(f"nanodiscs::{fn}(discReadText(nanora::raRawPath(retroarchConfigFile()), "
+                          "appdef::kMaxSettingsFile), &dir);", xmb)
+        self.assertNotIn("retroarchConfigFile()), 4u << 20)", xmb)
+        hotkeys, = sources_or_skip(self, ["NanoHotkeys.cpp"], patch)
+        self.assertEqual(hotkeys.count("readSettingsFile(appdef::kAzaharPrefs, &prefs)"), 1)
+        self.assertEqual(hotkeys.count("readSettingsFile(p.azaharPrefs, &prefs)"), 1)
+        self.assertNotRegex(hotkeys, r"\breadFile\((appdef::kAzaharPrefs|p\.azaharPrefs)")
+
     def test_bmap_arcade(self):
         """The arcade tables (all of test/unit/NanoButtonMapArcade_test.cpp, arcade_controls_plan.md phases
         1-3): a binary search with bounded reads that follows one "=parent" step, refuses malformed and
@@ -892,6 +924,7 @@ class HostTests(util.TestCase):
                      "ArcadeRemap.WritesOnceAndKeeps", "ArcadeRemap.NeverOverThePlayersFiles",
                      "ArcadeRemap.OwnedGameFileGoesWhenThePlayersAppears", "ArcadeRemap.HashMismatchLeavesTheFile",
                      "ArcadeRemap.NeoGeoLayoutSetting", "ArcadeRemap.NothingWhileRetroArchRunsOrRemapsAreOff",
+                     "ArcadeRemap.LargeRetroArchConfigIsRead",   # bmapsize56
                      "ArcadeRemap.ArcadeLayoutChoice", "ArcadeRemap.ResetRemovesOnlyOwnedFiles",
                      # review44 round 3: the record follows the remap folder to the card, the player's
                      # device type wins over an Auto one, written once RetroArch has closed
@@ -921,6 +954,32 @@ class HostTests(util.TestCase):
         for name in ("HotkeyCombo.ResolveSharedCases", "HotkeyCombo.ButtonsAndSlots", "HotkeyCombo.ChordSharedCases",
                      "HotkeyCombo.ResetKeepsThePair", "HotkeyCombo.RetroArchMenuComboSharedCases"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_app_refresh(self):
+        """Owner 2026-12-18, "use the newest yabasanshiro build": an installed YabaSanshiro 2 that is not the image's
+        file is replaced in place with pm install -r (Thimsy's builds keep its versionCode, so Android never takes
+        a new one as newer, and an Update does not run setup's install); the image's own build, an app not
+        installed or not listed is left; a running app or a game starting waits; a newer or differently signed
+        app is the user's for good; only a plain image path reaches pm's command line."""
+        proc = self.build_and_run("apprefresh")
+        for name in ("AppRefresh.TheImagesApkAndTheInstalledBase", "AppRefresh.AnOlderBuildIsReplacedInPlace",
+                     "AppRefresh.TheImagesBuildOrNoneIsLeft", "AppRefresh.RunningOrAGameStartingWaits",
+                     "AppRefresh.ANewerOrDifferentlySignedAppIsTheUsers",
+                     "AppRefresh.ThePackageServiceNotAnsweringWaits", "AppRefresh.TheLaunchIsToldWhileItInstalls"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+        # A launch of the app waits while Nano installs it (pm freezes the package meanwhile).
+        patch = util.thimsy_patch(text=True)   # the series (CU-SYNC54-18)
+        launch = arrangement.shipped_text(patch, f"{NANO}/NanoSdMove.cpp")
+        self.assertIn("    if (pkg.empty()) return;\n    // owner54-7", launch)
+        # Through the Apps seam (CU-SYNC56-5): the firmware waits in NanoMenuAppRefresh, Linux never does.
+        self.assertIn("    nanoseam::apps::waitWhileAppRefreshes(pkg);\n", launch)
+        apps = arrangement.shipped_text(patch, f"{NANO}/platform/firmware/Apps.cpp")
+        self.assertIn("void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }", apps)
+        self.assertIn("void waitWhileAppRefreshes(const std::string& package) "
+                      "{ android::nanoapprefresh::waitWhileInstalling(package); }", apps)
+        glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuAppRefresh.cpp")
+        self.assertIn("sInstalling = pkg;", glue)
 
     def test_typec(self):
         """And the dock notices (item docknotice, build 43): a dock the Cube powers that sets up

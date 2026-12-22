@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Perfil de mapeamento %s",
  "Macros not shown": "Macros não exibidas",
  "Joey64's controls file could not be read": "Não foi possível ler o arquivo de controles do Joey64",
+ "%s's settings file could not be read": "Não foi possível ler o arquivo de definições do %s",
  "Mapping read from DraStic profile 1 (assumed)": "Mapeamento lido do perfil 1 do DraStic (presumido)",
  "Mapping: %s": "Mapeamento: %s",
  "No reader for %s": "Sem leitor para %s",

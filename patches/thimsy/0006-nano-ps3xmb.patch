@@ -19265,7 +19265,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..083b10f1169 100644
+index 41460c4134e..cb52c5d92fe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -19640,7 +19640,7 @@ index 41460c4134e..083b10f1169 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1943,2185 @@
+@@ -1899,5 +1943,2186 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21296,6 +21296,7 @@ index 41460c4134e..083b10f1169 100644
 + "Key map profile %s": "ملف تعريف المفاتيح %s",
 + "Macros not shown": "لا تُعرض وحدات الماكرو",
 + "Joey64's controls file could not be read": "تعذّرت قراءة ملف التحكم في Joey64",
++ "%s's settings file could not be read": "تعذّرت قراءة ملف إعدادات %s",
 + "Mapping read from DraStic profile 1 (assumed)": "التعيين مقروء من ملف تعريف DraStic رقم 1 (مُفترض)",
 + "Mapping: %s": "التعيين: %s",
 + "No reader for %s": "تتعذر قراءة إعدادات %s",
@@ -21829,10 +21830,10 @@ index 41460c4134e..083b10f1169 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..86b549d579a
+index 00000000000..89300694a0b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4127 @@
+@@ -0,0 +1,4128 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -25429,6 +25430,7 @@ index 00000000000..86b549d579a
 + "Key map profile %s": "Tastetildelingsprofil %s",
 + "Macros not shown": "Makroer vises ikke",
 + "Joey64's controls file could not be read": "Joey64s kontrolfil kunne ikke læses",
++ "%s's settings file could not be read": "Indstillingsfilen for %s kunne ikke læses",
 + "Mapping read from DraStic profile 1 (assumed)": "Tildeling læst fra DraStic-profil 1 (antaget)",
 + "Mapping: %s": "Tildeling: %s",
 + "No reader for %s": "Kan ikke læse indstillinger fra %s",
@@ -25961,7 +25963,7 @@ index 00000000000..86b549d579a
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log ind via SSH med den adgangskode eller nøgle, du har angivet, over Wi-Fi på et netværk, du tillader."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..6bf402dd676 100644
+index 807f860d69d..417a370e079 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -26336,7 +26338,7 @@ index 807f860d69d..6bf402dd676 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1941,2187 @@
+@@ -1897,5 +1941,2188 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -27994,6 +27996,7 @@ index 807f860d69d..6bf402dd676 100644
 + "Key map profile %s": "Tastenbelegungsprofil %s",
 + "Macros not shown": "Makros nicht angezeigt",
 + "Joey64's controls file could not be read": "Die Steuerungsdatei von Joey64 konnte nicht gelesen werden",
++ "%s's settings file could not be read": "Die Einstellungsdatei von %s konnte nicht gelesen werden",
 + "Mapping read from DraStic profile 1 (assumed)": "Belegung aus DraStic-Profil 1 gelesen (angenommen)",
 + "Mapping: %s": "Belegung: %s",
 + "No reader for %s": "Einstellungen von %s nicht auslesbar",
@@ -28527,10 +28530,10 @@ index 807f860d69d..6bf402dd676 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..be41598d3ac
+index 00000000000..50360c356c5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4127 @@
+@@ -0,0 +1,4128 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -32127,6 +32130,7 @@ index 00000000000..be41598d3ac
 + "Key map profile %s": "Προφίλ αντιστοίχισης πλήκτρων %s",
 + "Macros not shown": "Οι μακροεντολές δεν εμφανίζονται",
 + "Joey64's controls file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου χειρισμών του Joey64",
++ "%s's settings file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ρυθμίσεων του %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Αντιστοίχιση από το προφίλ 1 του DraStic (κατ' υπόθεση)",
 + "Mapping: %s": "Αντιστοίχιση: %s",
 + "No reader for %s": "Δεν είναι δυνατή η ανάγνωση των ρυθμίσεων του %s",
@@ -32659,7 +32663,7 @@ index 00000000000..be41598d3ac
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..79a5416de0e 100644
+index 8735fdbe40f..de9ee01a6f0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -33034,7 +33038,7 @@ index 8735fdbe40f..79a5416de0e 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1955,2173 @@
+@@ -1911,5 +1955,2174 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -34678,6 +34682,7 @@ index 8735fdbe40f..79a5416de0e 100644
 + "Key map profile %s": "Perfil de teclas %s",
 + "Macros not shown": "No se muestran las macros",
 + "Joey64's controls file could not be read": "No se pudo leer el archivo de controles de Joey64",
++ "%s's settings file could not be read": "No se pudo leer el archivo de configuración de %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Asignación leída del perfil 1 de DraStic (supuesto)",
 + "Mapping: %s": "Asignación: %s",
 + "No reader for %s": "No se puede leer la configuración de %s",
@@ -35211,10 +35216,10 @@ index 8735fdbe40f..79a5416de0e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..69c4948f957
+index 00000000000..849a81c2aad
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4127 @@
+@@ -0,0 +1,4128 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -38811,6 +38816,7 @@ index 00000000000..69c4948f957
 + "Key map profile %s": "Näppäinprofiili %s",
 + "Macros not shown": "Makroja ei näytetä",
 + "Joey64's controls file could not be read": "Joey64:n ohjaintiedostoa ei voitu lukea",
++ "%s's settings file could not be read": "Kohteen %s asetustiedostoa ei voitu lukea",
 + "Mapping read from DraStic profile 1 (assumed)": "Määritys luettu DraStic-profiilista 1 (oletettu)",
 + "Mapping: %s": "Määritys: %s",
 + "No reader for %s": "Asetuksia ei voi lukea: %s",
@@ -39343,7 +39349,7 @@ index 00000000000..69c4948f957
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..82747bc55c4 100644
+index 0ced4d0cba7..b8870da4c06 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -39720,7 +39726,7 @@ index 0ced4d0cba7..82747bc55c4 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1941,2187 @@
+@@ -1897,5 +1941,2188 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -41378,6 +41384,7 @@ index 0ced4d0cba7..82747bc55c4 100644
 + "Key map profile %s": "Profil de touches %s",
 + "Macros not shown": "Macros non affichées",
 + "Joey64's controls file could not be read": "Impossible de lire le fichier de commandes de Joey64",
++ "%s's settings file could not be read": "Impossible de lire le fichier de paramètres de %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Assignation lue depuis le profil DraStic 1 (supposé)",
 + "Mapping: %s": "Assignation : %s",
 + "No reader for %s": "Impossible de lire les paramètres de %s",
@@ -41911,10 +41918,10 @@ index 0ced4d0cba7..82747bc55c4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..8372dcd9719
+index 00000000000..558014b1edd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4127 @@
+@@ -0,0 +1,4128 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -45511,6 +45518,7 @@ index 00000000000..8372dcd9719
 + "Key map profile %s": "פרופיל מיפוי מקשים %s",
 + "Macros not shown": "פקודות מאקרו אינן מוצגות",
 + "Joey64's controls file could not be read": "לא ניתן לקרוא את קובץ הפקדים של Joey64",
++ "%s's settings file could not be read": "לא ניתן לקרוא את קובץ ההגדרות של %s",
 + "Mapping read from DraStic profile 1 (assumed)": "המיפוי נקרא מפרופיל 1 של DraStic (משוער)",
 + "Mapping: %s": "מיפוי: %s",
 + "No reader for %s": "לא ניתן לקרוא את ההגדרות של %s",
@@ -46043,7 +46051,7 @@ index 00000000000..8372dcd9719
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך Wi-Fi ברשת שאתה מאשר."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..3a3fc78064a 100644
+index fabc43cd0d8..a8b0e934289 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -46418,7 +46426,7 @@ index fabc43cd0d8..3a3fc78064a 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1948,2180 @@
+@@ -1904,5 +1948,2181 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -48069,6 +48077,7 @@ index fabc43cd0d8..3a3fc78064a 100644
 + "Key map profile %s": "Profilo mappa tasti %s",
 + "Macros not shown": "Macro non mostrate",
 + "Joey64's controls file could not be read": "Impossibile leggere il file dei controlli di Joey64",
++ "%s's settings file could not be read": "Impossibile leggere il file delle impostazioni di %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Mappatura letta dal profilo 1 di DraStic (presunta)",
 + "Mapping: %s": "Mappatura: %s",
 + "No reader for %s": "Impossibile leggere le impostazioni di %s",

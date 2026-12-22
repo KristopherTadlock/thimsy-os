@@ -3594,6 +3594,7 @@
  "Key map profile %s": "ملف تعريف المفاتيح %s",
  "Macros not shown": "لا تُعرض وحدات الماكرو",
  "Joey64's controls file could not be read": "تعذّرت قراءة ملف التحكم في Joey64",
+ "%s's settings file could not be read": "تعذّرت قراءة ملف إعدادات %s",
  "Mapping read from DraStic profile 1 (assumed)": "التعيين مقروء من ملف تعريف DraStic رقم 1 (مُفترض)",
  "Mapping: %s": "التعيين: %s",
  "No reader for %s": "تتعذر قراءة إعدادات %s",

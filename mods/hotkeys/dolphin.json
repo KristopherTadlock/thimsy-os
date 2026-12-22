@@ -32,6 +32,26 @@
         "Load State/Load from Selected Slot": "`Android/0/Virtual:F4`",
         "Emulation Speed/Disable Emulation Speed Limit": "`Android/0/Virtual:F6`"
       }
+    },
+    {
+      "file": "${sdcard}/Android/data/org.dolphinemu.dolphinemu/files/Config/GFX.ini",
+      "format": "ini",
+      "section": "Enhancements",
+      "mode": "once",
+      "always": true,
+      "values": {
+        "OutputResampling": "5"
+      }
+    },
+    {
+      "file": "${sdcard}/dolphin-emu/Config/GFX.ini",
+      "format": "ini",
+      "section": "Enhancements",
+      "mode": "once",
+      "always": true,
+      "values": {
+        "OutputResampling": "5"
+      }
     }
   ]
 }

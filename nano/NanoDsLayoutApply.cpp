@@ -270,6 +270,41 @@ Io deviceIo() {
     return io;
 }
 
+// owner54-2: the driver setup unpacked as Azahar's driver in use (mods/45-azahar-malisx2.sh, which leaves
+// files/gpu_driver/.thimsy_package naming the zip) is listed in Azahar's GPU driver screen: the zip in the user
+// folder's gpu_drivers. That screen marks the driver in use only when a listed zip matches it, and with none it
+// reads entry -1 when it closes (2127.1.1 DriverViewModel.onCloseDriverManager): leaving it without a tap closed
+// Azahar. Only while that driver is still in use (Azahar deletes the folder when another is picked), only when
+// the user folder has no file of that name, owned like the folder. The caller holds kRaConfigLock.
+constexpr const char* kAzaharDriverNote = "/data/data/org.azahar_emu.azahar/files/gpu_driver/.thimsy_package";
+
+void azaharDriverListed(const std::string& user) {
+    if (user.empty()) return;
+    std::string name;
+    if (!readFile(kAzaharDriverNote, &name)) return;
+    while (!name.empty() && (name.back() == '\n' || name.back() == '\r' || name.back() == ' ')) name.pop_back();
+    if (name.empty() || name.size() > 64 || name[0] == '.' || name.size() < 5 ||
+        name.compare(name.size() - 4, 4, ".zip") != 0 ||
+        name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
+        return;
+    // Only into a user folder that is there (a card that is not mounted yet, or a folder the user deleted, is
+    // not made again; review), and only its gpu_drivers folder is made.
+    struct stat st;
+    if (lstat(user.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    const std::string dir = user + "/gpu_drivers";
+    const std::string dst = dir + "/" + name;
+    if (lstat(dst.c_str(), &st) == 0 || errno != ENOENT) return;
+    std::string zip;
+    if (!readFile("/system/etc/" + name, &zip)) return;
+    if (const int err = nanora::raMakeDirLike(dir)) {
+        ALOGW("azahar driver: %s not made (%s)", dir.c_str(), strerror(err));
+        return;
+    }
+    const int err = nanora::raReplaceFile(dst, zip, [](bool exists, const std::string&) { return !exists; });
+    if (err) ALOGW("azahar driver: %s not listed (%s)", dst.c_str(), strerror(err));
+    else ALOGI("azahar driver: listed %s", dst.c_str());
+}
+
 }  // namespace
 
 void beforeLaunch(const std::string& pkg) {
@@ -296,13 +331,15 @@ void beforeLaunch(const std::string& pkg) {
     p.running = runningPackages();
     p.melonVersion = pkg == kMelonPkg ? versionCode(kMelonPkg) : -1;
     p.seedlessVersion = pkg == kSeedlessPkg ? versionCode(kSeedlessPkg) : -1;
-    p.melonShader = property_get_bool(kMelonShaderProp, false);
+    // On unless set to 0 (owner54-6: sharp bilinear in every emulator that has shaders).
+    p.melonShader = property_get_bool(kMelonShaderProp, true);
     p.azaharShader = property_get_bool(kAzaharShaderProp, false);
     p.seedlessDual = property_get_bool(kSeedlessDualProp, false);
     if (pkg == kAzaharPkg) {
         std::string prefs, uri;
         const std::string dir = readFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
         if (!dir.empty()) p.azaharUser = nanora::raRawPath(dir);
+        azaharDriverListed(p.azaharUser);
     }
     p.io = deviceIo();
     const Result r = run(p);

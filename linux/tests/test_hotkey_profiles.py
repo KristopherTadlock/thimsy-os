@@ -27,6 +27,9 @@ import hotkey_profiles as hp  # noqa: E402
 BASE = REPO / "mods" / "hotkeys"
 OVERLAY = BASE / "linux"
 DEFS = REPO / "mods" / "emulators"
+# Thimsy's shaders as the retroarch package installs them (SYNC56, owner54-6; test_retroarch.py).
+SHIPPED_SHADERS = "/usr/share/retroarch/shaders/shaders_glsl/thimsy/"
+SHIPPED_PRESET = SHIPPED_SHADERS + "sharp-bilinear-simple.glslp"
 
 
 def _write(d: Path, name: str, obj) -> None:
@@ -64,24 +67,47 @@ class ShippedProfiles(unittest.TestCase):
         # ExternalDisplay is Android's Dual Screen default; Linux routing is the session's),
         # and no stickClicks/freeKey binds (the DS/3DS apps have no Linux profile; padd's
         # L3 + R3 combo is Chords', and nothing on Linux binds the stick clicks in an emulator).
+        # SYNC56 (owner54-6): "always" and "requires" only on a rule set once ("mode": "once" or
+        # "onceFile"), the sharp bilinear defaults, and a "requires" only on a file the image installs
+        # (the retroarch package's Thimsy shaders), never on a user's or Android's file.
         for name, p in self.profiles.items():
             blob = json.dumps(p)
             for bad in ("${sdcard}", "${azahar}", "ExternalDisplay", "stickClicks", "freeKey",
-                        "/data/data/", "/storage/emulated/"):
+                        "/data/data/", "/storage/emulated/", "GammaShader"):
                 with self.subTest(profile=name, bad=bad):
                     self.assertNotIn(bad, blob)
             for rule in p.get("provision", []):
                 with self.subTest(profile=name, file=rule.get("file")):
-                    self.assertNotIn("always", rule)
-                    self.assertNotIn("requires", rule)
+                    once = rule.get("mode") == "once" or rule.get("onceFile") is True
+                    if not once:
+                        self.assertNotIn("always", rule)
+                        self.assertNotIn("requires", rule)
+                    if "requires" in rule:
+                        self.assertTrue(rule["requires"]["file"].startswith(SHIPPED_SHADERS), rule["requires"])
 
-    def test_ppsspp_provision_is_controls_only(self):
+    def test_ppsspp_provision_is_controls_and_shader(self):
         # Slice 4's non-leak pin: Linux PPSSPP gets the F-key binds in its own controls.ini,
-        # never the shared ppsspp.ini ExternalDisplay rule.
+        # never the shared ppsspp.ini ExternalDisplay rule. SYNC56 (owner54-6): the Sharp Bilinear
+        # upscaler as the first post-shader, once, as on Android.
         rules = self.profiles["ppsspp.json"]["provision"]
         self.assertEqual([r["file"] for r in rules],
-                         ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini"])
+                         ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
+                          "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"])
         self.assertNotIn("template", rules[0])   # PPSSPP's own defaults until it writes the file
+        shader = rules[1]
+        self.assertEqual(shader["format"], "ini")
+        self.assertEqual(shader["section"], "PostShaderList")
+        self.assertEqual(shader["mode"], "once")
+        self.assertIs(shader["always"], True)
+        self.assertEqual(shader["values"], {"PostShader1": "UpscaleSharpBilinear"})
+        self.assertNotIn("template", shader)   # as Android's: PPSSPP makes ppsspp.ini itself
+        self.assertNotIn("ExternalDisplay", json.dumps(rules))
+        # The same rule as Android's, on Linux's file.
+        android = [r for r in json.loads((BASE / "ppsspp.json").read_text(encoding="utf-8"))["provision"]
+                   if r.get("mode") == "once"]
+        self.assertEqual(len(android), 1)
+        self.assertEqual({k: v for k, v in android[0].items() if k != "file"},
+                         {k: v for k, v in shader.items() if k != "file"})
 
     def test_scummvm_quick_slot_9_reaches_linux(self):
         # m64hk53's ScummVM half: Alt+9 saves, Ctrl+9 loads (quick slot 9), with the note.
@@ -97,9 +123,34 @@ class ShippedProfiles(unittest.TestCase):
         # Slice 3: the launch-time run (hotkeyLaunchRoot) can make retroarch.cfg with the
         # binds; a partial cfg is RetroArch's normal override form. Flycast's and PPSSPP's
         # files are deliberately not made (the shipped /etc mapping, PPSSPP's defaults).
-        rule, = self.profiles["retroarch.json"]["provision"]
+        rule, = [r for r in self.profiles["retroarch.json"]["provision"] if r.get("mode") == "add"]
+        self.assertEqual(rule["file"], "/storage/.config/retroarch/retroarch.cfg")
         self.assertIs(rule["mkdir"], True)
         self.assertTrue(rule["template"].startswith("#"))
+
+    def test_retroarch_sharp_bilinear_once(self):
+        # SYNC56 (owner54-6): shaders on once in retroarch.cfg (after the hotkey rule that makes the
+        # file), and the global GLSL preset made once in RetroArch's config folder, naming Thimsy's
+        # preset the retroarch package installs. No .slangp: Linux RetroArch runs the gl driver.
+        add, once, glslp = self.profiles["retroarch.json"]["provision"]
+        self.assertEqual(add["mode"], "add")
+        self.assertEqual(once["file"], "/storage/.config/retroarch/retroarch.cfg")
+        self.assertEqual((once["format"], once["mode"]), ("retroarch_cfg", "once"))
+        self.assertEqual(once["values"], {"video_shader_enable": "true"})
+        self.assertEqual(glslp["file"], "/storage/.config/retroarch/config/global.glslp")
+        self.assertIs(glslp["onceFile"], True)
+        self.assertIs(glslp["mkdir"], True)
+        for rule in (once, glslp):
+            self.assertIs(rule["always"], True)
+            self.assertEqual(rule["requires"], {"file": SHIPPED_PRESET, "contains": "shader0"})
+        self.assertEqual(glslp["template"], '#reference "%s"\n' % SHIPPED_PRESET)
+        blob = json.dumps(self.profiles["retroarch.json"])
+        self.assertNotIn(".slangp", blob)
+        # The preset is one the image ships: Android's own file (mods/shaders/thimsy), which the
+        # retroarch package installs at SHIPPED_PRESET (test_retroarch.py ThimsyShaders), and it has a
+        # shader0 for "requires" to find.
+        self.assertIn("shader0", (REPO / "mods" / "shaders" / "thimsy" / "sharp-bilinear-simple.glslp")
+                      .read_text(encoding="utf-8"))
 
     def test_every_action_has_a_driver(self):
         for name, p in self.profiles.items():

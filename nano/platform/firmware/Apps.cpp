@@ -33,6 +33,7 @@
 
 #include <string>
 
+#include "NanoAppRefresh.h"   // owner54-7: refreshImageApps, waitWhileAppRefreshes (CU-SYNC56-5)
 #include "NanoLaunch.h"   // shellQuote, plainAppActCommand
 #include "NanoSdMove.h"   // runArgv
 
@@ -88,6 +89,10 @@ bool appPresent(const std::string& package) {
 }
 
 const char* plainAppIntentFile() { return "/data/system/nano_launch_intent.txt"; }
+
+void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }
+
+void waitWhileAppRefreshes(const std::string& package) { android::nanoapprefresh::waitWhileInstalling(package); }
 
 }  // namespace apps
 }  // namespace nanoseam
