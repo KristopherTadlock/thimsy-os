@@ -3,7 +3,7 @@ set -euo pipefail
 W=/home/runner/lic; mkdir -p "$W/s"; HERE=$PWD; cd "$W"
 F=yabasanshiro-src-1.20.55.tar.gz
 curl -sSfL -o $F https://d1t36rsydvwkyk.cloudfront.net/$F
-awk -v f=$F '$3==f' "$HERE/linux/package/yabasanshiro2/extra-downloads.hash" | sha256sum -c
+awk -v f=$F '$3==f{print $2"  "$3}' "$HERE/linux/package/yabasanshiro2/extra-downloads.hash" | sha256sum -c
 tar -xf $F -C s --strip-components=1; cd s
 ls; find . -iname '*licen*' -o -iname '*copying*' -o -iname 'NOTICE*' | grep -v '/android/' | head -80
 cd yabause/src
