@@ -81,6 +81,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:zlib:zlib.h",
     "nano:LibretroRunner.h",
+    "nano:NanoRaConfig.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -88,6 +89,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoSlots.h",
     "nano:libretro.h"
    ]
   },
@@ -328,6 +330,11 @@
     "nano:NanoSystemsHeal.h"
    ]
   },
+  "NanoButtonMap.h": {
+   "includes": [
+    "nano:NanoSlots.h"
+   ]
+  },
   "NanoButtonMapArcade.cpp": {
    "includes": [
     "nano:NanoButtonMapArcade.h"
@@ -485,6 +492,7 @@
    "includes": [
     "nano:NanoDsLayout.h",
     "nano:NanoDsLayoutApply.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "nano:platform/seams/EmulatorPaths.h",
@@ -542,6 +550,11 @@
    "includes": [
     "nano:NanoJson.h",
     "nano:NanoLaunch.h"
+   ]
+  },
+  "NanoExtPads.h": {
+   "includes": [
+    "nano:NanoSlots.h"
    ]
   },
   "NanoFileJob.cpp": {
@@ -721,6 +734,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:NanoSlots.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
@@ -774,6 +788,7 @@
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoExtPads.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
@@ -798,6 +813,7 @@
     "nano:NanoScreenChoice.h",
     "nano:NanoScreenRoles.h",
     "nano:NanoSearchHome.h",
+    "nano:NanoSlots.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSystemsHeal.h",
     "nano:NanoThreadPriority.h",
@@ -1008,6 +1024,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoPowerHold.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoSlots.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Dock.h",
     "nano:platform/seams/MenuFeed.h",
@@ -1610,11 +1627,13 @@
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoSettingRows.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuSettingsTree.cpp": {
    "includes": [
+    "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
@@ -1937,6 +1956,7 @@
   },
   "NanoRaConfig.cpp": {
    "includes": [
+    "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h"
    ]
@@ -2580,7 +2600,10 @@
   },
   "platform/firmware/ExternalPads.cpp": {
    "includes": [
-    "nano:platform/firmware/ExternalPads.h"
+    "nano:NanoExtPads.h",
+    "nano:NanoSlots.h",
+    "nano:platform/firmware/ExternalPads.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/firmware/ExternalPads.h": {
@@ -3047,6 +3070,7 @@
   },
   "platform/host/FakeExternalPads.cpp": {
    "includes": [
+    "nano:NanoExtPads.h",
     "nano:platform/host/FakeExternalPads.h",
     "nano:platform/host/HostControl.h"
    ]
@@ -3575,6 +3599,7 @@
   "platform/linux/ExternalPads.cpp": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoExtPads.h",
     "nano:platform/linux/ExternalPads.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -4597,6 +4622,7 @@
     "libthimsy:thimsy/padd_protocol.h",
     "missing:ExternalPads.h",
     "missing:compat_test_util.h",
+    "nano:NanoExtPads.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -6368,6 +6394,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoExtPads_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoExtPads.h"
+   ]
+  },
   "test/unit/NanoFocus_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6601,9 +6633,7 @@
   "test/unit/NanoPadMerge_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoJson.h",
     "nano:NanoPadMerge.h",
-    "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },
@@ -6665,6 +6695,16 @@
     "gtest:gtest/gtest.h",
     "nano:NanoHotkeys.h",
     "nano:NanoJson.h",
+    "nano:NanoRaConfig.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRaMultitap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
@@ -6774,6 +6814,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoSetupTzLookup.h"
+   ]
+  },
+  "test/unit/NanoSlots_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSlots.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoStorageUse_test.cpp": {
@@ -10441,6 +10488,12 @@
     ]
    }
   },
+  "test/unit/NanoExtPads_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFocus_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10718,6 +10771,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoRaMultitap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRescueInput_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10815,6 +10874,12 @@
    "needs": {}
   },
   "test/unit/NanoSetupTzLookup_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSlots_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -11183,7 +11248,7 @@
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
    "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
-   "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more",
+   "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::applyPortDevices, LibretroRunner::init and 23 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
    "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
   }

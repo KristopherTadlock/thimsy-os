@@ -650,6 +650,20 @@ public:
 
     bool isInotify(int fd) const { return fd == mInotify; }
 
+    // padmerge56 (player_slots_plan.md section 8.2): the CPU Quick Menu is player 1's.
+    // Slots 2..16 are read and discarded; raw gamepad nodes too while a slot device exists.
+    // With no slot device (Controller Enable off) every controller drives it (Q18).
+    bool menuAllowed(int fd) {
+        auto it = mPlayer.find(fd);
+        const int player = it == mPlayer.end() ? nanoabxy::playerOfFd(fd) : it->second;
+        if (it == mPlayer.end()) mPlayer[fd] = player;
+        bool anySlot = false;   // only a raw pad's verdict depends on it
+        if (player == -1)
+            for (const auto& kv : mPlayer)
+                if (kv.second >= 1) { anySlot = true; break; }
+        return nanoabxy::menuEventAllowed(player, anySlot);
+    }
+
     void hotplug() {
         alignas(inotify_event) char buf[4096];
         for (;;) {
@@ -683,6 +697,8 @@ private:
         if (fd < 0) return;
         nanoabxy::forget(fd);
         mDecoder.forget(fd);
+        mPlayer.erase(fd);
+        mPlayer[fd] = nanoabxy::playerOfFd(fd);   // classify at open (player 1 filter)
         // Event times on the monotonic clock, comparable with when the menu opened.
         int clk = CLOCK_MONOTONIC;
         ioctl(fd, EVIOCSCLOCKID, &clk);
@@ -704,6 +720,7 @@ private:
         epoll_ctl(mEp, EPOLL_CTL_DEL, it->second, nullptr);
         mDecoder.forget(it->second);
         nanoabxy::forget(it->second);
+        mPlayer.erase(it->second);
         close(it->second);
         mByName.erase(it);
     }
@@ -712,6 +729,7 @@ private:
     nanorescueinput::Decoder& mDecoder;
     int mInotify = -1;
     std::map<std::string, int> mByName;
+    std::map<int, int> mPlayer;   // fd -> player (nanoabxy::playerOfFd), at open
 };
 
 // Wakes the loop when a watched property changes (show_overlay, qs_summon, the setting, locale): the
@@ -839,6 +857,7 @@ int main() {
                 devices.closeFd(fd);
                 continue;
             }
+            if (!devices.menuAllowed(fd)) continue;   // player 2..16 / raw pad: read and discarded
             for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
                 input_event e = ie[k];
                 nanoabxy::unswap(fd, e);

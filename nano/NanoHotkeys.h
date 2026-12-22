@@ -47,6 +47,14 @@ struct ProvisionState {
     // clicks at every combo chord, which would also swap and cycle the screens. They come back when the
     // combo changes or Universal Hotkeys goes off.
     bool comboOnSticks = false;
+    // Controller Enable (persist.gammaos.gamepad.enable; on where unset, a stored Off kept):
+    // with it off there are no Thimsy Player slot devices, so the player-binding rules
+    // (nanoprovision::playerRule) write and record nothing -- turning it on later
+    // provisions them then, instead of binding emulators to devices that do not exist
+    // (PR #145 review, thread 19). Hotkey and other rules run as usual. Nano's own switches
+    // start that run at once (writeSettingValue, PE-4); one flipped in LineageParts or TvSettings
+    // is picked up at the next home start.
+    bool controllerEnable = true;
     // The ownership sidecar (NanoOwnedFiles.h) where the binds a "stickClicks" rule made are recorded,
     // under "<file>#l3r3" (owner "l3r3-binds"): only those are ever taken off. Empty: none recorded,
     // none taken off.
@@ -125,13 +133,13 @@ std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles,
                                            const std::string& appRoot = kAppDataRoot);
 
 // The state now: the combo and Universal Hotkeys' properties and the device's stick clicks, as
-// raComboSync reads them; the sidecar at nanoowned::kOwnedFile.
+// raComboSync reads them, Controller Enable, and the sidecar at nanoowned::kOwnedFile.
 ProvisionState provisionState();
 
 // What the launch-time run reads from the device, passed in so the host tests can run it.
 struct LaunchInputs {
     std::string lockPath;         // the provisioning lock (nanora::kRaConfigLock on the device)
-    int waitMs = 500;             // how long a busy lock is waited for
+    int waitMs = 1000;            // how long a busy lock is waited for
     bool hotkeysOn = true;        // Universal Hotkeys on (off: only the rules marked "always")
     bool kept = false;            // a kept app (Keep in background): it may still be running
     std::string appRoot = kAppDataRoot;
@@ -150,6 +158,12 @@ enum class LaunchRun {
 };
 LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::string& pkg, const LaunchInputs& in);
 
+// How long a launch step that no provisioning run makes up for (Dolphin's, the arcade remap, the DS and 3DS screen
+// layout: nanodsl::beforeLaunch) waits for the config lock: longer than one pass of the multitap table
+// (raMultitapInPasses), which may be running for minutes after an update, so it gets it in a gap. No longer
+// than this: a launch must not hang on a run that does.
+inline constexpr int kLaunchLockWaitMs = 1000;
+
 // The launch mark (property kLaunchMarkProp, "<pkg> <boottime ms>"): set by a launch of an app with
 // rules, so a background provisioning run (provision) that began before the launch does not edit
 // that app's files while it starts (the app would undo the edits, or delete a file its first-start
@@ -162,7 +176,7 @@ bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs
 // provision rules on its private files only (hotkeyLaunchRoot: /data/data/ on Android,
 // /storage/.config/ on Linux), so a first game right after an install or a Clear
 // Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
-// only on demand). A busy lock is waited for up to half a second; nothing when the app has a
+// only on demand). A busy lock is waited for up to a second; nothing when the app has a
 // process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 // otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
 // provisionBeforeLaunch() is provisionBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp): its
@@ -178,15 +192,15 @@ bool readSettingsFile(const std::string& path, std::string* out);
 
 // Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 // launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and
-// romPath: under the RetroArch config lock (not waited for: a busy lock leaves it to the next
-// launch), never while RetroArch runs, never over the player's own remap files, and nothing while
+// romPath: under the RetroArch config lock (waited for up to a second; one still busy leaves it to the
+// next launch), never while RetroArch runs, never over the player's own remap files, and nothing while
 // RetroArch's settings folder is not there. Any other core does nothing. arcadeRemap() is
 // arcadeRemapWith the platform's Host (NanoHotkeysRun.cpp).
 void arcadeRemap(const std::string& corePath, const std::string& romPath);
 void arcadeRemapWith(const Host& host, const std::string& corePath, const std::string& romPath);
 
 // Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h), just before Nano launches Dolphin: as
-// provisioning runs them, under the config lock (not waited for); while Dolphin has a process only
+// provisioning runs them, under the config lock (waited for up to a second); while Dolphin has a process only
 // the profiles and game files. romPath and systemId (the ROM folder) name the game, whose disc id
 // the Wii Remote 1 leak repair watches for at the next run; "" when the launch is no game's.
 // dolphinWiiBeforeLaunch() is dolphinWiiBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp):
@@ -224,8 +238,27 @@ std::string throughMoveLinks(const std::string& path, const std::function<bool(c
 // /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 bool isCardEmulatorFolder(const std::string& path);
 
+// A rule file path with its variables expanded (${sdcard}, ${azahar},
+// ${flycast}, ${ra_autoconfig}); "" for an unknown variable or ${azahar}
+// with no user folder yet, so the rule waits and never writes a literal
+// ${...} path. Exposed for the host tests.
+std::string expandProvisionPath(const std::string& path);
+
 // One provision rule on the settings file at `path` (nanoprovision::provisionFile, NanoProvisionFile.h).
+// A rule Nano does not understand (unknown mode/format/variable, malformed values/defaults/players/slots;
+// nanoprovision::validRule) is refused whole: no folder, template or record is made.
 void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& st = ProvisionState());
+
+// The microSD settings sync (NanoMenu::emuSettingsSync) putting the card's copy `text` in the place of the
+// app's settings file `path`; `write` does it and says whether it went through. The player bindings are
+// recorded as done for a path, whatever the file then holds, so a copy from before the player slots (it
+// names none of them) would leave players 2 and up unbound for good: their records on that file are dropped
+// with it, and the next provisioning run or launch fills them in again, only where the copy has none or the
+// app's default. A copy that names a slot is newer: what it leaves unbound is the user's choice, and its
+// records stay, as do all plain "once" ones. False, with nothing written or dropped, when the provisioning
+// lock stayed busy for waitMs (tried again at the next sync), or when `write` failed.
+bool restoreSettings(const std::string& path, const std::string& text, const std::function<bool()>& write,
+                     const ProvisionState& st, int waitMs = 1000);
 
 }  // namespace nanohotkeys
 }  // namespace android

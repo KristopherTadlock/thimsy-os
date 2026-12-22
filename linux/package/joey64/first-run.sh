@@ -6,8 +6,9 @@
 # name the game user could plant (CU-REVIEW-48). It runs before Joey64 starts, so it never races a first launch.
 #
 # The writers and the used-profile guard are mods/joey64/seed.sh's, which Android's setup hook uses too
-# (installed beside this file as seed.sh): the same controls/all.json, hotkeys.json and toggleface.done bytes,
-# and the same DataStore protobuf writer. What Linux adds is the folders, as plain paths under the keys Joey64's
+# (installed beside this file as seed.sh): the same player 1 buttons in controls/all.json, the same hotkeys.json
+# and toggleface.done bytes, and the same DataStore protobuf writer. Android binds players 1-4 to gammapad's slot
+# devices; here player 1 is the built-in pad and Joey64 maps the others, until padd has those devices (CU-SYNC57-6). What Linux adds is the folders, as plain paths under the keys Joey64's
 # Linux build reads (the fork's item 4 section 7, at KristopherTadlock/Joey64 456d4f38: a folder reference is
 # written by its own platform only, under the Android key plus "_linux"):
 #   files/datastore/launcher_settings.preferences_pb (Joey64's root is JOEY64_HOME, item 4 section 2)
@@ -77,7 +78,7 @@ joey64_write() {
 }
 
 joey64_linux_first_run() {
-	local r=${THIMSY_ROOT:-} home files ds prefs drive roms data
+	local r=${THIMSY_ROOT:-} home files ds prefs drive roms data f
 	home=${JOEY64_HOME:-/storage/.local/share/joey64}
 	case $home in /*) ;; *) joey64_log "JOEY64_HOME is not an absolute path; nothing seeded"; return 1 ;; esac
 	home=$r$home
@@ -96,10 +97,11 @@ joey64_linux_first_run() {
 	# start, with the parent's mode: Joey64's root is 0700 and files 0771 either way.
 	mkdir -p "$home" && chmod 0700 "$home" || return 1
 	joey64_mkdir "$files" && chmod 0771 "$files" && joey64_mkdir "$files/controls" && joey64_mkdir "$files/datastore" || return 1
-	if [ ! -e "$files/controls/all.json" ] && [ ! -e "$files/controls/hotkeys.json" ]; then
-		joey64_controls "$files/controls" || return 1
-		chmod 0660 "$files/controls/all.json" "$files/controls/hotkeys.json" "$files/controls/toggleface.done"
-	fi
+	# Player 1 on the built-in pad only, until padd has a fixed device for each player (CU-SYNC57-6).
+	joey64_controls "$files/controls" builtin || return 1
+	for f in all.json hotkeys.json toggleface.done; do
+		[ ! -f "$files/controls/$f" ] || chmod 0660 "$files/controls/$f"
+	done
 	drive=$(joey64_games_drive) || drive=
 	if [ -n "$drive" ]; then
 		roms=$drive/ROMs/$JOEY64_ROMS

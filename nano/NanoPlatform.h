@@ -49,6 +49,9 @@
 
 namespace android {
 struct LaunchTuple;  // NanoLaunchCommit.h (G7-launch-b)
+namespace extpads {
+struct Pad;  // NanoExtPads.h (ExternalPads)
+}  // namespace extpads
 }  // namespace android
 
 namespace nanoplat {
@@ -1058,36 +1061,51 @@ class GamePause {
 };
 // --- end GamePause -------------------------------------------------------------------------------
 // --- ExternalPads (W31-external-controllers) -----------------------------------------------------
-// The external controllers attached now and their player numbers, for the External Controllers
-// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1) and the legacy
-// Settings tree's Gamepad > External Controllers page (OA-77; the owner's 2026-12-06 answer), and the
-// way to ask for a new number. The platform's controller service owns the numbers and applies the shared
-// rule (NanoPadMerge.h's PlayerPlan: numbers assigned once, a number another pad holds swapped); Nano
-// only shows the list and asks. Linux's talks to thimsy-padd through the store
-// (thimsy/padd_protocol.h: it reads sys.thimsy.padd.pads and the player keys, and writes a request to
-// sys.thimsy.padd.assign; platform/linux/ExternalPads.cpp). The firmware's gammapad serves no list
-// yet: available() is false until the AOSP job gives it the same list and request
-// (platform/firmware/ExternalPads.cpp, TODO.md). The host's lists nothing and records each request
-// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys and
-// returns at once. A request is carried out a moment later, by the service: read the list again.
+// The controllers attached now and their player numbers, for the External Controllers screen (Quick Menu >
+// Controller, Gamepad Settings > Controllers and the legacy Settings tree's Gamepad page), and the ways to
+// ask for a new number and to find a controller (player_slots_plan.md section 10). The platform's controller
+// service owns the numbers and applies the shared rule (NanoPadMerge.h's PlayerPlan); Nano only shows the
+// list and asks. The rows, the picker and the lights are NanoExtPads.h's, one copy for every platform.
+// The firmware's talks to gammapad: its slots file (/data/misc/gammapad/slots) and the
+// sys.gammaos.gamepad.* properties (platform/firmware/ExternalPads.cpp). Linux's talks to thimsy-padd
+// through the store (thimsy/padd_protocol.h; platform/linux/ExternalPads.cpp), whose player numbers still
+// follow the plan before the player slots and which has no Vibrate, identify or press reports yet
+// (docs/linux/DECISIONS.md CU-SYNC57-6). The host's lists nothing and records each request
+// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys or one
+// small file and returns at once. A request is carried out a moment later, by the service: read the list
+// again.
 
-// One attached external controller.
-struct ExternalPad {
-    int id = -1;       // the service's handle for it: kept while it stays connected, never reused
-    std::string name;  // its name as its driver reports it ("" when the service does not say)
-    int player = 0;    // its player number; 1 when it plays together with the built-in controls
-};
+// One attached controller, the built-in controls included: NanoExtPads.h's Pad (an implementation or a
+// caller that looks into one includes that header; it brings linux/input.h, which this one may not).
+using ExternalPad = android::extpads::Pad;
 
 class ExternalPads {
  public:
     virtual ~ExternalPads() = default;
     // Whether this platform's controller service lists its pads and takes requests.
     virtual bool available() = 0;
-    // The attached external controllers, lowest player first; empty when none (or not available).
+    // The attached controllers, the built-in controls among them; empty when none (or not available).
     virtual std::vector<ExternalPad> list() = 0;
-    // Asks the service to make pad `id` player `player`. The service decides by the shared rule; a
-    // request it refuses changes nothing. False when the request could not be sent.
+    // available() and list() from one read: true when the service lists its pads (*out is them).
+    virtual bool read(std::vector<ExternalPad>* out) = 0;
+    // Asks the service to make pad `id` player `player` (0: Automatic). The service decides by the shared
+    // rule; a request it refuses changes nothing, and it never moves the built-in controls. False when
+    // the request could not be sent.
     virtual bool assign(int id, int player) = 0;
+    // Asks the service to buzz pad `id` once. False when the request could not be sent; the answer comes
+    // under vibratedKey() with this request's number, lastVibrateSeq().
+    virtual bool vibrate(int id) = 0;
+    virtual int lastVibrateSeq() const = 0;
+    // Identify mode, on while the screen is open: the service reports the pads that are pressed
+    // (pressedKey()) and acts on vibrate. False when it could not be asked.
+    virtual bool identify(bool on) = 0;
+    // The store keys of the service's two reports (NanoExtPads.h's parsePressed and parseVibrated); ""
+    // when it makes none. The caller watches the first one's serial, so a still screen costs no reads.
+    virtual const char* pressedKey() const = 0;
+    virtual const char* vibratedKey() const = 0;
+    // Whether the service numbers controllers only while Controller Enable is on (gammapad), so the
+    // screen says so when it is off. thimsy-padd always runs.
+    virtual bool needsControllerEnable() const = 0;
 };
 // --- end ExternalPads ----------------------------------------------------------------------------
 

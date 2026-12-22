@@ -238,6 +238,7 @@ void NanoMenu::promptPoll() {
         promptFinish();
     }
     bannerPoll(now);
+    waitingPadsPoll(now);
 }
 
 void NanoMenu::promptShow(int64_t id, int64_t seq) {
@@ -757,6 +758,29 @@ void NanoMenu::bannerPoll(int64_t now) {
         }
     }
     if (mBanner.tick(now)) mDisplayDirty = true;
+}
+
+// A controller that starts waiting for a free player (a 17th, or one more than the players taken):
+// the notice is Nano's, so it is in the language of Nano's catalogues (plan section 10.3, section 12; the
+// slots file's `pad` line with player 0 is the signal, extpads::WaitingAnnouncer says when it is new).
+// The slots file is read only when slots_gen moved (and once at start, to take what already waits as
+// announced), looked for at most every 250 ms, so a steady state costs a serial compare. The banner is the
+// passive one (over Nano's screens, or parked over a game): it takes no controller and no focus.
+void NanoMenu::waitingPadsPoll(int64_t now) {
+    if (mWaitingCheckMs != 0 && now - mWaitingCheckMs < 250) return;
+    mWaitingCheckMs = now;
+    const bool moved = propEdge(mWaitingEdge);
+    if (!moved && mWaitingAnnouncer.primed()) return;
+    std::vector<extpads::Pad> pads;
+    mExtPadsSvc.read(&pads);   // not there (gammapad off): no pads, nothing waits
+    if (!mWaitingAnnouncer.update(pads)) return;
+    nanoprompt::Banner b;
+    b.gen = --mWaitingBannerGen;
+    b.notice = true;
+    b.key = "players_taken";
+    b.text = trDyn("All 16 players are taken. This controller waits for a free player.");
+    b.durationMs = 4000;
+    if (mBanner.offer(b, now)) mDisplayDirty = true;
 }
 
 // What a banner says: an app's toast as it came (cleaned), a notice in Nano's language.

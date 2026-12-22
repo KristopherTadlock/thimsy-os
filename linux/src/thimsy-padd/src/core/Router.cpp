@@ -27,10 +27,10 @@ namespace pm = android::padmerge;
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
 // (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h).
 static_assert(std::string_view(pp::kMergeKey) == pm::kMergeKey, "Merge Controllers");
-static_assert(pm::kMaxPlayers == pp::kMaxPublishedPlayers, "the numbers Nano offers are the ones padd publishes");
+static_assert(plan1::kMaxPlayers == pp::kMaxPublishedPlayers, "the numbers padd takes are the ones it publishes");
 static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute::kVibrationDeviceKey,
               "the Vibration Device");
-static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
+static_assert(plan1::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 

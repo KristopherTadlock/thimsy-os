@@ -74,6 +74,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input); .power: the screen holds
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
+
+#include "NanoSlots.h"   // padmerge56: session/slots_gen (sections 7.8, 15.2)
 #include "NanoI18n.h"
 #include "NanoTriggerKeys.h"
 
@@ -95,6 +97,8 @@ void NanoMenu::openInputDevices() {
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
+        mFdPlayer.erase(fd); mFdStick.erase(fd);
+        if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
         if (fd >= 0) {
             // The grab (EVIOCGRAB): NanoPlatform.h's InputPolicy, platform/firmware/InputPolicy.cpp.
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::AtStart);
@@ -166,6 +170,8 @@ void NanoMenu::checkInputHotplug() {
                                                                 // a stale closed fd after a device re-seize
                                     touchPanelGone(*it);   // its fd number may come back
                                     mPollSkipFd.erase(*it);
+                                    mFdPlayer.erase(*it); mFdStick.erase(*it);   // its fd number may come back as another player
+                                    mAnySlotCache = -1;
                                     close(*it);
                                     mInputFds.erase(it);
                                     break;
@@ -183,6 +189,8 @@ void NanoMenu::checkInputHotplug() {
                     int fd = open(path, O_RDONLY | O_NONBLOCK);
                     nanoabxy::forget(fd);
                     nanotrig::forget(fd);
+                    mFdPlayer.erase(fd); mFdStick.erase(fd);
+                    if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
                     if (fd >= 0) {
                         nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Hotplugged);
                         mInputFds.push_back(fd);
@@ -240,6 +248,8 @@ void NanoMenu::checkInputHotplug() {
                 mInputFdNames.erase(*it);   // keep the fd->name map free of stale closed fds (CC pollers)
                 touchPanelGone(*it);   // its fd number may come back
                 mPollSkipFd.erase(*it);
+                mFdPlayer.erase(*it); mFdStick.erase(*it);   // its fd number may come back as another player
+                mAnySlotCache = -1;
                 close(*it);
                 it = mInputFds.erase(it);
                 continue;
@@ -260,6 +270,8 @@ void NanoMenu::checkInputHotplug() {
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
+        mFdPlayer.erase(fd); mFdStick.erase(fd);   // a reused fd number is a new player
+        if (fd >= 0) fdPlayer(fd);   // classify at open, as the other paths do
         if (fd >= 0) {
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Swept);
             mInputFds.push_back(fd);
@@ -1860,7 +1872,7 @@ void NanoMenu::menuSummon(int which) {
         bmap::DeviceId dev;
         if (!bmap::parseDeviceId(android::base::GetProperty("sys.gammaos.nano.bmap_dev", ""), &dev))
             dev = bmap::DeviceId();
-        bmapOpenForChord(0, dev, false);
+        bmapOpenForChord(-1, 0, dev, false);
     } else if (which == overlayraise::kSummonApplications) {
         if (bmapActive()) return;   // the map takes the keys
         if (mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0 && !(mPspClockOn || mPspClockReveal > 0.0f)) {
@@ -2398,11 +2410,12 @@ void NanoMenu::functionHomeHeld() {
     mDisplayDirty = true;
 }
 
-bool NanoMenu::keyHeld(int code) const {
+bool NanoMenu::keyHeld(int code) {
     const int nlongs = (KEY_MAX + 1 + 8 * (int)sizeof(long) - 1) / (8 * (int)sizeof(long));
     unsigned long bits[nlongs];
     for (int fd : mInputFds) {
         if (fd < 0) continue;
+        if (!fdMenuAllowed(fd)) continue;   // player 1's keys only (section 8.2): the A a player 2 holds is not the launch's
         memset(bits, 0, sizeof(bits));
         if (ioctl(fd, EVIOCGKEY(sizeof(bits)), bits) < 0) continue;
         if (bits[code / (8 * sizeof(long))] & (1UL << (code % (8 * sizeof(long)))))
@@ -3020,10 +3033,243 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
 
 void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
     mLaunchHandOffMs = elapsedRealtime();
-    if (!mOverlayMode)
-        emuSettingsSyncLaunch(!syncPkg.empty() ? syncPkg : android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
+    const std::string pkg = !syncPkg.empty() ? syncPkg : android::base::GetProperty("sys.gammaos.nano.launch_app", "");
+    if (!mOverlayMode) emuSettingsSyncLaunch(pkg);
+    // review X1 (sections 7.8, 7.9): gammapad's session for this app before the app is started, so its
+    // limit and standby slots are in place before it reads its pads. A home that is composited
+    // by SurfaceFlinger starts the app after its launch effect (hundreds of ms away: the write is long
+    // answered by then); the DRM home starts it from here, after gammapad's answer (appSessionAckThenFire).
+    // An unset launch_app is the framework's default launch, RetroArch (the recent list reads it so too).
+    const int seq = appSessionWrite(pkg.empty() ? std::string("com.retroarch.aarch64") : pkg);
     if (!mOverlayMode && !sDrmActive) { mLaunchTriggerDeferred = true; return; }
+    if (seq > 0) {
+        mLaunchTriggerHeld.store(true);
+        appSessionAckThenFire(seq);
+        return;
+    }
     commitLaunch(LaunchTuple().retroarch("1"));
+}
+
+// The session for an app Nano launches (review X1, sections 7.8, 7.9): "<seq>;<package>" to gammapad, once,
+// before the start. Not for what gammapad never starts one for or gates elsewhere (launchSessionTarget:
+// a menu app, drastic-nano's host), nor while a runner holds the property (its end writes the hand-off
+// app's). A property write: no wait here. Returns the seq written, 0 when none.
+int NanoMenu::appSessionWrite(const std::string& pkg) {
+    if (mRunnerSessionActive) return 0;
+    const std::string target = nanoslots::launchSessionTarget(
+            pkg, nanoslots::readTextFile(nanoslots::kPlayersFile, 64u << 10));
+    if (target.empty()) return 0;
+    char cur[PROPERTY_VALUE_MAX] = {};
+    property_get(nanoslots::kSessionProp, cur, "");
+    const std::string value = nanoslots::nextSessionValue(cur, target);
+    if (property_set(nanoslots::kSessionProp, value.c_str()) != 0) {
+        ALOGW("app session: cannot write %s", value.c_str());
+        return 0;
+    }
+    // The app is launched again: it is no longer the one left running behind the home. left_pkg is
+    // never cleared elsewhere, and a stale one would keep this session alive after the game is closed.
+    char left[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.left_pkg", left, "");
+    if (target == left) property_set("sys.gammaos.nano.left_pkg", "");
+    return nanoslots::sessionSeqOf(value);
+}
+
+// The DRM home's app start, after gammapad has applied the session (its slots file's `session` line
+// reaching SEQ) or 300 ms at most (section 7.8: then it launches anyway and says so). On a worker: the
+// render and input threads never wait. With no gammapad to answer (appSessionAnswered) nothing is
+// waited for. fireHeldLaunchTrigger runs once, from here or from the exit path, whichever comes
+// first, so the start cannot be lost to the process ending.
+void NanoMenu::appSessionAckThenFire(int seq) {
+    if (seq <= 0 || !appSessionAnswered()) {
+        fireHeldLaunchTrigger();
+        return;
+    }
+    std::thread([this, seq]() {
+        if (!appSessionWait(seq, &mLaunchTriggerHeld) && mLaunchTriggerHeld.load())
+            ALOGW("app session: gammapad did not acknowledge seq %d in %d ms, launching anyway", seq,
+                  (int)nanoslots::kSessionAckMs);
+        fireHeldLaunchTrigger();
+    }).detach();
+}
+
+// Whether a session write will be answered: not when slots_gen was never published (Controller Enable
+// Off since the boot), nor when Controller Enable is Off now. Two property reads per launch.
+bool NanoMenu::appSessionAnswered() {
+    return nanoslots::sessionAnswerExpected(__system_property_find(nanoslots::kSlotsGenProp) != nullptr,
+                                            android::base::GetProperty(nanoslots::kEnableKey, ""));
+}
+
+bool NanoMenu::appSessionWait(int seq, const std::atomic<bool>* whileTrue) {
+    const int64_t deadline = (int64_t)android::uptimeMillis() + nanoslots::kSessionAckMs;
+    while ((!whileTrue || whileTrue->load()) && (int64_t)android::uptimeMillis() < deadline) {
+        if (nanoslots::slotsAckedSession(nanoslots::readTextFile(nanoslots::kSlotsFile), seq)) return true;
+        usleep(5000);
+    }
+    return false;
+}
+
+void NanoMenu::fireHeldLaunchTrigger() {
+    if (mLaunchTriggerHeld.exchange(false)) commitLaunch(LaunchTuple().retroarch("1"));
+}
+
+// Nano is the home with no app left (the DRM home starting, the overlay becoming the launcher): the
+// session of an app it launched ends ("<seq>;"), as the design's "home or Nano in front with no game
+// suspended" (section 7.9). gammapad ends only what it started from fg_pkg itself; a session Nano
+// wrote it does not end. Not while an app is launched (app_launched), nor for an app a quit left
+// running behind the home (left_pkg): a game suspended there keeps its session and its idle slots, and
+// a relaunch of the same package continues it.
+void NanoMenu::appSessionEndIfNoApp() {
+    if (mRunnerSessionActive) return;
+    char cur[PROPERTY_VALUE_MAX] = {};
+    property_get(nanoslots::kSessionProp, cur, "");
+    if (cur[0] == '\0') return;
+    char left[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.left_pkg", left, "");
+    if (!nanoslots::appSessionEndWanted(cur, property_get_bool("sys.gammaos.nano.app_launched", false), left)) return;
+    property_set(nanoslots::kSessionProp, nanoslots::nextSessionValue(cur, "").c_str());
+}
+
+// An app about to be closed is not one left running behind the home: cleared before the home takes
+// over (appSessionEndIfNoApp keeps the session of the app left_pkg names). "" forgets whichever it is.
+void NanoMenu::appSessionForgetLeft(const std::string& pkg) {
+    char left[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.left_pkg", left, "");
+    if (left[0] != '\0' && (pkg.empty() || pkg == left)) property_set("sys.gammaos.nano.left_pkg", "");
+}
+
+// padmerge56: the player an input fd is (NanoMenu.h mFdPlayer), classified once.
+int NanoMenu::fdPlayer(int fd) {
+    auto it = mFdPlayer.find(fd);
+    if (it != mFdPlayer.end()) return it->second;
+    const int player = nanoabxy::playerOfFd(fd);
+    mFdPlayer[fd] = player;
+    if (player >= 1) mAnySlotCache = 1;
+    return player;
+}
+
+// NR-5 (and NM-9): a device's stick axis ranges, read once per fd (EVIOCGABS), so the runner scales a
+// stick from what the axis really reports: the built-in pad's 0..255 and a slot device's -32768..32767
+// alike (nanoslots::stickEvent). Dropped with mFdPlayer when the fd closes or is reopened.
+const nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
+    nanoslots::StickRanges& r = mFdStick[fd];
+    if (r.read) return r;
+    r.read = true;
+    auto range = [fd](int code, nanoslots::AbsRange* out) {
+        struct input_absinfo info = {};
+        if (ioctl(fd, EVIOCGABS(code), &info) == 0 && info.maximum > info.minimum) {
+            out->min = info.minimum;
+            out->max = info.maximum;
+        }
+    };
+    range(ABS_X, &r.x);
+    range(ABS_Y, &r.y);
+    range(ABS_Z, &r.z);
+    range(ABS_RX, &r.rx);
+    range(ABS_RY, &r.ry);
+    range(ABS_RZ, &r.rz);
+    return r;
+}
+
+bool NanoMenu::anySlotFd() {
+    if (mAnySlotCache >= 0) return mAnySlotCache != 0;
+    bool any = false;
+    for (int fd : mInputFds)
+        if (fdPlayer(fd) >= 1) { any = true; break; }
+    mAnySlotCache = any ? 1 : 0;
+    return any;
+}
+
+bool NanoMenu::fdMenuAllowed(int fd) {
+    return nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd());
+}
+
+
+// padmerge56 (section 7.8): the runner session. Nothing here blocks the render thread: the
+// property is written once, and gammapad's acknowledgement (its slots file's session line
+// reaching our seq) is looked for only when slots_gen moves, for 300 ms at most (a log line
+// if it never comes: Controller Enable off, gammapad down; nanoslots::SessionAck). Nothing
+// depends on the answer; gammapad applies the session whenever it reads it, and the runner's
+// own setup (core load) takes longer than that.
+void NanoMenu::runnerSessionStart(const char* runner) {
+    if (mRunnerSessionActive) return;
+    mRunnerSessionActive = true;
+    mRunnerTarget = runner;
+    propEdge(mSlotsGenEdge);   // seed: later slots_gen moves are gammapad's answers
+    char cur[PROPERTY_VALUE_MAX] = {};
+    property_get(nanoslots::kSessionProp, cur, "");
+    const std::string value = nanoslots::nextSessionValue(cur, runner);
+    const int64_t now = (int64_t)android::uptimeMillis();
+    mRunnerAck.start(nanoslots::sessionSeqOf(value), now);
+    mRunnerRetry.begin(nanoslots::sessionSeqOf(value), now);   // NR-1: written again if gammapad missed it
+    property_set(nanoslots::kSessionProp, value.c_str());
+}
+
+// HANDOFFPKG: the runner hands its game to this app (Quick Resume's RetroArch): "<seq>;<package>"
+// replaces the runner's session in the one write (gammapad ends the old one and starts the new), so the
+// preview keeps its limit to the last frame and the app has a Nano session from its first (NR-4). Empty:
+// "<seq>;", nothing in front is a game.
+void NanoMenu::runnerSessionEnd(const std::string& handoffPkg) {
+    if (!mRunnerSessionActive) return;
+    mRunnerSessionActive = false;
+    mRunnerAck.cancel();
+    mRunnerRetry.end();
+    char cur[PROPERTY_VALUE_MAX] = {};
+    property_get(nanoslots::kSessionProp, cur, "");
+    const std::string target = handoffPkg.empty() ? std::string()
+            : nanoslots::launchSessionTarget(handoffPkg, nanoslots::readTextFile(nanoslots::kPlayersFile, 64u << 10));
+    property_set(nanoslots::kSessionProp, nanoslots::nextSessionValue(cur, target).c_str());
+}
+
+// NR-1: gammapad that started after the write (Quick Resume starts at T+3.5 s, gammapad later on some
+// boots) or restarted during the preview treats the value it finds as an earlier run's and never acts
+// on it: the runner would sit in menu context, players 2..8 gated. Once the answer window is over, a
+// slots file that shows gammapad running with a `session` line behind ours gets the session written
+// again with the next seq, at most 3 times. Event driven: the file is read when slots_gen moved, and
+// once when the window ends (a gammapad that came up inside the window moves nothing after it).
+void NanoMenu::runnerSessionCheck(bool slotsMoved) {
+    if (!mRunnerSessionActive || !mRunnerRetry.active()) return;
+    int64_t now = 0;
+    bool read = slotsMoved;
+    if (mRunnerRetry.needsDeadlineCheck()) {
+        now = (int64_t)android::uptimeMillis();
+        if (mRunnerRetry.deadlineDue(now)) read = true;
+    }
+    if (!read) return;
+    if (now == 0) now = (int64_t)android::uptimeMillis();
+    const nanoslots::Slots slots = nanoslots::parseSlots(nanoslots::readTextFile(nanoslots::kSlotsFile));
+    if (!mRunnerRetry.rewrite(slots.ok, slots.sessionSeq, now)) return;
+    char cur[PROPERTY_VALUE_MAX] = {};
+    property_get(nanoslots::kSessionProp, cur, "");
+    const std::string value = nanoslots::nextSessionValue(cur, mRunnerTarget);
+    ALOGW("runner session: gammapad is at seq %d, not %d: written again as %s", slots.sessionSeq,
+          mRunnerRetry.seq(), value.c_str());
+    mRunnerAck.start(nanoslots::sessionSeqOf(value), now);
+    mRunnerRetry.wrote(nanoslots::sessionSeqOf(value), now);
+    property_set(nanoslots::kSessionProp, value.c_str());
+}
+
+// Called once per runner frame: a serial compare while nothing moved (no property read, no
+// allocation, no file). slots_gen moving means slot fds came or went (rescan the devices) and,
+// while the session's answer is pending, may be that answer (read the slots file, once).
+void NanoMenu::qrSlotsRescan() {
+    // Until the property exists (Controller Enable off) look for it every 30th call only.
+    if (!mSlotsGenEdge.pi && (mSlotsGenRetry++ % 30) != 0) return;
+    const bool moved = propEdge(mSlotsGenEdge);
+    if (mRunnerAck.pending()) {
+        int slotsSeq = -1;
+        if (moved) {
+            const nanoslots::Slots slots = nanoslots::parseSlots(
+                    nanoslots::readTextFile(nanoslots::kSlotsFile));
+            if (slots.ok) slotsSeq = slots.sessionSeq;
+        }
+        const int seq = mRunnerAck.seq();
+        if (mRunnerAck.step(slotsSeq, (int64_t)android::uptimeMillis()) ==
+            nanoslots::SessionAck::Result::TimedOut)
+            ALOGW("runner session: gammapad did not acknowledge seq %d in %d ms", seq,
+                  (int)nanoslots::kSessionAckMs);
+    }
+    runnerSessionCheck(moved);   // NR-1: written again when gammapad missed it
+    if (moved) checkInputHotplug();   // slot fds that came or went during the session
 }
 
 // The grabbing home's power hold: the Power menu opens at 1.5 s, and a hold to 7 s shuts down, as
@@ -3032,7 +3278,11 @@ void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
 // down, read from the devices; *fdOut gets the one it is down on.
 bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {
     const std::vector<int> codes = devkeys::current().modifierCodes();
+    const bool anySlot = anySlotFd();
     for (int fd : mInputFds) {
+        // Player 1's button only: a slot 2..16 (or, while slots exist, raw pad) press of the
+        // same code is not the Anbernic button (section 8.2).
+        if (!nanoabxy::menuEventAllowed(fdPlayer(fd), anySlot)) continue;
         unsigned char state[KEY_MAX / 8 + 1] = {};
         if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
         for (int code : codes) {
@@ -3120,6 +3370,7 @@ void NanoMenu::pollInput() {
             mLaunchTriggerDeferred = false;
             commitLaunch(LaunchTuple().retroarch("1"));
         }
+        fireHeldLaunchTrigger();   // review X1: a start still waiting for gammapad's answer goes now
         mExitRequested = true;
     }
     // A finished Wi-Fi connect attempt's outcome (a message, and for a refused key the re-prompt
@@ -3409,7 +3660,19 @@ void NanoMenu::pollInput() {
     }
     const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
     for (int fd : inputFds) {
+        // fdMenuAllowed(fd) for this fd, looked up when its first event of the pass arrives: a device's
+        // player does not change inside a pass, and the lookup (a std::map find) must not run per event
+        // (touch and stick bursts), nor on a pass with no event (NM-6). -1 = not asked yet.
+        int menuFd = -1;
         while (nextInputEvent(fd, ev)) {
+            // padmerge56: menus and Thimsy's chords are player 1's (section 8.2). Slots 2..16
+            // are dropped here, and raw gamepad nodes while a slot device is open; with no
+            // slot (Controller Enable off) every controller drives the menus (Q18). Replayed
+            // keys are player 1's own, put back by Nano itself.
+            if (!mKeyReplaying) {
+                if (menuFd < 0) menuFd = fdMenuAllowed(fd) ? 1 : 0;
+                if (!menuFd) continue;
+            }
             launchStartNote();   // before this event can change mLastInputTouch
             mCurrentInputFd = fd;   // which device this event came from (Control Center touch routing)
             if (!mKeyReplaying && fd == mMenuFeedFd && ev.type == nanoseam::kMenuSummonEvent) {
@@ -4412,6 +4675,9 @@ void NanoMenu::pollInput() {
                             && mPs3Cats[mPs3CatIdx].name == "Game") { gameSortCycleY(); break; }
                         if (mMenuState == MENU_WIFI) { handleWifiScreenY(); break; }
                         if (mMenuState == MENU_BT)   { handleBtScreenY();   break; }
+                        // The Settings tree's External Controllers: Y is Vibrate (player 1 only: a
+                        // player 2..16 press never gets here, pollInput's fdMenuAllowed). Press only.
+                        if (mMenuState == MENU_SETTINGS) { settingsExtPadVibrate(); break; }
                         // Icon grid picker: Y opens the name-filter OSK.
                         if (mPs3Xmb && ps3TopScreenKind() == GS_ICONGRID) {
                             openOskForPassword("Filter Icons", [this](const std::string& v) {
@@ -4424,6 +4690,13 @@ void NanoMenu::pollInput() {
                         }
                         // Emulator picker: Y opens the search (as its Search All Emulators row does).
                         if (mPs3Xmb && ps3TopScreenKind() == GS_EMUPICK) { emuPickerSearch(); break; }
+                        // External Controllers: Y is Vibrate (player 1 only; players 2..16
+                        // never reach menu input, phase 4). Press only: this handler runs
+                        // on value 1, never autorepeat (player_slots_plan.md 10.4).
+                        if (mPs3Xmb && !ndsInModal() &&
+                            (ps3TopScreenKind() == EXT_PADS || ps3TopScreenKind() == EXT_PAD_PICK)) {
+                            extPadVibrate(); break;
+                        }
                         // Game Systems list: Y removes a custom system (built-ins only disable).
                         if (mPs3Xmb && !ndsInModal() && ps3TopScreenKind() == GS_LIST) {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;

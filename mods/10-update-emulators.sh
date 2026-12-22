@@ -28,6 +28,11 @@ APKS=(
 # first, to take the current ones; ALLOW_BUNDLED_CORES=1 lets a core that can't
 # be downloaded as locked keep the base image's copy.
 LOCK="$MODS/retroarch-cores.lock"
+# The same nightlies as a Thimsy image shipped them, unpacked: file, the locked zip's sha256, and
+# the unpacked file's own. The buildbot drops a nightly once it builds the next, so a machine
+# without the zips takes these instead (scripts/shipped_cores.sh puts them in the cache). A line
+# counts only while its zip is the lock's.
+SHIPPED="$MODS/retroarch-cores-shipped.lock"
 RA_DATA="data/data/com.retroarch.aarch64"
 # C-BIOS (2-clause BSD), the free MSX BIOS: blueMSX runs MSX cartridge games
 # with it when no MSX BIOS was installed. Disk games still need the real one.
@@ -111,6 +116,19 @@ fetch_locked() {
   cp "$cached" "$out"
 }
 
+# Copies what NAME unpacks to (a core's .so, info.zip's files as a tar) to OUT, from a Thimsy image's
+# own copy in the cache, checked against $SHIPPED. Fails when the zip is cached (it is used then), when
+# there is no copy, or when the copy isn't of the locked zip.
+shipped_copy() {
+  local name="$1" out="$2" zip sha
+  zip="$(awk -v f="$name" '$1 == f { print $2 }' "$LOCK")"
+  [[ -f "$SHIPPED" && -n "$zip" && ! -f "$CACHE/buildbot/$zip" ]] || return 1
+  sha="$(awk -v f="$name" -v z="$zip" '$1 == f && $2 == z { print $3 }' "$SHIPPED")"
+  [[ -n "$sha" && -f "$CACHE/shipped/$sha" ]] || return 1
+  echo "$sha  $CACHE/shipped/$sha" | sha256sum -c --quiet || return 1
+  cp "$CACHE/shipped/$sha" "$out"
+}
+
 updated=0
 kept_cores=()   # arcade or not: the cores kept from the base under ALLOW_BUNDLED_CORES (download failed)
 for core in "${wanted[@]}"; do
@@ -118,6 +136,11 @@ for core in "${wanted[@]}"; do
   if [[ "$(awk -v f="$core.zip" '$1 == f { print $2 }' "$LOCK")" == bundled ]]; then
     [[ -f "$so" ]] || { echo "unknown core ${core%_libretro_android.so}" >&2; exit 1; }
     echo "kept ${core%_libretro_android.so} (not on buildbot)"
+    continue
+  fi
+  if shipped_copy "$core.zip" "$work/cores/$core"; then
+    install -m 600 "$work/cores/$core" "$so"
+    updated=$((updated + 1))
     continue
   fi
   if ! fetch_locked "$core.zip" "$work/cores/$core.zip"; then
@@ -158,8 +181,13 @@ if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; th
   exit 1
 fi
 
-fetch_locked info.zip "$work/info.zip"
-unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
+if shipped_copy info.zip "$work/info.tar"; then
+  mkdir -p "$work/tree/$RA_DATA/info"
+  tar -xf "$work/info.tar" --no-same-owner -C "$work/tree/$RA_DATA/info"
+else
+  fetch_locked info.zip "$work/info.zip"
+  unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
+fi
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.
 rm -rf "$work/tree/sdcard/RetroArch/system/PPSSPP"
 if [[ -f "$cores_dir/ppsspp_libretro_android.so" ]]; then
@@ -299,6 +327,68 @@ else:
     print("%s: no trigger key binds" % name)
 PY
 
+# Player slots (player_slots_plan.md section 15.1.2): the shipped cfg
+# reserves players 1-8 for Thimsy Players 1-8 by name (type 1, Preferred, so
+# with Controller Enable off the built-in pad stays player 1), allows 8
+# users, gives players 2-8 player 1's analog D-pad mode, and turns the
+# disconnect workaround on so a re-created slot device is recovered by name
+# onto its old port. Existing installs get the same keys once from Nano
+# (mods/hotkeys/retroarch.json, onceIfDefault). No hotkey or menu key is
+# touched: the menu combo, the Select hotkey binds and all_users_control_menu
+# stay as shipped (req 10), and input_playerN_joypad_index is left to
+# RetroArch's exit save.
+python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PYEOF'
+import re, sys
+path = sys.argv[1]
+with open(path, newline="") as f:
+    lines = f.read().splitlines(keepends=True)
+want = {}
+for n in range(1, 9):
+    want["input_player%d_reserved_device" % n] = "Thimsy Player %d" % n
+    want["input_player%d_device_reservation_type" % n] = "1"
+for n in range(2, 9):
+    want["input_player%d_analog_dpad_mode" % n] = "1"
+want["input_max_users"] = "8"
+want["android_input_disconnect_workaround"] = "true"
+# Tolerant line parsing (M7), as the trigger-pin block above: any spacing
+# around '=', quoted or unquoted values and trailing space/comment all
+# count as the key, so no duplicate is appended beside a stale spelling.
+# The first occurrence is rewritten in place (its line ending kept), later
+# duplicates of a wanted key are dropped, missing keys are appended.
+kv = re.compile(r'^\s*([^=#;\s][^=]*?)\s*=\s*"?([^"\r\n]*?)"?\s*(?:#.*)?$')
+seen = set()
+out = []
+for line in lines:
+    m = kv.match(line.rstrip("\r\n"))
+    key = m.group(1).strip() if m else None
+    if key in want:
+        if key in seen:
+            continue
+        seen.add(key)
+        eol = line[len(line.rstrip("\r\n")):] or "\n"
+        out.append('%s = "%s"%s' % (key, want[key], eol))
+    else:
+        out.append(line)
+for key, value in want.items():
+    if key not in seen:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        out.append('%s = "%s"\n' % (key, value))
+with open(path, "w", newline="") as f:
+    f.write("".join(out))
+print("retroarch.cfg: players 1-8 reserved for Thimsy Players 1-8")
+PYEOF
+
+# The slots' autoconfig profile (mods/retroarch/Thimsy Player.cfg): players
+# 1-8 by name, each alt with the same VID/PID (1118/2835; the name
+# differs) so it out-scores the stock Xbox
+# profile, Select fixed to 109, and no menu or hotkey bind, as the stock
+# profile has none. Existing installs get it once from Nano (onceFile).
+mkdir -p "$work/tree/$RA_DATA/autoconfig/android"
+install -m 600 "$MODS/retroarch/Thimsy Player.cfg" \
+  "$work/tree/$RA_DATA/autoconfig/android/Thimsy Player.cfg"
+echo "added the Thimsy Player autoconfig profile"
+
 # The payload's app folder already holds what the APK bundles, and the core info
 # files pinned above: marked as extracted for this APK, RetroArch's first start
 # from its icon doesn't extract the APK's assets over them.
@@ -329,6 +419,11 @@ if [[ -e "$mame_opt" ]]; then
   while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
   grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/config/MAME/MAME.opt" >>"$work/roots"
 fi
+# So is the Thimsy Player autoconfig profile.
+c="$RA_DATA/autoconfig/android/Thimsy Player.cfg"
+while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
+grep -qxF "$c" "$work/roots" || grep -q "^$RA_DATA/autoconfig/android/Thimsy Player.cfg" "$work/roots" ||
+  echo "$RA_DATA/autoconfig/android/Thimsy Player.cfg" >>"$work/roots"
 (cd "$work/tree" && tar -cpf "$work/out.tar" --owner=u0_a188:10188 --group=u0_a188:10188 -T "$work/roots")
 tar_to_payload "$work/out.tar" "$work/${pack##*/}"
 echo "${pack##*/}: $(stat -c %s "$pack") -> $(stat -c %s "$work/${pack##*/}") bytes"

@@ -257,6 +257,8 @@ PAD_MERGE_H = os.path.join(NANO, "NanoPadMerge.h")
 RUMBLE_ROUTE_H = os.path.join(NANO, "NanoRumbleRoute.h")
 PS3_MENU = os.path.join(NANO, "NanoMenuPS3Menu.cpp")
 PLAYER_CASES = os.path.join(NANO, "test", "fixtures", "players", "cases.json")
+PLAN_V1_H = os.path.join(PADD, "core", "PadPlanV1.h")
+PLAN_V1_CASES = os.path.join(os.path.dirname(PADD), "tests", "traces", "players", "plan_v1_cases.json")
 SETTINGS_TREE = os.path.join(NANO, "NanoMenuSettingsTree.cpp")
 SETTINGS_RENDER = os.path.join(NANO, "NanoMenuSettingsRender.cpp")
 
@@ -271,7 +273,10 @@ class MergeControllers(unittest.TestCase):
 
     def test_the_shared_headers_name_the_protocols_keys(self):
         self.assertEqual(constant(self.merge_h, "kMergeKey"), self.consts["kMergeKey"])
-        self.assertEqual(constant(self.merge_h, "kMaxPlayers"), constant(read(PROTOCOL_H), "kMaxPublishedPlayers"))
+        # The shared plan has 16 players (owner56-1); padd keeps its own older plan and publishes its 8 until
+        # CU-SYNC57-6's padd half, which makes these one number again.
+        self.assertEqual(constant(self.merge_h, "kMaxPlayers"), 16)
+        self.assertEqual(constant(read(PLAN_V1_H), "kMaxPlayers"), constant(read(PROTOCOL_H), "kMaxPublishedPlayers"))
         self.assertEqual(constant(read(RUMBLE_ROUTE_H), "kVibrationDeviceKey"), self.consts["kVibrationDeviceKey"])
 
     def test_linux_supports_the_row_and_padd_hears_the_requests(self):
@@ -282,13 +287,18 @@ class MergeControllers(unittest.TestCase):
         # padd writes the players and the pads itself: hearing them would wake its own loop.
         for name in ("kPadsKey", "kMergedKey"):
             self.assertFalse(watched(self.consts[name], self.tables["kWatchedKeys"]), name)
-        # OA-76's two keys were never shipped and the old key is retired: nothing names them, and
-        # merging no longer reads the display mode (OA-77 F2).
+        # OA-76's two keys were never shipped: nothing names them. The old key is read only where the new one
+        # is not stored (player_slots_plan.md section 14), by the shared headers' one reader, never by padd.
+        # Merging no longer reads the display mode (OA-77 F2).
+        readers = {"NanoPadMerge.h", "NanoSlots.h"}
         for old in ("persist.gammaos.gamepad.merge", "persist.gammaos.gamepad.merge.docked",
                     "persist.gammaos.gamepad.merge.handheld"):
             self.assertNotIn(old, self.consts.values())
             for top in (NANO, PADD):
                 for path, text in sources(top, skip_dirs=("test", "tests")).items():
+                    if top == NANO and old == "persist.gammaos.gamepad.merge" and os.path.basename(path) in readers:
+                        self.assertIn('kMergeOldKey = "%s"' % old, text)
+                        continue
                     self.assertNotIn('"%s"' % old, text, os.path.relpath(path, ROOT))
         self.assertNotIn("persist.gammaos.display.mode", self.consts.values())
         for path, text in list(sources(PADD).items()) + [(PAD_MERGE_H, self.merge_h)]:
@@ -296,8 +306,8 @@ class MergeControllers(unittest.TestCase):
             self.assertNotIn("NanoMonitor", text, os.path.relpath(path, ROOT))
 
     def test_the_menus_open_one_external_controllers_view(self):
-        # OA-77 F3: the Merge Controllers toggle lives in the External Controllers sub-section, which
-        # Quick Menu > Controller and Gamepad Settings > Controllers both open (one view, one key).
+        # The External Controllers screen (player_slots_plan.md section 10), which Quick Menu > Controller and
+        # Gamepad Settings > Controllers both open: one view over the shared rows (NanoExtPads.h), one key.
         menu = read(PS3_MENU)
         binding = re.search(r'\{"Merge Controllers", SettingSource::kProp, ([\w:]+), "1", "0:Off,1:On"\}', menu)
         self.assertIsNotNone(binding, "the Merge Controllers binding")
@@ -311,13 +321,13 @@ class MergeControllers(unittest.TestCase):
 
         quick, settings, view = body("buildQuickControllerSubmenu"), body("buildGpControllers"), body("buildExtPadsSubmenu")
         self.assertRegex(quick, r'quickActionItem\("External Controllers", QA_EXT_PADS_MENU,')
-        self.assertRegex(settings, r'gpAct \(out, "External Controllers", QA_EXT_PADS_MENU,')
-        for section in (quick, settings):
-            self.assertNotIn('"Merge Controllers"', section)
-        self.assertRegex(view, r'quickLeafItem\(out\.items, "Merge Controllers", nullptr, \d+, "merge"')
-        # The rows and the request are the shared helpers', which the tree's page uses too.
-        self.assertIn("extPadsListRows()", view)
-        self.assertIn("extPadPickerRows()", body("buildExtPadPicker"))
+        self.assertRegex(settings, r'quickActionItem\("External Controllers", QA_EXT_PADS_MENU,')
+        self.assertNotIn('"Merge Controllers"', quick)
+        self.assertIn('gpLeaf(out, "Merge Controllers", nullptr, 5);', settings)
+        self.assertRegex(view, r"case extpads::RowKind::Merge:\s*it\.a = QA_EXT_PADS_MERGE;")
+        # The rows and the request are the shared rules', which the tree's page uses too.
+        self.assertIn("extpads::buildRows(mExtPads, extPadsMergeOn(), extPadsEnableOn(), extTr())", view)
+        self.assertIn("extpads::buildPicker(mExtPads, mExtPadId, extTr())", body("buildExtPadPicker"))
         # The view's rows come from the platform's controller service, and a choice goes back to it.
         self.assertIn("nanoplat::get().pads", menu)
         self.assertRegex(menu, r"case QA_EXT_PADS_MENU:.*buildExtPadsSubmenu")
@@ -327,7 +337,7 @@ class MergeControllers(unittest.TestCase):
         # The owner, 2026-12-06 ("Should the old Settings tree get the External Controllers sub-menu
         # too?"): "Yes, add it". Gamepad > External Controllers: the one Merge Controllers toggle on the
         # one key (unset on), then the shared rows; a Player Number page from the shared picker rows;
-        # the request, the closing rule and the half-second read are the PS3 view's (OA-73).
+        # the request, the closing rule, the lights and the reads are the PS3 view's (OA-73).
         tree = read(SETTINGS_TREE)
         gamepad = re.search(r'b\.beginCategory\("gos_gamepad", "Gamepad"\);(.*?)\n      b\.endCategory\(\);', tree, re.S)
         self.assertIsNotNone(gamepad, "the Gamepad category")
@@ -337,18 +347,63 @@ class MergeControllers(unittest.TestCase):
         self.assertRegex(page.group(1), r'b\.toggle\("gp_merge", "Merge Controllers",\s*'
                                         r'SettingSource::kProp, padmerge::kMergeKey, "1"\)')
         self.assertEqual(tree.count('"Merge Controllers"'), 1, "one Merge Controllers row in the tree")
-        for helper in ("extPadsListRows()", "extPadPickerRows()", "extPadOpen(", "extPadListed()",
-                       "extPadRequest(", "extPadsDue()", "extPadsRead()"):
+        for helper in ("extpads::buildRows(mExtPads, extPadsMergeOn(), extPadsEnableOn(),", "extpads::buildPicker(",
+                       "extPadOpen(", "extPadListed()", "extPadRequest(", "extPadStepPress(", "extPadVibrateId(",
+                       "extPadsRead()"):
             self.assertIn(helper, tree, helper)
         # The tree does not ask the platform itself or keep a copy of the rule.
         self.assertNotIn("nanoplat::get().pads", tree)
         self.assertNotRegex(tree, r"padmerge::(reassigned|firstChoice|kMaxPlayers)")
         self.assertRegex(tree, r"case SettingNodeType::kExtPad:\s*settingsExtPadOpen\(nodeIdx\)")
-        self.assertRegex(tree, r"case SettingNodeType::kExtPadSet:\s*settingsExtPadAssign\(node\.arg\)")
+        self.assertRegex(tree, r"case SettingNodeType::kExtPadSet: \{\s*const int player = node\.arg;[^\n]*\n\s*settingsExtPadAssign\(player\)")
         self.assertIn("settingsExtPadsTick();", read(SETTINGS_RENDER))
 
-    def test_the_shared_player_cases_keep_the_owners_rule(self):
+    def test_the_shared_cases_keep_owner56_1(self):
+        """The shared table (NanoPadMerge_test, gammapad's and thimsy-padd's suites run it) against the owner's
+        words of owner56-1, read without the planner: 16 players, the built-in controls always player 1 and
+        never waiting, an arrival takes the lowest free number (a returning one its own), and a connection or
+        a departure renumbers nobody. A shared number needs a choice by hand."""
         with open(PLAYER_CASES, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual(doc["max_players"], constant(self.merge_h, "kMaxPlayers"))
+        steps = 0
+        for case in doc["cases"]:
+            built_in, before = set(), {}
+            for n, st in enumerate(case["steps"]):
+                where = "%s, step %d" % (case["name"], n)
+                what = st["do"]
+                if st.get("built_in"):
+                    built_in.add(st["id"])
+                for m in st.get("members", []):
+                    if m.get("built_in"):
+                        built_in.add(m["id"])
+                if "players" not in st:
+                    continue
+                now = {pid: (num, manual) for pid, num, manual in st["players"]}
+                for pid, (num, manual) in now.items():
+                    self.assertTrue(0 <= num <= 16, where)
+                    if pid in built_in:
+                        self.assertEqual((num, manual), (1, 0), where)
+                holders = {}
+                for pid, (num, manual) in now.items():
+                    if num > 1:
+                        holders.setdefault(num, []).append(manual)
+                for num, marks in holders.items():
+                    if len(marks) > 1:
+                        self.assertTrue(any(marks), "%s: %d shared with no choice by hand" % (where, num))
+                self.assertLessEqual(sum(1 for pid, (num, manual) in now.items()
+                                         if num == 1 and not manual and pid not in built_in), 1, where)
+                if what in ("arrive", "leave"):
+                    for pid, was in before.items():
+                        if pid in now and pid != st["id"] and was[0] != 0:
+                            self.assertEqual(now[pid], was, where + ": renumbered")
+                before = now
+                steps += 1
+        self.assertGreaterEqual(steps, 150)
+
+    def test_padds_plan_cases_keep_the_older_rule(self):
+        """thimsy-padd's plan until CU-SYNC57-6 (core/PadPlanV1.h, OA-77): the older table, checked as before."""
+        with open(PLAN_V1_CASES, encoding="utf-8") as fh:
             doc = json.load(fh)
         steps = 0
         for case in doc["cases"]:
@@ -467,8 +522,10 @@ class MergeControllers(unittest.TestCase):
         with open(PLAYER_CASES, encoding="utf-8") as fh:
             doc = json.load(fh)
         for c in doc["merge_on"]:
-            on = {"1": True, "true": True, "on": True, "yes": True, "y": True,
-                  "0": False, "false": False, "off": False, "no": False, "n": False}.get(c["value"], True)
+            words = {"1": True, "true": True, "on": True, "yes": True, "y": True,
+                     "0": False, "false": False, "off": False, "no": False, "n": False}
+            # The older key counts only while the new one is not stored (player_slots_plan.md section 14).
+            on = words.get(c["value"] or c["old_value"], True)
             self.assertEqual(c["want"], on, c)
 
 

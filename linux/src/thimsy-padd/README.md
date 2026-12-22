@@ -70,8 +70,11 @@ What it does for every pad, the built-in one and each mirror alike:
 - **Merge Controllers** (`docs/linux/controls.md` 4.11, OA-76 Q1, OA-77): on by default, in every
   display mode, one external controller is fed into Thimsy Gamepad by position instead of a mirror,
   so it and the built-in controls are player 1; the rest keep their mirrors and numbers. Nano's
-  `NanoPadMerge.h` decides it (the same on Android); padd reads its one key,
-  `persist.gammaos.gamepad.merge_external`. Thimsy Gamepad always declares the standard buttons,
+  `NanoPadMerge.h` says whether it is on; which pad gets which number is still
+  `src/core/PadPlanV1.h`, the plan before the player slots. Android's gammapad has the owner's
+  owner56-1 plan (16 players, one device per player, overlap, remembered numbers); padd follows it
+  (`docs/linux/DECISIONS.md` CU-SYNC57-6). The key is
+  `persist.gammaos.gamepad.merge_external` (while it is unset, the older `.merge`). Thimsy Gamepad always declares the standard buttons,
   both sticks and FF_RUMBLE, so a merged pad fits; its rumble goes where `NanoRumbleRoute.h` says
   (the Vibration Device, else player 1's pad pressed last).
 - **Player LEDs** (`docs/linux/controls.md` 4.12, OA-76 Q7): whenever an external pad's player
@@ -120,7 +123,7 @@ Host check (WSL, behind the memory guard):
 
 `tests/traces/*.trace` run through `padd-replay` must print their `.golden` file.
 `shared_cases_test` runs Nano's `nano/test/fixtures/devkeys/cases.json` (the cases Android is held
-to) through the hotkey layer, `padclass_test` the shared `nano/test/fixtures/padclass/nodes.json`, and
+to) through the hotkey layer and `tests/traces/players/plan_v1_cases.json` through the Router, `padclass_test` the shared `nano/test/fixtures/padclass/nodes.json`, and
 `xform_cases_test` the pad settings' `nano/test/fixtures/padtransform/cases.json`. After a
 deliberate change of behaviour, `make golden` rewrites the goldens; review the diff before
 committing. The trace format is described in `src/core/Replay.h`.

@@ -13,8 +13,10 @@
 // Controllers sub-section and the session read (summons, the button map's device, the quit request,
 // intercept cleared by the emergency hold, the players and the pads); the tap's summon records.
 //
-// External pads and Merge Controllers (controls.md 4.7 and 4.11; OA-76 Q1, OA-77): the rule gammapad
-// follows on Android, nano/NanoPadMerge.h's PlayerPlan, decides each pad's place in every display mode.
+// External pads and Merge Controllers (controls.md 4.7 and 4.11; OA-76 Q1, OA-77): the rule
+// before the player slots, core/PadPlanV1.h's PlayerPlan, decides each pad's place in every display
+// mode. (gammapad and Nano follow nano/NanoPadMerge.h's owner56-1 plan; the Router moves to it with
+// the per-player devices, docs/linux/DECISIONS.md CU-SYNC57-6.)
 // With Merge Controllers on (the default) one external controller is merged into Thimsy Gamepad, so
 // the built-in controls and that pad are player 1 together; every other pad has its own mirror with
 // its own number, 2 and up. With it off every external pad has its own mirror from 2. Numbers are
@@ -113,7 +115,6 @@
 #include <string>
 #include <vector>
 
-#include "NanoPadMerge.h"
 #include "core/BrowserMode.h"
 #include "core/ButtonActions.h"
 #include "core/Chords.h"
@@ -122,6 +123,7 @@
 #include "core/Merger.h"
 #include "core/Mirror.h"
 #include "core/MouseMode.h"
+#include "core/PadPlanV1.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
 #include "core/Rumble.h"
@@ -340,7 +342,7 @@ class Router {
     std::string padIdentity(int player) const;
 
  private:
-    using Change = android::padmerge::PlayerPlan::Change;
+    using Change = plan1::PlayerPlan::Change;
     struct PadRec {
         NodeInfo info;
         SourceCaps caps;
@@ -435,7 +437,7 @@ class Router {
     bool padReady_ = false;
     std::string padEventNode_;
     std::map<int, PadRec> pads_;  // id -> an external pad
-    android::padmerge::PlayerPlan plan_;
+    plan1::PlayerPlan plan_;
     std::string lastAssign_;  // sys.thimsy.padd.assign's value last read
     // Handles (handleOf): id -> handle and handle -> id, for the connected pads. The next one counts
     // up from begin's start and wraps at kHandleSpan, skipping any still held, so the pads key stays

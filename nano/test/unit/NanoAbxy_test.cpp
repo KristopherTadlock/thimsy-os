@@ -250,3 +250,25 @@ TEST(Abxy, EachTapKeyKeepsItsOwnState) {
     EXPECT_EQ(tapKey(0), kTapKeyBase - 63);   // out of range: the last key
     EXPECT_EQ(tapKey(64), kTapKeyBase - 63);
 }
+
+// Whose pad a device is (padmerge56 sections 6.1 and 8.2): gammapad's player devices by their phys. A
+// thimsy-padd device names no player here yet, so every pad on Linux reads as a raw one and drives the
+// menus, as before the player slots (DECISIONS.md CU-SYNC57-6 item 3).
+TEST(Abxy, PlayerByPhys) {
+    EXPECT_EQ(slotFromPhys("gammapad-virtual:p1"), 1);
+    EXPECT_EQ(slotFromPhys("gammapad-virtual:p16"), 16);
+    for (const char* none : {"gammapad-virtual", "gammapad-virtual:p0", "gammapad-virtual:p17", "gammapad-virtual:p01",
+                             "gammapad-virtual:p2x", "thimsy-padd/p2/usb-1/input0", ""})
+        EXPECT_EQ(slotFromPhys(none), 0) << none;
+    EXPECT_TRUE(isGammapadPadPhys("gammapad-virtual"));
+    EXPECT_TRUE(isGammapadPadPhys("gammapad-virtual:p3"));
+    EXPECT_FALSE(isGammapadPadPhys("gammapad-virtual:p17"));
+    EXPECT_EQ(classifyPlayer("gammapad-virtual:p2", true, true), 2);
+    EXPECT_EQ(classifyPlayer("thimsy-padd/p1", true, true), -1);
+    EXPECT_EQ(classifyPlayer("thimsy-padd/p2/usb-1/input0", true, true), -1);
+    EXPECT_EQ(classifyPlayer("gpio-keys/input0", false, true), 0);
+    EXPECT_TRUE(menuEventAllowed(1, true));
+    EXPECT_FALSE(menuEventAllowed(2, true));
+    EXPECT_FALSE(menuEventAllowed(-1, true));
+    EXPECT_TRUE(menuEventAllowed(-1, false));   // Linux today: no slot device, so every pad
+}

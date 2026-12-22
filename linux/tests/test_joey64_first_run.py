@@ -146,16 +146,28 @@ class FirstRun(unittest.TestCase):
                               '    <string name="tree_linux">%s/emulator_config/joey64</string>\n</map>\n' % DRIVE)
 
     def test_the_controls_are_androids_bytes(self):
-        """The same writer as Android's hook: all.json, hotkeys.json and toggleface.done byte for byte."""
+        """The same writer as Android's hook: hotkeys.json and toggleface.done byte for byte, and player 1's
+        buttons. Android's four players are gammapad's slot devices; here player 1 is the built-in pad, the others
+        and the "new controller" question stay Joey64's until padd has those devices (CU-SYNC57-6)."""
         self.boot_card()
         self.assertEqual(self.run_seed().returncode, 0)
         ref = self.root / "ref"
         ref.mkdir()
-        proc = subprocess.run(SH + ["-c", ". '%s'\njoey64_controls '%s'\n" % (SEED.as_posix(), ref.as_posix())],
+        proc = subprocess.run(SH + ["-c", ". '%s'\njoey64_controls '%s' slots\n" % (SEED.as_posix(), ref.as_posix())],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for name in ("all.json", "hotkeys.json", "toggleface.done"):
+        for name in ("hotkeys.json", "toggleface.done"):
             self.assertEqual((self.files / "controls" / name).read_bytes(), (ref / name).read_bytes(), name)
+        here = json.loads((self.files / "controls/all.json").read_text(encoding="utf-8"))
+        android = json.loads((ref / "all.json").read_text(encoding="utf-8"))
+        self.assertEqual([p["device"] for p in here["players"]], [{"kind": "builtin"}])
+        self.assertEqual([p["device"]["name"] for p in android["players"]],
+                         ["Thimsy Player %d" % n for n in range(1, 5)])
+        for p in android["players"]:
+            self.assertEqual({k: v for k, v in p.items() if k != "device"},
+                             {k: v for k, v in here["players"][0].items() if k != "device"})
+        self.assertFalse((self.files / "controls/connecting.json").exists())
+        self.assertEqual(json.loads((ref / "connecting.json").read_text(encoding="utf-8")), {"ask": "Never"})
         hk = json.loads((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"))
         self.assertEqual((hk["keys"]["Save"], hk["keys"]["Load"], hk["keys"]["FastForward"], hk["keys"]["Quit"]),
                          (132, 134, 136, 138))   # F2, F4, F6, F8: Android key codes on both builds
@@ -228,13 +240,23 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
     def test_used_hotkeys_or_controls_alone_are_kept(self):
+        """An existing file is never overwritten, and does not leave the others missing (padmerge56 M6, both
+        builds). toggleface.done goes only with an all.json the seed wrote."""
         self.boot_card()
         (self.files / "controls").mkdir(parents=True)
         (self.files / "controls/all.json").write_text("{}", encoding="utf-8")
         self.assertEqual(self.run_seed().returncode, 0)
         self.assertEqual((self.files / "controls/all.json").read_text(encoding="utf-8"), "{}")
-        self.assertFalse((self.files / "controls/hotkeys.json").exists())
+        self.assertEqual(json.loads((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"))["version"], 5)
+        self.assertFalse((self.files / "controls/toggleface.done").exists())
         self.assertIn("import_asked", self.settings())
+        shutil.rmtree(str(self.home))
+        (self.files / "controls").mkdir(parents=True)
+        (self.files / "controls/hotkeys.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"), "{}")
+        self.assertTrue((self.files / "controls/all.json").is_file())
+        self.assertTrue((self.files / "controls/toggleface.done").is_file())
 
     @unittest.skipIf(os.name == "nt", "links and FIFOs need a POSIX file system")
     def test_a_planted_link_or_fifo_is_never_followed(self):

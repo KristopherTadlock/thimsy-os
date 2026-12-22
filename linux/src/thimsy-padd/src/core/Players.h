@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Player numbers for padd's devices (docs/linux/controls.md 4.7 and 4.11). Which pad has which
-// number is nano/NanoPadMerge.h's PlayerPlan, the rule gammapad shares (OA-72, OA-73), which the
-// Router keeps: the built-in pad (Thimsy Gamepad) is player 1; with Merge Controllers on, one external
+// number is core/PadPlanV1.h's PlayerPlan (gammapad has moved to nano/NanoPadMerge.h's owner56-1
+// plan; padd follows it, CU-SYNC57-6), which the Router keeps: the built-in pad (Thimsy Gamepad) is player 1; with Merge Controllers on, one external
 // controller is merged into it and is player 1 too; every other external pad takes the lowest free
 // number when it is added and keeps it until it goes (OA-77: assigned once; nobody is promoted or
 // renumbered), unless the player reassigns it in Nano's External Controllers sub-section. Pure.
