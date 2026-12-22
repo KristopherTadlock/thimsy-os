@@ -329,8 +329,8 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): written, uncompiled, not tried on a device
 
 The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Pinned to the fork's v0.2.18-linux1 on 2026-12-22 (CU-JOEY64-LINUX-11):
-- [x] ~~0a. Pin the tarball, the source archives and the licence files.~~ Done 2026-12-22, from the draft release's own files.
-- [ ] 0a-2. **Owner: publish the fork's release v0.2.18-linux1.** It is a draft, so its files answer 404 without a login and an image build with Joey64 stops at the download. Until then a build needs `joey64-0.2.18-linux1-linux-aarch64.tar.gz` and `joey64-core-959868eb5ff73ad9c86ec83a48eded1aa454a0f4-source.tar.gz` put in Buildroot's `dl/joey64` by hand.
+- [x] ~~0a. Pin the tarball, the source archives and the licence files.~~ Done 2026-12-22, from the release's own files.
+- [x] ~~0a-2. The fork's release v0.2.18-linux1 is published.~~ It was a draft when it was pinned; published 2026-12-22 14:50 UTC, and its files, downloaded without a login afterwards, match the pinned hashes.
 - [ ] 0a-3. The first image build with Joey64: the install's `elf_deps.py` passes, and `make joey64-legal-info` keeps the tarball's licences and both source archives.
 - [ ] 0b. Record the measured `rootfs.erofs` and `gpu-panfrost.erofs` sizes before and after Joey64 and T3 against the 1 GiB root slot (`post-image.d/10-erofs.sh`) in CU-JOEY64-LINUX-1.
 

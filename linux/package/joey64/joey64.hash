@@ -1,8 +1,7 @@
 # The fork's release v0.2.18-linux1 (KristopherTadlock/Joey64 at
-# 8fdec0f51a5a93cc24801b57d833e1e2e8437c6e), hashed from the draft release's
-# own files on 2026-12-22 (its SHA256SUMS and GitHub's digests agree). The
-# release is still a draft: its two files answer 404 without a login until
-# the owner publishes it (TODO.md, Joey64 on Linux 0a).
+# 8fdec0f51a5a93cc24801b57d833e1e2e8437c6e), hashed from the release's own
+# files on 2026-12-22, as a draft and again once it was published (its
+# SHA256SUMS and GitHub's digests agree).
 sha256  675a9ac04d342dfb0379db974be0fc6fa16c984a34379845e3439772c945eb38  joey64-0.2.18-linux1-linux-aarch64.tar.gz
 # The core's source, attached to the same release (SOURCE.txt's offer).
 sha256  7c6a7998bee77e1ed43a9f1f8610643615a83125a565ebc13bc9e2c8ed9ef7c0  joey64-core-959868eb5ff73ad9c86ec83a48eded1aa454a0f4-source.tar.gz

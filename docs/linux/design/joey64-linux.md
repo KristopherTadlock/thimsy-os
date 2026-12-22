@@ -71,7 +71,7 @@ The shared code is the reader, the seed writers, the ROM-seed writer, the profil
 
 ### 2. T1: the Buildroot package `linux/package/joey64/`
 
-- `generic-package` of `joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz` from `https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)` (item 14 section 5 names the `.tar.zst` and a `.tar.gz` beside it; the `.tar.gz` needs no host zstd). `JOEY64_VERSION` is the release's tag without its `v`: `0.2.18-linux1`, on the fork's `8fdec0f5`. Every hash is pinned from the release's own files. The release is a draft until the owner publishes it, so no build can download it yet (TODO 0a-2).
+- `generic-package` of `joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz` from `https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)` (item 14 section 5 names the `.tar.zst` and a `.tar.gz` beside it; the `.tar.gz` needs no host zstd). `JOEY64_VERSION` is the release's tag without its `v`: `0.2.18-linux1`, on the fork's `8fdec0f5`. Every hash is pinned from the release's own files. The release was published on 2026-12-22.
 - `JOEY64_ACTUAL_SOURCE_TARBALL`/`_SITE`: the fork's source at the tag (`$(call github,...)`), so `legal-info` keeps the corresponding source; the core's source archive comes from the same release (`JOEY64_EXTRA_DOWNLOADS`), and `legal-info` keeps it too.
 - `JOEY64_LICENSE` lists the licence of each part; `JOEY64_LICENSE_FILES` names every text in the tarball's `share/joey64/licenses/` and `SOURCE.txt`, each hashed in `joey64.hash` (`test_packages.py` holds the two lists together).
 - Install: the tree to `/usr/lib/joey64`, `/usr/bin/joey64` a link to its `bin/joey64`; `seed.sh` (from `joey64-seed-<sha>.tar.gz`, which `linux/build.sh` packs from `mods/joey64`), `first-run.sh` and `joey64-run` to `/usr/share/thimsy/joey64/`. Nothing turns Joey64's update check off.
@@ -169,7 +169,7 @@ Kristopher's answer to plan open question 2 ("Plan for Vulkan"): Joey64 runs par
 
 ## Dependencies
 
-- The fork's item 14: the tarball, the CLI, exit codes; items 3, 4 and 5 through it (SIGTERM handling, the root and its settings files, keyboard events into hotkeys and Thimsy Gamepad as the built-in pad). Its first release, v0.2.18-linux1, exists as a draft; the owner must publish it before an image can be built.
+- The fork's item 14: the tarball, the CLI, exit codes; items 3, 4 and 5 through it (SIGTERM handling, the root and its settings files, keyboard events into hotkeys and Thimsy Gamepad as the built-in pad). Its first release is v0.2.18-linux1.
 - Item 11: the renderer rules and the GLideN64 fallback.
 - thimsy-os: D11 (amended), Q12, D12, D25, I7, I44, W37-docs-6, CU-PADD-ROUTER-4 and -13, CU-ESDE-STORE-2, CU-REVIEW-48, the definition schema, `NanoButtonMapReaders`, `NanoRomSeed`, `NanoBiosCatalog`.
 - Parity-17 (SeedlessDS on Linux) touches the same slot enum and `ReaderPaths`: merge order only.
@@ -180,7 +180,7 @@ Kristopher's answer to plan open question 2 ("Plan for Vulkan"): Joey64 runs par
 - **State write under the close ladder.** If the recovery-state write passes Joey64's own 12 s, its supervisor's SIGKILL cuts it; Joey64 keeps the previous one (device check 8).
 - **Keyboard hotkeys** are matched in the fork's source and its CI, not yet on a handheld (device check 5).
 - **Root size.** The tarball is likely 120 to 180 MB in a 1 GiB root slot; `10-erofs.sh` refuses an image that does not fit, and the measured sizes are recorded.
-- **A draft release.** An image build cannot download the package until the owner publishes the release (TODO 0a-2); on a build without the package the definitions run nothing (their program is not there).
+- **The release must stay.** An image build downloads the package from the fork's release, and the hashes refuse a changed file; on a build without the package the definitions run nothing (their program is not there).
 - **PanVK on Bifrost (T3)** may lack a feature parallel-RDP needs, draw games wrong or hang the GPU; item 11's probe falls back, and the A/B removes the opt-in.
 - **The plane hook and Vulkan (T3).** Whether Mesa's display WSI flips through the hook's interposed libdrm, so Nano's overlay works over a Vulkan game, is unknown (device check 16); if not, the opt-in is removed until the hook handles it.
 - **Two version lines.** A fork change to a file the seed writes must change `seed.sh` in the same release; the golden and `test_joey64_first_run.py` pin the bytes.
@@ -211,7 +211,7 @@ TODO.md "Joey64 on Linux": checks 1 to 14, 20 and 21 (T1, T2), 15 to 19 (T3) on 
 
 ## Implementation
 
-Done in this PR (written, uncompiled; CI's Host tests are the compiler): everything in sections 2 to 12. Pinned on 2026-12-22. Left: the owner publishing the release (TODO 0a-2), the first image build with it (0a-3), the measured image sizes (0b), the device checks and the A/B.
+Done in this PR (written, uncompiled; CI's Host tests are the compiler): everything in sections 2 to 12. Pinned on 2026-12-22. Left: the first image build with it (TODO 0a-3), the measured image sizes (0b), the device checks and the A/B.
 
 ## Acceptance criteria
 
@@ -225,7 +225,8 @@ Done in this PR (written, uncompiled; CI's Host tests are the compiler): everyth
 - [x] T3: PanVK and the loader in the Panfrost tiers, SDL2 and SDL3 with Vulkan, the opt-in only in `joey64-run` on RK3566; the D11 amendment recorded.
 - [x] README, HOTKEYS, BIOS, DECISIONS, PARITY, FEATURE-GAPS, IMPLEMENTATION, `linux_handheld_plan.md`, overlay.md and TODO updated; joey64def-7 superseded.
 - [x] The tarball's hashes pinned at the fork's first release.
-- [ ] The fork's release published by the owner, and an image built with it.
+- [x] The fork's release published.
+- [ ] An image built with it.
 - [ ] Host suites pass in CI; device checks 1 to 21 and A1, A2 pass; the A/B is recorded and applied.
 
 ## Open questions
