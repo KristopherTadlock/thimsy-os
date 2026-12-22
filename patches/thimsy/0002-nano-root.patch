@@ -20655,10 +20655,10 @@ index 00000000000..99241d4e076
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
-index 00000000000..20eab5552d4
+index 00000000000..80c4bbcf146
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
-@@ -0,0 +1,694 @@
+@@ -0,0 +1,664 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20833,7 +20833,6 @@ index 00000000000..20eab5552d4
 +    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi", "bcci", "bcxi", "bcia"};
 +    if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
 +    if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
-+    if (emulator == "drastic") return {"nds", "dsi", "srl", "zip", "7z", "rar"};
 +    return {};
 +}
 +
@@ -20964,29 +20963,6 @@ index 00000000000..20eab5552d4
 +    std::string v = prefs.substr(a + key.size(), b == std::string::npos ? std::string::npos : b - a - key.size());
 +    while (v.size() > 1 && v.back() == '/') v.pop_back();
 +    return v.empty() || v[0] != '/' ? std::string() : v;
-+}
-+
-+// "/fp<length of the parent><parent>/<name>" for a folder ("/ss..." is one picked through Android,
-+// a content:// address: "" then).
-+std::string drasticSystemDirFrom(const std::string& prefs) {
-+    const std::string v = sdPrefsGet(prefs, "_SystemPath");
-+    if (v.empty()) return appdef::kDrasticDefDir;
-+    if (v.compare(0, 3, "/fp") != 0) return std::string();
-+    size_t i = 3, n = 0;
-+    while (i < v.size() && isdigit((unsigned char)v[i])) {
-+        n = n * 10 + (size_t)(v[i++] - '0');
-+        if (n > v.size()) return std::string();   // longer than the value itself (and never wraps)
-+    }
-+    if (i == 3 || n > v.size() - i) return std::string();
-+    std::string dir = v.substr(i, n) + v.substr(i + n);
-+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-+    return !dir.empty() && dir[0] == '/' ? dir : std::string();
-+}
-+
-+std::string drasticSystemPathValue(const std::string& dir) {
-+    const size_t sl = dir.find_last_of('/');
-+    const std::string parent = dir.substr(0, sl);
-+    return "/fp" + std::to_string(parent.size()) + parent + dir.substr(sl);
 +}
 +
 +// M64Plus FZ keeps game data in its app folder and, set to external storage, copies each game's
@@ -21346,19 +21322,13 @@ index 00000000000..20eab5552d4
 +    return flycastHomeFrom(*prefs);
 +}
 +
-+std::string drasticSystemDirAt(const std::string& root) {
-+    std::string prefs;
-+    if (!nanobios::appPrefsRead(root + appdef::kDrasticFsPrefs, &prefs, root)) return appdef::kDrasticDefDir;
-+    return drasticSystemDirFrom(prefs);
-+}
-+
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..e7bfb8167c7
+index 00000000000..50ec89f3bde
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,156 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21400,8 +21370,6 @@ index 00000000000..e7bfb8167c7
 +inline constexpr const char* kPpssppMemstickFile = "/data/data/org.ppsspp.ppsspp/files/memstick_dir.txt";
 +inline constexpr const char* kFlycastPrefs = "/data/data/com.flycast.emulator/shared_prefs/com.flycast.emulator_preferences.xml";
 +inline constexpr const char* kFlycastDefHome = "/storage/emulated/0/Android/data/com.flycast.emulator/files";
-+inline constexpr const char* kDrasticFsPrefs = "/data/data/com.dsemu.drastic/shared_prefs/_Dra$t1c_FS$_.xml";
-+inline constexpr const char* kDrasticDefDir = "/data/user/0/com.dsemu.drastic/files/DraStic";
 +inline constexpr const char* kMupenPrefs = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml";
 +inline constexpr const char* kMupenDefDir = "/storage/emulated/0/M64Plus";
 +inline constexpr const char* kArmsx2Prefs = "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
@@ -21459,9 +21427,8 @@ index 00000000000..e7bfb8167c7
 +// they are: the user folder may be the games' folder. Not cache, log and shaders, which Azahar makes
 +// again.
 +std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to);
-+// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp",
-+// "armsx2" and "drastic" (both DS emulators). None for another. Not Azahar's homebrew (.3dsx): it
-+// is kept in sdmc/3ds, which moves.
++// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp"
++// and "armsx2". None for another. Not Azahar's homebrew (.3dsx): it is kept in sdmc/3ds, which moves.
 +std::vector<std::string> sdGameExts(const std::string& emulator);
 +
 +// ---- settings text ----
@@ -21477,8 +21444,6 @@ index 00000000000..e7bfb8167c7
 +
 +// Each emulator's folder from its settings text ("" = not a plain folder, unless said otherwise).
 +std::string flycastHomeFrom(const std::string& prefs);                 // home_directory, else its default
-+std::string drasticSystemDirFrom(const std::string& prefs);            // _SystemPath, else its default
-+std::string drasticSystemPathValue(const std::string& dir);            // _SystemPath for a folder
 +std::string mupenDataDirFrom(const std::string& prefs, bool* internal);   // gameDataStoragePath
 +std::string armsx2SystemDirFrom(const std::string& prefs, bool* chosen);  // systemDir, else its default
 +std::string ppssppMemstickFrom(const std::string& text, bool* set);    // memstick_dir.txt
@@ -21518,7 +21483,6 @@ index 00000000000..e7bfb8167c7
 +// The same, read from the app's files under root ("" on the device). Paths as the app writes them.
 +std::string ppssppMemstickAt(const std::string& root);   // "" = a folder picked through Android
 +std::string flycastHomeAt(const std::string& root, std::string* prefs);
-+std::string drasticSystemDirAt(const std::string& root);
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp
