@@ -721,6 +721,7 @@
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Hud.h",
     "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/MonitorModes.h",
     "nano:platform/seams/OverlayLayer.h",
@@ -772,6 +773,7 @@
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
     "nano:NanoHotkeyCombo.h",
+    "nano:NanoHudPark.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
     "nano:NanoMenuRowRules.h",
@@ -1478,6 +1480,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
     "nano:platform/seams/SecondScreen.h",
@@ -2570,6 +2573,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/firmware/Hud.cpp": {
+   "includes": [
+    "nano:platform/seams/Hud.h"
+   ]
+  },
   "platform/firmware/InputPolicy.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -3163,6 +3171,13 @@
     "nano:platform/seams/Http.h"
    ]
   },
+  "platform/host/Hud.cpp": {
+   "includes": [
+    "nano:platform/linux/HudKeys.h",
+    "nano:platform/seams/Hud.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/host/Keyboards.cpp": {
    "includes": [
     "nano:platform/host/FakeSys.h",
@@ -3512,6 +3527,18 @@
     "lib:libcurl:curl/curl.h",
     "nano:NanoProxyKey.h",
     "nano:platform/seams/Http.h"
+   ]
+  },
+  "platform/linux/Hud.cpp": {
+   "includes": [
+    "nano:platform/linux/HudKeys.h",
+    "nano:platform/seams/Hud.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/HudKeys.h": {
+   "includes": [
+    "nano:platform/seams/Hud.h"
    ]
   },
   "platform/linux/InputPolicy.cpp": {
@@ -4451,6 +4478,16 @@
     "missing:compat_test_util.h",
     "nano:platform/seams/Http.h",
     "nano:test/host/fixtures/http/mini_server.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/hud_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "libthimsy:thimsy/config.h",
+    "missing:compat_test_util.h",
+    "nano:platform/linux/HudKeys.h",
+    "nano:platform/seams/Hud.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -6125,6 +6162,12 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoHudPark_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoHudPark.h"
    ]
   },
   "test/unit/NanoI18n_test.cpp": {
@@ -9319,6 +9362,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/Hud.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/InputPolicy.cpp": {
    "modules": [
     "gammaos-nano"
@@ -10093,6 +10142,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoHudPark_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoI18n_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10709,6 +10764,7 @@
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/HotkeyPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Hud.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Keyboards.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/LaunchWatch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

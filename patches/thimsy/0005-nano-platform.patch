@@ -13059,6 +13059,45 @@ index 00000000000..4aa6d74b980
 +
 +}  // namespace http
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp
+new file mode 100644
+index 00000000000..0139678dedd
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's HUD steps (platform/seams/Hud.h, parity-08): none. PhoneWindowManager draws its
++// NanoVolume window over apps, and the brightness window for the Anbernic + Volume chord; where
++// Nano is in front, Nano steps the level and draws its own slider. Nothing changes on Android:
++// with take() always false the parked bar (NanoHudPark.h) never leaves its idle state, so the
++// parked wait keeps its 250 ms, and hudShownTick returns on present() before reading anything.
++
++#include "platform/seams/Hud.h"
++
++namespace nanoseam {
++namespace hud {
++
++bool present() { return false; }
++
++bool take(Step* /*out*/) { return false; }
++
++}  // namespace hud
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/InputPolicy.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/InputPolicy.cpp
 new file mode 100644
 index 00000000000..0d55b07833b
@@ -18144,6 +18183,72 @@ index 00000000000..c197397ebce
 +}
 +
 +}  // namespace http
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Hud.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Hud.h
+new file mode 100644
+index 00000000000..8df1746242f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Hud.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The volume and brightness bar over a game (parity-08): who stepped the level, for the parked
++// overlay's bar (NanoMenuRender.cpp's hudParkedTick).
++//
++//   firmware  PhoneWindowManager draws its own NanoVolume window over apps (and the brightness
++//             window for the chord), so there is never a step for Nano: present() is false and
++//             take() always false. Where Nano is in front it steps and draws its own slider, as
++//             before.
++//   linux     thimsy-session steps the volume and the brightness over a game and writes
++//             sys.thimsy.hud.volume (0-100) and sys.thimsy.hud.brightness (1-255, Nano's scale)
++//             at each step, then the kind's step count (sys.thimsy.hud.*.n), which moves even
++//             when a step at a limit rewrites the same level (linux/docs/session.md). take()
++//             reports each step once (platform/linux/HudKeys.h holds the rule).
++//   host      As Linux, from the same keys, which the headless scenarios write.
++//
++// Render thread only; nothing blocks (four key reads at most).
++#pragma once
++
++namespace nanoseam {
++namespace hud {
++
++// Linux's and the host's keys (thimsy-session's, linux/docs/session.md).
++constexpr const char* kVolumeKey = "sys.thimsy.hud.volume";          // 0-100
++constexpr const char* kBrightnessKey = "sys.thimsy.hud.brightness";  // 1-255, Nano's scale
++// Each kind's step count, written just after its level at every step.
++constexpr const char* kVolumeStepKey = "sys.thimsy.hud.volume.n";
++constexpr const char* kBrightnessStepKey = "sys.thimsy.hud.brightness.n";
++
++struct Step {
++    enum class Kind { Volume, Brightness };
++    Kind kind = Kind::Volume;
++    int value = 0;   // volume 0-100, brightness 1-255
++};
++
++// This platform steps the level outside Nano and wants Nano's bar over a game (Linux and the
++// host; never the firmware). The parked loop waits on the global serial only where this is true.
++bool present();
++
++// One step since the last call: volume before brightness when both stepped, the other on the
++// next call. The first call only records the keys' values, so a level left by an earlier game
++// shows no bar. false when nothing stepped.
++bool take(Step* out);
++
++}  // namespace hud
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h
 new file mode 100644

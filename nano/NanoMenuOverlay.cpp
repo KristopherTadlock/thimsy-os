@@ -1508,6 +1508,7 @@ void NanoMenu::overlayShow() {
     mCcRingDisp = -1;
     mTopRingShown = false;
     bannerLayerRelease(false);   // a parked banner's layer (and crop) is the overlay's now (NanoMenuRender.cpp)
+    mHudPark.raised();   // and a parked bar's (parity-08): the shown overlay draws its own bar, timed in frames
     // Raising the full XMB/overlay ends any KEY_ALL_APPLICATIONS force-visible CC session: dropping back to
     // the app should not silently re-show the CC over it (the override is per-summon, not sticky).
     mCcForceVisible = false;

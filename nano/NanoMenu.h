@@ -40,6 +40,7 @@
 #include <unistd.h>
 
 #include "NanoFrameFlag.h"
+#include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
 
@@ -3952,6 +3953,16 @@ private:
     nanoprompt::Rect drawBanner();           // returns the box drawn
     void bannerParkedTick();                 // the overlay parked behind an app
     void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
+    // The volume/brightness bar over a game (parity-08, platform/seams/Hud.h): the parked overlay
+    // draws Nano's flat slider on the layer, as the banner does, for 1.5 s after the last step the
+    // session took. mHudPark decides when it draws and goes (NanoHudPark.h, unit-tested).
+    android::hudpark::Park mHudPark;
+    bool mHudParkedDraw = false;             // drawing the parked frame: the flat slider, every theme
+    void hudParkedTick();                    // NanoMenuRender.cpp, right after bannerParkedTick()
+    void renderParkedHud();                  // one parked frame: the banner (if up), then the bars
+    void hudShownTick();                     // the shown overlay: a session step sets the bar (90 frames)
+    void hudApplyStep(int kind, int value);  // 0 volume (0-100), 1 brightness (1-255): the bar's state
+    void hudBarsOff();                       // the parked bar's time is over: its flags cleared
     void bannerLayerRelease(bool hide);      // the parked layer is no longer the banner's
     bool quickMenuShowing() const;           // the Quick Menu is on screen (not a parked category)
     void bmapTick();
