@@ -50,7 +50,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <cerrno>
 
 #include <cctype>
-#include <cmath>               // std::isfinite
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
@@ -187,6 +187,14 @@ static GLuint esdeWhiteTex() {
     return t;
 }
 
+// A theme's or gamelist's number, or def for one that is none ("nan", "inf"). On the bits: with
+// -ffast-math a comparison or std::isfinite cannot be relied on for those (as njson::nonFinite).
+static float esdeNum(float v, float def) {
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    return ((bits >> 23) & 0xFF) == 0xFF ? def : v;
+}
+
 // ES-DE magnification filter for an image/video element: nearest by default (crisp pixels), so a
 // low-res source (a retro screenshot, a small logo) drawn larger than its native size stays sharp
 // like real ES-DE instead of the blurry linear upscale. interpolation="linear" (or an arbitrarily
@@ -202,7 +210,7 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
                                     : e->getS("interpolation", std::string());
     if (interp == "linear")  return GL_LINEAR;
     if (interp == "nearest") return GL_NEAREST;
-    float rot = e->getF("rotation", 0.0f);
+    float rot = std::min(1.0e6f, std::max(-1.0e6f, esdeNum(e->getF("rotation", 0.0f), 0.0f)));
     long r = (long)rot;
     bool arbitraryRot = rot != 0.0f && ((float)r != rot || (r % 90) != 0);
     return arbitraryRot ? GL_LINEAR : GL_NEAREST;
@@ -501,7 +509,7 @@ void NanoMenu::esdePrebuildStart() {
         k.colorScheme = fl[5]; k.aspectRatio = fl[6]; k.fontSize = fl[7]; k.locale = fl[8];
         k.sysTheme = fl[9]; k.sysName = fl[10];
         k.aspect = strtof(fl[11].c_str(), nullptr);
-        if (!std::isfinite(k.aspect)) continue;
+        if (esdeNum(k.aspect, 0.0f) <= 0.0f) continue;
         mEsdePredict.emplace_back(fl[0], std::move(k));
     }
 
@@ -595,7 +603,7 @@ void NanoMenu::esdePredictRecord(const char* tag, const EsdeBuildKey* k) {
         for (const std::string* f : {&k->set, &k->dir, &k->selVariant, &k->variant, &k->colorScheme, &k->aspectRatio,
                                      &k->fontSize, &k->locale, &k->sysTheme, &k->sysName})
             if (f->find_first_of("\x1f\n") != std::string::npos) { k = nullptr; break; }
-        if (k && !std::isfinite(k->aspect)) k = nullptr;
+        if (k && esdeNum(k->aspect, 0.0f) <= 0.0f) k = nullptr;
     }
     size_t i = 0;
     while (i < mEsdePredict.size() && mEsdePredict[i].first != tag) i++;
@@ -2658,8 +2666,7 @@ static std::string esdePlayTimeString(const std::string& secsStr) {
 // 0..5 star count rounded to a tenth (round(r / 0.1) / 10 * 5), so 0.8 -> "4", 0.7 -> "3.5". %g emits
 // the value with the shortest form (no trailing zeros), matching ES-DE's default stringstream output.
 static std::string esdeRatingValue(const std::string& rating) {
-    float r = rating.empty() ? 0.0f : strtof(rating.c_str(), nullptr);
-    if (!std::isfinite(r)) r = 0.0f;
+    float r = rating.empty() ? 0.0f : esdeNum(strtof(rating.c_str(), nullptr), 0.0f);
     float stars = (std::round(r / 0.1f) / 10.0f) * 5.0f;
     char buf[16]; snprintf(buf, sizeof(buf), "%g", (double)stars);
     return buf;
@@ -2855,8 +2862,10 @@ void NanoMenu::renderEsde() {
         float sw = e->getPair("size", 0, 0), sh = e->getPair("size", 1, 0);
         if (sw <= 0 && sh <= 0) { sw = e->getPair("maxSize", 0, 0); sh = e->getPair("maxSize", 1, 0); }
         float ox = e->getPair("origin", 0, 0), oy = e->getPair("origin", 1, 0);
-        w = sw * mWidth; h = sh * mHeight;
-        x = px * mWidth - ox * w; y = py * mHeight - oy * h;
+        // Within 20 screens, so that every use as a whole number holds it.
+        auto lim = [](float v) { return std::min(20.0f, std::max(-20.0f, esdeNum(v, 0.0f))); };
+        w = lim(sw) * mWidth; h = lim(sh) * mHeight;
+        x = lim(px) * mWidth - lim(ox) * w; y = lim(py) * mHeight - lim(oy) * h;
     };
     auto colorOf = [&](const nanoesde::Element* e, const char* key,
                        float dr, float dg, float db, float da, float out[4]) {
@@ -2870,7 +2879,7 @@ void NanoMenu::renderEsde() {
     // (H/W)x too large.
     const float fontDim = (float)std::min(mWidth, mHeight);
     auto fontPx = [&](const nanoesde::Element* e, float defNorm) -> float {
-        const float f = e->getF("fontSize", defNorm);
+        const float f = esdeNum(e->getF("fontSize", defNorm), defNorm);
         return (f >= 0.0f && f <= 1.5f ? f : defNorm) * fontDim / (float)FONT_CHAR_H;   // ES-DE's range; not NaN
     };
     // True when an element is a screen-covering, effectively-opaque background (a theme wallpaper:
@@ -3639,7 +3648,7 @@ void NanoMenu::renderEsde() {
             // (romBoxartTex self-caps at 96). Saturation is applied via the FX shader per cell
             // (below); brightness/gradients are still no-ops; dimming folds into the RGB tint,
             // opacity into alpha.
-            auto clampf = [](float v, float lo, float hi) { return !(v >= lo) ? lo : (v > hi ? hi : v); };   // NaN: lo
+            auto clampf = [](float v, float lo, float hi) { v = esdeNum(v, lo); return v < lo ? lo : (v > hi ? hi : v); };
             auto mixf = [](float a, float b, float t) { return a + (b - a) * t; };
             // ES-DE grid imageSaturation / unfocusedItemSaturation (GridComponent): every cover is
             // desaturated toward these, per-cell by focus. Constant for the element; the per-cell
@@ -3686,8 +3695,8 @@ void NanoMenu::renderEsde() {
             }
             int columns = 0;
             { float acc = hMargin * 2.0f;
-              // At most 100: the theme's size can be no number (never reached) or a huge one.
-              while (columns < 100) { acc += itemW; if (columns != 0) acc += spX; if (!(acc <= w)) break; ++columns; } }
+              // At most 100: a theme's size can be a huge one.
+              while (columns < 100) { acc += itemW; if (columns != 0) acc += spX; if (acc > w) break; ++columns; } }
             if (columns < 1) columns = 1;
             mEsdeGridColumns = columns;
             int rowsTotal = (count + columns - 1) / columns;
@@ -3696,7 +3705,7 @@ void NanoMenu::renderEsde() {
             visRows -= (vMargin / h) * visRows * 2.0f;
             visRows += (spY / h) * visRows;
             if (!fractionalRows) visRows = floorf(visRows);
-            if (!(visRows > 0.0f)) visRows = 1.0f;
+            if (h <= 0.0f || visRows <= 0.0f) visRows = 1.0f;   // no height: the division has no result
             if (visRows > 1000.0f) visRows = 1000.0f;
 
             // Scroll toward the cursor's row (clamped, no wrap = LIST_PAUSE_AT_END).
@@ -4056,9 +4065,10 @@ void NanoMenu::renderEsde() {
             // Art Book Next's 4:3 gamelist sets 1.944, so honor the theme value (clamped) rather
             // than a hardcoded 1.5, which was packing the rows too tightly.
             float lineSp = primary->getF("lineSpacing", 1.5f);
+            lineSp = esdeNum(lineSp, 1.5f);
             lineSp = lineSp < 0.5f ? 0.5f : (lineSp > 3.0f ? 3.0f : lineSp);
             float rowH = fontPx(primary, 0.045f) * FONT_CHAR_H * lineSp;
-            if (!(rowH >= 1)) rowH = mHeight * 0.06f;
+            if (rowH < 1) rowH = mHeight * 0.06f;
             if (touchRec) esdeTouchListZone(touchArea, gamelist, TouchZones::kUpDown, rowH);
             // ES-DE TextListComponent fits ceil-ish rows: floor((size.y + lineSpacingHeight/2) /
             // entrySize) where lineSpacingHeight = entrySize - fontSize. This can fit one more row
@@ -5240,8 +5250,7 @@ void NanoMenu::renderEsde() {
             if (!curRom.empty()) {
                 const ScrapeEntry* se = esdeMetaFor(curRom);
                 if (se && !se->rating.empty()) {
-                    frac = (float)atof(se->rating.c_str());
-                    if (!(frac >= 0.0f)) frac = 0.0f;       // below zero, or no number
+                    frac = std::max(0.0f, esdeNum((float)atof(se->rating.c_str()), 0.0f));
                     if (frac > 20.0f) frac /= 100.0f;       // 0..100
                     else if (frac > 5.0f) frac /= 20.0f;    // 0..20 (ScreenScraper raw)
                     else if (frac > 1.0f) frac /= 5.0f;     // 0..5
