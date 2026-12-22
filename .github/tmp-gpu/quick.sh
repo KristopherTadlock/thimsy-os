@@ -1,5 +1,5 @@
 #!/bin/bash
-# In a debian:sid container: Mesa 26.3.3 with the recipe's drivers plus lavapipe, and both patched SDLs.
+# In a debian:trixie container: Mesa 26.3.3 with the recipe's drivers plus lavapipe, and both patched SDLs.
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
