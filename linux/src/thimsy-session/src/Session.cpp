@@ -30,6 +30,7 @@
 #include "core/AudioRoute.h"
 #include "core/DeferredWatch.h"
 #include "core/GpuEnv.h"
+#include "core/InputNodes.h"
 #include "core/KeyMachine.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
@@ -40,6 +41,7 @@
 #include "core/Supervisor.h"
 #include "core/VolumePolicy.h"
 #include "io/Blkid.h"
+#include "io/Cgroup.h"
 #include "io/Evdev.h"
 #include "io/Idmap.h"
 #include "io/Mounter.h"
@@ -85,6 +87,8 @@ constexpr const char* kMediaRwDir = "/run/thimsy/media_rw";
 constexpr const char* kNanoShmDir = "/run/thimsy/nano";
 constexpr const char* kNanoShmLink = "/dev/nano";
 constexpr const char* kDeviceJson = "/usr/share/thimsy/device.json";
+// padd's list of its devices is a line for each (thimsy/input_devices.h).
+constexpr size_t kInputListMax = 16 * 1024;
 constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
 
@@ -247,6 +251,7 @@ class Session : public Services {
     void unwatchFd(int fd) override;
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
     bool giveNanoLog(const std::string& name) override;
+    void portRuns(bool on) override;
     void wakeScreen(const std::string& why) override;
     void keepScreenOff(const std::string& why) override;
     bool screenKeptOff() const override { return screenDark_ || keepDark_; }
@@ -277,6 +282,9 @@ class Session : public Services {
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
     void addFd(int fd, Tag t);
     void delFd(int fd);
+    // The evdev nodes (core/InputNodes.h): their owner and mode, and which of them this session reads.
+    void updateInputNodes(bool settle);
+    void readInputList();
     void registerEvdev();
     void adoptMounts();
     bool saveKeptReadOnly();
@@ -342,6 +350,9 @@ class Session : public Services {
     // The device-node policy (core/NodePolicy.h): /etc/mdev.d's rules and the root's accounts.
     std::vector<NodeRule> nodeRules_;
     Accounts accounts_;
+    InputNodes inputNodes_;
+    bool inputDirOurs_ = false;   // /run/thimsy/input is root's own, so padd's list in it counts
+    int inputWd_ = -1;
     std::unique_ptr<Mounter> mounter_;
 
     int epfd_ = -1;
@@ -817,12 +828,17 @@ bool Session::giveNanoLog(const std::string& name) {
     return true;
 }
 
+// An evdev node by its path under /dev: its rule's owner and mode are core/InputNodes.h's to change.
+bool isEventNode(const std::string& devname) { return devname.compare(0, 11, "input/event") == 0; }
+
 // The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and every backlight's
 // brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano; Nano
 // drives every backlight, NanoBacklight.h, and a two-panel device's Control Center each by name).
 void Session::applyNodePolicy() {
     int set = 0;
-    for (const std::string& name : listDevNodes(P("/dev"))) set += applyNodePolicyTo(name, true) ? 1 : 0;
+    for (const std::string& name : listDevNodes(P("/dev"))) {
+        if (!isEventNode(name)) set += applyNodePolicyTo(name, true) ? 1 : 0;   // updateInputNodes' own
+    }
     if (set > 0) log("node policy: " + std::to_string(set) + " nodes set");
     gid_t nano = kNanoGid;
     if (!opts_.root.empty() || !accounts_.gid(kNanoName, &nano)) return;
@@ -843,6 +859,11 @@ bool Session::applyNodePolicyTo(const std::string& devname, bool quiet) {
     if (!a) {
         if (!why.empty()) log("node rules: " + why);
         return false;
+    }
+    if (isEventNode(devname)) {
+        gid_t uinput = 0;
+        if (!accounts_.gid("uinput", &uinput)) uinput = 0;
+        if (!InputNodes::actionFor(inputNodes_.use(baseName(devname)), uinput, &*a)) return false;
     }
     std::string err;
     switch (applyNode(P("/dev"), *a, &err)) {
@@ -953,6 +974,39 @@ void Session::addFd(int fd, Tag t) {
 }
 
 void Session::delFd(int fd) { epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr); }
+
+void Session::readInputList() {
+    std::string text, err;
+    if (inputDirOurs_ &&
+        !readRegularIn(P(thimsy::padd::kInputDir), thimsy::padd::kInputDevicesFile, kInputListMax, &text, &err)) {
+        text.clear();   // not written yet: padd has made nothing
+    }
+    inputNodes_.setListed(thimsy::padd::parseInputDevices(text));
+}
+
+// Run for each input uevent, when padd's list changes, when a port starts or has ended, and when a
+// device has waited long enough for the list. The nodes come first: nobody but root can open a new one
+// until its owner and mode are set here, so none is ever open to a launch before it is decided.
+void Session::updateInputNodes(bool settle) {
+    readInputList();
+    const std::vector<InputNode> nodes = inputNodes(sysfs_);
+    std::map<std::string, NodeUse> before;
+    for (const InputNode& n : nodes) before[n.event] = inputNodes_.use(n.event);
+    inputNodes_.update(nodes, monoNow(), settle);
+    for (const InputNode& n : nodes) {
+        const NodeUse use = inputNodes_.use(n.event);
+        if (use == NodeUse::Foreign && before[n.event] != use) {
+            log("input " + n.event + " (" + n.input + ") is the port's own: Nano and the session do not read it");
+        }
+        applyNodePolicyTo("input/" + n.event, settle);
+    }
+    registerEvdev();
+}
+
+void Session::portRuns(bool on) {
+    inputNodes_.setPortRuns(on);
+    updateInputNodes(false);
+}
 
 void Session::registerEvdev() {
     evdev_.scan();
@@ -1065,8 +1119,27 @@ bool Session::init() {
         mounter_ = makeCommandMounter(tool("mount"), tool("umount"), P(std::string(kLogDir) + "/mount.log"), childEnv());
     }
 
+    // padd's list of its own devices (core/InputNodes.h). padd runs before the session, so the folder
+    // is there; made here only when padd could not start.
+    inputDirOurs_ = trustedDir(P(thimsy::padd::kInputDir), /*make=*/true, &err);
+    if (inputDirOurs_) {
+        inputWd_ = inotify_add_watch(inofd_, P(thimsy::padd::kInputDir).c_str(), IN_MOVED_TO | IN_CLOSE_WRITE);
+    }
+    if (inputWd_ < 0) {
+        log("padd's list of devices is not read (" + (inputDirOurs_ ? std::string(strerror(errno)) : err) +
+            "): games' rumble may not work");
+    }
+    evdev_.setReadable([this](const std::string& node) {
+        const NodeUse use = inputNodes_.use(node);
+        return use != NodeUse::Foreign && use != NodeUse::Later;
+    });
+
     // Nano first: everything else can wait for it. Its nodes' groups before it opens them.
     applyNodePolicy();
+    // A launch an earlier session left runs until its module ends it (Launch.cpp's start): a device
+    // it may have made is not Nano's until then.
+    inputNodes_.setPortRuns(!CgroupTree(P("/sys/fs/cgroup"), opts_.fakeHw).launches().empty());
+    updateInputNodes(/*settle=*/true);
     killOrphanNano();
     killOrphanFsck();
     // Before Nano starts, so the staging point's own bind reaches no namespace of Nano's (W8-IDMAP-14).
@@ -1105,7 +1178,7 @@ bool Session::init() {
     } else {
         log("no uevents: " + uerr);
     }
-    registerEvdev();
+    updateInputNodes(/*settle=*/true);
     checkNanoJail();   // an eMMC that appeared between Nano's start and the uevent socket
 
     // The volumes file exists from the start, so Nano can read it at once.
@@ -1462,7 +1535,9 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
 void Session::handleUevent(const Uevent& ev) {
     if (ev.action == "add" && !ev.devname.empty()) {
         const std::vector<std::string>& subs = nodeSubsystems();
-        if (std::find(subs.begin(), subs.end(), ev.subsystem) != subs.end()) applyNodePolicyTo(ev.devname, false);
+        if (!isEventNode(ev.devname) && std::find(subs.begin(), subs.end(), ev.subsystem) != subs.end()) {
+            applyNodePolicyTo(ev.devname, false);
+        }
     }
     if (ev.subsystem == "block") {
         std::string name = ev.devname.empty() ? baseName(ev.devpath) : baseName(ev.devname);
@@ -1480,7 +1555,7 @@ void Session::handleUevent(const Uevent& ev) {
             }
         }
     } else if (ev.subsystem == "input") {
-        registerEvdev();
+        updateInputNodes(false);
     }
     modules_.uevent(ev);   // the modules that declared its subsystem
 }
@@ -2248,6 +2323,7 @@ void Session::tick() {
             deferredWatchAt_ = now + 250;
         }
     }
+    if (now >= inputNodes_.nextDeadline()) updateInputNodes(false);
     KeyContext ctx;
     ctx.nanoRunning = sup_.nanoRunning();
     ctx.gameRunning = gamePgid() > 0;
@@ -2291,6 +2367,7 @@ int Session::loop() {
                                earliest(persistVolumeAt_, gamePollAt_));
         deadline = earliest(deadline, persistBrightnessAt_);
         deadline = earliest(deadline, deferredWatchAt_);
+        deadline = earliest(deadline, inputNodes_.nextDeadline());
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
         if (sleepAgain_) deadline = now;
@@ -2311,12 +2388,15 @@ int Session::loop() {
                     alignas(struct inotify_event) char buf[4096];
                     std::set<std::string> keys;
                     bool persist = false;   // the persist file was replaced (watched for modules only)
+                    bool inputList = false;   // padd's list of its devices was
                     ssize_t len;
                     while ((len = read(inofd_, buf, sizeof buf)) > 0) {
                         for (char* p = buf; p < buf + len;) {
                             struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
                             if (persistWd_ >= 0 && e->wd == persistWd_) {
                                 if (e->len && baseName(kPersistFile) == e->name) persist = true;
+                            } else if (inputWd_ >= 0 && e->wd == inputWd_) {
+                                if (e->len && std::string(thimsy::padd::kInputDevicesFile) == e->name) inputList = true;
                             } else if (e->len && e->name[0] != '.') {
                                 keys.insert(e->name);
                             }
@@ -2325,6 +2405,7 @@ int Session::loop() {
                     }
                     for (const std::string& k : keys) onPropChanged(k);
                     if (persist) modules_.persistChanged();
+                    if (inputList) updateInputNodes(false);
                     break;
                 }
                 case kTagUevent:

@@ -620,12 +620,16 @@ nothing.
 **Local network only.** dropbear has no address list, so D50ssh runs it in
 inetd mode under BusyBox `tcpsvd`, which starts `ssh-gate dropbear -i ...`
 for each connection with the peer in `TCPREMOTEADDR`. The gate runs dropbear
-only for 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7, fe80::/10
-(any `%interface` dropped), `::1`, and IPv4 peers in IPv6 form
+only for 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10
+(any `%interface` dropped), and IPv4 peers in IPv6 form
 (`::ffff:a.b.c.d`), and takes a bare `a.b.c.d` with no port too; anything
 else, or no address, gets the connection closed
 with nothing sent. With `any_network=1` the gate still runs, and drops only
-the ranges (`THIMSY_SSH_REACH=any`). This
+the ranges (`THIMSY_SSH_REACH=any`).
+The device itself is always refused (ROOT-ORDERS-7): loopback, and every
+address the kernel lists as the device's own (`/proc/net/fib_trie` and
+`/proc/net/if_inet6`), so a game or an app cannot reach root's login from the
+inside. A list that cannot be read refuses the connection. This
 needs no netfilter in the kernel or `nft`/`iptables` in the image, and fails
 closed. A peer on the same network that reaches the device's global IPv6
 address comes from a global address too, and is refused unless any network

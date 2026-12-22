@@ -51,6 +51,8 @@ EXPECTED_PATCHES = {
         ("gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers/drm_gfx.c",
          "gfx/drivers_context/drm_ctx.c"), "CU-DUAL-8"),
     "0006-command-THIMSY_ROTATION.patch": ("command.c", "ORIENT-APP-3"),
+    "0007-udev_joypad-open-a-pad-that-may-only-be-read.patch": ("input/drivers_joypad/udev_joypad.c",
+                                                                "ROOT-ORDERS-5"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -148,6 +150,12 @@ class Patches(unittest.TestCase):
         self.assertEqual(hunks[0][4][0], " static void command_parse_sub_msg(command_t *handle, const char *tok)")
         # The verb the stage passes on (thimsy-stage's validRaCommand: upper-case name, ASCII args).
         self.assertRegex("THIMSY_ROTATION 3", r"^[A-Z0-9_]+ [ -~]*$")
+
+    def test_a_pad_that_may_only_be_read_still_opens(self):
+        added = self.added("0007-udev_joypad-open-a-pad-that-may-only-be-read.patch")
+        self.assertLess(added.index("O_RDWR"), added.index("O_RDONLY"))   # rumble where it may
+        self.assertIn("errno != EACCES", added)   # any other failure ends the wait at once
+        self.assertIn("#include <errno.h>", added)
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")

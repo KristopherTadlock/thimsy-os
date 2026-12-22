@@ -22,6 +22,8 @@
 
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -142,6 +144,39 @@ TEST_F(InputPolicyTest, DevicesAreLeftAlone) {
     EXPECT_FALSE(p->silenced());
     close(fds[0]);
     close(fds[1]);
+}
+
+// The overlay runs beside a game, which may write to padd's pads (their force feedback): it reads
+// them from the tap alone. The home reads every device.
+TEST_F(InputPolicyTest, TheOverlayLeavesPaddsPadsAlone) {
+    auto device = [this](const char* event, const char* phys) {
+        const std::string d = dir_ / (std::string("sys/class/input/") + event + "/device");
+        ASSERT_EQ(system(("mkdir -p '" + d + "'").c_str()), 0);
+        FILE* f = fopen((d + "/phys").c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        fprintf(f, "%s\n", phys);
+        fclose(f);
+    };
+    device("event5", "thimsy-padd/p1");                       // Thimsy Gamepad
+    device("event6", "thimsy-padd/p2/x/usb-xhci-hcd.0/in0");   // a pad's mirror
+    device("event7", "thimsy-padd/keys");
+    device("event8", "thimsy-padd/mouse");
+    device("event1", "gpio-keys/input0");
+    Options o;
+    o.tapPath = tapPath;
+    o.sysDir = dir_ / "sys";
+    o.overlay = true;
+    std::unique_ptr<LinuxInputPolicy> overlay = create(o);
+    EXPECT_FALSE(overlay->wantsDevice("/dev/input/event5"));
+    EXPECT_FALSE(overlay->wantsDevice("/dev/input/event6"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event7"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event8"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event1"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event99"));   // no phys: a touchscreen, say
+    o.overlay = false;
+    std::unique_ptr<LinuxInputPolicy> home = create(o);
+    EXPECT_TRUE(home->wantsDevice("/dev/input/event5"));
+    EXPECT_TRUE(home->wantsDevice("/dev/input/event6"));
 }
 
 // The touchscreen's mounting for the DRM-direct home (W40-C10) comes from thimsy-prop's device keys

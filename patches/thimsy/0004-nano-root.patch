@@ -5476,10 +5476,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..1a3f628b8d8
+index 00000000000..9632285d50e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1133 @@
+@@ -0,0 +1,1138 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6053,6 +6053,11 @@ index 00000000000..1a3f628b8d8
 +    // Where Nano opened a device node: openInputDevices' first scan, checkInputHotplug's IN_CREATE,
 +    // or checkInputHotplug's once-a-second sweep for missed devices. The firmware's log lines name it.
 +    enum class Opened { AtStart, Hotplugged, Swept };
++
++    // Render thread only, before Nano opens the node `path`: false leaves it closed until the node
++    // goes and comes back. Every platform but Linux wants every device; there an overlay beside a
++    // game leaves padd's gamepads alone, whose nodes the game may write (platform/linux/InputPolicy.h).
++    virtual bool wantsDevice(const char* /*path*/) { return true; }
 +
 +    // Render thread only (the NanoMenu thread: openInputDevices and checkInputHotplug).
 +    // deviceOpened: Nano has just opened the node `path` as `fd` (O_RDONLY | O_NONBLOCK; fd >= 0),

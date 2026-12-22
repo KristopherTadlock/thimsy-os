@@ -276,6 +276,10 @@ class FakeServices : public Services {
         return true;
     }
 
+    // Whether a port's processes may live, as told, each with the number of children spawned by then.
+    void portRuns(bool on) override { ports.push_back({on, spawned.size()}); }
+    std::vector<std::pair<bool, size_t>> ports;
+
     // Ends a child the fake spawned (if still running) and runs its exit callback with status st,
     // or with what killed it.
     void endChild(pid_t pid, int sig = SIGTERM) {
@@ -1168,6 +1172,27 @@ TEST_F(LaunchTest, APortDefinitionLaunchesAPort) {
     // hook defaults to preload for a port: the hook library is there, so it is preloaded.
     EXPECT_EQ(envValue(services.spawned[0].env, "LD_PRELOAD"), "/usr/lib/thimsy/libthimsy-plane.so");
     EXPECT_EQ(services.answers.back(), "1:ok");
+}
+
+TEST_F(LaunchTest, TheSessionKnowsWhileAPortMayRun) {
+    using Told = std::vector<std::pair<bool, size_t>>;
+    startHost();
+    EXPECT_EQ(services.ports, (Told{{false, 0}}));   // at the start, always: nothing is left
+    services.ports.clear();
+    EXPECT_EQ(send("1:launch"), "");   // RetroArch: a device made through uinput is not its
+    host->launchReady();
+    ASSERT_EQ(services.spawnedPids.size(), 1u);
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_TRUE(services.ports.empty());
+
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "portmaster", "argv": ["/storage/roms/ports/Game.sh"], "cwd": "/storage/roms/ports"})");
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    EXPECT_EQ(services.ports, (Told{{true, 1}}));   // before its first process
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    EXPECT_EQ(services.ports, (Told{{true, 1}, {false, 2}}));
 }
 
 TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {

@@ -45,9 +45,10 @@ Evdev::~Evdev() {
 
 bool Evdev::scan() {
     bool changed = false;
+    auto readable = [this](const std::string& node) { return !readable_ || readable_(node); };
     // Drop nodes whose device is gone.
     for (auto it = nodes_.begin(); it != nodes_.end();) {
-        if (!sysfs_.exists("/dev/input/" + it->second.node)) {
+        if (!sysfs_.exists("/dev/input/" + it->second.node) || !readable(it->second.node)) {
             ::close(it->first);
             it = nodes_.erase(it);
             changed = true;
@@ -61,7 +62,7 @@ bool Evdev::scan() {
         for (const auto& kv : nodes_) {
             if (kv.second.node == node) open = true;
         }
-        if (open) continue;
+        if (open || !readable(node)) continue;
         std::string dev = "/sys/class/input/" + node + "/device";
         std::string name, keys, sw;
         sysfs_.readLine(dev + "/name", &name);

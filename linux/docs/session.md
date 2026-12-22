@@ -298,7 +298,7 @@ never a mount inside it (`pts`, `shm`).
 |---|---|---|
 | `nano.conf` | `dri/card*` | `video` |
 | | `dri/renderD*` | `render` |
-| | `input/event*` (padd's pad among them) | `input` |
+| | `input/event*`, to read only (0640); padd's gamepads 0660, a port's own devices `uinput` 0660 ("Input devices" below) | `input` |
 | | `snd/*` | `audio` |
 | | `uinput` | `uinput` (a port's game only, OA-45) |
 | `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
@@ -1646,7 +1646,8 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   `TCPLOCALADDR`, or `TCPLOCALIP`), admitted only while USB Debugging is on; any other peer only
   while Wireless Debugging is on and `sys.thimsy.ssh.wifi_trusted_now` is `1` (an unset switch on
   a dev image: as before). With `persist.thimsy.ssh.any_network=1` D50ssh still runs the gate, with
-  `THIMSY_SSH_REACH=any`, which drops only the local-network ranges.
+  `THIMSY_SSH_REACH=any`, which drops only the local-network ranges. A connection from the device
+  itself is refused whatever the switches say (ROOT-ORDERS-7).
 
 | Verb | Does | Answer |
 |---|---|---|

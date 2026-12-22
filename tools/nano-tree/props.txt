@@ -992,6 +992,7 @@ sys.gammaos.nano.nav
 sys.gammaos.nano.nds_return
 sys.gammaos.nano.net_cmd
 sys.gammaos.nano.net_generation
+sys.gammaos.nano.osk_
 sys.gammaos.nano.osk_abort
 sys.gammaos.nano.osk_dir
 sys.gammaos.nano.osk_done

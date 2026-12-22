@@ -29,9 +29,10 @@ const char* const kShown[] = {
     "persist.gammaos.bfi.black_floor", "persist.gammaos.refresh.lock", "persist.gammaos.refresh.rate",
     "sys.gammaos.nano.launch_app", "sys.gammaos.nano.app_launched",
     // libthimsy-audioroute (the card, Bluetooth) and thimsy-eq (EqProps.h).
-    "sys.thimsy.audio.card", "sys.thimsy.audio.a2dp", "sys.thimsy.audio.headphones", "persist.sys.gammaeq.",
-    "persist.sys.spk.",
+    "sys.thimsy.audio.card", "sys.thimsy.audio.a2dp", "sys.thimsy.audio.headphones",
 };
+// thimsy-eq's families (EqProps.cpp): each of these and a '.', then the setting's own name.
+const char* const kShownFamilies[] = {"persist.sys.gammaeq", "persist.sys.spk"};
 
 bool isPersist(std::string_view key) { return key.compare(0, 8, "persist.") == 0; }
 
@@ -40,6 +41,9 @@ bool isPersist(std::string_view key) { return key.compare(0, 8, "persist.") == 0
 bool shown(std::string_view key) {
     for (const char* k : kShown) {
         if (keyPatternMatches(k, key)) return true;
+    }
+    for (std::string_view f : kShownFamilies) {
+        if (key.size() > f.size() + 1 && key[f.size()] == '.' && key.compare(0, f.size(), f) == 0) return true;
     }
     return false;
 }

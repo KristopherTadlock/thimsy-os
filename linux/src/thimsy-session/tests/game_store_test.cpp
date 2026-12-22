@@ -48,6 +48,7 @@ TEST(GameStoreKeys, NoRequestNoAccountNoNetwork) {
     for (const char* key : {"sys.thimsy.request", "sys.thimsy.done", "sys.powerctl", "sys.thimsy.game.pid",
                             "sys.gammaos.nano.osk_req", "persist.thimsy.net.proxy", "persist.gammaos.nano.system_name",
                             "persist.gammaos.nano.ss_pass", "persist.gammaos.bfi", "persist.gammaos.shaderx",
+                            "persist.sys.gammaeq", "persist.sys.gammaeq.", "persist.sys.gammaeqx", "persist.sys.spkr.x",
                             "ro.product.model", ""}) {
         EXPECT_FALSE(gs::shown(key)) << key;
     }

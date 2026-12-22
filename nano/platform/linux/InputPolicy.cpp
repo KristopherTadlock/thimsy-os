@@ -21,6 +21,7 @@
 #include "InputPolicy.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -234,6 +235,21 @@ bool LinuxInputPolicy::takeLeaseLocked() {
     tap_ = fd;
     silenced_ = true;
     return true;
+}
+
+bool LinuxInputPolicy::wantsDevice(const char* path) {
+    if (!options_.overlay || path == nullptr) return true;
+    const char* slash = strrchr(path, '/');
+    const std::string file = options_.sysDir + "/class/input/" + (slash ? slash + 1 : path) + "/device/phys";
+    char phys[128] = {};
+    const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return true;
+    const ssize_t n = read(fd, phys, sizeof phys - 1);
+    close(fd);
+    if (n <= 0) return true;
+    // padd's keyboard and mouse ("thimsy-padd/keys", "thimsy-padd/mouse") are read: no game writes them.
+    constexpr char kPadPhys[] = "thimsy-padd/p";
+    return strncmp(phys, kPadPhys, sizeof kPadPhys - 1) != 0;
 }
 
 void LinuxInputPolicy::silenceGamePad(bool on) {

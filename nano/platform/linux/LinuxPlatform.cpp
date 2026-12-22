@@ -18,6 +18,8 @@
 // main_linux.cpp installs, after its own set-up (the log file, the property store, the control
 // keys). Each service is wired in here by the G7 step of its area, from platform/linux/<Area>*.cpp.
 
+#include <string.h>
+
 #include <memory>
 
 #include "NanoPlatform.h"
@@ -38,7 +40,7 @@
 #include "GamePause.h"  // W28-android-pause
 #include "ExternalPads.h"  // W31-external-controllers
 
-std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& /*args*/) {
+std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& args) {
     std::unique_ptr<Platform> platform(new Platform);
     // The services, one line each (G7 steps).
     platform->display = nanolinux::display::create(nanolinux::display::createKms());  // G7-display
@@ -50,7 +52,9 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     nanolinux::actions::Options actionOptions;
     actionOptions.ask = nanolinux::sysseams::asker();
     platform->actions = nanolinux::actions::create(actionOptions);  // G7-power
-    platform->input = nanolinux::input::create();  // G7-input
+    nanolinux::input::Options inputOptions;
+    for (int i = 1; i < args.argc; ++i) inputOptions.overlay |= strcmp(args.argv[i], "--overlay") == 0;
+    platform->input = nanolinux::input::create(inputOptions);  // G7-input
     nanolinux::net::Options netOptions;
     netOptions.ask = nanolinux::sysseams::asker();
     platform->net = nanolinux::net::create(netOptions);  // G7-net: wpa_supplicant and bluetoothctl

@@ -645,6 +645,7 @@ class LaunchModule : public Module {
         pid_t stagePid = 0;   // until reaped
         pid_t gamePid = 0;    // until reaped
         bool gameSpawned = false;
+        bool ranPort = false;   // a port has run in it: its processes may live until the cgroup is empty
         int channel = -1;
         Ms endingSince = 0;
         bool warnedSlow = false;
@@ -714,6 +715,8 @@ class LaunchModule : public Module {
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
     std::shared_ptr<PreparedViews> prepareViews(Context& ctx, std::string* err);
+    void dropCgroup(Context& ctx, const Active& a);
+    void updatePorts(Context& ctx);
     // The stage's `signal`, to the launch's own game.
     void signalGame(Context& ctx, const Active& a, int sig);
     void handlePacket(Context& ctx, const std::string& text, std::vector<int>& fds);
@@ -771,6 +774,8 @@ class LaunchModule : public Module {
     Active a_;
     Then then_;
     std::vector<Active> parked_;   // oldest first
+    bool portRuns_ = false;    // what updatePorts last told the session
+    std::vector<int> portStuck_;   // launches of a port that ended with a process still in the cgroup
     int card_ = -1;                // the card while this module is its master (a kept launch's lease is out)
     int psiFd_ = -1;               // the PSI trigger on /proc/pressure/memory; -1 without one
     Ms lastEvict_ = -kEvictGapMs;
@@ -787,6 +792,9 @@ bool LaunchModule::start(Context& ctx) {
                  "survive it");
     }
     cleanLeftovers(ctx);
+    // Told even when nothing is left: the session took a launch it found at its start for a port's.
+    portRuns_ = !portStuck_.empty();
+    ctx.portRuns(portRuns_);
     // Keep Running (parity item 19): whether this image keeps apps behind the home, for padd's Back
     // hold, which must agree with the Quick Menu's Cap::KeepRunning (the same marker and cutoff).
     std::string meminfo;
@@ -820,6 +828,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
             } else {
                 ctx.kmsg("launch-" + std::to_string(n) + " left by an earlier session could not be removed: " + err);
                 nextN_ = std::max(nextN_, n + 1);
+                portStuck_.push_back(n);   // what it ran is not known: as if a port did
             }
         }
     }
@@ -852,14 +861,14 @@ void LaunchModule::stop(Context& ctx) {
             const Ms until = realNow() + 200;
             CgroupEvents ev;
             while (tree_.events(tree_.launchDir(p.n), &ev) && ev.populated && realNow() < until) usleep(20000);
-            std::string err;
-            if (!tree_.removeLaunch(p.n, &err)) ctx.log("launch-" + std::to_string(p.n) + " stays: " + err);
+            dropCgroup(ctx, p);
         }
     }
     if (!parked_.empty()) {
         parked_.clear();
         publishParked(ctx);
     }
+    updatePorts(ctx);
     unwatchPressure(ctx);
     switch (phase_) {
         case Phase::Idle: return;
@@ -886,13 +895,37 @@ void LaunchModule::stop(Context& ctx) {
         const Ms until = realNow() + 500;
         CgroupEvents ev;
         while (tree_.events(tree_.launchDir(a_.n), &ev) && ev.populated && realNow() < until) usleep(20000);
-        std::string err;
-        if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
+        dropCgroup(ctx, a_);
     }
     releaseLease(ctx, &a_);
     clearKeys(ctx);
     phase_ = Phase::Idle;
     a_ = Active();
+    updatePorts(ctx);
+}
+
+// A launch's cgroup, empty now. One that will not go still has a process in it.
+void LaunchModule::dropCgroup(Context& ctx, const Active& a) {
+    std::string err;
+    if (tree_.removeLaunch(a.n, &err)) return;
+    ctx.log("launch-" + std::to_string(a.n) + " stays: " + err);
+    if (a.ranPort) portStuck_.push_back(a.n);
+}
+
+// Whether a port's processes may live: the session then keeps devices they make from Nano and from
+// itself (core/InputNodes.h). Told before a port's first process and after its launch has gone.
+void LaunchModule::updatePorts(Context& ctx) {
+    portStuck_.erase(std::remove_if(portStuck_.begin(), portStuck_.end(),
+                                    [this](int n) {
+                                        CgroupEvents ev;
+                                        return !tree_.events(tree_.launchDir(n), &ev) || !ev.populated;
+                                    }),
+                     portStuck_.end());
+    bool on = a_.ranPort || !portStuck_.empty();
+    for (const Active& p : parked_) on = on || p.ranPort;
+    if (on == portRuns_) return;
+    portRuns_ = on;
+    ctx.portRuns(on);
 }
 
 bool LaunchModule::stageInstalled(Context& ctx) const {
@@ -1151,11 +1184,12 @@ void LaunchModule::failStart(Context& ctx, const std::string& why) {
     if (a_.hasCgroup) {
         std::string err;
         tree_.kill(tree_.launchDir(a_.n), &err);
-        if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
+        dropCgroup(ctx, a_);
     }
     clearKeys(ctx);
     phase_ = Phase::Idle;
     a_ = Active();
+    updatePorts(ctx);
     ctx.launchEnded();   // Nano comes back
 }
 
@@ -1343,6 +1377,10 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
         if (!cs.views) return -1;
     }
     s.preExec = childSetup(cs);
+    if (a_.spec.kind == "port") {
+        a_.ranPort = true;   // for the whole launch, whatever its next game is
+        updatePorts(ctx);
+    }
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { gameExited(*c, p, st); });
     if (pid <= 0) {
@@ -1815,8 +1853,7 @@ void LaunchModule::finishLaunch(Context& ctx) {
     closeChannel(ctx);
     releaseLease(ctx, &a_);
     if (a_.hasCgroup) {
-        std::string err;
-        if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
+        dropCgroup(ctx, a_);
     }
     clearKeys(ctx);
     const Then then = then_;
@@ -1826,6 +1863,7 @@ void LaunchModule::finishLaunch(Context& ctx) {
     const bool notice = a_.switchFailed;
     phase_ = Phase::Idle;
     a_ = Active();
+    updatePorts(ctx);
     if (then.on) {
         startThen(ctx, then);
         return;
@@ -2130,9 +2168,9 @@ void LaunchModule::finishParked(Context& ctx, size_t i) {
         closeFd(&p.channel);
     }
     if (p.hasCgroup) {
-        std::string err;
-        if (!tree_.removeLaunch(p.n, &err)) ctx.log("launch-" + std::to_string(p.n) + " stays: " + err);
+        dropCgroup(ctx, p);
     }
+    updatePorts(ctx);
     ctx.kmsg("parked launch " + std::to_string(p.n) + " ended");
     publishParked(ctx);
     if (parked_.empty()) unwatchPressure(ctx);

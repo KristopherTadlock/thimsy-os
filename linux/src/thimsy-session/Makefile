@@ -57,6 +57,8 @@ CORE_NAMES += core/ShareMounts io/ShareIo
 CORE_NAMES += core/UsbGadget io/UsbIo
 # ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
 CORE_NAMES += core/LaunchViews io/LaunchViews
+# ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
+CORE_NAMES += core/InputNodes
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)

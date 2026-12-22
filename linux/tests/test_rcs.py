@@ -2855,8 +2855,8 @@ class TestSshGate(WorldCase):
 
     ALLOWED = [
         "10.1.2.3:51000", "10.255.255.255:1", "172.16.0.1:2", "172.20.1.1:2", "172.31.255.255:2",
-        "192.168.1.20:40000", "169.254.3.4:1", "127.0.0.1:5",
-        "[::1]:22", "[fd12:3456::1]:22", "[fc00::1]:22", "[fdff:ffff::9]:22",
+        "192.168.1.20:40000", "169.254.3.4:1",
+        "[fd12:3456::1]:22", "[fc00::1]:22", "[fdff:ffff::9]:22",
         "[fe80::1%wlan0]:22", "[FE80::ABCD%wlan0]:22", "[febf::1]:22",
         "[::ffff:192.168.0.5]:22", "[::ffff:10.0.0.7]:22",
         "10.0.0.1", "192.168.4.4",                  # no port
@@ -2868,6 +2868,36 @@ class TestSshGate(WorldCase):
         "[fc::1]:22", "[fe8::1]:22", "[::]:22", "[::ffff:8.8.8.8]:22", "[::2]:22",
         "8.8.8.8", "", "garbage", "[10.0.0.1]", "fe80::1",
     ]
+    # The device itself (ROOT-ORDERS-7): loopback in each form, and each address it has (OWN_V4, OWN_V6).
+    ITSELF = [
+        "127.0.0.1:5", "127.0.0.1", "127.9.8.7:5", "[::1]:22", "[::ffff:127.0.0.1]:22",
+        "192.168.1.5:40000", "192.168.1.5", "10.73.0.1:51000", "[::ffff:192.168.1.5]:40000",
+        "[fe80::aabb:ccff:fe01:203%wlan0]:40000", "[FE80::AABB:CCFF:FE01:203%wlan0]:40000",
+        "[fd12:3456::1:5]:40000",
+    ]
+    # /proc/net/fib_trie and if_inet6 of a device on 192.168.1.5 with the USB cable on.
+    OWN_V4 = """Main:
+  +-- 0.0.0.0/0 3 0 6
+     |-- 192.168.1.0
+        /24 link UNICAST
+Local:
+  +-- 0.0.0.0/0 3 0 6
+     +-- 127.0.0.0/8 2 0 2
+        |-- 127.0.0.0
+           /8 host LOCAL
+        |-- 127.0.0.1
+           /32 host LOCAL
+     |-- 10.73.0.1
+        /32 host LOCAL
+     +-- 192.168.1.0/24 2 0 2
+        |-- 192.168.1.5
+           /32 host LOCAL
+        |-- 192.168.1.255
+           /32 link BROADCAST
+"""
+    OWN_V6 = ("00000000000000000000000000000001 01 80 10 80       lo\n"
+              "fe80000000000000aabbccfffe010203 02 40 20 80    wlan0\n"
+              "fd123456000000000000000000010005 02 40 00 80    wlan0\n")
 
     def setUp(self) -> None:
         super().setUp()
@@ -2876,6 +2906,8 @@ class TestSshGate(WorldCase):
         self.w.write("storage/.config/thimsy/persist.props",
                      "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=1\n")
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+        self.w.write("proc/net/fib_trie", self.OWN_V4)
+        self.w.write("proc/net/if_inet6", self.OWN_V6)
 
     def gate(self, addr: Optional[str], local: Optional[str] = None,
              extra: Optional[Dict[str, str]] = None) -> bool:
@@ -2913,9 +2945,31 @@ class TestSshGate(WorldCase):
             with self.subTest(addr=addr):
                 self.assertFalse(self.gate(addr))
 
+    def test_the_device_itself_is_refused(self) -> None:
+        """A game or an app cannot log in as root from the inside, on any address of the device's,
+        whatever the switches say."""
+        for extra in ({}, {"THIMSY_SSH_REACH": "any"}):
+            for addr in self.ITSELF:
+                with self.subTest(addr=addr, extra=extra):
+                    self.assertFalse(self.gate(addr, "192.168.1.5:22", extra))
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.w.write("storage/.config/thimsy/persist.props", "")
+        self.assertFalse(self.gate("127.0.0.1:5"))
+        # A neighbour whose address only starts as the device's does is admitted.
+        self.assertTrue(self.gate("192.168.1.50:40000"))
+        self.assertTrue(self.gate("192.168.1.255:40000"))   # there, but not the device's
+        self.assertTrue(self.gate("[fd12:3456::1:6]:40000"))
+
+    def test_without_the_devices_addresses_nobody_is_admitted(self) -> None:
+        for gone, addr in (("fib_trie", "192.168.1.20:40000"), ("if_inet6", "[fd12:3456::1]:22")):
+            with self.subTest(gone=gone):
+                self.assertTrue(self.gate(addr))
+                (self.w.root / "proc/net" / gone).unlink()
+                self.assertFalse(self.gate(addr))
+
     def test_parity14_debugging_gates(self) -> None:
         # The cable's peer needs USB Debugging; a Wi-Fi peer needs Wireless
-        # Debugging on a trusted network; loopback is the device itself.
+        # Debugging on a trusted network.
         cable = "10.73.0.1:22"
         self.assertTrue(self.gate("10.73.0.2:51000", cable))
         self.assertTrue(self.gate("[::ffff:10.73.0.2]:51000", "[::ffff:10.73.0.1]:22"))
@@ -2925,7 +2979,6 @@ class TestSshGate(WorldCase):
         self.assertTrue(self.gate("192.168.1.20:40000"))
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
         self.assertFalse(self.gate("192.168.1.20:40000"))
-        self.assertTrue(self.gate("127.0.0.1:5"))
         self.w.write("storage/.config/thimsy/persist.props",
                      "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")

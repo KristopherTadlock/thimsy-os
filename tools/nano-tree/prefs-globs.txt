@@ -204,13 +204,11 @@ persist.gammaos.rotate.* persist.gammaos.rotate.sleep_delay
 persist.gammaos.rotate.* persist.gammaos.rotate.up_action
 persist.gammaos.share.* persist.gammaos.share.
 persist.gammaos.share.* persist.gammaos.share.%d.%s
-persist.sys.gammaeq* persist.sys.gammaeq
 persist.sys.gammaeq* persist.sys.gammaeq.enable
 persist.sys.gammaeq* persist.sys.gammaeq.force
 persist.sys.gammaeq* persist.sys.gammaeq.postgain_db
 persist.sys.gammaeq* persist.sys.gammaeq.preamp_db
 persist.sys.gammaeq* persist.sys.gammaeq.spk_only
-persist.sys.spk* persist.sys.spk
 persist.sys.spk* persist.sys.spk.cryst
 persist.sys.spk* persist.sys.spk.cryst.amount
 persist.sys.spk* persist.sys.spk.cryst.hz
