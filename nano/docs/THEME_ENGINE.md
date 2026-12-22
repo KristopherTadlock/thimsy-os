@@ -401,7 +401,7 @@ Dependencies (both already suitable for a system binary / low-end target):
 
 - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
   libinput, apexd, libvintf). Linked via `static_libs`.
-- **`nanosvg`** (vendored single-header, MIT) - rasterizes SVG logos/controller art to a
+- **`nanosvg`** (vendored single-header, zlib) - rasterizes SVG logos/controller art to a
   bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
   so this is required for real-theme compatibility. Pairs with the existing `stb_image`
   for raster art.

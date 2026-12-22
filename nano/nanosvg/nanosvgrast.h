@@ -20,6 +20,8 @@
  * The polygon rasterization is heavily based on stb_truetype rasterizer
  * by Sean Barrett - http://nothings.org/
  *
+ * This is an altered version: Thimsy OS changed it. README.md beside it lists the changes; each is
+ * marked "Thimsy:" where it is.
  */
 
 #ifndef NANOSVGRAST_H
@@ -86,6 +88,14 @@ void nsvgDeleteRasterizer(NSVGrasterizer*);
 #define NSVG__FIXMASK		(NSVG__FIX-1)
 #define NSVG__MEMPAGE_SIZE	1024
 
+// Thimsy: limits for a damaged or made-up file, which a real drawing stays far below. One step of
+// work is about one pixel or one edge on one scan line; a picture whose work runs out stays as far as
+// it got.
+#define NSVG__MAXWORK		(1 << 30)
+#define NSVG__MAXITEMS		(1 << 22)	// edges of a shape, points of a path
+#define NSVG__MAXDASHES		65536		// dashes and gaps of one path; the rest of it is drawn unbroken
+#define NSVG__MAXX			524288.0f	// an edge's x in pixels, so that x and dx fit fixed point
+
 typedef struct NSVGedge {
 	float x0,y0, x1,y1;
 	int dir;
@@ -148,6 +158,8 @@ struct NSVGrasterizer
 
 	unsigned char* bitmap;
 	int width, height, stride;
+
+	long long work;		// Thimsy: steps left for this picture; below 0 it ends
 };
 
 NSVGrasterizer* nsvgCreateRasterizer(void)
@@ -225,7 +237,10 @@ static unsigned char* nsvg__alloc(NSVGrasterizer* r, int size)
 	unsigned char* buf;
 	if (size > NSVG__MEMPAGE_SIZE) return NULL;
 	if (r->curpage == NULL || r->curpage->size+size > NSVG__MEMPAGE_SIZE) {
-		r->curpage = nsvg__nextPage(r, r->curpage);
+		// Thimsy: without memory the edge is left out.
+		NSVGmemPage* page = nsvg__nextPage(r, r->curpage);
+		if (page == NULL) return NULL;
+		r->curpage = page;
 	}
 	buf = &r->curpage->mem[r->curpage->size];
 	r->curpage->size += size;
@@ -237,6 +252,21 @@ static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
 	float dx = x2 - x1;
 	float dy = y2 - y1;
 	return dx*dx + dy*dy < tol*tol;
+}
+
+// Thimsy: room for one more point; a failed realloc keeps the old block.
+static int nsvg__roomForPoint(NSVGrasterizer* r)
+{
+	NSVGpoint* points;
+	int cpoints;
+	if (r->npoints+1 <= r->cpoints) return 1;
+	cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
+	if (cpoints > NSVG__MAXITEMS) return 0;
+	points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * cpoints);
+	if (points == NULL) return 0;
+	r->points = points;
+	r->cpoints = cpoints;
+	return 1;
 }
 
 static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
@@ -251,11 +281,7 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
 		}
 	}
 
-	if (r->npoints+1 > r->cpoints) {
-		r->cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
-		r->points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * r->cpoints);
-		if (r->points == NULL) return;
-	}
+	if (!nsvg__roomForPoint(r)) return;
 
 	pt = &r->points[r->npoints];
 	pt->x = x;
@@ -266,39 +292,50 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
 
 static void nsvg__appendPathPoint(NSVGrasterizer* r, NSVGpoint pt)
 {
-	if (r->npoints+1 > r->cpoints) {
-		r->cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
-		r->points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * r->cpoints);
-		if (r->points == NULL) return;
-	}
+	if (!nsvg__roomForPoint(r)) return;
 	r->points[r->npoints] = pt;
 	r->npoints++;
 }
 
-static void nsvg__duplicatePoints(NSVGrasterizer* r)
+static int nsvg__duplicatePoints(NSVGrasterizer* r)
 {
 	if (r->npoints > r->cpoints2) {
+		// Thimsy: a failed realloc keeps the old block.
+		NSVGpoint* points2 = (NSVGpoint*)realloc(r->points2, sizeof(NSVGpoint) * r->npoints);
+		if (points2 == NULL) return 0;
+		r->points2 = points2;
 		r->cpoints2 = r->npoints;
-		r->points2 = (NSVGpoint*)realloc(r->points2, sizeof(NSVGpoint) * r->cpoints2);
-		if (r->points2 == NULL) return;
 	}
 
 	memcpy(r->points2, r->points, sizeof(NSVGpoint) * r->npoints);
 	r->npoints2 = r->npoints;
+	return 1;
 }
 
 static void nsvg__addEdge(NSVGrasterizer* r, float x0, float y0, float x1, float y1)
 {
 	NSVGedge* e;
 
+	r->work -= 16;
+
 	// Skip horizontal edges
 	if (y0 == y1)
 		return;
 
+	// Thimsy: no edge from or to a number that ran off, and a failed realloc keeps the old block.
+	if (!(fabsf(y1 - y0) < 1e30f))
+		return;
 	if (r->nedges+1 > r->cedges) {
-		r->cedges = r->cedges > 0 ? r->cedges * 2 : 64;
-		r->edges = (NSVGedge*)realloc(r->edges, sizeof(NSVGedge) * r->cedges);
-		if (r->edges == NULL) return;
+		int cedges = r->cedges > 0 ? r->cedges * 2 : 64;
+		NSVGedge* edges;
+		if (cedges > NSVG__MAXITEMS) {
+			r->work = -1;
+			return;
+		}
+		edges = (NSVGedge*)realloc(r->edges, sizeof(NSVGedge) * cedges);
+		if (edges == NULL) return;
+		r->edges = edges;
+		r->cedges = cedges;
 	}
 
 	e = &r->edges[r->nedges];
@@ -342,6 +379,8 @@ static void nsvg__flattenCubicBez(NSVGrasterizer* r,
 	float dx,dy,d2,d3;
 
 	if (level > 10) return;
+	r->work -= 8;
+	if (r->work < 0) return;
 
 	x12 = (x1+x2)*0.5f;
 	y12 = (y1+y2)*0.5f;
@@ -602,7 +641,11 @@ static void nsvg__straightJoin(NSVGrasterizer* r, NSVGpoint* left, NSVGpoint* ri
 static int nsvg__curveDivs(float r, float arc, float tol)
 {
 	float da = acosf(r / (r + tol)) * 2.0f;
-	int divs = (int)ceilf(arc / da);
+	int divs;
+	// Thimsy: a line so wide that r + tol is r gives no angle (CVE-2026-88367); the widest others need
+	// fewer than this many.
+	if (!(da > 0.0f)) return 5000;
+	divs = (int)ceilf(arc / da);
 	if (divs < 2) divs = 2;
 	return divs;
 }
@@ -646,7 +689,7 @@ static void nsvg__expandStroke(NSVGrasterizer* r, NSVGpoint* points, int npoints
 			nsvg__roundCap(r, &left, &right, p0, dx, dy, lineWidth, ncap, 0);
 	}
 
-	for (j = s; j < e; ++j) {
+	for (j = s; j < e && r->work >= 0; ++j) {
 		if (p1->flags & NSVG_PT_CORNER) {
 			if (lineJoin == NSVG_JOIN_ROUND)
 				nsvg__roundJoin(r, &left, &right, p0, p1, lineWidth, ncap);
@@ -768,7 +811,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 		}
 
 		if (shape->strokeDashCount > 0) {
-			int idash = 0, dashState = 1;
+			int idash = 0, dashState = 1, ndash = 0;
 			float totalDist = 0, dashLen, allDashLen, dashOffset;
 			NSVGpoint cur;
 
@@ -776,7 +819,8 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 				nsvg__appendPathPoint(r, r->points[0]);
 
 			// Duplicate points -> points2.
-			nsvg__duplicatePoints(r);
+			if (!nsvg__duplicatePoints(r))
+				continue;
 
 			r->npoints = 0;
  			cur = r->points2[0];
@@ -820,6 +864,12 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 					dashState = !dashState;
 					idash = (idash+1) % shape->strokeDashCount;
 					dashLen = shape->strokeDashArray[idash] * scale;
+					// Thimsy: a dash too short to move cur at all would never reach the path's end.
+					r->work -= 64;
+					if (++ndash >= NSVG__MAXDASHES || r->work < 0) {
+						dashState = 1;
+						dashLen = INFINITY;
+					}
 					// Restart
 					cur.x = x;
 					cur.y = y;
@@ -857,6 +907,13 @@ static int nsvg__cmpEdge(const void *p, const void *q)
 }
 
 
+// Thimsy: fixed point as an int whatever the float is (CVE-2026-88368).
+static int nsvg__fixToInt(float v)
+{
+	if (!(v > -1073741824.0f)) return -(1 << 30);
+	return v < 1073741824.0f ? (int)v : (1 << 30);
+}
+
 static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float startPoint)
 {
 	 NSVGactiveEdge* z;
@@ -875,10 +932,10 @@ static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float sta
 //	STBTT_assert(e->y0 <= start_point);
 	// round dx down to avoid going too far
 	if (dxdy < 0)
-		z->dx = (int)(-nsvg__roundf(NSVG__FIX * -dxdy));
+		z->dx = nsvg__fixToInt(-nsvg__roundf(NSVG__FIX * -dxdy));
 	else
-		z->dx = (int)nsvg__roundf(NSVG__FIX * dxdy);
-	z->x = (int)nsvg__roundf(NSVG__FIX * (e->x0 + dxdy * (startPoint - e->y0)));
+		z->dx = nsvg__fixToInt(nsvg__roundf(NSVG__FIX * dxdy));
+	z->x = nsvg__fixToInt(nsvg__roundf(NSVG__FIX * (e->x0 + dxdy * (startPoint - e->y0))));
 //	z->x -= off_x * FIX;
 	z->ey = e->y1;
 	z->next = 0;
@@ -1128,8 +1185,16 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 	int e = 0;
 	int maxWeight = (255 / NSVG__SUBSAMPLES);  // weight per vertical scanline
 	int xmin, xmax;
+	int nactive;
 
 	for (y = 0; y < r->height; y++) {
+		// Thimsy: a row no edge reaches stays as it is.
+		if (active == NULL) {
+			if (e >= r->nedges) return;
+			if (r->edges[e].y0 >= (float)((y + 1)*NSVG__SUBSAMPLES)) continue;
+		}
+		r->work -= 16;
+		if (r->work < 0) return;
 		memset(r->scanline, 0, r->width);
 		xmin = r->width;
 		xmax = 0;
@@ -1137,6 +1202,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 			// find center of pixel for this scanline
 			float scany = (float)(y*NSVG__SUBSAMPLES + s) + 0.5f;
 			NSVGactiveEdge **step = &active;
+			nactive = 0;
 
 			// update all active edges;
 			// remove all active edges that terminate before the center of this scanline
@@ -1149,12 +1215,15 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 				} else {
 					z->x += z->dx; // advance to position for current scanline
 					step = &((*step)->next); // advance through list
+					nactive++;
 				}
 			}
 
 			// resort the list if needed
 			for (;;) {
 				int changed = 0;
+				r->work -= nactive;
+				if (r->work < 0) return;
 				step = &active;
 				while (*step && (*step)->next) {
 					if ((*step)->x > (*step)->next->x) {
@@ -1172,6 +1241,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 
 			// insert all edges that start before the center of this scanline -- omit ones that also end on this scanline
 			while (e < r->nedges && r->edges[e].y0 <= scany) {
+				if (r->work < 0) return;
 				if (r->edges[e].y1 > scany) {
 					NSVGactiveEdge* z = nsvg__addActive(r, &r->edges[e], scany);
 					if (z == NULL) break;
@@ -1185,8 +1255,10 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 					} else {
 						// find thing to insert AFTER
 						NSVGactiveEdge* p = active;
-						while (p->next && p->next->x < z->x)
+						while (p->next && p->next->x < z->x) {
 							p = p->next;
+							r->work--;
+						}
 						// at this point, p->next->x is NOT < z->x
 						z->next = p->next;
 						p->next = z;
@@ -1203,6 +1275,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 		if (xmin < 0) xmin = 0;
 		if (xmax > r->width-1) xmax = r->width-1;
 		if (xmin <= xmax) {
+			r->work -= xmax - xmin;
 			nsvg__scanlineSolid(&r->bitmap[y * r->stride] + xmin*4, xmax-xmin+1, &r->scanline[xmin], xmin, y, tx,ty, scale, cache);
 		}
 	}
@@ -1383,15 +1456,17 @@ void nsvgRasterize(NSVGrasterizer* r,
     int j;
     unsigned char paintOrder;
 
+	r->work = NSVG__MAXWORK;
 	r->bitmap = dst;
 	r->width = w;
 	r->height = h;
 	r->stride = stride;
 
 	if (w > r->cscanline) {
+		unsigned char* scanline = (unsigned char*)realloc(r->scanline, w);
+		if (scanline == NULL) return;
+		r->scanline = scanline;
 		r->cscanline = w;
-		r->scanline = (unsigned char*)realloc(r->scanline, w);
-		if (r->scanline == NULL) return;
 	}
 
 	for (i = 0; i < h; i++)
@@ -1400,6 +1475,8 @@ void nsvgRasterize(NSVGrasterizer* r,
 	for (shape = image->shapes; shape != NULL; shape = shape->next) {
 		if (!(shape->flags & NSVG_FLAGS_VISIBLE))
 			continue;
+		if (r->work < 0)
+			break;
 
         for (j = 0; j < 3; j++) {
             paintOrder = (shape->paintOrder >> (2 * j)) & 0x03;
@@ -1414,9 +1491,9 @@ void nsvgRasterize(NSVGrasterizer* r,
                 // Scale and translate edges
                 for (i = 0; i < r->nedges; i++) {
                     e = &r->edges[i];
-                    e->x0 = tx + e->x0;
+                    e->x0 = nsvg__clampf(tx + e->x0, -NSVG__MAXX, NSVG__MAXX);
                     e->y0 = (ty + e->y0) * NSVG__SUBSAMPLES;
-                    e->x1 = tx + e->x1;
+                    e->x1 = nsvg__clampf(tx + e->x1, -NSVG__MAXX, NSVG__MAXX);
                     e->y1 = (ty + e->y1) * NSVG__SUBSAMPLES;
                 }
 
@@ -1441,9 +1518,9 @@ void nsvgRasterize(NSVGrasterizer* r,
                 // Scale and translate edges
                 for (i = 0; i < r->nedges; i++) {
                     e = &r->edges[i];
-                    e->x0 = tx + e->x0;
+                    e->x0 = nsvg__clampf(tx + e->x0, -NSVG__MAXX, NSVG__MAXX);
                     e->y0 = (ty + e->y0) * NSVG__SUBSAMPLES;
-                    e->x1 = tx + e->x1;
+                    e->x1 = nsvg__clampf(tx + e->x1, -NSVG__MAXX, NSVG__MAXX);
                     e->y1 = (ty + e->y1) * NSVG__SUBSAMPLES;
                 }
 

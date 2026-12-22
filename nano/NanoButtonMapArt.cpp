@@ -1452,8 +1452,8 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
                         }
                     }
                     const Rect box = it.drawBox;
-                    if (box.w > 0 && box.h > 0 && box.w < 8192 && box.h < 8192) {
-                        if (!rast) rast.reset(nsvgCreateRasterizer());
+                    if (!rast) rast.reset(nsvgCreateRasterizer());
+                    if (rast && box.w > 0 && box.h > 0 && box.w < 8192 && box.h < 8192) {
                         std::vector<uint8_t> pix((size_t)box.w * box.h * 4, 0);
                         nsvgRasterize(rast.get(), img, -dr->vb[0] * it.drawScale, -dr->vb[1] * it.drawScale, it.drawScale,
                                       pix.data(), box.w, box.h, box.w * 4);

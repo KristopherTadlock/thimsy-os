@@ -1,0 +1,3 @@
+# The changed vendored nanosvg (nanosvg/README.md).
+[test-unit]
+test/unit/NanoSvg_test.cpp
