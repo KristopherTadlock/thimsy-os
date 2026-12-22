@@ -224,6 +224,20 @@ class CommittedRecipes(unittest.TestCase):
         text = patch.read_text(encoding="utf-8")
         self.assertEqual([("-lgomp" in line) for line in re.findall(r"(?m)^[-+]\t.*", text)], [True, False])
 
+    def test_sameboy_gets_its_prebuilt_boot_roms(self):
+        """CU-FIRST-IMAGE-9: with BOOTROMS_DIR unset its Makefile looks for /agb_boot.bin and stops."""
+        s = lp.Recipe(LINUX / "package/libretro-sameboy/libretro-sameboy.mk").vars
+        self.assertIn('BOOTROMS_DIR="$(@D)/BootROMs/prebuilt"', s["LIBRETRO_SAMEBOY_MAKE_OPTS"])
+        # hexdump, which makes C of them, is in the build container.
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertRegex(build, r"apt-get -qq install -y[^>]*\bbsdextrautils\b")
+
+    def test_picodrive_opens_mp3_through_the_vfs(self):
+        """CU-FIRST-IMAGE-9: Buildroot's large-file flags made dr_mp3 put a FILE in an RFILE."""
+        patch, = (LINUX / "gpl/patches/libretro-picodrive").glob("*.patch")
+        text = patch.read_text(encoding="utf-8")
+        self.assertIn("\n+#if defined(WEBOS) || defined(USE_LIBRETRO_VFS)\n #define fopen64 fopen\n", text)
+
     def test_bsnes_and_sameboy_come_from_androids_sources(self):
         # BUILD-3: libretro-super's Android recipe builds bsnes from libretro/bsnes-libretro, and
         # the buildbot's SameBoy names a commit of LIJI32/SameBoy's libretro branch.

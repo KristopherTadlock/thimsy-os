@@ -1889,6 +1889,7 @@
  "Restore Defaults": "Palauta oletukset",
  "Restore Thimsy System": "Palauta Thimsy-järjestelmä",
  "Restore Natural": "Palauta luonnollinen",
+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Poistaa tähän järjestelmään tallennetut asetukset ja tiedot ja käynnistää sen uudelleen.\n\nTämä koskee myös Wi-Fi-verkkoja, laiteparina olevia Bluetooth-laitteita, salasanoja, emulaattorien asetuksia sekä sisäisen tallennustilan tallennuksia ja tiedostoja. Peliaseman tai kortin pelit ja niiden vieressä olevat tallennukset säilyvät.\nHaluatko jatkaa?",
  "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Palauttaa järjestelmäohjelmiston oletusasetuksiin.\n\nKaikki järjestelmäasetukset palautetaan oletusarvoihinsa.\nHaluatko jatkaa?",
  "Resume": "Jatka",
  "Resume Audio Player": "Jatka äänisoitinta",

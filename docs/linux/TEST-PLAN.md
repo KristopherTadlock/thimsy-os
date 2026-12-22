@@ -227,7 +227,7 @@ Round 2 (2026-12-14):
 - [ ] Phase 0, the clocks (CU-SESSION-SYS-7): `cat /sys/class/rtc/rtc0/name` is the RK817's (else name it in `Clock.h`'s `kRtcDevice` or give device.json an `rtc` field); Set Manually, power off, remove the charger for a minute, boot: the time is kept; Sync Now with Wi-Fi up answers `ok` within 20 s and without Wi-Fi `error:no time server answered`.
 - [ ] Phase 0, Virtual Memory (CU-SESSION-SYS-9, 10): on an ARC with the image's 256 MiB data partition, choose 512 MB: the log says how much was made (about 128 MB) and `cat /proc/swaps` lists it; choose Off: `/proc/swaps` is empty and the file is gone; power off with swap on: `rcK` unmounts `/storage` cleanly. Decide with the owner whether the installer should size the data partition for swap on 1 GB devices.
 - [ ] Phase 0, the first Linux device with a fan (CU-SESSION-SYS-11): fill its device.json `fan` block (the hwmon's name, `pwm_enable`'s values, the lowest PWM that turns the fan, the CPU's thermal zone), check each Fan Speed mode and that cool keeps the SoC below its throttling point; replace the built-in curves' guesses.
-- [ ] Phase 0, Restore Default Settings (CU-SESSION-SYS-6): on a unit with Wi-Fi saved, a pairing, a theme and a game library: Restore Default Settings reboots into the first-boot state (setup runs, Wi-Fi forgotten, time zone UTC), and the library and its saves on the games drive are all there; pull the power during the erase (`S00base` logs "erasing") and boot again: the erase finishes.
+- [ ] Phase 0, Restore Default Settings (CU-SESSION-SYS-6): on a unit with Wi-Fi saved, a pairing, a theme and a game library: Restore Default Settings reboots into the first-boot state (setup runs, Wi-Fi forgotten, time zone UTC), and the library and its saves on the games drive are all there; pull the power during the erase (`S00base` logs "erasing") and boot again: the erase finishes. With a games drive that has been mounted at least once (its `/storage/<drive id>` folder is immutable, `lsattr -d`): that folder and everything behind it in the listing is gone too, `/run/thimsy/log/boot.log` names nothing that stayed, and the next boot erases nothing (CU-FIRST-IMAGE-4).
 - [ ] Android (PA-120): check on the Cube whether Android applies the saved Performance Mode at boot (Nano does not run `setclock_<mode>.sh` at boot; Linux applies it after D05family). If it does not, decide with the owner which one both builds follow.
 
 ### Catch-up STAGE-CORE: thimsy-stage, the per-launch supervisor (2026-12-08): written, uncompiled
@@ -605,7 +605,7 @@ Round 2 (2026-12-14):
 - [ ] 9. Cube (Android): the adb rows behave as before and never ask for a password; toggling USB Debugging during an MTP copy shows "File transfer restarts: the copy in progress stops" first.
 - [ ] 10. Windows 11 and macOS: MTP and the NCM link both appear (Misc/IAD device class while composite); record whether NCM needs a driver on each.
 - [ ] 11. The password set from Nano is the session's work: `/storage/.config/thimsy/ssh/root.hash` is root's and 0600, nothing named `sshpw.*` is left in `/run/thimsy/nano`, and `ssh root@` takes the new password at once with SSH running.
-- [ ] 12. Release image, a key in the data partition's `home/root/.ssh/authorized_keys` and no password: USB Debugging alone turns on without asking, `/root` is bound, and the key logs in over the cable.
+- [ ] 12. Release image, a key in the data partition's `home/root/.ssh/authorized_keys` and no password: USB Debugging alone turns on without asking, `/root` is bound, and the key logs in over the cable. `ssh -o PubkeyAuthentication=no root@10.73.0.1` with the password `thimsy` is refused, and `head -1 /etc/shadow` starts with `root:*:`. Then remove the key file and restart SSH (both switches off, one on over a serial console or before a reboot): SSH does not start, `boot.log` says "no SSH password and no key of the user's own", and port 22 is closed (CU-FIRST-IMAGE-8).
 - [ ] 13. Dev image with neither switch set: SSH on the LAN works as before parity-14, and the Wireless Debugging question is not asked.
 - [ ] 14. A computer on a Wi-Fi network that takes 10.73.0.2 cannot log in with only USB Debugging on (ssh-gate's local-address rule), and `persist.thimsy.ssh.any_network=1` with only USB Debugging on refuses a non-cable peer.
 - [ ] 15. A USB Ethernet adapter in the ARC's host socket: the debug link lands on the NCM device the kernel named (`functions/ncm.usb0/ifname`), not on the adapter.
@@ -654,3 +654,14 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
 - [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
 - [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).
+
+### Fixes before the first image (CU-FIRST-IMAGE): device checks owed
+
+- [ ] 1. First boot: `/storage/.config/retroarch/retroarch.cfg` is nano's and has the image's settings. A game saved in game leaves `<game>.srm` beside the ROM within 10 s of the save, with the game still running; a save state is beside it too, in no core folder.
+- [ ] 2. The same card in an Android unit: the save and the state load there, and the other way round.
+- [ ] 3. A zipped game and an m3u game: the save has the zip's or the playlist's name.
+- [ ] 4. With the games drive's switch at read-only (or the drive full): the game runs; note what RetroArch says at exit.
+- [ ] 5. Change a setting in RetroArch, save its configuration, reboot: the change is kept.
+- [ ] 6. RetroArch's audio at Linux's 64 ms and at Android's 128 ms on the slowest device (RK3326), and touch in RetroArch's own menu: decide whether the file should say more (CU-FIRST-IMAGE-5).
+- [ ] 7. FBNeo (`sf2`, `kof98`), a GBA game on mGBA and a SNES game on bsnes each start; each core's name and version is in RetroArch's log.
+- [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). On Android too, once nano-144 has it.

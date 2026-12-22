@@ -15124,10 +15124,10 @@ index 00000000000..5d56265107e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
 new file mode 100644
-index 00000000000..a31bab2117d
+index 00000000000..383aa7ed5c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,190 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15194,6 +15194,8 @@ index 00000000000..a31bab2117d
 +}  // namespace
 +
 +bool available() { return true; }
++
++bool needsComposer() { return true; }
 +
 +bool create(const Spec& spec, Created* out) {
 +    if (out == nullptr) return false;
@@ -19264,10 +19266,10 @@ index 00000000000..b63ae65d038
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
-index 00000000000..b7effd409f1
+index 00000000000..7f2eeeff51b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,241 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19365,6 +19367,11 @@ index 00000000000..b7effd409f1
 +// `nano --overlay` with its plane started.
 +// Host: the fake's setting, true by default.
 +bool available();
++
++// Whether the layer is made by the platform's compositor (Spec::composer): Android true, so a create()
++// without one is only early and NanoMenu goes on to wait for SurfaceFlinger. Linux and the host false: a
++// create() that fails there leaves nothing to draw on, and the overlay instance ends (CU-FIRST-IMAGE-6).
++bool needsComposer();
 +
 +// Makes the layer, hidden and translucent. false (and *out cleared) when the platform has no layer,
 +// when it could not be made, or when this process already has one.

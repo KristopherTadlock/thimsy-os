@@ -1,6 +1,6 @@
-base=yes
-base_run=
-gfx=yes
+base=no
+base_run=51121387432
+gfx=no
 gfx_run=
-early=["three-cores","cores-a","cores-b","daemons"]
-late=["retroarch","standalone-a","standalone-b","nano"]
+early=["cores-fix","small"]
+late=[]

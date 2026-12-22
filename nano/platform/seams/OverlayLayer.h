@@ -96,6 +96,11 @@ struct Created {
 // Host: the fake's setting, true by default.
 bool available();
 
+// Whether the layer is made by the platform's compositor (Spec::composer): Android true, so a create()
+// without one is only early and NanoMenu goes on to wait for SurfaceFlinger. Linux and the host false: a
+// create() that fails there leaves nothing to draw on, and the overlay instance ends (CU-FIRST-IMAGE-6).
+bool needsComposer();
+
 // Makes the layer, hidden and translucent. false (and *out cleared) when the platform has no layer,
 // when it could not be made, or when this process already has one.
 bool create(const Spec& spec, Created* out);
