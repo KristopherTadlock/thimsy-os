@@ -5,7 +5,6 @@ config BR2_PACKAGE_THIMSY_SDL2
 	depends on BR2_PACKAGE_HAS_LIBGBM
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on !BR2_STATIC_LIBS # links the plane hook, a shared library
-	depends on !BR2_PACKAGE_SDL2 # Buildroot's SDL2 installs the same libSDL2
 	select BR2_PACKAGE_LIBDRM
 	select BR2_PACKAGE_LIBTHIMSY_PLANE
 	help
@@ -63,6 +62,3 @@ endif
 comment "thimsy-sdl2 needs EGL, OpenGL ES, GBM and a toolchain w/ threads, dynamic library"
 	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || \
 		!BR2_PACKAGE_HAS_LIBGBM || !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS
-
-comment "thimsy-sdl2 conflicts with Buildroot's SDL2"
-	depends on BR2_PACKAGE_SDL2
