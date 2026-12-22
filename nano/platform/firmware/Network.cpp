@@ -52,26 +52,11 @@ std::string shellQuote(const std::string& s);                               // N
 
 namespace {
 
-// popen() wrapper that caps total output at 16 KiB and total time at
-// about 4 s so a hung service call can't freeze the worker thread or
-// bloat memory. Returns the collected stdout; stderr is redirected
-// into it because a lot of the `cmd` shell-outs mix warnings into
-// stdout anyway.
+// The poll thread's shell-outs: runCmdUnlocked with 4 s, so a hung service call can't stop the poll
+// thread for good, and at most 16 KiB of its output.
 std::string runCmdShellout(const char* command) {
-    std::string out;
-    out.reserve(1024);
-    FILE* f = popen(command, "r");
-    if (!f) return out;
-    char buf[512];
-    const size_t kMax = 16 * 1024;
-    while (fgets(buf, sizeof(buf), f)) {
-        out.append(buf);
-        if (out.size() > kMax) {
-            out.resize(kMax);
-            break;
-        }
-    }
-    pclose(f);
+    std::string out = runCmdUnlocked(command, 4);
+    if (out.size() > 16 * 1024) out.resize(16 * 1024);
     return out;
 }
 

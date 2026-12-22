@@ -176,4 +176,10 @@ TEST_F(FirmwareAppsKbTest, ResetIsImeReset) {
     EXPECT_TRUE(ran("ime reset 2>/dev/null")) << log();
 }
 
+// PR 160 N8: input_method not up yet (first boot) is not a chosen keyboard: the caller tries again.
+TEST_F(FirmwareAppsKbTest, SelectWithoutTheServiceFails) {
+    shell::setRules({{"ime enable 'com.a/.Ime'", false, 0, "cmd: Can't find service: input_method\n"}}, 0);
+    EXPECT_FALSE(nanoseam::keyboards::select("com.a/.Ime"));
+}
+
 }  // namespace
