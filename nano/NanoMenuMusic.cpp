@@ -23,6 +23,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoAtomicFile.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -222,18 +223,10 @@ void NanoMenu::saveMusicConfig() {
     std::string text = njson::serialize(root, true);
 
     const char* path = "/data/system/nano_music.json";
-    const char* tmp = "/data/system/nano_music.json.tmp";
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
-    size_t off = 0; bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
+    if (!atomicfile::writeFile(path, text)) {
+        ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
+        return;
     }
-    fsync(fd); close(fd);
-    if (!ok) { unlink(tmp); return; }
-    if (rename(tmp, path) != 0) { unlink(tmp); return; }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
     mMusicCfgVersion = kMusicMetaVersion;   // on-disk now matches the current parser

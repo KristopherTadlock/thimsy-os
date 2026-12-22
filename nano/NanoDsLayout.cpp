@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "NanoAtomicFile.h"
 #include "NanoOwnedFiles.h"
 
 namespace android {
@@ -36,25 +37,6 @@ namespace nanodsl {
 namespace {
 
 constexpr double kEps = 1e-9;
-
-bool writeAtomic(const std::string& path, const std::string& text) {
-    const std::string tmp = path + ".nanotmp";
-    unlink(tmp.c_str());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) return false;
-    bool ok = true;
-    for (size_t off = 0; ok && off < text.size();) {
-        const ssize_t n = write(fd, text.data() + off, text.size() - off);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) ok = false;
-        else off += (size_t)n;
-    }
-    ok = ok && fsync(fd) == 0;
-    if (close(fd) != 0) ok = false;
-    if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
-    if (!ok) unlink(tmp.c_str());
-    return ok;
-}
 
 bool readSmall(const std::string& path, std::string* out) {
     const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -411,7 +393,7 @@ Choices loadChoices(const std::string& path) {
     return c;
 }
 
-bool saveChoices(const std::string& path, const Choices& c) { return writeAtomic(path, choicesText(c)); }
+bool saveChoices(const std::string& path, const Choices& c) { return atomicfile::writeFile(path, choicesText(c), 0600); }
 
 Resolved resolve(const Choices& c, Console con, const std::string& key) {
     Resolved r;

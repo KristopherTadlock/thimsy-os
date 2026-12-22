@@ -438,6 +438,7 @@
   "NanoDiscs.cpp": {
    "includes": [
     "lib:zlib:zlib.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoDiscs.h",
     "nano:NanoJson.h"
    ]
@@ -472,6 +473,7 @@
   },
   "NanoDsLayout.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:NanoDsLayout.h",
     "nano:NanoOwnedFiles.h"
    ]
@@ -1044,6 +1046,7 @@
   },
   "NanoMenuMedia.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:NanoAudio.h",
     "nano:NanoMenu.h",
     "nano:NanoVideo.h",
@@ -1096,6 +1099,7 @@
   },
   "NanoMenuMusic.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
@@ -1448,6 +1452,7 @@
   "NanoMenuPhotos.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
@@ -2058,6 +2063,7 @@
   },
   "NanoScummvmList.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:NanoScummvmList.h"
    ]
   },
@@ -3756,6 +3762,7 @@
   },
   "platform/linux/MonitorModes.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:platform/linux/MonitorModes.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3824,6 +3831,7 @@
   },
   "platform/linux/Pdf.cpp": {
    "includes": [
+    "nano:NanoJson.h",
     "nano:platform/linux/PdfLinux.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4080,7 +4088,7 @@
   },
   "platform/linux/WifiConfig.cpp": {
    "includes": [
-    "nano:platform/linux/SysSeams.h",
+    "nano:NanoPlatform.h",
     "nano:platform/linux/actions/Network.h",
     "nano:platform/seams/WifiConfig.h"
    ]
@@ -6166,6 +6174,13 @@
     "nano:NanoArcadeRemap.h",
     "nano:NanoOwnedFiles.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoAtomicFile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAtomicFile.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoBidi_test.cpp": {
@@ -10280,6 +10295,12 @@
    "needs": {}
   },
   "test/unit/NanoArcadeRemap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoAtomicFile_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
