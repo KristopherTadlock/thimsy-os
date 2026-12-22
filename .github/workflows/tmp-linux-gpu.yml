@@ -30,6 +30,7 @@ jobs:
           sed -i '/PANFROST/d' /build/d; printf '%s\n' BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y BR2_PACKAGE_THIMSY_GPU_PACK=y BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y >> /build/d
           sed -i 's#^\(BR2_GLOBAL_PATCH_DIR=".*\)"$#\1 /dl/thimsy-src/hash"#' /build/d
           make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; grep 'GPU_PACK\|VULKAN' $O/.config
+          for i in $(seq 20); do make -C $O mesa3d-source > /build/src.log 2>&1 && break; tail -3 /build/src.log; sleep 60; done; ls -l $O/../dl/mesa3d $B/dl/mesa3d /dl 2>/dev/null || true
           ( while sleep 300; do date; grep -h '>>>' /build/log | tail -1; done ) & W=$!
           rc=0; make -C $O mesa3d vulkan-loader thimsy-sdl2 thimsy-sdl3 thimsy-gpu-pack > /build/log 2>&1 || rc=$?; kill $W || true
           [ $rc = 0 ] || { tail -150 /build/log; exit $rc; }
