@@ -8,6 +8,7 @@ adds Buildroot's own utils/check-package over every recipe.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -255,6 +256,25 @@ class CommittedRecipes(unittest.TestCase):
                   "libchdr-src/deps/zlib-1.3.1/LICENSE",
                   "libchdr-src/deps/zstd-1.5.6/LICENSE"):
             self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
+        # The third-party code in yabause/src that the build compiles in is named too, with the
+        # source that carries each notice (CU-YABA8-LINUX-4).
+        for name, f in (("MIT (Musashi)", "yabause/src/musashi/readme.txt"),
+                        ("Zlib (NanoVG, fontstash)", "yabause/src/nanovg/nanovg.h"),
+                        ("Zlib (NanoVG, fontstash)", "yabause/src/nanovg/fontstash.h"),
+                        ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_image.h"),
+                        ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_truetype.h"),
+                        ("Apache-2.0 (Roboto fonts)", "thimsy-tools/linux/Roboto-LICENSE.txt"),
+                        ("MIT or public domain (JsonCpp)", "yabause/src/json/json-forwards.h"),
+                        ("Zlib (base64.h)", "yabause/src/base64.h"),
+                        ("public domain or MIT-0 (dr_flac, in libchdr)", "libchdr-src/include/dr_libs/dr_flac.h"),
+                        ("MIT (crt-hyllian, NewPixie shaders)", "yabause/src/crt/README.md"),
+                        ("BSD-3-Clause (FXAA shader)", "yabause/src/shaders/FXAA_DefaultES.h"),
+                        ("(profile.c)", "yabause/src/profile.h")):
+            self.assertIn(name, v["YABASANSHIRO2_LICENSE"])
+            self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
+        roboto = (REPO / "tools/yabasanshiro2/linux/Roboto-LICENSE.txt").read_bytes().replace(b"\r\n", b"\n")
+        self.assertIn("%s  thimsy-tools/linux/Roboto-LICENSE.txt\n" % hashlib.sha256(roboto).hexdigest(),
+                      (d / "extra-downloads.hash").read_text(encoding="utf-8"))
         mk = (d / "yabasanshiro2.mk").read_text(encoding="utf-8")
         self.assertIn("patches/series", mk)
         # Series entries are run, so the hook validates each name the
@@ -266,7 +286,9 @@ class CommittedRecipes(unittest.TestCase):
         # The fork tarball is an extra download, so legal-info saves it as
         # corresponding source; build.sh writes the hash file, so the pinned
         # lines live in extra-downloads.hash and there is no .hash here.
-        self.assertIn("file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
+        # "file+": dl-wrapper gives an extra download with no method to wget,
+        # which has no file:// (the first Buildroot build stopped there).
+        self.assertIn("file+file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
         self.assertFalse((d / "yabasanshiro2.hash").exists())
         hashes = (d / "extra-downloads.hash").read_text(encoding="utf-8")
         self.assertIn("94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f", hashes)
@@ -281,6 +303,15 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("EXCLUDE_FROM_ALL TRUE|", mk)
         self.assertIn("grep -Eq 'EXCLUDE_FROM_ALL[[:space:]]+TRUE'", mk)
         self.assertIn("external_(libpng|curl)", mk)
+        # What GCC 14, glibc and an image without desktop OpenGL need, and
+        # libchdr built for the target (CU-YABA8-LINUX-2). Each source edit
+        # has a guard, so a version bump cannot lose it silently.
+        for opt in ("-DBUILD_SHARED_LIBS=OFF", "$(TARGET_CFLAGS) -D_XOPEN_SOURCE=700",
+                    "-Wno-error=incompatible-pointer-types", "$(TARGET_CXXFLAGS) -fno-strict-aliasing"):
+            self.assertIn(opt, mk)
+        for guard in ("defined(ANDROID) || defined(ARCH_IS_LINUX)", "sa.sa_handler = dummy_sighandler;",
+                      "if (OPENGL_FOUND OR USE_EGL)", "ARGS -DCMAKE_TOOLCHAIN_FILE="):
+            self.assertRegex(mk, "@grep -q '[^']*" + re.escape(guard))
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertIn("archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2", build)
         frag = (LINUX / "configs/fragments/features/yabasanshiro2.fragment").read_text(encoding="utf-8")

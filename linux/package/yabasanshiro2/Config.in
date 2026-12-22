@@ -8,7 +8,7 @@ config BR2_PACKAGE_YABASANSHIRO2
 	select BR2_PACKAGE_ZLIB
 	help
 	  YabaSanshiro 2, the Sega Saturn emulator, as Thimsy's
-	  build 7 of 1.20.55 (the Android app's fork) with a Linux
+	  build 8 of 1.20.55 (the Android app's fork) with a Linux
 	  SDL2 frontend: the Saturn default on Linux
 	  (CU-YABA2-LINUX-1). OpenGL ES through EGL; no Vulkan on
 	  Mali (decision D11). GPL-2.0+.
