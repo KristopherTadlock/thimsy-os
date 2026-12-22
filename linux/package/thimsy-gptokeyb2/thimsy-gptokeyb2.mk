@@ -20,7 +20,10 @@ THIMSY_GPTOKEYB2_DEPENDENCIES = thimsy-sdl2 libevdev
 # Its own LIBEVDEVConfig.cmake is named outright: the CMakeLists.txt adds the
 # folder to CMAKE_PREFIX_PATH, which Buildroot's toolchain file looks up under
 # the staging folder only.
+# libinterpose defines open and open64 both, which Buildroot's
+# _FILE_OFFSET_BITS=64 makes one name (the same function on a 64-bit system).
 THIMSY_GPTOKEYB2_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -U_FILE_OFFSET_BITS" \
 	-DLIBEVDEV_DIR=$(@D)/cmake/modules
 
 # Its CMakeLists.txt adds -Werror, and glibc's fortified write() fails it on

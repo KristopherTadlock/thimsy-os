@@ -25,7 +25,11 @@ FLYCAST_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib alsa-lib lib
 # standalone (LIBRETRO off), OpenGL ES 3 (USE_GLES), no Vulkan on Mali
 # (decision D11), the host SDL, the bundled libzip and libchdr, ALSA only (no
 # PulseAudio, libao or OSS), no OpenMP, breakpad, Lua or Discord.
+# FreeType's copy refuses a build in the source folder; the parts are linked in
+# (Buildroot turns BUILD_SHARED_LIBS on).
+FLYCAST_SUPPORTS_IN_SOURCE_BUILD = NO
 FLYCAST_CONF_OPTS = \
+	-DBUILD_SHARED_LIBS=OFF \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DLIBRETRO=OFF \
 	-DUSE_GLES=ON \

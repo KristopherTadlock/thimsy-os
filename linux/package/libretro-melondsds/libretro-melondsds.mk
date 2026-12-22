@@ -57,14 +57,11 @@ define LIBRETRO_MELONDSDS_EXTRACT_DEPS
 endef
 LIBRETRO_MELONDSDS_POST_EXTRACT_HOOKS += LIBRETRO_MELONDSDS_EXTRACT_DEPS
 
-# melonDS's teakra refuses a build in its source folder. BUILD_SHARED_LIBS off:
-# Buildroot turns it on, and the core would then need libraries (fmt, date,
-# GLM) that nothing installs.
+# melonDS's teakra refuses a build in its source folder.
 LIBRETRO_MELONDSDS_SUPPORTS_IN_SOURCE_BUILD = NO
 LIBRETRO_MELONDSDS_CONF_OPTS = \
 	-DFETCHCONTENT_BASE_DIR=$(@D)/thimsy-deps \
 	-DFETCHCONTENT_FULLY_DISCONNECTED=ON \
-	-DBUILD_SHARED_LIBS=OFF \
 	-DENABLE_OPENGL=OFF \
 	-DENABLE_JIT=ON \
 	-DBUILD_TESTING=OFF

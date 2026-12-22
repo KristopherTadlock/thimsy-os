@@ -491,8 +491,32 @@ class CommittedRecipes(unittest.TestCase):
                          lp.Recipe(LINUX / "package/libretro-swanstation/libretro-swanstation.mk").vars)
         # Both stop configuring without these.
         self.assertIn("libcurl", var("flycast", "DEPENDENCIES"))
+        self.assertEqual(var("flycast", "SUPPORTS_IN_SOURCE_BUILD"), ["NO"])
+        # libinterpose defines open and open64, one name under _FILE_OFFSET_BITS=64.
+        self.assertIn("-U_FILE_OFFSET_BITS", " ".join(var("thimsy-gptokeyb2", "CONF_OPTS")))
         self.assertLessEqual({"thimsy-sdl3", "thimsy-sdl3-ttf"}, set(var("ppsspp", "DEPENDENCIES")))
         self.assertNotIn("thimsy-sdl2", var("ppsspp", "DEPENDENCIES"))
+
+    def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
+        """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
+        build needed libcore.so and five more that nothing installs, so it could never load."""
+        macro = (LINUX / "package/libretro/libretro.mk").read_text(encoding="utf-8")
+        body = macro.split("define inner-libretro-cmake-core-package", 1)[1].split("\nendef\n\n", 1)[0]
+        self.assertIn("$(2)_CONF_OPTS += -DBUILD_SHARED_LIBS=OFF", body)
+        install = macro.split("define libretro-install-core", 1)[1].split("endef", 1)[0]
+        self.assertIn("(NEEDED)", install)
+        self.assertIn("exit 1", install)
+        for pkg in ("ppsspp", "flycast"):
+            opts = lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[pkg.upper() + "_CONF_OPTS"].split()
+            self.assertIn("-DBUILD_SHARED_LIBS=OFF", opts, pkg)
+
+    def test_ppsspp_leaves_the_context_and_the_swap_to_sdl(self):
+        # Its own EGL code takes X11 or Wayland windows only, and Thimsy's SDL turns and hooks the
+        # picture in SDL's swap (CU-FIRST-IMAGE-10).
+        opts = lp.Recipe(LINUX / "package/ppsspp/ppsspp.mk").vars["PPSSPP_CONF_OPTS"].split()
+        self.assertIn("-DUSING_EGL=OFF", opts)
+        self.assertIn("-DUSING_FBDEV=ON", opts)
+        self.assertIn("-DUSING_GLES2=ON", opts)
 
     def test_melondsds_fetches_nothing_while_it_configures(self):
         """CU-FIRST-IMAGE-9: every source its CMake would clone is a hashed download at a full commit."""
@@ -508,8 +532,7 @@ class CommittedRecipes(unittest.TestCase):
             self.assertRegex(repo, r"\A[^/]+/[^/]+\Z", name)
             self.assertIn("  %s-%s.tar.gz\n" % (name, commit), hashes)
         opts = r["LIBRETRO_MELONDSDS_CONF_OPTS"].split()
-        for opt in ("-DFETCHCONTENT_BASE_DIR=$(@D)/thimsy-deps", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
-                    "-DBUILD_SHARED_LIBS=OFF"):
+        for opt in ("-DFETCHCONTENT_BASE_DIR=$(@D)/thimsy-deps", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"):
             self.assertIn(opt, opts)
         self.assertEqual(r["LIBRETRO_MELONDSDS_SUPPORTS_IN_SOURCE_BUILD"], "NO")
 
