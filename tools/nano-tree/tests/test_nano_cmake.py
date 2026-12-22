@@ -1143,7 +1143,7 @@ class UnitTests(Base):
 
     def test_unit_test_environment_matches_the_makefile(self):
         mk = _read(HOST_MAKEFILE)
-        for var in ("NANO_TEST_FIXTURES", "NANO_DAIJISHOU_DIR", "TMPDIR"):
+        for var in ("NANO_TEST_FIXTURES", "NANO_DAIJISHOU_DIR", "TMPDIR", "THIMSY_DIR"):
             self.assertIn(var + "=", mk)
             self.assertIn(var + "=", self.text)
         self.assertTrue(os.path.isfile(os.path.join(CMAKE_DIR, "unit_data.cmake")))

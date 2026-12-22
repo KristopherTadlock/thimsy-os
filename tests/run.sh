@@ -108,9 +108,11 @@ case "$mode" in
         rm -rf "$copy" && mkdir -p "$copy"
         # libthimsy-shade's check also reads Android's files out of the patch and the GoogleTest
         # stand-in under tests/fixtures. The scenarios mode also plays from the copy: its runner
-        # (tests/e2e, tests/util.py) and the asset exporter (tools/nano-tree).
+        # (tests/e2e, tests/util.py) and the asset exporter (tools/nano-tree). mods/: the lists Nano's unit
+        # tests hold its catalogues to.
         tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy tests/fixtures/nano_gtest \
-          tests/__init__.py tests/util.py tests/e2e tools/nano-tree |
+          tests/__init__.py tests/util.py tests/e2e tools/nano-tree \
+          mods/hotkeys mods/buttonmap-arcade mods/retroarch-cores.txt mods/nano-systems.txt |
           tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;
