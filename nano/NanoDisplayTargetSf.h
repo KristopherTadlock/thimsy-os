@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// NanoDisplayTarget's displays, from SurfaceFlinger: shared by gammaos-nano and drastic-nano.
+// NanoDisplayTarget's displays, from SurfaceFlinger: for gammaos-nano.
 #pragma once
 
 #include <cutils/properties.h>

@@ -1546,7 +1546,7 @@ void NanoMenu::ccTouchFrame() {
             } else {
                 // Unified brightness: this is nano's own level too. The home re-asserts mBrightness
                 // (applyBrightness) the moment the app exits, and a fresh process after a DRM
-                // drastic-nano session adopts persist.gammaos.nano.brightness on its first tick, so
+                // a native session adopts persist.gammaos.nano.brightness on its first tick, so
                 // unless both are updated here the Control Centre change is undone on return to the
                 // menu. Scale the raw node value to nano's 0..255 level (max is 255 on this panel).
                 const int mx = (mCcHeldSlider == 0) ? sCc.briTopMax : sCc.briBotMax;

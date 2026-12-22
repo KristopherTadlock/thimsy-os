@@ -282,7 +282,7 @@ class Hold {
 };
 
 // How the platform lets go of a game Nano held when it leaves the overlay: Close Game, Kill All, a
-// launch from the overlay over it, the drastic hand-off, a power-off, and the microSD move's
+// launch from the overlay over it, a power-off, and the microSD move's
 // RetroArch stop. One rule for every exit, so they cannot drift apart.
 enum class Release {
     kNone,              // Nano did not hold it: nothing to do
@@ -298,7 +298,7 @@ enum class Release {
 // read NanoMenu's mGameHeldRetroArch at that moment). keptRunning: the app stays alive (Keep Running
 // in Background, a foreground service). exitKey: it is asked to quit through its exit key
 // (RetroArch's and DraStic's Esc). nextAppStarts: another app is started over it right after (a
-// launch from the overlay, drastic-nano).
+// launch from the overlay).
 //
 // A kept app with nothing started over it gets a plain resume: the overlay launcher (an SF layer) or
 // Nano's DRM home takes the screen, not an activity, so the pause activity's finish cannot land on
@@ -355,7 +355,7 @@ enum class Driver {
     kAppCtl,         // "appctl" (the default, nano-144's suspend): system_server's thimsy_app_control
                      // freezes the app as Android's cached-app freezer does (binder first, then the
                      // cgroup v2 freezer), pausing its audio players before and starting them after
-                     // (2b25591a); the drastic-nano session, which has no package, by its cgroup
+                     // (2b25591a); a native session, which has no package, by its cgroup
     kLifecycle,      // "lifecycle": ShaderControl's transparent NanoPauseActivity in front of the game,
                      // which gets onPause and loses focus and pauses itself, audio included. The PSP
                      // clock's pause (clockChoice)
@@ -546,7 +546,7 @@ inline Recovery recoverAction(const PauseRecord& r, const std::function<bool()>&
 // and thimsy_app_control carries out only the latest request per package, so a suspend that lands
 // late, after its resume, is dropped as superseded instead of freezing the app again.
 
-// What a request acts on: the app's package, or a native process by pid (the drastic-nano session,
+// What a request acts on: the app's package, or a native process by pid (a native session,
 // which has no package).
 struct Target {
     std::string pkg;

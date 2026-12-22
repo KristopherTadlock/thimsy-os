@@ -8,7 +8,7 @@
 #   - [scrape] equals gammaos-nano-scrape's srcs;
 #   - [rescue] is nano-rescue's srcs less its Android main and what [core] or [firmware] holds;
 #   - [test-unit]'s production files equal gammaos_nano_unit_tests' srcs, and its tests equal
-#     test/unit/*_test.cpp without DsScreenLayout_test.cpp (drastic-nano's, a sibling's test);
+#     test/unit/*_test.cpp;
 #   - every listed file exists.
 # Android.bp stays authoritative for Android; this file only partitions it. Fork-only: never in
 # the patch (upstream.json's fork_only has build/**).
@@ -172,13 +172,12 @@ NanoMenuDrm.cpp
 NanoMenuRgbFollow.cpp
 
 # Android firmware only: the entry point and the firmware platform (platform/firmware, B.6);
-# drastic-nano's runner, GPU and settings and the JNI shim;
 # the AHardwareBuffer back end (NanoMenuDrmBuffers.cpp, split out by G9a); the boot chime
 # (tinyalsa); Bluetooth's stability helper; Shares and RGB follow, whose headers live outside Nano's
 # folder (v1 has neither on Linux); the libretro runner (until Phase 5). Each file's reason is the
 # comment line above it.
 [firmware]
-# main.cpp: reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
+# main.cpp: reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main)
 main.cpp
 # platform/firmware/Apps.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Apps.cpp
@@ -292,8 +291,6 @@ platform/firmware/WriteBuffer.cpp
 NanoMenuDrmBuffers.cpp
 # NanoBootChime.cpp: the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's
 NanoBootChime.cpp
-# NanoMenuDrasticPark.cpp: parks drastic-nano, the DS player (not on Linux v1)
-NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: a workaround for Android's Bluetooth stack (its services and settings)
 NanoBtStable.cpp
 # NanoAppRefresh.cpp: owner54-7's logic (pure: apps.list, `pm path`, `pm install -r` through its Env), reached only by NanoMenuAppRefresh.cpp; host-tested in [test-unit], so its /system/bin/pm literals stay out of Linux's [core]
@@ -304,14 +301,6 @@ NanoMenuAppRefresh.cpp
 NanoAppSuspendClient.cpp
 # LibretroRunner.cpp: the in-process libretro runner, until plan Phase 5
 LibretroRunner.cpp
-# FakeJNI.cpp: reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
-FakeJNI.cpp
-# DrasticRunner.cpp: reaches aaudio/AAudio.h (not stubbed: Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
-DrasticRunner.cpp
-# DrasticGpu3d.cpp: drastic-nano's GPU renderer (the DS player, not on Linux v1)
-DrasticGpu3d.cpp
-# DrasticSettings.cpp: drastic-nano's settings (the DS player, not on Linux v1)
-DrasticSettings.cpp
 
 # A subset of [firmware]: the files that define something [core] or [drm] names (NanoMenu:: methods,
 # free functions, variables). The Linux and host links get inert stubs for whatever of it is still
@@ -324,16 +313,10 @@ main.cpp
 NanoMenuDrmBuffers.cpp
 # NanoBootChime.cpp: [core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more
 NanoBootChime.cpp
-# NanoMenuDrasticPark.cpp: [core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession
-NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: [core]/[drm] name what it defines: android::nanoStartBtStability
 NanoBtStable.cpp
 # LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more
 LibretroRunner.cpp
-# DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more
-DrasticRunner.cpp
-# DrasticGpu3d.cpp: [core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd
-DrasticGpu3d.cpp
 
 # The Linux platform (G9): every platform/linux/**.cpp except platform/linux/tests/ (the platform's
 # own test programs, built by platform/linux/tests/platform.mk). NanoPlatform.cpp is in [core] since
@@ -415,8 +398,8 @@ NanoRescueCore.cpp
 NanoRescueText.cpp
 NanoCpuRaster.cpp
 
-# The host unit tests: gammaos_nano_unit_tests' production files, then its test/unit/*_test.cpp
-# without DsScreenLayout_test.cpp. Each test builds into its own program with its production-file
+# The host unit tests: gammaos_nano_unit_tests' production files, then its test/unit/*_test.cpp.
+# Each test builds into its own program with its production-file
 # closure (nano/build/unit-closure.txt, generated by tools/nano-tree/include_census.py).
 [test-unit]
 NanoTouch.cpp

@@ -129,7 +129,6 @@ const char* NanoMenu::promptBusyReason() {
     // screen without the pad.
     if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";
     if (mOtaFlowActive) return "system update";
-    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return "drastic-nano";
     char ss[PROPERTY_VALUE_MAX] = {};
     property_get("sys.screen.state", ss, "on");
     if (strcmp(ss, "off") == 0) return "screen off";

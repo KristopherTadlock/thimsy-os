@@ -55,7 +55,7 @@ inline bool pkgListHas(const PkgListGet& get, const std::string& base, const std
     return false;
 }
 
-// RetroArch and the DS player (DraStic) are never kept running behind the home: their package names
+// RetroArch and DraStic are never kept running behind the home: their package names
 // contain "retroarch" or "drastic", any case.
 inline bool neverKept(const std::string& pkg) {
     std::string low;

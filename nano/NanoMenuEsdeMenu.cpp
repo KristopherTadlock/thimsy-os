@@ -519,7 +519,7 @@ void NanoMenu::esdeSettingsThemeTick() {
 }
 
 // A game or app has exited and Nano is the home again (the overlay raised as the launcher, Close
-// Current App / Kill All, the drastic-nano return): on the ES-DE home theme land on the ES-DE home
+// Current App / Kill All, the native-game return): on the ES-DE home theme land on the ES-DE home
 // itself, with no Nano level (Quick Menu, settings, Applications), dialog, option menu, keyboard or
 // ES-DE menu left over from before the launch. The ES-DE system / game position is kept.
 void NanoMenu::esdeReturnHome() {

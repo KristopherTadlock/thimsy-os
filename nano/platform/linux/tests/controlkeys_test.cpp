@@ -92,13 +92,6 @@ TEST_F(ControlKeysTest, DosleepRequestsSleepAndResets) {
     EXPECT_EQ(requests.size(), 1u);
 }
 
-TEST_F(ControlKeysTest, ParkRestartRestartsNano) {
-    property_set("sys.gammaos.nano.park_restart", "1");
-    ASSERT_EQ(requests.size(), 1u);
-    EXPECT_EQ(requests[0], std::string("restart-nano"));
-    EXPECT_EQ(get("sys.gammaos.nano.park_restart"), std::string("0"));
-}
-
 // W40-D7d (CU-W40-D7-4, controlkeys.d/dock-wake.inc): Nano's wake from its home's own sleep loop
 // ends the session's docked doze, its request "wake"; the reset stays.
 TEST_F(ControlKeysTest, DowakeAsksTheSessionToWakeAndResets) {
@@ -243,8 +236,8 @@ TEST_F(ControlKeysTest, DefaultSessionRequestWritesTheKey) {
     install(h);
     property_set("sys.gammaos.nano.dosleep", "1");
     EXPECT_EQ(get("sys.thimsy.session.request"), std::string("1:sleep"));
-    property_set("sys.gammaos.nano.park_restart", "1");
-    EXPECT_EQ(get("sys.thimsy.session.request"), std::string("2:restart-nano"));
+    property_set("sys.gammaos.nano.dosleep", "1");
+    EXPECT_EQ(get("sys.thimsy.session.request"), std::string("2:sleep"));
     // The default launcher only logs.
     property_set("sys.gammaos.nano.do_launch", "1");
 }

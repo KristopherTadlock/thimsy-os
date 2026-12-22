@@ -61,8 +61,6 @@ on ROCKNIX), and a definition beside the binary at
       "extensions": [".nds", ".zip"],
       "config": {"home": "/storage/.config/drastic",
                  "main": "/storage/.config/drastic/config/drastic.cfg"},
-      "folders": {"data": "/storage/.config/drastic",
-                  "cheats": "/storage/.config/drastic/cheats"},
       "bios": [{"slot": "drastic", "dir": "{home}/system"}],
       "launch": {"linux": [{
         "id": "drastic",
@@ -86,9 +84,6 @@ A user definition runs a program under its own folder
 once. With the `bios` target, Install Your Own BIOS Files puts the DS BIOS
 files in DraStic's `system/` folder. Thimsy's `drastic.cfg` seeding does not
 apply to this route: the program keeps its own settings under its config
-home. The DraStic Data and Cheats Folder rows do not apply to a
-user-supplied DraStic (only the removed drastic-run linked DraStic's folders
-to them), so Nano does not show them for it; DraStic keeps its saves under
-`/storage/.config/drastic`.
+home. DraStic keeps its saves under `/storage/.config/drastic`.
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

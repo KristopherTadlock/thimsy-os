@@ -153,7 +153,7 @@ TEST(RescueShm, AnUploadInsideAFrameLeavesTheFramesSectionOpen) {
 }
 
 TEST(RescueShm, AnOverlayThatEndsUpAsTheHomeLeavesNoHomeBehind) {
-    // The DRM hand-off to drastic-nano and a stop end the overlay without a hide.
+    // The DRM hand-off to a native game and a stop end the overlay without a hide.
     OverlayHeartbeat hb{};
     writerInit(&hb, 1234);
     setState(&hb, OverlayState::Shown);

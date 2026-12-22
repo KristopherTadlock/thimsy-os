@@ -23,7 +23,7 @@
 // ExternalPads) is declared by the step that moves the code behind it, in the same commit as the
 // move, sized to that code.
 //
-// Who may use it. drastic-nano, gammaos-nano-scrape, the host tests and the other binaries built
+// Who may use it. gammaos-nano-scrape, the host tests and the other binaries built
 // from Nano's files never call install(). No file they compile may include this header or name
 // nanoplat:: (tools/nano-tree/tests/test_nano_ratchets.py holds that rule); they reach platform
 // behaviour through the shims and link-time substitution (layers 1 to 3).
@@ -278,7 +278,7 @@ class Volumes {
 // PowerManagerService (W37-screen). The firmware's is that code, moved
 // (platform/firmware/Power.cpp); Linux reads /sys/class/power_supply and asks thimsy-session to
 // reboot or power off (platform/linux/Power.cpp); the host's records (platform/host/FakePower.cpp).
-// The backlight nodes themselves are not here: NanoBacklight.h (shared with drastic-nano) drives
+// The backlight nodes themselves are not here: NanoBacklight.h drives
 // /sys/class/backlight on every platform.
 class Power {
  public:
@@ -623,7 +623,7 @@ class Boot {
     // Render thread. Waits a bounded time for Nano's saved settings to become readable, and logs
     // when they still are not; Nano then goes on with what it reads. `reader` names the call site,
     // whose bound and log lines the firmware keeps: QuickResumeCheck is readyToRun's, before the
-    // DraStic Quick Resume pre-check (2 s); MenuSetup is threadLoop's first pass, before it re-reads
+    // Quick Resume pre-check (2 s); MenuSetup is threadLoop's first pass, before it re-reads
     // the settings and checks Quick Resume (3 s).
     enum class SettingsReader { QuickResumeCheck, MenuSetup };
     virtual void awaitSavedSettings(SettingsReader reader) = 0;
@@ -947,7 +947,7 @@ class Emulators {
 // Close Game / Close App. Shared code decides when (overlaypause::Hold and raiseHolds in
 // NanoOverlayPause.h, kept by NanoMenuOverlay.cpp); the platform decides how, and which call each exit
 // makes is overlaypause::releaseCall's. The firmware's runs the driver the game's hotkey profile names,
-// by default `appctl`, nano-144's freeze through system_server's thimsy_app_control (the drastic-nano
+// by default `appctl`, nano-144's freeze through system_server's thimsy_app_control (a native
 // session by its cgroup), else ShaderControl's NanoPauseActivity, RetroArch's command port or SIGSTOP;
 // the PSP clock's hold never freezes (platform/firmware/GamePause.cpp, W34-1). Linux's asks the stage
 // for reason `menu` on stage.sock (RetroArch's PAUSE_TOGGLE) and closes the plane hook's gate
@@ -961,7 +961,7 @@ class GamePause {
     // thread. pause: the hold's set of reasons (overlaypause::kReason*) is now `reasons`, never 0:
     // the first reason arrived, or the set changed while held (Linux pauses once for any set; the
     // firmware pauses the menu's and the clock's reasons differently). `package` is the app under the
-    // overlay; `pid` is a native game's (the drastic-nano session, which has no package), else 0.
+    // overlay; `pid` is a native game's (a native session, which has no package), else 0.
     // resume: undo the pause it made, as a menu close does (a game the player had paused stays paused
     // where the driver can tell).
     virtual void pause(const std::string& package, int pid, unsigned reasons) = 0;
@@ -1027,7 +1027,7 @@ class GamePause {
     // closeGame: close the game under the overlay now, with no exit key and no save, after stopping()
     // and before abandon(false) (overlaypause::Release::kAbandonAfterGone). The firmware:
     // thimsy_app_control's terminate while it is still frozen (no thaw and no Esc save: nano-144,
-    // PLAN.md 2.3), `am force-stop` only when the service gave no answer; the drastic-nano session
+    // PLAN.md 2.3), `am force-stop` only when the service gave no answer; a native session
     // (`pid`) thawed and SIGKILLed. Linux: the stage's `close now`, cgroup.kill at once (SIGKILL to the
     // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.

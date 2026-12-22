@@ -1133,7 +1133,7 @@ static bool scraperMoveFile(const std::string& src, const std::string& dst) {
 }
 
 // Settings > Boxart Scraper > Boxart Folder (folder-picker target 7). Validates the folder like
-// the DraStic data folder (created if missing, must be writable), then moves every cover and
+// a data folder (created if missing, must be writable), then moves every cover and
 // fanart file the manifest knows about from the current folder on a worker thread behind the
 // scraper progress modal; scraperDrainResults switches the live folder + property when it is
 // done. Empty / "@default" (the "Use Default Folder" row) moves everything back to internal.

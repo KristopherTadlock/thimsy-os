@@ -1589,57 +1589,7 @@ TEST(ButtonMapWatermelonDs, UnknownInputOrBrokenFileMeansDefaults) {
     }
 }
 
-// ---- drastic-nano and DraStic ----
-
-TEST(ButtonMapDrastic, NanoSeedPropsAndOverride) {
-    const PadModel pad = cube();
-    std::map<std::string, std::string> props;
-    ReaderEnv e = env("drastic-nano/override");
-    e.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
-    MapResult r = build(e, game("drastic-nano", "nds"), pad, cat());
-    auto m = rows(r, pad);
-    EXPECT_EQ("A", m["btn-a"]);   // 96 here is evdev 304: the right button, printed A
-    EXPECT_EQ("B", m["btn-b"]);
-    EXPECT_EQ("X", m["btn-x"]);
-    EXPECT_EQ("Y", m["btn-y"]);
-    EXPECT_EQ("D-pad / Left stick", m["dpad"]);   // the hat and the stick always drive it
-    auto h = hotkeys(r);
-    EXPECT_EQ("L2", h["Swap screens"]);
-    EXPECT_EQ("R3", h["Touch cursor"]);
-    // A code bound twice: the higher slot wins (Menu, 20, over A, 3).
-    props["persist.gammaos.drastic_nano.key.20"] = "96";
-    r = build(e, game("drastic-nano", "nds"), pad, cat());
-    m = rows(r, pad);
-    EXPECT_EQ("\xE2\x80\x94", m["btn-a"]);   // and BTN_SOUTH, taken, gets no fallback
-    EXPECT_EQ("A", hotkeys(r)["DraStic menu"]);
-    props.clear();
-    // The game's override swaps A and B and puts fast forward on evdev 312.
-    r = build(e, game("drastic-nano", "nds", "", "/storage/emulated/0/ROMs/nds/Mario Kart DS.nds"), pad, cat());
-    m = rows(r, pad);
-    EXPECT_EQ("B", m["btn-a"]);
-    EXPECT_EQ("A", m["btn-b"]);
-    EXPECT_EQ("L2", hotkeys(r)["Fast forward"]);
-    EXPECT_EQ("Game override: Mario Kart DS.cfg", r.notes.at(0));
-}
-
-// drastic-nano plays the face buttons by position through ABXY Swap; the pad model names gammapad's
-// buttons by print, so with the swap on DS A is the bottom button.
-TEST(ButtonMapDrastic, NanoFollowsAbxySwap) {
-    std::map<std::string, std::string> props = {{"init.svc.gammapad", "running"}};
-    ReaderEnv e = env("drastic-nano/override", gammapadDev());
-    e.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
-    MapResult r = build(e, game("drastic-nano", "nds"), cube(true), cat());
-    auto m = rows(r, cube(true));
-    EXPECT_EQ("A", m["btn-a"]);
-    EXPECT_EQ("B", m["btn-b"]);
-    props["persist.gammaos.gamepad.abxy_swap"] = "1";
-    r = build(e, game("drastic-nano", "nds"), cube(true, true), cat());
-    m = rows(r, cube(true, true));
-    EXPECT_EQ("B", m["btn-a"]);
-    EXPECT_EQ("A", m["btn-b"]);
-    EXPECT_EQ("Y", m["btn-x"]);
-    EXPECT_EQ("X", m["btn-y"]);
-}
+// ---- DraStic ----
 
 TEST(ButtonMapDrastic, AppProfileZero) {
     const PadModel pad = cube();
@@ -2159,7 +2109,7 @@ TEST(ButtonMapReaders, EmptyAndJunkRoots) {
     e.root = r;
     e.dev = cubeDev();
     const char* const kEmus[] = {"retroarch", "ppsspp", "dolphin", "azahar", "flycast", "armsx2", "vita3k", "watermelonds",
-                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux", "joey64",
+                                 "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux", "joey64",
                                  "yabasanshiro2"};
     for (const char* emu : kEmus) {
         const MapResult m = build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
@@ -2546,7 +2496,7 @@ TEST(ButtonMapRead, EveryReaderTextIsTranslatable) {
     const std::vector<std::pair<std::string, std::vector<std::string>>> emus = {
         {"retroarch", {"retroarch"}}, {"ppsspp", {"ppsspp"}}, {"dolphin", {"dolphin"}}, {"azahar", {"azahar"}},
         {"flycast", {"flycast"}}, {"armsx2", {"armsx2"}}, {"vita3k", {"vita3k"}}, {"watermelonds", {"watermelonds"}},
-        {"drastic-nano", {"drastic-nano", "drastic"}}, {"m64", {"mupen64plus-fz"}}, {"scummvm", {"scummvm"}},
+        {"m64", {"mupen64plus-fz"}}, {"scummvm", {"scummvm"}},
         {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}, {"joey64", {"joey64"}},
         {"yaba2", {"yabasanshiro2"}}};
     const std::vector<std::pair<std::string, std::string>> raCores = {
@@ -2731,7 +2681,7 @@ TEST(ButtonMapArcade, MameKof98NeoGeoPanel) {
 }
 
 // A game the table lacks keeps the generic row, the badge saying so first; no ROM path means no
-// arcade layer; without the tables (drastic-nano) nothing changes.
+// arcade layer; without the tables nothing changes.
 TEST(ButtonMapArcade, UnknownGameAndNoRomKeepTheGenericRow) {
     const PadModel pad = cube();
     nanotest::TempDir t("bmaparc");
@@ -3967,7 +3917,7 @@ TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
 // Apps get LTRIGGER/BRAKE and RTRIGGER/GAS, never key 104/105 (unless digital_triggers=1). A bind on the
 // axis shows on the trigger; a leftover RetroArch, Dolphin or Azahar pin on 104/105 shows as what it is
 // (no button of this pad sends it); emulators that press 104/105 from the axis themselves (ARMSX2,
-// Joey64, hakuX's defaults) and Nano's own (drastic-nano: it makes BTN_TL2 from the axis) still show it.
+// Joey64, hakuX's defaults) still show it.
 
 namespace {
 GamepadState digitalTriggers() {
@@ -4195,10 +4145,6 @@ TEST(ButtonMapXboxPad, EmulatorsThatPressTheKeyFromTheAxis) {
     EXPECT_EQ(Source::kDefaults, r.source);
     EXPECT_EQ("L2", rows(r, pad)["btn-lt"]);
     EXPECT_EQ("R2", rows(r, pad)["btn-rt"]);
-    // drastic-nano: Nano makes BTN_TL2 / BTN_TR2 from the axis, so the DS seed's swap and fast forward stay.
-    r = build(env("drastic-nano/override", dev), game("drastic-nano", "nds"), pad, cat());
-    EXPECT_EQ("L2", hotkeys(r)["Swap screens"]);
-    EXPECT_EQ("R2", hotkeys(r)["Fast forward"]);
 }
 
 TEST(ButtonMapXboxPad, DrasticAppLosesItsTriggerKeys) {

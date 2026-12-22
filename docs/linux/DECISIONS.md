@@ -3498,3 +3498,20 @@ By Claude (autonomous; for owner audit). The host scenarios had never run. The f
 - **CU-FOLLOWUPS-4, a Quick Menu press during a hide is kept.** `overlayHide` cleared `show_overlay` at its end, so a raise asked for while it ran (a tenth of a second on a busy machine) was wiped out and the menu did not open. It clears the flag first now, on both builds. *Tests:* `overlay_launch_switch.jsonl` summons right after each hide; CI caught it there.
 - **CU-FOLLOWUPS-5, main destroys the menu, not the menu's thread.** `Thread::join()` (`nano/compat`, Linux and host only) returned while the thread could still hold its reference. When it lost that race, the menu's own thread destroyed the menu while `main_linux.cpp` went on to hand the game over, so the game could start before Nano let go of the pads, and the process could exit in the middle of the destructor. `join()` and `requestExitAndWait()` now also wait for the reference to go. Nano's Linux program (and nano-headless) then ends with `nanocompat::endProcess`: stdio flushed, no static object destroyed. Returning from main destroyed the platform's services under the workers left behind, and a crash there reached the session as a crash of the home instead of a launch's end. *Tests:* thread_test `TheLastReferenceIsTheWaitersAfterAWait`, log_test `EndProcessLeavesTheGlobalsAlone`.
 - android-surface: `NanoMenuOverlay.cpp`'s `overlayHide` (review: every caller cleared the flag already, so only a raise made during the hide behaves differently), `NanoWorkerExit.h` and its users (`NanoMenu.h`, `NanoMenu.cpp`, `NanoMenuMedia.cpp`, `NanoMenuMusic.cpp`, `NanoMenuNdsBanner.cpp`), `NanoMenuDrm.cpp`, `NanoScreenCal.cpp`, `NanoEsdeStore.cpp`'s file stamp in unsigned arithmetic (review: on Android the menu's destructor now ends the idle workers first, which takes a wake each, and waits at most 300 ms for one in the middle of a job, after the launch keys are written; nothing changes while Nano runs; the stamp's bits are unchanged). Flagged for cherry-pick to nano-144 after the AOSP job.
+
+## CU-DRASTIC-REMOVE (2026-12-22): the DraStic wrapper is removed, not stubbed
+
+- **Owner decision:** DraStic will no longer ship, and shared code is refactored so the notion of a
+  DraStic wrapper is gone: the in-process runner/GPU/settings/JNI shim, the park session, the
+  Quick Resume DS preview, the folder rows and their emulator-definition `folders` schema, and the
+  vendored rcheevos only that player linked are deleted; generic capability (a native game's focus,
+  pause and rescue) stays under generic names.
+- **Kept:** a DraStic the user installs or supplies is an ordinary emulator app/definition
+  (hotkey profile, BIOS slot, button-map readers for its own prefs/config, SD-move group). The
+  image-stripping migration in `mods/15-update-apps.sh` stays, and a stale `qr_core="drastic"`
+  prime is cleared at boot. DS defaults are WatermelonDS on Android and SeedlessDS/melonDS on Linux.
+- **Follow-up owed:** the AOSP patch sections outside the Nano block (`frameworks/base/cmds/drastic-nano`,
+  the DrasticSf host, its rc triggers, sepolicy and the framework `populate_drastic` handler) still
+  reference the removed filegroups; deleting them is a companion nano-144/AOSP change, and the
+  Android build is not verified until it lands. Existing wrapper data (`/sdcard/drastic-nano`,
+  `/data/system/drastic-nano`, the nano cache) is left on the device, orphaned.

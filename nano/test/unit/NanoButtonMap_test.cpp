@@ -163,7 +163,7 @@ TEST(ButtonMapPad, AxesHatAndTriggers) {
 
 // xboxpad52: gammapad's virtual pad has the triggers as axes only (no BTN_TL2 / BTN_TR2 unless
 // persist.gammaos.gamepad.digital_triggers=1), as a real Xbox pad. Apps get LTRIGGER and BRAKE, never
-// key 104; Nano and drastic-nano still get BTN_TL2 (they make it from the axis, NanoTriggerKeys.h).
+// key 104; Nano still gets BTN_TL2 (it makes it from the axis, NanoTriggerKeys.h).
 TEST(ButtonMapPad, VirtualPadTriggersAreAxesOnly) {
     const PadModel on = cube(true);
     EXPECT_TRUE(on.physFor(Input::key(akey::kL2)).empty());
@@ -506,7 +506,7 @@ std::vector<ProfileRef> profiles() {
         {"retroarch", {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"}},
         {"ppsspp", {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}},
         {"dolphin", {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"}},
-        {"drastic", {"com.dsemu.drastic", "com.gammaos.drasticsf"}},
+        {"drastic", {"com.dsemu.drastic"}},
         {"watermelonds", {"me.magnum.melondualds"}},
         {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}},
         {"fallback", {"*"}},
@@ -557,9 +557,6 @@ TEST(ButtonMapContext, NanoMenus) {
 
     in = menus(ContextInputs::kFocusGame, "nds");
     in.launchPkg = "com.dsemu.drastic";
-    in.drasticNano = true;
-    EXPECT_EQ("drastic-nano", resolveContext(in, catalog()).emulator);
-    in.drasticNano = false;
     EXPECT_EQ("drastic", resolveContext(in, catalog()).emulator);
 }
 
@@ -615,7 +612,7 @@ TEST(ButtonMapContext, OverAnApp) {
     EXPECT_EQ(Context::kBrowser, resolveContext(over("net.slions.fulguris.debug"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over("com.shatteredpixel.shatteredpixeldungeon"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over(""), catalog()).kind);
-    EXPECT_EQ("drastic-nano", resolveContext(over("com.gammaos.drasticsf"), catalog()).emulator);
+    EXPECT_EQ("drastic", resolveContext(over("com.dsemu.drastic"), catalog()).emulator);
     in = over("org.mozilla.firefox");
     in.browserPkgs = "org.mozilla.*, com.brave.browser";
     EXPECT_EQ(Context::kBrowser, resolveContext(in, catalog()).kind);
@@ -727,18 +724,18 @@ TEST(ButtonMapContext, StaleLaunchSystemIgnoredForOtherApp) {
     in.launchApp.clear();
     in.launchSystem.clear();
     EXPECT_EQ("gc", resolveContext(in, catalog()).systemId);
-    // DraStic's host activity (drastic-nano) and stock DraStic are one profile: Nano's launch stands.
-    in = over("com.gammaos.drasticsf");
-    in.launchApp = "com.gammaos.drasticsf";
-    in.launchSystem = "nds";
-    EXPECT_EQ("nds", resolveContext(in, catalog()).systemId);
-    in = over("com.gammaos.drasticsf");
-    in.launchApp = "com.dsemu.drastic";
-    in.launchSystem = "nds";
-    in.launchGame = "/storage/emulated/0/ROMs/nds/game.nds";
+    // Two packages of one profile (Dolphin and its MMJR fork): Nano's launch stands.
+    in = over("org.dolphinemu.mmjr");
+    in.launchApp = "org.dolphinemu.mmjr";
+    in.launchSystem = "wii";
+    EXPECT_EQ("wii", resolveContext(in, catalog()).systemId);
+    in = over("org.dolphinemu.mmjr");
+    in.launchApp = "org.dolphinemu.dolphinemu";
+    in.launchSystem = "wii";
+    in.launchGame = "/storage/emulated/0/ROMs/wii/game.wbfs";
     c = resolveContext(in, catalog());
-    EXPECT_EQ("nds", c.systemId);
-    EXPECT_EQ("/storage/emulated/0/ROMs/nds/game.nds", c.romPath);
+    EXPECT_EQ("wii", c.systemId);
+    EXPECT_EQ("/storage/emulated/0/ROMs/wii/game.wbfs", c.romPath);
     // RetroArch keeps its own rule (its core from the launch or content_history.lpl).
     in = over("com.retroarch.aarch64");
     in.launchApp = "org.ppsspp.ppsspp";
@@ -802,7 +799,7 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
 // other apps (YouTube, a file manager).
 TEST(ButtonMapContext, QuickMenuMapRow) {
     const std::vector<ProfileRef> p = profiles();
-    EXPECT_TRUE(quickMenuMapRow(true, "", p, ""));   // drastic-nano: a game with no package
+    EXPECT_TRUE(quickMenuMapRow(true, "", p, ""));   // a native game: no package
     EXPECT_TRUE(quickMenuMapRow(false, "com.retroarch.aarch64", p, ""));   // RetroArch from its own icon
     EXPECT_TRUE(quickMenuMapRow(false, "org.dolphinemu.dolphinemu", p, ""));
     EXPECT_TRUE(quickMenuMapRow(false, "com.brave.browser", p, ""));
@@ -1370,7 +1367,7 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     EXPECT_TRUE(has("Back + R1", "Save state"));
     EXPECT_TRUE(has("Hold Back for 3 s", "Quit game"));
     EXPECT_TRUE(has("Back + B", "Button map"));
-    EXPECT_TRUE(has("Back", "Quick Menu"));   // drastic-nano: its Back tap opens its menu
+    EXPECT_TRUE(has("Back", "Quick Menu"));   // a caller whose Back tap opens its own menu
     // Over an app and in Nano's menus a tap is still Back; held 1 to 3 s it opens the Quick Menu.
     rows = chordRows(ra, env, cube(), back.functionPrompt(), back.sharedBack);
     EXPECT_TRUE(has("Hold Back for 1 s", "Quick Menu"));

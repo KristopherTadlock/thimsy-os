@@ -1,4 +1,4 @@
-// NanoTriggerKeys.h: the L2/R2 press Nano's menus, its Quick Resume runner and drastic-nano make from an
+// NanoTriggerKeys.h: the L2/R2 press Nano's menus and its Quick Resume runner make from an
 // analog trigger when the pad has no trigger key (xbox_triggers_plan.md step 2), on fake devices.
 #include <gtest/gtest.h>
 

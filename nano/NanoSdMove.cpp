@@ -130,7 +130,6 @@ static const char* const kPpssppMemstickFile = appdef::kPpssppMemstickFile;
 static const char* const kFlycastPkg = "com.flycast.emulator";
 static const char* const kFlycastPrefs = appdef::kFlycastPrefs;
 static const char* const kFlycastDefHome = appdef::kFlycastDefHome;
-static const char* const kDrasticNanoDefDir = "/storage/emulated/0/drastic-nano";
 static const char* const kDrasticPkg = "com.dsemu.drastic";
 static const char* const kDrasticFsPrefs = appdef::kDrasticFsPrefs;
 static const char* const kDrasticDefDir = appdef::kDrasticDefDir;
@@ -155,7 +154,7 @@ static const char* const kHakuxNative = "/data/data/com.rfandango.haku_x/files/n
 static const char* const kSeedlessPkg = "com.seedlessds.app";
 static const char* const kSeedlessPrefs = appdef::kSeedlessPrefs;
 
-enum { kGroupRetroArch = 0, kGroupDrasticNano, kGroupPpsspp, kGroupFlycast, kGroupEsde, kGroupDrastic, kGroupMupen,
+enum { kGroupRetroArch = 0, kGroupPpsspp, kGroupFlycast, kGroupEsde, kGroupDrastic, kGroupMupen,
        kGroupArmsx2, kGroupScummvm, kGroupVita3k, kGroupDolphin, kGroupAzahar, kGroupHakux, kGroupSeedless };
 
 static const std::pair<int, const char*> kGroupPkg[] = {
@@ -164,14 +163,14 @@ static const std::pair<int, const char*> kGroupPkg[] = {
     {kGroupScummvm, kScummvmPkg}, {kGroupVita3k, kVita3kPkg}, {kGroupDolphin, kDolphinPkg},
     {kGroupAzahar, kAzaharPkg}, {kGroupHakux, kHakuxPkg}, {kGroupSeedless, kSeedlessPkg}};
 
-static const char* groupPkg(int group) {   // "" = built in (the DS emulator)
+static const char* groupPkg(int group) {   // "" = no package of its own (ES-DE)
     for (const auto& gp : kGroupPkg) if (gp.first == group) return gp.second;
     return "";
 }
 
 static const char* groupName(int group) {   // the emulator, as the user knows it
     static const std::pair<int, const char*> kNames[] = {
-        {kGroupRetroArch, "RetroArch"}, {kGroupDrasticNano, "DraStic"}, {kGroupPpsspp, "PPSSPP"}, {kGroupFlycast, "Flycast"},
+        {kGroupRetroArch, "RetroArch"}, {kGroupPpsspp, "PPSSPP"}, {kGroupFlycast, "Flycast"},
         {kGroupEsde, "ES-DE"}, {kGroupDrastic, "DraStic"}, {kGroupMupen, "M64Plus FZ"}, {kGroupArmsx2, "ARMSX2"},
         {kGroupScummvm, "ScummVM"}, {kGroupVita3k, "Vita3K"}, {kGroupDolphin, "Dolphin"}, {kGroupAzahar, "Azahar"},
         {kGroupHakux, "hakuX"}, {kGroupSeedless, "SeedlessDS"}};
@@ -1905,32 +1904,6 @@ void NanoMenu::emuMoveStart() {
         }
     }
 
-    if (drasticNanoAvailable()) {   // the DS emulator: its folder, and a cheats folder chosen elsewhere
-        property_get("persist.gammaos.drastic.data_dir", cur, "");
-        const std::string from = cur[0] == '/' ? std::string(cur) : std::string(kDrasticNanoDefDir);
-        const std::string to = card + "/drastic-nano";
-        if (from != to && (cur[0] != '/' || sdExists(from)) && !onThisCard(kGroupDrasticNano, from)) {
-            FileCopyPair p{from, to};
-            p.move = true; p.backup = backup + "/drastic-nano"; p.group = kGroupDrasticNano;
-            p.skipExts = sdGameExts("drastic");
-            pairs.push_back(p);
-            property_get("persist.gammaos.drastic.cheats_dir", cur, "");
-            const std::string cheats = cur;
-            if (cheats.size() > 1 && cheats[0] == '/' && cheats.compare(0, from.size() + 1, from + "/") != 0
-                && cheats.compare(0, sd.size() + 1, sd + "/") != 0 && sdExists(cheats)) {   // else (a drive that is out) left as it is
-                FileCopyPair c{cheats, to + "/cheats"};
-                c.move = true; c.backup = backup + "/drastic-nano/cheats"; c.group = kGroupDrasticNano;
-                c.skipExts = p.skipExts;
-                pairs.push_back(c);
-                mSdMoveEmuDirs["drastic-cheats"] = "";
-            } else if (cheats.compare(0, from.size() + 1, from + "/") == 0) {   // moves with the folder
-                const std::string rest = cheats.substr(from.size());
-                mSdMoveEmuDirs["drastic-cheats"] = rest == "/cheats" ? std::string() : to + rest;
-            }
-            mSdMoveEmuDirs["drastic-nano"] = to;
-        }
-    }
-
     if (packageInstalled(kPpssppPkg)) {
         const std::string memstick = ppssppMemstick();
         const std::string to = card + "/ppsspp";
@@ -2512,11 +2485,8 @@ void NanoMenu::emuMoveStart() {
         return;
     }
     mFileJobBackupRoot = backup;
-    // What waits for this move from the overlay (overlayLaunchWaits): the programs whose files move,
-    // and the DS emulator's host with the built-in DS emulator's folder.
+    // What waits for this move from the overlay (overlayLaunchWaits): the programs whose files move.
     mEmuMovingPkgs = mFileJobStopPkgs;
-    if (std::any_of(pairs.begin(), pairs.end(), [](const FileCopyPair& p) { return p.group == kGroupDrasticNano; }))
-        mEmuMovingPkgs.push_back("com.gammaos.drasticsf");
     if (!fileCopyStart(4, "Move Emulator Files to microSD", std::move(pairs))) {
         mEmuMoveRefused = true;
         mFileJobStopPkgs.clear();
@@ -3234,7 +3204,7 @@ static void emuCardLinks(const std::string& id,
 // A card adopted (or setup): what names the emulator_config folder of a card that is not in (a copy
 // of the card with another id, the card this one replaced) names this card's instead, before the move
 // looks at where each emulator keeps its files. The emulators' settings in their folders, Nano's own
-// for RetroArch and the DS player, the settings files on the card, and the links to it.
+// for RetroArch, the settings files on the card, and the links to it.
 // The folder grants what was pointed at the card names go to grants (the sync gives them).
 static void emuRepointAbsent(const std::string& card, const std::function<bool(const std::string&)>& installed,
                              std::set<std::pair<std::string, std::pair<std::string, std::string>>>* grants) {
@@ -3263,7 +3233,7 @@ static void emuRepointAbsent(const std::string& card, const std::function<bool(c
         sdGrantsFrom(f.second.c_str(), n, id, grants);
         ALOGI("emusync: %s now names this card", f.first.c_str());
     }
-    for (const char* prop : {nanora::kRaDirProp, "persist.gammaos.drastic.data_dir", "persist.gammaos.drastic.cheats_dir"}) {
+    for (const char* prop : {nanora::kRaDirProp}) {
         char v[PROPERTY_VALUE_MAX] = {};
         property_get(prop, v, "");
         const std::string n = emusync::repoint(v, id, sdVolumeAbsent);
@@ -3778,19 +3748,6 @@ bool NanoMenu::fileJobRelocate(int group) {
             retroarchConfigFile();   // published for the next home-screen launch
             nanoseam::apps::allowAllFilesAccess("com.retroarch.aarch64");
             return true;
-        case kGroupDrasticNano: {
-            auto it = mSdMoveEmuDirs.find("drastic-nano");
-            if (it == mSdMoveEmuDirs.end()) return true;
-            auto ch = mSdMoveEmuDirs.find("drastic-cheats");
-            if (it->second.size() >= PROPERTY_VALUE_MAX
-                || (ch != mSdMoveEmuDirs.end() && ch->second.size() >= PROPERTY_VALUE_MAX)) {
-                ALOGW("sdmove: the DS emulator's folder is too long a path for its setting");
-                return false;
-            }
-            if (property_set("persist.gammaos.drastic.data_dir", it->second.c_str()) != 0) return false;
-            if (ch != mSdMoveEmuDirs.end()) property_set("persist.gammaos.drastic.cheats_dir", ch->second.c_str());
-            return true;
-        }
         case kGroupPpsspp: {
             auto it = mSdMoveEmuDirs.find("ppsspp");
             if (it == mSdMoveEmuDirs.end()) return true;
@@ -3953,7 +3910,7 @@ static std::vector<std::string> emuMoveSummary(const std::vector<nanofilejob::Gr
         if (it == reasons.end()) it = reasons.insert(reasons.end(), Reason{why, {}, need, avail});
         else it->avail = std::min(it->avail, avail);   // room is given in the job's order: the last left the least
         if (std::find(it->names.begin(), it->names.end(), name) == it->names.end())
-            it->names.push_back(name);   // once: both DS emulators are DraStic
+            it->names.push_back(name);   // once
     };
     // The card filled up during the copy (kGroupCardFull): said once, first, and those emulators are
     // named with the ones whose files could not be copied.

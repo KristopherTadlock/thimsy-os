@@ -24,7 +24,7 @@
 //                          "labels":{"Shake":"Spin attack","Buttons/A":"Jump"}}]}
 //
 // in /data/system/nano_button_labels.json, or <ES-DE folder>/nano/button_labels.json when the library
-// was moved to the card (persist.gammaos.nano.esde.dir set). Nano is the only writer; drastic-nano
+// was moved to the card (persist.gammaos.nano.esde.dir set). Nano is the only writer; a game
 // reads. A file that is there but does not read or parse is never overwritten (the names.json rule).
 // Pure (file I/O only on the paths given): host-tested, and shared with the Linux build (OA-4).
 #pragma once
@@ -82,7 +82,7 @@ std::string romStem(const std::string& romPath);
 
 // Where the labels file is: <esdeDir>/nano/button_labels.json when esdeDir (the property) is set,
 // else kInternalPath. rawForRoot: a /storage/<id>/ folder as root reads it, /mnt/media_rw/<id>/
-// (drastic-nano runs as root and reads the card's own mount).
+// (a native game runs as root and reads the card's own mount).
 std::string labelsPath(const std::string& esdeDir, bool rawForRoot = false);
 
 // ---- the file ----

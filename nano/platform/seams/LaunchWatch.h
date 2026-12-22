@@ -62,7 +62,7 @@ Signals current();
 // "not known yet". frontGone: front's task is not in front or its process does not run
 // (Android: fg_live, NanoFocus.h's fgGone; Linux: sys.thimsy.game.pid empty or dead).
 // prevGone: the app system_server says finished behind another (fg_prev_gone; Linux: none).
-// pidRunning: the native session's pid (drastic-nano) still runs.
+// pidRunning: the native session's pid still runs.
 struct LiveFacts {
     bool published = false;
     std::string front;

@@ -38,12 +38,6 @@
       }
     },
     "game_list": {"const": "scummvm_ini", "description": "Its games are the list in its settings file (config.main), not a folder scan: ScummVM's (NanoScummvmList.h, E-24)."},
-    "folders": {
-      "type": "object",
-      "propertyNames": {"$ref": "#/definitions/id"},
-      "additionalProperties": {"$ref": "#/definitions/template_path"},
-      "description": "Named folders and their defaults: DraStic's data and cheats (the DraStic Data Folder and DraStic Cheats Folder rows, S-1/drastic)."
-    },
     "bios": {
       "type": "array",
       "maxItems": 16,

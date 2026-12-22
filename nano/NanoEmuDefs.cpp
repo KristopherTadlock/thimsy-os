@@ -628,15 +628,6 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         if (out->gameList != "scummvm_ini") return fail("game_list \"" + out->gameList + "\" is not scummvm_ini");
         if (out->configMain.empty()) return fail("game_list scummvm_ini reads config.main, which is missing");
     }
-    if (const njson::Value* f = root.find("folders")) {
-        if (!f->isObject() || f->obj.size() > 16) return fail("folders is not an object of at most 16 names");
-        for (const auto& kv : f->obj) {
-            if (!validId(kv.first) || !kv.second.isString() || !validPath(kv.second.str, true) ||
-                !checkPlaceholders(kv.second.str, &why))
-                return fail("folders '" + kv.first + "' is not name: \"/absolute/path\"");
-            out->folders[kv.first] = kv.second.str;
-        }
-    }
     if (const njson::Value* b = root.find("bios"))
         if (!parseBios(*b, &out->bios, &why)) return fail(why);
     if (const njson::Value* d = root.find("devices")) {

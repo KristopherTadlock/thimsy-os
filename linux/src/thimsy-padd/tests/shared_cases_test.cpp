@@ -3,7 +3,7 @@
 //
 // The hotkey layer held to the cases Android is held to (OA-72, OA-73): Nano's
 // nano/test/fixtures/devkeys/cases.json, which ThimsyDeviceKeys.java, Nano's host tests and
-// drastic-nano run as well. Each section drives core/Chords.h the way the daemon does (key edges
+// run as well. Each section drives core/Chords.h the way the daemon does (key edges
 // from a controller, time), so these show that padd decides as Android does, not only that the
 // shared headers are right:
 //   function_release   the function button pressed at t and let go at t + held ("used": another key

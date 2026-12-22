@@ -4,8 +4,7 @@
 // EQ's settings (S-1/audio, S-15; docs/linux/DECISIONS.md CU-EQ-8): rows of Settings.cpp's fragment
 // table (README.md). Settings > EQ and its five sub-pages write these keys (NanoMenuPS3Menu.cpp's
 // GammaEQ bindings, the ps3BumpEqSeqs reload counters), the Control Center's EQ tile writes Enable EQ,
-// and thimsy-eq's alsa-lib plugin reads them, as AudioFlinger and DrasticRunner's AAudio sink read
-// them on Android (nano/GammaEqDsp.h). Kept under Android's names, as they are. Each row is
+// and thimsy-eq's alsa-lib plugin reads them, as AudioFlinger reads them on Android (nano/GammaEqDsp.h). Kept under Android's names, as they are. Each row is
 // supported only while the image ships the plugin (Cap::SpeakerEq: thimsy-eq installs the marker
 // /usr/share/thimsy/features/speaker-eq), so without it the EQ rows stay hidden (OA-4 R3/R4).
 //

@@ -27,7 +27,7 @@ class NanoMenu;
 }
 
 // Raises the process to the display priority, logs the start, clears sys.gammaos.nano.drm_active,
-// runs `platformSteps` (may be null: on the firmware, DraStic's boot work and binder's thread pool),
+// runs `platformSteps` (may be null: on the firmware, binder's thread pool),
 // then makes NanoMenu and starts its thread. Returns the menu; the caller waits for it.
 //
 // Call it from main(), on the main thread, after nanoplat::install() and after the early DRM

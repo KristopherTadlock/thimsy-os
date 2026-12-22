@@ -160,7 +160,7 @@ using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
 
 struct Options {
     std::string fbconRotatePath = "/sys/class/graphics/fbcon/rotate";
-    int reacquireTimeoutMs = 8000;  // as the parked home's drmReacquireForHome (NanoMenuDrasticPark.cpp)
+    int reacquireTimeoutMs = 8000;  // the home's panel reacquire bound
     // DISPLAY-2 (the colour and DC Dimming Emulation): the CRTC property calls (nullptr: ::ioctl),
     // the backlight nodes as NanoBacklight.h finds them, the file the plane hook reads, and
     // device.json ("": THIMSY_DEVICE_JSON, else /usr/share/thimsy/device.json).

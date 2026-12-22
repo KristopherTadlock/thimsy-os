@@ -1,5 +1,5 @@
 // The device's function button (the Anbernic button on the RG Cube) and Back button, from the
-// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano and drastic-nano
+// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano
 // read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
 // which resolves it the same way.
 #pragma once

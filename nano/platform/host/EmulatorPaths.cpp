@@ -16,7 +16,7 @@
 
 // The host's EmulatorPaths (nano/platform/seams/EmulatorPaths.h, CU-EMU-DEFS): the firmware's answers,
 // so the headless scenarios see Android's paths and rows as the shared code saw them before the seam.
-// The host runs no emulator: no DraStic rows, and no extension list of its own.
+// The host runs no emulator and has no extension list of its own.
 
 #include "platform/seams/EmulatorPaths.h"
 
@@ -25,32 +25,10 @@
 
 #include <string>
 
-#include <cutils/properties.h>
-
 #include "NanoBiosWorker.h"
 #include "NanoScummvmList.h"
 
 namespace nanoseam {
-
-namespace {
-
-std::string prop(const char* key) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(key, v, "");
-    return v;
-}
-
-}  // namespace
-
-const char kDrasticDataFolderDesc[] =
-    "Where the DS core keeps your saves, save states and shader overrides. Default is drastic-nano on internal "
-    "storage; pick any folder on internal storage, the SD card, removable media or a network share and DS games "
-    "will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default "
-    "Folder to reset.";
-const char kDrasticCheatsFolderDesc[] =
-    "Where you can add your own DS cheat databases (usrcheat.dat files). Every file in this folder is merged with "
-    "the built-in cheats when a DS game starts, and the in-game Cheats page can show built-in and custom cheats "
-    "separately. Default is the cheats folder inside the DraStic data folder. Pick Use Default Folder to reset.";
 
 bool scummvmListsGames(const std::string& package) { return android::nanoscummvm::isScummvmPkg(package); }
 
@@ -59,18 +37,6 @@ std::string scummvmIniPath(const std::string& package) { return android::nanoscu
 bool scummvmGone(const std::string& package) {
     struct stat st;
     return stat(("/data/data/" + package).c_str(), &st) != 0 && errno == ENOENT;
-}
-
-bool drasticFolderRows() { return false; }
-
-std::string drasticDataDir() {
-    const std::string v = prop("persist.gammaos.drastic.data_dir");
-    return !v.empty() && v[0] == '/' ? v : std::string("/storage/emulated/0/drastic-nano");
-}
-
-std::string drasticCheatsDir() {
-    const std::string v = prop("persist.gammaos.drastic.cheats_dir");
-    return !v.empty() && v[0] == '/' ? v : drasticDataDir() + "/cheats";
 }
 
 std::string contentExtensions(const std::string& /*coreSo*/, const std::string& /*package*/) { return std::string(); }

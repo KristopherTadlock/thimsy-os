@@ -16,7 +16,7 @@
 
 // Whether the speaker EQ runs on a stream (FEATURE-GAPS S-15; DECISIONS.md CU-EQ-3, CU-EQ-4).
 //
-// Android's rule, as DrasticRunner's AAudio sink applies it (aaApplyGammaEq) on top of
+// Android's rule, as an emulator's AAudio sink applies it on top of
 // GammaEqDsp.h's switches:
 //
 //     on = enable && (force || !speakerOnly || (speakerRouted && !headphones))

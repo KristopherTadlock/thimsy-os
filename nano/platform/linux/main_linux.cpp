@@ -30,13 +30,11 @@
 //                                                     runOverlayInstance() below. Its guards
 //                                                     (skip_nano, app_launched) are Android's: the
 //                                                     stage starts it only for a running game
-//   drastic-nano relaunch (auto_relaunch)             left out: the DS player is out of scope
 //   overlay_home stray-instance guard                 left out: no overlay, so no stray
 //   early DRM master grab on /dev/dri/card0           left out: no HWComposer to beat; readyToRun's
 //                                                     drmEarlySplash opens and takes the card itself
 //                                                     (gEarlyDrmFd stays -1, as on Qualcomm)
-//   firmwareBootSteps(): DraStic's patch, preload,    left out: nanoBootSequence(nullptr) (no DraStic,
-//   init and QR watcher; binder's thread pool         no binder)
+//   firmwareBootSteps(): binder's thread pool        left out: nanoBootSequence(nullptr) (no binder)
 //   IPCThreadState::joinThreadPool()                  NanoMenu::join(): on Android the process ends
 //                                                     in threadLoop's stopProcess(); here main
 //                                                     ends when the thread ends, once it has

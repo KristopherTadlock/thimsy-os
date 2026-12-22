@@ -50,7 +50,6 @@ namespace controlkeys {
 const Row kControlRows[] = {
     {"sys.gammaos.nano.dosleep", "1", Action::Session, "sleep", "0"},
     {"sys.gammaos.nano.dowake", "1", Action::Reset, "", "0"},
-    {"sys.gammaos.nano.park_restart", "1", Action::Session, "restart-nano", "0"},
     // Replaced by SEAM-SYS's fragment rows: the session requests perf:fixed-on and perf:fixed-off (S-4b).
     {"sys.gammaos.nano.fixedperf", "1", Action::Hook, "fixedperf-on", ""},
     {"sys.gammaos.nano.fixedperf", "0", Action::Hook, "fixedperf-off", ""},
@@ -58,8 +57,6 @@ const Row kControlRows[] = {
     {"service.bootanim.nano_retroarch", "1", Action::Launch, "", ""},
     {"sys.gammaos.nano.drm_active", "1", Action::FirstFrame, "", ""},
     {"sys.gammaos.ota.prestage", "1", Action::Refuse, "", ""},
-    {"sys.gammaos.drastic_nano.start", "1", Action::Refuse, "", ""},
-    {"sys.gammaos.drastic_nano.start", "2", Action::Refuse, "", ""},
     {"ctl.start", "", Action::Refuse, "", ""},
     {"ctl.stop", "", Action::Refuse, "", ""},
     {"ctl.restart", "", Action::Refuse, "", ""},

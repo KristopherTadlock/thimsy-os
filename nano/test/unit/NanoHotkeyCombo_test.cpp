@@ -26,7 +26,7 @@ njson::Value cases() {
     return doc;
 }
 
-// A step's key as a Linux code (what drastic-nano and Nano read).
+// A step's key as a Linux code (what Nano reads).
 int linuxOf(const std::string& key) {
     if (key == "start") return 315;
     if (key == "select") return 314;

@@ -24,6 +24,3 @@ This directory also holds parts under other licenses:
 
 - nanosvg/: NanoSVG by Mikko Mononen, under the zlib license (the notice at
   the top of nanosvg/nanosvg.h and nanosvg/nanosvgrast.h).
-
-- rcheevos/: rcheevos by RetroAchievements.org, under the MIT license
-  (rcheevos/LICENSE).

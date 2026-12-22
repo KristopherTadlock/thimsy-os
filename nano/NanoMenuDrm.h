@@ -182,7 +182,7 @@ extern bool sDrmVblankBroken;
 // behind render time but stay visually synchronized with each other.
 // Off by default -- adds 1 frame of input lag to the primary panel.
 extern bool sDrmFrameSync;
-// Low Latency Mode: when true, the drastic-nano AHB ring presents the previous
+// Low Latency Mode: when true, the AHB ring presents the previous
 // frame (age 1) instead of the frame-before-that (age 2), removing ~one refresh
 // (~16.7 ms) of input-to-photon latency at the cost of pipeline slack (the AHB
 // fence wait can block under heavy GPU load). Read live in the render loop's
@@ -190,7 +190,7 @@ extern bool sDrmFrameSync;
 // on the RG DS), so this is a pure latency-vs-throughput trade. Off by default.
 extern bool sDrmLowLatency;
 extern bool sDrmAfbcMode;
-extern bool sDrmAfbcClient;      // drastic-nano opts into the AFBC combined-buffer path before setupDisplay()
+extern bool sDrmAfbcClient;      // a combined-buffer client opts into the AFBC path before setupDisplay()
 extern int64_t sDrmLastVblankUs;
 extern uint32_t sDrmSeamRotCrtc;
 extern int sDrmSecondaryRotDeg;      // physical mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
@@ -205,7 +205,7 @@ void drmResolveTurnedTargets(int idx);
 // (getPhysicalDisplayOrientation): persist.gsf.rot.<displayId> (a DSI panel's
 // display id is its port) then persist.gsf.sec_rot for any non-primary port. On the
 // SF path SurfaceFlinger composes it under every projection; the DRM-direct path
-// has no SurfaceFlinger, so nano and drastic-nano apply it to that VOP port here.
+// has no SurfaceFlinger, so the DRM-direct renderer applies it to that VOP port here.
 int drmPanelMountRotationDeg(int port);
 extern uint32_t sDrmAfbcHalfH;
 extern int sPendingFlipEvents;
@@ -213,7 +213,6 @@ extern uint32_t sCrtcIds[kMaxCrtcTrack];
 extern int sCrtcPending[kMaxCrtcTrack];
 extern int sCrtcTrackCount;
 extern int sVsyncEnabled;
-extern bool sDrasticQrFastPath;
 extern float sDrmRotMat[4];
 
 // EGL extension function pointers
@@ -350,8 +349,8 @@ inline void drmFrameBegin() {
         // SurfaceFlinger path (force-SF, e.g. Unisoc/Spreadtrum): there is no AHB scanout
         // FBO to bind - render straight to the default framebuffer (the EGL window surface)
         // so drmFrameEnd's eglSwapBuffers presents it. Without this, callers that rely on
-        // drmFrameBegin to bind the present target (the quick-resume preview loops for both
-        // drastic and libretro, and the exit splash) would render into whatever FBO happened
+        // drmFrameBegin to bind the present target (the libretro quick-resume preview loop
+        // and the exit splash) would render into whatever FBO happened
         // to be bound and eglSwapBuffers would present an untouched (black) window.
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
@@ -384,7 +383,7 @@ void drmStop();
 // Build the logical->panel "install" transform that the XMB applies in
 // NanoMenu::initShaders(), derived purely from the DRM orientation + user
 // flip props (sDrmRotationDeg / sDrmFlipH / sDrmFlipV). Lets a caller that
-// never runs initShaders (the drastic single-panel composite) honor the
+// never runs initShaders honor the
 // exact same panel correction as the home menu instead of hard-coding one.
 // Column-major 2x2 NDC matrix written to out[4].
 void drmBuildInstallMatrix(float out[4], int degrees = -1);
@@ -415,7 +414,7 @@ void drmResumeRecommit();
 // wake so that cycle is not reported again.
 bool drmSuspendCycleDetected();
 void drmSuspendMarkSeen();
-// Parked home: take DRM master back after drastic-nano exited and rebuild the ring.
+// Parked home: take DRM master back after a child session exited and rebuild the ring.
 void drmRememberInstallMatrix();   // call before drmStop() when the home will park
 bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs);
 

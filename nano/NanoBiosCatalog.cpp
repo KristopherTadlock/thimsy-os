@@ -890,7 +890,6 @@ const char* slotAppName(int kind) {
         case SLOT_DOLPHIN_GC: return "Dolphin";
         case SLOT_FLYCAST: return "Flycast";
         case SLOT_DRASTIC: return "DraStic";
-        case SLOT_DRASTIC_NANO: return "built-in DS player";
         case SLOT_MUPEN: return "M64Plus FZ";
         case SLOT_PPSSPP_FONT: return "PPSSPP";
         case SLOT_SCUMMVM: return "ScummVM";
@@ -914,7 +913,6 @@ const char* slotWhere(int kind) {
         case SLOT_DOLPHIN_GC: return "Internal storage/Android/data/org.dolphinemu.dolphinemu/files/GC";
         case SLOT_FLYCAST: return "Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data)";
         case SLOT_DRASTIC: return "DraStic's system folder (by default its app folder, files/DraStic/system)";
-        case SLOT_DRASTIC_NANO: return "/data/system/drastic-nano/DraStic/system (Thimsy's built-in DS player)";
         case SLOT_MUPEN: return "Internal storage/Android/data/org.mupen64plusae.v3.fzurita/files (and its 64DD IPL setting)";
         case SLOT_PPSSPP_FONT: return "PPSSPP's memory stick/PSP/flash0/font";
         case SLOT_SCUMMVM: return "ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path)";
@@ -937,7 +935,6 @@ const char* slotWhereMoved(int kind) {
         case SLOT_DOLPHIN_GC: return "microSD card/emulator_config/dolphin/GC (the GC folder becomes a link to it)";
         case SLOT_FLYCAST: return "microSD card/emulator_config/flycast/data";
         case SLOT_DRASTIC: return "microSD card/emulator_config/drastic/system";
-        case SLOT_DRASTIC_NANO: return "unchanged";
         case SLOT_MUPEN: return "unchanged";
         case SLOT_PPSSPP_FONT: return "microSD card/emulator_config/ppsspp/PSP/flash0/font";
         case SLOT_SCUMMVM: return "unchanged";

@@ -40,18 +40,18 @@
     "system": 24
   },
   "android_tool_literals": {
-    "total": 76
+    "total": 75
   },
   "android_includes": {
-    "total": 105
+    "total": 103
   },
   "android_paths": {
     "/config": 12,
-    "/data": 351,
+    "/data": 341,
     "/mnt": 67,
-    "/sdcard": 33,
-    "/storage": 170,
-    "/system": 80
+    "/sdcard": 32,
+    "/storage": 168,
+    "/system": 79
   },
   "device_literals": {
     "baseparameter": 7,

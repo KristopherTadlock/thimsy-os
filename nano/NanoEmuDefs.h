@@ -138,7 +138,6 @@ struct Definition {
     std::string configHome;               // the emulator's own folder ({home})
     std::string configMain;               // its main settings file ({config})
     std::string gameList;                 // "scummvm_ini": its games are its settings file's list
-    std::map<std::string, std::string> folders;   // named folders ("data", "cheats") with their defaults
     std::vector<BiosTarget> bios;
     Devices devices;
     bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser

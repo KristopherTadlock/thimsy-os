@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The display Nano and drastic-nano draw on. Docked (the default): while a monitor is plugged in it
+// The display Nano draw on. Docked (the default): while a monitor is plugged in it
 // is Android's display 0 (layer stack 0) and the panel is switched off; unplugged, the panel is
 // display 0 again (LogicalDisplayMapper.gammaosArrangeLocked). So the target is the display showing
 // layer stack 0, except on a device with two panels, where persist.gammaos.nano.primary_display

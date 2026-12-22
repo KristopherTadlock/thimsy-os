@@ -380,7 +380,6 @@ public:
         in.showOverlay = propBool("sys.gammaos.nano.show_overlay");
         in.qsSummon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
         in.focus.fgPkg = GetProperty("sys.gammaos.gamepad.fg_pkg", "");
-        in.focus.drasticSession = propBool("sys.gammaos.drastic_nano.session");
         in.focus.coldBootHome = GetProperty("init.svc.gammaos-nano", "") == "running";
         in.focus.launchedPkg = GetProperty("sys.gammaos.nano.launched_pkg", "");
         in.romPath = launchedRom(&in.focus.romLaunch);
@@ -395,17 +394,11 @@ public:
                                             [](int pid) { return pid > 1 && kill(pid, 0) == 0; });
         in.focus.fgPkg = nanofocus::frontPkg(in.focus.fgPkg, in.fgPublished, in.appLaunched,
                                              GetProperty("sys.gammaos.nano.launch_app", ""));
-        if (in.focus.drasticSession) {
-            in.nativePid = atoi(GetProperty("init.svc_debug_pid.drastic-nano", "0").c_str());
-            if (in.nativePid <= 1 || kill(in.nativePid, 0) != 0) in.nativePid = 0;
-            if (in.romPath.empty()) in.romPath = GetProperty("sys.gammaos.nano.drastic_launch_rom", "");
-        }
         in.screenOn = !propBool("sys.gammaos.nano.screenoff");
         in.setupActive = propBool("sys.gammaos.nano.setup_active");
         in.forced = propBool("persist.gammaos.nano.rescue.always");
         in.overlayAlive = overlayAlive();
-        // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run (the DRM hand-off to
-        // drastic-nano clears overlay_ran).
+        // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run.
         in.overlayHome = (propBool("persist.gammaos.nano.overlay") || propBool("persist.gammaos.nano.overlay_home")) &&
                          propBool("sys.gammaos.nano.overlay_ran");
         {
@@ -472,7 +465,7 @@ private:
         return pid > 1 && kill(pid, 0) == 0;
     }
 
-    // This launch's ROM (the overlay's overlayLaunchedRomPath, without the DS player's).
+    // This launch's ROM (the overlay's overlayLaunchedRomPath).
     static std::string launchedRom(bool* romLaunch) {
         std::string r = GetProperty("sys.gammaos.nano.launch_game", "");
         if (r.empty()) r = GetProperty("sys.gammaos.nano.launch_rom", "");

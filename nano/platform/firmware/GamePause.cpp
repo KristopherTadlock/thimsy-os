@@ -23,8 +23,8 @@
 //                  (NanoAppSuspendClient) freezes the app as Android's cached-app freezer does, binder
 //                  first so calls into it fail fast rather than block their callers, then the cgroup v2
 //                  freezer; it pauses the app's playing audio players just before and starts them
-//                  again after the thaw (2b25591a). The drastic-nano session, which has no package,
-//                  is frozen here by its cgroup (else SIGSTOP), recorded first in the frozen marker so
+//                  again after the thaw (2b25591a). A native session, which has no package, is
+//                  frozen here by its cgroup (else SIGSTOP), recorded first in the frozen marker so
 //                  the overlay's start-up pass and its SIGTERM handler thaw it. A suspend with no
 //                  answer counts as held, so its resume still goes out; every request carries when it
 //                  was made, and the service carries out only the latest per package.
@@ -430,7 +430,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     }
 
     static std::string name(const Target& t) {
-        return t.native() ? "drastic-nano (pid " + std::to_string(t.pid) + ")" : t.pkg;
+        return t.native() ? "native game (pid " + std::to_string(t.pid) + ")" : t.pkg;
     }
 
     static void report(const Outcome& o) {
@@ -582,7 +582,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     // refusal is final.
     void close(const Target& t, int64_t madeNs) override {
         if (t.native()) {
-            // drastic-nano's own exit path tidies its session up when the process ends.
+            // A native session's own exit path tidies it up when the process ends.
             nanoappctl::freezeNative(t.pid, false);
             const bool ok = kill(t.pid, SIGKILL) == 0;
             unlink(kFrozenMarker);

@@ -104,10 +104,7 @@ SPLIT_DECISIONS: "OrderedDict[str, Tuple[str, str]]" = OrderedDict([
     ("NanoBootChime.cpp", ("firmware", "the boot chime plays through tinyalsa on the Android audio HAL's "
                                        "card; Linux boot sound is not v1's")),
     ("NanoBtStable.cpp", ("firmware", "a workaround for Android's Bluetooth stack (its services and settings)")),
-    ("NanoMenuDrasticPark.cpp", ("firmware", "parks drastic-nano, the DS player (not on Linux v1)")),
     ("LibretroRunner.cpp", ("firmware", "the in-process libretro runner, until plan Phase 5")),
-    ("DrasticGpu3d.cpp", ("firmware", "drastic-nano's GPU renderer (the DS player, not on Linux v1)")),
-    ("DrasticSettings.cpp", ("firmware", "drastic-nano's settings (the DS player, not on Linux v1)")),
     ("NanoAppSuspendClient.cpp", ("firmware", "thimsy_app_control's binder client: the firmware GamePause's "
                                               "appctl driver and nano-rescue call it; Linux pauses through "
                                               "the stage and the hook's gate (W34-1)")),
@@ -163,10 +160,9 @@ def split_decisions(tool_dir: str = TOOL_DIR) -> "OrderedDict[str, Tuple[str, st
 # Android-only headers G4 decided not to stub: {header: reason}. A [core] or [drm] file may not reach
 # one (the census then puts it in [firmware]); a header that is in neither table nor stubbed fails.
 NOT_STUBBED: Dict[str, str] = {
-    "aaudio/AAudio.h": "Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and "
-                       "drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ "
+    "aaudio/AAudio.h": "Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp); "
+                       "shared code plays through nanoplat::Audio (G7-audio; the GammaEQ "
                        "preview since MENU-A, CU-MENU-A-7)",
-    "jni.h": "the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's",
     "binder/ProcessState.h": "Android's entry point (main.cpp) starts the binder thread pool; Linux has "
                              "its own main",
 }

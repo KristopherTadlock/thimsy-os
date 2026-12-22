@@ -1007,13 +1007,13 @@ void NanoMenu::dockNoticeTick() {
     }
 }
 
-// Nano's home is in front: no game or app (app_launched), no DS session, no launch waiting (the home's
+// Nano's home is in front: no game or app (app_launched), no launch waiting (the home's
 // re-fire, or a launch the overlay queued), not the first-run setup or the boot screen. The overlay
 // only while it is raised as the home. A launch waiting gives the panel back at once, and the launch
 // then waits for the screens to be arranged again (dockArrangeWaiting).
 bool NanoMenu::dockNoticeHome() const {
     if (property_get_bool("sys.gammaos.nano.app_launched", false)) return false;
-    if (mDrasticParked.load(std::memory_order_relaxed) || mLaunchPending || !mLaunchQueued.pkg.empty()
+    if (mLaunchPending || !mLaunchQueued.pkg.empty()
         || mSetupWizardActive || mBootScreenActive)
         return false;
     return !mOverlayMode || (mOverlayShown && mOverlayWallpaper);

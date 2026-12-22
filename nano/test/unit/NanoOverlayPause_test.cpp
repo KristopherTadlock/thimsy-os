@@ -239,7 +239,7 @@ TEST(OverlayPauseRelease, EveryExitByItsFacts) {
         {"launch over an app", true, false, false, true, Release::kAbandonAfterGone},
         // Keep Running in Background or a foreground service, quit to the launcher: a plain resume.
         {"kept, quit to home", true, true, false, false, Release::kResume},
-        // The same app with another launched over it (or drastic-nano): resumed and waited for.
+        // The same app with another launched over it: resumed and waited for.
         {"kept, launch over it", true, true, false, true, Release::kResumeKept},
         // Kept running wins over an exit key: no key is sent to a game that stays.
         {"kept, with a key", true, true, true, true, Release::kResumeKept},
@@ -944,7 +944,7 @@ TEST(OverlayPauseWorker, ASuspendWithNoAnswerBeforeACloseDoesNotCount) {
 }
 
 TEST(OverlayPauseWorker, ANativeSessionIsFrozenByPidWhateverTheProfile) {
-    // drastic-nano has no package: only appctl (its cgroup) can hold it, and no profile is looked up.
+    // A native session has no package: only appctl (its cgroup) can hold it, and no profile is looked up.
     FakeDrivers d;
     d.choice = choiceFrom("lifecycle", "");
     PauseWorker w(d);
@@ -1109,7 +1109,7 @@ TEST(OverlayPauseWorker, TheClockAfterALetRunStartsItsActivityAndNeverAFreeze) {
 }
 
 TEST(OverlayPauseWorker, ANativeSessionLetRunIsNotFrozenAgain) {
-    // drastic-nano: the clock has no package to pause, and the menu's freeze is not taken again, so no
+    // A native session: the clock has no package to pause, and the menu's freeze is not taken again, so no
     // frozen marker is written while the heartbeat says nothing is frozen.
     FakeDrivers d;
     PauseWorker w(d);

@@ -75,7 +75,7 @@ class HoldTheGame(dual.Sections):
         # As swapResumeLater: armed under the mutex, its worker started after it (review52b round 2).
         self.assertIn("gen = swapResumeArmLocked(t);", pause)
         self.assertIn("if (later) swapResumeWait(t, gen);", pause)
-        # Not a drastic-nano session (its crash marker goes with the suspend; the DS player is refused a swap).
+        # Not a native session (its crash marker goes with the suspend).
         self.assertIn("!t.native() && nanoscreen::swapHeld(", pause)
         # A new suspend cancels a resume that is waiting.
         self.assertLess(pause.index("swapResumeCancelLocked(&t)"), pause.index("overlayGameHold(overlaypause::kReasonMenu, true);"))

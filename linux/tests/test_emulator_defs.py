@@ -192,7 +192,6 @@ class RulesTest(unittest.TestCase):
     def test_paths(self):
         for name, d in self.defs.items():
             paths = list(d.get("config", {}).values()) + list(d.get("cores", {}).values())
-            paths += list(d.get("folders", {}).values())
             for b in d.get("bios", []):
                 paths += [b["dir"]] + ([b["no_card_dir"]] if "no_card_dir" in b else [])
             for p in paths:

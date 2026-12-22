@@ -16,7 +16,7 @@
 
 // Nano's side of thimsy_app_control (PLAN.md section 1): the overlay and nano-rescue suspend, resume
 // and close the app with focus through system_server (com.android.server.am.ThimsyAppControlService),
-// which freezes it the way Android's cached-app freezer does (binder, then cgroup v2). A drastic-nano
+// which freezes it the way Android's cached-app freezer does (binder, then cgroup v2). A native
 // session has no package: it is frozen here directly, through its cgroup v2 freezer. Android only:
 // the firmware's GamePause (platform/firmware/GamePause.cpp, its `appctl` driver) and nano-rescue
 // call it; the Linux and host builds never compile it (nano/build/sources.txt [firmware], W34-1).
@@ -100,9 +100,9 @@ bool unfreezeBinder(int pid);
 // freeze.
 void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutMs = 120000);
 
-// A native process (drastic-nano): its cgroup v2 freezer (/sys/fs/cgroup/<path>/cgroup.freeze from
-// /proc/<pid>/cgroup), else SIGSTOP / SIGCONT. drastic-nano is a binder client only, so freezing it
-// cannot block anyone calling into it.
+// A native process: its cgroup v2 freezer (/sys/fs/cgroup/<path>/cgroup.freeze from
+// /proc/<pid>/cgroup), else SIGSTOP / SIGCONT. A native session is a binder client only, so freezing
+// it cannot block anyone calling into it.
 bool freezeNative(int pid, bool freeze);
 // The cgroup v2 path of pid ("/uid_0/pid_123"), empty when it has none. procRoot and the cgroup root
 // are parameters for the host tests.

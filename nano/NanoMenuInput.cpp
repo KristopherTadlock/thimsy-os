@@ -494,7 +494,7 @@ void NanoMenu::handleSelect() {
                 .romPath("")
                 .core(""));
         // Clear any stale Quick Resume priming: the user is launching a
-        // non-drastic/non-retroarch app, so a leftover qr_prepared=1 from an
+        // non-RetroArch app, so a leftover qr_prepared=1 from an
         // earlier game would otherwise auto-resume that game on the next
         // nano start instead of returning the user to Applications.
         property_set("persist.gammaos.nano.qr_prepared", "0");
@@ -1066,7 +1066,6 @@ void NanoMenu::idleSleepTick() {
     st.launchInFlight = mLaunchFadeStart != 0 || mOverlayLaunchPending || mShowLaunchBusy || mWaitForRelease;
     st.powerPress = mPowerPressTime != 0;
     st.setupWizard = mSetupWizardActive;
-    st.drasticParked = mDrasticParked.load(std::memory_order_relaxed);
     // Stay Awake While Charging (parity-13): outside power at most once a second (a sysfs read).
     if (mStayAwakeSetting.load() && nowMs - mExternalPowerReadMs >= 1000) {
         mExternalPowerReadMs = nowMs;

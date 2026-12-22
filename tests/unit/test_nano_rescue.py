@@ -53,7 +53,7 @@ NEW_STRINGS = (
     "Close Game", "Close App", "Close Game?", "Close App?",
     "%s will be closed. Anything you haven't saved will be lost.", "CPU Quick Menu",
     "Opens the simple Quick Menu, drawn without the graphics chip, every time. For testing the menu used when a "
-    "game locks up the graphics.", "DS game", "Quick Menu", "Resume", "Restart", "Power Off", "No", "Yes")
+    "game locks up the graphics.", "Game", "Quick Menu", "Resume", "Restart", "Power Off", "No", "Yes")
 LANGUAGES = ("ar", "da", "de", "el", "es", "fi", "fr", "he", "it", "ja", "ko", "nb", "nl", "pl", "pt", "ru", "sv",
              "th", "tr", "zh-cn", "zh-tw")
 
@@ -71,7 +71,7 @@ class Programs(util.TestCase):
         """Who has focus (section 2.0, D13): an app opened outside Nano too, never Nano's own menus."""
         self.expect_passed(self.run_program("focus"), "Focus.AnAppStartedOutsideNanosLauncherHasFocus",
                            "Focus.NanosMenusHaveFocusAtTheHomeEvenWithAStaleForegroundPackage",
-                           "Focus.ADrasticNanoSessionIsTheNativeGame", "Focus.SystemPackagesNeverHaveFocus")
+                           "Focus.ANativeSessionIsTheNativeGame", "Focus.SystemPackagesNeverHaveFocus")
 
     def test_no_app_left_is_no_app_in_front(self):
         """Test 47: after the last app exits nothing treats it as the app in front, and the overlay is
@@ -79,13 +79,13 @@ class Programs(util.TestCase):
         self.expect_passed(self.run_program("focus"), "Focus.FrontPkgFallsBackToTheLaunchOnlyBeforeFgPkgIsPublished",
                            "Focus.TheHomeIsNeverLoweredOntoNothing", "Focus.NoTaskLeftMeansNothingToReturnTo",
                            "Focus.AnAppThatLeftWhileTheMenuWasUpIsNotReturnedTo",
-                           "Focus.DrasticNanoAndThePspClockKeepTheirOwnLowering")
+                           "Focus.NativeSessionAndThePspClockKeepTheirOwnLowering")
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.AnAppThatIsNotRunningIsNotTheFocus",
                            "RescueE2E.TheOverlayUpAsTheHomeMeansNanosMenusHaveFocus",
                            "RescueE2E.OverAnAppResumeLowersTheSummonAndGivesThePadBack",
                            "RescueE2E.AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome",
                            "RescueE2E.AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus",
-                           "RescueE2E.ALiveDsSessionIsInFrontOfTheHomeTheHeartbeatShows",
+                           "RescueE2E.ALiveNativeSessionIsInFrontOfTheHomeTheHeartbeatShows",
                            "RescueE2E.AnAppThatDiesUnderTheMenuLeavesNanosHomeUp",
                            "RescueE2E.AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome",
                            "RescueE2E.WithTheOverlayAsTheHomeResumeOverALiveAppStillLowers")
@@ -349,7 +349,7 @@ class NoAppLeft(dual.Sections):
 
     def test_an_overlay_that_ends_leaves_no_home_behind(self):
         overlay = self.left(OVERLAY)
-        # The SIGTERM handler and the DRM hand-off to drastic-nano clear the heartbeat before _exit.
+        # The SIGTERM handler and the DRM hand-off to a native game clear the heartbeat before _exit.
         self.assertIn("if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) "
                       "nanorescue::writerGone(hb);", overlay)
         self.assertIn("                if (mHb) nanorescue::writerGone(mHb);\n                _exit(0);", overlay)

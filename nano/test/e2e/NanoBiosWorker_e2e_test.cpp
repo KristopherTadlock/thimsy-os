@@ -895,9 +895,8 @@ TEST_F(GcXboxE2e, XboxFilesWithoutADashboardSaySo) {
 
 // With no packages.list, the platform says which emulators are there (here RetroArch and DraStic, as
 // their definitions would); each goes to the folder the layout fixes, under /storage, and the
-// manifest to the layout's folder. Android's places get nothing: no app folder, no built-in DS
-// player's folder (its slot has no package, so it is never there on a platform layout), and no
-// Android manifest. Emulators the layout does not name are not installed, even when Android's
+// manifest to the layout's folder. Android's places get nothing: no app folder and no Android
+// manifest. Emulators the layout does not name are not installed, even when Android's
 // packages.list (left in the fixture) lists them.
 TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   const std::string linuxRa = "/storage/X/emulator_config/retroarch/system";
@@ -914,23 +913,18 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
   env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
 
-  // A PSX BIOS, the DS BIOS (the fixture's firmware.bin is a DS one), a GameCube IPL, and a file
-  // only the built-in DS player's slot takes.
-  const std::string psx = pattern(524288, 30), bios7 = pattern(16384, 31), bios9 = pattern(4096, 32),
-                    dsn = pattern(2048, 33);
+  // A PSX BIOS, the DS BIOS (the fixture's firmware.bin is a DS one) and a GameCube IPL.
+  const std::string psx = pattern(524288, 30), bios7 = pattern(16384, 31), bios9 = pattern(4096, 32);
   const std::string shaPsx = sha1Hex(psx.data(), psx.size()), sha7 = sha1Hex(bios7.data(), bios7.size()),
-                    sha9 = sha1Hex(bios9.data(), bios9.size()), shaDsn = sha1Hex(dsn.data(), dsn.size());
+                    sha9 = sha1Hex(bios9.data(), bios9.size());
   for (auto& f : catalog) {
     if (!strcmp(f.row, "psx") && !strcmp(f.name, "scph5501.bin")) f.sha1 = shaPsx.c_str();
     if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios7.bin")) f.sha1 = sha7.c_str();
     if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios9.bin")) f.sha1 = sha9.c_str();
   }
-  catalog.push_back(File{"nds", "dsn-test.bin", "", MATCH_SHA1, 2048, 0, shaDsn.c_str(), "", REC_ALL,
-                         {Slot{SLOT_DRASTIC_NANO, "", 0}}});
   put(folder + "/psx/scph5501.bin", psx);
   put(folder + "/ds/arm7.bin", bios7);
   put(folder + "/ds/arm9.bin", bios9);
-  put(folder + "/ds/dsn.bin", dsn);
   put(folder + "/gc/IPL.bin", iplImage(false, 34));
 
   const InstallProgress p = install();
@@ -944,15 +938,10 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   EXPECT_EQ(0, p.conflicts) << report;
 
   // Nothing in Android's places.
-  EXPECT_FALSE(exists(root + "/data/system/drastic-nano")) << report;
   EXPECT_FALSE(exists(raSystem)) << report;
   EXPECT_FALSE(exists(drastic)) << report;
   EXPECT_FALSE(exists(armsx2Bios + "/my-ps2.bin")) << report;
   EXPECT_FALSE(exists(root + kManifestPath)) << report;
-  std::vector<std::string> dsnCopies;
-  findNamed(root, "dsn-test.bin", &dsnCopies);
-  EXPECT_TRUE(dsnCopies.empty()) << report;
-
   // The emulators the layout does not name.
   EXPECT_TRUE(hasLine(p, "ARMSX2 not installed")) << report;
   EXPECT_TRUE(hasLine(p, "Dolphin not installed")) << report;
@@ -964,7 +953,6 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   njson::Value m;
   ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
   EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
-  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
 }
 
 TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {

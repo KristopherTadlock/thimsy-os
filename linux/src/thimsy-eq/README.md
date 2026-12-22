@@ -2,8 +2,7 @@
 
 Settings > EQ on Android runs GammaEQ: a parametric EQ, a crystalizer, a bass limiter, a mid
 protector and a stereo widener, tuned for the handheld's speaker. AudioFlinger runs the chain on
-its normal mixer, and DrasticRunner's AAudio sink runs the same chain itself
-(`nano/GammaEqDsp.h`). On Linux there is no AudioFlinger: thimsy-eq is the chain as an alsa-lib
+its normal mixer (`nano/GammaEqDsp.h` is the same chain for an emulator's own sink). On Linux there is no AudioFlinger: thimsy-eq is the chain as an alsa-lib
 plugin, `libasound_module_pcm_thimsyeq.so` ("type thimsyeq"), in "default" for every program the
 session starts (FEATURE-GAPS S-15; `docs/linux/DECISIONS.md` CU-EQ).
 
@@ -116,7 +115,7 @@ libtool gives alsa-plugins: alsa-lib's `SND_PCM_PLUGIN_SYMBOL` needs it in a sha
   plugin's added latency and CPU at 48 kHz; the speaker by ear against Android's on the same unit.
 - **Android's output:** the golden vectors come from a second working of the same chain, not from a
   capture of Android. Android's build may fuse multiply-adds (clang), so its samples may differ by
-  one step of rounding. A capture of DrasticRunner's sink on the Cube, with the same keys and the
+  one step of rounding. A capture of Android's output on the Cube, with the same keys and the
   same input, would settle it (TODO.md, EQ).
 - **armhf:** no 32-bit copy yet (`/usr/lib32/alsa-lib`, a guessed path). An armhf game gets
   `plain`.

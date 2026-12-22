@@ -48,7 +48,7 @@ TEST(SdSourceRoot, RefusesAnotherAppsFolders) {
   EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/Android/data/org.ppsspp.ppsspp/files", "com.armsx2"));
   EXPECT_EQ("", sdSourceRoot("/data/media/0/Android/obb/com.armsx2", "com.armsx2"));
   EXPECT_EQ("", sdSourceRoot("/data/media/0/Android/data", "com.armsx2"));
-  // The built-in DS player has no app folder of its own.
+  // No package named: another app's folder is refused.
   EXPECT_EQ("", sdSourceRoot("/data/data/com.dsemu.drastic/files", ""));
 }
 

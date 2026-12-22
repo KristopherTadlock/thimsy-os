@@ -563,7 +563,7 @@ void Router::tick(int64_t nowNs) {
 
 // Android's NanoTwoFingerTap posts nanoSummonQuickMenu (qs_summon and show_overlay) when nanoOverApp()
 // holds; here the summon goes the function button's way, so the leases, the tap's record and the
-// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no drastic-nano
+// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no native
 // session, no rescue) have no Linux counterpart: a game in front is the stage's or the session's pid.
 bool Router::twoFingerTap(int64_t nowNs) {
     now_ = nowNs;

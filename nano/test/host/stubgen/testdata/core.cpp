@@ -24,7 +24,7 @@ int main() {
     using namespace android;
     FakeMenu m;
     int bad = 0;
-    if (m.drasticParkEnabled()) bad |= 1;
+    if (m.removedFeatureEnabled()) bad |= 1;
     m.nsTick(16, "frame");
     if (m.mode() != FakeMenu::Mode::Off) bad |= 2;
     if (!m.label().empty()) bad |= 4;

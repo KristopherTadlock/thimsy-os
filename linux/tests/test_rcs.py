@@ -1011,7 +1011,6 @@ class TestS00Base(WorldCase):
             self.assertEqual(homes, {"/storage"}, f.name)
             home = (d.get("config") or {}).get("home", "")
             paths = [home, (d.get("config") or {}).get("main", "")]
-            paths += list((d.get("folders") or {}).values())
             for b in d.get("bios") or []:
                 paths += [b.get("dir", ""), b.get("no_card_dir", "")]
             for path in paths:

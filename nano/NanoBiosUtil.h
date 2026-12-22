@@ -58,9 +58,9 @@ bool admit(uint64_t* admitted, uint64_t n, uint64_t spare, uint64_t avail);
 // ---- ownership ----
 // Android/data/<pkg> (the slot's own app only): the app, group ext_data_rw. /data/data/<pkg> (the
 // slot's own app only): as that folder, then restorecon. Other shared storage: as the parent folder.
-// /data/system/drastic-nano (the built-in DS player): as the parent. A card (/mnt/media_rw): nothing.
+// A card (/mnt/media_rw): nothing.
 // Anything in another app's folders, and anywhere else: refused.
-enum { OWN_NONE = 0, OWN_APPEXT, OWN_APPDATA, OWN_SHARED, OWN_SYSTEM, OWN_REFUSED };
+enum { OWN_NONE = 0, OWN_APPEXT, OWN_APPDATA, OWN_SHARED, OWN_REFUSED };
 struct Owner { int kind = OWN_REFUSED; std::string pkg; };
 Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& root = std::string());   // c: a real path
 // Folders (taken under ownerFor's root) where a file or folder the worker makes keeps the owner and

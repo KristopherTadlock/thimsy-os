@@ -80,7 +80,7 @@ bool sDrmVblankBroken = false;
 bool sDrmFrameSync = true;
 bool sDrmLowLatency = false;
 bool sDrmAfbcMode = false;  /* rk356x + Low Latency: AFBC buffers + Cluster planes */
-bool sDrmAfbcClient = false; /* set by drastic-nano before its DRM setup: it renders both DS screens into the combined buffer */
+bool sDrmAfbcClient = false; /* set by a combined-buffer client before its DRM setup: it renders both panels into the combined buffer */
 uint32_t sDrmAfbcHalfH = 0; /* per-panel height; combined buffer is 2x this tall */
 static int64_t sDrmReadyUs = 0; /* frame ready-to-present instant, latency probe */
 int sPendingFlipEvents = 0;
@@ -250,7 +250,7 @@ static int sDrmPrevFenceFd = -1; // in-fence of the commit before that (the one 
 // frame N's fence and scanout are still pending. When the GPU is fast the
 // commit still lands on the very next vblank (age 0 unchanged); when the
 // GPU fence is slow (heavy scenes) the pipeline overlaps instead of every
-// flip slipping a whole vblank. Prop sys.gammaos.drastic_nano.defer_drain.
+// flip slipping a whole vblank. Prop sys.gammaos.nano.drm.defer_drain.
 // Adaptive: the deferral only engages while the GPU fence is measured to
 // complete slowly (heavy scenes); with a fast fence the immediate drain keeps
 // the sub-frame latency of light scenes (a permanent deferral there settled
@@ -270,7 +270,7 @@ static void drmDeferNoteUndoneOff(int64_t nowUs, int fastBase) {
 static bool drmDeferDrainOn() {
     static int sCount = 0;
     if ((sCount++ % 120) == 0)
-        sDrmDeferDrain = property_get_bool("sys.gammaos.drastic_nano.defer_drain", true);
+        sDrmDeferDrain = property_get_bool("sys.gammaos.nano.drm.defer_drain", true);
     return sDrmDeferDrain && sDrmAfbcMode && sDrmDeferActive;
 }
 static int64_t drmFenceDoneUs(int fd);
@@ -293,14 +293,14 @@ static void drmDeferDrainUpdate(int64_t enterUs, int64_t doneUs) {
         sDrmGpuFastFrames = 0;
         if (!sDrmDeferActive) {
             sDrmDeferActive = true;
-            drmDeferNoteUndoneOff(systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL, property_get_int32("sys.gammaos.drastic_nano.defer_drain_fast_frames", 120));
+            drmDeferNoteUndoneOff(systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL, property_get_int32("sys.gammaos.nano.drm.defer_drain_fast_frames", 120));
             ALOGW("NanoMenu DRM AFBC: deferred drain ON (pacer bypassed%s)", sDrmDeferFastNeed >= (1 << 30) ? ", pinned for the session" : "");
         }
         return;
     }
     if (doneUs <= 0 || enterUs <= 0 || sDrmLastVblankUs <= 0) return;
     const int64_t period = sDrmVblankPeriodUs > 0 ? sDrmVblankPeriodUs : 16667;
-    const int64_t marginUs = property_get_int32("sys.gammaos.drastic_nano.defer_drain_margin_us", 800);
+    const int64_t marginUs = property_get_int32("sys.gammaos.nano.drm.defer_drain_margin_us", 800);
     int64_t next = sDrmLastVblankUs;
     while (next <= enterUs) next += period;
     while (next - period > enterUs) next -= period;
@@ -314,7 +314,7 @@ static void drmDeferDrainUpdate(int64_t enterUs, int64_t doneUs) {
     // undone within a second doubles the clean-frame requirement for the next attempt, up to a
     // minute, so a scene that cannot hold the immediate drain stops paying for the retries.
     // (backoff state at file scope: sDrmDeferLastOffUs / sDrmDeferFastNeed, shared with the bypass path)
-    const int fastBase = property_get_int32("sys.gammaos.drastic_nano.defer_drain_fast_frames", 120);
+    const int fastBase = property_get_int32("sys.gammaos.nano.drm.defer_drain_fast_frames", 120);
     if (sDrmDeferFastNeed < fastBase) sDrmDeferFastNeed = fastBase;
     if (!sDrmDeferActive && sDrmGpuSlowFrames >= 2) {
         sDrmDeferActive = true;
@@ -337,7 +337,6 @@ uint32_t sCrtcIds[kMaxCrtcTrack] = {0};
 int sCrtcPending[kMaxCrtcTrack] = {0};
 int sCrtcTrackCount = 0;
 int sVsyncEnabled = -1;
-bool sDrasticQrFastPath = false;
 float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f}; // identity
 
 // EGL extension function pointers
@@ -514,7 +513,7 @@ static int64_t drmFenceDoneUs(int probeFd) {
 
 // Refresh rate of the first connected connector's preferred mode, from the
 // mode timings (clock / (htotal * vtotal)), before the DRM path is set up.
-// Used to lock drastic's frame pacing and audio rate to the panel. 0 if
+// Used to lock frame pacing and audio rate to the panel. 0 if
 // nothing is connected or the device cannot be opened.
 double drmProbePrimaryRefreshHz() {
     int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
@@ -1415,14 +1414,14 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
         char plat[PROPERTY_VALUE_MAX] = {};
         property_get("ro.board.platform", plat, "");
         bool isRk356x = (strcmp(plat, "rk356x") == 0);
-        // drastic-nano only (sDrmAfbcClient): it renders both DS screens into the
-        // one combined buffer. The nano home renders its two passes into separate
-        // primary/secondary buffers and must stay on the linear + Smart plane path
-        // (the combined buffer would leave its secondary pass unscanned and stretch
-        // the primary over both panels). Low Latency itself is still the persisted
-        // pref, read here because drastic-nano's prefs load after its DRM setup.
+        // Combined-buffer clients only (sDrmAfbcClient): such a client renders
+        // both panels into the one combined buffer. The nano home renders its
+        // two passes into separate primary/secondary buffers and must stay on
+        // the linear + Smart plane path (the combined buffer would leave its
+        // secondary pass unscanned and stretch the primary over both panels).
+        // Low Latency itself is the persisted pref, read here at setup time.
         bool ll = sDrmAfbcClient &&
-                  property_get_bool("persist.gammaos.drastic_nano.low_latency", false);
+                  property_get_bool("persist.gammaos.nano.drm.low_latency", false);
         sDrmAfbcMode = isRk356x && ll && (sDrmDisplays.size() == 2);
         // RG DS: the panel on VOP2 video port 1 (DSI-2, the physical top
         // screen) is driven with its gate scan starting at the hinge, which
@@ -1451,7 +1450,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
         sDrmSeamRotCrtc = 0;
         if (sDrmSecondaryRotDeg == 180 && sDrmVp1DisplayIdx >= 0)
             sDrmSeamRotCrtc = sDrmDisplays[sDrmVp1DisplayIdx].crtcId;
-        // nano home only (drastic-nano keys its own passes on sDrmSeamRotCrtc): the
+        // Nano home only (a combined-buffer client keys its own passes on sDrmSeamRotCrtc): the
         // ring whose panel is the turned one renders into a scratch FBO and is
         // resolved 180 degrees into its scanout AHB (drmResolveTurnedTargets), so
         // no matrix, flip or glyph path changes. Attached after the rings exist.
@@ -1465,7 +1464,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
                       turnedPort, sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
                       sDrmPrimaryTurned ? 1 : 0, sDrmSecondaryTurned ? 1 : 0);
         }
-        if (property_get_bool("sys.gammaos.drastic_nano.phase_probe", false))
+        if (property_get_bool("sys.gammaos.nano.drm.phase_probe", false))
             drmMeasureVblankPhase(sDrmFd);
         ALOGW("NanoMenu DRM: AFBC dual-screen mode %s (platform=%s low_latency=%d displays=%zu)",
               sDrmAfbcMode ? "ON" : "off", plat, ll, sDrmDisplays.size());
@@ -1482,7 +1481,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
     // synced at zero added latency is a SINGLE physical buffer scanned by both
     // Cluster planes (proven on device: two distinct buffers desync by ~1 frame
     // from a per-VP output-pipeline offset, one shared buffer does not). So the
-    // primary ring buffer holds BOTH DS screens stacked vertically (top screen
+    // primary ring buffer holds BOTH panels stacked vertically (top screen
     // in rows [0,H), bottom screen in rows [H,2H)); each Cluster plane crops its
     // half via SRC_Y. sDrmAfbcHalfH is one panel's height; the buffer is 2x tall.
     const uint32_t ringH = sDrmAfbcMode ? primaryH * 2 : primaryH;
@@ -1580,9 +1579,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
     // the flip to sDrmRotMat (multiply by [1,0,0,-1] on the left =
     // negate row-1 of the post-rotation matrix) and force the vertex
     // shader's matrix path on (sDrmGlRotation = true) even at 0
-    // install rotation. drastic gets the updated matrix via the
-    // setRotationMatrix call inside the QR loop, which runs after
-    // this setup completes.
+    // install rotation.
     // Turned panel: redirect every slot of that ring into the scratch FBO now that
     // the rings exist (the resolve copies it into the real AHB before each flip).
     for (int i = 0; i < AHB_RING_DEPTH; i++) {
@@ -1603,9 +1600,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
 
 // Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
 // computes from the DRM orientation + flip props, for callers that draw
-// DRM-direct but never construct a NanoMenu (the drastic single-panel
-// composite). Mirrors the rotation cases and flip composition in
-// NanoMenuShaders.cpp exactly: the rotated cases bake the GL y-up correction
+// DRM-direct but never construct a NanoMenu. Mirrors the rotation cases
+// and flip composition in NanoMenuShaders.cpp exactly: the rotated cases bake the GL y-up correction
 // into the matrix, the 0-degree case applies the same PRIME Y-flip that
 // drmSetupZeroCopy does, and the user flips negate row 0 (H) / row 1 (V).
 // Keep this in sync with initShaders() if those props' handling changes.
@@ -2157,7 +2153,7 @@ static int drmAtomicDualFlip(int fd, const uint32_t* fbs) {
 // BLOCKING call from a SCHED_FIFO helper, so the in-fence wait and the
 // programming of both CRTCs run in real-time context. With a nonblocking
 // commit that work runs on the kernel's normal-priority commit worker, which
-// drastic's real-time emulator threads preempt on heavy scenes: flips landed
+// real-time worker threads preempt on heavy scenes: flips landed
 // a vblank late with the fence long signalled, and the two panels latched
 // one vblank apart 6% of the time. The presenter hands the commit over and
 // keeps rendering; before its next commit it waits for the helper to be idle
@@ -2184,7 +2180,7 @@ static void drmFlipThreadMain() {
     sched_param sp = {}; sp.sched_priority = 80;
     if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0)
         ALOGW("NanoMenu DRM: flip thread SCHED_FIFO failed: %s", strerror(errno));
-    pthread_setname_np(pthread_self(), "dn-flip");
+    pthread_setname_np(pthread_self(), "drm-flip");
     for (;;) {
         FlipJob job;
         {
@@ -2206,7 +2202,7 @@ static void drmFlipThreadMain() {
             fenceWaitUs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - tf0;
         }
         {
-            const int64_t guardUs = property_get_int32("sys.gammaos.drastic_nano.flip_guard_us", 1000);
+            const int64_t guardUs = property_get_int32("sys.gammaos.nano.drm.flip_guard_us", 1000);
             const int64_t period = sDrmVblankPeriodUs > 0 ? sDrmVblankPeriodUs : 16667;
             const int64_t last = sDrmLastVblankUs;
             if (guardUs > 0 && last > 0) {
@@ -2236,7 +2232,7 @@ static void drmFlipThreadMain() {
         // the split the primary never waits for the secondary; a secondary still pending at
         // the next frame is skipped for that frame (bottom screen one frame stale).
         static int splitKnob = -1; static uint32_t knobPolls = 0;
-        if ((knobPolls++ & 63) == 0 || splitKnob < 0) splitKnob = property_get_int32("sys.gammaos.drastic_nano.flip_split", 0);
+        if ((knobPolls++ & 63) == 0 || splitKnob < 0) splitKnob = property_get_int32("sys.gammaos.nano.drm.flip_split", 0);
         bool secSkipped = false; int ret = 0; int err = 0;
         int secIdx = -1, primIdx = -1;
         if (job.no == 2) { for (int i = 0; i < 2; i++) { if (job.objPrimary[i]) primIdx = i; else secIdx = i; } }
@@ -2307,7 +2303,7 @@ static void drmFlipThreadWaitIdle() {
 }
 static bool drmFlipThreadOn() {
     static int sCount = 0; static bool sOn = true;
-    if ((sCount++ % 120) == 0) sOn = property_get_bool("sys.gammaos.drastic_nano.flip_thread", true);
+    if ((sCount++ % 120) == 0) sOn = property_get_bool("sys.gammaos.nano.drm.flip_thread", true);
     return sOn;
 }
 bool drmFlipThreadBusy() { std::lock_guard<std::mutex> lk(sFlipMu); return sFlipBusy; }
@@ -2333,7 +2329,7 @@ static int drmAtomicDualFlipCluster(int fd, const uint32_t* fbs, int inFenceFd) 
     // shows the DS TOP screen) crops rows [0,H); the secondary crops [H,2H).
     // A prop can swap it if the panels come out with the wrong half.
     bool regionSwap = property_get_bool(
-            "sys.gammaos.drastic_nano.afbc_region_swap", false);
+            "sys.gammaos.nano.drm.afbc_region_swap", false);
     for (size_t i = 0; i < n; i++) {
         DrmDisplay& d = sDrmDisplays[i];
         uint32_t w = d.w, h = d.h;
@@ -2346,7 +2342,7 @@ static int drmAtomicDualFlipCluster(int fd, const uint32_t* fbs, int inFenceFd) 
         // then looks synced the offset is content-per-region (render race /
         // per-half frame mismatch); if it STILL desyncs it is a hardware per-VP
         // output offset (only fixable by delaying the lead panel or in-kernel).
-        if (property_get_bool("sys.gammaos.drastic_nano.afbc_both_top", false))
+        if (property_get_bool("sys.gammaos.nano.drm.afbc_both_top", false))
             srcY = 0u;
         objs[no] = d.clPlaneId; size_t start = np;
         objPrimary[no] = ((int)i == sDrmPrimaryIdx); objSlot[no] = drmCrtcSlot(d.crtcId);
@@ -2546,7 +2542,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
     // drmDrainPageFlipEvents. The caps re-arm every time the prop is switched off and on again
     // so a session can be sampled more than once.
     static bool sPairLogOn = false;
-    const bool pairLogNow = property_get_bool("sys.gammaos.drastic_nano.flip_pair_log", false);
+    const bool pairLogNow = property_get_bool("sys.gammaos.nano.drm.flip_pair_log", false);
     if (pairLogNow && !sPairLogOn) { sPresLogCount = 0; sPairLogCount = 0; }
     sPairLogOn = pairLogNow;
     sPairLogOnFlipThread.store(pairLogNow, std::memory_order_relaxed);
@@ -2592,7 +2588,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
         const bool kernelFence = sDrmAfbcMode && primeActive &&
                 sDrmDisplays.size() == 2 &&
                 sDrmDisplays[0].clInFenceProp && sDrmDisplays[1].clInFenceProp &&
-                property_get_bool("sys.gammaos.drastic_nano.afbc_in_fence", true);
+                property_get_bool("sys.gammaos.nano.drm.afbc_in_fence", true);
         if (kernelFence) {
             // AFBC path: pass the slot's fence to the atomic commit as the
             // planes' IN_FENCE_FD; no userspace wait.
@@ -2604,7 +2600,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
                 // helper thread gives the instant the GPU finished this
                 // slot, which against the flip event gives the margin the
                 // adaptive pacing lead is leaving before the vblank.
-                if (property_get_bool("sys.gammaos.drastic_nano.gpu_done_log", false)) {
+                if (property_get_bool("sys.gammaos.nano.drm.gpu_done_log", false)) {
                     const int pfd = dup(primaryFenceFd);
                     const uint64_t ud = sDrmCommitSeq;
                     if (pfd >= 0) std::thread([pfd, ud] {
@@ -2731,7 +2727,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
         // very latency we are removing). Only the legacy Smart atomic path uses
         // the sec_delay compensation (default 1).
         int secDelay = sDrmAfbcMode ? 0 : property_get_int32(
-                "sys.gammaos.drastic_nano.sec_delay", 1);
+                "sys.gammaos.nano.drm.sec_delay", 1);
         if (secDelay < 0) secDelay = 0;
         if (secDelay >= AHB_RING_DEPTH) secDelay = AHB_RING_DEPTH - 1;
         int secIdx = (idx - secDelay + 2 * AHB_RING_DEPTH) % AHB_RING_DEPTH;
@@ -2745,7 +2741,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
         // OUTPUT-pipeline offset (still desyncs with one shared buffer) apart
         // from a per-buffer latch race (syncs with one shared buffer).
         bool sharedFb = property_get_bool(
-                "sys.gammaos.drastic_nano.shared_fb", false);
+                "sys.gammaos.nano.drm.shared_fb", false);
         uint32_t fbs[2] = {0, 0};
         for (size_t i = 0; i < 2; i++) {
             bool isPrim = ((int)i == sDrmPrimaryIdx);
@@ -2813,7 +2809,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
     // time and tends to latch its flip one vblank earlier. Submitting
     // secondaries FIRST puts the worst-case phase lag on the primary
     // instead of the top screen, which is where users actually notice
-    // motion (HUD / gameplay) on drastic-nano.
+    // motion (HUD / gameplay).
     //
     // A failure on one display does not prevent the others from
     // presenting; both flips are non-blocking ioctls.
@@ -3108,13 +3104,13 @@ void drmDrainPageFlipEvents() {
     // Async-secondary pacing (perf loop, opt-in, default OFF): on dual-DSI the
     // secondary CRTC's vblank is phase-offset and its flip lands ~18 ms late every
     // frame, gating this blocking drain to ~2 vblanks (~28 ms -> ~50 fps). When
-    // sys.gammaos.drastic_nano.async_secondary_flip is set we return as soon as the
+    // sys.gammaos.nano.drm.async_secondary_flip is set we return as soon as the
     // PRIMARY CRTC's flip has landed and let the secondary complete asynchronously
     // (the submit side at ~L1426 skips a CRTC that is still pending, so no EBUSY;
     // the secondary just holds its previous frame until its own vblank arrives).
     const bool asyncSec =
             (sDrmDisplays.size() > 1) &&
-            property_get_bool("sys.gammaos.drastic_nano.async_secondary_flip", false);
+            property_get_bool("sys.gammaos.nano.drm.async_secondary_flip", false);
     int primSlot = -1;
     if (asyncSec && sDrmPrimaryIdx >= 0 &&
         (size_t)sDrmPrimaryIdx < sDrmDisplays.size()) {
@@ -3207,7 +3203,7 @@ void drmDrainPageFlipEvents() {
                         }
                         sDrmLastVblankUs = (int64_t)vb->tv_sec * 1000000LL + vb->tv_usec;
                     if (property_get_bool(
-                                "sys.gammaos.drastic_nano.flip_pair_log", false)) {
+                                "sys.gammaos.nano.drm.flip_pair_log", false)) {
                         int& sPairLog = sPairLogCount;
                         if (sPairLog < 3000) {
                             ALOGW("FLIPP ud=%llu crtc=%u seq=%u tv=%lld",
@@ -3234,7 +3230,7 @@ void drmDrainPageFlipEvents() {
                     // commit. Prop-gated, logged once per second.
                     if (slot >= 0 && slot < 4 &&
                         property_get_bool(
-                                "sys.gammaos.drastic_nano.phase_log", false)) {
+                                "sys.gammaos.nano.drm.phase_log", false)) {
                         static int64_t sLastVblUs[4] = {0, 0, 0, 0};
                         static uint32_t sVblCrtc[4] = {0, 0, 0, 0};
                         static uint32_t sVblSeq[4] = {0, 0, 0, 0};
@@ -3520,11 +3516,11 @@ void drmStop() {
     }
 }
 
-// Take the panel back for a home that PARKED in-process while drastic-nano ran
-// the session (NanoMenu::drasticParkSession). drmStop() dropped master, freed
-// the AHB ring and closed the fd; drastic-nano has since exited and released
-// its own master. Re-open card0 and become master (retrying while the old
-// master's fd is still being reaped), re-enumerate the CRTCs with the splash
+// Take the panel back for a home that PARKED in-process while a child
+// session ran. drmStop() dropped master, freed the AHB ring and closed the
+// fd; the child has since exited and released its own master. Re-open card0
+// and become master (retrying while the old master's fd is still being
+// reaped), re-enumerate the CRTCs with the splash
 // modeset, rebuild the zero-copy ring on the SAME EGL context, and put back
 // the install matrix drmStop() reset. Returns false when the panel could not
 // be reclaimed; the caller then falls back to a fresh home process.
@@ -3571,7 +3567,7 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
     sDrmYFlipForPrime = yFlip;
     drmEarlySplash(fd);
     if (!sDrmActive) {
-        ALOGE("NanoMenu DRM: re-splash found no displays after the drastic session");
+        ALOGE("NanoMenu DRM: re-splash found no displays after the child session");
         return false;
     }
     drmSetupZeroCopy(eglDpy);
@@ -3612,8 +3608,7 @@ bool drmReacquireForHome(EGLDisplay eglDpy, int timeoutMs) {
 //     (PRIME ring slot 0, or the dumb buffer on the legacy blit path),
 //     with the atomic ALLOW_MODESET fallback for SDE-class drivers.
 //
-// Compiled into both gammaos-nano and drastic-nano (shared filegroup); each
-// process recommits its own master after its own sleep block.
+// Each process recommits its own master after its own sleep block.
 static long drmReadSuspendCount() {
     FILE* f = fopen("/sys/power/suspend_stats/success", "r");
     if (!f) return -1;

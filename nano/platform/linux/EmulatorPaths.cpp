@@ -17,8 +17,7 @@
 // Linux's EmulatorPaths (nano/platform/seams/EmulatorPaths.h, CU-EMU-DEFS): every answer from the
 // emulator definitions (Emulators.h emulatorDefinitions(), loaded once per process) and the Linux
 // layout (LIBRARY-FORMAT.md 4.15 to 4.19). Nothing here names an emulator's folder: the definitions
-// do. The two names it keeps are the rows' own: the DraStic rows are DraStic's (its Android package
-// com.dsemu.drastic, which its definition lists), and the BIOS slots are the installer's.
+// do. The names it keeps are the BIOS slots', which are the installer's.
 
 #define LOG_TAG "ThimsyEmulatorPaths"
 
@@ -53,11 +52,6 @@ namespace emudefs = android::nanoemudefs;
 const char kBiosManifestDir[] = "/storage/.config/thimsy/nano_bios";
 
 namespace {
-
-// DraStic's Android package: the DraStic rows are about it, on both platforms.
-constexpr const char* kDrasticPackage = "com.dsemu.drastic";
-// Where DraStic keeps its files when its definition names no data folder (ROCKNIX's layout).
-constexpr const char* kDrasticFallbackDir = "/storage/.config/drastic";
 
 // tmpl with {card} and {home} filled; "" when it needs the card and none is in use.
 std::string fill(const std::string& tmpl, const std::string& card, const std::string& home) {
@@ -298,12 +292,6 @@ std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs,
     return home + (state ? "/states" : "/saves");
 }
 
-bool drasticFolderRowsFor(const std::vector<emudefs::Definition>& defs, const emudefs::DeviceFacts& facts,
-                          const std::string& root) {
-    const emudefs::Definition* d = runnableDefinition(defs, kDrasticPackage, facts, root);
-    return d && d->origin == emudefs::Origin::Image;
-}
-
 }  // namespace nanolinux
 
 namespace nanoseam {
@@ -312,33 +300,9 @@ namespace emudefs = android::nanoemudefs;
 
 namespace {
 
-std::string prop(const char* key) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(key, v, "");
-    return v;
-}
-
 const std::vector<emudefs::Definition>& defs() { return nanolinux::emulatorDefinitions().defs; }
 
-const emudefs::Definition* drastic() {
-    return nanolinux::runnableDefinition(defs(), nanolinux::kDrasticPackage, nanolinux::deviceFacts());
-}
-
-std::string folderOf(const emudefs::Definition* d, const char* name) {
-    if (!d) return std::string();
-    auto it = d->folders.find(name);
-    return it == d->folders.end() ? std::string() : it->second;
-}
-
 }  // namespace
-
-const char kDrasticDataFolderDesc[] =
-    "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any "
-    "folder on the card, removable media or a network share and DS games will read and write there. Existing files "
-    "are not moved. Applies to the next game launch. Pick Use Default Folder to reset.";
-const char kDrasticCheatsFolderDesc[] =
-    "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder "
-    "inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.";
 
 bool scummvmListsGames(const std::string& package) {
     const emudefs::Definition* d = emudefs::byPackage(defs(), package);
@@ -352,26 +316,6 @@ std::string scummvmIniPath(const std::string& package) {
 
 bool scummvmGone(const std::string& package) {
     return nanolinux::runnableDefinition(defs(), package, nanolinux::deviceFacts()) == nullptr;
-}
-
-bool drasticFolderRows() { return nanolinux::drasticFolderRowsFor(defs(), nanolinux::deviceFacts()); }
-
-std::string drasticDataDir() {
-    const std::string v = prop("persist.gammaos.drastic.data_dir");
-    if (!v.empty() && v[0] == '/') return v;
-    const std::string d = folderOf(drastic(), "data");
-    return d.empty() ? std::string(nanolinux::kDrasticFallbackDir) : d;
-}
-
-std::string drasticCheatsDir() {
-    const std::string v = prop("persist.gammaos.drastic.cheats_dir");
-    if (!v.empty() && v[0] == '/') return v;
-    // The default follows a chosen data folder, as on Android ("the cheats folder inside the DraStic
-    // data folder"); the definition's own cheats folder is the default of its default data folder.
-    const std::string data = prop("persist.gammaos.drastic.data_dir");
-    if (!data.empty() && data[0] == '/') return data + "/cheats";
-    const std::string c = folderOf(drastic(), "cheats");
-    return c.empty() ? drasticDataDir() + "/cheats" : c;
 }
 
 std::string contentExtensions(const std::string& coreSo, const std::string& package) {

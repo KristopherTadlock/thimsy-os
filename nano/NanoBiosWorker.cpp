@@ -56,7 +56,6 @@ namespace {
 const char kRaDefSystem[] = "/storage/emulated/0/RetroArch/system";
 const char kArmsx2Bios[] = "/data/media/0/Android/data/com.armsx2/files/bios";
 const char kDolphinGc[] = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/GC";
-const char kDrasticNanoSys[] = "/data/system/drastic-nano/DraStic/system";
 const char kMupenFiles[] = "/data/media/0/Android/data/org.mupen64plusae.v3.fzurita/files";
 const char kHakuxConsole[] = "/data/data/com.rfandango.haku_x/files/console";
 // hakuX's emulated hard disk is folders (HddStore.root = files/native/hdd, XboxHdd.folder: Partition<n>);
@@ -296,8 +295,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     Packages pk;
     if (!L.packagesList.empty()) pk.load(R + L.packagesList);
     // Whether a slot's emulator is on this device: Android's packages.list, else the platform's answer
-    // (Linux: the emulator definitions), none when it gives none. A slot with no package (the built-in
-    // DS player's) is Android's own and never there on a platform layout (CU-EMU-DEFS-6).
+    // (Linux: the emulator definitions), none when it gives none.
     auto isInstalled = [&](const std::string& pkg) {
         if (!L.packagesList.empty()) return pk.installed(pkg);
         return !pkg.empty() && L.installed && L.installed(pkg);
@@ -748,7 +746,6 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 if (!d.empty()) b = at(d) + "/system";
                 break;
             }
-            case SLOT_DRASTIC_NANO: b = P(kDrasticNanoSys); break;
             case SLOT_MUPEN: b = P(kMupenFiles); break;
             case SLOT_PPSSPP_FONT: {
                 if (!(b = fixedDir("ppsspp_font")).empty()) break;
@@ -803,7 +800,6 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 && (under(c, media)
                     || (under(c, card) && vol != std::string::npos && isDir(c.substr(0, vol)))
                     || (!pkg.empty() && under(c, R + "/data/data/" + pkg))
-                    || (kind == SLOT_DRASTIC_NANO && under(c, R + "/data/system/drastic-nano"))
                     || std::any_of(L.allowedRoots.begin(), L.allowedRoots.end(),
                                    [&](const std::string& a) { return !a.empty() && under(c, R + a); }));
             // ... and never another app's Android/data or Android/obb folder

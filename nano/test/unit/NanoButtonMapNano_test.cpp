@@ -1,4 +1,4 @@
-// The button map's pure pieces Nano, PhoneWindowManager and drastic-nano feed (button_map_overlay_plan.md
+// The button map's pure pieces Nano and PhoneWindowManager feed (button_map_overlay_plan.md
 // phases 3-5): the handheld's pad table, the chord button per device (the same cases as
 // ThimsyDeviceKeys.buttonMapKeycode), the "no two hotkeys share a button" rule with the Button Map row,
 // the migration, the context from what has focus in the menus and from what runs over the overlay,
@@ -176,7 +176,7 @@ TEST(ButtonMapPads, ChordKeycodeSameCasesAsPhoneWindowManager) {
     }
 }
 
-TEST(ButtonMapPads, ChordEvdevForNanoAndDrasticNano) {
+TEST(ButtonMapPads, ChordEvdevForNano) {
     // Nano reads the built-in pad's raw codes: the bottom button is 305 (BTN_EAST, Back in Nano).
     EXPECT_EQ(305, buttonMapEvdev("FACE_SOUTH", padModelFor(dev(0x484b, 0x1101), specs(), gamepad(false))));
     EXPECT_EQ(304, buttonMapEvdev("FACE_EAST", padModelFor(dev(0x484b, 0x1101), specs(), gamepad(false))));

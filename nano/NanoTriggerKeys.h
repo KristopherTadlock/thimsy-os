@@ -1,7 +1,7 @@
 // The L2/R2 press made from an analog trigger (xbox_triggers_plan.md step 2). gammapad's virtual pad
 // ("Xbox Wireless Controller") reports its triggers only as the axes ABS_BRAKE/ABS_GAS, as a real Xbox
 // pad does, with no BTN_TL2/BTN_TR2 (persist.gammaos.gamepad.digital_triggers 0, the default). Nano's
-// menus, its Quick Resume runner and drastic-nano act on a BTN_TL2/BTN_TR2 press, so each of their
+// menus and its Quick Resume runner act on a BTN_TL2/BTN_TR2 press, so each of their
 // evdev readers takes its events through readEvent here: a trigger pulled to half way gives a
 // BTN_TL2/BTN_TR2 press, let go below 37.5% its release, right after the axis event and before the
 // frame's SYN_REPORT. Every existing BTN_TL2/BTN_TR2 case then works unchanged.
@@ -19,7 +19,7 @@
 //
 // No Android calls (only <linux/input.h>, ioctl and read): Android's Nano and the Linux build (nanoplat)
 // can share it. Work happens only on trigger axis events (no per-frame cost). Each fd is read by one
-// thread at a time (Nano's render thread; drastic-nano's render loop and fast input thread open their
+// thread at a time (Nano's render thread; a native game's render loop and fast input thread open their
 // own fds).
 #pragma once
 

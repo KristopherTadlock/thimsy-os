@@ -16,7 +16,7 @@
 
 // The ButtonMapPaths seam (CU-BMAP; nano/platform/seams/README.md): where the button map's readers
 // (NanoButtonMapReaders.cpp) find each emulator's files on this platform, and in which input space
-// the emulators store their binds. The readers are shared with drastic-nano and the host tests, so
+// the emulators store their binds. The readers are shared with the host tests, so
 // they take the answer as data (bmap::ReaderPaths in NanoButtonMap.h); NanoMenuButtonMap.cpp asks
 // this seam for it each time the map opens.
 #pragma once

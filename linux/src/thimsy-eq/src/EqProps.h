@@ -33,7 +33,7 @@ namespace thimsyeq {
 
 // Every key the EQ reads, by name (EqProps.cpp): the 51 persist keys of the chain's parameters and
 // switches (persist.sys.gammaeq.*, persist.sys.spk.*: the names Android's AudioFlinger and
-// DrasticRunner's sink read through nano/GammaEqDsp.h), then the session's two audio keys (the card
+// an emulator's sink read through nano/GammaEqDsp.h), then the session's two audio keys (the card
 // and the headphone jack). EqWatch follows exactly these, so a key GammaEqDsp.h starts reading must
 // join the list (tests/test_golden.py checks it).
 extern const char* const kEqKeys[];

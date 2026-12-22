@@ -68,7 +68,7 @@ struct OverlayHeartbeat {
     std::atomic<uint64_t> progressSeq;   // render-loop iterations
     std::atomic<uint64_t> gpuOpStartNs;  // CLOCK_MONOTONIC when the current GPU section began, 0 when none
     std::atomic<uint64_t> lastFrameNs;   // when the last frame was queued
-    std::atomic<int32_t> nativeFrozenPid;  // a drastic-nano pid the overlay froze (0: none), for a thaw if it dies
+    std::atomic<int32_t> nativeFrozenPid;  // a native pid the overlay froze (0: none), for a thaw if it dies
     std::atomic<uint32_t> summonSeq;     // raises the overlay took
     std::atomic<uint64_t> displayChangeNs;  // CLOCK_MONOTONIC of the last display-change mark, 0 when none
 };
@@ -139,7 +139,7 @@ inline void setFlag(OverlayHeartbeat* hb, uint32_t flag, bool on) {
     if (on) hb->flags.fetch_or(flag, std::memory_order_relaxed);
     else hb->flags.fetch_and(~flag, std::memory_order_relaxed);
 }
-// The overlay ends without a hide (the DRM hand-off to drastic-nano, a stop): nothing up, nothing in
+// The overlay ends without a hide (a DRM hand-off, a stop): nothing up, nothing in
 // flight. Lock-free stores only, so a signal handler may call it. A kill or a crash writes nothing,
 // which is why the reader checks the pid too.
 inline void writerGone(OverlayHeartbeat* hb) {

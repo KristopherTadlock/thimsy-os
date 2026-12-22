@@ -417,7 +417,7 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
         int c = b.gammapadLinux >= 0 ? b.gammapadLinux : b.evdev;
         if (c < 0) continue;
         // gammapad gives the built-in (Nintendo-layout) pad's face buttons by position, and ABXY Swap
-        // swaps them back; Nano and drastic-nano undo both as they read them (NanoAbxy.h).
+        // swaps them back; Nano undoes both as it reads them (NanoAbxy.h).
         if (!gp.swap) c = swapAbxy(c);
         c = remapCode(gp.remap, c);
         addSend(&m, Input::evKey(gp.swap ? c : swapAbxy(c)), b.phys);
@@ -443,8 +443,8 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
             if (evdev >= 0) addSend(&m, Input::evAbs(evdev, dir), p);
         }
     }
-    // A trigger with an axis and no key: Nano and drastic-nano press BTN_TL2 / BTN_TR2 from the axis
-    // (NanoTriggerKeys.h), so in their space the trigger still sends the key.
+    // A trigger with an axis and no key: Nano presses BTN_TL2 / BTN_TR2 from the axis
+    // (NanoTriggerKeys.h), so in its space the trigger still sends the key.
     for (const auto& t : {std::make_pair(Phys::L2, (int)BTN_TL2), std::make_pair(Phys::R2, (int)BTN_TR2)}) {
         if (m.input(t.first, Input::kEvKey).kind == Input::kEvKey) continue;
         if (m.input(t.first, Input::kEvAbs).kind == Input::kEvAbs) addSend(&m, Input::evKey(t.second), t.first);
@@ -768,7 +768,7 @@ std::string defaultSystemFor(const std::string& emulator) {
     static const std::pair<const char*, const char*> kFirst[] = {
         {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
         {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
-        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
+        {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
         {"portmaster", "ports"},
         {"yabasanshiro2", "saturn"},
     };
@@ -780,7 +780,6 @@ namespace {
 
 std::string emulatorForPackage(const std::vector<ProfileRef>& profiles, const std::string& pkg) {
     if (pkg.empty()) return std::string();
-    if (pkg == "com.gammaos.drasticsf") return "drastic-nano";   // drastic-nano's host activity
     for (const auto& p : profiles) {
         if (p.id == "fallback") continue;
         for (const auto& e : p.packages)
@@ -842,7 +841,6 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         } else {
             c.emulator = emulatorForPackage(in.profiles, in.launchPkg);
             c.package = in.launchPkg;
-            if (in.drasticNano && (c.emulator == "drastic" || in.launchPkg == "com.dsemu.drastic")) c.emulator = "drastic-nano";
         }
         // An app with no profile (an emulator catalogue player Thimsy doesn't ship) still plays a
         // console the catalogue draws.
@@ -910,11 +908,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
     // Nano's launch record is this app's only when Nano launched it (or another package of the same
-    // emulator: DraStic's host); an app started outside Nano after a Nano launch of another game
-    // would get that game's console and ROM.
-    std::string launched = emulatorForPackage(in.profiles, in.launchApp);
-    if (launched == "drastic-nano") launched = "drastic";
-    if (in.fgPkg != in.launchApp && launched != (c.emulator == "drastic-nano" ? "drastic" : c.emulator)) {
+    // emulator); an app started outside Nano after a Nano launch of another game would get that
+    // game's console and ROM.
+    const std::string launched = emulatorForPackage(in.profiles, in.launchApp);
+    if (in.fgPkg != in.launchApp && launched != c.emulator) {
         c.systemId = defaultSystemFor(c.emulator);
         c.gameUnknown = true;
         return c;
@@ -1452,7 +1449,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
     return rows;
 }
 
-// ---- what Nano, PhoneWindowManager and drastic-nano feed in ----
+// ---- what Nano and PhoneWindowManager feed in ----
 
 std::vector<PadSpec> padSpecsFromJson(const std::string& json) {
     std::vector<PadSpec> out;
@@ -1803,7 +1800,7 @@ const std::vector<const char*>& uiStrings() {
         "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
         "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
-        "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
+        "RetroPad layout (core not in the table)",
         "Settings file not readable by WatermelonDS, defaults shown",
         "Settings file not readable by YabaSanshiro 2, defaults shown", "3D pad mode not shown", "Left stick: %s mode",
         "Flycast's defaults for this pad", "This game may use its own mapping",

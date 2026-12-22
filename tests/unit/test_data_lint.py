@@ -381,8 +381,7 @@ class Assets(util.TestCase):
             with open(path) as f:
                 profile = json.load(f)
             packages[profile["id"]] = profile.get("packages", [])
-        # drastic-nano is Nano's own player: the drastic profile's packages lead to it.
-        for e in sorted(emulators - {"drastic-nano"}):
+        for e in sorted(emulators):
             self.assertTrue(packages.get(e), e)
 
     def test_button_map_covers_every_nano_system(self):

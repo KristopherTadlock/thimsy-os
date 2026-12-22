@@ -1,4 +1,4 @@
-// GammaEQ processing for the drastic-nano AAudio sink.
+// GammaEQ processing for an emulator's AAudio sink.
 //
 // The chain below is a verbatim copy of the GammaEQ modules in
 // frameworks/av/services/audioflinger/Threads.cpp (speaker PEQ, low band protector, mid

@@ -7,10 +7,10 @@
 //
 // The rules are Nano's own, shared with Android (OA-73), not copied here:
 //   - the function button's tap and hold: nano/NanoDeviceKeysRules.h (devkeys::functionRelease,
-//     functionHold, kFunctionHoldMs, kRecoveryHoldMs), as Nano, drastic-nano and
+//     functionHold, kFunctionHoldMs, kRecoveryHoldMs), as Nano and
 //     ThimsyDeviceKeys.java decide them;
 //   - the hotkey combo: nano/NanoHotkeyCombo.h (hkcombo::resolve, boolValue, step, kHoldMs and
-//     kWindowMs), as Nano, drastic-nano and PhoneWindowManager run it;
+//     kWindowMs), as Nano and PhoneWindowManager run it;
 //   - which button a hotkey or Button Map setting names: nano/NanoPadStandard.h, the table Nano's
 //     standardPadSpec is built from, so a setting is matched by position on every pad (BUTTON_Y is
 //     the top button, as Android's keycode is; controls.md test 37). Each controller's keys are first

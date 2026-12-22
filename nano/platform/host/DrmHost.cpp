@@ -93,7 +93,6 @@ uint32_t sCrtcIds[kMaxCrtcTrack] = {0};
 int sCrtcPending[kMaxCrtcTrack] = {0};
 int sCrtcTrackCount = 0;
 int sVsyncEnabled = -1;
-bool sDrasticQrFastPath = false;
 float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
 PFNEGLCREATEIMAGEKHRPROC sEglCreateImageKHR = nullptr;

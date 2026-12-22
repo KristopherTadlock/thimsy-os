@@ -4,7 +4,7 @@
 """The GammaEQ golden vectors (FEATURE-GAPS S-15; DECISIONS.md CU-EQ-7).
 
 A second, independent working of Android's GammaEQ chain: nano/GammaEqDsp.h's stages in the order
-DrasticRunner's AAudio sink runs them (aaApplyGammaEq), written again here in Python with every
+an emulator's AAudio sink runs them, written again here in Python with every
 float step rounded to IEEE single precision, as the C++ does it without fused multiply-adds. The
 C++ chain (src/EqChain.cpp, which compiles GammaEqDsp.h itself) must give the same samples
 (tests/eq_test.cpp, within one step of rounding for the library's expf and powf). So a slip in

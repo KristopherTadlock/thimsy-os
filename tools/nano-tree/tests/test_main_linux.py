@@ -28,7 +28,7 @@ BOOT_SEQUENCE = os.path.join(ROOT, "nano", "NanoBootSequence.cpp")
 
 # sha256 of nano/main.cpp from firmwareBootSteps() to the end (main() included), whitespace collapsed,
 # when main_linux.cpp's list was last checked.
-MAIN_FINGERPRINT = "da01642c2a6750902bf80fcbade4e159c03df52afce8e8f8632b274e3af8477f"
+MAIN_FINGERPRINT = "f35dd62dcb945e4781eb61679a056844c428abd53ff17f38e2ed0fa2217dae7a"
 
 
 def fingerprint(text: str) -> str:
@@ -86,7 +86,7 @@ class MainCpp(unittest.TestCase):
     def test_boot_sequence_after_the_early_drm_section(self):
         main = _function(_read(MAIN), "int main(int argc, char** argv) {")
         # The last joinThreadPool: the overlay instance has its own, earlier.
-        order = ["--overlay", "auto_relaunch", "overlay_home", "DRM_IOCTL_SET_MASTER", "gEarlyDrmFd = fd;",
+        order = ["--overlay", "overlay_home", "DRM_IOCTL_SET_MASTER", "gEarlyDrmFd = fd;",
                  "nanoBootSequence(firmwareBootSteps);", "IPCThreadState::self()->joinThreadPool();"]
         pos = [main.find(s) for s in order[:-1]] + [main.rfind(order[-1])]
         self.assertNotIn(-1, pos, "main() lacks one of %s" % order)
@@ -99,10 +99,7 @@ class MainCpp(unittest.TestCase):
 
     def test_firmware_steps(self):
         steps = _function(_read(MAIN), "static void firmwareBootSteps() {")
-        order = ["const bool drasticNano = drasticNanoAvailable();", "if (drasticNano) patchDrasticAudioInit();",
-                 "if (drasticNano) startDrasticLibPreloadThread();", "if (drasticNano) runDrasticInitIfNeeded();",
-                 "sDrasticEarlyInitDone.store(true", "if (drasticNano) startDrasticQrTestWatcher();",
-                 "sp<ProcessState> proc(ProcessState::self());", "ProcessState::self()->startThreadPool();"]
+        order = ["sp<ProcessState> proc(ProcessState::self());", "ProcessState::self()->startThreadPool();"]
         pos = [steps.find(s) for s in order]
         self.assertNotIn(-1, pos, "firmwareBootSteps() lacks one of %s" % order)
         self.assertEqual(pos, sorted(pos))

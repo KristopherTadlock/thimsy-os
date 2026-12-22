@@ -338,7 +338,7 @@ void addAll(std::vector<Input>* v, const std::vector<Input>& ins) {
 
 // ---- Linux's input spaces (ReaderPaths: padKeys, padAbs, sdlPads; docs/linux/DECISIONS.md CU-BMAP) ----
 
-// evdev codes (linux/input-event-codes.h), as numbers: drastic-nano and the host tests share this file.
+// evdev codes (linux/input-event-codes.h), as numbers: the host tests share this file.
 constexpr int kAbsX = 0x00, kAbsY = 0x01, kAbsZ = 0x02, kAbsRx = 0x03, kAbsRy = 0x04, kAbsRz = 0x05;
 constexpr int kAbsHat0X = 0x10, kAbsHat0Y = 0x11, kAbsHat3Y = 0x17;
 constexpr int kBtnJoystick = 0x120;
@@ -3138,12 +3138,12 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
 }
 
 // ============================================================================================
-// drastic-nano and DraStic
+// DraStic
 // ============================================================================================
 
 namespace {
 
-// DraStic's action slots (drastic-nano/DrasticPrefs.h).
+// DraStic's action slots (its _KeyMapConfigs_ profile entries).
 const char* dsAnchor(int a) {
     switch (a) {
         case 0: return "btn-x";
@@ -3175,91 +3175,7 @@ const char* dsHotkey(int a) {
 }
 const int kDsSeed[32] = {99, 100, 97, 96, 103, 102, 108, 109, -1, -1, -1, -1, 19, 22, 20, 21,
                          104, 105, -1, -1, 4, -1, -1, -1, -1, -1, -1, -1, 107, -1, -1, -1};
-
-// drastic-nano's code -> evdev (DrasticPrefs.cpp kKeyTable, first entry for a code; 1000+ is raw).
-int dsEvdev(int code) {
-    static const std::pair<int, int> kTable[] = {
-        {19, 103}, {20, 108}, {21, 105}, {22, 106}, {96, 304}, {97, 305}, {99, 307}, {100, 308}, {102, 310},
-        {103, 311}, {104, 312}, {105, 313}, {106, 317}, {107, 318}, {108, 315}, {109, 314}, {110, 316}, {3, 102}, {82, 139}};
-    if (code >= 1000) return code - 1000;
-    for (const auto& e : kTable) if (e.first == code) return e.second;
-    return -1;
-}
-
 }  // namespace
-
-ReadResult readDrasticNano(const ReaderEnv& env, const Context& ctx) {
-    ReadResult res;
-    res.emulatorName = "drastic-nano";
-    res.console = "nds";
-    res.source = Source::kConfig;
-    int keys[32];
-    for (int a = 0; a < 32; a++) {
-        keys[a] = kDsSeed[a];
-        int v;
-        if (parseInt(env.prop_("persist.gammaos.drastic_nano.key." + std::to_string(a)), &v)) keys[a] = v;
-    }
-    if (!ctx.romPath.empty()) {
-        std::string user = env.prop_("persist.gammaos.drastic.data_dir");
-        if (user.empty()) user = "/storage/emulated/0/drastic-nano";
-        std::string text;
-        const std::string rom = stemOf(ctx.romPath);
-        if (safeName(rom) && readAppFile(env, user + "/overrides/" + rom + ".cfg", &text, 64u << 10)) {
-            bool any = false;
-            for (const auto& kv : parseCfg(text)) {
-                int a, v;
-                if (kv.first.compare(0, 4, "key.") == 0 && parseInt(kv.first.substr(4), &a) && a >= 0 && a < 32 &&
-                    parseInt(kv.second, &v)) { keys[a] = v; any = true; }
-            }
-            if (any) res.notes.push_back("Game override: " + rom + ".cfg");
-        }
-    }
-    // A code bound twice: the higher slot wins (applyPrefs). Back, the volume keys and Power never bind.
-    std::map<int, int> codeToAction;
-    for (int a = 0; a < 32; a++) {
-        const int k = keys[a];
-        if (k > 0 && k != 4 && k != 24 && k != 25 && k != 26) codeToAction[k] = a;
-    }
-    for (int a = 0; a < 16; a++) if (const char* id = dsAnchor(a)) bindFor(&res.binds, id);
-    // drastic-nano plays a face button by position through ABXY Swap (nanoabxy::gameCode); the pad model
-    // names gammapad's buttons by print, which the swap leaves alone.
-    const GamepadState gp = gamepadStateFrom([&](const std::string& k) { return env.prop_(k); });
-    const bool viaGammapad = gp.running && ((env.dev.vendor == gp.vid && env.dev.product == gp.pid) ||
-                                            (!env.dev.vendor && !env.dev.product));
-    auto padCode = [&](int ev) {
-        if (!viaGammapad || !gp.swap) return ev;
-        switch (ev) {
-            case 304: return 305;
-            case 305: return 304;
-            case 307: return 308;
-            case 308: return 307;
-            default: return ev;
-        }
-    };
-    for (const auto& ca : codeToAction) {
-        const int ev = padCode(dsEvdev(ca.first));
-        if (ev < 0) continue;
-        if (const char* id = dsAnchor(ca.second)) addIn(&bindFor(&res.binds, id)->in, Input::evKey(ev));
-        else if (const char* h = dsHotkey(ca.second)) res.hotkeys.push_back({h, {Input::evKey(ev)}});
-    }
-    // A pad code no slot takes still plays its fixed DS button (InputMap.cpp).
-    static const std::pair<int, const char*> kFallback[] = {
-        {304, "btn-a"}, {305, "btn-b"}, {307, "btn-x"}, {308, "btn-y"}, {310, "btn-l"}, {311, "btn-r"},
-        {315, "btn-start"}, {314, "btn-select"}, {544, "dpad-up"}, {545, "dpad-down"}, {546, "dpad-left"},
-        {547, "dpad-right"}};
-    std::set<int> mappedEv;
-    for (const auto& ca : codeToAction) mappedEv.insert(dsEvdev(ca.first));
-    for (const auto& f : kFallback)
-        if (!mappedEv.count(f.first)) addIn(&bindFor(&res.binds, f.second)->in, Input::evKey(padCode(f.first)));
-    // The hat and the left stick always drive the D-pad.
-    static const struct { const char* id; int abs; int dir; } kHat[] = {
-        {"dpad-up", 17, -1}, {"dpad-down", 17, 1}, {"dpad-left", 16, -1}, {"dpad-right", 16, 1},
-        {"dpad-up", 1, -1}, {"dpad-down", 1, 1}, {"dpad-left", 0, -1}, {"dpad-right", 0, 1}};
-    for (const auto& h : kHat) addIn(&bindFor(&res.binds, h.id)->in, Input::evAbs(h.abs, h.dir));
-    if (env.prop_("persist.gammaos.drastic_nano.portrait_controls") == "1")
-        res.notes.push_back("Portrait controls turn the D-pad and buttons with the screen");
-    return res;
-}
 
 ReadResult readDrastic(const ReaderEnv& env, const Context&) {
     ReadResult res;
@@ -4669,7 +4585,6 @@ ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog&
     if (e == "armsx2") return readArmsx2(env, ctx);
     if (e == "vita3k") return readVita3k(env, ctx);
     if (e == "watermelonds") return readWatermelonDs(env, ctx);
-    if (e == "drastic-nano") return readDrasticNano(env, ctx);
     // DraStic: the Android app's preferences, or on Linux its own build's drastic.cfg (CU-BMAP).
     if (e == "drastic") return env.paths.drasticCfg.empty() ? readDrastic(env, ctx) : readDrasticCfg(env, ctx);
     if (e == "portmaster") return readPortMaster(env, ctx);

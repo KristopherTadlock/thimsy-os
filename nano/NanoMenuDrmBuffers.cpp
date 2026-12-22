@@ -198,7 +198,7 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
                 }
                 // A prop override still wins, for A/B tuning if gralloc lies.
                 unsigned long long ov = (unsigned long long)property_get_int64(
-                        "sys.gammaos.drastic_nano.afbc_mod", 0);
+                        "sys.gammaos.nano.drm.afbc_mod", 0);
                 if (ov) afbcMod = ov;
                 ALOGW("NanoMenu DRM AFBC: gralloc modifier=0x%llx pitch=%u (%s)",
                       afbcMod, pitch, label);

@@ -1,7 +1,7 @@
 // The hotkey combo (hotkey_combo_plan.md): the two buttons that stand in for the function button's
 // hotkeys and its hold to quit in a game, Start + Select by default. persist.gammaos.hotkeys.combo
 // holds two keycode names ("BUTTON_THUMBL+BUTTON_THUMBR") or NONE. Header only and plain C++, so
-// Nano, drastic-nano and the host tests share it; ThimsyDeviceKeys.java (PhoneWindowManager) and
+// Nano and the host tests share it; ThimsyDeviceKeys.java (PhoneWindowManager) and
 // gammapad's BrowserMode follow the same rules, held to the same cases (test/fixtures/devkeys).
 #pragma once
 
@@ -25,7 +25,7 @@ inline constexpr long kHoldMs = 3000;
 struct Button {
     const char* android;   // Android keycode name without KEYCODE_
     const char* evdev;     // Linux code name, as browser.json names it
-    int linuxCode;         // what Nano and drastic-nano read
+    int linuxCode;         // what Nano read
     int keycode;           // what PhoneWindowManager sees
     const char* label;     // the built-in pad's print (pads.json)
     bool stickClick;
@@ -127,7 +127,7 @@ inline Combo resolve(const std::string& combo, const std::string& legacy, bool s
     return c;
 }
 
-// ---- the chord over a game (PhoneWindowManager's detector, drastic-nano's) ----
+// ---- the chord over a game (PhoneWindowManager's detector) ----
 
 // What the chord asks of its caller after a key.
 enum Act : unsigned {
