@@ -326,6 +326,37 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 - [ ] 11. Speed on the Cube and an H700 device against M64Plus FZ on a few games (no-performance-regression rule).
 - [ ] 12. (The Nano button map reads Joey64 since joeyfix52-2.) the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
 
+## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): written, uncompiled, not tried on a device
+
+The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Waiting on the fork's first release:
+- [ ] 0a. Pin the tarball: when the fork publishes `v<version>` with `joey64-<version>-linux-aarch64.tar.gz` and `SHA256SUMS`, set `JOEY64_VERSION`, run `linux/tools/pin_hashes.py --package joey64` after the first download (the tarball, the source archive and the licence files), and check the licence file names against the tarball's `share/joey64/licenses/`.
+- [ ] 0b. Record the measured `rootfs.erofs` and `gpu-panfrost.erofs` sizes before and after Joey64 and T3 against the 1 GiB root slot (`post-image.d/10-erofs.sh`) in CU-JOEY64-LINUX-1.
+
+Device checks (RG ARC-D and ARC-S):
+- [ ] 1. Fresh card: `/usr/bin/joey64` is there; `joey64 --probe` reports GLES, Vulkan only with T3's opt-in (RK3566), and the tier (constrained on the ARC-S, standard on the ARC-D).
+- [ ] 2. Nano's N64 and 64DD systems have Joey64 as the default on both models; a `.z64`, `.n64`, `.v64`, `.zip`, `.7z` and an `.ndd` start in Joey64 from Nano, with no fallback line in `nano.log`.
+- [ ] 3. First launch: no ROM-folder or data-folder question; `ROMs/n64` on the games drive is listed; saves, states and screenshots land in `emulator_config/joey64` on the games drive; only the RetroAchievements sign-in is offered. Every file under `/storage/.local/share/joey64` is nano's (`ls -ln`).
+- [ ] 4. Controls: N64 A on the bottom button, B on the left, Z on L2, C buttons on the right stick; ABXY Swap moves A/B and X/Y; Thimsy Gamepad is player 1's built-in pad with no "which player" question.
+- [ ] 5. Hotkeys in a game: Function + R1 saves (F2), + L1 loads (F4), + R2 toggles fast-forward (F6); the quit chord saves and returns to Nano within 10 s; Select + Start does not quit Joey64; Back opens Joey64's pause menu.
+- [ ] 6. Joey64 from Applications opens its library; a game started there runs, the F keys work in it, Quit returns to the library, leaving the library returns to Nano.
+- [ ] 7. ARC-S: one JVM process during a game (`ps`), RSS recorded; no OOM kill in 30 minutes of play.
+- [ ] 8. Close Game from the Quick Menu: the recovery state and save RAM are written (file times), no quit save, the process ends inside the 15 s grace, and the next start offers to carry on; time the write.
+- [ ] 9. Cold first frame from Nano on both models, against the 60 s timeout.
+- [ ] 10. Button Map over a Joey64 game shows Joey64's binds (Bottom for N64 A), and a game's own controls when it has them.
+- [ ] 11. Install Your Own BIOS Files puts `IPL_JPN.n64` in `emulator_config/joey64/bios`; an `.ndd` then starts with no pick in Joey64.
+- [ ] 12. A card moved from an Android device running Joey64 to a Linux device and back: saves and states load both ways; another drive's `ROMs/n64` appears in Joey64's folders after Nano's ROM seeding; data partition use after a 500-game scan recorded.
+- [ ] 13. Restore Default Settings: Joey64's settings come back as the first-run seed, its saves on the games drive stay (PARITY PA-251).
+- [ ] 14. With a fork release newer than the pinned one: the update check logs, its pop-up shows with no download, `/usr/lib/joey64` unchanged.
+- [ ] 15. (T3) The card has `libvulkan.so.1`, `libvulkan_panfrost.so` and its ICD file; `joey64 --probe` reports the Mali-G52 Vulkan device with `VK_KHR_display`; Joey64's first game logs parallel-RDP.
+- [ ] 16. (T3) Over a parallel-RDP game: Nano's Quick Menu opens and closes (the plane hook and Mesa's display WSI), the F-key hotkeys work, Close Game ends the process inside the grace, suspend and resume bring the picture back.
+- [ ] 17. (T3) The A/B of D11's amendment on each model (Q12's shape: 30 minutes, 20 suspend and resume cycles, 10 cold boots per renderer), counts recorded here; the opt-in stays only if PanVK fails no more often than GLideN64.
+- [ ] 18. (T3) RetroArch's N64 and PSX cores, a standalone and Nano's home run as before (GLES in their logs, first frames within noise); an H700 device runs Joey64 on GLideN64.
+- [ ] 19. (T3) Free memory at Nano's home on the ARC-S unchanged against an image without T3.
+
+Android firmware checks (the shared seed, hotkey timeout and reader also run there), on a 1.4.4 Nano device with Joey64:
+- [ ] A1. A fresh profile after setup has `controls/all.json`, `hotkeys.json`, `toggleface.done`, the DataStore and, with a card, `data_folder.xml` byte-equal to a build before the split hook (`test_joey64.py`'s golden on the host).
+- [ ] A2. Install Your Own BIOS Files with a 64DD IPL: no "Joey64 has no folder" line, and a reinstall after Move Emulator Files ends (its marker goes). The quit hotkey waits up to 10 s before `exit`.
+
 ## MaliSX2 0.7.1 (owner request 2026-12-16, branch malisx2up53, OWNER_DECISIONS_45.md malisx2up53): done in the data and Nano, host-tested only, not built and not tried on the Cube
 
 Thimsy now ships MaliSX2 0.7.1 (was 0.6.1) in Dolphin, ARMSX2, hakuX's driver list and `/sdcard/GPU Drivers/`. A fresh install gets it from first-boot setup as before. An install updated from an earlier build gets it from Nano at the home (when the home starts, and each time it is back at the home after a game): Nano replaces the 0.6.1 files Thimsy put there (ARMSX2's 0.4.0 too) in place, never a driver the user chose, never while the app is open or a game is starting or running (`NanoMaliSx2Upgrade.cpp`). Not in Android mode (Nano does not run there): such an install moves at its first start in Nano mode.

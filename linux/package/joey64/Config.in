@@ -1,0 +1,32 @@
+config BR2_PACKAGE_JOEY64
+	bool "joey64"
+	depends on BR2_aarch64
+	depends on BR2_TOOLCHAIN_USES_GLIBC
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_MESA3D_GBM
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 with the plane hook linked in (hook: linked)
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_ZLIB
+	help
+	  Joey64, the Nintendo 64 and 64DD emulator, as the Linux build
+	  of Kristopher's fork (KristopherTadlock/Joey64, its item 14):
+	  the release tarball pinned by SHA-256, as Android pins the
+	  Joey64 APK (joey64-3), with its own trimmed Java runtime and
+	  its mupen64plus core. Installed in /usr/lib/joey64 with
+	  /usr/bin/joey64, and Thimsy's joey64-run (first-run answers,
+	  PanVK's opt-in on RK3566) in /usr/share/thimsy/joey64.
+	  Started from mods/emulators/joey64.json and joey64-app.json
+	  (CU-JOEY64-LINUX). GPL-3.0+ with its bundled components'
+	  licences; legal-info keeps the fork's source.
+
+	  https://github.com/KristopherTadlock/Joey64
+
+comment "joey64 needs an aarch64 glibc toolchain"
+	depends on !BR2_aarch64 || !BR2_TOOLCHAIN_USES_GLIBC
+
+comment "joey64 needs EGL, OpenGL ES and GBM"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || !BR2_PACKAGE_MESA3D_GBM
+
+comment "joey64 needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2

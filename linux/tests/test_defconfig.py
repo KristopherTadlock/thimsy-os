@@ -359,6 +359,32 @@ class CommittedTree(unittest.TestCase):
                     self.assertTrue(m.is_y(sym), sym)
                 self.assertFalse(m.is_y("BR2_PACKAGE_FFMPEG"))
 
+    def test_panfrost_tiers_build_panvk_and_the_vulkan_loader(self):
+        # D11's amendment (CU-JOEY64-LINUX-9): every tier with the Panfrost pack builds PanVK and the loader
+        # for Joey64's parallel-RDP; joey64-run is the only program that turns PanVK on, on RK3566 only.
+        tiers = [t for t in self.tree.targets.values() if t.kind == "tier"]
+        self.assertTrue(tiers)
+        for t in tiers:
+            m = self.merges[t.name]
+            with self.subTest(target=t.name):
+                self.assertEqual("gpu-panfrost" in t.fragments, m.is_y("BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST"))
+                self.assertEqual("gpu-panfrost" in t.fragments, m.is_y("BR2_PACKAGE_VULKAN_LOADER"))
+                self.assertFalse(m.is_y("BR2_PACKAGE_MESA3D_LLVM"))
+
+    def test_joey64_joins_every_tier_at_build_time(self):
+        # CU-JOEY64-LINUX-1: features/joey64.fragment, no "# tiers:" line, so every tier (the light
+        # profile's 1 GB devices too: the design's open question 1, decided (b)); the committed defconfigs
+        # do not change for a features fragment.
+        frag = (LINUX / "configs" / "fragments" / "features" / "joey64.fragment").read_text(encoding="utf-8")
+        self.assertIn("BR2_PACKAGE_JOEY64=y\n", frag)
+        self.assertNotIn("# tiers:", frag)
+        for t in (t for t in self.tree.targets.values() if t.kind == "tier"):
+            with self.subTest(target=t.name):
+                feats = [r.rsplit("/", 1)[-1] for r in self.tree.features_for(t.name)]
+                self.assertIn("joey64.fragment", feats)
+                self.assertTrue(self.tree.merge(t.name, features=True).is_y("BR2_PACKAGE_JOEY64"))
+                self.assertTrue(self.tree.merge(t.name, features=True).is_y("BR2_PACKAGE_THIMSY_SDL2"))
+
     def test_release_targets_are_their_dev_twins_with_release(self):
         for tier in ("v8_0", "v8_2"):
             dev, rel = self.tree.targets["thimsy_" + tier], self.tree.targets["thimsy_%s_release" % tier]

@@ -410,6 +410,9 @@ std::string romSeedSettingsFile(const std::string& package) {
     return std::string();
 }
 
+// Android's apps read folders through grants: every writer keeps its Android form (CU-JOEY64-LINUX-5).
+bool romSeedPlainFolders(const std::string& /*package*/) { return false; }
+
 std::string romSeedVersionNoteFile(const std::string& package) {
     // YabaSanshiro 2's app_metadata.xml (NanoRomSeed.h mergeVersionNote; SYNC54 slice 2).
     return package == "org.devmiyax.yabasanshioro2"

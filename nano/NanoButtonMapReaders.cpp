@@ -4265,10 +4265,18 @@ void joey64DefaultHotkeys(ReadResult* res) {
     res->hotkeys.push_back({"Pause menu", {Input::key(4)}});
 }
 
+// Joey64's controls folder: the platform's files folder (ReaderPaths::joey64Files, Linux's
+// <JOEY64_HOME>/files), else the Android app's. The files in it are the same on both builds.
+std::string joey64ControlsDir(const ReaderEnv& env) {
+    const std::string files =
+        env.paths.joey64Files.empty() ? std::string("/data/data/com.joeysretro.joey64/files") : env.paths.joey64Files;
+    return files + "/controls/";
+}
+
 void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
     std::string text;
     njson::Value v;
-    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, appdef::kMaxSettingsFile) ||
+    if (!readAppFile(env, joey64ControlsDir(env) + "hotkeys.json", &text, appdef::kMaxSettingsFile) ||
         !njson::parse(text, &v) || !v.isObject()) {
         joey64DefaultHotkeys(res);
         return;
@@ -4306,7 +4314,7 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
     ReadResult res;
     res.emulatorName = "Joey64";
     res.console = "n64";
-    const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
+    const std::string dir = joey64ControlsDir(env);
     std::string text;
     njson::Value all;
     const bool haveAll = readAppFile(env, dir + "all.json", &text, appdef::kMaxSettingsFile) && njson::parse(text, &all) &&

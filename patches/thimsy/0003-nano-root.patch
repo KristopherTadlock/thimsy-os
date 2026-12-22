@@ -36752,10 +36752,10 @@ index 3402de01208..cbfa939b3e4 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..d58facdcc86
+index 00000000000..d6ea0dfead4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,787 @@
+@@ -0,0 +1,790 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36821,7 +36821,7 @@ index 00000000000..d58facdcc86
 +#include "NanoSdAdopt.h"
 +#include "NanoSdMove.h"
 +#include "NanoPlatform.h"                     // Volumes::rawRoot, Launcher::retroarchFiles
-+#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1), romSeedReady
++#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1), romSeedReady, romSeedPlainFolders
 +
 +namespace android {
 +
@@ -37467,6 +37467,9 @@ index 00000000000..d58facdcc86
 +                env.fileOf = seedFileOf;
 +                env.moreFilesOf = seedMoreFilesOf;
 +                env.versionNoteOf = [](const std::string& pkg) { return nanoseam::romSeedVersionNoteFile(pkg); };
++                // CU-JOEY64-LINUX-5: a platform that gives an emulator plain folders (Linux's Joey64) gets
++                // the writer's plain form; the firmware answers false for every package.
++                env.plainFolders = [](const std::string& pkg) { return nanoseam::romSeedPlainFolders(pkg); };
 +                // M64Plus FZ's library only where the platform names its file (the firmware;
 +                // on Linux Mupen64Plus stands for it but has no such library, so the writer
 +                // is inert -- no grants asked for, SYNC54 slice 2).

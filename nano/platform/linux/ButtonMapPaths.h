@@ -48,6 +48,7 @@ extern const char kM64DataDir[];       // /usr/share/mupen64plus (InputAutoCfg.i
 // SeedlessDS's data folder (shared_prefs/keymap.xml, seedless_config.xml inside): its definition's
 // config.home, as EmulatorPaths' seedlessDataDir gives it (parity-17).
 extern const char kSeedlessData[];     // /storage/.config/seedlessds
+extern const char kJoey64Files[];      // /storage/.local/share/joey64/files (joey64.json's JOEY64_HOME + /files)
 // The system Ports shows PortMaster's launch scripts in (OA-22).
 extern const char kPortsSystem[];
 // One file per installed core, named as the core, holding the upstream commit it was built from.

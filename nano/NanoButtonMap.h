@@ -488,6 +488,10 @@ struct ReaderPaths {
     // SeedlessDS's data folder, which holds shared_prefs/keymap.xml and seedless_config.xml ("": the
     // Android app's /data/data/com.seedlessds.app; Linux: its definition's config.home, parity-17).
     std::string seedlessData;
+    // Joey64's files folder, which holds controls/ (all.json, games/, hotkeys.json); "": the Android
+    // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
+    // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
+    std::string joey64Files;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

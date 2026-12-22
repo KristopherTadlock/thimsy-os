@@ -99,6 +99,17 @@ const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "Seedle
   "launch": {"linux": [{"id": "seedlessds", "argv": ["/usr/bin/seedlessds", "{file.path}"],
                         "env": {"HOME": "/storage"}, "hook": "linked", "sdl": true}]}})";
 
+// mods/emulators/joey64.json and joey64-app.json, cut down (CU-JOEY64-LINUX-2).
+const char kJoey64Def[] = R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
+  "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
+  "config": {"home": "/storage/.local/share/joey64"},
+  "bios": [{"slot": "joey64", "dir": "{card}/emulator_config/joey64/bios", "no_card_dir": "{home}/files/bios"}],
+  "defaults": [{"system": "n64"}, {"system": "n64dd"}],
+  "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"],
+                        "sdl": true, "hook": "linked"}]}})";
+const char kJoey64AppDef[] = R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
+  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true}]}})";
+
 class EmulatorsTest : public ::testing::Test {
  protected:
     void SetUp() override {
@@ -468,6 +479,25 @@ TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     EXPECT_EQ(l.scummvmExtraDefault, "");
 }
 
+// Joey64's 64DD IPL (CU-JOEY64-LINUX-6): its data folder's bios/ on the card in use, else Joey64's own files/bios.
+TEST_F(DefinitionsTest, Joey64sBiosSlotWithAndWithoutACard) {
+    define(emudefs::kImageDir, "joey64", kJoey64Def);
+    mkdirs(root + "/usr/share/thimsy/joey64");
+    install("/usr/share/thimsy/joey64/joey64-run");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    const emudefs::LoadResult defs = emudefs::load(lo);
+    ASSERT_TRUE(defs.errors.empty()) << (defs.errors.empty() ? std::string() : defs.errors[0]);
+    android::nanobios::Layout l;
+    nanolinux::biosLayoutFor("/storage/1234-ABCD", defs.defs, {"rk3566", 1024}, root, &l);
+    EXPECT_EQ(l.slotDirs["joey64"], "/storage/1234-ABCD/emulator_config/joey64/bios");
+    ASSERT_TRUE(static_cast<bool>(l.installed));
+    EXPECT_TRUE(l.installed("com.joeysretro.joey64"));
+    nanolinux::biosLayoutFor("", defs.defs, {"rk3566", 1024}, root, &l);
+    EXPECT_EQ(l.slotDirs["joey64"], "/storage/.local/share/joey64/files/bios");
+    EXPECT_TRUE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, "com.joeysretro.joey64"));
+}
+
 TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
     // SYNC54 slice 2: the shipped set's writers. Flycast's emu.cfg and PPSSPP's ppsspp.ini
     // are their definitions' config.main; every Android-only writer answers "" (inert),
@@ -495,7 +525,7 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
     EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "org.ppsspp.ppssppgold"),
               "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini");
     for (const char* pkg : {"org.mupen64plusae.v3.fzurita",   // M64Plus FZ's library: Android-only
-                            "com.seedlessds.app", "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2",
+                            "com.seedlessds.app", "org.devmiyax.yabasanshioro2",
                             "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.retroarch.aarch64", "org.scummvm.scummvm",
                             "com.dsemu.drastic", ""})
@@ -510,6 +540,35 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
         const std::vector<emudefs::Definition> bad = {
             def("flycast", {"com.flycast.emulator"}, "/storage/.config/flycast", main)};
         EXPECT_EQ(nanolinux::romSeedSettingsFileFor(bad, "com.flycast.emulator"), "") << main;
+    }
+    // Joey64 has no Linux definition here: inert, as every Android-only writer.
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "com.joeysretro.joey64"), "");
+    EXPECT_FALSE(nanolinux::romSeedPlainFoldersFor(defs, "com.joeysretro.joey64"));
+}
+
+// CU-JOEY64-LINUX-5 (amending CU-SYNC54-7): Joey64's launcher DataStore under its definition's root
+// (JOEY64_HOME), seeded with plain paths in its Linux key; the same rules keep it under /storage and its home.
+TEST(RomSeedSettingsFile, Joey64sDataStoreWithPlainFolders) {
+    auto joey = [](const char* home) {
+        emudefs::Definition d;
+        d.id = "joey64";
+        d.packages = {"com.joeysretro.joey64"};
+        d.configHome = home;
+        return d;
+    };
+    std::vector<emudefs::Definition> defs = {joey("/storage/.local/share/joey64")};
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "com.joeysretro.joey64"),
+              "/storage/.local/share/joey64/files/datastore/launcher_settings.preferences_pb");
+    EXPECT_TRUE(nanolinux::romSeedPlainFoldersFor(defs, "com.joeysretro.joey64"));
+    defs = {joey("/storage/.local/share/joey64/")};
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "com.joeysretro.joey64"),
+              "/storage/.local/share/joey64/files/datastore/launcher_settings.preferences_pb");
+    // Only Joey64 takes plain folders this way: Flycast's and PPSSPP's writers have one form.
+    EXPECT_FALSE(nanolinux::romSeedPlainFoldersFor(defs, "com.flycast.emulator"));
+    for (const char* home : {"/etc/joey64", "/storage/../etc/joey64", "/storage//joey64", "joey64", ""}) {
+        defs = {joey(home)};
+        EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "com.joeysretro.joey64"), "") << home;
+        EXPECT_FALSE(nanolinux::romSeedPlainFoldersFor(defs, "com.joeysretro.joey64")) << home;
     }
 }
 
@@ -741,6 +800,37 @@ TEST_F(DefinitionsTest, ADeviceSpecificDefaultStillWins) {
     ASSERT_EQ(remove((root + "/usr/lib/libretro/mednafen_saturn_libretro.so").c_str()), 0);
     EXPECT_EQ(bySystem(make({"rk3588", 8192})->imageDefaults()).at("saturn").coreSo,
               "yabasanshiro_libretro_android.so");
+}
+
+// Joey64 is the n64 and 64DD default on every device, the 1 GB ARC-S and the 2 GB ARC-D alike (the design's open
+// question 1, decided (b)), and its library is an Applications entry. Mupen64Plus, whose file comes after Joey64's,
+// is N64's default only on an image without Joey64 (only installed emulators count, CU-PARITY03-2).
+TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    define(emudefs::kImageDir, "joey64", kJoey64Def);
+    define(emudefs::kImageDir, "joey64-app", kJoey64AppDef);
+    define(emudefs::kImageDir, "mupen64plus", kMupenDefaults);
+    install("/usr/bin/mupen64plus");
+    installCore("fceumm");
+    auto without = bySystem(make({"rk3566", 1000})->imageDefaults());
+    EXPECT_EQ(without["n64"].package, "org.mupen64plusae.v3.fzurita");
+    EXPECT_EQ(without.count("n64dd"), 0u);
+    install("/usr/share/thimsy/joey64/joey64-run");
+    for (int ram : {1000, 2000}) {
+        auto d = bySystem(make({"rk3566", ram})->imageDefaults());
+        EXPECT_EQ(d["n64"].package, "com.joeysretro.joey64") << ram;
+        EXPECT_EQ(d["n64dd"].package, "com.joeysretro.joey64") << ram;
+        EXPECT_TRUE(d["n64"].coreSo.empty()) << ram;
+        EXPECT_EQ(d["nes"].coreSo, "fceumm_libretro_android.so") << ram;
+    }
+    for (int ram : {1000, 2000}) {
+        std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", ram})->applications();
+        ASSERT_TRUE(apps.has_value());
+        std::vector<std::string> got;
+        for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
+        EXPECT_EQ(got, (std::vector<std::string>{"emu:joey64-app=Joey64"})) << ram;
+        EXPECT_TRUE(make({"rk3566", ram})->appInstalled("com.joeysretro.joey64")) << ram;
+    }
 }
 
 TEST_F(DefinitionsTest, AUserDefinitionsDefaultsAreNotRead) {

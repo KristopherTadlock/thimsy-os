@@ -51,6 +51,7 @@ const char kFlycastSystemMappings[] = "/etc/flycast/mappings";
 const char kM64Cfg[] = "/storage/.config/mupen64plus/mupen64plus.cfg";
 const char kM64DataDir[] = "/usr/share/mupen64plus";
 const char kSeedlessData[] = "/storage/.config/seedlessds";
+const char kJoey64Files[] = "/storage/.local/share/joey64/files";
 const char kPortsSystem[] = "ports";
 const char kCoreCommitDir[] = "/usr/share/libretro/thimsy-commits";
 const char kJoypadDriver[] = "udev";
@@ -231,6 +232,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
         }
     }
     p.seedlessData = kSeedlessData;
+    p.joey64Files = kJoey64Files;
     p.portsSystem = kPortsSystem;
     return p;
 }

@@ -672,3 +672,41 @@ TEST(BiosCatalog, SaturnFilesAlsoGoToYabaSanshiro2) {
   for (const auto& r : rows())
     if (!strcmp(r.id, "saturn")) EXPECT_NE(nullptr, strstr(r.emulators, "YabaSanshiro 2"));
 }
+
+// Joey64 (CU-JOEY64-LINUX-6): the 64DD IPL also goes to its data folder's bios/ as IPL_JPN.n64, the name its
+// own import gives it, only where a platform layout fixes that folder (SLOTF_LAYOUT_ONLY): Linux's definition.
+TEST(BiosCatalog, The64ddIplAlsoGoesToJoey64WhereALayoutFixesItsFolder) {
+  EXPECT_STREQ(slotPackage(SLOT_JOEY64), "com.joeysretro.joey64");
+  EXPECT_STREQ(slotAppName(SLOT_JOEY64), "Joey64");
+  EXPECT_STREQ(slotLayoutName(SLOT_JOEY64), "joey64");
+  int n = 0;
+  for (const auto& f : files()) {
+    bool joey = false;
+    for (const auto& s : f.slots) {
+      if (s.kind != SLOT_JOEY64) continue;
+      joey = true;
+      EXPECT_STREQ(f.row, "64dd");
+      EXPECT_STREQ(s.path, "IPL_JPN.n64");
+      EXPECT_TRUE(s.flags & SLOTF_LAYOUT_ONLY);
+    }
+    if (joey) n++;
+  }
+  EXPECT_EQ(n, 1);
+  for (const auto& r : rows())
+    if (!strcmp(r.id, "64dd")) EXPECT_NE(nullptr, strstr(r.emulators, "Joey64"));
+}
+
+// The names a layout gives the slots are the definitions' bios slots (NanoEmuDefs and the schema's enum).
+TEST(BiosCatalog, LayoutNamesAreTheDefinitionsSlots) {
+  EXPECT_STREQ(slotLayoutName(SLOT_RA), "retroarch");
+  EXPECT_STREQ(slotLayoutName(SLOT_RA_FOLDER), "retroarch");
+  EXPECT_STREQ(slotLayoutName(SLOT_PPSSPP_FONT), "ppsspp_font");
+  EXPECT_STREQ(slotLayoutName(SLOT_DRASTIC), "drastic");
+  EXPECT_STREQ(slotLayoutName(SLOT_SCUMMVM), "scummvm");
+  EXPECT_STREQ(slotLayoutName(SLOT_FLYCAST), "flycast");
+  EXPECT_STREQ(slotLayoutName(SLOT_DOLPHIN_GC), "");
+  // Only a slot a layout can name may be layout-only.
+  for (const auto& f : files())
+    for (const auto& s : f.slots)
+      if (s.flags & SLOTF_LAYOUT_ONLY) EXPECT_STRNE(slotLayoutName(s.kind), "") << f.name;
+}

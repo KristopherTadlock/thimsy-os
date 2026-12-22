@@ -133,6 +133,11 @@ bool romSeedWriterOnPlatform(const std::string& package);
 // Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
 // RetroArch stays "" (the menu's Launcher seam). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
+// CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
+// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders_linux).
+// The firmware and the host: false (Android's apps read folders through grants). Linux: true for Joey64,
+// whose Linux build reads plain paths from its own DataStore key (the fork's item 4 section 7).
+bool romSeedPlainFolders(const std::string& package);
 // A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 // app_metadata.xml, set before its settings so its first start does not reset them);
 // "" when this platform has none. The firmware's: that Android file. Linux and the host:

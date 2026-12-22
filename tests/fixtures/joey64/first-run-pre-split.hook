@@ -1,0 +1,255 @@
+# Joey64's first launch, answered before it happens (mods/49-joey64-first-run.sh puts this in setup.sh;
+# it is Joey64's post-install hook, post_joey64, on the 1.4.4 base only).
+# Only a Joey64 that has never been used gets it: once Joey64 has written its launcher settings
+# (files/datastore/launcher_settings.preferences_pb), nothing here runs, so a used profile, its own controls and
+# hotkeys and the folders it was given stay. Not tried on a device yet (TODO.md, "Joey64 as the default").
+#
+# What it sets, and where each format comes from (Joey64 0.2.14 and its main branch, read from source, not run):
+#
+# 1. Controls: files/controls/all.json, hotkeys.json and toggleface.done.
+#    Joey64 knows the Cube's own pad (484b:1101) as the "Anbernic RG477M", whose face buttons are labelled the
+#    Nintendo way, so its Auto map would put N64 A on the RIGHT button. Thimsy's key layout sends every pad by
+#    position (BUTTON_A is the bottom button; mods/27-controller-layout.sh), so player 1 is written out by position,
+#    as the owner's controller rule asks: N64 A on the bottom button, B on the left, Z on L2, L and R on L1 and R1,
+#    the C buttons on the right stick, the D-pad on the D-pad. ABXY Swap (which swaps BUTTON_A/B and X/Y before an
+#    app sees them) then moves Joey64's buttons like every other app's. toggleface.done stops Joey64 swapping the
+#    A/B and X/Y of a position-only set once on this pad (PadDevices.fixToggleFaceOnce).
+#    Hotkeys: Thimsy's Universal Hotkeys press F2, F4, F6 and F8 on a virtual keyboard (mods/hotkeys/joey64.json).
+#    Joey64 matches hotkeys by key code, one key per action, so those four are set as hotkeys that need no hotkey
+#    button: Save F2, Load F4, Fast-forward F6 (a toggle), Quit F8 (quits Joey64 after saving: quitTo Exit).
+#    This replaces Joey64's own Select+R1, Select+L1, Select+R2 and Select+Start for those four, and it frees
+#    Select+Start, which is Thimsy's own Quit chord (the game sees both buttons), so the combo cannot quit Joey64
+#    to its library by accident. Everything else stays at Joey64's defaults: Select+D-pad slots and volume,
+#    Select+X stats, Back (alone) the pause menu, Select+L2 rewind (off until Rewind is turned on in Joey64:
+#    it costs memory and work every frame).
+# 2. Folders and first-run questions: files/datastore/launcher_settings.preferences_pb (an androidx DataStore
+#    Preferences file, a protobuf: map<string, Value>; Value is 1 bool, 5 string or 6 string set, as
+#    androidx.datastore.preferences.PreferencesProto numbers them).
+#    rom_folders      the N64 ROMs folder, ROMs/n64 on internal storage, given to Joey64 as if picked in Android's
+#                     folder picker (NanoNetBridge's uri_grant, as for hakuX: mods/47-hakux-folder.sh)
+#    data_folder      with a microSD card in at setup: emulator_config/joey64 on the card, given the same way,
+#                     and the same URI in shared_prefs/data_folder.xml ("tree"), which is what Joey64 reads.
+#                     Joey64 keeps its saves, states, screenshots, cheats, covers and BIOS folder there, and a
+#                     copy of its settings. data_asked is set with it, so the "where should Joey64 keep saves"
+#                     question is not asked. With no card in, neither is set: Joey64 asks once, and the user can
+#                     pick the card's folder when it is in.
+#    import_asked     the "import saves from RetroArch or M64Plus FZ" offer is marked answered (a new install has none).
+#    setup_done is left unset, so Joey64 still offers its RetroAchievements sign-in once: that is the user's own account.
+# The small settings files in files/ and shared_prefs are kept on the card by Nano (NanoEmuSync, emulator_config/joey64/app).
+#
+# Unknown until a device runs it: that a grant made by system_server counts as Joey64's persisted permission,
+# the file names Joey64 0.2.14 uses (checked against main), that "ThimsyGamepad" (Controller Enable) shows up as
+# player 1's built-in pad rather than a new pad, and that Joey64 hotkeys accept an injected keyboard key.
+
+JOEY64_PKG=com.joeysretro.joey64
+# The ROMs folder of the N64 system (nano-systems.txt: "n64 ... package=com.joeysretro.joey64").
+JOEY64_ROMS=n64
+
+# One byte, written as it is: the number is decimal.
+joey64_byte() {
+    printf "\\$(printf '%03o' "$1")"
+}
+
+# How many bytes the length of a thing N bytes long takes (a protobuf varint below 16384).
+joey64_vlen() {
+    if [ "$1" -lt 128 ]; then echo 1; else echo 2; fi
+}
+
+joey64_varint() {
+    if [ "$1" -lt 128 ]; then
+        joey64_byte "$1"
+    else
+        joey64_byte $(($1 % 128 + 128))
+        joey64_byte $(($1 / 128))
+    fi
+}
+
+# One DataStore preference: joey64_pb_put KEY bool|str|set VALUE (the value of a bool is ignored: true).
+# A map entry is field 1 of the file: its key (field 1) and its Value (field 2).
+joey64_pb_put() {
+    local key=$1 kind=$2 s=$3 n vs inner=0 body
+    n=${#s}
+    case $kind in
+        bool) vs=2 ;;
+        str) vs=$((1 + $(joey64_vlen $n) + n)) ;;
+        set) inner=$((1 + $(joey64_vlen $n) + n)); vs=$((1 + $(joey64_vlen $inner) + inner)) ;;
+        *) return 1 ;;
+    esac
+    body=$((2 + ${#key} + 1 + $(joey64_vlen $vs) + vs))
+    joey64_byte 10; joey64_varint $body
+    joey64_byte 10; joey64_byte ${#key}; printf '%s' "$key"
+    joey64_byte 18; joey64_varint $vs
+    case $kind in
+        bool) joey64_byte 8; joey64_byte 1 ;;
+        str) joey64_byte 42; joey64_varint $n; printf '%s' "$s" ;;   # field 5, string
+        set) joey64_byte 50; joey64_varint $inner; joey64_byte 10; joey64_varint $n; printf '%s' "$s" ;;   # field 6, a StringSet
+    esac
+}
+
+# Gives Joey64 a folder ("primary" or a card's id, then the path in it) as if picked in Android's folder
+# picker: NanoNetBridge's uri_grant, sent as Nano's sdUriGrant sends it (as hakux_uri_grant does).
+joey64_uri_grant() {
+    local i n arg cmdarg token file=
+    arg="$JOEY64_PKG|$1|$2"
+    cmdarg=$arg
+    for i in $(seq 1 30); do
+        [ "$(getprop sys.gammaos.nano.net_generation)" -gt 0 ] 2>/dev/null && break
+        sleep 1
+    done
+    setprop sys.gammaos.nano.uri_grant ""
+    for n in 1 2; do   # a Wi-Fi command Nano sends meanwhile replaces it unread
+        # The command property holds 91 characters and "<sequence>|uri_grant|" takes 25 of them. A card named by
+        # a 36-character UUID (the Cube's) makes the argument longer: it goes in a file system_server reads
+        # (NanoUriGrant.argFile) and the command names it, "<package>|@<digits>", as Nano's sdUriCommand does.
+        if [ $((${#arg} + 25)) -ge 92 ]; then
+            token="$(date +%s)$$$n"
+            file="/data/system/nano_uri_grant_$token.txt"
+            printf '%s' "$arg" >"$file" && chmod 644 "$file" || break
+            cmdarg="$JOEY64_PKG|@$token"
+        fi
+        setprop sys.gammaos.nano.net_cmd "$(date +%s)$$$n|uri_grant|$cmdarg"
+        for i in $(seq 1 50); do
+            case "$(getprop sys.gammaos.nano.uri_grant)" in
+                "ok|$JOEY64_PKG") [ -n "$file" ] && rm -f "$file"; return 0 ;;
+                "fail|$JOEY64_PKG") break 2 ;;   # refused: another try would get the same answer
+            esac
+            sleep 0.1
+        done
+        [ -n "$file" ] && rm -f "$file"
+    done
+    [ -n "$file" ] && rm -f "$file"
+    step "warning: Joey64 was not given $2; it asks for it itself."
+    return 1
+}
+
+# The id of the microSD card that is in: a volume in /storage (not "emulated", "self" or "primary") whose raw mount
+# sits on an MMC disk, the slot's card, as Nano's sdIsSlot tells it from a USB drive (a stick's saves would be lost
+# when it is pulled). A USB drive alone gives nothing, and Joey64 asks for its data folder itself.
+joey64_card() {
+    local d name dev maj min real
+    for d in /storage/*; do
+        name=${d##*/}
+        case $name in emulated | self | primary | '*') continue ;; esac
+        [ -d "$d" ] || continue
+        dev=$(stat -c %d "/mnt/media_rw/$name" 2>/dev/null) || continue
+        maj=$(((dev >> 8) & 4095))
+        min=$(((dev & 255) | ((dev >> 12) & 1048320)))
+        real=$(readlink -f "/sys/dev/block/$maj:$min" 2>/dev/null)
+        case $real in */mmc*) echo "$name"; return 0 ;; esac
+    done
+    return 1
+}
+
+joey64_controls() {
+    local dir=$1
+    cat >"$dir/all.json" <<'CONTROLS'
+{
+ "version": 1,
+ "players": [
+  {
+   "device": {"kind": "builtin"},
+   "buttons": {
+    "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
+    "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
+    "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
+   },
+   "stick": "LeftStick"
+  }
+ ]
+}
+CONTROLS
+    cat >"$dir/hotkeys.json" <<'HOTKEYS'
+{
+ "version": 5,
+ "button": 109,
+ "ffMode": "Toggle",
+ "ffSpeed": 400,
+ "quitTo": "Exit",
+ "slowMode": "Toggle",
+ "slowSpeed": 50,
+ "rewindOn": false,
+ "rewindSeconds": 60,
+ "rewindEvery": 2,
+ "keys": {
+  "Save": 132, "Load": 134, "NextSlot": 22, "PrevSlot": 21, "VolumeUp": 19, "VolumeDown": 20,
+  "Mute": -1, "UpscaleUp": -1, "UpscaleDown": -1, "NextShader": -1, "ShaderToggle": -1,
+  "PauseMenu": 4, "Pause": -1, "FrameAdvance": -1, "FastForward": 136, "SlowMotion": -1,
+  "Rewind": 104, "Screenshot": -1, "Stats": 99, "Achievements": -1, "UndoLoad": -1, "UndoSave": -1,
+  "Turbo": -1, "DPadSwap": -1, "GameShark": -1, "Reset": -1, "Quit": 138
+ },
+ "alone": ["Save", "Load", "PauseMenu", "FastForward", "Quit"]
+}
+HOTKEYS
+    printf 1 >"$dir/toggleface.done"
+}
+
+joey64_first_run() {
+    local app=/data/data/$JOEY64_PKG u g files made_files=0 made_ds=0 card rom_uri data_uri ds
+    [ -d "$app" ] || return 0
+    ds=$app/files/datastore/launcher_settings.preferences_pb
+    # A Joey64 that has run has written its launcher settings: a used profile is never touched.
+    [ -e "$ds" ] && return 0
+    u=$(stat -c %u "$app") && g=$(stat -c %g "$app") || return 1
+    files=$app/files
+    # Root never writes through a link the app's own folder holds: a folder the app could have made a link
+    # (a run that quit before its DataStore) leaves the profile to Joey64 (review51).
+    local p
+    for p in "$app" "$files" "$files/controls" "$files/controls/all.json" "$files/controls/hotkeys.json" \
+        "$files/controls/toggleface.done" "$files/datastore" "$app/shared_prefs" "$app/shared_prefs/data_folder.xml"; do
+        [ -L "$p" ] && { step "warning: $p is a link; Joey64's first run is left to it."; return 0; }
+    done
+    echo "Answering Joey64's first-run questions."
+    [ -d "$files" ] || made_files=1
+    mkdir -p "$files/controls" || return 1
+    if [ ! -e "$files/controls/all.json" ] && [ ! -e "$files/controls/hotkeys.json" ]; then
+        joey64_controls "$files/controls" || return 1
+    fi
+    # Joey64 has no storage permission: it lists only folders it was given. Grant the N64 ROMs folder, and the
+    # card's emulator_config/joey64 as its data folder when a card is in; keep the questions the grant did not answer.
+    mkdir -p "/sdcard/ROMs/$JOEY64_ROMS"
+    rom_uri="content://com.android.externalstorage.documents/tree/primary%3AROMs%2F$JOEY64_ROMS"
+    if joey64_uri_grant primary "ROMs/$JOEY64_ROMS"; then
+        card=$(joey64_card) || card=
+        data_uri=
+        if [ -n "$card" ] && mkdir -p "/storage/$card/emulator_config/joey64" &&
+            joey64_uri_grant "$card" emulator_config/joey64; then
+            data_uri="content://com.android.externalstorage.documents/tree/$card%3Aemulator_config%2Fjoey64"
+        fi
+        [ -d "$files/datastore" ] || made_ds=1
+        mkdir -p "$files/datastore" || return 1
+        {
+            joey64_pb_put rom_folders set "$rom_uri"
+            joey64_pb_put import_asked bool
+            if [ -n "$data_uri" ]; then
+                joey64_pb_put data_folder str "$data_uri"
+                joey64_pb_put data_asked bool
+            fi
+        } >"$files/datastore/launcher_settings.preferences_pb"
+        chown "$u:$g" "$files/datastore/launcher_settings.preferences_pb" 2>/dev/null
+        chmod 660 "$files/datastore/launcher_settings.preferences_pb"
+        [ "$made_ds" = 1 ] && { chown "$u:$g" "$files/datastore" 2>/dev/null; chmod 771 "$files/datastore"; }
+        # The folder Joey64 really keeps its data in is its SharedPreferences data_folder.xml, key "tree"
+        # (DataFolders.treeUri, 0.2.14); the DataStore's data_folder is only its copy, and data_asked skips the
+        # question that would set it. Both, as Joey64's own Data folder picker writes them (DataFolderMove).
+        if [ -n "$data_uri" ] && [ ! -e "$app/shared_prefs/data_folder.xml" ]; then
+            [ -d "$app/shared_prefs" ] || { mkdir -p "$app/shared_prefs" && chown "$u:$g" "$app/shared_prefs" 2>/dev/null &&
+                chmod 771 "$app/shared_prefs"; }
+            printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree\">%s</string>\n</map>\n" \
+                "$data_uri" >"$app/shared_prefs/data_folder.xml"
+            chown "$u:$g" "$app/shared_prefs/data_folder.xml" 2>/dev/null
+            chmod 660 "$app/shared_prefs/data_folder.xml"
+            restorecon -R "$app/shared_prefs" 2>/dev/null
+        fi
+    fi
+    # Joey64's own owner on what this made, as an app's files need.
+    chown -hR "$u:$g" "$files/controls" 2>/dev/null
+    chmod 771 "$files/controls"
+    find "$files/controls" -maxdepth 1 -type f -exec chmod 660 {} + 2>/dev/null
+    [ "$made_files" = 1 ] && { chown "$u:$g" "$files" 2>/dev/null; chmod 771 "$files"; }
+    restorecon -R "$files" 2>/dev/null
+    return 0
+}
+
+post_joey64() {
+    joey64_first_run
+}

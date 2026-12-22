@@ -68,6 +68,8 @@ enum SlotKind {
     SLOT_MAME4DROID,      // Android/data/com.seleuco.mame4d2024/files/roms (in Nano's -rompath for it)
     SLOT_HAKUX_C,         // /data/data/com.rfandango.haku_x/files/native/hdd/Partition2 (the emulated C: drive)
     SLOT_YABA2,           // /data/data/org.devmiyax.yabasanshioro2/files/bios (YabaSanshiro 2's own BIOS folder)
+    SLOT_JOEY64,          // Joey64's data folder's bios/ where the platform layout fixes it (Linux: its definition's
+                          // bios dir); the firmware fixes none: Joey64 asks for its 64DD IPL itself (joey64-4)
     SLOT_KIND_COUNT
 };
 
@@ -79,6 +81,10 @@ enum {
     SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
     SLOTF_PAL = 16,         // MATCH_GCIPL: only for an IPL whose header says PAL
     SLOTF_NTSC = 32,        // MATCH_GCIPL: only for one whose header does not (NTSC, MPAL)
+    // Installed only where the platform's layout fixes the slot's folder (Layout::slotDirs, an emulator
+    // definition's bios dir on Linux); with no such folder the slot is skipped without a word: it is not
+    // "no folder set up yet" (the firmware, where the emulator picks the file itself; CU-JOEY64-LINUX-6).
+    SLOTF_LAYOUT_ONLY = 64,
 };
 
 struct Slot {
@@ -144,6 +150,10 @@ const char* slotAppName(int kind);
 // Where a slot kind installs, for people (BIOS.md): before and after Move Emulator Files to microSD.
 const char* slotWhere(int kind);
 const char* slotWhereMoved(int kind);
+// The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
+// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "drastic", "scummvm",
+// "flycast", "joey64"; "" for a slot no layout fixes.
+const char* slotLayoutName(int kind);
 
 // ---- matchers ----
 

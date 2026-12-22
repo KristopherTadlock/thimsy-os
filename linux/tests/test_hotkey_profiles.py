@@ -406,6 +406,21 @@ class Standalones(unittest.TestCase):
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F7"})
         self.assertEqual(a["fast_forward"], {"driver": "key_hold", "key": "F"})
 
+    def test_joey64_serves_both_definitions_with_the_shared_keys(self):
+        # CU-JOEY64-LINUX-3: the shared profile's F2, F4, F6 and F8 as they are (Joey64 matches Android key
+        # codes on both builds), for a game from Nano and one from Joey64's own library; the quit timeout is
+        # the shared 10 s on both builds, so Linux changes no action.
+        p = self.profiles["joey64.json"]
+        self.assertEqual(p["definitions"], ["joey64", "joey64-app"])
+        a = p["actions"]
+        self.assertEqual(a["save_state"], {"driver": "key", "key": "F2"})
+        self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})
+        self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
+        self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
+        self.assertNotIn("actions", json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8")))
+        self.assertNotIn("provision", p)
+        self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
+
 
 class Packaging(unittest.TestCase):
     def test_build_sh_archives_the_profiles(self):
