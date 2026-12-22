@@ -1650,6 +1650,7 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
         if (!was_lit && s_stack.below_lit) colour_stack_below_locked(fd);
     }
     if (r == 0 && buffer_id != 0) {
+        tp_g.show_plane = tp_g.show_fb_prop = tp_g.show_crtc_prop = 0; /* on the primary, by legacy calls */
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
         tp_g.last_shown_fb = out_fb ? out_fb : buffer_id;
         /* The colour (D-3): given at the first mode set on this CRTC; a comparison after that. */
@@ -1682,11 +1683,12 @@ enum {
     PROP_ROTATION,
     PROP_OTHER,
     PROP_MODE_ID,
+    PROP_CRTC_ID,
     PROP_FENCE, /* IN_FENCE_FD or OUT_FENCE_PTR: Black Frame Insertion never holds such a commit */
     PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
 };
 
-/* The primary plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2), in shade_pass.c's order. */
+/* The game's plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2), in shade_pass.c's order. */
 static const char* const kRectProps[8] = {"SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"};
 
 #define TP_PROP_CACHE 256
@@ -1712,6 +1714,7 @@ static int prop_kind(int fd, uint32_t prop_id) {
     p = drmModeGetProperty(fd, prop_id);
     if (p != NULL) {
         if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
+        else if (strcmp(p->name, "CRTC_ID") == 0) kind = PROP_CRTC_ID;
         else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
         else if (strcmp(p->name, "MODE_ID") == 0) kind = PROP_MODE_ID;
         else if (strcmp(p->name, "IN_FENCE_FD") == 0 || strcmp(p->name, "OUT_FENCE_PTR") == 0) kind = PROP_FENCE;
@@ -1728,33 +1731,39 @@ static int prop_kind(int fd, uint32_t prop_id) {
     return kind;
 }
 
-/* Whether a plane is a primary plane, found once per plane. */
+/* A plane's type (DRM_PLANE_TYPE_*), found once per plane; -1 for an object that is no plane. */
 static struct {
     uint32_t id;
-    int primary;
+    int type;
 } s_planes[16];
 
-static int plane_is_primary(int fd, uint32_t plane_id) {
-    int i, free_slot = -1, primary = 0;
+static int plane_type(int fd, uint32_t plane_id) {
+    int i, free_slot = -1, type = -1;
     drmModeObjectPropertiesPtr props;
     for (i = 0; i < 16; i++) {
-        if (s_planes[i].id == plane_id) return s_planes[i].primary;
+        if (s_planes[i].id == plane_id) return s_planes[i].type;
         if (s_planes[i].id == 0 && free_slot < 0) free_slot = i;
     }
     props = drmModeObjectGetProperties(fd, plane_id, DRM_MODE_OBJECT_PLANE);
-    if (props == NULL) return 0;
+    if (props == NULL) return -1;
     for (i = 0; i < (int)props->count_props; i++) {
         drmModePropertyPtr p = drmModeGetProperty(fd, props->props[i]);
         if (p == NULL) continue;
-        if (strcmp(p->name, "type") == 0) primary = props->prop_values[i] == DRM_PLANE_TYPE_PRIMARY;
+        if (strcmp(p->name, "type") == 0) type = (int)props->prop_values[i];
         drmModeFreeProperty(p);
     }
     drmModeFreeObjectProperties(props);
     if (free_slot >= 0) {
         s_planes[free_slot].id = plane_id;
-        s_planes[free_slot].primary = primary;
+        s_planes[free_slot].type = type;
     }
-    return primary;
+    return type;
+}
+
+/* A plane that can carry the game's frame: any but a cursor. */
+static int plane_can_show(int fd, uint32_t plane_id) {
+    const int type = plane_type(fd, plane_id);
+    return type == DRM_PLANE_TYPE_PRIMARY || type == DRM_PLANE_TYPE_OVERLAY;
 }
 
 /* The MODE_ID blob of the game's last successful atomic mode set: a commit that sets another one
@@ -1789,11 +1798,10 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
     pthread_mutex_lock(&tp_g.lock);
     {
         const int kind = prop_kind(tp_g.drm_fd, property_id);
-        /* The rectangle only for a primary plane: a game that also places a cursor or an overlay
-         * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
-         * is no ioctl per frame). */
-        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID || kind == PROP_FENCE ||
-            (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
+        /* The rectangle of any plane but a cursor: the game's frame may be on an overlay plane (Thimsy's
+         * SDL's rotating one). plane_type is cached per plane, so this is no ioctl per frame. */
+        if (kind == PROP_FB_ID || kind == PROP_CRTC_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID ||
+            kind == PROP_FENCE || (kind >= PROP_RECT0 && plane_can_show(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
                 tp_req_prop* e = &tp_g.req_props[i];
@@ -1830,7 +1838,7 @@ TP_EXPORT void drmModeAtomicFree(drmModeAtomicReqPtr req) {
     if (tp_real.drmModeAtomicFree) tp_real.drmModeAtomicFree(req);
 }
 
-/* What a game's commit adds to the primary plane's rectangle (slang-global-shaders.md 7.2, tp_g.lock
+/* What a game's commit adds to its plane's rectangle (slang-global-shaders.md 7.2, tp_g.lock
  * held): RECT_OUT the scanout buffer's own (a custom preset that rewrites it), RECT_OWN the game's own
  * (the plane still holds the shaded buffer's, and this frame does not need it), RECT_NONE nothing. */
 enum { RECT_NONE = 0, RECT_OUT, RECT_OWN };
@@ -1943,6 +1951,19 @@ static int test_commit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* us
     return tp_real.drmModeAtomicCommit(fd, req, flags, user_data); /* as asked (or no memory for the copy) */
 }
 
+/* After a commit that went through (tp_g.lock held): the plane the game's frames are on now. */
+static void note_game_plane_locked(const tp_atomic_scan* sc) {
+    if (sc->plane != 0) {
+        if (sc->plane != tp_g.show_plane) tp_g.show_crtc_prop = 0;
+        tp_g.show_plane = sc->plane;
+        tp_g.show_fb_prop = sc->fb_prop;
+        if (sc->crtc_prop != 0) tp_g.show_crtc_prop = sc->crtc_prop;
+    } else if (sc->plane_off) {
+        tp_g.show_plane = tp_g.show_fb_prop = tp_g.show_crtc_prop = 0;
+        tp_g.plane_rotation = 0;
+    }
+}
+
 /* With tp_g.lock held: an atomic game's commit from the hold on, the part BFI's held frames go
  * through too (bfi_kms.c): the shader's buffer in place of the game's frame, the display extras, the
  * menu, the plane's rectangle, and what the plane holds after. sc is what the interposer read from
@@ -1980,6 +2001,7 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
         if (rdup) tp_real.drmModeAtomicFree(rdup);
         if (handled) { /* the menu plane's properties added to the game's own commit (2A.4 a) */
             tp_g.mk.game_atomic = 1;
+            note_game_plane_locked(sc);
             if (game_fb != 0) {
                 tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
                 tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
@@ -2010,6 +2032,7 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     }
     if (r == 0) {
         tp_g.mk.game_atomic = 1; /* the atomic cap is the game's own */
+        note_game_plane_locked(sc);
         if (game_fb != 0) {
             tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
@@ -2035,10 +2058,78 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     return r;
 }
 
+/* With tp_g.lock held: reads what the hook acts on from the game's request (hook.h's tp_atomic_scan).
+ *
+ * The plane with the game's frame is the primary when the request puts a framebuffer on it. Else it is
+ * the plane that had the frames before (a flip that sends only its FB_ID), or, when none had or the
+ * request takes that one off, the first plane but a cursor that is given a framebuffer: Thimsy's SDL
+ * shows a turned game on an overlay plane that rotates (VOP2's Cluster0), with the primary off. A
+ * framebuffer of the menu's own is never the game's. A game on the primary that only moves an overlay
+ * of its own has no new frame in that request. */
+static void scan_request_locked(int fd, drmModeAtomicReqPtr req, tp_atomic_scan* sc) {
+    const tp_req_prop *primary = NULL, *kept = NULL, *other = NULL;
+    uint32_t rect_plane;
+    int i, off = 0, turned = 0;
+    memset(sc, 0, sizeof(*sc));
+    for (i = 0; i < TP_REQ_MAX; i++) {
+        const tp_req_prop* e = &tp_g.req_props[i];
+        int kind;
+        if (e->req != req) continue;
+        kind = prop_kind(fd, e->property_id); /* cached: no ioctl */
+        if (kind == PROP_MODE_ID) { /* a CRTC's */
+            sc->mode_crtc = e->object_id;
+            sc->mode_prop = e->property_id;
+            sc->mode_blob = e->value;
+        } else if (kind == PROP_FENCE) { /* a plane's IN_FENCE_FD or a CRTC's OUT_FENCE_PTR */
+            sc->fence = 1;
+        } else if (kind == PROP_FB_ID && e->value == 0) {
+            if (e->object_id == tp_g.show_plane) off = 1;
+        } else if (kind == PROP_FB_ID && plane_can_show(fd, e->object_id)) {
+            if (plane_type(fd, e->object_id) == DRM_PLANE_TYPE_PRIMARY) primary = e;
+            else if (e->object_id == tp_g.show_plane) kept = e;
+            else if (other == NULL && !tp_menu_is_ours_locked((uint32_t)e->value)) other = e;
+        }
+    }
+    if (primary == NULL) primary = kept;
+    if (primary == NULL && (tp_g.show_plane == 0 || off)) primary = other;
+    if (primary != NULL) {
+        sc->plane = primary->object_id;
+        sc->fb_prop = primary->property_id;
+        sc->game_fb = (uint32_t)primary->value;
+    }
+    sc->plane_off = off && sc->plane == 0;
+    /* The rectangle, the rotation and the CRTC of that plane; of the one that has the frames (or the
+     * primary, while none has) when the request brings no frame. */
+    rect_plane = sc->plane != 0 ? sc->plane : tp_g.show_plane;
+    for (i = 0; i < TP_REQ_MAX; i++) {
+        const tp_req_prop* e = &tp_g.req_props[i];
+        int kind;
+        if (e->req != req) continue;
+        kind = prop_kind(fd, e->property_id);
+        if (kind != PROP_ROTATION && kind != PROP_CRTC_ID && kind < PROP_RECT0) continue;
+        if (rect_plane != 0 ? e->object_id != rect_plane : plane_type(fd, e->object_id) != DRM_PLANE_TYPE_PRIMARY)
+            continue;
+        if (kind == PROP_CRTC_ID) {
+            sc->crtc_prop = e->property_id;
+            sc->game_crtc = (uint32_t)e->value;
+        } else if (kind == PROP_ROTATION) {
+            tp_g.plane_rotation = tp_plane_rotation_cw(e->value);
+            turned = 1;
+        } else {
+            tp_shade_note_rect_locked(e->object_id, kind - PROP_RECT0, e->property_id, e->value);
+            if (e->object_id != sc->req_rect_plane) {
+                sc->req_rect_plane = e->object_id;
+                sc->req_rect = 0;
+            }
+            sc->req_rect |= 1u << (kind - PROP_RECT0);
+        }
+    }
+    /* Another plane now, with nothing said of its rotation: the last one's does not hold for it. */
+    if (sc->plane != 0 && tp_g.show_plane != 0 && sc->plane != tp_g.show_plane && !turned) tp_g.plane_rotation = 0;
+}
+
 static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
-    int i, r;
-    /* The primary plane's FB_ID, the game's MODE_ID, and the primary plane's rectangle this request
-     * sets itself (bit i of req_rect: property i). */
+    int r;
     tp_atomic_scan sc;
     const int modeset = (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
     tp_real_resolve();
@@ -2051,38 +2142,7 @@ static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     tp_menu_gate_wait(); /* the pause gate, for an atomic game's next commit (2A.5) */
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
-    memset(&sc, 0, sizeof(sc));
-    for (i = 0; i < TP_REQ_MAX; i++) {
-        const tp_req_prop* e = &tp_g.req_props[i];
-        int kind;
-        if (e->req != req) continue;
-        kind = prop_kind(fd, e->property_id); /* cached: no ioctl */
-        if (kind == PROP_MODE_ID) { /* a CRTC's: asked before plane_is_primary, which caches only planes */
-            sc.mode_crtc = e->object_id;
-            sc.mode_prop = e->property_id;
-            sc.mode_blob = e->value;
-            continue;
-        }
-        if (kind == PROP_FENCE) { /* a plane's IN_FENCE_FD or a CRTC's OUT_FENCE_PTR */
-            sc.fence = 1;
-            continue;
-        }
-        if (!plane_is_primary(fd, e->object_id)) continue;
-        if (kind == PROP_FB_ID && e->value != 0) {
-            sc.plane = e->object_id;
-            sc.fb_prop = e->property_id;
-            sc.game_fb = (uint32_t)e->value;
-        } else if (kind == PROP_ROTATION) {
-            tp_g.plane_rotation = tp_plane_rotation_cw(e->value);
-        } else if (kind >= PROP_RECT0) {
-            tp_shade_note_rect_locked(e->object_id, kind - PROP_RECT0, e->property_id, e->value);
-            if (e->object_id != sc.req_rect_plane) {
-                sc.req_rect_plane = e->object_id;
-                sc.req_rect = 0;
-            }
-            sc.req_rect |= 1u << (kind - PROP_RECT0);
-        }
-    }
+    scan_request_locked(fd, req, &sc);
     if (sc.game_fb != 0) {
         tp_g.last_game_fb = sc.game_fb;
         if (!tp_g.attached) tp_menu_attach_locked();

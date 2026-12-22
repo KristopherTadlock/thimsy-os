@@ -132,7 +132,7 @@ static int make_current(egl_saved* sv) {
     sv->draw = eglGetCurrentSurface(EGL_DRAW);
     sv->read = eglGetCurrentSurface(EGL_READ);
     eglBindAPI(EGL_OPENGL_ES_API);
-    if (!eglMakeCurrent(tp_g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, tp_g.ctx)) {
+    if (!eglMakeCurrent(tp_g.gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, tp_g.ctx)) {
         eglBindAPI(sv->api);
         return 0;
     }
@@ -144,7 +144,7 @@ static void restore_current(const egl_saved* sv) {
     if (sv->ctx != EGL_NO_CONTEXT)
         eglMakeCurrent(sv->dpy, sv->draw, sv->read, sv->ctx);
     else
-        eglMakeCurrent(tp_g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        eglMakeCurrent(tp_g.gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglBindAPI(sv->api);
 }
 
@@ -155,8 +155,9 @@ static int ensure_context(void) {
     EGLenum api;
     egl_saved sv;
     if (tp_g.ctx != EGL_NO_CONTEXT) return 1;
-    if (tp_g.dpy == EGL_NO_DISPLAY) return 0;
-    exts = eglQueryString(tp_g.dpy, EGL_EXTENSIONS);
+    tp_g.gl_dpy = tp_g.dpy;
+    if (tp_g.gl_dpy == EGL_NO_DISPLAY) return 0;
+    exts = eglQueryString(tp_g.gl_dpy, EGL_EXTENSIONS);
     if (!has_word(exts, "EGL_KHR_surfaceless_context") || !has_word(exts, "EGL_EXT_image_dma_buf_import")) {
         tp_shade_demote(&tp_g.shade, TP_PATH_S2, "EGL lacks surfaceless contexts or dma-buf import");
         return 0;
@@ -167,23 +168,23 @@ static int ensure_context(void) {
     } else {
         static const EGLint kChoose[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
         EGLint n = 0;
-        if (!eglChooseConfig(tp_g.dpy, kChoose, &tp_g.config, 1, &n) || n < 1) {
+        if (!eglChooseConfig(tp_g.gl_dpy, kChoose, &tp_g.config, 1, &n) || n < 1) {
             tp_shade_demote(&tp_g.shade, TP_PATH_S2, "no EGL config for the hook's context");
             return 0;
         }
     }
     api = eglQueryAPI();
     eglBindAPI(EGL_OPENGL_ES_API);
-    tp_g.ctx = eglCreateContext(tp_g.dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs3);
-    if (tp_g.ctx == EGL_NO_CONTEXT) tp_g.ctx = eglCreateContext(tp_g.dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs2);
+    tp_g.ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs3);
+    if (tp_g.ctx == EGL_NO_CONTEXT) tp_g.ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs2);
     if (tp_g.ctx != EGL_NO_CONTEXT) {
-        tp_g.compile_ctx = eglCreateContext(tp_g.dpy, tp_g.config, tp_g.ctx, kAttribs3);
+        tp_g.compile_ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, tp_g.ctx, kAttribs3);
         if (tp_g.compile_ctx == EGL_NO_CONTEXT)
-            tp_g.compile_ctx = eglCreateContext(tp_g.dpy, tp_g.config, tp_g.ctx, kAttribs2);
+            tp_g.compile_ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, tp_g.ctx, kAttribs2);
     }
     eglBindAPI(api);
     if (tp_g.ctx == EGL_NO_CONTEXT || tp_g.compile_ctx == EGL_NO_CONTEXT) {
-        if (tp_g.ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.dpy, tp_g.ctx);
+        if (tp_g.ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
         tp_g.ctx = EGL_NO_CONTEXT;
         tp_shade_demote(&tp_g.shade, TP_PATH_S2, "cannot create the hook's GLES context");
         return 0;
@@ -385,7 +386,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     }
     gen = tp_g.ctx_gen;
     cctx = tp_g.compile_ctx;
-    dpy = tp_g.dpy;
+    dpy = tp_g.gl_dpy;
     caps = tp_g.caps;
     if (tp_g.settings.debug) {
         debug_dir = "/tmp/thimsy-shader-debug";
@@ -483,7 +484,7 @@ static EGLImageKHR create_image(const int fds[4], uint32_t w, uint32_t h, uint32
         }
     }
     a[n++] = EGL_NONE;
-    return p_eglCreateImageKHR(tp_g.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, (EGLClientBuffer)NULL, a);
+    return p_eglCreateImageKHR(tp_g.gl_dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, (EGLClientBuffer)NULL, a);
 }
 
 static void close_handles(int fd, const tp_fb* fb) {
@@ -505,7 +506,7 @@ static void drop_image(const tp_fb* fb) {
     if (fb->cookie != 0) {
         const int slot = (int)fb->cookie - 1;
         if (tp_g.fb_images[slot] != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR)
-            p_eglDestroyImageKHR(tp_g.dpy, tp_g.fb_images[slot]);
+            p_eglDestroyImageKHR(tp_g.gl_dpy, tp_g.fb_images[slot]);
         tp_g.fb_images[slot] = EGL_NO_IMAGE_KHR;
         if (tp_g.fb_textures[slot] && s_dead_texture_count < (int)(sizeof(s_dead_textures) / sizeof(s_dead_textures[0])))
             s_dead_textures[s_dead_texture_count++] = tp_g.fb_textures[slot];
@@ -571,7 +572,7 @@ static GLuint fb_texture(int fd, tp_fb* fb) {
     glBindTexture(GL_TEXTURE_2D, 0);
     if (glGetError() != GL_NO_ERROR) {
         glDeleteTextures(1, &tex);
-        p_eglDestroyImageKHR(tp_g.dpy, img);
+        p_eglDestroyImageKHR(tp_g.gl_dpy, img);
         return 0;
     }
     tp_g.fb_images[slot] = img;
@@ -602,7 +603,7 @@ static void free_scanout(tp_scanout* s) {
     if (s->tex) glDeleteTextures(1, &s->tex);
     if (s->fbo) glDeleteFramebuffers(1, &s->fbo);
     if (s->renderbuffer) glDeleteRenderbuffers(1, &s->renderbuffer);
-    if (s->image != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.dpy, s->image);
+    if (s->image != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.gl_dpy, s->image);
     if (s->fb_id && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, s->fb_id);
     if (s->bo) gbm_bo_destroy(s->bo);
     if (s->dumb_handle) {
@@ -1421,6 +1422,78 @@ uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id) {
     return turn_copy_locked(fd, fb_id, 0, 0);
 }
 
+/* fb_id's record: one of the hook's own scanout buffers, the game's framebuffer, or the card's answer. */
+static int fb_like_locked(int fd, uint32_t fb_id, tp_fb* like) {
+    const tp_fb* fb;
+    int i;
+    memset(like, 0, sizeof(*like));
+    if (fb_id == 0) return 0;
+    for (i = 0; i < tp_g.ring_count; i++) {
+        if (tp_g.ring[i].fb_id != fb_id) continue;
+        like->width = tp_g.ring_w;
+        like->height = tp_g.ring_h;
+        like->format = tp_g.ring_format;
+        like->modifier = tp_g.ring_modifier;
+        like->has_modifier = tp_g.ring_modifier != DRM_FORMAT_MOD_INVALID;
+        return 1;
+    }
+    for (i = 0; i < tp_g.turn_ring_count; i++) {
+        if (tp_g.turn_ring[i].fb_id != fb_id) continue;
+        like->width = tp_g.turn_w;
+        like->height = tp_g.turn_h;
+        like->format = tp_g.turn_format;
+        like->modifier = tp_g.turn_modifier;
+        like->has_modifier = tp_g.turn_modifier != DRM_FORMAT_MOD_INVALID;
+        return 1;
+    }
+    fb = tp_fbtable_find(&tp_g.fbs, fb_id);
+    if (fb == NULL) fb = lookup_fb(fd, fb_id);
+    if (fb == NULL) return 0;
+    *like = *fb;
+    return 1;
+}
+
+static int is_tiled(const tp_fb* fb) {
+    return fb->has_modifier && fb->modifier != DRM_FORMAT_MOD_LINEAR && fb->modifier != DRM_FORMAT_MOD_INVALID;
+}
+
+int tp_shade_fb_tiled_locked(int fd, uint32_t like_fb) {
+    tp_fb like;
+    return fb_like_locked(fd, like_fb, &like) && is_tiled(&like);
+}
+
+int tp_shade_solid_locked(int fd, uint32_t like_fb, uint32_t w, uint32_t h, float level, uint32_t* fb_id,
+                          struct gbm_bo** bo) {
+    egl_saved sv;
+    tp_fb like;
+    tp_scanout s;
+    int ok;
+    if (!fb_like_locked(fd, like_fb, &like) || !ensure_context() || !make_current(&sv)) return 0;
+    ok = make_scanout(fd, &like, w, h, &s);
+    if (ok) {
+        glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(level, level, level, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        ok = glGetError() == GL_NO_ERROR && s.bo != NULL;
+        /* Drawn once: its GL objects go now, so the buffer needs no context later. */
+        glDeleteFramebuffers(1, &s.fbo);
+        glDeleteRenderbuffers(1, &s.renderbuffer);
+        glFlush();
+        if (p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.gl_dpy, s.image);
+        s.fbo = s.renderbuffer = 0;
+        s.image = EGL_NO_IMAGE_KHR;
+        if (!ok) free_scanout(&s);
+    }
+    restore_current(&sv);
+    if (!ok) return 0;
+    *fb_id = s.fb_id;
+    *bo = s.bo;
+    return 1;
+}
+
 /* The turn's GL objects and buffers, with the shader's (tp_shade_free_locked); gl says whether the
  * frame context is current. */
 static void turn_free_locked(int gl) {
@@ -1632,6 +1705,27 @@ static int shot_view_locked(int fd, shot_view* v) {
         v->rect[3] = (uint64_t)v->src_h << 16;
         v->rect[6] = v->src_w;
         v->rect[7] = v->src_h;
+    }
+    /* The plane turns the buffer itself (Thimsy's SDL on VOP2's Cluster0): the buffer is upright, and
+     * so is the shot. The panel's picture turned back: its box is where the plane's is, turned back. */
+    if (!turned && mode_w > 0 && mode_h > 0 && tp_g.show_plane != 0 &&
+        (tp_g.plane_rotation == 90 || tp_g.plane_rotation == 180 || tp_g.plane_rotation == 270)) {
+        const int back = 360 - tp_g.plane_rotation;
+        tp_turn_box b;
+        b.x = (int64_t)v->rect[4];
+        b.y = (int64_t)v->rect[5];
+        b.w = (int64_t)v->rect[6];
+        b.h = (int64_t)v->rect[7];
+        b = tp_turn_box_map(back, v->mode_w, v->mode_h, b);
+        v->rect[4] = (uint64_t)b.x;
+        v->rect[5] = (uint64_t)b.y;
+        v->rect[6] = (uint64_t)b.w;
+        v->rect[7] = (uint64_t)b.h;
+        if (tp_turn_swaps(back)) {
+            const uint32_t t = v->mode_w;
+            v->mode_w = v->mode_h;
+            v->mode_h = t;
+        }
     }
     v->w = tp_turn_swaps(v->deg) ? v->mode_h : v->mode_w;
     v->h = tp_turn_swaps(v->deg) ? v->mode_w : v->mode_h;
@@ -2092,9 +2186,10 @@ void tp_shade_free_locked(void) {
     tp_g.chain_dir[0] = tp_g.pending_dir[0] = tp_g.wanted_dir[0] = '\0';
     s_geom_valid = 0;
     tp_g.rect_rewrite = 0;
-    eglDestroyContext(tp_g.dpy, tp_g.compile_ctx);
-    eglDestroyContext(tp_g.dpy, tp_g.ctx);
+    eglDestroyContext(tp_g.gl_dpy, tp_g.compile_ctx);
+    eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
     tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
+    tp_g.gl_dpy = EGL_NO_DISPLAY;
     tp_g.shade.resources_live = 0;
     tp_log("shader context and buffers freed");
 }
@@ -2116,6 +2211,8 @@ void tp_shade_teardown_locked(const char* why) {
     }
     memset(tp_g.req_props, 0, sizeof(tp_g.req_props));
     /* The plane's ids and rectangle belonged to the old device. */
+    tp_g.show_plane = tp_g.show_fb_prop = tp_g.show_crtc_prop = 0;
+    tp_g.plane_rotation = 0;
     tp_g.plane_rect_plane = 0;
     tp_g.plane_rect_mask = 0;
     tp_g.rect_on_plane = 0;

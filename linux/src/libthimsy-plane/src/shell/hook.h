@@ -120,9 +120,9 @@ void* tp_interposer_for(const char* name);
 
 #define TP_RING 3
 #define TP_GBM_MAX 4
-/* A request's FB_ID and rotation, and the primary plane's eight SRC and CRTC properties (SHADE-CHAIN:
- * 7.2's rectangle, recorded for primary planes only): ten for the primary, room for other planes. */
-#define TP_REQ_MAX 24
+/* A request's FB_ID, CRTC_ID, rotation and eight SRC and CRTC properties (SHADE-CHAIN: 7.2's rectangle)
+ * for each plane but a cursor: eleven a plane, room for the CRTC's own and for several planes. */
+#define TP_REQ_MAX 64
 
 typedef struct {
     struct gbm_bo* bo;     /* NULL for a dumb buffer */
@@ -151,6 +151,7 @@ typedef struct {
 /* A plane's property ids (0 where the plane lacks one, or before the atomic cap shows them). */
 typedef struct {
     uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, zpos, alpha, blend;
+    uint32_t rotation;
 } tp_plane_props;
 
 typedef struct {
@@ -193,12 +194,17 @@ typedef struct {
     uint64_t value;
 } tp_req_prop;
 
-/* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
- * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
- * request sets itself (bit i of req_rect: property i of plane_rect), and whether it sets a fence
- * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held). */
+/* What the atomic interposer read from a game's request (interpose.c): the FB_ID of the plane that
+ * carries the game's frame (plane 0 when the request sets none; the primary, or another plane where the
+ * game shows its frames on that, as Thimsy's SDL does on a plane that rotates) and the CRTC_ID it sets
+ * there, the game's MODE_ID, that plane's rectangle the request sets itself (bit i of req_rect: property
+ * i of plane_rect), and whether it sets a fence (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go
+ * when the game makes it, never held). plane_off: the request takes the plane that had the game's frames
+ * off, and shows them on no other. */
 typedef struct {
     uint32_t plane, fb_prop, game_fb;
+    uint32_t crtc_prop, game_crtc;
+    int plane_off;
     uint32_t mode_crtc, mode_prop;
     uint64_t mode_blob;
     uint32_t req_rect_plane;
@@ -247,7 +253,11 @@ typedef struct {
     uint32_t setcrtc_conn[8];
     int setcrtc_conn_count;
     drmModeModeInfo setcrtc_mode;
-    uint32_t last_game_fb; /* the game's last framebuffer on the primary */
+    uint32_t last_game_fb; /* the game's last framebuffer on its plane */
+    /* An atomic game's plane: the one its last commit put a frame on, with its FB_ID and CRTC_ID
+     * properties (the last 0 until a commit sets it). 0 for a legacy game, whose frames are on the
+     * primary (mk.primary). */
+    uint32_t show_plane, show_fb_prop, show_crtc_prop;
     struct {
         int fd;
         struct gbm_device* gbm;
@@ -258,7 +268,7 @@ typedef struct {
     tp_req_prop req_props[TP_REQ_MAX];
     int panel_rotation;
     int plane_rotation;
-    /* The game's primary plane rectangle (slang-global-shaders.md 7.2), as its atomic commits set
+    /* The rectangle of the game's plane (slang-global-shaders.md 7.2), as its atomic commits set
      * it: SRC_X, SRC_Y, SRC_W, SRC_H (16.16 fixed point), CRTC_X, CRTC_Y, CRTC_W, CRTC_H, with each
      * property's id; bit i of plane_rect_mask says rect[i] is known. The kernel keeps a plane's
      * values between commits, so these are kept too. */
@@ -307,7 +317,8 @@ typedef struct {
     uint32_t settings_used;  /* settings_gen the frame path last copied */
     float param_values[TS_MAX_PARAMS];
 
-    EGLContext ctx;          /* the hook's frame context, surfaceless, on dpy */
+    EGLDisplay gl_dpy;       /* the display ctx and compile_ctx were made on */
+    EGLContext ctx;          /* the hook's frame context, surfaceless, on gl_dpy */
     EGLContext compile_ctx;  /* shares objects with ctx; current on the watch thread */
     EGLConfig config;
     ts_gl_caps caps;
@@ -366,6 +377,7 @@ typedef struct {
     int bfi_handle_seen;          /* the game calls drmHandleEvent: its events can be synthetic */
     int bfi_fallback_hold;        /* an event went untaken: held frames keep their own events */
     int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl;
+    struct gbm_bo* bfi_black_bo;  /* the black buffer on a plane that takes no linear one, else NULL */
     uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_format;
     double bfi_black_floor_made;
     uint32_t bfi_black_blob;      /* ctm or gamma: the black CTM or GAMMA_LUT blob, kept */
@@ -434,6 +446,14 @@ void tp_turn_refused_locked(const char* what);
  * the buffer before it then, maybe while BFI still shows that one. */
 uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id);
 
+/* Black Frame Insertion's black for a plane that takes no linear buffer, such as VOP2's Cluster0
+ * (tp_g.lock held): a w x h scanout buffer in the format and modifier of like_fb, cleared once to the
+ * grey level (0 to 1). The caller owns *fb_id and *bo (removed first and destroyed after). 0 when none
+ * could be made. tp_shade_fb_tiled_locked: like_fb's buffer has a modifier that is not linear. */
+int tp_shade_solid_locked(int fd, uint32_t like_fb, uint32_t w, uint32_t h, float level, uint32_t* fb_id,
+                          struct gbm_bo** bo);
+int tp_shade_fb_tiled_locked(int fd, uint32_t like_fb);
+
 /* Frees the context, the chains, the imports and the scanout buffers (tp_g.lock held). */
 void tp_shade_free_locked(void);
 
@@ -451,7 +471,7 @@ void tp_shade_s2_free_locked(void);
 void tp_shade_drop_import_locked(const tp_fb* fb);
 
 /* tp_g.lock held, in a game's atomic commit: the request set property i (0 SRC_X ... 7 CRTC_H) of
- * the primary plane to value. */
+ * the game's plane to value. */
 void tp_shade_note_rect_locked(uint32_t plane, int i, uint32_t prop_id, uint64_t value);
 
 /* tp_g.lock held: adds to req the rectangle the shaded buffer needs (rect_out, when rect_rewrite) or,
@@ -646,6 +666,8 @@ uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped
 void tp_menu_game_commit_locked(int ok);
 void tp_menu_before_modeset_locked(void);
 void tp_menu_after_modeset_locked(void);
+/* fb is one of the menu's own framebuffers (tp_g.lock held): never the game's frame. */
+int tp_menu_is_ours_locked(uint32_t fb);
 /* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if
  * connected at another size, starts again with a new `hello` (its buffers are the mode's size). */
 void tp_menu_mode_changed_locked(void);

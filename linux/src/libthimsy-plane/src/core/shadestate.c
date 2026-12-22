@@ -140,7 +140,9 @@ int tp_panel_rotation(const char* env_value) {
 int tp_plane_rotation_cw(uint64_t drm_rotation) {
     /* DRM_MODE_ROTATE_0/90/180/270 are bits 0-3, counter-clockwise (drm_mode.h). A plane turning
      * its buffer 90 degrees counter-clockwise shows a picture the hook would otherwise turn 270
-     * clockwise, and so on. Reflections (bits 4-5) are not used by Thimsy's SDL. */
+     * clockwise, and so on. Both reflections together (bits 4 and 5) are half a turn, the form a plane
+     * without ROTATE_180 takes (VOP2's). */
+    if ((drm_rotation & 0x30u) == 0x30u && (drm_rotation & 1u)) return 180;
     if (drm_rotation & 2u) return 270;
     if (drm_rotation & 4u) return 180;
     if (drm_rotation & 8u) return 90;

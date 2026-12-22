@@ -442,6 +442,8 @@ static int is_ours(uint32_t fb) {
     return 0;
 }
 
+int tp_menu_is_ours_locked(uint32_t fb) { return is_ours(fb); }
+
 static void read_props(uint32_t id, probed_plane* pp) {
     drmModeObjectPropertiesPtr props = drmModeObjectGetProperties(tp_g.drm_fd, id, DRM_MODE_OBJECT_PLANE);
     uint32_t i;
@@ -484,6 +486,8 @@ static void read_props(uint32_t id, probed_plane* pp) {
             } else {
                 pp->info.zpos_min = pp->info.zpos_max = value;
             }
+        } else if (strcmp(p->name, "rotation") == 0) {
+            pp->props.rotation = p->prop_id;
         } else if (strcmp(p->name, "alpha") == 0) {
             pp->props.alpha = p->prop_id;
             pp->info.has_alpha = 1;
@@ -550,8 +554,9 @@ static int read_planes(probed_plane* out, int max) {
     {
         int j;
         for (j = 0; j < n; j++)
-            out[j].info.game_uses = tp_g.crtc_id != 0 && out[j].info.crtc_id == tp_g.crtc_id && out[j].info.fb_id != 0 &&
-                                    !is_ours(out[j].info.fb_id);
+            out[j].info.game_uses = (tp_g.show_plane != 0 && out[j].info.id == tp_g.show_plane) ||
+                                    (tp_g.crtc_id != 0 && out[j].info.crtc_id == tp_g.crtc_id &&
+                                     out[j].info.fb_id != 0 && !is_ours(out[j].info.fb_id));
     }
     return n;
 }
@@ -766,6 +771,9 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     r |= need(req, plane, pp->crtc_y, 0);
     r |= need(req, plane, pp->crtc_w, MK->mode_w);
     r |= need(req, plane, pp->crtc_h, MK->mode_h);
+    /* A program before may have left the plane rotated (the kernel keeps a plane's values, and Nano
+     * draws the menu in the panel's own orientation). */
+    r |= opt(req, plane, pp->rotation, DRM_MODE_ROTATE_0);
     if (MK->pick.set_zpos) r |= opt(req, plane, pp->zpos, MK->pick.zpos);
     if (MK->pick.set_blend) r |= opt(req, plane, pp->blend, MK->pick.blend);
     if (MK->pick.set_alpha) r |= opt(req, plane, pp->alpha, MK->pick.alpha_value);
@@ -801,9 +809,17 @@ static void save_primary_rect(void) {
     MK->primary_rect_saved = found == 8;
 }
 
+/* The plane with an atomic game's frames when it is not the primary (Thimsy's SDL's rotating plane): it
+ * may sit above the primary, so path (d) takes it off with the same commit that puts Nano's frame on the
+ * primary, and puts it back the same way; the kernel keeps its rectangle and its rotation. 0 for none. */
+static uint32_t game_other_plane(void) {
+    return tp_g.show_plane != 0 && tp_g.show_plane != MK->primary && tp_g.show_crtc_prop != 0 ? tp_g.show_plane : 0;
+}
+
 /* Path (d): Nano's frame on the primary, or the game's put back. */
 static int primary_commit(const tp_menu_plan* p) {
     const tp_plane_props* pp = &MK->primary_props;
+    const uint32_t other = game_other_plane();
     uint32_t fb;
     int r;
     if (p->idx >= 0) {
@@ -818,9 +834,18 @@ static int primary_commit(const tp_menu_plan* p) {
         drmModeAtomicReqPtr req = drmModeAtomicAlloc();
         int bad = 0;
         if (req == NULL) return 0;
-        if (p->idx >= 0 && !MK->primary_rect_saved) save_primary_rect();
-        bad |= need(req, MK->primary, pp->fb_id, fb);
-        bad |= need(req, MK->primary, pp->crtc_id, tp_g.crtc_id);
+        if (p->idx >= 0 && !MK->primary_rect_saved && !other) save_primary_rect();
+        if (other && p->idx < 0) {
+            bad |= need(req, MK->primary, pp->fb_id, 0);
+            bad |= need(req, MK->primary, pp->crtc_id, 0);
+        } else {
+            bad |= need(req, MK->primary, pp->fb_id, fb);
+            bad |= need(req, MK->primary, pp->crtc_id, tp_g.crtc_id);
+        }
+        if (other) {
+            bad |= need(req, other, tp_g.show_fb_prop, p->idx < 0 ? fb : 0);
+            bad |= need(req, other, tp_g.show_crtc_prop, p->idx < 0 ? tp_g.crtc_id : 0);
+        }
         if (p->idx >= 0) {
             const tp_menu_buf* b = &MK->bufs[p->idx];
             bad |= need(req, MK->primary, pp->src_x, 0);
@@ -831,6 +856,7 @@ static int primary_commit(const tp_menu_plan* p) {
             bad |= need(req, MK->primary, pp->crtc_y, 0);
             bad |= need(req, MK->primary, pp->crtc_w, MK->mode_w);
             bad |= need(req, MK->primary, pp->crtc_h, MK->mode_h);
+            bad |= opt(req, MK->primary, pp->rotation, DRM_MODE_ROTATE_0);
         } else if (MK->primary_rect_saved) {
             const uint32_t ids[8] = {pp->src_x, pp->src_y, pp->src_w, pp->src_h,
                                      pp->crtc_x, pp->crtc_y, pp->crtc_w, pp->crtc_h};
@@ -848,7 +874,7 @@ static int primary_commit(const tp_menu_plan* p) {
     }
     /* No atomic cap (a process name starting with X) or a refusal: the game's own mode set again,
      * as the W26 re-shade does (SH-8). */
-    if (tp_g.have_setcrtc && tp_real.drmModeSetCrtc) {
+    if (!other && tp_g.have_setcrtc && tp_real.drmModeSetCrtc) {
         r = tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn, tp_g.setcrtc_conn_count,
                                    &tp_g.setcrtc_mode);
         return r == 0;
@@ -1317,6 +1343,7 @@ int tp_menu_can_solo_primary(void) { return MK->game_atomic || MK->caps_atomic =
 
 int tp_menu_reshade_locked(uint32_t fb) {
     drmModeAtomicReqPtr req;
+    uint32_t plane, prop;
     int r;
     if (fb == 0 || !fd_ok()) return 0;
     if (M->plane >= 0 && M->plane_mech == TP_MECH_PRIMARY) {
@@ -1328,10 +1355,12 @@ int tp_menu_reshade_locked(uint32_t fb) {
     }
     if (!tp_menu_can_solo_primary()) return 0;
     if (!MK->probed) probe();
-    if (!atomic_ready() || MK->primary == 0) return 0;
+    plane = tp_g.show_plane != 0 ? tp_g.show_plane : MK->primary;
+    prop = tp_g.show_plane != 0 ? tp_g.show_fb_prop : MK->primary_props.fb_id;
+    if (!atomic_ready() || plane == 0) return 0;
     req = drmModeAtomicAlloc();
     if (req == NULL) return 0;
-    r = need(req, MK->primary, MK->primary_props.fb_id, fb) == 0 ? commit(req, 0, NULL) : -1;
+    r = need(req, plane, prop, fb) == 0 ? commit(req, 0, NULL) : -1;
     tp_real.drmModeAtomicFree(req);
     if (r != 0) return 0;
     tp_g.last_shown_fb = fb;

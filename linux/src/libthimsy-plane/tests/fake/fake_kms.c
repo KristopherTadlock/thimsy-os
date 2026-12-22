@@ -41,15 +41,18 @@ enum {
     P_BLEND,
     P_IN_FORMATS,
     P_ZPOS, /* a slot in plane values; the property ids are P_ZPOS_BASE + the plane's slot */
+    P_ROTATION, /* the same, P_ROTATION_BASE + the plane's slot */
     P_COUNT
 };
 #define P_ZPOS_BASE 100u
+#define P_ROTATION_BASE 150u
 #define BLOB_BASE 1000u
 #define FB_BASE 200u
 
 static const char* const kNames[P_COUNT] = {"",       "FB_ID",  "CRTC_ID",          "SRC_X",      "SRC_Y",
                                             "SRC_W",  "SRC_H",  "CRTC_X",           "CRTC_Y",     "CRTC_W",
-                                            "CRTC_H", "type",   "alpha", "pixel blend mode", "IN_FORMATS", "zpos"};
+                                            "CRTC_H", "type",   "alpha", "pixel blend mode", "IN_FORMATS", "zpos",
+                                            "rotation"};
 
 #define MAX_PLANES 16
 #define MAX_CRTCS 4
@@ -309,6 +312,7 @@ void fk_add_plane(const fk_plane* p) {
         pl->val[P_CRTC_ID] = p->crtc_id;
         pl->val[P_ZPOS] = p->zpos_value;
         pl->val[P_ALPHA] = 0xffff;
+        pl->val[P_ROTATION] = DRM_MODE_ROTATE_0;
     }
     pthread_mutex_unlock(&s_lock);
 }
@@ -474,6 +478,16 @@ uint64_t fk_plane_prop(uint32_t plane_id, const char* name) {
         if (strcmp(kNames[k], name) == 0) v = p->val[k];
     pthread_mutex_unlock(&s_lock);
     return v;
+}
+
+void fk_set_plane_prop(uint32_t plane_id, const char* name, uint64_t value) {
+    plane_t* p;
+    int k;
+    pthread_mutex_lock(&s_lock);
+    p = plane_by_id(plane_id);
+    for (k = 1; p && k < P_COUNT; k++)
+        if (strcmp(kNames[k], name) == 0) p->val[k] = value;
+    pthread_mutex_unlock(&s_lock);
 }
 
 int fk_handles_open(void) {
@@ -1155,9 +1169,11 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             if (k == P_ALPHA && !p->d.alpha) continue;
             if (k == P_BLEND && !p->d.blend) continue;
             if (k == P_ZPOS && !p->d.zpos) continue;
+            if (k == P_ROTATION && !p->d.rotations) continue;
             if (k == P_TYPE) v = (uint64_t)p->d.type;
             if (k == P_IN_FORMATS) v = BLOB_BASE + (uint64_t)slot;
             if (k == P_ZPOS) id = P_ZPOS_BASE + (uint32_t)slot;
+            if (k == P_ROTATION) id = P_ROTATION_BASE + (uint32_t)slot;
             o->props[o->count_props] = id;
             o->prop_values[o->count_props] = v;
             o->count_props++;
@@ -1204,6 +1220,12 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
         pthread_mutex_unlock(&s_lock);
         if (zp == NULL) return NULL;
         k = P_ZPOS;
+    } else if (id >= P_ROTATION_BASE && id < P_ROTATION_BASE + MAX_PLANES) {
+        pthread_mutex_lock(&s_lock);
+        if ((int)(id - P_ROTATION_BASE) < s_nplanes) zp = &s_planes[id - P_ROTATION_BASE];
+        pthread_mutex_unlock(&s_lock);
+        if (zp == NULL || zp->d.rotations == 0) return NULL;
+        k = P_ROTATION;
     } else if (id < 1 || id >= P_ZPOS) {
         return NULL;
     }
@@ -1226,6 +1248,17 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
             p->values[0] = zp->d.zpos_min;
             p->values[1] = zp->d.zpos_max;
             if (zp->d.zpos == 2) p->flags |= DRM_MODE_PROP_IMMUTABLE;
+        }
+    } else if (k == P_ROTATION) { /* a bitmask property's values are bit numbers (drm_blend.c) */
+        static const char* const kTurns[6] = {"rotate-0", "rotate-90", "rotate-180", "rotate-270", "reflect-x", "reflect-y"};
+        int i;
+        p->flags = DRM_MODE_PROP_BITMASK;
+        p->enums = (struct drm_mode_property_enum*)calloc(6, sizeof(struct drm_mode_property_enum));
+        for (i = 0; p->enums != NULL && i < 6; i++) {
+            if (!(zp->d.rotations & (1u << i))) continue;
+            p->enums[p->count_enums].value = (uint64_t)i;
+            snprintf(p->enums[p->count_enums].name, sizeof(p->enums[0].name), "%s", kTurns[i]);
+            p->count_enums++;
         }
     } else if (k == P_BLEND) {
         static const char* const kModes[3] = {"None", "Pre-multiplied", "Coverage"};
@@ -1582,15 +1615,40 @@ static const char* prop_name(uint32_t id) {
     static const char* const kCrtcNames[6] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE", "OUT_FENCE_PTR"};
     if (id >= FK_PROP_CTM && id <= FK_PROP_OUT_FENCE_PTR) return kCrtcNames[id - FK_PROP_CTM];
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return "zpos";
+    if (id >= P_ROTATION_BASE && id < P_ROTATION_BASE + MAX_PLANES) return "rotation";
     if (id >= 1 && id < P_ZPOS) return kNames[id];
     return "?";
 }
 
 static int prop_slot(uint32_t id) {
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return P_ZPOS;
+    if (id >= P_ROTATION_BASE && id < P_ROTATION_BASE + MAX_PLANES) return P_ROTATION;
     if (id >= 1 && id <= P_CRTC_H) return (int)id;
     if (id == P_ALPHA || id == P_BLEND) return (int)id;
     return -1;
+}
+
+/* With s_lock held: a strict plane's state after a commit (fake.h), as a driver's atomic_check takes it. */
+static int strict_ok(const fk_plane* d, const uint64_t v[P_COUNT]) {
+    const uint32_t rot = (uint32_t)v[P_ROTATION] & 0xfu;
+    const int quarter = rot == DRM_MODE_ROTATE_90 || rot == DRM_MODE_ROTATE_270;
+    const fb_t* fb;
+    uint64_t sw, sh;
+    if ((v[P_FB_ID] == 0) != (v[P_CRTC_ID] == 0)) return 0;
+    if (d->rotations != 0 && (v[P_ROTATION] & ~(uint64_t)d->rotations) != 0) return 0;
+    if (v[P_FB_ID] == 0) return 1;
+    if (!fb_live((uint32_t)v[P_FB_ID])) return 0;
+    fb = &s_fbs[v[P_FB_ID] - FB_BASE];
+    if (fb->mod == DRM_FORMAT_MOD_LINEAR
+            ? !(fb->format == DRM_FORMAT_XRGB8888 ? d->xrgb_linear : d->argb_linear)
+            : !(fb->mod == FK_AFBC_MOD && fb->format == DRM_FORMAT_ARGB8888 && d->argb_afbc))
+        return 0;
+    sw = v[P_SRC_W] >> 16;
+    sh = v[P_SRC_H] >> 16;
+    if (sw == 0 || sh == 0 || (v[P_SRC_X] >> 16) + sw > fb->w || (v[P_SRC_Y] >> 16) + sh > fb->h) return 0;
+    if (quarter && d->pitch64_rotated && fb->w % 64 != 0) return 0;
+    if (!d->can_scale && (v[P_CRTC_W] != (quarter ? sh : sw) || v[P_CRTC_H] != (quarter ? sw : sh))) return 0;
+    return v[P_CRTC_W] != 0 && v[P_CRTC_H] != 0;
 }
 
 int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
@@ -1634,6 +1692,19 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
         if (slot == P_FB_ID && items[i].value != 0 && !fb_live((uint32_t)items[i].value)) bad = 1;
         if (slot == P_FB_ID && items[i].value != 0 && p->refuse) bad = 1;
         if (slot == P_ZPOS && p->d.zpos == 2 && items[i].value != p->d.zpos_value) bad = 1; /* immutable */
+    }
+    for (j = 0; j < s_nplanes && !bad; j++) {
+        uint64_t v[P_COUNT];
+        int touched = 0;
+        if (!s_planes[j].d.strict) continue;
+        memcpy(v, s_planes[j].val, sizeof(v));
+        for (i = 0; i < n; i++) {
+            const int slot = items[i].obj == s_planes[j].d.id ? prop_slot(items[i].prop) : -1;
+            if (slot <= 0) continue;
+            v[slot] = items[i].value;
+            touched = 1;
+        }
+        if (touched && !strict_ok(&s_planes[j].d, v)) bad = 1;
     }
     if (!bad && !test) {
         /* The CRTC the commit touches: one of its own items, else a plane's. */

@@ -36,6 +36,16 @@ typedef struct {
     uint64_t zpos_min, zpos_max, zpos_value;
     int alpha, blend;        /* has the "alpha" / "pixel blend mode" properties */
     uint32_t crtc_id;        /* the plane's state at the start */
+    /* A plane whose driver checks its state (`strict`), in TEST_ONLY and real commits: a framebuffer
+     * needs a CRTC and the CRTC a framebuffer; the framebuffer's modifier must be one the plane lists
+     * (above); the source must lie on the framebuffer; the size on screen must be the source's, turned
+     * with it, unless the plane can_scale; the rotation must be one of `rotations`. `rotations` gives the
+     * plane a "rotation" property with those DRM_MODE_ROTATE_* and _REFLECT_* bits (0: none), and
+     * pitch64_rotated makes it refuse a quarter turn of a buffer whose line is no multiple of 64 pixels
+     * (rockchip_drm_vop2.c's rule for AFBC). */
+    int strict;
+    uint32_t rotations;
+    int can_scale, pitch64_rotated;
 } fk_plane;
 
 #define FK_AFBC_MOD 0x0800000000000071ull /* an AFBC modifier the fake offers */
@@ -53,6 +63,8 @@ int fk_cap_universal(void);
 uint32_t fk_plane_fb(uint32_t plane_id);
 uint32_t fk_plane_crtc(uint32_t plane_id);
 uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
+/* Sets a plane's property as if a program before had left it so. */
+void fk_set_plane_prop(uint32_t plane_id, const char* name, uint64_t value);
 /* A live framebuffer's size: 1 with *w and *h set, 0 when fb_id names none. */
 int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h);
 /* The CRTC's next count page flips are refused with EBUSY and change nothing, as the kernel refuses

@@ -1,0 +1,33 @@
+# Temporary: compiles and runs the turned panels' work while it is written. Removed before the pull request.
+name: Temporary turned panels
+on:
+  push:
+    branches: [linux-turned-panels]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-turned-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  hook:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential pkg-config python3 util-linux libegl-dev libgles-dev libdrm-dev libgbm-dev
+      - name: The hook's core tests
+        run: make -k -C linux/src/libthimsy-plane -j4 check
+      - name: The hook against the fakes
+        if: always()
+        run: make -k -C linux/src/libthimsy-plane -j4 check-shell TEST_TIMEOUT=600
+      - name: The library itself
+        if: always()
+        run: make -k -C linux/src/libthimsy-plane -j4 all
+      - name: Python tests
+        if: always()
+        run: python3 -m unittest discover -s linux/tests -p 'test_sdl_patch.py'
