@@ -3,7 +3,7 @@
 `docs/linux/IMPLEMENTATION.md` D.3. Each `*.jsonl` file here is one scenario: Nano's real code
 (`nano_core` over the host platform and the GL stub) booted in a jail and driven like a user would,
 checked through what Nano writes and does. `tests/run.sh scenarios` builds `nano-headless` (which
-needs the libraries of `nano/test/host/DEPS.md`: step G10) and `thimsy-shade-settings`, then plays
+needs the libraries of `nano/test/host/DEPS.md`) and `thimsy-shade-settings`, then plays
 every file but those of `pending.json` through `tests/e2e/test_nano_headless.py`; that mode never
 skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. CI plays them
 on every pull request (`host-tests.yml`, "Host scenarios"). (`slow` mode plays them too, skipping
@@ -109,6 +109,12 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   (`FakeCapabilities.h`): `{"GlobalShaders": bool, "ShaderStatusEveryCustomType": bool,
   "CustomShaders": bool, "QuickResume": bool}`, or `"linux"` for Linux's shader answers (true, true, false). Unset Caps
   keep the firmware's answers (the shader ones true, false, true; every other true).
+- `shader_bundles`: `[{"preset": a path of "files", "key": 32 hex digits, "target": "surface"|
+  "composition", "target_from": "default"|"pragma"|"preset", "params": ["id|description|initial|min|
+  max|step"]}]`: compiled bundles put in the shader cache (`/storage/.cache/thimsy/shaders`) as
+  `thimsy-shaderc` leaves them, so a custom preset is reused at once; the host has no compiler, and a
+  preset without one ends `compile_fail`. Manifest (its target alone), parameter list, deps and index:
+  what Nano reads, with no passes to draw. Goes with `"caps": {"CustomShaders": true, ...}`.
 - `http`: `{"files": {"<host>/<path>": text}, "zips": {"<host>/<path>": {entry path: text}}}`, what
   the local HTTP fixture (`nano/test/host/fixtures/http/http_fixture.py`) serves. The host's fake
   Http (`nano/platform/host/Http.cpp`) sends every URL whose host is not a loopback address there,
@@ -177,6 +183,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
+| `global_shader_parameters.jsonl` | a custom preset's saved values and target (`slang-global-shaders.md` 9, test 12.8): two presets in the cache; Apply To republishes the same bundle with nothing compiled; a slider writes `.shader_params` at each step and the override file on its confirm; another preset and back, each with its own values and target; Reset to Defaults; no preset file written |
 | `global_shaders_linux.jsonl` | the same menu with Linux's Caps: no custom types, the star row selected, the row after 8:7 Cropped is Parameters and picks no custom type |
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |

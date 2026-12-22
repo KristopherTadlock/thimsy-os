@@ -8,5 +8,5 @@ retroarch|retroarch retroarch-assets retroarch-joypad-autoconfig libretro-melond
 standalone-a|ppsspp flycast
 standalone-b|scummvm mupen64plus
 nano|thimsy-nano thimsy-data thimsy-stage libthimsy-plane libthimsy-shade libthimsy-audioroute thimsy-gpu-pack thimsy-fonts thimsy-sdl2-image thimsy-sdl2-mixer thimsy-sdl2-ttf thimsy-portmaster
-cores-fix|libretro-sameboy libretro-picodrive
+cores-fix|libretro-sameboy
 small|spirv-cross glslang ldacbt thimsy-gptokeyb thimsy-gptokeyb2 thimsy-devtools

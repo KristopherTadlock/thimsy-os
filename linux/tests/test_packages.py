@@ -228,6 +228,9 @@ class CommittedRecipes(unittest.TestCase):
         """CU-FIRST-IMAGE-9: with BOOTROMS_DIR unset its Makefile looks for /agb_boot.bin and stops."""
         s = lp.Recipe(LINUX / "package/libretro-sameboy/libretro-sameboy.mk").vars
         self.assertIn('BOOTROMS_DIR="$(@D)/BootROMs/prebuilt"', s["LIBRETRO_SAMEBOY_MAKE_OPTS"])
+        # The core is linked beside libretro/, not in it.
+        self.assertEqual((s["LIBRETRO_SAMEBOY_SUBDIR"], s["LIBRETRO_SAMEBOY_SO"]),
+                         ("libretro", "../sameboy_libretro.so"))
         # hexdump, which makes C of them, is in the build container.
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertRegex(build, r"apt-get -qq install -y[^>]*\bbsdextrautils\b")

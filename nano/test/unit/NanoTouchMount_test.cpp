@@ -176,7 +176,7 @@ TEST(TouchMount, TheUsersOskCalibrationStillFollowsTheHomesTurn) {
     // One case by hand: flipX alone, the home turned 180: mirrored, then the half turn, as the
     // flags mounting of the same shape gives.
     expectPt(osk(false, true, false, 180, {0.1f, 0.2f}), 0.1f, 0.8f);
-    // No home turn (the firmware, the overlay's canvas, an unturned home): the keys alone,
+    // No home turn (the firmware, an unturned home or overlay): the keys alone,
     // nano-144's calibration unchanged.
     expectPt(osk(true, true, false, 0, {0.1f, 0.2f}), 0.8f, 0.1f);
     // No key on: nothing, whatever the home's turn, so a point the platform's mounting already

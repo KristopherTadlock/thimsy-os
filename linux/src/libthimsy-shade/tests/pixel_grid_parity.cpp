@@ -13,7 +13,7 @@
 // and the verified lock (its overlay and suspect flags are compared after every frame too).
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
-// ThimsyPixelGrid_test.cpp from patches/thimsy/0001-thimsy.patch, turns the Android tests into unused
+// ThimsyPixelGrid_test.cpp from the Thimsy patch series (patches/thimsy/series), turns the Android tests into unused
 // functions (pixel_grid_body.cpp, as tests/unit/test_thimsy_pixel_grid.py does for its reference
 // dump) so only their frame generator is used, and links this file with the C++ reference and the C
 // object PixelGrid.c compiled as C11. Both are built with the same flags and -ffp-contract=off.

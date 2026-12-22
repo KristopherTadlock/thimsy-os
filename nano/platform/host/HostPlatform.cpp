@@ -47,6 +47,7 @@
 #include "FakePower.h"  // G7-power
 #include "FakeInput.h"  // G7-input
 #include "FakeMenuFeed.h"  // W40-D3c
+#include "FakeOverlayLayer.h"  // CU-FIRST-IMAGE-6: the config's overlay_layer
 #include "FakeNetwork.h"  // G7-net
 #include "FakeEmulators.h"  // W8-EMU
 #include "FakeGamePause.h"  // W28-android-pause

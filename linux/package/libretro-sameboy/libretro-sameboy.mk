@@ -21,5 +21,7 @@ LIBRETRO_SAMEBOY_LICENSE = MIT
 LIBRETRO_SAMEBOY_LICENSE_FILES = LICENSE
 LIBRETRO_SAMEBOY_SUBDIR = libretro
 LIBRETRO_SAMEBOY_MAKE_OPTS = BOOTROMS_DIR="$(@D)/BootROMs/prebuilt"
+# The Makefile links into the folder above its own.
+LIBRETRO_SAMEBOY_SO = ../sameboy_libretro.so
 
 $(eval $(libretro-core-package))
