@@ -296,9 +296,12 @@ class KeyboardTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_OskPump(_this);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
             # The keyboard, Dual Screen's lease (DUAL-1b), then the Vulkan surface that uses the lease
-            # (CU-GPU-LINUX-2), last in the series.
-            last = len(series_files(name))
-            self.assertEqual([p.name for p in series_files(name)[-3:]],
+            # (CU-GPU-LINUX-2).
+            # SDL2 has one more, the order SDL3 destroys a window in (CU-GPU-LINUX-6).
+            files = [p for p in series_files(name) if "release-buffers-first" not in p.name]
+            self.assertEqual(len(series_files(name)) - len(files), 1 if name == "sdl2" else 0)
+            last = len(files)
+            self.assertEqual([p.name for p in files[-3:]],
                              ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (last - 2),
                               "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % (last - 1),
                               "%04d-thimsy-kmsdrm-vulkan-display.patch" % last], name)
@@ -402,6 +405,23 @@ class KeyboardTest(unittest.TestCase):
         self.assertIn('strncmp(req, "ime-", 4) == 0', nano)
         osk = (PLANE / "src" / "core" / "osk.c").read_text(encoding="utf-8")
         self.assertIn('"ime-%lld"', osk)
+
+
+class DestroyWindowTest(unittest.TestCase):
+    def test_sdl2_releases_the_buffers_before_the_egl_surface(self):
+        # DECISIONS.md CU-GPU-LINUX-6: after eglDestroySurface Mesa has freed what a release writes to.
+        files = parse_patch(series_files("sdl2")[-1])
+        self.assertEqual(sorted(files), [KMS + "SDL_kmsdrmvideo.c"])
+        (h,) = files[KMS + "SDL_kmsdrmvideo.c"]["hunks"]
+        text = "\n".join(h[4])
+        self.assertFalse([b for b in h[4] if b[:1] == "-"])
+        for buf in ("bo", "next_bo"):
+            call = "+        KMSDRM_gbm_surface_release_buffer(windata->gs, windata->%s);" % buf
+            release = text.index(call.replace("+        ", "+            ") if buf == "bo" else call)
+            forget = text.index("+        windata->%s = NULL;" % buf)  # upstream's own release then does nothing
+            self.assertLess(release, forget)
+            self.assertLess(forget, text.index("/* Destroy the EGL surface */"))
+        self.assertIn("windata->bo != windata->next_bo", text)  # one buffer is given back once
 
 
 class VulkanTest(unittest.TestCase):
