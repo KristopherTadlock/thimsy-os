@@ -399,8 +399,8 @@ class KeyboardTest(unittest.TestCase):
         for f in sorted((PLANE / "src").rglob("*.[ch]")):
             self.assertNotIn("nano.osk_dir", f.read_text(encoding="utf-8"), f.name)
         for macro, value in names.items():
-            # Keys whole; the two files at the end of a folder's path.
-            self.assertIn(('"%s"' if "_KEY_" in macro else '/%s"') % value, nano, macro)
+            # Keys and the two files' names, whole (nanoosk opens a name in a folder it is given).
+            self.assertIn('"%s"' % value, nano, macro)
         self.assertIn('strncmp(req, "ime-", 4) == 0', nano)
         osk = (PLANE / "src" / "core" / "osk.c").read_text(encoding="utf-8")
         self.assertIn('"ime-%lld"', osk)
