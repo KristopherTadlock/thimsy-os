@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
+#include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 
 #include <GLES2/gl2.h>
 #include <fcntl.h>
@@ -73,7 +74,11 @@ std::string firstDir(std::initializer_list<const char*> dirs, const char* probe)
     return *dirs.begin();
 }
 
-bmap::GamepadState gamepadState() { return bmap::gamepadStateFrom(prop); }
+bmap::GamepadState gamepadState() {
+    bmap::GamepadState gp = bmap::gamepadStateFrom(prop);
+    gp.axisHotkeys = nanoseam::axisTriggerHotkeys();
+    return gp;
+}
 
 bmap::DeviceId deviceOfFd(int fd) {
     bmap::DeviceId d;
@@ -304,8 +309,10 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     ui->scene = bmart::sceneFor(ui->result, ui->pad);
     ui->scene.pal = pal;
     ui->pal = pal;
-    ui->table = false;
-    ui->view = 0;
+    // Not mapped: a drawing of "Name: —" chips says only what the hint says, at a third of the size
+    // (owner, test 54: "unreadable"). Open on the table (the last view); Y goes to the drawing.
+    ui->table = ui->result.source == bmap::Source::kNotMapped && !ui->result.drawing.empty();
+    ui->view = ui->table ? ui->result.views.size() + 1 : 0;
     (void)w; (void)h;
     return true;
 }
@@ -424,6 +431,23 @@ static std::string raHistoryPath(const BmapPlaces& places) {
     return h;
 }
 
+// The browser rows' platform part (CU-BROWSER). A platform that lists its browsers itself (Linux:
+// the runnable browser definitions, Cog among them) gives the default browser packages and their
+// names, and those browsers have no bookmarks; the firmware lists none, so gammapad's default
+// (Brave, Fulguris) and their bookmark rows stay. Tabs follow Cap::BrowserTabs (the firmware: on).
+static void browserInputs(bmap::ContextInputs* in) {
+    nanoplat::Platform& platform = nanoplat::get();
+    if (const auto browsers = platform.emulators->browsers()) {
+        for (const nanoplat::BrowserApp& b : *browsers) {
+            if (!in->defaultBrowserPkgs.empty()) in->defaultBrowserPkgs += ',';
+            in->defaultBrowserPkgs += b.package;
+            in->browserLabels[b.package] = b.label;
+        }
+        in->browserNoBookmarks = true;
+    }
+    in->browserTabs = platform.has(nanoplat::Cap::BrowserTabs);
+}
+
 // The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
 // raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
 static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPlaces& places,
@@ -455,6 +479,7 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
+    browserInputs(&in);
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
@@ -627,6 +652,7 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
         in.portsSystem = places.paths.portsSystem;
     }
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
+    browserInputs(&in);
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);

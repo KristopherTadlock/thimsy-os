@@ -1,0 +1,96 @@
+# Ported from Buildroot 2026.08.2's package/wpewebkit/Config.in (GPL-2.0,
+# linux/gpl/README.md), with the browser's choices fixed (CU-BROWSER):
+# multimedia on through thimsy-gst1-libav (Buildroot's gst1-libav would pull
+# its ffmpeg, which thimsy-ffmpeg cannot sit beside), sandbox and WOFF2 on,
+# media stream, WebDriver and the optional image/speech libraries off by
+# the .mk's explicit options, whatever else the image selects.
+
+config BR2_PACKAGE_THIMSY_WPEWEBKIT_ARCH_SUPPORTS
+	bool
+	default y if BR2_arm && !BR2_ARM_CPU_ARMV4
+	default y if BR2_aarch64 || BR2_aarch64_be
+	default y if BR2_i386 || BR2_x86_64
+	default y if BR2_mipsel || BR2_mips64el
+	default y if BR2_riscv && BR2_RISCV_ISA_RVI \
+		&& BR2_RISCV_ISA_RVM && BR2_RISCV_ISA_RVA \
+		&& BR2_RISCV_ISA_RVF && BR2_RISCV_ISA_RVD
+	depends on BR2_USE_MMU # libglib2
+	depends on BR2_TOOLCHAIN_HAS_SYNC_4
+	depends on BR2_PACKAGE_LIBGPG_ERROR_ARCH_SUPPORTS # libgcrypt
+
+comment "thimsy-wpewebkit needs a toolchain w/ C++, wchar, NPTL, dynamic library, gcc >= 11, host gcc >= 7"
+	depends on BR2_PACKAGE_THIMSY_WPEWEBKIT_ARCH_SUPPORTS
+	depends on !BR2_BINFMT_FLAT
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_USE_WCHAR \
+		|| !BR2_TOOLCHAIN_HAS_THREADS_NPTL || BR2_STATIC_LIBS \
+		|| !BR2_TOOLCHAIN_GCC_AT_LEAST_11 \
+		|| !BR2_HOST_GCC_AT_LEAST_7
+
+comment "thimsy-wpewebkit needs an OpenGL ES w/ EGL-capable Wayland backend"
+	depends on BR2_PACKAGE_THIMSY_WPEWEBKIT_ARCH_SUPPORTS
+	depends on !BR2_BINFMT_FLAT
+	depends on !BR2_PACKAGE_HAS_LIBGLES || !BR2_PACKAGE_HAS_LIBEGL
+
+config BR2_PACKAGE_THIMSY_WPEWEBKIT
+	bool "thimsy-wpewebkit"
+	depends on !BR2_STATIC_LIBS # libepoxy, wayland
+	depends on !BR2_BINFMT_FLAT # icu
+	depends on BR2_HOST_GCC_AT_LEAST_7 # icu
+	depends on BR2_INSTALL_LIBSTDCPP # harfbuzz, icu
+	depends on BR2_TOOLCHAIN_HAS_THREADS_NPTL
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_11
+	depends on BR2_USE_WCHAR # icu, libsoup3
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_HAS_LIBEGL # wpebackend-fdo
+	depends on BR2_PACKAGE_THIMSY_WPEWEBKIT_ARCH_SUPPORTS
+	depends on BR2_PACKAGE_LIBSECCOMP_ARCH_SUPPORTS # sandbox
+	depends on BR2_TOOLCHAIN_HEADERS_AT_LEAST_3_17 # sandbox
+	# The engine and its sandbox (bubblewrap and xdg-dbus-proxy at run time).
+	select BR2_HOST_CMAKE_AT_LEAST_3_20
+	select BR2_PACKAGE_BUBBLEWRAP
+	select BR2_PACKAGE_XDG_DBUS_PROXY
+	select BR2_PACKAGE_LIBSECCOMP
+	select BR2_PACKAGE_CAIRO if BR2_ENDIAN = "BIG"
+	select BR2_PACKAGE_CAIRO_PNG if BR2_ENDIAN = "BIG"
+	select BR2_PACKAGE_FONTCONFIG if BR2_ENDIAN = "LITTLE"
+	select BR2_PACKAGE_FREETYPE if BR2_ENDIAN = "LITTLE"
+	select BR2_PACKAGE_HARFBUZZ
+	select BR2_PACKAGE_ICU
+	select BR2_PACKAGE_JPEG
+	select BR2_PACKAGE_LIBEPOXY
+	select BR2_PACKAGE_LIBGCRYPT
+	select BR2_PACKAGE_LIBPNG
+	select BR2_PACKAGE_LIBSOUP3
+	select BR2_PACKAGE_LIBTASN1
+	select BR2_PACKAGE_LIBXSLT
+	select BR2_PACKAGE_WAYLAND
+	select BR2_PACKAGE_WAYLAND_PROTOCOLS
+	select BR2_PACKAGE_WEBP
+	select BR2_PACKAGE_WEBP_DEMUX
+	select BR2_PACKAGE_WEBP_MUX
+	select BR2_PACKAGE_WOFF2
+	select BR2_PACKAGE_WPEBACKEND_FDO
+	# Multimedia (CU-BROWSER): GStreamer core/base/good/bad subsets and
+	# thimsy-gst1-libav on thimsy-ffmpeg, never Buildroot's ffmpeg.
+	select BR2_PACKAGE_GSTREAMER1
+	select BR2_PACKAGE_GST1_PLUGINS_BASE
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_ALSA
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_APP
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOCONVERT
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIORESAMPLE
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PLAYBACK
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VOLUME
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_AUTODETECT
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_ISOMP4
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_MATROSKA
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_VPX
+	select BR2_PACKAGE_GST1_PLUGINS_BAD
+	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_MPEGTSDEMUX
+	select BR2_PACKAGE_THIMSY_GST1_LIBAV
+	help
+	  WPE (Web Platform for Embedded) port of the WebKit engine,
+	  for the browser (CU-BROWSER).
+
+	  https://wpewebkit.org/

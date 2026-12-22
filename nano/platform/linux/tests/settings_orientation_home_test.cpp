@@ -16,11 +16,15 @@
 
 // ORIENT's home rows (settings.d/orientation-home.inc, W40-D4b) on a scratch property store: the
 // Screen Orientation row is Nano's own preference, and a write that changes the home's turn while
-// Nano shows on the panel starts Nano again; Force Orientation stays unsupported.
+// Nano shows on the panel starts Nano again; Force Orientation is supported behind the
+// app-orientation marker (parity item 20).
 
 #include "Settings.h"
 
 #include <memory>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <string>
 #include <vector>
 
@@ -77,9 +81,25 @@ TEST_F(OrientationHomeTest, KeptUnderItsOwnName) {
     EXPECT_EQ(settings->read(SettingSource::kProp, kOrientation, "landscape"), "portrait");
 }
 
-TEST_F(OrientationHomeTest, ForceOrientationStaysUnsupported) {
+TEST_F(OrientationHomeTest, ForceOrientationNeedsTheMarker) {
+    // No marker in this test's features dir (unset: the host's, which has none): unsupported.
+    const char* features = getenv("THIMSY_FEATURES_DIR");
+    if (features && *features) GTEST_SKIP() << "features dir set by the runner";
     EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.nano.orient_mode"));
-    EXPECT_FALSE(settings->write(SettingSource::kProp, "persist.gammaos.nano.orient_mode", "force_portrait"));
+    // With the marker thimsy-nano installs, the row is supported and kept under its own name.
+    const std::string dirPath = dir / "features";
+    ASSERT_EQ(mkdir(dirPath.c_str(), 0700), 0);
+    FILE* f = fopen((dirPath + "/app-orientation").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    setenv("THIMSY_FEATURES_DIR", dirPath.c_str(), 1);
+    auto withMarker = nanolinux::settings::create(nullptr, countRestart);
+    unsetenv("THIMSY_FEATURES_DIR");
+    ASSERT_TRUE(withMarker != nullptr);
+    EXPECT_TRUE(withMarker->supports(SettingSource::kProp, "persist.gammaos.nano.orient_mode"));
+    EXPECT_TRUE(withMarker->write(SettingSource::kProp, "persist.gammaos.nano.orient_mode",
+                                  "force_portrait"));
+    EXPECT_EQ(prop("persist.gammaos.nano.orient_mode"), "force_portrait");
 }
 
 TEST_F(OrientationHomeTest, ANewTurnOnThePanelStartsNanoAgain) {

@@ -970,8 +970,8 @@ class TestS00Base(WorldCase):
     # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
     GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
-                  "/storage/.config/flycast", "/storage/.config/mupen64plus",
-                  "/storage/.config/yabasanshiro2",
+                  "/storage/.config/flycast", "/storage/.config/mupen64plus", "/storage/.config/yabasanshiro2",
+                  "/storage/.config/seedlessds",
                   "/storage/.local", "/storage/.cache", "/storage/ports"]
 
     def owned_trees(self) -> List[str]:
@@ -1043,7 +1043,7 @@ class TestS00Base(WorldCase):
         for d in self.GAME_TREES:
             shutil.rmtree(str(self.w.root / d.lstrip("/")))
         self.w.write("storage/.config/drastic/config/drastic.cfg", "roots\n")
-        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v3").unlink()
         (cfg / ".tree-v1").write_text("", encoding="utf-8")
         (cfg / ".owner").write_text("2\n", encoding="utf-8")
         self.w.clear_calls()
@@ -1054,10 +1054,36 @@ class TestS00Base(WorldCase):
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
             self.assertIn(d, owned)
         self.assertEqual(self.w.read("storage/.config/drastic/config/drastic.cfg"), "roots\n")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertFalse((cfg / ".tree-v1").exists())
-        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
         # Once: the next boot makes and gives nothing.
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"])
+
+    def test_a_card_of_the_tree_v2_gets_seedlessds_once(self) -> None:
+        """parity-17: a card from an image before SeedlessDS (.tree-v2, .owner 3) gets
+        /storage/.config/seedlessds made and given to nano once, beside the game folders it had;
+        Nano's DS layout step and hotkey rules write its shared_prefs as nano."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        shutil.rmtree(str(self.w.root / "storage/.config/seedlessds"))
+        self.w.write("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini", "kept\n")
+        (cfg / ".tree-v3").unlink()
+        (cfg / ".tree-v2").write_text("", encoding="utf-8")
+        (cfg / ".owner").write_text("3\n", encoding="utf-8")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/.config/seedlessds").is_dir())
+        self.assertIn("/storage/.config/seedlessds", self.owned_trees())
+        self.assertEqual(self.w.read("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"), "kept\n")
+        self.assertTrue((cfg / ".tree-v3").exists())
+        self.assertFalse((cfg / ".tree-v2").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
@@ -1071,16 +1097,16 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
         self.assertIn("the /storage tree is incomplete", self.w.read("dev/kmsg"))
-        self.assertFalse((cfg / ".tree-v2").exists())
-        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        self.assertFalse((cfg / ".tree-v3").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
         (self.w.root / "storage/ports").unlink()
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertTrue((self.w.root / "storage/ports").is_dir())
         self.assertIn("/storage/ports", self.owned_trees())
-        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
 
     def test_a_game_folder_that_is_a_link_is_not_given(self) -> None:
         self.w.mounted_root("179:19")
@@ -1119,7 +1145,7 @@ class TestS00Base(WorldCase):
             for a in c[1:]:
                 self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
         self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
-        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "3\n")
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "4\n")
         if os.name != "nt":
             self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.props").stat().st_mode & 0o777, 0o600)
             self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.lock").stat().st_mode & 0o777, 0o660)
@@ -1173,7 +1199,7 @@ class TestS00Base(WorldCase):
                 self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
                 chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
                 self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
-                self.assertEqual((top / ".owner").read_text(encoding="utf-8"), "3\n")
+                self.assertEqual((top / ".owner").read_text(encoding="utf-8"), "4\n")
 
     # Review fix (round 2) for #58 (P1). persist.props is nano's in a folder nano may write, and
     # root's scripts read it: a FIFO under the name held the open (bind_home's read of the SSH
@@ -1299,6 +1325,22 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual([b[-1] for b in self.binds()], ["/root"])
 
+    def test_release_with_usb_debugging_alone_binds(self) -> None:
+        """Parity-14: USB Debugging starts SSH too, so a key-only user can log in over the cable."""
+        self.build_type("release")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual([b[-1] for b in self.binds()], ["/root"])
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.binds(), [])
+
     def test_root_home_link_is_not_followed(self) -> None:
         self.build_type("dev")
         self.w.mounted_root("179:19")
@@ -1403,7 +1445,7 @@ class TestS00Base(WorldCase):
         self.assertEqual(os.readlink(str(self.w.root / "storage/self/primary")),
                          "/storage/emulated/0")
         self.assertEqual(os.readlink(str(cfg / "localtime")), "/usr/share/zoneinfo/Etc/UTC")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         if os.name != "nt":
             self.assertEqual((cfg / "ssh").stat().st_mode & 0o777, 0o700)
             self.assertEqual((cfg / "data/local/tmp").stat().st_mode & 0o7777, 0o1777)
@@ -1413,7 +1455,7 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
         # A power cut before the stamp: everything is made again over itself.
-        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v3").unlink()
         os.unlink(str(cfg / "data/media/0"))
         (cfg / "data/system/nano_state.txt").write_text("kept\n", encoding="utf-8")
         self.w.reboot()
@@ -1422,7 +1464,7 @@ class TestS00Base(WorldCase):
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
         self.assertFalse((cfg / "data/data/0").exists())  # no link made inside the link
         self.assertEqual((cfg / "data/system/nano_state.txt").read_text(encoding="utf-8"), "kept\n")
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
 
     # Review fix (round 2) for the first-boot tree's new stamp (P4). A card an earlier image set
     # up has data and all in it as nano's, so nano can have left a link where one of its folders
@@ -1432,7 +1474,7 @@ class TestS00Base(WorldCase):
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
-        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v3").unlink()
         (cfg / ".tree-v1").write_text("", encoding="utf-8")
         for d in self.GAME_TREES:
             shutil.rmtree(str(self.w.root / d.lstrip("/")))
@@ -1457,7 +1499,7 @@ class TestS00Base(WorldCase):
         # The rest of the tree is made, and the stamp is written.
         for d in self.GAME_TREES:
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertFalse((cfg / ".tree-v1").exists())
 
     @needs_links
@@ -1482,7 +1524,7 @@ class TestS00Base(WorldCase):
         for name in ("local", "local/tmp", "user", "media"):
             self.assertIn("/storage/.config/thimsy/data/%s is or is behind a link" % name, log)
         self.assertTrue((cfg / "data/system").is_dir())
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
 
     @needs_links
     def test_the_tree_is_not_made_through_a_link_at_data(self) -> None:
@@ -1497,7 +1539,7 @@ class TestS00Base(WorldCase):
                       self.w.read("dev/kmsg"))
         for d in self.GAME_TREES:
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
-        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((cfg / ".tree-v3").exists())
         self.assertNotIn("/storage/.config/thimsy/data", self.owned_trees())
 
     # the firmware pack (DEVICE-CATALOG.md 6.2) ---------------------------------------
@@ -2453,13 +2495,32 @@ class TestD50Ssh(WorldCase):
                     self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"], [])
 
     def test_lan_only_unless_any_network(self) -> None:
-        for any_network, want in ((None, self.lan()), ("0", self.lan()),
-                                  ("1", ["-c", "10", "0.0.0.0", "22", self.dropbear, "-i", "-r",
-                                         HOST_KEY])):
+        """Any network still runs the gate (THIMSY_SSH_REACH=any drops only the ranges), so the
+        debugging rules hold there too (parity-14)."""
+        for any_network in (None, "0", "1"):
             with self.subTest(any_network=any_network):
-                self.assertEqual(self.start("release", "1", any_network), [want])
+                self.assertEqual(self.start("release", "1", any_network), [self.lan()])
                 self.assertIn("%s network" % ("any" if any_network == "1" else "lan"),
                               self.w.boot_log())
+        d50 = (self.w.root / self.D50).read_text(encoding="utf-8")
+        self.assertIn('THIMSY_SSH_REACH=$reach "$TCPSVD"', d50)
+
+    def test_usb_debugging_alone_starts_ssh(self) -> None:
+        """Parity-14: persist.thimsy.usb.debug=1 starts SSH on a release build with Wireless
+        Debugging off; with both off, start does nothing."""
+        self.build("release")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.w.clear_calls()
+        self.w.run(self.D50, "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "tcpsvd"], [self.lan()])
+        self.w.run(self.D50, "stop")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
 
     def test_listens_on_ipv6_when_the_kernel_has_it(self) -> None:
         self.w.write("proc/net/if_inet6", "00000000000000000000000000000001 01 80 10 80 lo\n")
@@ -2662,11 +2723,27 @@ class TestSshGate(WorldCase):
         "8.8.8.8", "", "garbage", "[10.0.0.1]", "fe80::1",
     ]
 
-    def gate(self, addr: Optional[str]) -> bool:
+    def setUp(self) -> None:
+        super().setUp()
+        # Parity-14: Wireless Debugging on and the joined network trusted, so the
+        # LAN ranges below are admitted; the parity-14 test turns each off.
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=1\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+
+    def gate(self, addr: Optional[str], local: Optional[str] = None,
+             extra: Optional[Dict[str, str]] = None) -> bool:
         env = {"TCPREMOTEADDR": addr} if addr is not None else {}
+        if local is not None:
+            env["TCPLOCALADDR"] = local
+        env.update(extra or {})
         e = self.w._env(env)
         if addr is None:
             e.pop("TCPREMOTEADDR", None)
+        if local is None:
+            e.pop("TCPLOCALADDR", None)
+            if "TCPLOCALIP" not in (extra or {}):
+                e.pop("TCPLOCALIP", None)
         self.w.clear_calls()
         r = subprocess.run(SH + [posix(self.w.root / GATE_REL), posix(self.w.bin / "dropbear"),
                                  "-i", "-r", "KEY"], env=e, stdout=subprocess.PIPE,
@@ -2689,6 +2766,66 @@ class TestSshGate(WorldCase):
         for addr in self.REFUSED + [None]:
             with self.subTest(addr=addr):
                 self.assertFalse(self.gate(addr))
+
+    def test_parity14_debugging_gates(self) -> None:
+        # The cable's peer needs USB Debugging; a Wi-Fi peer needs Wireless
+        # Debugging on a trusted network; loopback is the device itself.
+        cable = "10.73.0.1:22"
+        self.assertTrue(self.gate("10.73.0.2:51000", cable))
+        self.assertTrue(self.gate("[::ffff:10.73.0.2]:51000", "[::ffff:10.73.0.1]:22"))
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=0\n")
+        self.assertFalse(self.gate("10.73.0.2:51000", cable))
+        self.assertTrue(self.gate("192.168.1.20:40000"))
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
+        self.assertFalse(self.gate("192.168.1.20:40000"))
+        self.assertTrue(self.gate("127.0.0.1:5"))
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+        self.assertFalse(self.gate("192.168.1.20:40000"))
+
+    def test_the_cable_is_told_by_the_local_address(self) -> None:
+        """A LAN host that took 10.73.0.2 reaches the device on its Wi-Fi address: USB Debugging
+        alone does not admit it (parity-14, design section 3)."""
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.assertTrue(self.gate("10.73.0.2:51000", "10.73.0.1:22"))
+        self.assertTrue(self.gate("10.73.0.2:51000", None, {"TCPLOCALIP": "10.73.0.1"}))
+        self.assertFalse(self.gate("10.73.0.2:51000", "192.168.1.5:22"))
+        self.assertFalse(self.gate("10.73.0.2:51000", None, {"TCPLOCALIP": "192.168.1.5"}))
+        self.assertFalse(self.gate("10.73.0.2:51000"))   # no local address: not the cable
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+
+    def test_dev_images_keep_the_ssh_default(self) -> None:
+        """Dev images: an unset persist.thimsy.ssh.enabled is D50ssh's default, on; release
+        images: off."""
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.usb.debug=0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.assertTrue(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+        # Set by the user on a dev image: the per-network rule.
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.ssh.enabled=1\n")
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.ssh.enabled=0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+        self.assertFalse(self.gate("192.168.1.20:40000", "192.168.1.5:22"))
+
+    def test_any_network_keeps_the_debugging_rules(self) -> None:
+        """persist.thimsy.ssh.any_network=1 (THIMSY_SSH_REACH=any) drops the ranges only: USB
+        Debugging alone still refuses a peer that is not the cable's."""
+        anyr = {"THIMSY_SSH_REACH": "any"}
+        self.assertTrue(self.gate("8.8.8.8:53", "203.0.113.5:22", anyr))   # Wireless on, trusted
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=1\n")
+        self.assertFalse(self.gate("8.8.8.8:53", "203.0.113.5:22", anyr))
+        self.assertTrue(self.gate("10.73.0.2:51000", "10.73.0.1:22", anyr))
+        for bad in ("", "garbage", "[::]:22", "0.0.0.0:1"):
+            with self.subTest(addr=bad):
+                self.assertFalse(self.gate(bad, "203.0.113.5:22", anyr))
 
     def test_no_program(self) -> None:
         r = subprocess.run(SH + [posix(self.w.root / GATE_REL)],

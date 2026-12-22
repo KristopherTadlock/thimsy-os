@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="_KeyMapVer" value="2" />
+    <int name="k_6" value="100" />
+    <int name="k_7" value="99" />
+    <int name="s_1" value="136" />
+    <int name="s_2" value="132" />
+    <int name="s_3" value="134" />
+</map>

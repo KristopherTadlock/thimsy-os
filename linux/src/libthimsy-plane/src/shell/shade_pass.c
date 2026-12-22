@@ -812,6 +812,11 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
     scp_rect src, dst;
     int mode_w = 0, mode_h = 0;
     gs_target_choice target;
+    /* A turned game (ORIENT D4c, and parity item 20's live turn): the shader draws the whole frame,
+     * and the turn places it (tp_turn_frame_locked sets the plane's rectangle for the turned
+     * buffer). Checked first: a live turn sent while the game is paused must not re-shade with the
+     * geometry the unturned frame had. */
+    if (tp_turn_active()) return 0;
     /* A re-shade (the game paused) keeps what the plane holds: the hook's re-shade commit changes only
      * the framebuffer, so a new target or type shows from the game's next frame (as the pixel grid's
      * locks do, 7.3.2). */
@@ -821,9 +826,6 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
         return 1;
     }
     if (!gs_type_is_custom(tp_g.settings.type) || tp_g.settings.test_overlay) return 0;
-    /* A turned game (ORIENT D4c): the shader draws the whole landscape frame, and the turn places
-     * it (tp_turn_frame_locked sets the plane's rectangle for the turned buffer). */
-    if (tp_g.turn_deg != 0) return 0;
     if ((tp_g.plane_rect_mask & 0xffu) != 0xffu) return 0;
     src.x = (int)(tp_g.plane_rect[0] >> 16);
     src.y = (int)(tp_g.plane_rect[1] >> 16);
@@ -1248,13 +1250,23 @@ static GLuint shade_ring_texture(uint32_t fb_id, tp_fb* like) {
 
 static uint32_t turn_failed_locked(const char* why) {
     tp_g.turn_failed = 1;
-    if (!s_turn_logged_fail) tp_log("turned copy: %s; the game's frames go out unturned", why);
+    if (!s_turn_logged_fail) {
+        if (tp_turn_active())
+            tp_log("turned copy: %s; the game's frames go out unturned", why);
+        else /* Black Frame Insertion's copy (tp_bfi_copy_frame_locked) */
+            tp_log("bfi: the hook's copy of the game's frame: %s; BFI shows the game's own buffers", why);
+    }
     s_turn_logged_fail = 1;
     return 0;
 }
 
+/* The copy's angle now: the launch turn plus the live delta (parity item 20), both clockwise. */
+static int turn_effective(void) { return (tp_g.turn_deg + tp_g.live_turn_delta) % 360; }
+
+/* shade_for made the frame's copy (turned, or BFI's) and the kernel refused it: no more copies for
+ * this game. */
 void tp_turn_refused_locked(const char* what) {
-    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return;
+    if (tp_g.turn_failed) return;
     turn_failed_locked(what);
 }
 
@@ -1279,7 +1291,9 @@ static void turn_rect_locked(int fd, const tp_fb* src) {
     tp_g.rect_rewrite = 1;
 }
 
-uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
+/* Draws fb_id into the next of the turn's scanout buffers turned by degrees, the launch's turn (0: an
+ * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). */
+static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta) {
     egl_saved sv;
     tp_fb like;
     tp_fb* fb;
@@ -1287,7 +1301,9 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     GLuint tex;
     uint32_t w, h;
     float m[9];
-    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return 0;
+    const int effective = (degrees + delta) % 360;
+    const int live = delta != 0;
+    tp_turn_box box;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
@@ -1302,24 +1318,43 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
         restore_current(&sv);
         return turn_failed_locked("the game's framebuffer cannot be imported");
     }
-    w = tp_turn_swaps(tp_g.turn_deg) ? fb->height : fb->width;
-    h = tp_turn_swaps(tp_g.turn_deg) ? fb->width : fb->height;
+    /* Panel-sized: a hook port's frame is at the swapped mode, a config program's at the panel's.
+     * With a live delta the frame is fitted into that buffer (black bars, parity item 20); without
+     * one it fills it exactly, as before. */
+    w = tp_turn_swaps(degrees) ? fb->height : fb->width;
+    h = tp_turn_swaps(degrees) ? fb->width : fb->height;
     if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
     }
     out = &tp_g.turn_ring[tp_g.turn_ring_next];
     tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
-    tp_turn_uv(tp_g.turn_deg, w, h, m);
+    if (live) {
+        box = tp_turn_fit(effective, fb->width, fb->height, w, h);
+        tp_turn_uv_fit(effective, fb->width, fb->height, w, h, m);
+    } else {
+        box.x = box.y = 0;
+        box.w = w;
+        box.h = h;
+        tp_turn_uv(effective, w, h, m);
+    }
     /* Everything the draw uses is set here: the shader's runner may have left its own state. */
     glBindFramebuffer(GL_FRAMEBUFFER, out->fbo);
-    glViewport(0, 0, (GLsizei)w, (GLsizei)h);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_CULL_FACE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (live) {
+        /* The live turn's bars: the buffer black, then the picture drawn only in its fitted box, so
+         * the fragment shader stays the launch turn's, with no per-pixel test (no added cost to a
+         * hook port's launch-time copy, which never clears). */
+        glViewport(0, 0, (GLsizei)w, (GLsizei)h);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glViewport((GLint)box.x, (GLint)box.y, (GLsizei)box.w, (GLsizei)box.h);
     if (tp_g.caps.gles_major >= 3) {
         glBindVertexArray(0);
         glBindSampler(0, 0);
@@ -1327,8 +1362,9 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     glUseProgram(tp_g.turn_program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); /* one texel per pixel */
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    /* One texel per pixel, except a live turn's fit, which scales: linear there. */
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, live ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, live ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glUniform1i(tp_g.turn_u_tex, 0);
@@ -1347,10 +1383,42 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     }
     glFlush(); /* no CPU wait: the dma-buf's implicit fences order the scanout after the draw */
     restore_current(&sv);
-    turn_rect_locked(fd, fb);
-    if (tp_g.turn_frames++ == 0)
-        tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, tp_g.turn_deg, w, h);
+    if (live) {
+        /* The fitted buffer is the whole mode: the plane takes all of it. */
+        tp_g.rect_rewrite = 0;
+        if ((tp_g.plane_rect_mask & 0xffu) == 0xffu) {
+            tp_g.rect_out[0] = 0;
+            tp_g.rect_out[1] = 0;
+            tp_g.rect_out[2] = (uint64_t)w << 16;
+            tp_g.rect_out[3] = (uint64_t)h << 16;
+            tp_g.rect_out[4] = 0;
+            tp_g.rect_out[5] = 0;
+            tp_g.rect_out[6] = w;
+            tp_g.rect_out[7] = h;
+            tp_g.rect_rewrite = 1;
+        }
+    } else if (degrees != 0) {
+        turn_rect_locked(fd, fb);
+    } else {
+        tp_g.rect_rewrite = 0; /* the copy is the game's size: the game's own rectangle shows it */
+    }
+    if (tp_g.turn_frames++ == 0) {
+        if (degrees != 0 || live)
+            tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, effective, w, h);
+        else
+            tp_log("bfi: the game's %ux%u frames are shown from the hook's copies", fb->width, fb->height);
+    }
     return out->fb_id;
+}
+
+uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
+    if (!tp_turn_active() || tp_g.turn_failed) return 0;
+    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta);
+}
+
+uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id) {
+    if (tp_turn_active() || tp_g.turn_failed) return 0; /* a turned game's frame is a copy already */
+    return turn_copy_locked(fd, fb_id, 0, 0);
 }
 
 /* The turn's GL objects and buffers, with the shader's (tp_shade_free_locked); gl says whether the
@@ -1367,13 +1435,15 @@ static void turn_free_locked(int gl) {
 /* ---- Follow Screen's samples (W40-D12b, sample.c) ---------------------------------------------- */
 
 static GLuint s_sample_tex, s_sample_fbo;
-static int s_sample_n;
+static int s_sample_n; /* the target's width; s_sample_h its height */
+static int s_sample_h;
 
 static void sample_free_locked(int gl) {
     if (gl && s_sample_fbo) glDeleteFramebuffers(1, &s_sample_fbo);
     if (gl && s_sample_tex) glDeleteTextures(1, &s_sample_tex);
     s_sample_fbo = s_sample_tex = 0;
     s_sample_n = 0;
+    s_sample_h = 0;
 }
 
 /* The turned copy's buffer behind fb_id, when it is one: its texture, made at first use. */
@@ -1393,13 +1463,13 @@ static GLuint turn_ring_texture(uint32_t fb_id) {
     return 0;
 }
 
-/* An n x n RGBA8 target in the frame context (current). */
-static int sample_target(int n) {
-    if (s_sample_fbo && s_sample_n == n) return 1;
+/* A w x h RGBA8 target in the frame context (current): Follow Screen's n x n, a shot's full size. */
+static int sample_target_wh(int w, int h) {
+    if (s_sample_fbo && s_sample_n == w && s_sample_h == h) return 1;
     sample_free_locked(1);
     glGenTextures(1, &s_sample_tex);
     glBindTexture(GL_TEXTURE_2D, s_sample_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, n, n, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -1412,9 +1482,12 @@ static int sample_target(int n) {
         return 0;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    s_sample_n = n;
+    s_sample_n = w;
+    s_sample_h = h;
     return 1;
 }
+
+static int sample_target(int n) { return sample_target_wh(n, n); }
 
 int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out) {
     egl_saved sv;
@@ -1473,6 +1546,183 @@ int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out) {
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, out);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     ok = glGetError() == GL_NO_ERROR;
+    restore_current(&sv);
+    return ok;
+}
+
+/* ---- The Screenshot tile's capture (parity-09, shot.c) ------------------------------------------ */
+
+/* What the panel shows, as the shot draws it (core/turn.h's tp_turn_shot_*): the source buffer (the
+ * shaded or turned copy of the last commit, else the game's last framebuffer) and its size, the
+ * panel's mode, the plane's rectangle on it, and the turn that makes the picture upright. The shot
+ * is the panel's picture at the mode's size, black around the plane, as Android's `screencap` of
+ * the display is. */
+typedef struct {
+    uint32_t fb_id;
+    uint32_t src_w, src_h;
+    uint32_t mode_w, mode_h;
+    uint64_t rect[8];
+    int deg;
+    uint32_t w, h; /* the shot's size: the mode's, swapped by a quarter turn */
+} shot_view;
+
+/* Needs no context: the hook's own rings, the table, or the card for the size alone. 0 when
+ * nothing has been shown yet or its size cannot be read. */
+static int shot_view_locked(int fd, shot_view* v) {
+    int i, turned = 0, mode_w = 0, mode_h = 0;
+    memset(v, 0, sizeof(*v));
+    v->fb_id = tp_g.last_shown_fb != 0 ? tp_g.last_shown_fb : tp_g.last_game_fb;
+    if (v->fb_id == 0) return 0;
+    for (i = 0; i < tp_g.turn_ring_count && !turned; i++) {
+        if (tp_g.turn_ring[i].fb_id != v->fb_id) continue;
+        turned = 1;
+        v->deg = (360 - turn_effective()) % 360; /* the turned copy is panel-shaped: turned back */
+        v->src_w = tp_g.turn_w;
+        v->src_h = tp_g.turn_h;
+    }
+    for (i = 0; i < tp_g.ring_count && !turned && v->src_w == 0; i++) {
+        if (tp_g.ring[i].fb_id != v->fb_id) continue;
+        v->src_w = tp_g.ring_w;
+        v->src_h = tp_g.ring_h;
+    }
+    if (v->src_w == 0) {
+        const tp_fb* fb = tp_fbtable_find(&tp_g.fbs, v->fb_id);
+        if (fb != NULL) {
+            v->src_w = fb->width;
+            v->src_h = fb->height;
+        } else if (fd >= 0) {
+            drmModeFB2Ptr info = drmModeGetFB2(fd, v->fb_id);
+            if (info != NULL) {
+                v->src_w = info->width;
+                v->src_h = info->height;
+                drmModeFreeFB2(info);
+            }
+        }
+    }
+    if (v->src_w == 0 || v->src_h == 0) return 0;
+    /* The mode behind the plane, as the turned copy's rectangle reads it (turn_rect_locked). */
+    if (tp_g.have_setcrtc) {
+        mode_w = tp_g.setcrtc_mode.hdisplay;
+        mode_h = tp_g.setcrtc_mode.vdisplay;
+    } else if (tp_g.plane_rect_plane != 0 && fd >= 0) {
+        plane_mode(fd, tp_g.plane_rect_plane, &mode_w, &mode_h);
+    }
+    if (mode_w > 0 && mode_h > 0) {
+        v->mode_w = (uint32_t)mode_w;
+        v->mode_h = (uint32_t)mode_h;
+        if (v->fb_id != tp_g.last_game_fb && tp_g.rect_on_plane) {
+            memcpy(v->rect, tp_g.rect_out, sizeof(v->rect)); /* the copy's own rectangle (7.2) */
+        } else if (!turned && (tp_g.plane_rect_mask & 0xffu) == 0xffu) {
+            memcpy(v->rect, tp_g.plane_rect, sizeof(v->rect)); /* the game's own */
+        } else {
+            /* No rectangle set (a mode set and page flips, or a full-screen plane): the buffer from
+             * the panel's top-left corner, one pixel for one, as the CRTC scans it out. */
+            const uint32_t cw = v->src_w < v->mode_w ? v->src_w : v->mode_w;
+            const uint32_t ch = v->src_h < v->mode_h ? v->src_h : v->mode_h;
+            v->rect[2] = (uint64_t)cw << 16;
+            v->rect[3] = (uint64_t)ch << 16;
+            v->rect[6] = cw;
+            v->rect[7] = ch;
+        }
+    } else {
+        /* The mode cannot be read (yet): the buffer as it is. */
+        v->mode_w = v->src_w;
+        v->mode_h = v->src_h;
+        v->rect[2] = (uint64_t)v->src_w << 16;
+        v->rect[3] = (uint64_t)v->src_h << 16;
+        v->rect[6] = v->src_w;
+        v->rect[7] = v->src_h;
+    }
+    v->w = tp_turn_swaps(v->deg) ? v->mode_h : v->mode_w;
+    v->h = tp_turn_swaps(v->deg) ? v->mode_w : v->mode_h;
+    return v->w != 0 && v->h != 0 && v->w <= 16384 && v->h <= 16384;
+}
+
+int tp_shade_shot_size_locked(int fd, uint32_t* w, uint32_t* h, const char** why) {
+    shot_view v;
+    if (!shot_view_locked(fd, &v)) {
+        *why = "no-frame";
+        return 0;
+    }
+    *w = v.w;
+    *h = v.h;
+    return 1;
+}
+
+int tp_shade_shot_locked(int fd, uint8_t* out, uint32_t w, uint32_t h, uint32_t stride, const char** why) {
+    egl_saved sv;
+    tp_fb like;
+    tp_fb* fb;
+    GLuint tex;
+    float m[9];
+    int ok;
+    shot_view v;
+    tp_turn_box box;
+    *why = "no-context";
+    if (!shot_view_locked(fd, &v)) {
+        *why = "no-frame";
+        return 0;
+    }
+    if (out == NULL || w == 0 || h == 0 || stride != w * 4u) return 0;
+    if (v.w != w || v.h != h) {
+        *why = "no-frame"; /* the picture changed size since it was measured */
+        return 0;
+    }
+    if (!ensure_context() || !make_current(&sv)) return 0;
+    tex = shade_ring_texture(v.fb_id, &like);
+    if (tex == 0) tex = turn_ring_texture(v.fb_id);
+    if (tex == 0) {
+        fb = tp_fbtable_find(&tp_g.fbs, v.fb_id);
+        if (fb == NULL) fb = lookup_fb(fd, v.fb_id);
+        tex = fb ? fb_texture(fd, fb) : 0;
+    }
+    if (tex == 0 || !turn_program_locked() || !sample_target_wh((int)w, (int)h)) {
+        restore_current(&sv);
+        return 0;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, s_sample_fbo);
+    glViewport(0, 0, (GLsizei)w, (GLsizei)h);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (tp_g.caps.gles_major >= 3) {
+        glBindVertexArray(0);
+        glBindSampler(0, 0);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    }
+    /* The panel around the plane is black, as the CRTC's background is. */
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (tp_turn_shot_box(v.deg, v.mode_w, v.mode_h, v.rect, &box)) {
+        tp_turn_shot_uv(v.deg, v.mode_w, v.mode_h, v.src_w, v.src_h, v.rect, m);
+        glEnable(GL_SCISSOR_TEST); /* the plane's box only: the uv map holds inside it */
+        glScissor((GLint)box.x, (GLint)box.y, (GLsizei)box.w, (GLsizei)box.h);
+        glUseProgram(tp_g.turn_program);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        /* Nearest, as the copies sample: a scaled plane's own filter is the display engine's. */
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glUniform1i(tp_g.turn_u_tex, 0);
+        glUniformMatrix3fv(tp_g.turn_u_m, 1, GL_FALSE, m);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, kTurnTri);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisableVertexAttribArray(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_SCISSOR_TEST);
+    }
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ok = glGetError() == GL_NO_ERROR;
+    sample_free_locked(1); /* the full-size target goes right after the one readback */
     restore_current(&sv);
     return ok;
 }

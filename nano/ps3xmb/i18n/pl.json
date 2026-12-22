@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Profil mapy klawiszy %s",
  "Macros not shown": "Makra nie są pokazane",
  "Joey64's controls file could not be read": "Nie można odczytać pliku sterowania Joey64",
+ "%s's settings file could not be read": "Nie można odczytać pliku ustawień %s",
  "Mapping read from DraStic profile 1 (assumed)": "Mapowanie odczytane z profilu 1 DraStic (założenie)",
  "Mapping: %s": "Mapowanie: %s",
  "No reader for %s": "Nie można odczytać ustawień %s",
@@ -4117,5 +4118,12 @@
  "Nunchuk tilt back": "Przechylenie Nunchuka (do tyłu)",
  "Nunchuk tilt left": "Przechylenie Nunchuka (w lewo)",
  "Nunchuk tilt right": "Przechylenie Nunchuka (w prawo)",
- "It is still running.": "Nadal działa."
+ "It is still running.": "Nadal działa.",
+ "Set an SSH password for root": "Ustaw hasło SSH dla użytkownika root",
+ "The password was not set; debugging stays off": "Hasło nie zostało ustawione; debugowanie pozostaje wyłączone",
+ "Setting the password...": "Ustawianie hasła...",
+ "File transfer restarts: the copy in progress stops": "Przesyłanie plików uruchamia się ponownie: trwające kopiowanie zostaje przerwane",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez kabel USB.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
+ "%s Menu": "Menu %s"
 }

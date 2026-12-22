@@ -1,0 +1,7 @@
+# DEBUG (parity-14): USB / Wireless Debugging's credential rule. The Debug seam's Linux side
+# (the session's debug:password-set and thimsy-ssh-passwd) and the host's (settable); the
+# firmware's, platform/firmware/Debug.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/Debug.cpp
+[host]
+platform/host/Debug.cpp

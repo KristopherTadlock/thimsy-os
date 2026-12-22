@@ -143,6 +143,8 @@ cc_binary {
         "NanoHakuxSetup.cpp",    // hakuX's games folder, set up for it (host-tested)
         "NanoMaliSx2Upgrade.cpp", // an earlier build's MaliSX2 moved to the image's (host-tested)
         "NanoMenuMaliSx2.cpp",
+        "NanoAppRefresh.cpp",     // owner54-7: the image's YabaSanshiro 2 build after an Update (host-tested)
+        "NanoMenuAppRefresh.cpp",
         "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
         "NanoMenuHakux.cpp",
         "NanoRomSeed.cpp",       // emulators' ROM folders seeded from the system folders (host-tested)
@@ -888,6 +890,7 @@ cc_test_host {
         "NanoSystemsHeal.cpp",
         "NanoHakuxSetup.cpp",
         "NanoMaliSx2Upgrade.cpp",
+        "NanoAppRefresh.cpp",
         "NanoRomSeed.cpp",
         "NanoM64Library.cpp",
         "NanoScummvmList.cpp",

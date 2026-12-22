@@ -300,11 +300,15 @@ PadSpec standardPadSpec(const DeviceId& dev) {
         }
     };
     // The buttons by position (NanoPadStandard.h, which thimsy-padd shares on Linux): BTN_NORTH is
-    // BTN_X, and Android's layouts say BUTTON_Y for it.
+    // BTN_X, and Android's layouts say BUTTON_Y for it. L2 and R2 are keys as well as the trigger
+    // axes below: hid-playstation sends both, hid-nintendo's ZL/ZR and thimsy-padd's Thimsy Gamepad
+    // send keys, and a bind on BTN_TL2/BUTTON_L2 names the trigger. An Xbox pad's (xpad, hid-microsoft)
+    // are the axes only (xboxpad52).
     for (const StandardButton& sb : kStandardButtons) {
-        if (!sb.key) continue;   // L2 and R2: its triggers, below
+        if (!sb.key && dev.vendor == 0x045e) continue;
         PadSpec::Button b;
-        b.phys = sb.phys; b.label = labelOf(sb.phys); b.evdev = sb.evdev; b.android = sb.keycode;
+        b.phys = sb.phys; b.evdev = sb.evdev; b.android = sb.keycode;
+        b.label = sb.key ? labelOf(sb.phys) : (sb.phys == Phys::L2 ? l2 : r2);
         s.buttons.push_back(b);
     }
     auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {
@@ -398,6 +402,7 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
     m.drawing = src.drawing;
     m.motionSensor = src.motionSensor;
     m.viaGammapad = gp.running;
+    m.axisHotkeys = gp.axisHotkeys;
     m.swapped = gp.running && !gp.swap;
     for (const auto& b : src.buttons) {
         const int i = (int)b.phys;
@@ -475,9 +480,10 @@ Phys settingButton(const std::string& value, const PadModel& m) {
     if (!p.empty()) return p[0];
     // gammapad's virtual pad with its triggers as axes only: BUTTON_L2 / BUTTON_R2 are its triggers,
     // which gammapad's Thimsy Trigger Keys (for PhoneWindowManager's hotkeys) and Nano press at half
-    // pull. Only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets key
-    // 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't happen.
-    if (m.viaGammapad) {
+    // pull. On Android only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets
+    // key 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't
+    // happen. Linux's padd presses them for such a pad too (axisHotkeys).
+    if (m.viaGammapad || m.axisHotkeys) {
         if (k == akey::kL2 && !m.physFor(Input::axis(aaxis::kLTrigger, 1)).empty()) return Phys::L2;
         if (k == akey::kR2 && !m.physFor(Input::axis(aaxis::kRTrigger, 1)).empty()) return Phys::R2;
     }
@@ -740,9 +746,11 @@ bool packageMatches(const std::string& entry, const std::string& pkg) {
     return nanopkg::packageMatches(entry, pkg);   // the one copy, shared with the game pause
 }
 
-bool isBrowserPackage(const std::string& list, const std::string& pkg) {
+bool isBrowserPackage(const std::string& list, const std::string& pkg, const std::string& defaults) {
     if (pkg.empty()) return false;
-    const std::string l = list.empty() ? "com.brave.browser,net.slions.fulguris.*" : list;
+    const std::string l = !list.empty() ? list
+                          : !defaults.empty() ? defaults
+                                              : "com.brave.browser,net.slions.fulguris.*";
     size_t i = 0;
     while (i <= l.size()) {
         size_t e = l.find(',', i);
@@ -799,12 +807,16 @@ std::string coreSystem(const CoreMap& cm, const std::string& systemId) {
 
 Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     Context c;
+    c.browserTabs = in.browserTabs;
+    c.browserNoBookmarks = in.browserNoBookmarks;
     if (!triggerOpens(in.trigger, in.where)) return c;
     if (in.where == Where::kNanoMenus) {
         if (in.focus == ContextInputs::kFocusAppRow) {
-            if (isBrowserPackage(in.browserPkgs, in.appPkg)) {
+            if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
                 c.kind = Context::kBrowser;
                 c.browserPkg = c.package = in.appPkg;
+                auto it = in.browserLabels.find(in.appPkg);
+                if (it != in.browserLabels.end()) c.browserLabel = it->second;
             }
             return c;
         }
@@ -856,9 +868,11 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
     if (in.fgPkg.empty()) return c;
-    if (isBrowserPackage(in.browserPkgs, in.fgPkg)) {
+    if (isBrowserPackage(in.browserPkgs, in.fgPkg, in.defaultBrowserPkgs)) {
         c.kind = Context::kBrowser;
         c.browserPkg = c.package = in.fgPkg;
+        auto it = in.browserLabels.find(in.fgPkg);
+        if (it != in.browserLabels.end()) c.browserLabel = it->second;
         return c;
     }
     c.emulator = emulatorForPackage(in.profiles, in.fgPkg);
@@ -1205,7 +1219,8 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     if (ctx.kind == Context::kBrowser) {
         r.console = "browser";
         r.consoleName = "Browser Controls";
-        r.emulatorName = ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
+        r.emulatorName = !ctx.browserLabel.empty()                            ? ctx.browserLabel
+                         : ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
                          : ctx.browserPkg == "com.brave.browser"           ? "Brave"
                                                                            : ctx.browserPkg;
         r.source = Source::kConfig;
@@ -1233,6 +1248,14 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             Row row;
             row.consoleName = b.action;
             if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
+            // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
+            // on any Linux device. Greyed, with the reason, rather than hidden or lying.
+            const bool tabRow = b.control == "BTN_TL" || b.control == "BTN_TR" ||
+                                b.control == "BTN_THUMBL" || b.control == "BTN_THUMBR" ||
+                                b.control == "BTN_SELECT+BTN_TL" || b.control == "BTN_SELECT+BTN_TR";
+            const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
+            if (tabRow && !ctx.browserTabs) { row.dim = true; row.note = "Not on this device"; }
+            if (bookmarkRow && ctx.browserNoBookmarks) { row.dim = true; row.note = "Not in this browser"; }
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -1776,13 +1799,14 @@ const std::vector<const char*>& uiStrings() {
         // the badge's notes, from the readers
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
-        "Joey64's controls file could not be read",
+        "Joey64's controls file could not be read", "%s's settings file could not be read",
         "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
         "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
         "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
         "Settings file not readable by WatermelonDS, defaults shown",
         "Settings file not readable by YabaSanshiro 2, defaults shown", "3D pad mode not shown", "Left stick: %s mode",
+        "Flycast's defaults for this pad", "This game may use its own mapping",
         "Right stick: %s mode", "This game may add its own keys", "Game remap: %s", "Folder remap: %s",
         "Core remap: %s", "Analog controller", "DualShock", "Buttons shifted clockwise (core option)", "Action",
         // the generic button names, and the readers' action and row names
@@ -1790,7 +1814,7 @@ const std::vector<const char*>& uiStrings() {
         "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
         "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
         "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
-        "YabaSanshiro 2 menu",
+        "YabaSanshiro 2 menu", "Screenshot",
         "Close game", "Close lid", "Swap screens", "Next screen layout", "Touch cursor",
         // retropad.json's console controls and notes (printed letters and symbols stay as they are)
         "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",

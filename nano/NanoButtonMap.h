@@ -117,6 +117,9 @@ struct GamepadState {
     // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
     // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
     bool l2Key = false, r2Key = false;
+    // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
+    // axes only (nanoseam::axisTriggerHotkeys: Linux's padd does, Android has nothing that would).
+    bool axisHotkeys = false;
 };
 
 // Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
@@ -163,6 +166,7 @@ struct PadModel {
     std::string id, name, drawing;
     bool motionSensor = false;       // PadSpec.motionSensor
     bool viaGammapad = false;
+    bool axisHotkeys = false;        // GamepadState.axisHotkeys
     bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
@@ -309,7 +313,13 @@ struct ContextInputs {
     bool historyNewer = false; // content_history.lpl's newest entry is newer than the launch
     std::string historyCore, historyPath;
     // Both.
-    std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = gammapad's default)
+    std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = the platform default)
+    // That default: "" is gammapad's (Brave, Fulguris); a platform that lists its browsers itself
+    // (Emulators::browsers, Linux) passes their packages, comma-separated, and their names.
+    std::string defaultBrowserPkgs;
+    std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
+    bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
+    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
     std::vector<ProfileRef> profiles;
     // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
     // profile is emulator "portmaster". "" (Android): none is.
@@ -333,6 +343,9 @@ struct Context {
     // multi-system core's drawing system (systemId: the core's first system once RetroArch's history is
     // newer than the launch, "genesis" for a Game Gear game) is not the game's. "" = systemId.
     std::string keySystem;
+    std::string browserLabel;   // the platform's name for browserPkg ("" = Brave/Fulguris by package)
+    bool browserTabs = true;
+    bool browserNoBookmarks = false;
 };
 Context resolveContext(const ContextInputs& in, const Catalog& cat);
 // Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard and
@@ -351,7 +364,8 @@ std::string knownSystem(const Catalog& cat, const std::string& systemId);
 std::string coreSystem(const CoreMap& cm, const std::string& systemId);
 std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
 bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
-bool isBrowserPackage(const std::string& list, const std::string& pkg);
+bool isBrowserPackage(const std::string& list, const std::string& pkg,
+                      const std::string& defaults = std::string());
 std::string defaultSystemFor(const std::string& emulator);   // ppsspp -> psp ...
 // RetroArch's content_history.lpl: its newest entry. False when malformed or empty.
 struct HistoryEntry { std::string path, corePath, coreName; };
@@ -366,7 +380,8 @@ struct Row {
     std::string offPad;       // bound to what this pad does not have ("Keyboard F2")
     std::string keys;         // a chord, as its buttons' labels ("Select + L1"); "" = phys
     std::string note;
-    bool dim = false;         // bound to what this handheld lacks (a motion sensor): shown greyed
+    bool dim = false;         // shown greyed: bound to what this handheld lacks (a motion sensor), or the
+                              // action is not on this device or browser (CU-BROWSER)
     // Per-game labels (wiibmap53, NanoButtonLabels.h): the row's stable id (never shown: a Dolphin key
     // "Buttons/A", "Shake", an arcade "button2", else the anchor id or "name:<English name>"), other ids
     // that are the same control ("Classic/Triggers/L-Analog"), Thimsy's shipped label for it (an arcade
@@ -464,6 +479,19 @@ struct ReaderPaths {
     std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
     std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
                                       // button names); "": the Android app's keymap and codes
+    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
+    // A second Flycast mappings folder read after the user's (the package's system mappings);
+    // "": none.
+    std::string flycastSystemMappings;
+    std::string m64Cfg;           // Mupen64Plus' mupen64plus.cfg ("": not this emulator's Linux build)
+    std::string m64DataDir;       // its shared data folder (InputAutoCfg.ini)
+    // SeedlessDS's data folder, which holds shared_prefs/keymap.xml and seedless_config.xml ("": the
+    // Android app's /data/data/com.seedlessds.app; Linux: its definition's config.home, parity-17).
+    std::string seedlessData;
+    // Joey64's files folder, which holds controls/ (all.json, games/, hotkeys.json); "": the Android
+    // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
+    // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
+    std::string joey64Files;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

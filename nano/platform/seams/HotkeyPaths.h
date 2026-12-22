@@ -21,6 +21,7 @@
 
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nanoseam {
@@ -54,5 +55,14 @@ const char* hotkeyLaunchRoot();
 // Android packages there). Linux: the launcher's list (a Linux game's process is not named
 // by package, so the scan could never see it). Any thread; reads the session's game pid.
 std::set<std::string> hotkeyRunningEmulators();
+
+// Thimsy's shaders the image ships for the emulators' shader rules (owner54-6, mods/54-shaders.sh),
+// and the folder provisioning copies them into, file by file where missing, before the rules run
+// (NanoHotkeys.h Host::shaderImage/shaderFolder; CU-SYNC56-4). Firmware and host:
+// {"/system/etc/nano_shaders", GammaShader on internal storage as the ShaderCompile seam names it
+// (rootPath(Root::GammaShader), "/data/media/0/GammaShader")}. Linux: {"", ""}, no copy: its rules
+// name the files the retroarch package installs (/usr/share/retroarch/shaders/shaders_glsl/thimsy).
+// Any thread; reads nothing.
+std::pair<std::string, std::string> hotkeyShaderCopy();
 
 }  // namespace nanoseam

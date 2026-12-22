@@ -17,6 +17,8 @@
 // Each reader follows its emulator's source at the version Thimsy ships; the file:line references
 // are in button_map_overlay_plan.md §3.
 
+#define LOG_TAG "GammaOSNano"
+
 #include "NanoButtonMapReaders.h"
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 
@@ -26,6 +28,7 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <log/log.h>
 #include <zlib.h>
 
 #include <algorithm>
@@ -440,6 +443,28 @@ bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::strin
 
 namespace {
 
+// devicePath is a plain file (not a link, not a folder) that readAppFile could not read: larger than
+// the limit, not readable, or in an app folder that is a link. Logged, so a map that shows none of the
+// player's binds can be told from logcat (bmapsize56: Azahar's 1 MB SharedPreferences, read as no file,
+// made its map "Not mapped in Azahar").
+bool settingsUnread(const ReaderEnv& env, const std::string& devicePath) {
+    const std::string full = devicePath.empty() ? std::string() : fullPath(env, devicePath);
+    struct stat st;
+    if (full.empty() || lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    ALOGW("buttonmap: %s could not be read (%lld bytes)", devicePath.c_str(), (long long)st.st_size);
+    return true;
+}
+
+// The map when the emulator's settings file is there but unread: not known, and saying so. Never its
+// defaults, a first-run table or "not mapped", which would be shown as the player's own.
+ReadResult settingsUnreadResult(ReadResult res, const std::string& emulator) {
+    res.source = Source::kUnknown;
+    res.binds.clear();
+    res.notMappedWhere.clear();
+    res.notes.insert(res.notes.begin(), emulator + "'s settings file could not be read");
+    return res;
+}
+
 // Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...,
 // or the same on the card's own mount, /mnt/media_rw/<card>/emulator_config/... (GAMMAOS (Thimsy):
 // Nano's links name that when the emulators can write there, sdcard_speed_findings.md).
@@ -687,7 +712,7 @@ std::string get(const Cfg& c, const std::string& k, const std::string& def = std
 
 bool overlay(const ReaderEnv& env, const std::string& path, Cfg* into) {
     std::string t;
-    if (!readAppFile(env, path, &t, 1u << 20)) return false;
+    if (!readAppFile(env, path, &t, appdef::kMaxSettingsFile)) return false;
     for (const auto& kv : parseCfg(t)) (*into)[kv.first] = kv.second;
     return true;
 }
@@ -1058,7 +1083,9 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
 
     const ReaderPaths& paths = env.paths;
     Cfg cfg;
-    const bool haveCfg = overlay(env, env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig, &cfg);
+    const std::string raCfg = env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig;
+    const bool haveCfg = overlay(env, raCfg, &cfg);
+    if (!haveCfg && settingsUnread(env, raCfg)) return settingsUnreadResult(res, "RetroArch");
     res.source = haveCfg ? Source::kConfig : Source::kDefaults;
     std::string cfgDir = raRawOf(env, get(cfg, "rgui_config_directory"));
     if (cfgDir.empty() || cfgDir == "default") cfgDir = paths.raConfigDir.empty() ? std::string(kRaCfgDir) : paths.raConfigDir;
@@ -1466,7 +1493,10 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
             res.notes.push_back("Game settings: " + id);
         }
     }
-    if (!have) have = readAppFile(env, sys + "controls.ini", &text, 1u << 20);
+    if (!have) {
+        have = readAppFile(env, sys + "controls.ini", &text, appdef::kMaxSettingsFile);
+        if (!have && settingsUnread(env, sys + "controls.ini")) return settingsUnreadResult(res, "PPSSPP");
+    }
     const Ini ini = have ? parseIni(text) : Ini();
     auto sec = ini.find("ControlMapping");
     if (sec == ini.end()) {
@@ -2226,15 +2256,19 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
     res.console = wii ? "wii" : "gc";
     std::string dir;
     std::string text;
+    std::string unread;   // a controller file that is there but could not be read
     for (const char* d : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
                           "/storage/emulated/0/dolphin-emu/Config"}) {
         std::string t;
-        if (readMovedAppFile(env, std::string(d) + (wii ? "/WiimoteNew.ini" : "/GCPadNew.ini"), &t, 512u << 10)) {
+        const std::string f = std::string(d) + (wii ? "/WiimoteNew.ini" : "/GCPadNew.ini");
+        if (readMovedAppFile(env, f, &t, appdef::kMaxSettingsFile)) {
             dir = d;
             text = t;
             break;
         }
+        if (unread.empty() && settingsUnread(env, throughMoveLinks(env, f))) unread = f;
     }
+    if (dir.empty() && !unread.empty()) return settingsUnreadResult(res, "Dolphin");
     std::map<std::string, std::string> section, gcSection, controls, core;
     if (!dir.empty()) {
         const Ini ini = parseIni(text);
@@ -2268,7 +2302,7 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
         // the game is not known (a GameCube game then reads it).
         if (wii && (unknown || (core.count("SIDevice0") && trim(core["SIDevice0"]) == "6"))) {
             std::string gt;
-            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, 512u << 10)) {
+            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, appdef::kMaxSettingsFile)) {
                 const Ini gi = parseIni(gt);
                 if (auto g = gi.find("GCPad1"); g != gi.end()) gcSection = g->second;
             }
@@ -2494,13 +2528,22 @@ ReadResult readAzahar(const ReaderEnv& env, const Context&) {
     res.emulatorName = "Azahar";
     res.console = "n3ds";
     std::string xml;
-    const Prefs p = readAppFile(env, appdef::kAzaharPrefs, &xml, 1u << 20) ? parsePrefs(xml) : Prefs();
+    // Its SharedPreferences hold its game list too (a <set name="Games">, about 1 MB for 110 games):
+    // read to the settings limit. One that is there but unread says so: without it neither the user
+    // folder (config.ini) nor whether 2127 moved the binds is known, so "not mapped" would be a guess.
+    if (!readAppFile(env, appdef::kAzaharPrefs, &xml, appdef::kMaxSettingsFile)) {
+        xml.clear();
+        if (settingsUnread(env, appdef::kAzaharPrefs)) return settingsUnreadResult(res, "Azahar");
+    }
+    const Prefs p = xml.empty() ? Prefs() : parsePrefs(xml);
     // 2127.0 on: config.ini in the user folder. Its own binds once 2127 has run (it moved the
     // SharedPreferences' ones there: InputMapping_Migrated); before that the SharedPreferences below.
     {
         std::string uri, ini;
         const std::string dir = azaharDir(xml, &uri);
-        const bool haveIni = !dir.empty() && readAppFile(env, dir + "/config/config.ini", &ini, 1u << 20);
+        const std::string iniPath = dir.empty() ? std::string() : dir + "/config/config.ini";
+        const bool haveIni = !dir.empty() && readAppFile(env, iniPath, &ini, appdef::kMaxSettingsFile);
+        if (!haveIni && settingsUnread(env, iniPath)) return settingsUnreadResult(res, "Azahar");
         if (haveIni || p.get("InputMapping_Migrated") == "true") {
             ReadResult r2127 = res;
             static const char* const kIds[] = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "btn-select",
@@ -2620,7 +2663,8 @@ const char* flycastAction(const std::string& a, bool* hotkey) {
         {"axis_right", "stick-l:right"}};
     static const std::pair<const char*, const char*> kHot[] = {
         {"btn_menu", "Flycast menu"}, {"btn_fforward", "Fast forward"}, {"btn_quick_save", "Save state"},
-        {"btn_jump_state", "Load state"}, {"btn_pause", "Pause"}, {"btn_escape", "Quit Flycast"}};
+        {"btn_jump_state", "Load state"}, {"btn_pause", "Pause"}, {"btn_escape", "Quit Flycast"},
+        {"btn_screenshot", "Screenshot"}};
     *hotkey = false;
     for (const auto& k : kAct) if (a == k.first) return k.second;
     for (const auto& k : kHot) if (a == k.first) { *hotkey = true; return k.second; }
@@ -2632,9 +2676,160 @@ std::string flycastSanitize(std::string n) {
     return n;
 }
 
+std::vector<std::string> filesIn(const ReaderEnv& env, const std::string& dir, const std::string& suffix);
+
+// Flycast's SDL defaults for a game controller (upstream DefaultInputMapping(SDL_GameController*),
+// the non-arcade branch), in SDL element form. A trigger axis is L/R where the pad has one, else
+// its L2/R2 key, else the shoulder; with a trigger of its own the shoulder is Z/C.
+void flycastSdlDefaults(const ReaderPaths& p, ReadResult* res) {
+    auto k = [&](const char* id, std::vector<Input> in) { bindFor(&res->binds, id)->in = std::move(in); };
+    auto has = [](const std::vector<int>& v, int code) {
+        return std::find(v.begin(), v.end(), code) != v.end();
+    };
+    k("btn-a", sdlInputs(Sdl::A));
+    k("btn-b", sdlInputs(Sdl::B));
+    k("btn-x", sdlInputs(Sdl::X));
+    k("btn-y", sdlInputs(Sdl::Y));
+    k("btn-start", sdlInputs(Sdl::Start));
+    k("dpad-up", sdlInputs(Sdl::DUp));
+    k("dpad-down", sdlInputs(Sdl::DDown));
+    k("dpad-left", sdlInputs(Sdl::DLeft));
+    k("dpad-right", sdlInputs(Sdl::DRight));
+    const bool lTrig = has(p.padAbs, kAbsZ) || has(p.padKeys, kBtnTl2);
+    const bool rTrig = has(p.padAbs, kAbsRz) || has(p.padKeys, kBtnTr2);
+    k("btn-l", has(p.padAbs, kAbsZ) ? std::vector<Input>{Input::evAbs(kAbsZ, 1)}
+             : has(p.padKeys, kBtnTl2) ? std::vector<Input>{Input::evKey(kBtnTl2)}
+                                       : sdlInputs(Sdl::LShoulder));
+    k("btn-r", has(p.padAbs, kAbsRz) ? std::vector<Input>{Input::evAbs(kAbsRz, 1)}
+             : has(p.padKeys, kBtnTr2) ? std::vector<Input>{Input::evKey(kBtnTr2)}
+                                       : sdlInputs(Sdl::RShoulder));
+    k("stick-l:up", {sdlStick(false, true, -1)});
+    k("stick-l:down", {sdlStick(false, true, 1)});
+    k("stick-l:left", {sdlStick(false, false, -1)});
+    k("stick-l:right", {sdlStick(false, false, 1)});
+    if (lTrig) bindFor(&res->binds, "", "Z")->in = sdlInputs(Sdl::LShoulder);
+    if (rTrig) bindFor(&res->binds, "", "C")->in = sdlInputs(Sdl::RShoulder);
+    res->hotkeys.push_back({"Flycast menu", sdlInputs(Sdl::Back)});
+    res->hotkeys.push_back({"Service", sdlInputs(Sdl::Guide)});
+}
+
+// The binds of a Flycast mapping file, with the file's codes resolved by `resolve` (digital:
+// the code before the colon; analog: the code and its sign). False: an older file, defaults shown.
+bool flycastMapping(const std::string& text, const std::string& used,
+                    const std::function<Input(bool, int, int)>& resolve, ReadResult* res) {
+    const Ini ini = parseIni(text);
+    int version = 1;
+    auto em = ini.find("emulator");
+    if (em != ini.end() && em->second.count("version")) parseInt(em->second.at("version"), &version);
+    if (version < 3) {
+        res->notes.push_back("Older mapping file (" + used + "), defaults shown");
+        return false;
+    }
+    for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "dpad-up", "dpad-down", "dpad-left",
+                           "dpad-right", "btn-l", "btn-r"})
+        bindFor(&res->binds, id);
+    for (const char* sec : {"digital", "analog"}) {
+        auto s = ini.find(sec);
+        if (s == ini.end()) continue;
+        for (int i = 0; i < 512; i++) {
+            auto it = s->second.find("bind" + std::to_string(i));
+            if (it == s->second.end() || it->second.empty()) break;
+            const std::string& v = it->second;
+            const size_t colon = v.find(':');
+            if (colon == std::string::npos || colon == 0) break;
+            std::string action = v.substr(colon + 1);
+            if (action.empty()) break;
+            if (action.back() >= '1' && action.back() <= '3') continue;   // ports 2-4
+            Input in;
+            int code;
+            if (sec[0] == 'd') {
+                if (!parseInt(v.substr(0, colon), &code)) continue;
+                in = resolve(true, code, 0);
+            } else {
+                if (colon < 2) break;
+                if (!parseInt(v.substr(0, colon - 1), &code)) continue;
+                in = resolve(false, code, v[colon - 1] == '+' ? 1 : -1);
+            }
+            bool hot;
+            const char* id = flycastAction(action, &hot);
+            if (!id) continue;
+            if (hot) res->hotkeys.push_back({id, {in}});
+            else addIn(&bindFor(&res->binds, id)->in, in);
+        }
+    }
+    res->notes.push_back("Mapping: " + used);
+    return true;
+}
+
+ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
+    ReadResult res;
+    res.emulatorName = "Flycast";
+    res.console = "dreamcast";
+    std::string mapDir = env.paths.flycastHome + "/mappings";
+    std::string emu;
+    if (readAppFile(env, env.paths.flycastHome + "/emu.cfg", &emu, 256u << 10)) {
+        const std::string mp = iniValue(emu, "config", "Dreamcast.MappingsPath");
+        if (!mp.empty() && mp[0] == '/') mapDir = mp;
+    }
+    const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
+    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "atomiswave";
+    const std::string name = "SDL_" + flycastSanitize(pad) + (arcade ? "_arcade" : "") + ".cfg";
+    std::string text, used;
+    if (!pad.empty() && safeName(name)) {
+        if (readAppFile(env, mapDir + "/" + name, &text, 256u << 10)) used = name;
+        else if (!env.paths.flycastSystemMappings.empty() &&
+                 readAppFile(env, env.paths.flycastSystemMappings + "/" + name, &text, 256u << 10))
+            used = name;
+    }
+    // A per-game or per-instance file for this pad may be the one Flycast uses; not resolved here.
+    // Noted after the mapping's or the defaults' note: the badge shows the first one.
+    auto notePerGame = [&]() {
+        if (pad.empty()) return;
+        const std::string stem = "SDL_" + flycastSanitize(pad);
+        for (const std::string& f : filesIn(env, mapDir, ".cfg")) {
+            if (f == name || f == stem + "_arcade.cfg") continue;
+            if (f.compare(0, stem.size() + 1, stem + "_") == 0 ||
+                f.compare(0, stem.size() + 1, stem + "-") == 0) {
+                res.notes.push_back("This game may use its own mapping");
+                return;
+            }
+        }
+    };
+    auto resolve = [&env](bool digital, int code, int dir) -> Input {
+        if (!digital) {
+            const int axis = padAxisCode(env.paths, code);
+            return axis < 0 ? Input() : Input::evAbs(axis, dir);
+        }
+        if (code >= 256) {   // ((hat + 1) << 8) | dir: 0 up, 1 down, 2 left, 3 right
+            const int hat = (code >> 8) - 1;
+            if (hat < 0 || hat > 3) return Input();
+            switch (code & 0xff) {
+                case 0: return Input::evAbs(kAbsHat0Y + 2 * hat, -1);
+                case 1: return Input::evAbs(kAbsHat0Y + 2 * hat, 1);
+                case 2: return Input::evAbs(kAbsHat0X + 2 * hat, -1);
+                case 3: return Input::evAbs(kAbsHat0X + 2 * hat, 1);
+                default: return Input();
+            }
+        }
+        const int key = padButtonCode(env.paths, code);
+        return key < 0 ? Input() : Input::evKey(key);
+    };
+    if (!used.empty() && flycastMapping(text, used, resolve, &res)) {
+        res.source = Source::kConfig;
+        notePerGame();
+        return res;
+    }
+    res.source = Source::kDefaults;
+    flycastSdlDefaults(env.paths, &res);
+    res.notes.push_back("Flycast's defaults for this pad");
+    notePerGame();
+    return res;
+}
+
 }  // namespace
 
-ReadResult readFlycast(const ReaderEnv& env, const Context&) {
+ReadResult readFlycast(const ReaderEnv& env, const Context& ctx) {
+    if (!env.paths.flycastHome.empty() && env.paths.sdlPads) return readFlycastLinux(env, ctx);
     ReadResult res;
     res.emulatorName = "Flycast";
     res.console = "dreamcast";
@@ -2642,7 +2837,7 @@ ReadResult readFlycast(const ReaderEnv& env, const Context&) {
     const std::string home = flycastHomeAt(env.root, &prefs);
     std::string mapDir = home + "/mappings";
     std::string emu;
-    if (!home.empty() && readAppFile(env, home + "/emu.cfg", &emu, 256u << 10)) {
+    if (!home.empty() && readAppFile(env, home + "/emu.cfg", &emu, appdef::kMaxSettingsFile)) {
         const std::string mp = iniValue(emu, "config", "Dreamcast.MappingsPath");
         if (!mp.empty() && mp[0] == '/') mapDir = mp;
     }
@@ -2660,53 +2855,18 @@ ReadResult readFlycast(const ReaderEnv& env, const Context&) {
         flycastDefaults(&res);
         return res;
     }
-    const Ini ini = parseIni(text);
-    int version = 1;
-    auto em = ini.find("emulator");
-    if (em != ini.end() && em->second.count("version")) parseInt(em->second.at("version"), &version);
-    if (version < 3) {
+    if (!flycastMapping(text, used,
+                        [](bool digital, int code, int dir) {
+                            return digital ? Input::key(code) : Input::axis(code, dir);
+                        },
+                        &res)) {
         res.source = Source::kDefaults;
-        res.notes.push_back("Older mapping file (" + used + "), defaults shown");
         flycastDefaults(&res);
         return res;
     }
     res.source = Source::kConfig;
-    for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "dpad-up", "dpad-down", "dpad-left",
-                           "dpad-right", "btn-l", "btn-r"})
-        bindFor(&res.binds, id);
-    for (const char* sec : {"digital", "analog"}) {
-        auto s = ini.find(sec);
-        if (s == ini.end()) continue;
-        for (int i = 0; i < 512; i++) {
-            auto it = s->second.find("bind" + std::to_string(i));
-            if (it == s->second.end() || it->second.empty()) break;
-            const std::string& v = it->second;
-            const size_t colon = v.find(':');
-            if (colon == std::string::npos || colon == 0) break;
-            std::string action = v.substr(colon + 1);
-            if (action.empty()) break;
-            if (action.back() >= '1' && action.back() <= '3') continue;   // ports 2-4
-            Input in;
-            int code;
-            if (sec[0] == 'd') {
-                if (!parseInt(v.substr(0, colon), &code)) continue;
-                in = Input::key(code);
-            } else {
-                if (colon < 2) break;
-                if (!parseInt(v.substr(0, colon - 1), &code)) continue;
-                in = Input::axis(code, v[colon - 1] == '+' ? 1 : -1);
-            }
-            bool hot;
-            const char* id = flycastAction(action, &hot);
-            if (!id) continue;
-            if (hot) res.hotkeys.push_back({id, {in}});
-            else addIn(&bindFor(&res.binds, id)->in, in);
-        }
-    }
-    res.notes.push_back("Mapping: " + used);
     return res;
 }
-
 // ============================================================================================
 // ARMSX2
 // ============================================================================================
@@ -2716,7 +2876,8 @@ ReadResult readArmsx2(const ReaderEnv& env, const Context& ctx) {
     res.emulatorName = "ARMSX2";
     res.console = "ps2";
     std::string xml;
-    const bool have = readAppFile(env, appdef::kArmsx2Prefs, &xml, 2u << 20);
+    const bool have = readAppFile(env, appdef::kArmsx2Prefs, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, appdef::kArmsx2Prefs)) return settingsUnreadResult(res, "ARMSX2");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     const std::string game = ctx.romPath.empty() ? std::string() : "game." + stemOf(ctx.romPath) + ".";
@@ -2810,7 +2971,8 @@ ReadResult readVita3k(const ReaderEnv& env, const Context&) {
     res.emulatorName = "Vita3K";
     res.console = "vita";
     std::string text;
-    const bool have = readAppFile(env, appdef::kVita3kConfig, &text, 1u << 20);
+    const bool have = readAppFile(env, appdef::kVita3kConfig, &text, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, appdef::kVita3kConfig)) return settingsUnreadResult(res, "Vita3K");
     res.source = have ? Source::kConfig : Source::kDefaults;
     std::vector<int> binds = have ? yamlIntList(text, "controller-binds") : std::vector<int>();
     std::vector<int> axes = have ? yamlIntList(text, "controller-axis-binds") : std::vector<int>();
@@ -2914,8 +3076,10 @@ ReadResult readWatermelonDs(const ReaderEnv& env, const Context&) {
     res.console = "nds";
     std::string text;
     njson::Value v;
-    const bool parsed = readAppFile(env, "/data/data/me.magnum.melondualds/files/controller_config.json", &text, 1u << 20) &&
-                        njson::parse(text, &v) && v.isObject();
+    static const char* const kMelonControls = "/data/data/me.magnum.melondualds/files/controller_config.json";
+    const bool gotFile = readAppFile(env, kMelonControls, &text, appdef::kMaxSettingsFile);
+    if (!gotFile && settingsUnread(env, kMelonControls)) return settingsUnreadResult(res, "WatermelonDS");
+    const bool parsed = gotFile && njson::parse(text, &v) && v.isObject();
     const njson::Value* list = parsed ? v.find("inputMapper") : nullptr;
     bool ok = list && list->isArray();
     // The app parses the whole file or uses its defaults: an unknown input name fails it all.
@@ -3102,7 +3266,9 @@ ReadResult readDrastic(const ReaderEnv& env, const Context&) {
     res.emulatorName = "DraStic";
     res.console = "nds";
     std::string xml;
-    const bool have = readAppFile(env, "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml", &xml, 1u << 20);
+    static const char* const kDrasticPrefs = "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml";
+    const bool have = readAppFile(env, kDrasticPrefs, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, kDrasticPrefs)) return settingsUnreadResult(res, "DraStic");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     // Which of DraStic's profiles is active is not stored where Nano can read it.
@@ -3287,8 +3453,8 @@ std::string unquote(std::string s) {
     return s;
 }
 
-// The .gptk files in a folder, by name.
-std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
+// The files with a suffix in a folder, by name.
+std::vector<std::string> filesIn(const ReaderEnv& env, const std::string& dir, const std::string& suffix) {
     std::vector<std::string> names;
     const std::string full = fullPath(env, dir);
     int pfd;
@@ -3302,12 +3468,18 @@ std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& di
     }
     while (dirent* e = readdir(d)) {
         const std::string n = e->d_name;
-        if (n.size() > 5 && n.compare(n.size() - 5, 5, ".gptk") == 0 && safeName(n)) names.push_back(n);
+        if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+            safeName(n))
+            names.push_back(n);
         if (names.size() > 256) break;
     }
     closedir(d);
     std::sort(names.begin(), names.end());
     return names;
+}
+
+std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
+    return filesIn(env, dir, ".gptk");
 }
 
 }  // namespace
@@ -3440,18 +3612,249 @@ std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
     return nanodigest::toHex(c.finish());
 }
 
+// ---- Mupen64Plus on Linux (mupen64plus.cfg + InputAutoCfg.ini) ----
+
+// Sections in file order (parseIni loses it, and input-sdl's match keeps the first of a tie).
+struct IniSection {
+    std::string name;
+    std::map<std::string, std::string> values;
+};
+std::vector<IniSection> parseIniOrdered(const std::string& text) {
+    std::vector<IniSection> out;
+    size_t n = 0;
+    for (const std::string& raw : split(text, '\n', kMaxLines)) {
+        if (++n > kMaxLines) break;
+        const std::string line = trim(raw);
+        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+        if (line[0] == '[') {
+            const size_t e = line.find(']');
+            out.push_back(IniSection());
+            out.back().name = trim(e == std::string::npos ? line.substr(1) : line.substr(1, e - 1));
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || out.empty()) continue;
+        std::string v = trim(line.substr(eq + 1));
+        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+        out.back().values[trim(line.substr(0, eq))] = v;
+    }
+    return out;
+}
+
+std::string lowerOf(std::string s) {
+    for (char& c : s) c = (char)tolower((unsigned char)c);
+    return s;
+}
+
+// input-sdl's auto_compare_name: an optional OS prefix (Unix:/Linux: here; another OS's section
+// never matches), then every word of the section name must occur in the pad's name, both
+// case-insensitively; the score is the words' lengths, a whole-name match scoring far more.
+// -1: no match.
+int m64NameScore(const std::string& section, const std::string& pad) {
+    std::string name = trim(section);
+    const size_t colon = name.find(':');
+    if (colon != std::string::npos) {
+        const std::string os = lowerOf(trim(name.substr(0, colon)));
+        if (os != "unix" && os != "linux") return -1;
+        name = trim(name.substr(colon + 1));
+    }
+    const std::string hay = lowerOf(pad);
+    if (lowerOf(name) == hay) return 10000 + (int)name.size();
+    int score = 0;
+    for (const std::string& w : split(name, ' ')) {
+        if (w.empty()) continue;
+        if (hay.find(lowerOf(w)) == std::string::npos) return -1;
+        score += (int)w.size();
+    }
+    return score > 0 ? score : -1;
+}
+
+// The inputs one control value names: key(<keysym>), button(<n>), axis(<n><+|->[,deadzone]) and
+// hat(<n> <dir>) parts in one string, in order. SDL numbers resolve through the pad in hand.
+std::vector<Input> m64Inputs(const ReaderPaths& p, const std::string& value) {
+    std::vector<Input> out;
+    for (size_t i = 0; i < value.size();) {
+        auto part = [&](const char* word) {
+            const size_t len = strlen(word);
+            if (value.compare(i, len, word) != 0) return std::string();
+            const size_t close = value.find(')', i + len);
+            if (close == std::string::npos) return std::string();
+            std::string arg = value.substr(i + len, close - i - len);
+            i = close + 1;
+            return arg;
+        };
+        std::string arg;
+        if (!(arg = part("button(")).empty()) {
+            int n;
+            if (parseInt(trim(arg), &n)) {
+                const int code = padButtonCode(p, n);
+                if (code >= 0) out.push_back(Input::evKey(code));
+            }
+        } else if (!(arg = part("axis(")).empty()) {
+            // "0-,0+" is two axes in one part; each is <n><+|-> with an optional ,deadzone.
+            for (const std::string& one : split(arg, ',')) {
+                const std::string t = trim(one);
+                if (t.size() < 2 || (t.back() != '+' && t.back() != '-')) continue;
+                int n;
+                if (!parseInt(t.substr(0, t.size() - 1), &n)) continue;
+                const int code = padAxisCode(p, n);
+                if (code >= 0) out.push_back(Input::evAbs(code, t.back() == '+' ? 1 : -1));
+            }
+        } else if (!(arg = part("hat(")).empty()) {
+            const std::vector<std::string> w = split(trim(arg), ' ');
+            int hat;
+            if (w.size() >= 2 && parseInt(w[0], &hat) && hat >= 0 && hat <= 3) {
+                const std::string d = lowerOf(w[1]);
+                if (d == "up") out.push_back(Input::evAbs(kAbsHat0Y + 2 * hat, -1));
+                else if (d == "down") out.push_back(Input::evAbs(kAbsHat0Y + 2 * hat, 1));
+                else if (d == "left") out.push_back(Input::evAbs(kAbsHat0X + 2 * hat, -1));
+                else if (d == "right") out.push_back(Input::evAbs(kAbsHat0X + 2 * hat, 1));
+            }
+        } else if (!(arg = part("key(")).empty()) {
+            int sym;
+            std::string name = trim(arg);
+            if (parseInt(name, &sym)) {
+                // SDL keysyms: printable ASCII is itself; the named ones a profile uses.
+                static const std::pair<int, const char*> kSym[] = {
+                    {27, "Escape"}, {9, "Tab"}, {13, "Return"}, {32, "Space"}, {127, "Delete"},
+                    {1073741906, "Up"}, {1073741905, "Down"}, {1073741904, "Left"}, {1073741903, "Right"},
+                    {1073741882, "F1"}, {1073741883, "F2"}, {1073741884, "F3"}, {1073741885, "F4"},
+                    {1073741886, "F5"}, {1073741887, "F6"}, {1073741888, "F7"}, {1073741889, "F8"},
+                    {1073741890, "F9"}, {1073741891, "F10"}, {1073741892, "F11"}, {1073741893, "F12"}};
+                name.clear();
+                for (const auto& k : kSym) if (sym == k.first) name = k.second;
+                if (name.empty() && sym > 32 && sym < 127) name = std::string(1, (char)toupper(sym));
+                if (name.empty()) name = std::to_string(sym);
+            }
+            out.push_back(Input::other("Keyboard " + name));
+        } else {
+            i++;
+        }
+    }
+    return out;
+}
+
+ReadResult readMupen64plusLinux(const ReaderEnv& env, const Context&) {
+    ReadResult res;
+    res.emulatorName = "Mupen64Plus";
+    res.console = "n64";
+    std::string cfgText;
+    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, 1u << 20);
+    const std::vector<IniSection> cfg = haveCfg ? parseIniOrdered(cfgText) : std::vector<IniSection>();
+    const IniSection* control = nullptr;
+    const IniSection* coreEvents = nullptr;
+    for (const auto& s : cfg) {
+        if (s.name == "Input-SDL-Control1" && !control) control = &s;
+        if (s.name == "CoreEvents" && !coreEvents) coreEvents = &s;
+    }
+    auto valueOf = [](const IniSection* s, const char* key) {
+        if (!s) return std::string();
+        auto it = s->values.find(key);
+        return it == s->values.end() ? std::string() : it->second;
+    };
+    int mode = 2;
+    parseInt(valueOf(control, "mode"), &mode);
+    const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
+    const IniSection* binds = control;
+    std::vector<IniSection> autoSections;   // binds may point into these
+    if (mode != 0) {
+        // Named auto (1) looks up the name the section carries; fully automatic (2), the pad's.
+        std::string want = pad;
+        if (mode == 1 && !valueOf(control, "name").empty()) want = valueOf(control, "name");
+        std::string autoText;
+        const IniSection* best = nullptr;
+        int bestScore = -1;
+        if (!env.paths.m64DataDir.empty() &&
+            readAppFile(env, env.paths.m64DataDir + "/InputAutoCfg.ini", &autoText, 1u << 20))
+            autoSections = parseIniOrdered(autoText);
+        for (const auto& s : autoSections) {
+            const int score = m64NameScore(s.name, want);
+            if (score > bestScore) { bestScore = score; best = &s; }
+        }
+        if (!best) {
+            res.source = Source::kNotMapped;
+            res.notMappedWhere = "Mupen64Plus uses the keyboard for this controller";
+            return res;
+        }
+        binds = best;
+        res.notes.push_back("Profile: " + best->name);
+    } else {
+        res.notes.push_back("Mapping: mupen64plus.cfg");
+    }
+    res.source = Source::kConfig;
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"DPad R", "dpad-right"}, {"DPad L", "dpad-left"}, {"DPad D", "dpad-down"}, {"DPad U", "dpad-up"},
+        {"Start", "btn-start"}, {"Z Trig", "btn-z"}, {"B Button", "btn-b"}, {"A Button", "btn-a"},
+        {"C Button R", "c-right"}, {"C Button L", "c-left"}, {"C Button D", "c-down"}, {"C Button U", "c-up"},
+        {"R Trig", "btn-r"}, {"L Trig", "btn-l"}};
+    for (int i = 0; i < 20; i++) if (const char* id = m64Anchor(i)) bindFor(&res.binds, id);
+    for (const auto& n : kNames)
+        for (const Input& in : m64Inputs(env.paths, valueOf(binds, n.first)))
+            addIn(&bindFor(&res.binds, n.second)->in, in);
+    // The stick: "X Axis" is the left/right pair, "Y Axis" up/down; an axis part's sign says
+    // which way, anything else fills in order.
+    auto stick = [&](const char* key, const char* neg, const char* pos) {
+        std::vector<Input> ins = m64Inputs(env.paths, valueOf(binds, key));
+        size_t next = 0;
+        for (const Input& in : ins) {
+            const char* id = in.kind == Input::kEvAbs ? (in.dir < 0 ? neg : pos)
+                                                      : (next++ == 0 ? neg : pos);
+            addIn(&bindFor(&res.binds, id)->in, in);
+        }
+    };
+    stick("X Axis", "stick-l:left", "stick-l:right");
+    stick("Y Axis", "stick-l:up", "stick-l:down");
+    // CoreEvents' joystick hotkeys ("J0B9", "J0A2+", "J0H0Up"), numbers on the pad in hand.
+    if (coreEvents) {
+        static const std::pair<const char*, const char*> kHot[] = {
+            {"Joy Mapping Save State", "Save state"}, {"Joy Mapping Load State", "Load state"},
+            {"Joy Mapping Fast Forward", "Fast forward"}, {"Joy Mapping Stop", "Quit game"}};
+        for (const auto& h : kHot) {
+            const std::string v = trim(valueOf(coreEvents, h.first));
+            if (v.size() < 4 || v[0] != 'J') continue;
+            size_t i = 1;
+            while (i < v.size() && isdigit((unsigned char)v[i])) i++;
+            if (i >= v.size()) continue;
+            const char kind = v[i++];
+            int n;
+            size_t j = i;
+            while (j < v.size() && isdigit((unsigned char)v[j])) j++;
+            if (!parseInt(v.substr(i, j - i), &n)) continue;
+            Input in;
+            if (kind == 'B') {
+                const int code = padButtonCode(env.paths, n);
+                if (code >= 0) in = Input::evKey(code);
+            } else if (kind == 'A') {
+                const int code = padAxisCode(env.paths, n);
+                if (code >= 0) in = Input::evAbs(code, j < v.size() && v[j] == '-' ? -1 : 1);
+            } else if (kind == 'H' && n >= 0 && n <= 3) {
+                const std::string d = lowerOf(v.substr(j));
+                if (d == "up") in = Input::evAbs(kAbsHat0Y + 2 * n, -1);
+                else if (d == "down") in = Input::evAbs(kAbsHat0Y + 2 * n, 1);
+                else if (d == "left") in = Input::evAbs(kAbsHat0X + 2 * n, -1);
+                else if (d == "right") in = Input::evAbs(kAbsHat0X + 2 * n, 1);
+            }
+            if (!in.none()) res.hotkeys.push_back({h.second, {in}});
+        }
+    }
+    return res;
+}
+
 }  // namespace
 
 ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
+    if (!env.paths.m64Cfg.empty()) return readMupen64plusLinux(env, ctx);
     ReadResult res;
     res.emulatorName = "M64Plus FZ";
     res.console = "n64";
     const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
     std::string profile = "Android Gamepad";
     std::string xml;
-    if (readAppFile(env, appdef::kMupenPrefs, &xml, 1u << 20)) {
+    if (readAppFile(env, appdef::kMupenPrefs, &xml, appdef::kMaxSettingsFile)) {
         const Prefs g = parsePrefs(xml);
         if (g.values.count("controllerProfile1")) profile = g.get("controllerProfile1");
+    } else if (settingsUnread(env, appdef::kMupenPrefs)) {
+        return settingsUnreadResult(res, "M64Plus FZ");   // which profile is player 1's is not known
     }
     if (!ctx.romPath.empty()) {
         const std::string md5 = fileMd5(env, ctx.romPath);
@@ -3472,10 +3875,13 @@ ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
     std::string map;
     bool found = false;
     std::string user;
-    if (readAppFile(env, "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg", &user, 512u << 10)) {
+    static const char* const kM64Profiles = "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg";
+    if (readAppFile(env, kM64Profiles, &user, appdef::kMaxSettingsFile)) {
         const Ini ini = parseIni(user);
         auto s = ini.find(profile);
         if (s != ini.end() && s->second.count("map")) { map = s->second.at("map"); found = true; }
+    } else if (settingsUnread(env, kM64Profiles)) {
+        return settingsUnreadResult(res, "M64Plus FZ");   // the user's profiles, the player's among them
     }
     for (const auto& b : kM64BuiltIn)
         if (!found && profile == b.first) { map = b.second; found = true; }
@@ -3516,8 +3922,9 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
     res.drawing = "-";   // a pointer-and-click table, not a drawing
     std::string text;
     const bool sdl = env.paths.sdlPads;
-    const bool have = readAppFile(env, env.paths.scummvmIni.empty() ? std::string(appdef::kScummvmIni) : env.paths.scummvmIni,
-                                  &text, 1u << 20);
+    const std::string iniPath = env.paths.scummvmIni.empty() ? std::string(appdef::kScummvmIni) : env.paths.scummvmIni;
+    const bool have = readAppFile(env, iniPath, &text, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, iniPath)) return settingsUnreadResult(res, "ScummVM");
     const Ini ini = have ? parseIni(text) : Ini();
     auto km = ini.find("keymapper");
     res.source = km != ini.end() ? Source::kConfig : Source::kDefaults;
@@ -3588,12 +3995,62 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
 // SeedlessDS
 // ============================================================================================
 
+namespace {
+
+// SeedlessDS's Linux frontend sends, for each SDL game controller element, the Android key code
+// Android's built-in pad gives at that position (gammapad's Xbox-family pad: BUTTON_X 99 is the left
+// button, BUTTON_Y 100 the top one; controls.md C-5A, P-1). ABXY Swap is padd's, player 1 only
+// (controller-position rule): the frontend sees the positions padd sends.
+struct SeedlessSdlKey {
+    Sdl element;
+    const char* name;   // SDL's element name
+    int code;           // Android key code
+};
+constexpr SeedlessSdlKey kSeedlessSdlKeys[] = {
+    {Sdl::A, "a", 96},                  {Sdl::B, "b", 97},
+    {Sdl::X, "x", 99},                  {Sdl::Y, "y", 100},
+    {Sdl::LShoulder, "leftshoulder", 102}, {Sdl::RShoulder, "rightshoulder", 103},
+    // Digital only: with _AnalogTriggers off the frontend sends 104/105 past half travel, as Android
+    // does with persist.gammaos.gamepad.digital_triggers=1 (CU-SEEDLESS-LINUX-4).
+    {Sdl::LTrigger, "lefttrigger", 104}, {Sdl::RTrigger, "righttrigger", 105},
+    {Sdl::LStick, "leftstick", 106},    {Sdl::RStick, "rightstick", 107},
+    {Sdl::Start, "start", 108},         {Sdl::Back, "back", 109},
+    {Sdl::Guide, "guide", 110},
+    {Sdl::DUp, "dpup", 19},             {Sdl::DDown, "dpdown", 20},
+    {Sdl::DLeft, "dpleft", 21},         {Sdl::DRight, "dpright", 22},
+};
+
+// A keymap.xml code in the space the pad model reads: Android's key as it is, or with SDL's pads
+// (Linux) what Thimsy Gamepad sends for the element the frontend gives that code; a code no element
+// gives (a keyboard key) is nothing.
+std::vector<Input> seedlessKeyIn(const ReaderPaths& p, int code) {
+    if (!p.sdlPads) return {Input::key(code)};
+    std::vector<Input> out;
+    for (const SeedlessSdlKey& k : kSeedlessSdlKeys)
+        if (k.code == code) addAll(&out, sdlInputs(k.element));
+    return out;
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, int>> seedlessSdlKeyTable() {
+    std::vector<std::pair<std::string, int>> out;
+    for (const SeedlessSdlKey& k : kSeedlessSdlKeys) out.emplace_back(k.name, k.code);
+    return out;
+}
+
 ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     ReadResult res;
     res.emulatorName = "SeedlessDS";
     res.console = "nds";
+    // Its data folder: Android's app, or the Linux frontend's (env.paths.seedlessData, parity-17).
+    const std::string data = env.paths.seedlessData.empty() ? std::string("/data/data/com.seedlessds.app")
+                                                             : env.paths.seedlessData;
+    const bool sdl = env.paths.sdlPads;
     std::string xml;
-    const bool have = readAppFile(env, "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", &xml, 1u << 20);
+    const std::string keymap = data + "/shared_prefs/keymap.xml";
+    const bool have = readAppFile(env, keymap, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, keymap)) return settingsUnreadResult(res, "SeedlessDS");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     static const char* const kDs[12] = {"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b",
@@ -3606,19 +4063,32 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     for (int i = 0; i < 12; i++) {
         EmuBind* b = bindFor(&res.binds, kDs[i]);
         const int code = old ? kDef[i] : p.getInt(pre + std::to_string(i), kDef[i]);
-        if (code > 0 && taken.insert(code).second) addIn(&b->in, Input::key(code));
+        if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
     }
     // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
     static const struct { int i; int axis; int dir; } kFixed[] = {
         {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},
         {0, aaxis::kHatY, -1}, {1, aaxis::kHatY, 1}, {2, aaxis::kHatX, -1}, {3, aaxis::kHatX, 1}};
-    for (const auto& f : kFixed) addIn(&bindFor(&res.binds, kDs[f.i])->in, Input::axis(f.axis, f.dir));
+    static const Sdl kHat[4] = {Sdl::DUp, Sdl::DDown, Sdl::DLeft, Sdl::DRight};
+    for (const auto& f : kFixed) {
+        std::vector<Input>* in = &bindFor(&res.binds, kDs[f.i])->in;
+        if (!sdl) addIn(in, Input::axis(f.axis, f.dir));
+        else if (f.axis == aaxis::kHatX || f.axis == aaxis::kHatY) addAll(in, sdlInputs(kHat[f.i]));
+        else addIn(in, sdlStick(false, f.axis == aaxis::kY, f.dir));
+    }
     std::string cfg;
-    const bool analogTriggers = !readAppFile(env, appdef::kSeedlessPrefs, &cfg, 1u << 20) ||
+    const std::string prefs = env.paths.seedlessData.empty() ? std::string(appdef::kSeedlessPrefs)
+                                                              : data + "/shared_prefs/seedless_config.xml";
+    const bool analogTriggers = !readAppFile(env, prefs, &cfg, appdef::kMaxSettingsFile) ||
                                 parsePrefs(cfg).get("_AnalogTriggers", "true") != "false";
     if (analogTriggers) {
-        addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
-        addIn(&bindFor(&res.binds, "btn-r")->in, Input::axis(aaxis::kRTrigger, 1));
+        if (sdl) {
+            addAll(&bindFor(&res.binds, "btn-l")->in, sdlInputs(Sdl::LTrigger));
+            addAll(&bindFor(&res.binds, "btn-r")->in, sdlInputs(Sdl::RTrigger));
+        } else {
+            addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
+            addIn(&bindFor(&res.binds, "btn-r")->in, Input::axis(aaxis::kRTrigger, 1));
+        }
     }
     if (profile) res.notes.push_back("Key map profile " + std::to_string(profile + 1));
     return res;
@@ -3641,8 +4111,10 @@ ReadResult readHakuX(const ReaderEnv& env, const Context&) {
     njson::Value v;
     const njson::Value* bind = nullptr;
     std::string used;
-    if (readAppFile(env, "/data/data/com.rfandango.haku_x/files/controllers.json", &text, 1u << 20) &&
-        njson::parse(text, &v) && v.isObject()) {
+    static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
+    const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
+    if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
+    if (gotFile && njson::parse(text, &v) && v.isObject()) {
         const njson::Value* profiles = v.find("profiles");
         char model[320];
         snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
@@ -3793,10 +4265,18 @@ void joey64DefaultHotkeys(ReadResult* res) {
     res->hotkeys.push_back({"Pause menu", {Input::key(4)}});
 }
 
+// Joey64's controls folder: the platform's files folder (ReaderPaths::joey64Files, Linux's
+// <JOEY64_HOME>/files), else the Android app's. The files in it are the same on both builds.
+std::string joey64ControlsDir(const ReaderEnv& env) {
+    const std::string files =
+        env.paths.joey64Files.empty() ? std::string("/data/data/com.joeysretro.joey64/files") : env.paths.joey64Files;
+    return files + "/controls/";
+}
+
 void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
     std::string text;
     njson::Value v;
-    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, 256u << 10) ||
+    if (!readAppFile(env, joey64ControlsDir(env) + "hotkeys.json", &text, appdef::kMaxSettingsFile) ||
         !njson::parse(text, &v) || !v.isObject()) {
         joey64DefaultHotkeys(res);
         return;
@@ -3834,10 +4314,10 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
     ReadResult res;
     res.emulatorName = "Joey64";
     res.console = "n64";
-    const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
+    const std::string dir = joey64ControlsDir(env);
     std::string text;
     njson::Value all;
-    const bool haveAll = readAppFile(env, dir + "all.json", &text, 512u << 10) && njson::parse(text, &all) &&
+    const bool haveAll = readAppFile(env, dir + "all.json", &text, appdef::kMaxSettingsFile) && njson::parse(text, &all) &&
                          all.isObject();
     const njson::Value* players = haveAll ? all.find("players") : nullptr;
     const njson::Value* p1 = players && players->isArray() && !players->arr.empty() ? &players->arr[0] : nullptr;
@@ -3847,6 +4327,7 @@ ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
     // unread, not a Joey64 that was never set up: no first-run table is shown as theirs (review 52).
     struct stat allSt;
     if (!haveAll && lstat(fullPath(env, dir + "all.json").c_str(), &allSt) == 0) {
+        ALOGW("buttonmap: %sall.json could not be read (%lld bytes)", dir.c_str(), (long long)allSt.st_size);
         res.source = Source::kUnknown;
         res.notes.push_back("Joey64's controls file could not be read");
         joey64Hotkeys(env, &res);
@@ -4128,7 +4609,8 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
     }
     std::map<int, int> map;
     std::string text;
-    if (!readAppFile(env, kYabaKeymap, &text, 1u << 20)) {
+    if (!readAppFile(env, kYabaKeymap, &text, appdef::kMaxSettingsFile)) {
+        if (settingsUnread(env, kYabaKeymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
         res.source = Source::kDefaults;   // the app writes its pad's defaults on first use
         if (!yabaKeymap(yabaDeviceDefault(env.dev), &map)) map = yabaLoadDefault();
     } else if (yabaKeymap(text, &map)) {

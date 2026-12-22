@@ -25,6 +25,41 @@
         "input_disk_eject_toggle": "pageup",
         "input_disk_next": "pagedown"
       }
+    },
+    {
+      "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "once",
+      "always": true,
+      "requires": {
+        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.slangp",
+        "contains": "shader0"
+      },
+      "values": {
+        "video_shader_enable": "true"
+      }
+    },
+    {
+      "file": "${sdcard}/RetroArch/config/global.slangp",
+      "format": "ini",
+      "onceFile": true,
+      "always": true,
+      "requires": {
+        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.slangp",
+        "contains": "shader0"
+      },
+      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.slangp\"\n"
+    },
+    {
+      "file": "${sdcard}/RetroArch/config/global.glslp",
+      "format": "ini",
+      "onceFile": true,
+      "always": true,
+      "requires": {
+        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.glslp",
+        "contains": "shader0"
+      },
+      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.glslp\"\n"
     }
   ]
 }

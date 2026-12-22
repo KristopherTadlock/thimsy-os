@@ -1,3 +1,1958 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
+new file mode 100644
+index 00000000000..6fc14383e6d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
+@@ -0,0 +1,1172 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The game's pause under Nano's overlays (OA-69 Q4, OA-71, OA-72; docs/linux/overlay.md 2A.5 and
++// 2A.8; thimsy-os PLAN.md section 1.4), shared by Android and Linux. Pure: the standard library and
++// Nano's pure headers only, no property read and no platform call, so the host unit tests run it as
++// it is (test/unit/NanoOverlayPause_test.cpp).
++//
++// When: Nano holds the game for a set of reasons and keeps it paused while the set is not empty.
++// kReasonMenu is one raise the user summons over a running app (the Quick Menu, Applications, the
++// button map or the power-hold menu; raiseHolds), so the button map opened from the Quick Menu, or the
++// Quick Menu reached from the map, keeps the one pause. kReasonClock is the PSP clock's Freeze App
++// Under Clock. NanoMenuOverlay.cpp keeps the Hold on its render thread.
++//
++// Which call lets the game go when it leaves the overlay: releaseCall (Release below), the one rule
++// for every exit (NanoMenuOverlay.cpp's overlayPauseRelease carries it out).
++//
++// How: the platform (nanoplat::GamePause, NanoPlatform.h). Android runs the driver the game's hotkey
++// profile names (Driver below; platform/firmware/GamePause.cpp): by default `appctl`, nano-144's
++// freeze through system_server's thimsy_app_control (W34-1). Linux asks the stage for reason `menu`
++// and closes the plane hook's gate (platform/linux/GamePause.cpp). Android's driver logic that needs
++// no device (the profile lookup, the worker's queue and its state, the respawn record) is here too, so
++// the host tests run it; the firmware file keeps only the binder calls, am, the UDP socket, /proc,
++// kill and file I/O. RetroArch's command-port rules are NanoRetroArchCmd.h's, shared with Linux's
++// stage.
++#pragma once
++
++#include <stdint.h>
++
++#include <deque>
++#include <set>
++#include <functional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "NanoFocus.h"
++#include "NanoPackageMatch.h"
++#include "NanoRetroArchCmd.h"
++
++namespace android {
++namespace overlaypause {
++
++// "Pause the game under the overlays": one key on both builds (tools/nano-tree/prefs.json). It
++// gates kReasonMenu only; the PSP clock has its own (persist.gammaos.nano.pspclock.freezeapp).
++constexpr const char* kSettingKey = "persist.gammaos.nano.overlay.pause";
++constexpr bool kSettingDefault = true;   // OA-69 Q4: paused by default
++
++// Why Nano holds the game: a set of these bits.
++enum Reason : unsigned {
++    kReasonMenu = 1u << 0,    // a raise of the overlay the user summoned over the app (raiseHolds)
++    kReasonClock = 1u << 1,   // the PSP clock's Freeze App Under Clock
++};
++
++// What the platform is asked to do after a change of the set.
++enum class Op {
++    kNone,      // nothing changes for the game
++    kPause,     // the first reason arrived: pause the game
++    kChange,    // the set changed and is still not empty: the platform is told the new set (Android
++                // pauses the menu and the clock in different ways; Linux has one pause for both)
++    kResume,    // the last reason left: undo Nano's pause, as a menu close does
++    kAbandon,   // the game is closing while held: drop the pause without handing the game its run back
++};
++
++// ---- which raises hold the game (nano-144's NanoSuspendPlan.h, W34-1) ----
++
++// What an overlay raise is for.
++enum class RaiseKind {
++    QuickMenu,      // qs_summon=1
++    Applications,   // qs_summon=2
++    ButtonMap,      // qs_summon=3 (the controller view)
++    PowerHold,      // the power button held over an app (show_overlay=1 without a summon code)
++    Keyboard,       // the Nano Keyboard (OSK) over an app's text field
++    Prompt,         // a Nano pop-up (NanoPrompt)
++    Toast,
++    ControlCenter,  // the dual screen's bottom-panel dashboard
++    Clock,          // the PSP clock shown without a summon over the app (its own setting, kReasonClock)
++};
++
++// Only the raises the user summons hold the game. The keyboard, pop-ups, toasts, the dual screen
++// Control Center and the clock shown by itself never do: the app must keep running under them (the
++// keyboard types into it).
++inline bool raiseKindHolds(RaiseKind kind) {
++    switch (kind) {
++    case RaiseKind::QuickMenu:
++    case RaiseKind::Applications:
++    case RaiseKind::ButtonMap:
++    case RaiseKind::PowerHold:
++        return true;
++    default:
++        return false;
++    }
++}
++
++// The raise kind for a summon code (sys.gammaos.nano.qs_summon, NanoOverlayRaise.h): a plain
++// show_overlay=1 without a code is the power-hold menu.
++inline RaiseKind raiseKindForSummon(int summon) {
++    switch (summon) {
++    case 1: return RaiseKind::QuickMenu;
++    case 2: return RaiseKind::Applications;
++    case 3: return RaiseKind::ButtonMap;
++    default: return RaiseKind::PowerHold;
++    }
++}
++
++// Whether a raise holds the game for kReasonMenu: the setting is on, the raise is one the user
++// summoned (raiseKindHolds), and it is over an app or game that has focus (NanoFocus.h: never Nano's
++// own menus, and never the launcher's wallpaper). The button map raised alone holds at once, as the
++// Quick Menu does; with nothing to map the raise goes down again at once, and so does the hold.
++inline bool raiseHolds(bool settingOn, bool wallpaper, RaiseKind kind, nanofocus::FocusKind focus) {
++    return settingOn && !wallpaper && focus != nanofocus::FocusKind::None && raiseKindHolds(kind);
++}
++
++// Whether the mouse is Nano's under a touch-only raise of this kind (sys.gammaos.nano.mouse_hold): a menu
++// the user summoned or the keyboard they type with, which Nano's cursor operates. Not a pop-up, toast or
++// clock that came by itself: a game driven by a mouse keeps it (nothing takes the game's controller).
++// (nano-144 dualfocus48, from NanoSuspendPlan.h; W39-SYNC035B.)
++inline bool raiseTakesMouse(RaiseKind kind) {
++    switch (kind) {
++    case RaiseKind::QuickMenu:
++    case RaiseKind::Applications:
++    case RaiseKind::ButtonMap:
++    case RaiseKind::PowerHold:
++    case RaiseKind::Keyboard:
++    case RaiseKind::ControlCenter:
++        return true;
++    default:
++        return false;
++    }
++}
++
++// What an overlay raise does to the app with focus, to its input and to Nano's own reading of the pad
++// (nano-144 dualfocus48, owner decisions D1 and R2; ported from NanoSuspendPlan.h, W39-SYNC035B). Single
++// screen (and a Dual Screen with no game on the main screen) is what it always was: the raise drops the
++// app's input, Nano reads the pad, and the user-summoned menus hold the game (freeze: the caller still
++// gates it on the setting and the wallpaper, raiseHolds, and holds through GamePause, kReasonMenu). In
++// Dual Screen over a game on the main screen the Quick Menu, the Applications view and the power-hold
++// menu are touch-only on the second screen: the game keeps running, keeps the controller (no drop of its
++// input), and Nano does not read the pad for them. The keyboard for the game's own text field, the
++// controller view (it is the pad's own screen) and pop-ups need the pad, so they are as on a single screen.
++struct Treatment {
++    bool freeze = false;     // the raise holds the app with focus (kReasonMenu, gated by raiseHolds)
++    bool dropInput = true;   // the app's input is dropped while the overlay is up
++    bool readPad = true;     // Nano acts on the pad (d-pad, sticks and buttons) for the overlay
++};
++
++// A raise of this kind is touch-only on the second screen when a game runs on the main screen.
++inline bool dualTouchOnlyKind(RaiseKind kind) {
++    return kind == RaiseKind::QuickMenu || kind == RaiseKind::Applications || kind == RaiseKind::PowerHold;
++}
++
++// dualOverGame: Dual Screen, the second screen can show Nano's UI, and a game or app runs on the main
++// screen (NanoMenu::dualGameOnMain). promptFromMainApp: a pop-up (RaiseKind::Prompt) the main screen's
++// app asked for (an emulator's USB permission). Owner, 2026-12-08: in Dual Screen pop-ups go to the
++// second screen, touch-only, and never take the controller, unless they come from the game itself:
++// then they stay on the main screen and take it.
++//
++// secondPad (swaproles49; unreachable since the owner chose the single screen menu for no mouse,
++// swaproles-2, so production always passes false): the built-in screen is the main screen and the second
++// screen is a monitor with no mouse. The game keeps running (no hold) but does not read the controller
++// while the menu is up (dropInput), and Nano reads it.
++inline Treatment raiseTreatment(RaiseKind kind, nanofocus::FocusKind focus, bool dualOverGame,
++                                bool promptFromMainApp = true, bool secondPad = false) {
++    Treatment t;
++    const bool touchOnlyKind =
++            dualTouchOnlyKind(kind) || (kind == RaiseKind::Prompt && !promptFromMainApp);
++    if (dualOverGame && focus != nanofocus::FocusKind::None && touchOnlyKind) {
++        t.freeze = false;
++        t.dropInput = false;
++        t.readPad = false;
++        return t;
++    }
++    t.freeze = focus != nanofocus::FocusKind::None && raiseKindHolds(kind);
++    // The controller view still takes the pad, but in Dual Screen over a game it does not hold it: the
++    // overlay never pauses the game there (owner rule R2).
++    if ((dualOverGame || secondPad) && kind == RaiseKind::ButtonMap) t.freeze = false;
++    if (secondPad && focus != nanofocus::FocusKind::None && dualTouchOnlyKind(kind)) t.freeze = false;
++    return t;
++}
++
++// A pad event, by Linux input type and code: a gamepad or d-pad button, a trigger-happy button, a
++// stick, trigger or hat axis, or an arrow or Enter key (the d-pad of a device that reports keys).
++// Not the Anbernic or Home function button (BTN_MODE, F10), Back, Power, Volume, the touchscreen, a
++// mouse or a physical keyboard's letters: those stay Nano's while a touch-only menu is up, so the
++// button chord still reaches the Quick Menu and Home (owner rule R1).
++inline bool isPadEvent(int type, int code) {
++    constexpr int kEvKey = 1, kEvAbs = 3;
++    if (type == kEvKey) {
++        if (code >= 0x130 && code <= 0x13e) return code != 0x13c;   // BTN_SOUTH..BTN_THUMBR, not BTN_MODE
++        if (code >= 0x220 && code <= 0x223) return true;            // BTN_DPAD_*
++        if (code >= 0x2c0 && code <= 0x2e7) return true;            // BTN_TRIGGER_HAPPY*
++        return code == 103 || code == 105 || code == 106 || code == 108 || code == 28;   // arrows, Enter
++    }
++    if (type == kEvAbs) {
++        return (code >= 0 && code <= 5) || code == 9 || code == 10 || code == 0x10 || code == 0x11;
++    }
++    return false;
++}
++
++// Things the overlay does while the game is held, and what each needs first (PLAN.md section 1.4).
++enum class Action {
++    Hide,                  // the overlay goes away (Back, Resume, the function button)
++    Close,                 // Close Game / Close App
++    KillAll,               // Kill All Apps
++    LaunchOther,           // a game or app started from the overlay (the old one saves and quits on Esc)
++    PowerWithQuickResume,  // Power Off / Restart while Quick Resume saves the game first
++    PowerPlain,            // Power Off / Restart with nothing to save (the game still gets its Esc)
++    Orientation,           // Screen Orientation (the app lays itself out again)
++    MoveScreen,            // Move to Other Screen, Second Screen moves
++    ScreenOff,             // the screen turns off with the overlay up
++    MenuOnly,              // anything that changes only system state (brightness, Wi-Fi, settings)
++};
++
++enum class Need {
++    Resume,      // GamePause::resume (the overlay goes away)
++    Close,       // GamePause::closeGame: no resume first (a frozen or hung app closes the same)
++    LetRun,      // GamePause::letRun, then act: the app must run to do its part (Kill All: thawed
++                 // before its force-stop, as nano-144 does)
++    Nothing,     // stay as it is
++};
++
++inline Need needFor(Action a) {
++    switch (a) {
++    case Action::Hide: return Need::Resume;
++    case Action::Close: return Need::Close;
++    case Action::KillAll:
++    case Action::LaunchOther:
++    case Action::PowerWithQuickResume:
++    case Action::PowerPlain:
++    case Action::Orientation:
++    case Action::MoveScreen: return Need::LetRun;
++    case Action::ScreenOff:
++    case Action::MenuOnly: return Need::Nothing;
++    }
++    return Need::Nothing;
++}
++
++// The reasons Nano holds the game for. Each change returns the Op the platform carries out; the game
++// is paused exactly while reasons() is not 0. Not thread-safe: one thread owns it.
++class Hold {
++ public:
++    // Adds `reason`. kPause when the set was empty, kChange when it grew.
++    Op add(unsigned reason) {
++        const unsigned before = mReasons;
++        mReasons |= reason;
++        if (before == 0 && mReasons != 0) return Op::kPause;
++        return mReasons != before ? Op::kChange : Op::kNone;
++    }
++    // Removes `reason`. kResume when it was the last one, kChange when others are left.
++    Op remove(unsigned reason) {
++        if ((mReasons & reason) == 0) return Op::kNone;
++        mReasons &= ~reason;
++        return mReasons == 0 ? Op::kResume : Op::kChange;
++    }
++    // The game is going away (Close Game, Kill All, a launch over it, a power-off): every reason is
++    // dropped, and kAbandon when it was held, never kResume (Close Game does not resume the game
++    // first).
++    Op close() {
++        const bool was = mReasons != 0;
++        mReasons = 0;
++        return was ? Op::kAbandon : Op::kNone;
++    }
++    unsigned reasons() const { return mReasons; }
++    bool paused() const { return mReasons != 0; }
++    bool holds(unsigned reason) const { return (mReasons & reason) != 0; }
++
++ private:
++    unsigned mReasons = 0;
++};
++
++// How the platform lets go of a game Nano held when it leaves the overlay: Close Game, Kill All, a
++// launch from the overlay over it, the drastic hand-off, a power-off, and the microSD move's
++// RetroArch stop. One rule for every exit, so they cannot drift apart.
++enum class Release {
++    kNone,              // Nano did not hold it: nothing to do
++    kResume,            // kept running, and nothing starts over it: GamePause::resume (returns at once)
++    kResumeKept,        // kept running, and another app starts over it: GamePause::resumeKept, which
++                        // blocks until the pause is undone, so it never lands on that app
++    kAbandonExitKey,    // closing through its exit key: GamePause::abandon(true), before the key
++    kAbandonAfterGone,  // closed without a key (force-stopped, Close Game): GamePause::abandon(false),
++                        // after it
++};
++
++// held: Hold::close() returned kAbandon (or, off the render thread, the microSD move's RetroArch stop
++// read NanoMenu's mGameHeldRetroArch at that moment). keptRunning: the app stays alive (Keep Running
++// in Background, a foreground service). exitKey: it is asked to quit through its exit key
++// (RetroArch's and DraStic's Esc). nextAppStarts: another app is started over it right after (a
++// launch from the overlay, drastic-nano).
++//
++// A kept app with nothing started over it gets a plain resume: the overlay launcher (an SF layer) or
++// Nano's DRM home takes the screen, not an activity, so the pause activity's finish cannot land on
++// another app, and those exits run on the render thread, which must not wait for it.
++inline Release releaseCall(bool held, bool keptRunning, bool exitKey, bool nextAppStarts) {
++    if (!held) return Release::kNone;
++    if (keptRunning) return nextAppStarts ? Release::kResumeKept : Release::kResume;
++    return exitKey ? Release::kAbandonExitKey : Release::kAbandonAfterGone;
++}
++
++// Whether the call blocks (abandon and resumeKept, NanoPlatform.h): its caller runs off the render
++// thread, except on a power-off path, which already blocks it for seconds.
++inline bool releaseBlocks(Release r) {
++    return r == Release::kResumeKept || r == Release::kAbandonExitKey || r == Release::kAbandonAfterGone;
++}
++
++// Whether the exit calls GamePause::stopping before its stop (the force-stop or Close Game's close on
++// Android; on Linux the stage's `close`, or `close now` for Close Game): an app closed without its
++// exit key. A gated game on Linux could not read the ladder's QUIT or SIGTERM until abandon(false)
++// after it, and would lose its save-on-exit to the ladder's SIGKILL; stopping opens the gate first
++// and returns at once (NanoPlatform.h). Close Game's `close now` sends the game nothing and kills it
++// at once (DECISIONS.md OA-80). The firmware's stopping does nothing: its force-stop and its
++// terminate are hard kills, of a frozen app too.
++inline bool releaseStopsFirst(Release r) {
++    return r == Release::kAbandonAfterGone;
++}
++
++// ---- Android's drivers (platform/firmware/GamePause.cpp; Linux has the hook's gate instead) ----
++
++// ShaderControl's pause activity (Driver::kLifecycle below): singleInstance, in its own task, so
++// while it is in front the ResumedActivity is this component and not the game. It is never the app
++// under the overlay: NanoMenuOverlay.cpp's foreground resolve treats it as no app, so a raise while
++// a resume is still finishing it falls back to the launch's package rather than pausing, closing or
++// keeping ShaderControl in the game's place. Matched by component, so ShaderControl's own UI can
++// still be the foreground app.
++constexpr const char* kPauseActivityPackage = "com.gammaos.shadercontrol";
++constexpr const char* kPauseActivity = "com.gammaos.shadercontrol/.NanoPauseActivity";
++
++// `component` ("package/class", as dumpsys prints it, with the class short or in full) is the pause
++// activity.
++inline bool isPauseActivity(const std::string& component) {
++    const std::string pkg = kPauseActivityPackage;
++    if (component.size() <= pkg.size() || component.compare(0, pkg.size(), pkg) != 0 ||
++        component[pkg.size()] != '/') {
++        return false;
++    }
++    const std::string cls = component.substr(pkg.size() + 1);
++    return cls == ".NanoPauseActivity" || cls == pkg + ".NanoPauseActivity";
++}
++
++// How the Android build pauses a game: the "pause" object of its hotkey profile (mods/hotkeys/*.json,
++// HOTKEYS.md), {"driver": ..., "fallback": ...}.
++enum class Driver {
++    kAppCtl,         // "appctl" (the default, nano-144's suspend): system_server's thimsy_app_control
++                     // freezes the app as Android's cached-app freezer does (binder first, then the
++                     // cgroup v2 freezer), pausing its audio players before and starting them after
++                     // (2b25591a); the drastic-nano session, which has no package, by its cgroup
++    kLifecycle,      // "lifecycle": ShaderControl's transparent NanoPauseActivity in front of the game,
++                     // which gets onPause and loses focus and pauses itself, audio included. The PSP
++                     // clock's pause (clockChoice)
++    kRetroArchCmd,   // "retroarch_cmd": RetroArch's command port on 127.0.0.1:55355, GET_STATUS then
++                     // PAUSE_TOGGLE only when it is playing
++    kSigStop,        // "sigstop": SIGSTOP and SIGCONT of the package's processes; opt-in only, since a
++                     // binder call into a stopped app waits (the deadlock NanoMenuOverlay.cpp recorded)
++    kNone,           // "none": the game keeps running under the menu
++};
++
++inline const char* driverName(Driver d) {
++    switch (d) {
++    case Driver::kAppCtl: return "appctl";
++    case Driver::kLifecycle: return "lifecycle";
++    case Driver::kRetroArchCmd: return "retroarch_cmd";
++    case Driver::kSigStop: return "sigstop";
++    case Driver::kNone: return "none";
++    }
++    return "none";
++}
++
++// `name` as a driver; `otherwise` for "" and for a name it does not know.
++inline Driver driverFromName(const std::string& name, Driver otherwise) {
++    if (name == "appctl") return Driver::kAppCtl;
++    if (name == "lifecycle") return Driver::kLifecycle;
++    if (name == "retroarch_cmd") return Driver::kRetroArchCmd;
++    if (name == "sigstop") return Driver::kSigStop;
++    if (name == "none") return Driver::kNone;
++    return otherwise;
++}
++
++// A profile's choice: the driver, and the one used when it cannot take hold of the game
++// (thimsy_app_control refuses, RetroArch's port does not answer, the pause activity does not start,
++// the package has no process).
++struct Choice {
++    Driver first = Driver::kAppCtl;
++    Driver fallback = Driver::kNone;
++};
++
++// The profile's "driver" and "fallback" strings ("" when absent): appctl, then none, by default. A
++// fallback equal to the driver adds nothing, so it becomes none.
++inline Choice choiceFrom(const std::string& driver, const std::string& fallback) {
++    Choice c;
++    c.first = driverFromName(driver, Driver::kAppCtl);
++    c.fallback = driverFromName(fallback, Driver::kNone);
++    if (c.fallback == c.first) c.fallback = Driver::kNone;
++    return c;
++}
++
++// The PSP clock's choice from the profile's: never a freeze. Freeze App Under Clock pauses the game
++// through its own lifecycle, as nano-144 does (pspClockFreezeApp: "NOT SIGSTOP or the cgroup
++// freezer"), so appctl becomes lifecycle; a profile's other drivers stay.
++inline Choice clockChoice(Choice c) {
++    if (c.first == Driver::kAppCtl) c.first = Driver::kLifecycle;
++    if (c.fallback == Driver::kAppCtl) c.fallback = Driver::kLifecycle;
++    if (c.fallback == c.first) c.fallback = Driver::kNone;
++    return c;
++}
++
++// RetroArch's command port (NanoRetroArchCmd.h, the one copy Linux's stage shares): GET_STATUS's
++// answer, and PAUSE_TOGGLE only when it is playing, toggled back only if Nano toggled it.
++using thimsyra::RaStatus;
++using thimsyra::parseRaStatus;
++using thimsyra::raToggleAtPause;
++using thimsyra::raToggleAtResume;
++
++// A hotkey profile's "pause" object and its packages (nanohotkeys::Profile, read by the firmware).
++struct ProfilePause {
++    std::vector<std::string> packages;
++    std::string driver;     // "" when the profile has no "pause" object
++    std::string fallback;
++};
++
++// The choice of the profile whose packages name `pkg` (exact or a prefix with '*', NanoPackageMatch.h;
++// the first such profile wins), else the "*" profile's (fallback.json; the last one listed), else
++// appctl then none.
++inline Choice choiceForPackage(const std::vector<ProfilePause>& profiles, const std::string& pkg) {
++    const ProfilePause* any = nullptr;
++    for (const auto& p : profiles) {
++        for (const auto& e : p.packages) {
++            if (e == "*") {
++                any = &p;
++                continue;
++            }
++            if (nanopkg::packageMatches(e, pkg)) return choiceFrom(p.driver, p.fallback);
++        }
++    }
++    return any ? choiceFrom(any->driver, any->fallback) : Choice();
++}
++
++// What kAbandon does with the driver holding the game. A closing game is never resumed the way a
++// menu close resumes it; a driver whose pause keeps an exit key from the game lets it through first,
++// and one that would otherwise stay behind (the activity in front, a stopped or frozen process) is
++// cleared once the game is gone. A game kept running while another app starts over it (Keep Running
++// in Background, a foreground service; nanoplat::GamePause::resumeKept) is not closing: every
++// driver's pause is undone as a menu close undoes it, RetroArch's PAUSE_TOGGLE included, so Nano
++// never leaves it paused in the background with no record left to undo it.
++enum class Undo {
++    kNothing,         // nothing to undo: RetroArch quits while paused, and is not toggled back
++    kBeforeExitKey,   // undo, and (lifecycle) wait for the game to be in front, then the exit key
++    kAfterGameGone,   // wait for the game's processes to end (bounded), then undo
++    kResume,          // kept running: undo as a menu close does, and (lifecycle) wait for the game to
++                      // be in front, so the pause activity never lands on the next app
++};
++
++inline Undo abandonUndo(Driver d, bool exitKey, bool keptRunning) {
++    if (keptRunning) return d == Driver::kNone ? Undo::kNothing : Undo::kResume;
++    switch (d) {
++    case Driver::kAppCtl:      // a frozen app reads no key: thawed first (nano-144's resume-and-wait)
++    case Driver::kLifecycle:
++    case Driver::kSigStop:
++        return exitKey ? Undo::kBeforeExitKey : Undo::kAfterGameGone;
++    case Driver::kRetroArchCmd:
++    case Driver::kNone:
++        return Undo::kNothing;
++    }
++    return Undo::kNothing;
++}
++
++// ---- Android's respawn record ----
++
++// What the worker holds through lifecycle, retroarch_cmd or sigstop, written to
++// /data/local/tmp/.nano_overlay_paused before it acts, so a later overlay process undoes it if this one
++// dies while it holds the game: "<driver> <toggled> <package>\n". appctl needs none: system_server
++// resumes what a dead overlay suspended (its death token), and a frozen native session is in the
++// frozen marker that the overlay's start-up pass and its SIGTERM handler thaw.
++struct PauseRecord {
++    Driver driver = Driver::kNone;
++    bool toggled = false;   // retroarch_cmd: Nano sent PAUSE_TOGGLE
++    std::string package;    // "" when the record has none
++};
++
++inline std::string formatRecord(const PauseRecord& r) {
++    return std::string(driverName(r.driver)) + (r.toggled ? " 1 " : " 0 ") + r.package + "\n";
++}
++
++// The record in `text`; false when it names no driver Nano knows or has no toggled flag (empty, cut
++// short, or not a record), and then *out is left as it was.
++inline bool parseRecord(const std::string& text, PauseRecord* out) {
++    std::vector<std::string> words;
++    size_t i = 0;
++    while (i < text.size() && words.size() < 3) {
++        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r')) i++;
++        size_t j = i;
++        while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r') j++;
++        if (j > i) words.push_back(text.substr(i, j - i));
++        i = j;
++    }
++    if (words.size() < 2 || (words[1] != "0" && words[1] != "1")) return false;
++    const Driver d = driverFromName(words[0], Driver::kNone);
++    if (d == Driver::kNone && words[0] != "none") return false;   // not a driver Nano knows
++    out->driver = d;
++    out->toggled = words[1] == "1";
++    out->package = words.size() > 2 ? words[2] : std::string();
++    return true;
++}
++
++// What a respawned overlay does about a record an earlier one left.
++enum class Recovery {
++    kNothing,          // nothing of Nano's is left on the game
++    kFinishActivity,   // lifecycle: the pause activity is still there; finish it
++    kToggleBack,       // retroarch_cmd: Nano toggled it and RetroArch is still paused; PAUSE_TOGGLE
++};
++
++// The probes are asked only for the record's own driver: whether NanoPauseActivity is still running
++// (dumpsys), and RetroArch's GET_STATUS now. Stopped pids (sigstop) are NanoMenuOverlay.cpp's frozen
++// marker's, continued before this runs; appctl and "none" left no record.
++inline Recovery recoverAction(const PauseRecord& r, const std::function<bool()>& activityRunning,
++                              const std::function<RaStatus()>& raStatusNow) {
++    switch (r.driver) {
++    case Driver::kLifecycle:
++        return activityRunning() ? Recovery::kFinishActivity : Recovery::kNothing;
++    case Driver::kRetroArchCmd:
++        return (r.toggled && raToggleAtResume(true, raStatusNow())) ? Recovery::kToggleBack : Recovery::kNothing;
++    case Driver::kAppCtl:
++    case Driver::kSigStop:
++    case Driver::kNone:
++        return Recovery::kNothing;
++    }
++    return Recovery::kNothing;
++}
++
++// ---- Android's worker: its queue and its state (platform/firmware/GamePause.cpp runs them) ----
++//
++// One worker carries every request out in the order the overlay made them, so a resume can never
++// land before the pause it follows (nano-144's NanoAppSuspendClient worker and its RequestQueue,
++// folded in here, W34-1). Each request carries when it was made (madeNs, the client's request clock),
++// and thimsy_app_control carries out only the latest request per package, so a suspend that lands
++// late, after its resume, is dropped as superseded instead of freezing the app again.
++
++// What a request acts on: the app's package, or a native process by pid (the drastic-nano session,
++// which has no package).
++struct Target {
++    std::string pkg;
++    int pid = 0;
++
++    bool native() const { return pkg.empty() && pid > 0; }
++    bool valid() const { return !pkg.empty() || pid > 0; }
++    bool operator==(const Target& o) const { return pkg == o.pkg && pid == o.pid; }
++    bool operator!=(const Target& o) const { return !(*this == o); }
++    bool operator<(const Target& o) const { return pkg != o.pkg ? pkg < o.pkg : pid < o.pid; }
++};
++
++// How a driver's call ended.
++enum class Sent {
++    kOk,        // it took effect
++    kFailed,    // it did not (a definite answer)
++    kUnknown,   // no answer in time: system_server may still carry it out (a binder call cannot be
++                // cancelled), so a suspend with no answer may freeze the app later
++    kRetry,     // a suspend that froze nothing because the app's binder was busy (nano-144
++                // NOT_FROZEN): the app runs, and the suspend is sent again a little later
++};
++
++// thimsy_app_control's statuses (NanoAppSuspendClient.h names them for the callers, the same
++// values), and the client's own (negative). nano-144's NanoSuspendPlan.h status, ported at
++// CU-SYNC54: kNotFrozen is new in builds 52-54.
++namespace status {
++constexpr int kOk = 0;
++constexpr int kPartial = 1;       // some of the app's processes frozen (or the service failed inside)
++constexpr int kUnsupported = 2;
++constexpr int kRefused = 3;
++constexpr int kNotRunning = 4;
++constexpr int kDenied = 5;
++constexpr int kSuperseded = 6;
++constexpr int kNotFrozen = 7;     // nothing could be frozen (binder busy every try): ask again later
++constexpr int kNoService = -1;
++constexpr int kTimedOut = -2;
++constexpr int kTransport = -3;
++}  // namespace status
++
++// One thimsy_app_control operation, for sentOutcome.
++enum class AppCtlOp { kSuspend, kResume, kTerminate };
++
++// How the service's status ends a request. No answer (stuck, or the call failed on the way) is
++// kUnknown: a suspend may still land, so a resume must follow it. A suspend that froze nothing
++// (kNotFrozen: Dolphin's binder busy at the raise, build 52) is kRetry: it was a success before,
++// so the game ran on under the menu. A resume that found nothing frozen, or lost to a later
++// request, ended this process's suspension all the same.
++inline Sent sentOutcome(AppCtlOp op, int st) {
++    if (st == status::kTimedOut || st == status::kTransport) return Sent::kUnknown;
++    switch (op) {
++    case AppCtlOp::kSuspend:
++        if (st == status::kNotFrozen) return Sent::kRetry;
++        return st == status::kOk || st == status::kPartial ? Sent::kOk : Sent::kFailed;
++    case AppCtlOp::kResume:
++        return st == status::kOk || st == status::kNotRunning || st == status::kSuperseded ? Sent::kOk
++                                                                                            : Sent::kFailed;
++    case AppCtlOp::kTerminate:
++        return st == status::kOk || st == status::kNotRunning ? Sent::kOk : Sent::kFailed;
++    }
++    return Sent::kFailed;
++}
++
++// The delay before each further try of a suspend that froze nothing (Sent::kRetry), in ms: the
++// service already tried for ~150 ms; these give the app's binder a little longer, then it is given
++// up (the game runs under the menu, as before, and the next raise tries again). -1: no try left.
++inline int64_t suspendRetryDelayMs(int attempt) {
++    constexpr int64_t kDelays[] = {200, 400, 800};
++    return attempt >= 0 && attempt < (int)(sizeof(kDelays) / sizeof(kDelays[0])) ? kDelays[attempt] : -1;
++}
++
++// A key's name for the logs: which key closed the Quick Menu or the Button Map (diagnostics,
++// build 52: PPSSPP lost its sound after the map; Back and L2 are bound to PPSSPP's own Pause).
++// Linux evdev codes.
++inline const char* closeKeyName(int code) {
++    switch (code) {
++    case 1: return "Esc";
++    case 28: return "Enter";
++    case 68: return "F10 (function)";
++    case 102: return "Home";
++    case 116: return "Power";
++    case 158: return "Back";
++    case 0x111: return "mouse right";
++    case 0x130: return "South (A)";
++    case 0x131: return "East (B)";
++    case 0x133: return "North (X)";
++    case 0x134: return "West (Y)";
++    case 0x136: return "L1";
++    case 0x137: return "R1";
++    case 0x138: return "L2";
++    case 0x139: return "R2";
++    case 0x13a: return "Select";
++    case 0x13b: return "Start";
++    case 0x13c: return "Mode";
++    default: return "other";
++    }
++}
++
++// Whether a pause is to be asked for: not yet asked in this raise, or asked and the app is not
++// (or no longer going to be) suspended - the suspend gave up (busy) or failed, and a later call
++// in the same raise asks again. Not while one is waiting, in flight or scheduled to be tried
++// again (clientEffective), so no duplicate is queued.
++inline bool needsSuspend(bool raiseSuspended, bool clientEffective) {
++    return !raiseSuspended || !clientEffective;
++}
++
++// One call of nanoplat::GamePause, in the order the overlay made them.
++enum class Kind { kPause, kResume, kAbandon, kLetRun, kClose, kRecover, kWait };
++
++struct Request {
++    Kind kind = Kind::kPause;
++    Target target;             // kPause, kClose: the game under the overlay; kResume: only this
++                               // game when valid (resumeTarget), every held game when not
++    unsigned reasons = 0;      // kPause: the hold's set of reasons now (Hold::reasons())
++    bool exitKey = false;      // kAbandon: abandon(true)
++    bool keptRunning = false;  // kAbandon from resumeKept: the game stays, so its pause is undone
++    int64_t madeNs = 0;        // when the overlay made the call (0: when the driver sends it)
++    int attempt = 0;           // kPause: which try this is (0 first; suspendRetryDelayMs between)
++    int64_t dueMs = 0;         // kPause retry: not before this uptime ms (0: at once)
++};
++
++// The worker's queue, with tickets for the calls that wait (abandon, resumeKept, letRun, closeGame,
++// waitSent). Not thread-safe: the platform holds its mutex around every call; any thread posts, the
++// worker takes.
++//
++// A suspend that froze nothing (Sent::kRetry) is not retried inline on the worker (SYNC54 slice 5,
++// nano-144's scheduled retries): the worker hands the request back (Outcome::retry) and the platform
++// schedules it here again under its first ticket (scheduleRetry), due after suspendRetryDelayMs. While
++// it waits, later requests run first: a resume (of that game, or of every game), an abandon, a letRun,
++// a close of that game, or any new pause cancels it (post() settles its ticket), so a game the menu
++// already let go is never frozen by a retry that lands after its resume. A waitSent behind it still
++// waits for it: its ticket settles only when the retry is carried out, given up or cancelled.
++class PauseQueue {
++ public:
++    // Adds `r`; its ticket, which done() reaches once the worker has carried r out, skipped it, or
++    // cancelled it as a scheduled retry (below). Posting a request that lets the game go, or a new
++    // pause, cancels a scheduled retry it supersedes.
++    uint64_t post(Request r) {
++        if (r.kind == Kind::kPause)
++            for (const Entry& e : mQueue)
++                if (isRetry(e.request) && e.request.target == r.target && e.request.attempt > r.attempt)
++                    r.attempt = e.request.attempt;   // the tries stay bounded (cancelRetriesFor)
++        cancelRetriesFor(r);
++        const uint64_t ticket = ++mPosted;
++        mQueue.push_back(Entry{std::move(r), ticket});
++        return ticket;
++    }
++    bool empty() const { return mQueue.empty(); }
++
++    // The scheduled retry waiting now, for the platform's read-back (GamePause::held): its target,
++    // or an invalid Target when none waits.
++    Target retryTarget() const {
++        for (const Entry& e : mQueue)
++            if (isRetry(e.request)) return e.request.target;
++        return Target();
++    }
++    // When the front request may run: 0 when it may now (or nothing waits), else its due time.
++    // A request behind a waiting retry that may run now (its canceller was already taken with it,
++    // or a recover) makes this 0: take() reaches it.
++    int64_t nextDueMs(int64_t nowMs) const {
++        for (size_t i = 0; i < mQueue.size(); i++) {
++            const Request& r = mQueue[i].request;
++            if (!isRetry(r) || r.dueMs <= nowMs) return 0;
++            // A waiting retry: only a request behind it that neither cancels it (post() removed
++            // it then) nor waits for it may run first: a recover, or a resume/close of another
++            // game. A waitSent behind it waits.
++            for (size_t j = i + 1; j < mQueue.size(); j++) {
++                const Request& b = mQueue[j].request;
++                if (b.kind == Kind::kRecover) return 0;
++                if ((b.kind == Kind::kResume || b.kind == Kind::kClose) && b.target.valid() &&
++                    b.target != r.target)
++                    return 0;
++            }
++            return r.dueMs;
++        }
++        return 0;
++    }
++
++    // One step of the worker: the request to carry out (run), and the tickets it settles (its own,
++    // and a paired resume's in the skip below).
++    struct Next {
++        Request request;
++        bool run = true;
++        uint64_t ticket = 0;
++        uint64_t pairedTicket = 0;   // the resume taken with a skipped pause, else 0
++        uint64_t count = 1;          // requests settled, as before (for logs and old tests)
++    };
++    // The front request that may run at nowMs; call only when !empty() and nextDueMs(nowMs) == 0.
++    //   - A close waiting behind it: a pause, resume or letRun is not carried out. The game is closed
++    //     as it is, frozen or not, never thawed first (a frozen or hung app closes the same).
++    //   - A pause with its resume right behind it while the worker holds nothing (the menu opened and
++    //     closed before the pause reached the game) is taken with that resume, and neither runs.
++    //     While a game is held the pair is not skipped: the pause does nothing then, and the resume
++    //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
++    //     run and a scheduled retry too: its resume must still forget it. A resume of another game
++    //     does not pair with this pause.
++    //   - A scheduled retry not yet due is stepped over only by a request that cancels it (post()
++    //     already removed it then) or a recover; a waitSent behind it waits, so the caller must not
++    //     take while nextDueMs says the retry is the next thing due.
++    Next take(bool held, int64_t nowMs = 0) {
++        size_t at = 0;
++        while (at < mQueue.size() && isRetry(mQueue[at].request) && mQueue[at].request.dueMs > nowMs) at++;
++        Next n;
++        n.request = std::move(mQueue[at].request);
++        n.ticket = mQueue[at].ticket;
++        mQueue.erase(mQueue.begin() + (long)at);
++        const Kind k = n.request.kind;
++        if ((k == Kind::kPause || k == Kind::kResume || k == Kind::kLetRun) && closeWaits()) {
++            n.run = false;
++            return n;
++        }
++        if (k == Kind::kPause && !held && !mQueue.empty() && mQueue.front().request.kind == Kind::kResume &&
++            (!mQueue.front().request.target.valid() || mQueue.front().request.target == n.request.target)) {
++            n.pairedTicket = mQueue.front().ticket;
++            mQueue.pop_front();
++            n.run = false;
++            n.count = 2;
++        }
++        return n;
++    }
++    // The worker has carried out (or skipped) n.
++    void finish(const Next& n) {
++        settle(n.ticket);
++        if (n.pairedTicket) settle(n.pairedTicket);
++    }
++    // n's pause froze nothing and is tried again at dueMs, under n's ticket (so a waitSent behind
++    // it still waits). False when a request already queued cancels it (a resume of its game posted
++    // while the worker was trying): the ticket settles instead and nothing is scheduled.
++    bool scheduleRetry(const Next& n, Request r, int64_t dueMs) {
++        for (const Entry& e : mQueue)
++            if (cancels(e.request, r.target)) {
++                settle(n.ticket);
++                return false;
++            }
++        r.dueMs = dueMs;
++        mQueue.push_front(Entry{std::move(r), n.ticket});
++        return true;
++    }
++    bool done(uint64_t ticket) const { return ticket <= mDoneWatermark || mSettledAhead.count(ticket) != 0; }
++
++ private:
++    struct Entry {
++        Request request;
++        uint64_t ticket;
++    };
++    static bool isRetry(const Request& r) { return r.kind == Kind::kPause && r.attempt > 0; }
++    // Whether posting `r` cancels a scheduled retry of `t`: the game is let go (a resume of it or
++    // of every game, an abandon, a letRun, its close), or a new pause supersedes the old ask (the
++    // same game with a new set of reasons, or another game raised over it).
++    static bool cancels(const Request& r, const Target& t) {
++        switch (r.kind) {
++        case Kind::kPause:
++        case Kind::kAbandon:
++        case Kind::kLetRun:
++            return true;
++        case Kind::kResume:
++            return !r.target.valid() || r.target == t;
++        case Kind::kClose:
++            return r.target == t;
++        case Kind::kRecover:
++        case Kind::kWait:
++            return false;
++        }
++        return false;
++    }
++    void cancelRetriesFor(const Request& r) {
++        for (size_t i = 0; i < mQueue.size();) {
++            if (isRetry(mQueue[i].request) && cancels(r, mQueue[i].request.target)) {
++                // A new pause of the same game keeps the try count, so the retries stay bounded
++                // however often the reasons change while the app's binder is busy.
++                settle(mQueue[i].ticket);
++                mQueue.erase(mQueue.begin() + (long)i);
++            } else {
++                i++;
++            }
++        }
++    }
++    void settle(uint64_t ticket) {
++        if (ticket == 0 || done(ticket)) return;
++        if (ticket == mDoneWatermark + 1) {
++            mDoneWatermark = ticket;
++            while (mSettledAhead.erase(mDoneWatermark + 1) != 0) mDoneWatermark++;
++        } else {
++            mSettledAhead.insert(ticket);
++        }
++    }
++    bool closeWaits() const {
++        for (const Entry& e : mQueue)
++            if (e.request.kind == Kind::kClose) return true;
++        return false;
++    }
++
++    std::deque<Entry> mQueue;
++    std::set<uint64_t> mSettledAhead;   // settled out of order (a cancelled retry ahead of its resume)
++    uint64_t mPosted = 0;
++    uint64_t mDoneWatermark = 0;
++};
++
++// What the worker does to the game, one driver at a time: the firmware's binder calls, am start,
++// RetroArch's UDP port, /proc, kill and the record file.
++class Drivers {
++ public:
++    virtual ~Drivers() = default;
++    virtual Choice choiceFor(const std::string& pkg) = 0;                 // the game's hotkey profile
++    virtual Sent engage(Driver d, const Target& t, int64_t madeNs) = 0;   // never kNone
++    virtual Sent undo(Driver d, const Target& t, int64_t madeNs) = 0;     // engage's pause, undone as a menu close does
++    virtual void waitInFront(const std::string& pkg) = 0;                 // bounded
++    virtual void waitGone(const Target& t) = 0;                           // bounded
++    virtual void close(const Target& t, int64_t madeNs) = 0;              // Close Game: the firmware's terminate
++    virtual void forget(Driver d) = 0;                                    // drop what engage recorded for d
++    virtual void recoverRecord() = 0;                                     // the respawn record (recoverAction)
++};
++
++// What the worker did with one request, for its log line.
++struct Outcome {
++    enum What {
++        kNothing, kPaused, kLeftRunning, kResumed, kStillPaused, kLeftForClose, kResumedKept, kLetRun,
++        kClosed, kRecovered,
++    };
++    What what = kNothing;
++    Driver driver = Driver::kNone;   // the driver that holds (or held) the game
++    Driver tried = Driver::kNone;    // kPaused, kLeftRunning: the first choice, when it could not hold
++    bool fellBack = false;
++    bool exitKey = false;            // kLeftForClose
++    bool clock = false;              // the clock's hold, not the menu's
++    Target target;
++    // The pause froze nothing (Sent::kRetry) and is tried again: the platform schedules
++    // retryRequest after retryDelayMs (PauseQueue::scheduleRetry), it does not sleep on the
++    // worker. The game is not held yet, but the ask stands (PauseWorker::heldTarget).
++    bool retry = false;
++    Request retryRequest;
++    int64_t retryDelayMs = 0;
++};
++
++// The worker's state: what it holds, for the menu and for the clock, and with which driver. Touched
++// by the worker thread alone.
++//
++// The two holds are kept apart because Android pauses them differently (nano-144): the menu's raise
++// freezes the app (appctl), while the PSP clock's Freeze App Under Clock only fronts the pause activity
++// (clockChoice). The clock stands aside while the menu holds the game: a frozen app cannot run onPause,
++// and the activity would only queue behind the freeze. The menu summoned on the clock's layer during
++// its retract freezes the app too, and the clock's close then finishes its activity. Two holds with
++// the same driver share one engagement.
++//
++// The rules nano-144's request queue kept, here:
++//   - a pause of a game already held does nothing, and so does a resume of one that is not;
++//   - a pause with no answer (Sent::kUnknown) counts as held, so its resume still goes out; a definite
++//     failure leaves the game running, and the driver's fallback is tried;
++//   - a resume that failed or had no answer leaves it held: the next hide tries again;
++//   - Close Game closes the game as it is, never resumed first, and the menu's freeze ends with it;
++//   - a raise over another app lets the earlier hold go before it holds the new one;
++//   - a menu hold let run (letRun) is not taken again until a new raise: a change of the clock's
++//     reason while the menu is up leaves the app running (nano-144's overlayEnsureAppRunning forgot
++//     the suspend), so the clock alone starts or finishes its activity;
++//   - a suspend that froze nothing (Sent::kRetry) is scheduled again (Outcome::retry), never slept
++//     out on the worker, and a resume, abandon, letRun or close that reaches the worker first
++//     forgets it: the game is let go, not frozen after its resume (SYNC54 slice 5);
++//   - a resume naming a game (resumeTarget) lets only that game go: a main screen change's waiting
++//     resume can no longer thaw a different game a newer raise holds.
++class PauseWorker {
++ public:
++    explicit PauseWorker(Drivers& drivers) : mDrivers(drivers) {}
++
++    Outcome handle(const Request& r) {
++        switch (r.kind) {
++        case Kind::kPause:
++            return hold(r);
++        case Kind::kResume: {
++            if (!r.target.valid() || mLetRun == r.target) mLetRun = Target();
++            if (!r.target.valid() || mPending == r.target) mPending = Target();
++            const Outcome m = (!r.target.valid() || mMenu.target == r.target)
++                                      ? letGo(mMenu, r.madeNs, Outcome::kResumed)
++                                      : Outcome();
++            const Outcome c = (!r.target.valid() || mClock.target == r.target)
++                                      ? letGo(mClock, r.madeNs, Outcome::kResumed)
++                                      : Outcome();
++            return m.what != Outcome::kNothing ? m : c;
++        }
++        case Kind::kAbandon: {
++            mLetRun = Target();
++            mPending = Target();
++            const Outcome m = leave(mMenu, r);
++            const Outcome c = leave(mClock, r);
++            return m.what != Outcome::kNothing ? m : c;
++        }
++        case Kind::kLetRun:
++            // A suspend still scheduled to be tried again is forgotten (the queue cancelled it):
++            // the game must run for the action, and the hold's later changes do not freeze it
++            // again, as a let-run freeze is not taken again.
++            if (mPending.valid() && !mMenu.held()) {
++                mLetRun = mPending;
++                mPending = Target();
++                Outcome o;
++                o.what = Outcome::kLetRun;
++                o.target = mLetRun;
++                return o;
++            }
++            mPending = Target();
++            // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
++            // out again). The other drivers' pauses leave it able to: their exits go through abandon.
++            if (mMenu.driver != Driver::kAppCtl) return Outcome();
++            return letRun(r.madeNs);
++        case Kind::kClose: {
++            mLetRun = Target();
++            if (mPending == r.target) mPending = Target();
++            mDrivers.close(r.target, r.madeNs);
++            Outcome o;
++            o.what = Outcome::kClosed;
++            o.target = r.target;
++            // The terminate ends the freeze: no resume follows. Another driver's pause is cleared by
++            // the abandon(false) after the close, once the game has gone.
++            if (mMenu.driver == Driver::kAppCtl && mMenu.target == r.target) drop(mMenu);
++            return o;
++        }
++        case Kind::kRecover: {
++            mDrivers.recoverRecord();
++            Outcome o;
++            o.what = Outcome::kRecovered;
++            return o;
++        }
++        case Kind::kWait:
++            return Outcome();   // waitSent's ticket: everything before it has been carried out
++        }
++        return Outcome();
++    }
++
++    bool held() const { return mMenu.held() || mClock.held(); }
++    // The worker's read-back for one game (GamePause::held): held now, or a suspend of it is
++    // scheduled to be tried again, so the ask still stands (needsSuspend's clientEffective).
++    bool heldTarget(const Target& t) const {
++        return t.valid() && ((mMenu.held() && mMenu.target == t) || (mClock.held() && mClock.target == t) ||
++                             mPending == t);
++    }
++    const Target& pending() const { return mPending; }
++    // What PauseQueue::take asks: the worker holds the game, or remembers a menu hold it let run.
++    // Either way a pause with its resume behind it is not skipped: the resume must forget it.
++    bool remembers() const { return held() || mLetRun.valid() || mPending.valid(); }
++    // The driver that holds the game: the menu's, else the clock's.
++    Driver driver() const { return mMenu.held() ? mMenu.driver : mClock.driver; }
++    Driver menuDriver() const { return mMenu.driver; }
++    Driver clockDriver() const { return mClock.driver; }
++    const Target& target() const { return mMenu.held() ? mMenu.target : mClock.target; }
++    const Target& menuTarget() const { return mMenu.target; }    // invalid while not held
++    const Target& clockTarget() const { return mClock.target; }  // invalid while not held
++    // While idle and holding the game through lifecycle, the worker starts the pause activity again
++    // every 30 s, half its 60 s watchdog.
++    bool rearmDue() const { return mMenu.driver == Driver::kLifecycle || mClock.driver == Driver::kLifecycle; }
++
++ private:
++    struct Layer {
++        Driver driver = Driver::kNone;
++        Target target;
++        bool held() const { return driver != Driver::kNone; }
++    };
++
++    const Layer& other(const Layer& l) const { return &l == &mMenu ? mClock : mMenu; }
++    // The other hold has the game through the same driver: one engagement for both.
++    bool shared(const Layer& l, Driver d) const { return d != Driver::kNone && other(l).driver == d; }
++
++    // A native game can only be frozen: the menu's driver for it is appctl, whatever the profile says.
++    Choice menuChoice(const Target& t) {
++        if (t.native()) return Choice{Driver::kAppCtl, Driver::kNone};
++        return mDrivers.choiceFor(t.pkg);
++    }
++
++    // The menu's freeze thawed so the app can act: forgotten as a resume forgets it, and remembered
++    // as let run, so the hold's later changes do not freeze it again.
++    Outcome letRun(int64_t madeNs) {
++        const Target t = mMenu.target;
++        const Outcome o = letGo(mMenu, madeNs, Outcome::kLetRun);
++        if (!mMenu.held()) mLetRun = t;
++        return o;
++    }
++
++    Outcome hold(const Request& r) {
++        // A fresh pause supersedes a scheduled retry (the queue cancelled it); only the retry
++        // itself (its try count carried, same game) keeps the pending ask.
++        if (!(r.attempt > 0 && mPending == r.target)) mPending = Target();
++        Outcome o;
++        const bool menu = (r.reasons & kReasonMenu) != 0;
++        const bool clock = (r.reasons & kReasonClock) != 0;
++        // The menu's reason still there for the app it let run: the same raise, so not taken again.
++        // Its reason gone, or a raise over another app, ends it.
++        const bool wasLetRun = menu && mLetRun.valid() && mLetRun == r.target;
++        if (!wasLetRun) mLetRun = Target();
++        if (menu && mMenu.held() && mMenu.target != r.target) {
++            // A raise over another app: the earlier one's hold goes first (its resume is retried once).
++            undoLayer(mMenu, r.madeNs);
++            drop(mMenu);
++        }
++        if (menu && !mMenu.held()) {
++            if (r.target.valid() && !wasLetRun) o = take(mMenu, r, menuChoice(r.target));
++        } else if (!menu && mMenu.held()) {
++            o = letGo(mMenu, r.madeNs, Outcome::kResumed);
++        }
++        if (o.retry) return o;   // the clock stands aside while the menu's ask is scheduled again
++        Outcome c;
++        if (clock && !mClock.held() && !mMenu.held()) {
++            if (!r.target.pkg.empty()) c = take(mClock, r, clockChoice(menuChoice(r.target)));
++        } else if (!clock && mClock.held()) {
++            c = letGo(mClock, r.madeNs, Outcome::kResumed);
++        }
++        c.clock = c.what != Outcome::kNothing || c.retry;
++        return o.what != Outcome::kNothing || o.retry ? o : c;
++    }
++
++    // The choice's driver, else its fallback; held only when one of them took hold. A driver that
++    // froze nothing (Sent::kRetry: the app's binder busy) is scheduled again, not fallen back from
++    // and not slept out here; once the tries are spent the game is left running, as nano-144 gave
++    // up, and the next raise asks again.
++    Outcome take(Layer& l, const Request& r, const Choice& c) {
++        const Target& t = r.target;
++        Outcome o;
++        o.target = t;
++        Driver d = c.first;
++        Sent sent = engage(l, d, t, r.madeNs);
++        if (sent == Sent::kRetry) return retryOutcome(o, r, d);
++        if (sent == Sent::kFailed) {
++            o.fellBack = true;
++            o.tried = d;
++            d = c.fallback;
++            sent = engage(l, d, t, r.madeNs);
++            if (sent == Sent::kRetry) return retryOutcome(o, r, d);
++            if (sent == Sent::kFailed) d = Driver::kNone;
++        }
++        mPending = Target();
++        if (d != Driver::kNone) {
++            l.driver = d;
++            l.target = t;
++        }
++        o.what = d != Driver::kNone ? Outcome::kPaused : Outcome::kLeftRunning;
++        o.driver = d;
++        return o;
++    }
++    Outcome retryOutcome(Outcome o, const Request& r, Driver d) {
++        const int64_t delay = suspendRetryDelayMs(r.attempt);
++        if (delay < 0) {
++            mPending = Target();
++            o.what = Outcome::kLeftRunning;   // given up: the game runs under the menu
++            o.driver = Driver::kNone;
++            o.tried = d;
++            return o;
++        }
++        mPending = r.target;
++        o.retry = true;
++        o.retryRequest = r;
++        o.retryRequest.attempt = r.attempt + 1;
++        o.retryDelayMs = delay;
++        o.driver = d;
++        return o;
++    }
++    // A pause with no answer counts as held: the call may still land, so its resume must go out.
++    // kRetry is its own answer: nothing was frozen, and the ask is scheduled again.
++    Sent engage(const Layer& l, Driver d, const Target& t, int64_t madeNs) {
++        if (d == Driver::kNone || shared(l, d)) return Sent::kOk;
++        return mDrivers.engage(d, t, madeNs);
++    }
++
++    Sent undoLayer(const Layer& l, int64_t madeNs) {
++        if (shared(l, l.driver)) return Sent::kOk;   // the other hold keeps it: only this one ends
++        return mDrivers.undo(l.driver, l.target, madeNs);
++    }
++
++    // As a menu close: undone, and forgotten once undone; a resume that failed or had no answer
++    // leaves it held, so the next hide tries again.
++    Outcome letGo(Layer& l, int64_t madeNs, Outcome::What what) {
++        if (!l.held()) return Outcome();
++        Outcome o = outcome(l, what);
++        if (undoLayer(l, madeNs) == Sent::kOk) drop(l);
++        else o.what = Outcome::kStillPaused;
++        return o;
++    }
++
++    // The game is closing (never resumed as a menu close resumes it), or kept running under the next
++    // app (resumed as a menu close resumes it): abandonUndo. Forgotten either way.
++    Outcome leave(Layer& l, const Request& r) {
++        if (!l.held()) return Outcome();
++        Outcome o = outcome(l, r.keptRunning ? Outcome::kResumedKept : Outcome::kLeftForClose);
++        o.exitKey = r.exitKey;
++        const bool mine = !shared(l, l.driver);
++        switch (abandonUndo(l.driver, r.exitKey, r.keptRunning)) {
++        case Undo::kNothing:
++            break;
++        case Undo::kBeforeExitKey:
++        case Undo::kResume:
++            if (mine) {
++                mDrivers.undo(l.driver, l.target, r.madeNs);
++                if (l.driver == Driver::kLifecycle) mDrivers.waitInFront(l.target.pkg);
++            }
++            break;
++        case Undo::kAfterGameGone:
++            if (mine) {
++                mDrivers.waitGone(l.target);
++                mDrivers.undo(l.driver, l.target, r.madeNs);
++            }
++            break;
++        }
++        drop(l);
++        return o;
++    }
++
++    void drop(Layer& l) {
++        if (l.held() && !shared(l, l.driver)) mDrivers.forget(l.driver);
++        l = Layer();
++    }
++
++    Outcome outcome(const Layer& l, Outcome::What what) const {
++        Outcome o;
++        o.what = what;
++        o.driver = l.driver;
++        o.target = l.target;
++        o.clock = &l == &mClock;
++        return o;
++    }
++
++    Drivers& mDrivers;
++    Layer mMenu;    // kReasonMenu's hold
++    Layer mClock;   // kReasonClock's hold
++    Target mLetRun;  // the app the menu's hold let run (letRun), until the hold ends or a new raise
++    Target mPending; // a suspend scheduled to be tried again (Outcome::retry), not held yet
++};
++
++}  // namespace overlaypause
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
+new file mode 100644
+index 00000000000..99b09ceca42
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What a raise of the overlay prepares (NanoMenuOverlay.cpp). PhoneWindowManager asks for the
++// raise on the chord's press (sys.gammaos.nano.qs_summon); the button map shows alone over the
++// game, so its raise skips the XMB's lists and GPU working set and the map draws at once.
++#pragma once
++
++namespace android {
++namespace overlayraise {
++
++// sys.gammaos.nano.qs_summon
++constexpr int kSummonNone = 0;
++constexpr int kSummonQuickMenu = 1;     // the function button let go on its own
++constexpr int kSummonApplications = 2;  // function button + Start
++constexpr int kSummonButtonMap = 3;     // function button + the Button Map Button
++
++// The raise is for the button map alone over a running app: the XMB waits.
++inline bool mapOnly(int summon, bool wallpaper) { return summon == kSummonButtonMap && !wallpaper; }
++
++// A raise that left the XMB waiting catches up once the overlay is up and the map alone is not
++// what it shows (the map closed into the menu, or another summon opened it).
++inline bool catchUp(bool deferred, bool shown, bool mapAloneUp) { return deferred && shown && !mapAloneUp; }
++
++// The offscreen wave behind the scrim (overlay.wave, or the music player's Waves visualizer) feeds
++// the XMB's glass icons. The map alone draws none, and a deferred raise left the wave shut down with
++// the parked GPU working set: drawing it would reload it, unfrozen, on the map's first frame.
++inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
++
++}  // namespace overlayraise
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
+new file mode 100644
+index 00000000000..1ca5539356f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
+@@ -0,0 +1,270 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoOwnedFiles.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cstdint>
++
++#include "NanoJson.h"
++
++namespace android {
++namespace nanoowned {
++
++namespace {
++
++// The sidecar's text. kMissing when there is none yet; kBad when it is a link, not a file, larger
++// than kMaxSidecar or unreadable.
++enum class Read : uint8_t { kOk, kMissing, kBad };
++Read readSidecar(const std::string& path, std::string* out) {
++    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) return errno == ENOENT ? Read::kMissing : Read::kBad;
++    struct stat st;
++    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size <= kMaxSidecar;
++    if (ok) {
++        out->assign((size_t)st.st_size, '\0');
++        size_t got = 0;
++        while (got < out->size()) {
++            const ssize_t r = read(fd, &(*out)[got], out->size() - got);
++            if (r < 0 && errno == EINTR) continue;
++            if (r <= 0) break;
++            got += (size_t)r;
++        }
++        ok = got == out->size();
++    }
++    close(fd);
++    return ok ? Read::kOk : Read::kBad;
++}
++
++// The sidecar as an object: an empty one when there is none yet. False when it is there but cannot
++// be used (kBad above, or it does not parse as an object): *v is then empty, and the writers below
++// refuse to replace it, so one bad read never loses the migrations and records it holds.
++bool load(const std::string& path, njson::Value* v) {
++    std::string text;
++    const Read r = readSidecar(path, &text);
++    *v = njson::Value::makeObject();
++    if (r == Read::kMissing) return true;
++    njson::Value parsed;
++    if (r != Read::kOk || !njson::parse(text, &parsed) || !parsed.isObject()) return false;
++    *v = std::move(parsed);
++    return true;
++}
++
++njson::Value load(const std::string& path) {
++    njson::Value v;
++    load(path, &v);
++    return v;
++}
++
++bool writeSidecar(const std::string& path, const std::string& text) {
++    // Never larger than a read takes: such a sidecar would read as unusable.
++    if (text.size() > kMaxSidecar) return false;
++    const std::string tmp = path + ".nanotmp";
++    unlink(tmp.c_str());
++    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (fd < 0) return false;
++    size_t done = 0;
++    bool ok = true;
++    while (ok && done < text.size()) {
++        const ssize_t w = write(fd, text.data() + done, text.size() - done);
++        if (w < 0 && errno == EINTR) continue;
++        if (w <= 0) ok = false;
++        else done += (size_t)w;
++    }
++    ok = ok && fsync(fd) == 0;
++    if (close(fd) != 0) ok = false;
++    if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
++    if (!ok) unlink(tmp.c_str());
++    return ok;
++}
++
++}  // namespace
++
++bool migrationDone(const std::string& path, const std::string& id) {
++    njson::Value v;
++    // A sidecar that is there but cannot be read may well record it: a one-time change is not
++    // repeated on a guess.
++    if (!load(path, &v)) return true;
++    const njson::Value* m = v.find("migrations");
++    return m && m->find(id) != nullptr;
++}
++
++bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files) {
++    njson::Value v;
++    if (!load(path, &v)) return false;
++    v.set("version") = njson::Value::makeNumber(1);
++    njson::Value& m = v.set("migrations");
++    if (!m.isObject()) m = njson::Value::makeObject();
++    njson::Value rec = njson::Value::makeObject();
++    njson::Value list = njson::Value::makeArray();
++    for (const auto& f : files) list.arr.push_back(njson::Value::makeString(f));
++    rec.set("files") = list;
++    m.set(id) = rec;
++    return writeSidecar(path, njson::serialize(v, true) + "\n");
++}
++
++// ---- files Nano wrote whole ----
++
++namespace {
++
++bool recordFrom(const std::string& file, const njson::Value& v, FileRecord* out) {
++    if (!v.isObject()) return false;
++    FileRecord r;
++    r.file = file;
++    r.owner = v.getString("owner");
++    r.sha256 = v.getString("sha256");
++    if (const njson::Value* k = v.find("keys"); k && k->isArray())
++        for (const auto& x : k->arr) if (x.isString()) r.keys.push_back(x.str);
++    if (const njson::Value* k = v.find("values"); k && k->isObject())
++        for (const auto& kv : k->obj) if (kv.second.isString()) r.values[kv.first] = kv.second.str;
++    if (r.sha256.size() != 64) return false;
++    *out = std::move(r);
++    return true;
++}
++
++}  // namespace
++
++bool fileRecord(const std::string& sidecar, const std::string& file, FileRecord* out) {
++    const njson::Value v = load(sidecar);
++    const njson::Value* files = v.find("files");
++    const njson::Value* rec = files ? files->find(file) : nullptr;
++    return rec && recordFrom(file, *rec, out);
++}
++
++std::vector<FileRecord> fileRecords(const std::string& sidecar, const std::string& owner) {
++    std::vector<FileRecord> out;
++    const njson::Value v = load(sidecar);
++    const njson::Value* files = v.find("files");
++    if (!files || !files->isObject()) return out;
++    for (const auto& kv : files->obj) {
++        FileRecord r;
++        if (recordFrom(kv.first, kv.second, &r) && (owner.empty() || r.owner == owner)) out.push_back(std::move(r));
++    }
++    std::sort(out.begin(), out.end(), [](const FileRecord& a, const FileRecord& b) { return a.file < b.file; });
++    return out;
++}
++
++bool recordFile(const std::string& sidecar, const FileRecord& r) {
++    if (r.file.empty() || r.sha256.size() != 64) return false;
++    njson::Value v;
++    if (!load(sidecar, &v)) return false;
++    v.set("version") = njson::Value::makeNumber(1);
++    njson::Value& files = v.set("files");
++    if (!files.isObject()) files = njson::Value::makeObject();
++    if (!files.find(r.file) && files.obj.size() >= kMaxFiles) return false;
++    njson::Value rec = njson::Value::makeObject();
++    rec.set("owner") = njson::Value::makeString(r.owner);
++    njson::Value keys = njson::Value::makeArray();
++    for (const auto& k : r.keys) keys.arr.push_back(njson::Value::makeString(k));
++    rec.set("keys") = keys;
++    if (!r.values.empty()) {
++        njson::Value values = njson::Value::makeObject();
++        for (const auto& kv : r.values) values.set(kv.first) = njson::Value::makeString(kv.second);
++        rec.set("values") = values;
++    }
++    rec.set("sha256") = njson::Value::makeString(r.sha256);
++    files.set(r.file) = rec;
++    return writeSidecar(sidecar, njson::serialize(v, true) + "\n");
++}
++
++bool forgetFile(const std::string& sidecar, const std::string& file) {
++    njson::Value v;
++    if (!load(sidecar, &v)) return false;
++    njson::Value* files = nullptr;
++    for (auto& kv : v.obj)
++        if (kv.first == "files") files = &kv.second;
++    if (!files || !files->isObject()) return true;
++    const size_t before = files->obj.size();
++    files->obj.erase(std::remove_if(files->obj.begin(), files->obj.end(),
++                                    [&](const std::pair<std::string, njson::Value>& kv) { return kv.first == file; }),
++                     files->obj.end());
++    if (files->obj.size() == before) return true;
++    return writeSidecar(sidecar, njson::serialize(v, true) + "\n");
++}
++
++bool ownsText(const std::string& sidecar, const std::string& file, const std::string& text) {
++    FileRecord r;
++    return fileRecord(sidecar, file, &r) && r.sha256 == sha256Hex(text);
++}
++
++// ---- SHA-256 (FIPS 180-4) ----
++
++namespace {
++
++constexpr uint32_t kK[64] = {
++    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
++    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
++    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
++    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
++    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
++    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
++
++inline uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
++
++void block(uint32_t h[8], const unsigned char* p) {
++    uint32_t w[64];
++    for (int i = 0; i < 16; i++)
++        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
++    for (int i = 16; i < 64; i++) {
++        const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
++        const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
++        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++    }
++    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
++    for (int i = 0; i < 64; i++) {
++        const uint32_t t1 = k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + kK[i] + w[i];
++        const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
++        k = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
++    }
++    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
++}
++
++}  // namespace
++
++std::string sha256Hex(const std::string& data) {
++    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
++    const unsigned char* p = (const unsigned char*)data.data();
++    const size_t n = data.size();
++    size_t i = 0;
++    for (; i + 64 <= n; i += 64) block(h, p + i);
++    unsigned char tail[128] = {};
++    const size_t rest = n - i;
++    memcpy(tail, p + i, rest);
++    tail[rest] = 0x80;
++    const size_t len = rest + 1 + 8 <= 64 ? 64 : 128;
++    const uint64_t bits = (uint64_t)n * 8;
++    for (int b = 0; b < 8; b++) tail[len - 1 - b] = (unsigned char)(bits >> (8 * b));
++    block(h, tail);
++    if (len == 128) block(h, tail + 64);
++    static const char kHex[] = "0123456789abcdef";
++    std::string out;
++    out.reserve(64);
++    for (uint32_t x : h)
++        for (int s = 28; s >= 0; s -= 4) out += kHex[(x >> s) & 15];
++    return out;
++}
++
++}  // namespace nanoowned
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
+new file mode 100644
+index 00000000000..044f5d30901
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
+@@ -0,0 +1,84 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The ownership sidecar (controller_layout_plan.md §11, arcade_controls_plan.md §6.2): what Nano
++// wrote into emulators' settings on its own, so it changes only what is still its own and does a
++// one-time change only once. It records one-time migrations (D1: MAME's button profiles turned on
++// once) and the files Nano wrote whole (phase 5: Thimsy's per-game arcade remaps): each file's
++// path, the keys it set, their values and the SHA-256 of what it wrote. Nano changes or deletes such
++// a file only while it is still its own: the text still has that hash, or (for the arcade remaps,
++// which RetroArch saves again on every exit, NanoArcadeRemap.h) it still sets those values and
++// nothing more; a file the player saved over is theirs.
++// No Android dependency: host-tested.
++//
++// The file: {"version": 1, "migrations": {"<id>": {"files": ["<path>", ...]}},
++// "files": {"<path>": {"owner": "<who>", "keys": ["<key>", ...], "values": {"<key>": "<value>"},
++// "sha256": "<hex>"}}}. Members it does not know are kept as they are. A sidecar that is there but
++// cannot be read (a link, larger than kMaxSidecar, not JSON) is never replaced: every writer below
++// returns false, so a bad read cannot lose the migrations and records it holds.
++#pragma once
++
++#include <cstddef>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanoowned {
++
++inline constexpr const char* kOwnedFile = "/data/system/nano_pads_owned.json";
++// D1 (arcade_controls_plan.md §6.3): mame_buttons_profiles "disabled" made "enabled" once.
++inline constexpr const char* kMameProfilesD1 = "mame_buttons_profiles_d1";
++constexpr size_t kMaxSidecar = 1u << 20;   // a write that would make it larger is refused
++constexpr size_t kMaxFiles = 4096;   // records kept; a sidecar with more takes no new ones
++
++// Whether the migration `id` is recorded in the sidecar at `path`. A missing file records none; one
++// that is there but cannot be read counts as recording it (a one-time change is not repeated on a
++// guess).
++bool migrationDone(const std::string& path, const std::string& id);
++// Records the migration `id` and the files it changed. The file is replaced atomically (written
++// beside it, then renamed), mode 0600. False when it could not be written, or the sidecar is there
++// but cannot be read (it is left as it is).
++bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files);
++
++// ---- files Nano wrote whole ----
++
++struct FileRecord {
++    std::string file;                // the path as the emulator's settings name it (/storage/...)
++    std::string owner;               // what wrote it ("arcade-remap")
++    std::vector<std::string> keys;   // the settings it set
++    std::map<std::string, std::string> values;   // each key's value as written ("" none recorded)
++    std::string sha256;              // of the whole text written, lower-case hex
++};
++// The record for `file`; false when there is none.
++bool fileRecord(const std::string& sidecar, const std::string& file, FileRecord* out);
++// Every record (of `owner`, when given), sorted by file.
++std::vector<FileRecord> fileRecords(const std::string& sidecar, const std::string& owner = std::string());
++// Adds or replaces the record for r.file. False when the sidecar could not be written (or would grow
++// past kMaxSidecar), cannot be read, or holds kMaxFiles records already.
++bool recordFile(const std::string& sidecar, const FileRecord& r);
++// Drops the record for `file` (nothing to do: true; a sidecar that cannot be read: false).
++bool forgetFile(const std::string& sidecar, const std::string& file);
++// Whether text is what Nano wrote to `file`: its record's hash. The test every change or deletion
++// of an owned file passes first (the arcade remaps add a test by meaning, nanoarcade::ownsRemap).
++bool ownsText(const std::string& sidecar, const std::string& file, const std::string& text);
++
++// SHA-256 of data, lower-case hex (FIPS 180-4; self-contained, so drastic-nano and the Linux build
++// need no crypto library).
++std::string sha256Hex(const std::string& data);
++
++}  // namespace nanoowned
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h b/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h
+new file mode 100644
+index 00000000000..746c8245d23
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h
+@@ -0,0 +1,36 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A hotkey profile's package entry (mods/hotkeys/*.json "packages", HOTKEYS.md) against a package:
++// gammapad's rule, the one rule for every reader of the profiles (the button map's emulator and
++// browser lookups, NanoButtonMap.cpp; the game pause's driver, NanoOverlayPause.h). Pure, so the
++// host unit tests reach it without a .cpp (NanoButtonMap_test.cpp tests it through bmap's name).
++#pragma once
++
++#include <string>
++
++namespace android {
++namespace nanopkg {
++
++// Exact, or a prefix ending in '*' ("net.slions.fulguris.*"). An empty entry matches nothing. A bare
++// "*" matches every package; callers that treat it as "the rest" (fallback.json) test for it first.
++inline bool packageMatches(const std::string& entry, const std::string& pkg) {
++    if (!entry.empty() && entry.back() == '*') return pkg.compare(0, entry.size() - 1, entry, 0, entry.size() - 1) == 0;
++    return !entry.empty() && entry == pkg;
++}
++
++}  // namespace nanopkg
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadActions.h b/frameworks/base/cmds/gammaos-nano/NanoPadActions.h
+new file mode 100644
+index 00000000000..89d39f8fcff
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadActions.h
+@@ -0,0 +1,268 @@
++// Custom Button Actions (Gamepad Settings > Button Mapping > Custom Button Actions and Per-App
++// Actions; docs/linux/controls.md 11.11; FEATURE-GAPS C-4e, C-4f): the rules Nano's editor writes and
++// the pad daemon carries out, header only and plain C++, so Nano's editor (NanoMenuPS3Menu.cpp's
++// actLoadRules) and thimsy-padd on Linux read one model of the keys. gammapad reads the same keys on
++// Android; it can take this header in place of its own reader after the AOSP job (Android TODO.md).
++//
++// The keys (Android's names, unchanged): a scope's prefix is persist.gammaos.gamepad. for the global
++// rules, or persist.gammaos.gamepad.pa<N>_ for the app or emulator in persist.gammaos.gamepad.pa<N>_pkg
++// (at most kMaxScopes, persist.gammaos.gamepad.pa_count of them). Under a prefix: act_count, then for
++// each rule i below it (at most kMaxRules) act<i>_code (an evdev key code; a rule with none is
++// skipped), act<i>_hold (the long press's time in ms), act<i>_s and act<i>_l (the short and the long
++// press's actions). An action is "<type>=<arg>" (parseAction); "" is no action.
++//
++// When an action fires (Presses): a rule with no long action fires its short one at the press; a rule
++// with a long action fires the short one at a release before its hold time, and the long one when the
++// button has been held that long (its release then does nothing). A hold of 0 or less is 500 ms, the
++// editor's default. The rules for the app or emulator in front take a button's place over the global
++// rule for that button (effectiveRules).
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++#include <functional>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace padactions {
++
++inline constexpr const char* kGlobalPrefix = "persist.gammaos.gamepad.";
++inline constexpr const char* kScopeCountKey = "persist.gammaos.gamepad.pa_count";
++inline constexpr int kMaxRules = 64;
++inline constexpr int kMaxScopes = 20;
++inline constexpr int kDefaultHoldMs = 500;
++
++// The key that holds a scope's app or emulator (persist.gammaos.gamepad.pa<N>_pkg).
++inline std::string scopeKey(int scope) { return std::string(kGlobalPrefix) + "pa" + std::to_string(scope) + "_pkg"; }
++// A scope's prefix: the global one for scope < 0.
++inline std::string scopePrefix(int scope) {
++    return scope < 0 ? std::string(kGlobalPrefix) : std::string(kGlobalPrefix) + "pa" + std::to_string(scope) + "_";
++}
++inline std::string countKey(const std::string& prefix) { return prefix + "act_count"; }
++// field: "code", "hold", "s" or "l".
++inline std::string ruleKey(const std::string& prefix, int i, const char* field) {
++    return prefix + "act" + std::to_string(i) + "_" + field;
++}
++
++struct Rule {
++    int code = 0;
++    int hold = 0;   // ms; <= 0 means kDefaultHoldMs when it fires
++    std::string s;  // the short press's action
++    std::string l;  // the long press's action
++    bool operator==(const Rule& o) const { return code == o.code && hold == o.hold && s == o.s && l == o.l; }
++};
++
++using Getter = std::function<std::string(const std::string& key)>;
++
++// A decimal number at the front of v, as atoi reads it (0 for none).
++inline int number(const std::string& v) { return std::atoi(v.c_str()); }
++
++// The rules under prefix, in their order, as the editor stores them: a rule whose code is not a
++// positive number is skipped.
++inline std::vector<Rule> loadRules(const Getter& get, const std::string& prefix) {
++    std::vector<Rule> out;
++    const int n = number(get(countKey(prefix)));
++    for (int i = 0; i < n && i < kMaxRules; i++) {
++        Rule r;
++        r.code = number(get(ruleKey(prefix, i, "code")));
++        if (r.code <= 0) continue;
++        r.hold = number(get(ruleKey(prefix, i, "hold")));
++        r.s = get(ruleKey(prefix, i, "s"));
++        r.l = get(ruleKey(prefix, i, "l"));
++        out.push_back(r);
++    }
++    return out;
++}
++
++// The scope whose app or emulator is pkg, or -1 (pkg empty, or no scope names it).
++inline int scopeFor(const Getter& get, const std::string& pkg) {
++    if (pkg.empty()) return -1;
++    const int n = number(get(kScopeCountKey));
++    for (int i = 0; i < n && i < kMaxScopes; i++) {
++        if (get(scopeKey(i)) == pkg) return i;
++    }
++    return -1;
++}
++
++// The rules that act while pkg is in front ("" for none), by button: the global rules, each replaced
++// by pkg's own rule for the same button. A rule with neither action is left out.
++inline std::map<int, Rule> effectiveRules(const Getter& get, const std::string& pkg) {
++    std::map<int, Rule> out;
++    for (const Rule& r : loadRules(get, kGlobalPrefix)) {
++        if (!r.s.empty() || !r.l.empty()) out[r.code] = r;
++    }
++    const int scope = scopeFor(get, pkg);
++    if (scope >= 0) {
++        for (const Rule& r : loadRules(get, scopePrefix(scope))) {
++            if (!r.s.empty() || !r.l.empty()) out[r.code] = r;
++        }
++    }
++    return out;
++}
++
++// An action's type, from the text before its '='.
++enum class Type { None, Key, App, Activity, Prop, Shell, DpadSwap, Unknown };
++
++struct Action {
++    Type type = Type::None;
++    std::string arg;    // after the first '='
++    int key = 0;        // Key: the evdev code (0 when arg is not a positive number)
++    std::string name;   // Prop: the key before the second '='
++    std::string value;  // Prop: what follows it
++};
++
++inline Action parseAction(const std::string& spec) {
++    Action a;
++    if (spec.empty()) return a;
++    const size_t eq = spec.find('=');
++    const std::string type = eq == std::string::npos ? spec : spec.substr(0, eq);
++    a.arg = eq == std::string::npos ? std::string() : spec.substr(eq + 1);
++    if (type == "key") {
++        a.type = Type::Key;
++        a.key = number(a.arg) > 0 ? number(a.arg) : 0;
++    } else if (type == "app") {
++        a.type = Type::App;
++    } else if (type == "act") {
++        a.type = Type::Activity;
++    } else if (type == "prop") {
++        a.type = Type::Prop;
++        const size_t e2 = a.arg.find('=');
++        a.name = e2 == std::string::npos ? a.arg : a.arg.substr(0, e2);
++        a.value = e2 == std::string::npos ? std::string() : a.arg.substr(e2 + 1);
++    } else if (type == "sh") {
++        a.type = Type::Shell;
++    } else if (type == "dpadswap") {
++        a.type = Type::DpadSwap;
++    } else {
++        a.type = Type::Unknown;
++    }
++    return a;
++}
++
++// What a press of a button with a rule does, over time. The caller feeds each press and release of a
++// button that has a rule, and calls tick at nextDeadline(); every call gives the actions that fire, in
++// order. A button's press while it is already down is ignored, and so is a release of a button not
++// seen pressed. Rules are given by button (effectiveRules); a press keeps the rule it started with.
++class Presses {
++ public:
++    struct Fired {
++        int code = 0;
++        bool longPress = false;
++        std::string spec;
++        bool operator==(const Fired& o) const { return code == o.code && longPress == o.longPress && spec == o.spec; }
++    };
++
++    void setRules(std::map<int, Rule> rules) { rules_ = std::move(rules); }
++    const std::map<int, Rule>& rules() const { return rules_; }
++    bool hasRule(int code) const { return rules_.count(code) != 0; }
++
++    std::vector<Fired> press(int code, int64_t nowMs) {
++        std::vector<Fired> out;
++        auto it = rules_.find(code);
++        if (it == rules_.end() || held_.count(code)) return out;
++        Held h;
++        h.rule = it->second;
++        h.downMs = nowMs;
++        if (h.rule.l.empty()) {
++            h.done = true;  // no long action: the short one fires now
++            if (!h.rule.s.empty()) out.push_back(Fired{code, false, h.rule.s});
++        }
++        held_[code] = h;
++        return out;
++    }
++
++    std::vector<Fired> release(int code, int64_t nowMs) {
++        std::vector<Fired> out = tick(nowMs);
++        auto it = held_.find(code);
++        if (it == held_.end()) return out;
++        if (!it->second.done && !it->second.rule.s.empty()) out.push_back(Fired{code, false, it->second.rule.s});
++        held_.erase(it);
++        return out;
++    }
++
++    std::vector<Fired> tick(int64_t nowMs) {
++        std::vector<Fired> out;
++        for (auto& [code, h] : held_) {
++            if (!h.done && nowMs - h.downMs >= holdMs(h.rule)) {
++                h.done = true;
++                out.push_back(Fired{code, true, h.rule.l});
++            }
++        }
++        return out;
++    }
++
++    // The next time a held button's long action is due, or -1.
++    int64_t nextDeadline() const {
++        int64_t at = -1;
++        for (const auto& [code, h] : held_) {
++            (void)code;
++            if (h.done) continue;
++            const int64_t due = h.downMs + holdMs(h.rule);
++            if (at < 0 || due < at) at = due;
++        }
++        return at;
++    }
++
++    // Every held button forgotten, nothing fired (the pad went, or the menu took the pad).
++    void clear() { held_.clear(); }
++    // One held button forgotten, nothing fired (it went without a release).
++    void forget(int code) { held_.erase(code); }
++    bool held(int code) const { return held_.count(code) != 0; }
++
++    static int64_t holdMs(const Rule& r) { return r.hold > 0 ? r.hold : kDefaultHoldMs; }
++
++ private:
++    struct Held {
++        Rule rule;
++        int64_t downMs = 0;
++        bool done = false;  // its action has fired (or it has none left to fire)
++    };
++    std::map<int, Rule> rules_;
++    std::map<int, Held> held_;
++};
++
++// The keyboard, media and system keys an action can tap (evdev codes), the editor's "Keys & Media"
++// list, offered beside the gamepad buttons (NanoMenuPS3Menu.cpp's buildActionKeyList). gammapad sends
++// them on its companion keyboard; thimsy-padd's Thimsy Keys carries every one, so a Key action reaches
++// the program in front and the session acts on the system keys among them (CU-W40-D5-7).
++struct ActionKey {
++    int code;
++    const char* name;
++};
++inline constexpr ActionKey kActionKeys[] = {
++    // System / navigation
++    {158,"Back"}, {172,"Home"}, {139,"Menu"}, {217,"Search"}, {171,"Settings"},
++    {116,"Power"}, {142,"Sleep"}, {143,"Wake"}, {212,"Camera"},
++    {582,"Voice Command"}, {583,"Assistant"}, {226,"Media Key"},
++    // Volume / brightness
++    {115,"Volume Up"}, {114,"Volume Down"}, {113,"Mute"},
++    {225,"Brightness Up"}, {224,"Brightness Down"},
++    // Media transport
++    {164,"Play / Pause"}, {207,"Play"}, {119,"Pause"}, {128,"Stop"},
++    {163,"Next Track"}, {165,"Previous Track"}, {168,"Rewind"}, {208,"Fast Forward"},
++    {167,"Record"}, {161,"Eject"},
++    // Radios
++    {238,"Wi-Fi"}, {237,"Bluetooth"}, {247,"Airplane Mode"},
++    // Editing / navigation keys
++    {28,"Enter"}, {1,"Escape"}, {15,"Tab"}, {57,"Space"}, {14,"Backspace"}, {111,"Delete"},
++    {103,"Up"}, {108,"Down"}, {105,"Left"}, {106,"Right"},
++    {104,"Page Up"}, {109,"Page Down"}, {102,"Home Key"}, {107,"End"}, {110,"Insert"},
++    {133,"Copy"}, {135,"Paste"}, {137,"Cut"},
++    // Function keys
++    {59,"F1"}, {60,"F2"}, {61,"F3"}, {62,"F4"}, {63,"F5"}, {64,"F6"},
++    {65,"F7"}, {66,"F8"}, {67,"F9"}, {68,"F10"}, {87,"F11"}, {88,"F12"},
++    // Apps
++    {155,"Email"}, {140,"Calculator"}, {144,"Files"},
++    // Digits
++    {11,"0"}, {2,"1"}, {3,"2"}, {4,"3"}, {5,"4"}, {6,"5"}, {7,"6"}, {8,"7"}, {9,"8"}, {10,"9"},
++    // Letters
++    {30,"A"}, {48,"B"}, {46,"C"}, {32,"D"}, {18,"E"}, {33,"F"}, {34,"G"}, {35,"H"},
++    {23,"I"}, {36,"J"}, {37,"K"}, {38,"L"}, {50,"M"}, {49,"N"}, {24,"O"}, {25,"P"},
++    {16,"Q"}, {19,"R"}, {31,"S"}, {20,"T"}, {22,"U"}, {47,"V"}, {17,"W"}, {45,"X"},
++    {21,"Y"}, {44,"Z"},
++};
++
++}  // namespace padactions
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h b/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h
+new file mode 100644
+index 00000000000..d54c3cfb256
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h
+@@ -0,0 +1,39 @@
++// The axes gammapad's virtual pad sends the right stick on, for the calibration wizard (Gamepad
++// Settings > Calibrate): gammapad applies persist.gammaos.gamepad.cal_axisN by the code the axis goes
++// out on, so the right stick's calibration must be saved under that code. Every identity but the Xbox
++// 360 layout (device_pid 0x02fd) has a real Xbox Wireless Controller's axes: the right stick on
++// ABS_Z/ABS_RZ and no ABS_RX/ABS_RY at all (gammapad PadAxes.h, padaxes53). The wizard used to save it
++// to ABS_RX/ABS_RY whatever the identity, so the right stick's calibration never took effect.
++// No Android calls: Android's Nano and the Linux build (nanoplat) can share it.
++#pragma once
++
++#include <linux/input.h>
++
++#include <cstdlib>
++#include <string>
++
++namespace nanopadaxes {
++
++struct StickAxes {
++    int x, y;
++};
++
++// DEVICE_PID: persist.gammaos.gamepad.device_pid as set ("0x0b13", "2835", empty for the default).
++inline int devicePid(const std::string& prop) {
++    if (prop.empty()) return 0x0b13;
++    char* end = nullptr;
++    const long n = std::strtol(prop.c_str(), &end, 0);
++    return end && *end == '\0' ? static_cast<int>(n) : 0x0b13;
++}
++
++inline StickAxes rightStickAxes(int devicePid) {
++    if (devicePid == 0x02fd) return {ABS_RX, ABS_RY};
++    return {ABS_Z, ABS_RZ};
++}
++
++// The wizard's dead zone starts at 0%: gammapad already gives the built-in sticks a 5% round dead zone
++// around where they rest (PadAxes.h kRestDeadzone), and the wizard measures the stick after it. It
++// used to start at 8%, which on top of that left about 13% of the stick's throw doing nothing.
++constexpr int kCalibDeadzoneDefault = 0;
++
++}  // namespace nanopadaxes
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadLights.h b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
 new file mode 100644
 index 00000000000..7233ae2b7e1
@@ -1989,10 +3944,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..c527dceeea0
+index 00000000000..fade52cb13a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1098 @@
+@@ -0,0 +1,1133 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2722,6 +4677,8 @@ index 00000000000..c527dceeea0
 +    SpeakerEq,           // the speaker equaliser (GammaEQ)
 +    AirplaneMode,        // airplane mode: every radio off, then back as it was
 +    WebBrowser,          // a web browser Nano can open a page in
++    BrowserTabs,         // the browser has tabs (both Android browsers do; Linux: Cog above the
++                         // low-memory cutoff, NanoLowMem.h: one page at or below it)
 +    ScreenMap,           // touch-to-buttons screen mapping
 +    MouseMode,           // the stick as a mouse pointer
 +    CpuQuickMenu,        // the CPU fallback Quick Menu, drawn without the GPU
@@ -2780,6 +4737,7 @@ index 00000000000..c527dceeea0
 +    // Linux: the app-orientation marker, installed by the package that turns the output (parity
 +    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
 +    AppOrientation,
++    WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
 +    Count                // not a capability: how many there are
 +};
 +
@@ -2858,6 +4816,13 @@ index 00000000000..c527dceeea0
 +    std::string label;    // its name in the list
 +};
 +
++// A browser the platform lists itself (CU-BROWSER): nano_browsers.txt's three fields.
++struct BrowserApp {
++    std::string package;    // "emu:<id>" on Linux
++    std::string label;      // its name in Default Browser
++    std::string component;  // "emu:<id>/<entry>": what launchUrl hands the URL launch
++};
++
 +// A system the platform's own software adds to Nano's list (W40-D10, CU-W40-D10-2): Linux's PortMaster
 +// ports, the PortMaster playlist, as the firmware's build adds Android Games (nano-systems.txt). Nano
 +// adds it once, on this device only (deviceOnly), when no system has its folder name; the user may
@@ -2919,6 +4884,12 @@ index 00000000000..c527dceeea0
 +    // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
 +    // Games itself; on Linux the PortMaster playlist while a port definition can run here.
 +    virtual std::vector<PlatformSystem> platformSystems() = 0;
++    // The platform lists the browsers itself (CU-BROWSER): Linux writes nano_browsers.txt from the
++    // runnable browser definitions, so launchUrl never asks Android for the default browser and
++    // takes the first listed when none is picked. False on the firmware (Android resolves it).
++    virtual bool listsBrowsers() { return false; }
++    // The browsers it lists, for writing that file: nullopt where Nano lists them itself.
++    virtual std::optional<std::vector<BrowserApp>> browsers() { return std::nullopt; }
 +};
 +// --- end Emulators -------------------------------------------------------------------------------
 +// --- GamePause (W28-android-pause, W35) ----------------------------------------------------------
@@ -3012,9 +4983,28 @@ index 00000000000..c527dceeea0
 +    // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
 +    virtual void closeGame(const std::string& package, int pid) = 0;
 +
++    // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
++    // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,
++    // answered `ok` once its cgroup reads frozen; only with Cap::KeepRunning), and the caller then
++    // hides and lets the home come back. Blocks at most ~600 ms, so it is never called per frame.
++    // Firmware: false, Android keeps the app alive through the framework (the caller's restart).
++    virtual bool park() { return false; }
++    // Whether this platform keeps an app behind the home only by parking it (Linux with
++    // Cap::KeepRunning). Then an app park() could not freeze is closed as at any quit, never left
++    // running behind a home that cannot come up over it; and Back held 3 s over a kept app parks it
++    // as the Quick Menu's way home does. Firmware: false (the framework keeps it, park() unused).
++    virtual bool parks() const { return false; }
++
 +    // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
 +    // crashed or was stopped while it held a game).
 +    virtual void recover() = 0;
++
++    // Per-app Screen Orientation changed over the running program (parity item 20): turn it live
++    // to `token` (NanoOrientToken.h's resolved token) as the overlay hides. Linux sends
++    // RetroArch THIMSY_ROTATION through the stage, Thimsy's SDL a `rotation` line and the rest a
++    // hook `turn <delta>`; the firmware does nothing (WindowManagerService turns the app from
++    // force_orientation) and answers false. True when the live turn was sent.
++    virtual bool turnLive(const std::string& /*token*/) { return false; }
 +};
 +// --- end GamePause -------------------------------------------------------------------------------
 +// --- ExternalPads (W31-external-controllers) -----------------------------------------------------
@@ -4031,10 +6021,10 @@ index 00000000000..abbc3c71759
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
 new file mode 100644
-index 00000000000..62de220b735
+index 00000000000..a491011ace0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,869 @@
 +#include "NanoProvisionFile.h"
 +
 +#include <errno.h>
@@ -4283,6 +6273,75 @@ index 00000000000..62de220b735
 +    if (!nanoowned::recordFile(st.sidecar, r)) ALOGW("hotkeys: %s: the L3/R3 binds could not be recorded", path.c_str());
 +}
 +
++// ---- "once" rules (owner54-6, nano-144 8a0ad128 and its review rounds 2 and 3): a setting Nano gives an
++// app once, such as a shader. Set whatever the key holds, then recorded in the sidecar under "<file>#once"
++// (owner "settings-once") and never set again: a value the user picks later, or a key the app removes when
++// its option is turned off (PPSSPP, Dolphin), stays. No sidecar (the host runs without one): nothing is set.
++static constexpr const char* kOnceOwner = "settings-once";
++static std::string onceRecordKey(const std::string& path) { return path + "#once"; }
++
++static std::set<std::string> onceDone(const RuleState& st, const std::string& path) {
++    std::set<std::string> out;
++    nanoowned::FileRecord r;
++    if (!st.sidecar.empty() && nanoowned::fileRecord(st.sidecar, onceRecordKey(path), &r) && r.owner == kOnceOwner)
++        out.insert(r.keys.begin(), r.keys.end());
++    return out;
++}
++
++static bool onceRecord(const RuleState& st, const std::string& path, const std::set<std::string>& keys) {
++    if (st.sidecar.empty() || keys.empty()) return false;
++    nanoowned::FileRecord r;
++    r.file = onceRecordKey(path);
++    r.owner = kOnceOwner;
++    std::string text;
++    for (const auto& k : keys) {
++        r.keys.push_back(k);
++        text += k + "\n";
++    }
++    r.sha256 = nanoowned::sha256Hex(text);
++    if (nanoowned::recordFile(st.sidecar, r)) return true;
++    ALOGW("provision: %s: the settings set once could not be recorded", path.c_str());
++    return false;
++}
++
++// The decision for one key of a "once" rule: false to leave it (set once before, or no sidecar to record it
++// in); else *out is the value, and the key joins *newly (recorded once written, or when it holds it already).
++static bool onceValue(const RuleState& st, const std::set<std::string>& done, const std::string& key, bool present,
++                      const std::string& cur, const std::string& want, std::set<std::string>* newly, std::string* out) {
++    if (st.sidecar.empty() || done.count(key)) return false;
++    newly->insert(key);
++    if (present && cur == want) return false;
++    *out = want;
++    return true;
++}
++
++// done and newly recorded together, before anything is written; false: not recorded, write nothing.
++static bool onceRecordAll(const RuleState& st, const std::string& path, const std::set<std::string>& done,
++                          const std::set<std::string>& newly) {
++    std::set<std::string> all = done;
++    all.insert(newly.begin(), newly.end());
++    return onceRecord(st, path, all);
++}
++
++// A write that failed after its record (the app changed the file meanwhile, an I/O error): the record as it
++// was, so the next run tries again.
++static void onceRestore(const RuleState& st, const std::string& path, const std::set<std::string>& done) {
++    if (done.empty()) nanoowned::forgetFile(st.sidecar, onceRecordKey(path));
++    else onceRecord(st, path, done);
++}
++
++// Every key of a "once" rule (or the file of an "onceFile" one) set once already: the rule has nothing left to do.
++static bool onceSettled(const RuleState& st, const std::string& path, const njson::Value& rule) {
++    if (st.sidecar.empty()) return false;
++    const std::set<std::string> done = onceDone(st, path);
++    if (rule.getBool("onceFile")) return done.count("@file") > 0;
++    const njson::Value* values = rule.find("values");
++    if (!values || !values->isObject() || values->obj.empty()) return false;
++    for (const auto& kv : values->obj)
++        if (!done.count(rule.getString("format") == "xml_prefs" ? xmlEscape(kv.first) : kv.first)) return false;
++    return true;
++}
++
 +std::string bindCode(const std::string& v) {
 +    for (const auto& part : split(v, ","))
 +        if (part.compare(0, 5, "code:") == 0) return trim(part.substr(5));
@@ -4322,6 +6381,9 @@ index 00000000000..62de220b735
 +    if (!values || !values->isObject()) return false;
 +    const bool sticks = rule.getBool("stickClicks");
 +    const bool freeKey = rule.getBool("freeKey");
++    const bool once = mode == "once";
++    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
++    std::set<std::string> newly;
 +    std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
 +    const std::map<std::string, std::string> ownedBefore = owned;
 +
@@ -4402,7 +6464,9 @@ index 00000000000..62de220b735
 +            }
 +        }
 +        std::string v;
-+        if (!wantValue(mode, sep, present, cur, want, &v)) continue;
++        if (once ? !onceValue(st, done, kv.first, present, cur, want, &newly, &v)
++                 : !wantValue(mode, sep, present, cur, want, &v))
++            continue;
 +        if (sticks) owned[kv.first] = v;
 +        const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
 +        if (present) {
@@ -4416,11 +6480,15 @@ index 00000000000..62de220b735
 +        }
 +        changed = true;
 +    }
++    // A "once" setting is recorded before it is written: one that cannot be recorded is not written, so it
++    // is never forced again run after run over the user's later pick (review: an unreadable or full sidecar).
++    if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
 +    bool ok = true;
 +    if (changed) {
 +        if (bom) { if (lines.empty()) lines.push_back(""); lines[0] = kBom + lines[0]; }
 +        ok = writeLines(t, lines);
 +    }
++    if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
 +    if (sticks && ok && owned != ownedBefore) stickRecord(st, t.path, owned);
 +    return ok;
 +}
@@ -4469,11 +6537,14 @@ index 00000000000..62de220b735
 +
 +// Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
 +// or <string name="k">v</string>.
-+static bool applyXmlPrefs(Target& t, const njson::Value& rule) {
++static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& st) {
 +    std::string text;
 +    if (!readTarget(t, &text)) return false;
 +    const std::string type = rule.getString("type", "string");
 +    const std::string mode = rule.getString("mode", "add");
++    const bool once = mode == "once" && type != "set";
++    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
++    std::set<std::string> newly;
 +    const njson::Value* values = rule.find("values");
 +    const njson::Value* unique = rule.find("unique");
 +    if (!values || !values->isObject()) return false;
@@ -4504,7 +6575,8 @@ index 00000000000..62de220b735
 +        if (type == "set") {
 +            if (present) continue;
 +            v = want;
-+        } else if (!wantValue(mode, ",", present, cur, want, &v)) {
++        } else if (once ? !onceValue(st, done, xmlEscape(kv.first), present, cur, want, &newly, &v)
++                        : !wantValue(mode, ",", present, cur, want, &v)) {
 +            continue;
 +        }
 +        if (valueTakenElsewhere(lines, unique, xmlEscape(kv.first), v)) {
@@ -4525,7 +6597,37 @@ index 00000000000..62de220b735
 +        }
 +        changed = true;
 +    }
-+    return !changed || writeLines(t, lines);
++    if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
++    const bool ok = !changed || writeLines(t, lines);
++    if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
++    return ok;
++}
++
++// owner54-6: a JSON object's top-level string keys ("format": "json_keys"), only as "once" (Joey64's
++// files/video/all.json "shader"). A file that is not a JSON object is left alone; the rest of it is kept.
++static bool applyJsonKeys(Target& t, const njson::Value& rule, const RuleState& st) {
++    std::string text;
++    njson::Value root;
++    if (rule.getString("mode") != "once") return false;
++    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
++    const njson::Value* values = rule.find("values");
++    if (!values || !values->isObject()) return false;
++    const std::set<std::string> done = onceDone(st, t.path);
++    std::set<std::string> newly;
++    bool changed = false;
++    for (const auto& kv : values->obj) {
++        const std::string want = valueText(kv.second);
++        const njson::Value* cur = root.find(kv.first);
++        const bool present = cur && cur->isString();
++        std::string v;
++        if (!onceValue(st, done, kv.first, present, present ? cur->str : std::string(), want, &newly, &v)) continue;
++        root.set(kv.first) = njson::Value::makeString(v);
++        changed = true;
++    }
++    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
++    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
++    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
++    return ok;
 +}
 +
 +
@@ -4706,6 +6808,12 @@ index 00000000000..62de220b735
 +}
 +
 +bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st) {
++    const bool onceRule = rule.getString("mode") == "once" || rule.getBool("onceFile");
++    // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
++    // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
++    // card can be out, so "missing" would re-force the setting over the user's pick): after a Clear Data or a
++    // reinstall the app keeps its own default.
++    if (onceRule && onceSettled(st, path, rule)) return true;
 +    if (!requirementMet(rule, st)) return true;   // not yet: a later run applies it
 +    Target t;
 +    if (!openTarget(path, &t)) {
@@ -4715,16 +6823,37 @@ index 00000000000..62de220b735
 +        if (slash == std::string::npos || !makeFolders(path.substr(0, slash), levels) || !openTarget(path, &t))
 +            return false;
 +    }
++    // A missing file is the emulator's to create, unless the rule brings a starting file (the emulator's
++    // folder exists, so it has been set up). "onceFile" (owner54-6: RetroArch's global shader presets): the
++    // starting file is made once, recorded as "@file" under "<file>#once", also when the file was there
++    // already, so one the user deletes (RetroArch's way to remove a preset) stays gone.
++    const bool onceFile = rule.getBool("onceFile");
++    std::set<std::string> doneBefore;
++    if (onceFile) {
++        // Recorded first (also when the file is there already): a file that cannot be recorded is not made.
++        if (st.sidecar.empty()) return true;   // no record, nothing made (by design)
++        doneBefore = onceDone(st, path);
++        if (doneBefore.count("@file")) return true;
++        std::set<std::string> all = doneBefore;
++        all.insert("@file");
++        if (!onceRecord(st, path, all)) return false;
++    }
 +    struct stat stt;
 +    if (fstatat(t.dfd, t.name.c_str(), &stt, AT_SYMLINK_NOFOLLOW) != 0) {
 +        const std::string tmpl = rule.getString("template");
-+        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return false;
++        const bool missing = errno == ENOENT;
++        if (tmpl.empty() || !missing || !writeLines(t, toLines(tmpl), true)) {
++            if (onceFile) onceRestore(st, path, doneBefore);   // not made: tried again next run
++            return false;
++        }
 +    }
++    if (onceFile) return true;
 +    const std::string format = rule.getString("format", "ini");
 +    if (format == "ini" || format == "retroarch_cfg") return applyLines(t, rule, st);
 +    if (format == "flycast_mapping") return applyFlycast(t, rule);
-+    if (format == "xml_prefs") return applyXmlPrefs(t, rule);
++    if (format == "xml_prefs") return applyXmlPrefs(t, rule, st);
 +    if (format == "melonds_mapper") return applyMelonds(t, rule, st);
++    if (format == "json_keys") return applyJsonKeys(t, rule, st);
 +    ALOGW("provision: %s: unknown provision format %s", path.c_str(), format.c_str());
 +    return false;
 +}
@@ -4767,10 +6896,10 @@ index 00000000000..62de220b735
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 new file mode 100644
-index 00000000000..36e60b1bffe
+index 00000000000..6bdc1bc15a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,117 @@
 +// Provisioning an emulator's settings file: the rule formats Nano writes into another program's
 +// settings (ini, retroarch_cfg, flycast_mapping, xml_prefs, melonds_mapper), and the safe way to
 +// open, read and replace such a file. The hotkey profiles' "provision" rules (NanoHotkeys.cpp) and
@@ -4809,7 +6938,11 @@ index 00000000000..36e60b1bffe
 +    ~Target() { if (dfd >= 0) close(dfd); }
 +};
 +
-+constexpr off_t kMaxSettingsFile = 1 << 20;
++// A sane size: an app's settings file as Nano reads one anywhere (NanoAppFiles.h appdef::kMaxSettingsFile,
++// 16 MB; NanoHotkeys.cpp holds the two equal with a static_assert, so this header needs no NanoAppFiles.h
++// and Linux's launcher links no more for it). A SharedPreferences file or ini can hold the app's library or
++// recent list, past the 1 MB this was before bmapsize56 (its rules then left the file alone).
++constexpr off_t kMaxSettingsFile = (off_t)16 << 20;
 +
 +// Opens the folder of `path` without following any link on the way. false when it does not exist
 +// (the emulator has not been set up) or is reached through a link.
@@ -4828,10 +6961,11 @@ index 00000000000..36e60b1bffe
 +std::string valueText(const njson::Value& v);
 +
 +// One provision rule on the settings file at `path`: "format" ini (the default; "section", then
-+// key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs or
-+// melonds_mapper; "mode" add (the default), append, ifUnset or set; "values". A missing file is the
-+// emulator's to create, unless the rule brings a "template" (made only when its folder exists).
-+// Nothing is done when the folder is missing or reached through a link.
++// key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs,
++// melonds_mapper or json_keys (a JSON object's top-level string keys, "once" only); "mode" add (the
++// default), append, ifUnset, set or once; "values". A missing file is the emulator's to create,
++// unless the rule brings a "template" (made only when its folder exists). Nothing is done when the
++// folder is missing or reached through a link.
 +// true when the file now holds what the rule asks (written, or it already did); false when nothing
 +// could be done: the folder or the file is missing or reached through a link, the file is not a
 +// plain single-link file of a sane size, it changed while being written, the write failed, or the
@@ -4841,13 +6975,25 @@ index 00000000000..36e60b1bffe
 +// What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
 +struct RuleState {
 +    bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
-+    std::string sidecar;          // where "stickClicks" binds are recorded (NanoOwnedFiles.h)
++    std::string sidecar;          // where "stickClicks" binds and "once" settings are recorded (NanoOwnedFiles.h)
 +    std::function<std::string(const std::string&)> expandPath;   // a "requires" file path
 +};
 +// provisionFile with a state: also "mkdir" (make the file's folder, with a template),
 +// "requires" (apply only once another file has a line; not yet counts as applied) and
 +// "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
 +// user bound the same key elsewhere).
++//
++// "once" (owner54-6, nano-144 8a0ad128; ini, retroarch_cfg, xml_prefs and json_keys): each key is
++// set once whatever it holds, recorded in the sidecar under "<file>#once" (owner "settings-once")
++// before the file is written, and never set again, so a value the user picks later, or a key the
++// app removes when its option is turned off, stays. "onceFile": the "template" is made once, also
++// recorded (as "@file") when the file was there already, so one the user deletes stays gone. A
++// settled once rule does not even read its "requires" file. What provisionFile returns for them:
++//   - true, nothing done: every key (or the file) set once already; no sidecar (nothing is set
++//     without a record, by design); "requires" not met yet;
++//   - false: the record could not be written (nothing is written then), or the write or the
++//     template failed (the record is put back as it was, so the next run tries again).
++// A missing file never clears a record (at boot app data and storage may not be mounted yet).
 +bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 +
 +// An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
@@ -4952,6 +7098,94 @@ index 00000000000..10663aecd49
 +}
 +
 +}  // namespace netproxy
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoQuickEmuMenu.h b/frameworks/base/cmds/gammaos-nano/NanoQuickEmuMenu.h
+new file mode 100644
+index 00000000000..2e1ceabd287
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoQuickEmuMenu.h
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The Quick Menu's "<Emulator> Menu" row (parity item 21, docs/linux/design/parity-21-seedlessds-screens.md
++// section 4; DECISIONS.md CU-SEEDLESS-SCREENS-2): over a game whose emulator opens its own menu with a
++// key the handheld lacks (SeedlessDS: Android's Back, which the RG ARC has no button for), the Quick
++// Menu offers that menu. The row is data-driven: it shows only when the focused app's hotkey profile
++// says "menu_row": true and has a "menu" action to run. Android's profiles (mods/hotkeys/*.json) never
++// set it, so Android's Quick Menu is unchanged; Linux's merged profiles carry it from
++// mods/hotkeys/linux/<id>.json (linux/tools/hotkey_profiles.py). Pure, so the host unit tests reach it
++// (nano/test/unit/NanoQuickEmuMenu_test.cpp); NanoMenu::buildQuickMenuItems reads it.
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "NanoHotkeys.h"
++#include "NanoJson.h"
++#include "NanoPackageMatch.h"
++
++namespace android {
++namespace nanoquick {
++
++// The profile the Quick Menu's row runs for the app in front: the first profile that names fgPkg in its
++// "packages" (gammapad's rule, NanoPackageMatch.h; the "*" fallback is never it), when that profile has
++// "menu_row": true (a JSON boolean) and a "menu" action whose driver does something (not "none").
++// nullptr otherwise, and for an empty package.
++inline const nanohotkeys::Profile* emuMenuProfile(const std::string& fgPkg,
++                                                  const std::vector<nanohotkeys::Profile>& profiles) {
++    if (fgPkg.empty()) return nullptr;
++    for (const nanohotkeys::Profile& p : profiles) {
++        bool serves = false;
++        for (const std::string& entry : p.packages) {
++            if (entry == "*") continue;   // fallback.json: "the rest", never the app's own profile
++            if (nanopkg::packageMatches(entry, fgPkg)) {
++                serves = true;
++                break;
++            }
++        }
++        if (!serves) continue;
++        // The app's profile decides; a later profile for the same package is not looked at.
++        const njson::Value* row = p.json.find("menu_row");
++        if (!row || !row->isBool() || !row->asBool()) return nullptr;
++        const njson::Value* actions = p.json.find("actions");
++        const njson::Value* menu = actions && actions->isObject() ? actions->find("menu") : nullptr;
++        if (!menu || !menu->isObject()) return nullptr;
++        const njson::Value* driver = menu->find("driver");
++        if (!driver || !driver->isString() || driver->asString().empty() || driver->asString() == "none")
++            return nullptr;
++        return &p;
++    }
++    return nullptr;
++}
++
++// Whether the row shows: only where Close Game / Close App shows (the overlay over a live app, never at
++// the home), over a game (not over another app), and for a profile emuMenuProfile accepts.
++inline bool emuMenuRowShown(bool closeRowShown, bool focusIsGame, const std::string& fgPkg,
++                            const std::vector<nanohotkeys::Profile>& profiles) {
++    if (!closeRowShown || !focusIsGame) return false;
++    return emuMenuProfile(fgPkg, profiles) != nullptr;
++}
++
++// The emulator's name in the row's label ("%s Menu"): the profile's "name", else its id.
++inline std::string emuMenuName(const nanohotkeys::Profile& p) {
++    return p.name.empty() ? p.id : p.name;
++}
++
++}  // namespace nanoquick
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
@@ -8358,10 +10592,10 @@ index 00000000000..f92eda8ba15
 +}  // namespace nanorgbfollow
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..0bf0b74aef7
+index 00000000000..0efa30680b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,1581 @@
+@@ -0,0 +1,1607 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9278,6 +11512,15 @@ index 00000000000..0bf0b74aef7
 +}  // namespace
 +
 +Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why) {
++    return mergeJoey64Key(text, values, "rom_folders", why);
++}
++
++Result mergeJoey64Linux(std::string* text, const std::vector<std::string>& values, std::string* why) {
++    return mergeJoey64Key(text, values, "rom_folders_linux", why);
++}
++
++Result mergeJoey64Key(std::string* text, const std::vector<std::string>& values, const std::string& setting,
++                      std::string* why) {
 +    const std::string& t = *text;
 +    std::string out;
 +    bool found = false, changed = false;
@@ -9295,26 +11538,26 @@ index 00000000000..0bf0b74aef7
 +            *why = "a setting is not as Joey64 writes it";
 +            return Result::kSkip;
 +        }
-+        if (key != "rom_folders") {
++        if (key != setting) {
 +            out.append(t, entryStart, pos - entryStart);   // copied byte for byte
 +            continue;
 +        }
 +        if (found) {
-+            *why = "rom_folders is there twice";
++            *why = setting + " is there twice";
 +            return Result::kSkip;
 +        }
 +        found = true;
 +        size_t v = 0;
 +        std::string set;
 +        if (!pbReadField(value, &v, value.size(), 0x32, &set) || v != value.size()) {
-+            *why = "rom_folders is not a set of folders";
++            *why = setting + " is not a set of folders";
 +            return Result::kSkip;
 +        }
 +        std::set<std::string> keys;
 +        for (size_t i = 0; i < set.size();) {
 +            std::string one;
 +            if (!pbReadField(set, &i, set.size(), 0x0a, &one)) {
-+                *why = "rom_folders is not a set of folders";
++                *why = setting + " is not a set of folders";
 +                return Result::kSkip;
 +            }
 +            keys.insert(sameFolderKey(one));
@@ -9338,7 +11581,7 @@ index 00000000000..0bf0b74aef7
 +        std::string set, value, entry;
 +        for (const auto& a : add) pbPutField(&set, 0x0a, a);
 +        pbPutField(&value, 0x32, set);
-+        pbPutField(&entry, 0x0a, "rom_folders");
++        pbPutField(&entry, 0x0a, setting);
 +        pbPutField(&entry, 0x12, value);
 +        pbPutField(&out, 0x0a, entry);
 +        changed = true;
@@ -9358,7 +11601,9 @@ index 00000000000..0bf0b74aef7
 +        // romseed53-7: made when SeedlessDS has none (never opened, or its data cleared): it reads a missing file as an
 +        // empty library.
 +        {"com.seedlessds.app", true, false, true, mergeSeedless, nullptr, false, false, true},
-+        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr},
++        // CU-JOEY64-LINUX-5: on Linux (plain folders) its DataStore's rom_folders_linux, absolute paths, no grant.
++        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr, false, false, false, false, 0,
++         mergeJoey64Linux},
 +        // Flycast's emu.cfg is in its home folder, which the device finds (fileOf); plain paths, no grant.
 +        {kFlycastPkg, false, true, false, mergeFlycast, nullptr, true},
 +        // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt), which the device finds (fileOf); plain
@@ -9383,6 +11628,22 @@ index 00000000000..0bf0b74aef7
 +    const std::string& cfg = launchConfig.empty() ? defaultConfig : launchConfig;
 +    if (cfg.empty()) return std::string();
 +    return raw ? raw(cfg) : cfg;
++}
++
++const Writer* writerFor(const std::string& pkg, const std::function<bool(const std::string&)>& plainFolders,
++                        Writer* scratch) {
++    const Writer* w = nullptr;
++    for (const auto& x : writers())
++        if (pkg == x.pkg) w = &x;
++    if (!w || !w->mergePlain || !plainFolders || !plainFolders(pkg)) return w;
++    *scratch = *w;
++    scratch->needsGrant = false;   // the platform's own files: nothing to grant
++    scratch->uri = false;          // absolute paths
++    scratch->shared = true;        // edited in place, its owner and mode kept (as Flycast's emu.cfg on Linux)
++    scratch->merge = w->mergePlain;
++    scratch->mergeAt = nullptr;
++    scratch->create = false;       // its first-run seed (or the emulator) makes it
++    return scratch;
 +}
 +
 +bool hasWriter(const std::string& pkg) {
@@ -9735,9 +11996,8 @@ index 00000000000..0bf0b74aef7
 +        }
 +    for (const Seed* sp : order) {
 +        const Seed& seed = *sp;
-+        const Writer* w = nullptr;
-+        for (const auto& x : writers())
-+            if (seed.pkg == x.pkg) w = &x;
++        Writer plain;
++        const Writer* w = writerFor(seed.pkg, env.plainFolders, &plain);
 +        if (!w || seed.folders.empty()) continue;
 +        if (!env.installed(seed.pkg)) {
 +            Report r;
@@ -9945,10 +12205,10 @@ index 00000000000..0bf0b74aef7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..ac424c8a6d4
+index 00000000000..0cfe82eedc8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,322 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10132,6 +12392,12 @@ index 00000000000..ac424c8a6d4
 +// Joey64's launcher_settings.preferences_pb (an androidx DataStore, a protobuf): the string set rom_folders, one
 +// tree URI each. Every other setting is copied as it was; a file that is not a settings file is left alone.
 +Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why);
++// The same file's string set `key`: mergeJoey64 is key "rom_folders" (Android's tree URIs); Linux's Joey64 reads
++// its own key, "rom_folders_linux", absolute paths (the fork's per-platform value rule, item 4 section 7: a
++// folder reference is written only by its platform and kept by the other). CU-JOEY64-LINUX-5.
++Result mergeJoey64Key(std::string* text, const std::vector<std::string>& values, const std::string& key,
++                      std::string* why);
++Result mergeJoey64Linux(std::string* text, const std::vector<std::string>& values, std::string* why);
 +
 +// Where each writer's file is, is the platform's (Env::fileOf): the Android paths are the firmware's
 +// EmulatorPaths (romSeedSettingsFile, CU-W40-C1), RetroArch's config the menu's.
@@ -10159,8 +12425,18 @@ index 00000000000..ac424c8a6d4
 +    // Where it is, is the platform's (Env::versionNoteOf; SYNC54 slice 2).
 +    bool versionNote = false;
 +    int versionCode = 0;
++    // CU-JOEY64-LINUX-5: the writer's form where the platform gives the emulator plain folders
++    // (Env::plainFolders; the EmulatorPaths seam's romSeedPlainFolders): no grant, plain paths, the file
++    // edited in place (as a shared file is) and this merge. Joey64 on Linux: its DataStore's
++    // rom_folders_linux. nullptr: the writer has one form.
++    Result (*mergePlain)(std::string*, const std::vector<std::string>&, std::string*) = nullptr;
 +};
 +const std::vector<Writer>& writers();
++// The writer for pkg as this platform uses it: its plain form (Writer::mergePlain) when plainFolders says the
++// platform hands pkg plain folders, else the table's row. nullptr when pkg has no writer. *scratch holds a
++// plain form.
++const Writer* writerFor(const std::string& pkg, const std::function<bool(const std::string&)>& plainFolders,
++                        Writer* scratch);
 +inline constexpr size_t kMaxFileSize = 16u << 20;
 +
 +// RetroArch's settings file that its writer edits, from the platform's RetroArch files
@@ -10229,6 +12505,10 @@ index 00000000000..ac424c8a6d4
 +    // romseed53-3: a library writer's run (M64Plus FZ's romInfoCache.cfg, nanom64::syncLibrary) over the
 +    // seed's folders, granted to it first. Optional: without it such a writer is left alone (kSkipped).
 +    std::function<Report(const Seed& seed)> library;
++    // CU-JOEY64-LINUX-5: true when this platform gives pkg plain folders (no grant, paths) and a writer with
++    // a plain form uses it (Writer::mergePlain; the EmulatorPaths seam's romSeedPlainFolders). Optional:
++    // without it every writer is the table's row (the firmware).
++    std::function<bool(const std::string& pkg)> plainFolders;
 +};
 +
 +// romseed53 (review): the folders pkg holds a persisted read grant for, as system_server keeps them in
@@ -13921,10 +16201,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..7e4e306abb0
+index 00000000000..14837994e36
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4401 @@
+@@ -0,0 +1,4404 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17208,7 +19488,8 @@ index 00000000000..7e4e306abb0
 +            if (S_ISDIR(st.st_mode)) { if (depth < 3) walk(path, depth + 1); continue; }
 +            const size_t dot = name.find_last_of('.');
 +            const std::string ext = dot == std::string::npos ? "" : name.substr(dot);
-+            if (!S_ISREG(st.st_mode) || st.st_size > (1 << 20)
++            // To the settings limit (bmapsize56): PPSSPP's ppsspp.ini names the card in its recent list.
++            if (!S_ISREG(st.st_mode) || (uint64_t)st.st_size > appdef::kMaxSettingsFile
 +                || (ext != ".cfg" && ext != ".ini" && ext != ".txt" && ext != ".xml" && ext != ".yml" && ext != ".json"))
 +                continue;
 +            std::string t;
@@ -17402,6 +19683,8 @@ index 00000000000..7e4e306abb0
 +// homes calls this.
 +void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
 +    if (pkg.empty()) return;
++    // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
++    nanoseam::apps::waitWhileAppRefreshes(pkg);
 +    const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
 +    if (!card.empty()) {
 +        char v[PROPERTY_VALUE_MAX] = {};
@@ -18378,6 +20661,61 @@ index 00000000000..2aa79a2eeef
 +bool emuMoveRunning();   // a move of emulator files, in either Nano
 +
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSearchEngines.h b/frameworks/base/cmds/gammaos-nano/NanoSearchEngines.h
+new file mode 100644
+index 00000000000..9e686ae4cc8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSearchEngines.h
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The Internet Search engines (CU-BROWSER): shared by Nano's Network rows and, on Linux, the
++// launcher, which hands the chosen engine's query template and home to the browser
++// (THIMSY_SEARCH_URL / THIMSY_HOME_URL) so its address bar searches the same engine. Pure: the
++// caller reads persist.gammaos.nano.search_engine and asks by key; unknown or empty is Google,
++// as before the table moved here.
++#pragma once
++
++#include <cstring>
++
++namespace android {
++namespace nanosearch {
++
++struct Engine { const char* key; const char* label; const char* query; const char* home; };
++
++inline constexpr Engine kEngines[] = {
++    { "google",     "Google",     "https://www.google.com/search?q=%s",           "https://www.google.com"     },
++    { "bing",       "Bing",       "https://www.bing.com/search?q=%s",             "https://www.bing.com"       },
++    { "duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s",                 "https://duckduckgo.com"     },
++    { "brave",      "Brave",      "https://search.brave.com/search?q=%s",         "https://search.brave.com"   },
++    { "startpage",  "Startpage",  "https://www.startpage.com/sp/search?query=%s", "https://www.startpage.com"  },
++    { "ecosia",     "Ecosia",     "https://www.ecosia.org/search?q=%s",           "https://www.ecosia.org"     },
++};
++inline constexpr int kEngineCount = (int)(sizeof(kEngines) / sizeof(kEngines[0]));
++
++inline const Engine& engineFor(const char* key) {
++    if (key)
++        for (const Engine& e : kEngines)
++            if (!std::strcmp(key, e.key)) return e;
++    return kEngines[0];
++}
++
++}  // namespace nanosearch
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h b/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h
 new file mode 100644
 index 00000000000..63b639bc939
@@ -18534,10 +20872,10 @@ index 00000000000..63b639bc939
 +}  // namespace nanosearchhome
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
-index 00000000000..10c0217177d
+index 00000000000..580b7ce97ec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,129 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18574,6 +20912,9 @@ index 00000000000..10c0217177d
 +inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
 +// Display > Screen Orientation, Nano's home: auto, landscape, rev_landscape, portrait, rev_portrait.
 +inline constexpr const char* kScreenOrientationKey = "persist.gammaos.nano.orientation";
++// Developer Options > Stay Awake While Charging: Android's global stay_on_while_plugged_in, a
++// bit mask (1 AC, 2 USB, 4 wireless); on is 7 (all), as the XMB row writes (parity-13).
++inline constexpr const char* kStayAwakeKey = "stay_on_while_plugged_in";
 +
 +// The values a toggle row writes for on and for off. Most rows store 1 and 0, or true and false
 +// where the row's default is one of those; Use 24-Hour Format stores Android's own 24 and 12.
@@ -18584,6 +20925,7 @@ index 00000000000..10c0217177d
 +
 +inline ToggleValues toggleValues(const std::string& key, const std::string& defaultVal) {
 +    if (key == kTimeFormatKey) return {"24", "12"};
++    if (key == kStayAwakeKey) return {"7", "0"};   // not "1" (AC only), as the XMB row writes
 +    if (defaultVal == "true" || defaultVal == "false") return {"true", "false"};
 +    return {"1", "0"};
 +}
@@ -18592,6 +20934,7 @@ index 00000000000..10c0217177d
 +// "null") reads as off, as Android's own switch shows it then for a 12-hour locale.
 +inline bool toggleIsOn(const std::string& key, const std::string& value) {
 +    if (key == kTimeFormatKey) return value == "24";
++    if (key == kStayAwakeKey) return !value.empty() && value != "0";   // the bit mask: 1, 2, 4, 7
 +    return value == "1" || value == "true";
 +}
 +
@@ -25360,6 +27703,360 @@ index 00000000000..8418779e171
 +}
 +
 +}  // namespace nanotouch
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTouchViz.h b/frameworks/base/cmds/gammaos-nano/NanoTouchViz.h
+new file mode 100644
+index 00000000000..cfb3f959f72
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTouchViz.h
+@@ -0,0 +1,348 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Show Touches and Pointer Location (parity-13; FEATURE-GAPS S-21): the pure
++// model both draw from. On Android the framework's input pointer controller
++// draws them above every window; on Linux Nano draws them (platform/seams/
++// TouchViz.h), at the home, in its menus and over a running game. Positions are
++// panel pixels, after the existing touch mounting. No GL, so the unit test
++// (test/unit/NanoTouchViz_test.cpp) links it alone.
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanotouchviz {
++
++constexpr int kMaxSlots = 10;
++constexpr size_t kTrailMax = 64;        // Pointer Location points kept per slot
++constexpr int64_t kFadeMs = 250;        // Show Touches fade after lift
++constexpr int64_t kVelocityWindowMs = 100;
++
++struct Point {
++    float x = 0, y = 0;
++    int64_t ms = 0;
++};
++
++struct Contact {
++    bool seen = false;      // a touch has landed in this slot
++    bool down = false;
++    float x = 0, y = 0;     // last position, panel pixels
++    float pressure = 0;     // 0..1 as reported (1 when the panel reports none)
++    float size = 0;         // 0..1 as reported
++    int64_t downMs = 0;
++    int64_t upMs = 0;
++    std::vector<Point> trail;   // Pointer Location: kept after lift until the next down
++};
++
++class Model {
++ public:
++    void down(int slot, float x, float y, int64_t ms, float pressure = 1.0f, float size = 0.0f) {
++        Contact* c = slotAt(slot);
++        if (!c) return;
++        c->seen = true;
++        c->down = true;
++        c->x = x; c->y = y;
++        c->pressure = pressure; c->size = size;
++        c->downMs = ms;
++        c->trail.clear();   // a new touch replaces the kept trail, as Android's does
++        c->trail.push_back({x, y, ms});
++    }
++
++    void move(int slot, float x, float y, int64_t ms, float pressure = 1.0f, float size = 0.0f) {
++        Contact* c = slotAt(slot);
++        if (!c || !c->down) return;
++        c->x = x; c->y = y;
++        c->pressure = pressure; c->size = size;
++        c->trail.push_back({x, y, ms});
++        if (c->trail.size() > kTrailMax) c->trail.erase(c->trail.begin());
++    }
++
++    void up(int slot, int64_t ms) {
++        Contact* c = slotAt(slot);
++        if (!c || !c->down) return;
++        c->down = false;
++        c->upMs = ms;   // the trail stays until the next touch-down
++    }
++
++    void clear() { for (auto& c : mContacts) c = Contact{}; }
++
++    const Contact& contact(int slot) const {
++        static const Contact kNone;
++        return (slot >= 0 && slot < kMaxSlots) ? mContacts[slot] : kNone;
++    }
++
++    int downCount() const {
++        int n = 0;
++        for (const auto& c : mContacts) n += c.down ? 1 : 0;
++        return n;
++    }
++    int seenCount() const {
++        int n = 0;
++        for (const auto& c : mContacts) n += c.seen ? 1 : 0;
++        return n;
++    }
++
++    // Show Touches opacity for a contact: 0.6 while down, fading over kFadeMs
++    // after lift, 0 otherwise.
++    float showAlpha(int slot, int64_t ms) const {
++        const Contact& c = contact(slot);
++        if (!c.seen) return 0.0f;
++        if (c.down) return 0.6f;
++        const int64_t since = ms - c.upMs;
++        if (since < 0 || since >= kFadeMs) return 0.0f;
++        return 0.6f * (1.0f - (float)since / (float)kFadeMs);
++    }
++
++    // Whether the parked overlay's layer must be shown over a game: Pointer
++    // Location's bar stays for as long as the setting is on (as Android's);
++    // Show Touches only while a contact is down or fading.
++    bool layerShown(bool showTouches, bool pointerLocation, int64_t ms) const {
++        if (pointerLocation) return true;
++        if (!showTouches) return false;
++        for (int i = 0; i < kMaxSlots; i++) if (showAlpha(i, ms) > 0.0f) return true;
++        return false;
++    }
++
++    // Show Touches is still changing with nothing new from the panel: a lifted contact's disc
++    // fading, so the parked overlay draws again within a frame rather than at its 250 ms wait.
++    bool fading(bool showTouches, int64_t ms) const {
++        if (!showTouches) return false;
++        for (const auto& c : mContacts) {
++            if (!c.seen || c.down) continue;
++            const int64_t since = ms - c.upMs;
++            if (since >= 0 && since < kFadeMs) return true;
++        }
++        return false;
++    }
++
++    // Velocity in panel pixels per second, from the last kVelocityWindowMs of
++    // trail points (Android's Xv/Yv).
++    void velocity(int slot, float& vx, float& vy) const {
++        vx = vy = 0.0f;
++        const Contact& c = contact(slot);
++        if (c.trail.size() < 2) return;
++        const Point& last = c.trail.back();
++        const Point* first = &c.trail.front();
++        for (const auto& p : c.trail) {
++            if (last.ms - p.ms <= kVelocityWindowMs) { first = &p; break; }
++        }
++        const int64_t dt = last.ms - first->ms;
++        if (dt <= 0) return;
++        vx = (last.x - first->x) * 1000.0f / (float)dt;
++        vy = (last.y - first->y) * 1000.0f / (float)dt;
++    }
++
++    // Pointer Location's top bar, as Android formats it: the contact count and,
++    // per seen contact, X, Y, Xv, Yv, Prs and Size.
++    std::string barText() const {
++        char buf[512];
++        int n = snprintf(buf, sizeof(buf), "P: %d / %d", downCount(), seenCount());
++        std::string out(buf, n > 0 ? (size_t)std::min(n, (int)sizeof(buf) - 1) : 0);
++        for (int i = 0; i < kMaxSlots; i++) {
++            const Contact& c = mContacts[i];
++            if (!c.seen) continue;
++            float vx, vy;
++            velocity(i, vx, vy);
++            n = snprintf(buf, sizeof(buf),
++                         "  X: %.1f  Y: %.1f  Xv: %.3f  Yv: %.3f  Prs: %.2f  Size: %.2f",
++                         c.x, c.y, vx, vy, c.pressure, c.size);
++            if (n > 0) out.append(buf, (size_t)std::min(n, (int)sizeof(buf) - 1));
++        }
++        return out;
++    }
++
++ private:
++    Contact* slotAt(int slot) {
++        return (slot >= 0 && slot < kMaxSlots) ? &mContacts[slot] : nullptr;
++    }
++    Contact mContacts[kMaxSlots];
++};
++
++// The evdev codes EvdevBatch reads (linux/input-event-codes.h; NanoMenuRender.cpp checks them
++// against the kernel's header), here so the model and its test need no kernel header.
++constexpr int kEvSyn = 0x00, kEvKey = 0x01, kEvAbs = 0x03;
++constexpr int kSynReport = 0, kSynDropped = 3;
++constexpr int kBtnTouch = 0x14a;
++constexpr int kAbsMtSlot = 0x2f, kAbsMtTouchMajor = 0x30, kAbsMtPositionX = 0x35,
++              kAbsMtPositionY = 0x36, kAbsMtTrackingId = 0x39, kAbsMtPressure = 0x3a;
++
++// One touchscreen's evdev events into the Model, a report at a time, as Android's InputReader
++// takes them: the events of a report (up to its SYN_REPORT) are gathered per slot, and only the
++// report as a whole moves a contact. So a new contact whose X comes before its Y lands once, at
++// (x, y), never at (x, the slot's old y); a diagonal move is one trail point. A tracking id >= 0
++// is a new contact even where the panel left X and Y out (MT-B sends only what changed), -1 its
++// lift. After SYN_DROPPED every event up to and including the next SYN_REPORT is dropped, as the
++// kernel's protocol says, and the caller reads the device's state back (resync()). Positions are
++// raw: map(rawX, rawY, x, y) turns them into panel pixels (NanoMenu::touchMapRaw) and may refuse
++// one (no range yet), which leaves that contact out. A panel without slots has one contact, down
++// while BTN_TOUCH is.
++class EvdevBatch {
++ public:
++    // The panel's ABS_MT_PRESSURE and ABS_MT_TOUCH_MAJOR maxima (EVIOCGABS); 0 when it reports
++    // none, where Prs reads 1.00 and Size 0.00, as Android shows them for such a panel.
++    void setRanges(int pressureMax, int majorMax) {
++        mPressureMax = pressureMax;
++        mMajorMax = majorMax;
++    }
++    void setSlotted(bool slotted) { mSlotted = slotted; }
++
++    // One event. True at the SYN_REPORT whose report changed the model.
++    template <typename Map>
++    bool feed(Model& m, int type, int code, int value, int64_t ms, Map&& map) {
++        if (mDropping) {
++            if (type == kEvSyn && code == kSynReport) {
++                mDropping = false;
++                mResync = true;
++            }
++            return false;
++        }
++        if (type == kEvSyn) {
++            if (code == kSynDropped) {
++                for (int i = 0; i < kMaxSlots; i++) { mPend[i] = mDone[i]; mNewId[i] = false; }
++                mBtn = mBtnDone;
++                mDropping = true;
++                return false;
++            }
++            return code == kSynReport ? apply(m, ms, map) : false;
++        }
++        if (type == kEvKey) {
++            if (code == kBtnTouch) mBtn = value != 0;
++            return false;
++        }
++        if (type != kEvAbs) return false;
++        if (code == kAbsMtSlot) {
++            mSlot = value;
++            return false;
++        }
++        const int slot = mSlotted ? mSlot : 0;
++        if (slot < 0 || slot >= kMaxSlots) return false;
++        Slot& s = mPend[slot];
++        switch (code) {
++            case kAbsMtTrackingId:
++                s.id = value;
++                if (value >= 0) mNewId[slot] = true;
++                break;
++            case kAbsMtPositionX: s.x = value; s.hasX = true; break;
++            case kAbsMtPositionY: s.y = value; s.hasY = true; break;
++            case kAbsMtPressure: s.pressure = value; break;
++            case kAbsMtTouchMajor: s.major = value; break;
++            default: break;
++        }
++        return false;
++    }
++
++    // A drop was read to its end: the caller reads the device (EVIOCGMTSLOTS) and calls resync().
++    bool needsResync() const { return mResync || mDropping; }
++
++    // The device's state after a drop or when the reader starts: its slot selector, BTN_TOUCH, and
++    // per slot (n of them) the tracking id and raw position. Applied as one report.
++    template <typename Map>
++    bool resync(Model& m, int slot, bool btn, const int* ids, const int* xs, const int* ys, int n,
++                int64_t ms, Map&& map) {
++        mDropping = false;
++        mResync = false;
++        mSlot = slot;
++        mBtn = btn;
++        for (int i = 0; i < kMaxSlots; i++) {
++            Slot& s = mPend[i];
++            const int id = i < n ? ids[i] : -1;
++            if (id >= 0 && id != mDone[i].id) mNewId[i] = true;
++            s.id = id;
++            if (id >= 0) {
++                s.x = xs[i]; s.y = ys[i];
++                s.hasX = s.hasY = true;
++            }
++        }
++        return apply(m, ms, map);
++    }
++
++    // Lifts every contact this panel put down (its device went, or the drawing stopped) and
++    // forgets the panel's state. True when the model changed.
++    bool reset(Model& m, int64_t ms) {
++        bool changed = false;
++        for (int i = 0; i < kMaxSlots; i++) {
++            if (mDown[i]) { m.up(i, ms); changed = true; }
++            mPend[i] = mDone[i] = Slot{};
++            mNewId[i] = mDown[i] = false;
++        }
++        mSlot = 0;
++        mBtn = mBtnDone = false;
++        mDropping = mResync = false;
++        return changed;
++    }
++
++ private:
++    struct Slot {
++        int id = -1;
++        int x = 0, y = 0;
++        bool hasX = false, hasY = false;
++        int pressure = -1, major = -1;
++    };
++
++    template <typename Map>
++    bool apply(Model& m, int64_t ms, Map&& map) {
++        bool changed = false;
++        for (int i = 0; i < kMaxSlots; i++) {
++            const Slot& p = mPend[i];
++            const Slot& d = mDone[i];
++            const bool down = mSlotted ? p.id >= 0 : (i == 0 && mBtn);
++            float x = 0, y = 0;
++            const bool placed = down && p.hasX && p.hasY && map(p.x, p.y, x, y);
++            // A new tracking id in a slot still down is a lift and a new contact in one report.
++            if (mDown[i] && (!placed || (mSlotted && mNewId[i]))) {
++                m.up(i, ms);
++                mDown[i] = false;
++                changed = true;
++            }
++            const float prs = mPressureMax > 0 && p.pressure >= 0
++                    ? std::min(1.0f, (float)p.pressure / (float)mPressureMax) : 1.0f;
++            const float size = mMajorMax > 0 && p.major >= 0
++                    ? std::min(1.0f, (float)p.major / (float)mMajorMax) : 0.0f;
++            if (placed && !mDown[i]) {
++                m.down(i, x, y, ms, prs, size);
++                mDown[i] = true;
++                changed = true;
++            } else if (placed && (p.x != d.x || p.y != d.y || p.pressure != d.pressure
++                                  || p.major != d.major)) {
++                m.move(i, x, y, ms, prs, size);
++                changed = true;
++            }
++            mDone[i] = p;
++            mNewId[i] = false;
++        }
++        mBtnDone = mBtn;
++        return changed;
++    }
++
++    Slot mPend[kMaxSlots];      // the panel as this report's events so far leave it
++    Slot mDone[kMaxSlots];      // as the last applied report left it
++    bool mNewId[kMaxSlots] = {};   // a tracking id >= 0 came in this report
++    bool mDown[kMaxSlots] = {};    // this panel holds the slot's contact down in the model
++    int mSlot = 0;
++    bool mSlotted = true;
++    bool mBtn = false, mBtnDone = false;
++    bool mDropping = false, mResync = false;
++    int mPressureMax = 0, mMajorMax = 0;
++};
++
++}  // namespace nanotouchviz
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h
 new file mode 100644
 index 00000000000..60848246e41

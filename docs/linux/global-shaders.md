@@ -72,7 +72,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 | Toolbox > CRT Shader, Settings tree categories | rows writing the keys | the same rows | 7 |
 | Video player's Global Shaders button | NanoMenuVideo.cpp:4242 | follows the video player (media apps are later, A75) | 7 |
 | Control Centre Shader tile, SystemUI tile, ShaderControl app | dual-screen tile; Android apps | not on Linux (dual-screen and Android apps are out); Nano's rows cover them | 7 |
-| Mirror replay, BFI's black frame, RGB pre-FX sampling, protected content | SurfaceFlinger details | not applicable: no mirroring (D-2), no BFI or RGB follow (S-30), no protected content on Linux | 14 |
+| Mirror replay, BFI's black frame, RGB pre-FX sampling, protected content | SurfaceFlinger details | not applicable: no mirroring (D-2), BFI black refresh replaces the shaded copy (parity item 15); no RGB follow (S-30), no protected content on Linux | 14 |
 | Nano's menus shaded | composition shades everything, the Quick Menu included | the home is shaded; **the Quick Menu and button map over a game are not** (they sit on their own plane) | 3.5, 15 Q1 |
 
 ## 3. Where the pass runs

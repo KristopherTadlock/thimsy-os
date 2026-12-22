@@ -105,6 +105,42 @@ static void test_proto(void) {
     CHECK(parse("shader ok ", &m) && m.kind == TP_MSG_SHADER && strcmp(m.text, "ok") == 0, "shader: '%s'", m.text);
     tp_proto_verb("shader passes:12 too big\n", line, sizeof(line));
     CHECK(strcmp(line, "shader") == 0, "verb");
+    /* Parity item 20's live turn lines. */
+    tp_proto_turn(line, sizeof(line), 270);
+    CHECK(strcmp(line, "turn 270\n") == 0 && parse(line, &m) && m.kind == TP_MSG_TURN && m.degrees == 270,
+          "turn");
+    tp_proto_rotation(line, sizeof(line), 90);
+    CHECK(strcmp(line, "rotation 90\n") == 0 && parse(line, &m) && m.kind == TP_MSG_ROTATION &&
+              m.degrees == 90,
+          "rotation");
+    tp_proto_turn(line, sizeof(line), 45);
+    CHECK(strcmp(line, "turn 0\n") == 0, "turn's default");
+    CHECK(!parse("turn 45", &m) && !parse("rotation 360", &m) && !parse("turn", &m), "bad turns");
+}
+
+/* `shot` and its answers (the Screenshot tile, parity-09). */
+static void test_shot(void) {
+    tp_msg m;
+    char line[TP_PROTO_LINE_MAX];
+    CHECK(parse("shot 7\n", &m) && m.kind == TP_MSG_SHOT && m.shot_id == 7, "shot");
+    CHECK(parse("shot 7 640 480 2560", &m) && m.kind == TP_MSG_SHOT_ANSWER && m.shot_id == 7 && m.w == 640 &&
+              m.h == 480 && m.shot_stride == 2560 && m.text[0] == '\0',
+          "shot answer");
+    CHECK(parse("shot 7 fail no-frame", &m) && m.kind == TP_MSG_SHOT_ANSWER && strcmp(m.text, "no-frame") == 0,
+          "shot fail");
+    CHECK(parse("shot 7 fail no-context", &m) && parse("shot 7 fail memfd", &m), "shot fail whys");
+    CHECK(!parse("shot", &m) && !parse("shot -1", &m) && !parse("shot 7 0 480 2560", &m) &&
+              !parse("shot 7 640 480 100", &m) && !parse("shot 7 fail sideways", &m) && !parse("shot 7 640", &m),
+          "shot's words refused");
+    tp_proto_shot(line, sizeof(line), 9);
+    CHECK(strcmp(line, "shot 9\n") == 0 && parse(line, &m) && m.kind == TP_MSG_SHOT, "shot round trip");
+    tp_proto_shot_answer(line, sizeof(line), 9, 640, 480, 2560);
+    CHECK(strcmp(line, "shot 9 640 480 2560\n") == 0 && parse(line, &m) && m.kind == TP_MSG_SHOT_ANSWER,
+          "shot answer round trip");
+    tp_proto_shot_fail(line, sizeof(line), 9, "no-frame");
+    CHECK(strcmp(line, "shot 9 fail no-frame\n") == 0 && parse(line, &m), "shot fail round trip");
+    tp_proto_shot_fail(line, sizeof(line), 9, "bogus");
+    CHECK(strcmp(line, "shot 9 fail memfd\n") == 0, "an unknown why is memfd");
 }
 
 /* `sample` and `samples`, and the shared samples' seqlock (Follow Screen over the game, W40-D12b). */
@@ -1011,6 +1047,7 @@ static void test_rescue_painted_in_place(void) {
 int main(void) {
     test_proto();
     test_samples();
+    test_shot();
     test_samples_never_torn();
     test_rescue_proto();
     test_planes();

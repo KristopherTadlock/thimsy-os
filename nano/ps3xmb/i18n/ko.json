@@ -3594,6 +3594,7 @@
  "Key map profile %s": "키 맵 프로필 %s",
  "Macros not shown": "매크로는 표시되지 않음",
  "Joey64's controls file could not be read": "Joey64의 조작 설정 파일을 읽을 수 없습니다",
+ "%s's settings file could not be read": "%s의 설정 파일을 읽을 수 없습니다",
  "Mapping read from DraStic profile 1 (assumed)": "DraStic 프로필 1에서 읽은 매핑 (추정)",
  "Mapping: %s": "매핑: %s",
  "No reader for %s": "%s 설정을 읽을 수 없음",
@@ -4117,5 +4118,12 @@
  "Nunchuk tilt back": "눈차크 기울이기 (뒤)",
  "Nunchuk tilt left": "눈차크 기울이기 (왼쪽)",
  "Nunchuk tilt right": "눈차크 기울이기 (오른쪽)",
- "It is still running.": "아직 실행 중입니다."
+ "It is still running.": "아직 실행 중입니다.",
+ "Set an SSH password for root": "root의 SSH 비밀번호 설정",
+ "The password was not set; debugging stays off": "비밀번호가 설정되지 않았습니다. 디버깅은 꺼진 상태로 유지됩니다",
+ "Setting the password...": "비밀번호 설정 중...",
+ "File transfer restarts: the copy in progress stops": "파일 전송이 다시 시작됩니다: 진행 중인 복사가 중단됩니다",
+ "Log in over SSH with the password or key you set, through the USB cable.": "설정한 비밀번호나 키로 USB 케이블을 통해 SSH에 로그인합니다.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "설정한 비밀번호나 키로 허용한 네트워크의 Wi-Fi를 통해 SSH에 로그인합니다.",
+ "%s Menu": "%s 메뉴"
 }

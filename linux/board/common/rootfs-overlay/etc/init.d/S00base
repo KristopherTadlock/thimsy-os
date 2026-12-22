@@ -23,8 +23,10 @@ NANO_ID=1000
 # the trees must be given to nano again: 2 since L3 (W40-D14c), which starts
 # Nano as nano, for the files a root Nano wrote meanwhile; 3 for the folders
 # the standalone emulators and the ports write (first_boot_tree), which a
-# root game made or nothing had made.
-OWNER_VERSION=3
+# root game made or nothing had made; 4 for SeedlessDS's config home
+# (.tree-v3, parity-17), which Nano's DS layout step and hotkey rules write
+# as nano.
+OWNER_VERSION=4
 
 read_mounts() {
 	MOUNTED=' '
@@ -342,7 +344,7 @@ factory_reset() {
 # /storage/.config are root's, so nano can make nothing in them, and a game
 # makes only its own folder inside one that is there. The standalone
 # emulators' config homes (PPSSPP, ScummVM, DraStic, Flycast, Mupen64Plus,
-# YabaSanshiro 2);
+# YabaSanshiro 2, and since .tree-v3 SeedlessDS's, parity-17);
 # XDG's data and cache homes, .local/share (Flycast's BIOS and VMUs, ScummVM's
 # and Mupen64Plus's saves) and .cache (thimsy-shaderc's shaders/, the shares'
 # spool); and ports, PortMaster's folder (/roms/ports links to it).
@@ -360,7 +362,7 @@ factory_reset() {
 # before it is used. The other folders are in /storage and /storage/.config,
 # which are root's.
 first_boot_tree() {
-	stamp=$THIMSY_CONFIG/.tree-v2
+	stamp=$THIMSY_CONFIG/.tree-v3
 	[ -e "$stamp" ] && return 0
 	thimsy_log $TAG "first boot: making the /storage tree"
 	d=$THIMSY_CONFIG/data
@@ -389,6 +391,7 @@ first_boot_tree() {
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
 		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
 		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
+		"$R/storage/.config/seedlessds" \
 		"$R/storage/.local/share" "$R/storage/.cache" "$R/storage/ports" || return 1
 	# Android: /data/user/0 is /data/data.
 	[ -z "$_user" ] || ln -sfn ../data "$d/user/0"
@@ -404,8 +407,8 @@ first_boot_tree() {
 	# tree incomplete, recorded the owners' version already.
 	rm -f "$THIMSY_CONFIG/.owner"
 	: > "$stamp" || return 1
-	# The stamp of the tree before this one.
-	rm -f "$THIMSY_CONFIG/.tree-v1"
+	# The stamps of the trees before this one.
+	rm -f "$THIMSY_CONFIG/.tree-v1" "$THIMSY_CONFIG/.tree-v2"
 }
 
 # The config store's two files (libthimsy), set right at every boot, before
@@ -562,6 +565,7 @@ nano_owner() {
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
 		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
 		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
+		"$R/storage/.config/seedlessds" \
 		"$R/storage/.local" "$R/storage/.cache" "$R/storage/ports"; do
 		[ -e "$_p" ] || [ -L "$_p" ] || continue
 		if [ -L "$_p" ]; then
@@ -582,10 +586,12 @@ nano_owner() {
 # /root is an empty 0700 directory of the read-only root. Root's home is
 # bound over it from the data partition (ext4, so its modes hold; never the
 # games exFAT) only where something can log in as root: dev builds, and
-# release builds once the user has turned SSH on (D50ssh; "S00base home"
-# binds it when SSH is turned on after boot). A release build with SSH off
-# has no root login at all, so it keeps the empty read-only /root and
-# nothing on the card can plant keys or a profile there.
+# release builds once the user has turned SSH on: Wireless Debugging
+# (persist.thimsy.ssh.enabled) or USB Debugging (persist.thimsy.usb.debug,
+# parity-14), either of which starts SSH (D50ssh; "S00base home" binds it
+# when one is turned on after boot). A release build with both off has no
+# root login at all, so it keeps the empty read-only /root and nothing on the
+# card can plant keys or a profile there.
 # The kernel's write buffer (mtp_plan.md 4.8, wbuf-6; DECISIONS.md CU-W40-D8-5):
 # 32 MB before writes wait and 16 MB before it writes back, instead of the
 # kernel's 20 % and 10 % of RAM, as nano-144's gammaos-nano.rc sets them at
@@ -608,6 +614,7 @@ bind_home() {
 	thimsy_build_prop ro.thimsy.build.type release
 	if [ "$BUILD_PROP_OUT" != dev ]; then
 		thimsy_persist_rcs persist.thimsy.ssh.enabled 0
+		[ "$PERSIST_OUT" = 1 ] || thimsy_persist_rcs persist.thimsy.usb.debug 0
 		if [ "$PERSIST_OUT" != 1 ]; then
 			thimsy_log $TAG "release build, SSH off: /root stays the root's empty directory"
 			return 0

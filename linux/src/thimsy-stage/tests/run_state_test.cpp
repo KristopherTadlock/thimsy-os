@@ -172,3 +172,31 @@ TEST(RunState, CloseNowLeavesTheFreezerAlone) {
     EXPECT_EQ(count(a, ActKind::CgroupFreeze), 0);
     EXPECT_TRUE(rs.frozen());
 }
+
+// Keep Running (parity item 19): a park is the freezer, like a sleep; a sleep's thaw leaves a parked
+// game frozen, only the unpark thaws it, and close's dropHolds thaws it for its ladder.
+TEST(RunState, ParkFreezesAndOnlyItsOwnRemovalThawsIt) {
+    RunState rs(RunStateConfig(), false);
+    Acts a = rs.add(0, kReasonPark);
+    EXPECT_EQ(count(a, ActKind::CgroupFreeze, 1), 1);
+    EXPECT_TRUE(rs.frozen());
+    EXPECT_TRUE(rs.parked());
+    EXPECT_EQ(count(rs.add(1, kReasonSleep), ActKind::CgroupFreeze), 0);
+    EXPECT_EQ(count(rs.remove(2, kReasonSleep), ActKind::CgroupFreeze), 0);
+    EXPECT_TRUE(rs.frozen());
+    a = rs.remove(3, kReasonPark);
+    EXPECT_EQ(count(a, ActKind::CgroupFreeze, 0), 1);
+    EXPECT_FALSE(rs.frozen());
+    EXPECT_FALSE(rs.parked());
+    rs.add(4, kReasonPark);
+    a = rs.dropHolds(true);
+    EXPECT_EQ(count(a, ActKind::CgroupFreeze, 0), 1);
+    EXPECT_FALSE(rs.parked());
+    EXPECT_FALSE(rs.frozen());
+    // A sleep, then a park: one freeze; the wake leaves the park in place.
+    RunState rs2(RunStateConfig(), true);
+    EXPECT_EQ(count(rs2.add(0, kReasonSleep), ActKind::CgroupFreeze, 1), 1);
+    EXPECT_EQ(count(rs2.add(1, kReasonPark), ActKind::CgroupFreeze), 0);
+    EXPECT_EQ(count(rs2.remove(2, kReasonSleep), ActKind::CgroupFreeze), 0);
+    EXPECT_TRUE(rs2.frozen());
+}

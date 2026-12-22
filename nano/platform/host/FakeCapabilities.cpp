@@ -96,6 +96,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::SpeakerEq: return "SpeakerEq";
     case Cap::AirplaneMode: return "AirplaneMode";
     case Cap::WebBrowser: return "WebBrowser";
+    case Cap::BrowserTabs: return "BrowserTabs";
     case Cap::ScreenMap: return "ScreenMap";
     case Cap::MouseMode: return "MouseMode";
     case Cap::CpuQuickMenu: return "CpuQuickMenu";
@@ -124,6 +125,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::SecondScreenApps: return "SecondScreenApps";
     case Cap::ControlCenter: return "ControlCenter";
     case Cap::AppOrientation: return "AppOrientation";
+    case Cap::WirelessDebugging: return "WirelessDebugging";
     case Cap::Count: return "";
     }
     return "";

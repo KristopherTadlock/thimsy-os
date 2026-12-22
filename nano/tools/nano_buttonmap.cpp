@@ -111,7 +111,9 @@ int main(int argc, char** argv) {
         const bmart::Palette pal = scene.pal;
         scene = bmart::sceneFor(r, pad);
         scene.pal = pal;
-        scene.table = r.drawing.empty() || v.getBool("table");
+        // As Nano opens it: not mapped opens on the table (the drawing is one Y away; "drawing": true).
+        scene.table = r.drawing.empty() || v.getBool("table") ||
+                      (r.source == bmap::Source::kNotMapped && !v.getBool("drawing"));
         if (!i18n.empty()) {
             std::string text;
             if (!readFile(i18n, &text)) { perror(i18n.c_str()); return 1; }

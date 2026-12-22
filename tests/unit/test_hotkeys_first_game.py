@@ -242,7 +242,8 @@ class Wiring(util.TestCase):
         """The launch-time run covers exactly the profiles with a rule under /data/data/."""
         private = sorted(n[:-5] for n in os.listdir(HOTKEYS) if n.endswith(".json")
                          if any(r.get("file", "").startswith("/data/data/") for r in profile(n[:-5]).get("provision", [])))
-        self.assertEqual(private, ["armsx2", "mupen64plus-fz", "seedlessds", "watermelonds"])
+        # joey64 and yabasanshiro2: their shader settings, set once (owner54-6).
+        self.assertEqual(private, ["armsx2", "joey64", "mupen64plus-fz", "seedlessds", "watermelonds", "yabasanshiro2"])
 
 
 class Docs(util.TestCase):

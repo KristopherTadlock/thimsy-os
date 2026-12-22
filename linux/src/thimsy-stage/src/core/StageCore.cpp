@@ -27,6 +27,9 @@ const char* toString(ActKind k) {
         case ActKind::Log: return "log";
         case ActKind::Miss: return "miss";
         case ActKind::Exit: return "exit";
+        case ActKind::Reply: return "reply";
+        case ActKind::CheckCgroup: return "check-cgroup";
+        case ActKind::ServeSock: return "serve-sock";
     }
     return "?";
 }
@@ -354,7 +357,11 @@ Acts StageCore::close(Ms now) {
             if (pending_ == Pending::None) pending_ = Pending::Close;
             return {Act::log("close before the game started: done once it has")};
         case GameState::Running: {
-            Acts out = runState_.dropHolds(true);
+            Acts out;
+            if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
+            if (parked_) out.push_back(Act::log("a parked launch closes: thawed for its ladder"));
+            parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
+            append(&out, runState_.dropHolds(true));
             append(&out, ladder_.close(now));
             return out;
         }
@@ -374,7 +381,10 @@ Acts StageCore::closeNow(Ms now) {
             return {Act::log("close now before the game started: done once it has")};
         case GameState::Running:
         case GameState::Ending: {
-            Acts out = runState_.dropHolds(false);   // cgroup.kill kills a frozen cgroup too
+            Acts out;
+            if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
+            parked_ = false;
+            append(&out, runState_.dropHolds(false));   // cgroup.kill kills a frozen cgroup too
             append(&out, ladder_.closeNow(now));
             return out;
         }
@@ -537,6 +547,60 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
         case VerbKind::Status:
             a.reply = status();
             break;
+        case VerbKind::Park:
+            // Keep Running (parity item 19): the overlay's way home freezes the game. The answer
+            // waits for the freezer (cgroupFrozen), so the overlay hides only over a frozen game.
+            if (state_ != GameState::Running || ladder_.step() != Ladder::Step::Idle) {
+                a.reply = "error no game";
+            } else if (!setup_.haveCgroup) {
+                a.reply = "error no cgroup";
+            } else if (parked_ || parkPending_) {
+                a.reply = "error already parked";
+            } else {
+                parkPending_ = true;
+                parkDeadline_ = now + kParkFreezeMs;
+                parkPollAt_ = now + kParkPollMs;
+                watchdog_.disarm();
+                a.acts.push_back(Act::log("park: the game is frozen behind the home"));
+                append(&a.acts, runState_.add(now, kReasonPark));
+                a.acts.push_back(Act::checkCgroup());   // the fake tree, and a fast kernel, are frozen at once
+                a.reply.clear();
+                a.deferred = true;
+            }
+            break;
+        case VerbKind::Lease:
+            if (!hasLease_ || parked_) {
+                a.reply = "error no lease";
+            } else {
+                a.reply = "lease";
+                a.withLease = true;
+            }
+            break;
+        case VerbKind::Unpark:
+            if (!fromChannel) {
+                a.reply = "error unpark comes from the session only";
+                break;
+            }
+            if (!parked_) {
+                a.acts.push_back(Act::channel("unpark-failed not parked"));
+                break;
+            }
+            parked_ = false;
+            parkKillAt_ = kNever;
+            overlay_.park(false);
+            rescue_.park(false);
+            // stage.sock first: the game's hook asks it for the lease as soon as the game runs.
+            a.acts.push_back(Act::serveSock(true));
+            a.acts.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
+            if (drawn_) a.acts.push_back(Act::setKey(kKeyGameDrawn, setup_.launch.definition));
+            append(&a.acts, runState_.remove(now, kReasonPark));
+            if (setup_.overlay && !overlay_.running() && !overlay_.isStarting() && !overlay_.gaveUp())
+                append(&a.acts, startOverlay(now));
+            if (rescueOn() && !rescue_.running() && !rescue_.isStarting() && !rescue_.gaveUp())
+                append(&a.acts, startRescue(now));
+            a.acts.push_back(Act::log("unpark: the game is thawed and its overlay started again"));
+            a.acts.push_back(Act::channel("unparked"));
+            break;
         case VerbKind::FreezeSleep:
             if (!fromChannel) {
                 a.reply = "error freeze comes from the session only";
@@ -560,6 +624,42 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             break;
     }
     return a;
+}
+
+Acts StageCore::cgroupFrozen(Ms now, bool frozen) {
+    if (done_ || !parkPending_ || !frozen) return {};
+    return parkDone(now);
+}
+
+// The freeze took: the overlay hears `ok` and hides; the children are stopped, stage.sock is given
+// up for the next launch's stage, the launch keys go, and the session is told.
+Acts StageCore::parkDone(Ms now) {
+    parkPending_ = false;
+    parkDeadline_ = kNever;
+    parkPollAt_ = kNever;
+    parked_ = true;
+    Acts out{Act::reply("ok"), Act::log("parked: the game's cgroup is frozen; the overlay and the rescue stop")};
+    overlay_.park(true);
+    rescue_.park(true);
+    if (overlay_.running()) out.push_back(Act::signalOverlay(SIGTERM));
+    if (rescue_.running()) out.push_back(Act::signalRescue(SIGTERM));
+    if (overlay_.running() || rescue_.running()) parkKillAt_ = now + config_.overlayStopMs;
+    out.push_back(Act::serveSock(false));
+    out.push_back(Act::setKey(kKeyStageDisplay, ""));
+    out.push_back(Act::setKey(kKeyGameDrawn, ""));
+    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    out.push_back(Act::channel("parked"));
+    return out;
+}
+
+Acts StageCore::parkFailed(Ms now, const std::string& why) {
+    parkPending_ = false;
+    parkDeadline_ = kNever;
+    parkPollAt_ = kNever;
+    Acts out{Act::log("park failed (" + why + "): the game runs on")};
+    append(&out, runState_.remove(now, kReasonPark));
+    out.push_back(Act::reply(why));
+    return out;
 }
 
 Acts StageCore::raStatus(Ms now, thimsyra::RaStatus status) {
@@ -626,7 +726,24 @@ Acts StageCore::onTick(Ms now) {
         append(&out, finish(now, kExitSwitchFailed));
         return out;
     }
-    if (watchdog_.due(now)) {
+    if (parkPending_ && now >= parkDeadline_) {
+        append(&out, parkFailed(now, "error frozen"));
+    } else if (parkPending_ && now >= parkPollAt_) {
+        parkPollAt_ = now + kParkPollMs;
+        out.push_back(Act::checkCgroup());
+    }
+    if (now >= parkKillAt_) {
+        parkKillAt_ = kNever;
+        if (overlay_.running()) {
+            out.push_back(Act::log("the overlay ignored the park's SIGTERM: SIGKILL"));
+            out.push_back(Act::signalOverlay(SIGKILL));
+        }
+        if (rescue_.running()) {
+            out.push_back(Act::log("thimsy-rescue ignored the park's SIGTERM: SIGKILL"));
+            out.push_back(Act::signalRescue(SIGKILL));
+        }
+    }
+    if (!parked_ && !parkPending_ && watchdog_.due(now)) {
         if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
             append(&out, finish(now, kExitSwitchFailed));
             return out;
@@ -651,6 +768,8 @@ Ms StageCore::nextDeadline() const {
     d = earliest(d, overlay_.nextDeadline());
     d = earliest(d, rescue_.nextDeadline());
     d = earliest(d, unplug_.nextDeadline());
+    if (parkPending_) d = earliest(d, earliest(parkDeadline_, parkPollAt_));
+    d = earliest(d, parkKillAt_);
     return d;
 }
 
@@ -671,6 +790,7 @@ std::string StageCore::status() const {
     }
     s += " path=" + path_;
     s += std::string(" heartbeat=") + (watchdog_.armed() ? "armed" : "off");
+    if (parked_ || parkPending_) s += parked_ ? " parked=1" : " parked=pending";
     return s;
 }
 

@@ -63,3 +63,16 @@ TEST(FakeAppsKeyboards, RecordsEveryCall) {
     clearSysRecord();
     resetForTest();
 }
+
+// owner54-7 (CU-SYNC56-5): the home's refresh of the image's apps and a launch's wait are recorded, so a
+// scenario sees that the shared menus asked for them (the firmware runs NanoMenuAppRefresh.cpp).
+TEST(FakeAppsKeyboards, RecordsTheImageAppRefresh) {
+    resetForTest();
+    clearSysRecord();
+    nanoseam::apps::refreshImageApps();
+    nanoseam::apps::waitWhileAppRefreshes("org.devmiyax.yabasanshioro2");
+    EXPECT_EQ(sysRecord(), (std::vector<std::string>{"refreshImageApps",
+                                                     "waitWhileAppRefreshes org.devmiyax.yabasanshioro2"}));
+    clearSysRecord();
+    resetForTest();
+}

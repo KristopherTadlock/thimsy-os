@@ -52,6 +52,7 @@
 #include "NanoSdMove.h"      // emuMoveRunning for the overlay launch check
 #include "NanoMenuUtils.h"    // setDrasticNanoRomPath for the overlay launch route
 #include "NanoJson.h"        // per-app orientation override persistence
+#include "NanoOrientToken.h" // orienttoken::resolve: the shared token (parity item 20)
 #include "NanoHotkeys.h"
 #include "NanoDeviceKeys.h"
 #include "NanoLaunch.h"       // shared launch-intent builder, shell quoting, package checks
@@ -1508,6 +1509,10 @@ void NanoMenu::overlayShow() {
     mCcRingDisp = -1;
     mTopRingShown = false;
     bannerLayerRelease(false);   // a parked banner's layer (and crop) is the overlay's now (NanoMenuRender.cpp)
+    mHudPark.raised();   // and a parked bar's (parity-08): the shown overlay draws its own bar, timed in frames
+    // The parked touchscreen reader goes (parity-13): the shown overlay reads the touchscreen through
+    // pollInput, and an fd left open would queue a backlog for the next park.
+    touchVizParkedClose();
     // Raising the full XMB/overlay ends any KEY_ALL_APPLICATIONS force-visible CC session: dropping back to
     // the app should not silently re-show the CC over it (the override is per-summon, not sticky).
     mCcForceVisible = false;
@@ -2145,9 +2150,21 @@ void NanoMenu::overlayGoToLauncher() {
 // the missing answer.
 void NanoMenu::overlayGoHomeStep() {
     if (mOverlayShown) {
-        overlayGoToLauncher();
+        // KEEPRUN (parity item 19): Back held 3 s over a kept app (padd sent no quit for it) parks it
+        // where the platform parks (Linux with Cap::KeepRunning), as the Quick Menu's way home does,
+        // and the session's home comes back (Android: the home over the live app). One it cannot park
+        // is closed there. The firmware never parks: the launcher below, as before.
+        const std::string kept = mOverlayPausedPkg;
+        const bool park = !kept.empty() && nanoplat::get().pause->parks() && backgroundHas(kept);
+        if (park) {
+            ALOGI("overlay: go home (%s): %s is kept running, parked behind the home", mGoHomeSeq.c_str(),
+                  kept.c_str());
+        } else {
+            overlayGoToLauncher();
+        }
         property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
         mGoHomePending = false;
+        if (park) overlayQuitToHome();
     } else if (uptimeMillis() - mGoHomeStartMs > 5000) {
         ALOGW("overlay: go home %s: the layer did not come up, dropped", mGoHomeSeq.c_str());
         mGoHomePending = false;
@@ -2231,6 +2248,21 @@ void NanoMenu::overlayHide() {
         nanoseam::overlaylayer::hide(secondaries.data(), secondaries.size());
         mNdsSecondaryShown = false;   // re-show on the next summon
         mTopRingShown = false;        // this hide also covers any focus-ring layer state
+        // And any parked banner's or touch dots' (parity-13): their next parked frame shows the layer
+        // again (Visibility::Show), never Keep on a layer this hid.
+        mBannerLayerShown = false;
+        mBannerDrawnGen = 0;
+        mTouchVizLayerShown = false;
+        mTouchVizBannerGen = 0;
+    }
+    // The shown overlay's touch dots (parity-13): pollInput stops reading the touchscreen while
+    // parked, so a finger still down at the hide would stay a disc over the game for good. Its
+    // contacts go; the parked reader reads what is down from the device when it opens. Empty where
+    // Nano does not draw them (Android).
+    if (!mTouchVizBatches.empty()) {
+        const int64_t hideMs = (int64_t)android::uptimeMillis();
+        for (auto& kv : mTouchVizBatches) kv.second.reset(mTouchViz, hideMs);
+        mTouchVizBatches.clear();
     }
     mOverlayShown = false;
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)
@@ -2365,6 +2397,23 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     // and let go around the exit below, each exit's call from overlaypause::releaseCall. An app left
     // running gets a plain resume, not resumeKept: nothing is started over it (NanoOverlayPause.h).
     const bool held = overlayGameRelease();
+    // KEEPRUN (parity item 19): where the platform parks (Linux with Cap::KeepRunning), the kept app
+    // is frozen behind the home by its stage and this overlay ends with the park; the home comes back
+    // from the session. Its pause is let go as any kept app's is (a plain resume), so it comes back
+    // ungated at its resume. RetroArch and the DS player are never kept (isGame), as Android's
+    // nanoKeepAppAlive. An app that moved screens (keepApp) is not parked. An app the platform could
+    // not park is closed below as at any quit: no home there comes up over a live app. The firmware
+    // never parks (parks() false): Android's restart over the live app below.
+    if (keepAlive && !keepApp && nanoplat::get().pause->parks()) {
+        if (!isGame && nanoplat::get().pause->park()) {
+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
+            ALOGI("overlay: quit -> %s parked behind the home", pkg.c_str());
+            overlayHide();
+            return;
+        }
+        ALOGW("overlay: quit -> %s could not be parked: it is closed", pkg.c_str());
+        keepAlive = false;
+    }
 
     if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
         // Overlay-home: quit == return to the overlay launcher. Keep the overlay
@@ -2975,7 +3024,12 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // uses. Cleared only once the new app is actually the resumed activity.
         property_set("sys.gammaos.nano.killing", "1");
 
-        {
+        // KEEPRUN (parity item 19): where the platform parks (Linux with Cap::KeepRunning), an app set to
+        // keep running is not closed for another app's launch, as Android leaves it running: the start
+        // below parks it. The firmware never parks, and overlayCloseRunningApp leaves it running there.
+        const bool parkOld = !old.empty() && old != pkg && nanoplat::get().pause->parks() && backgroundHas(old) &&
+                             !nanolaunchguard::isEscApp(old);
+        if (!parkOld) {
             std::string closeWhy;
             switch (nanoseam::overlaylaunch::closeForSwitch(&closeWhy)) {
                 case nanoseam::overlaylaunch::Closed::Shared:
@@ -3123,7 +3177,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             mOverlayLaunchWatch = cold;   // before the time, so a poll that sees the time sees the watch
             mOverlayLaunchStartedMs = uptimeMillis();
             std::string startWhy;
-            if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)) {
+            if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)) {
                 ALOGW("overlay: launch of %s did not start: %s", pkg.c_str(), startWhy.c_str());
                 if (mLaunchGen.load() == launchGen) {
                     property_set("sys.gammaos.nano.app_launched", "0");
@@ -3134,9 +3188,12 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     setLaunchRomPath("");
                     property_set("sys.gammaos.nano.killing", "0");
                 }
+                if (parkOld) overlaySwitchRefused(game, held, old);   // nothing was parked: it is still held
                 return;
             }
         }
+        // The kept app is parked (or closing): its pause is let go, as a kept app's is on the way home.
+        if (parkOld) overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
         ALOGI("overlay: launched %s", pkg.c_str());
 
         // Release the guard only once the new app is the resumed activity (or a
@@ -3171,6 +3228,9 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         commitLaunch(LaunchTuple()
                 .romPath("")
                 .core(""));
+        // Where the platform lists the browsers, a page opened before (overlayLaunchUrl) is not this
+        // app's: the browser started from Applications restores its own tabs (CU-BROWSER).
+        if (nanoplat::get().emulators->listsBrowsers()) commitLaunch(LaunchTuple().intent(""));
     }
     // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
     // component and start it with `am start` rather than `monkey` - monkey cannot take
@@ -3192,6 +3252,18 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                                 const std::string& url) {
     if (pkg.empty() || url.empty()) return false;
     if (biosWorkerBusy()) { showLaunchBusyToast(); return true; }   // a BIOS install runs
+    if (nanoplat::get().emulators->listsBrowsers()) {
+        // CU-BROWSER: the URL goes in the intent file, as the home launch writes it, and the
+        // launch itself is the overlay's start seam (parity item 4): its worker commits the
+        // package, and the Linux launcher reads the page from the file. No am command exists here.
+        // The game's ROM and core are not the browser's (as overlayLaunchPackage).
+        commitLaunch(LaunchTuple()
+                .romPath("")
+                .core("")
+                .intent(writeUrlIntent(comp, url) ? "file" : ""));
+        overlayLaunchCommand(pkg, "");
+        return true;
+    }
     std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
     if (!comp.empty()) cmd += " -n " + overlayShq(comp);
     else               cmd += " " + overlayShq(pkg);
@@ -4141,12 +4213,7 @@ void NanoMenu::appOrientLoad() {
         while ((n = read(fd, buf, sizeof(buf))) > 0) content.append(buf, (size_t)n);
     }
     close(fd);
-    njson::Value root;
-    if (!njson::parse(content, &root) || !root.isObject()) return;
-    if (const njson::Value* apps = root.find("apps"); apps && apps->isObject())
-        for (const auto& kv : apps->obj)
-            if (kv.second.isString() && !kv.second.str.empty())
-                mAppOrient[kv.first] = kv.second.str;
+    mAppOrient = orienttoken::parseApps(content);
 }
 
 void NanoMenu::appOrientSave() {
@@ -5301,32 +5368,23 @@ void NanoMenu::orientationTick() {
     char mb[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.orient_mode", mb, "normal");
     std::string mode = mb[0] ? std::string(mb) : std::string("normal");
-    std::string forced;
-    if      (mode == "force_landscape")     forced = "landscape";
-    else if (mode == "force_portrait")      forced = "portrait";
-    else if (mode == "force_rev_landscape") forced = "rev_landscape";
-    else if (mode == "force_rev_portrait")  forced = "rev_portrait";
-
-    std::string token;
-    if (overlayShown || drmActive) {
-        token = nanoSetting;                     // nano menu / overlay is foreground
-    } else if (!forced.empty()) {
-        token = forced;                          // force mode overrides the app entirely
-    } else {
-        // An app owns SurfaceFlinger. Identify it by the package nano launched -
-        // reliable and cheap, unlike the dumpsys foreground-resolver popen which
-        // returns empty from the parked overlay's render thread. Empty = fall back
-        // to nano's own setting.
+    // The shared resolver (NanoOrientToken.h): rules 1-3 as they were, rule 4 now resolving a
+    // ROM game's emulator package too, so the Quick Menu's row over a game turns it (parity
+    // item 20, Q8). app_launched/launch_app name that game; launched_pkg an app.
+    orienttoken::Inputs in;
+    in.nanoInFront = overlayShown || drmActive;
+    in.orientMode = mode;
+    in.nanoSetting = nanoSetting;
+    {
         char pb[PROPERTY_VALUE_MAX] = {};
         property_get("sys.gammaos.nano.launched_pkg", pb, "");
-        std::string fg = pb;
-        if (fg.empty()) {
-            token = nanoSetting;
-        } else {
-            std::string ov = appOrientGet(fg);   // per-app override, else honor the app
-            token = ov.empty() ? std::string("none") : ov;
-        }
+        in.launchedPkg = pb;
+        property_get("sys.gammaos.nano.launch_app", pb, "");
+        in.launchApp = pb;
     }
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    const std::string token = orienttoken::resolve(
+        in, [this](const std::string& pkg) { return appOrientGet(pkg); });
 
     if (token != mLastOrientToken) {
         mLastOrientToken = token;

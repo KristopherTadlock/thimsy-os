@@ -17,7 +17,8 @@
 
 // DUAL-PANEL-b2 (CU-DUAL-PANEL-6): Linux's Control Center seam. The volume is thimsy-session's: read
 // from its mirror for Nano's volume bar, set through its volume request; no volume per panel; the
-// backlights are device.json's panels.backlight by video port; no screenshot.
+// backlights are device.json's panels.backlight by video port; the Screenshot tile (parity-09)
+// asks the overlay's plane connection, stood in for below.
 
 #include <gtest/gtest.h>
 
@@ -26,7 +27,17 @@
 #include <cutils/properties.h>
 
 #include "compat_test_util.h"
+#include "display/DisplayOverlayPlane.h"
 #include "platform/seams/ControlCenter.h"
+
+// The plane's requestShot (parity-09), stood in for: the first tap is taken, a second while one
+// is pending is refused, as the plane does.
+namespace nanolinux {
+namespace overlayplane {
+int gShotRequests = 0;
+bool requestShot() { return ++gShotRequests == 1; }
+}  // namespace overlayplane
+}  // namespace nanolinux
 
 namespace cc = nanoseam::controlcenter;
 
@@ -72,14 +83,17 @@ TEST_F(LinuxControlCenter, SettingTheVolumeAsksTheSession) {
     EXPECT_EQ(request(), "4:volume:47");
 }
 
-TEST_F(LinuxControlCenter, NoVolumePerPanelAndNoScreenshot) {
+TEST_F(LinuxControlCenter, NoVolumePerPanelAndTheScreenshotTile) {
     int bottom = -1, top = -1;
     EXPECT_FALSE(cc::readPanelVolumes(10, 20, &bottom, &top));
     cc::setPanelVolumes(3, 4);
     EXPECT_EQ(request(), "");
-    EXPECT_FALSE(cc::canScreenshot());
+    EXPECT_TRUE(cc::canScreenshot());   // as Android's seam answers (parity-09)
+    nanolinux::overlayplane::gShotRequests = 0;
     cc::screenshot();
-    EXPECT_EQ(request(), "");
+    cc::screenshot();   // while one is pending: ignored by the plane
+    EXPECT_EQ(nanolinux::overlayplane::gShotRequests, 2);
+    EXPECT_EQ(request(), "");   // no session request, no sound, no banner
 }
 
 TEST_F(LinuxControlCenter, NoBacklightsWithoutTheDevicesNames) {

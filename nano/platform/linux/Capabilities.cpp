@@ -21,6 +21,8 @@
 
 #include "Capabilities.h"
 
+#include "NanoLowMem.h"
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,6 +94,7 @@ constexpr Condition deviceCount(const char* name) { return Condition{Source::Dev
 constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
 constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
 constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
+constexpr Condition memAbove(long kb) { return Condition{Source::MemAbove, "", false, kb}; }
 
 // The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
 // key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
@@ -136,7 +139,7 @@ constexpr Rule kRules[] = {
     {Cap::Accelerometer, deviceFlag("accelerometer"), runtimeKey("sys.thimsy.accel.present"), "IIO-ACCEL: device.json's sensors.accel, and the session's Accel module has its sensor"},
     {Cap::SlideSwitch, deviceFlag("slide"), marker("pad-actions"), "PADD-ACTIONS: device.json's slide block, padd acts on it"},
     {Cap::DisplayColour, runtimeKey("sys.thimsy.display.colour"), kNone, "DISPLAY-2: the CRTC has the colour properties"},
-    {Cap::MonitorModes, marker("monitor-modes"), kNone, "MONITOR-MODES"},
+    {Cap::MonitorModes, marker("monitor-modes"), kNone, "MONITOR-MODES: thimsy-nano installs the marker; no row reads it, the rows follow Cap::ExternalDisplay and the held mode"},
     {Cap::MirrorMode, runtimeKey("sys.thimsy.display.mirror"), kNone, "MIRROR: a mirror path on this device"},
     {Cap::NetworkShares, marker("network-shares"), kNone, "SHARES: SMB and NFS mounts"},
     {Cap::NetworkSharesFuse, marker("network-shares-fuse"), kNone, "WEBDAV: thimsy-sharefs"},
@@ -145,26 +148,29 @@ constexpr Rule kRules[] = {
     {Cap::SpeakerEq, marker("speaker-eq"), kNone, "EQ: the ALSA plugin"},
     {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), kNone, "SEAM-SYS: persist.thimsy.airplane"},
     {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
+    {Cap::BrowserTabs, marker("web-browser"), memAbove(android::lowmem::kLowMemKb), "BROWSER"},
     {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP"},
     {Cap::MouseMode, marker("mouse-mode"), kNone, "PADD-MOUSE"},
     {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE"},
-    {Cap::ChargingSounds, marker("charging-sounds"), kNone, "SESSION-POWER"},
-    {Cap::LockSounds, marker("lock-sounds"), kNone, "SESSION-POWER, after the Cube check"},
+    {Cap::ChargingSounds, marker("charging-sounds"), kNone, "SESSION-POWER: the common overlay ships charging.wav and the marker (parity-12)"},
+    {Cap::LockSounds, marker("lock-sounds"), kNone, "SESSION-POWER: not installed, Android's Nano mode plays no lock sounds (parity-12)"},
     {Cap::MultiVolume, marker("multi-volume"), kNone, "AUDIO-BT: a volume per output"},
     {Cap::Bfi, marker("bfi"), kNone, "BFI: the plane hook's black frames"},
     {Cap::RefreshLock, marker("refresh-lock"), kNone, "PLANE-DISPLAY's marker; Nano's mode pick is DISPLAY-2's (CU-DISPLAY-2-9)"},
-    {Cap::UsbDebugging, marker("usb-debugging"), kNone, "MTP-B: the adbd package"},
+    {Cap::UsbDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.usb.supported"), "DEBUG: SSH over the gadget's NCM link; hidden where the port is not a USB device (parity-14)"},
     {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: the controller's role switch"},
-    {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ, where device.json's touch.present is true"},
+    {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ: thimsy-nano installs the marker, where device.json's touch.present is true (parity-13)"},
     {Cap::ExternalDisplay, runtimeKey("sys.thimsy.display.external"), kNone, "DISP-OUT: Nano on the external output"},
-    {Cap::StayAwake, marker("stay-awake"), kNone, "IDLE"},
+    {Cap::StayAwake, marker("stay-awake"), kNone, "IDLE: thimsy-nano installs the marker; Nano's idle timer acts (parity-13)"},
     {Cap::ScreenSaver, marker("screen-saver"), kNone, "IDLE, after the Cube check (OQ-IDLE)"},
     {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM"},
     {Cap::PadActions, marker("pad-actions"), kNone, "PADD-ACTIONS"},
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
     {Cap::QuickResume, marker("quick-resume"), kNone, "QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7)"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
-    {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
+    // Parity item 19: thimsy-session's marker (BR2_PACKAGE_THIMSY_SESSION_KEEPRUN, off until device
+    // checks 1-2 pass) and the low-memory rule (NanoLowMem.h): never at or below Android's cutoff.
+    {Cap::KeepRunning, marker("keep-running"), memAbove(android::lowmem::kLowMemKb), "KEEPRUN: thimsy-session's park and resume"},
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
     // The owner's Linux settings split (W40-C9): Linux's power is the Performance Mode profiles.
     {Cap::BatterySaver, never(), kNone, "no battery saver of its own (Performance Mode's profiles instead)"},
@@ -174,6 +180,7 @@ constexpr Rule kRules[] = {
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
     {Cap::ControlCenter, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-b3: the session splits the two panels at a game's launch, the overlay draws on the bottom one's lease (CU-DUAL-PANEL-5, -7)"},
     {Cap::AppOrientation, marker("app-orientation"), kNone, "ORIENT: per-app output rotation (plan item 20)"},
+    {Cap::WirelessDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.net.wifi"), "DEBUG: SSH over Wi-Fi, where a Wi-Fi interface exists (parity-14)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");
@@ -241,6 +248,17 @@ bool evalFixed(const Condition& c) {
         return familyHookOffers(c.name);
     case Source::Shaders:
         return globalShadersShipped();
+    case Source::MemAbove: {
+        const char* path = getenv("THIMSY_MEMINFO");
+        FILE* file = fopen(path && *path ? path : "/proc/meminfo", "re");
+        if (file == nullptr) return false;
+        std::string text;
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, file)) > 0) text.append(buf, n);
+        fclose(file);
+        return android::lowmem::memTotalKb(text) > c.threshold;
+    }
     case Source::RuntimeKey:
         return false;   // never fixed: kept by an observer
     }
@@ -319,6 +337,7 @@ const char* sourceName(Source source) {
     case Source::RuntimeKey: return "runtime key";
     case Source::HookAction: return "hook action";
     case Source::Shaders: return "shaders shipped";
+    case Source::MemAbove: return "memory above the low-memory cutoff";
     }
     return "?";
 }

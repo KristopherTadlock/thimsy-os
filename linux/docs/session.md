@@ -104,7 +104,7 @@ store's limit of 91 bytes.
 | `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM 3 s later, `cgroup.kill` 3 s after that), waited for at most 7 s (STAGE-2, W40-D1); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
-| `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). Takes no argument. | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
+| `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
@@ -152,7 +152,9 @@ listed under System modules.
 | `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
-| `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's slider. |
+| `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's bar over a game (parity-08; the parked overlay reads it through the Hud seam). The Control Center's volume request writes no HUD key: its slider is its own bar. |
+| `sys.thimsy.hud.brightness` | session | The new brightness level (1 to 255, Nano's scale) after a function + Volume step, for Nano's bar over a game (parity-08). |
+| `sys.thimsy.hud.volume.n`, `sys.thimsy.hud.brightness.n` | session | Each kind's step count, written just after its level at every step (parity-08). A step at a limit (Volume Up at 100) rewrites the same level, which the store does not count as a change in another process; the count does, so Nano's bar shows on every press, as Android's does. It goes on from the key's value when the session starts again in the same boot. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
@@ -167,7 +169,7 @@ listed under System modules.
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
-| `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). For the lock sounds, unset as on is a deviation from the plan's default 0, awaiting the owner (with the OQ-LOCKSOUNDS Cube check; DECISIONS.md CU-SESSION-POWER-8). |
+| `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
 | `sys.thimsy.audio.card` | session (`AudioCard` module) | The card the session chose (`0` to `7`), written on every change (Sound card, below). Nano's `AudioAlsa` and the routing PCM read it. |
@@ -770,6 +772,49 @@ agent running (`sys.thimsy.btagent.ready=1`, and `/run/thimsy-btagent.pid` names
 powers the controller on and connects the paired, trusted input devices again (bounded; `bluetooth.md`);
 without the agent it starts `bluetoothctl power on` and does not wait. With Bluetooth off the module
 starts nothing. The doze runs no module step, so Bluetooth stays on through a scrape.
+
+### Parked launches (Keep Running in Background, parity item 19)
+
+Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8; written, uncompiled
+(CI compiles); the marker ships off until device checks 1 and 2 pass.
+
+- **Who is kept.** A launch whose launch.json `package` is on `persist.gammaos.nano.background_pkgs`
+  (base and `_1`, `_2`, ...; `thimsy/pkg_list.h`), not RetroArch or the DS player, on an image with
+  `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
+  unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
+  Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`
+  (`1` or `0`, the marker and the cutoff) at start, for padd's Back hold.
+- **Its lease.** The Launch module takes master and leases the launch's output to the game
+  (descriptor 9, `THIMSY_DRM_LEASE_FD`), and gives it `THIMSY_STAGE_SOCK`. A launch that is not kept
+  runs as before, and the log says why.
+- **`parked`** (from its stage, after the overlay's `park`): each game process's `oom_score_adj`
+  becomes 900 (the old value kept), the lease is revoked, master dropped and the card closed,
+  `sys.thimsy.game.pid`, `sys.thimsy.stage.pid`, `sys.thimsy.game.definition` and
+  `sys.thimsy.game.package` are cleared, and Nano comes back. The launch's cgroups and processes stay.
+  A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
+- **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
+  `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
+  atomic write). A parked launch being closed is left out of both.
+- **`<seq>:launch:resume:<n>`** (Nano's Launcher, the same package and content, or no content): Nano is
+  held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
+  `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
+  same stage pid back, lets go of every held key into the game). Without a lease the stage is told
+  `close` and the answer is `error:<why>`.
+- **`<seq>:launch:replace:<n>`** (the same package with other content): launch.json is checked first;
+  the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
+  parked launch's stage has exited and its cgroups are removed, or after 10 s, when what is left is
+  killed.
+- **`<seq>:next:park`** (the overlay, for a launch over a kept app): launch.json is checked and kept, and
+  the answer is `ok` at once. It starts when the running launch parks, or ends, with Nano still down;
+  with neither in 10 s it is dropped. A `<seq>:next` between games whose package is parked ends the
+  launch in front and brings the parked one back (resume, or replace for other content).
+- **Beside the active launch** any number may be parked. A parked stage or game that exits is reaped,
+  its cgroups removed and the list updated, without starting Nano.
+- **Memory.** While one is parked: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`),
+  else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
+  (`cgroup.kill`), at most one a second. Nothing is watched while none is parked.
+- **Power and sleep.** A power-off or reboot sends every parked launch `close` (or `close now`) with
+  the active launch; the wait is one ladder's. A sleep freezes and thaws only the active launch.
 
 ### Drives
 
@@ -1484,6 +1529,24 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
+- **USB Debugging (parity-14).** While `persist.thimsy.usb.debug=1` the gadget also links
+  `ncm.usb0` beside `ffs.mtp` (composite product `0x0104`, configuration "MTP + Debug", and the
+  device class Misc/IAD, `0xEF`/`0x02`/`0x01`, which Windows' composite driver needs to bind NCM
+  beside MTP; `0` for all three with MTP alone); toggling it ends a connection that is up and
+  starts a new one on the new gadget. While configured, the NCM function's network device (the
+  name the kernel gave it, read from `functions/ncm.usb0/ifname`; `usb0` when unreadable, since a
+  USB Ethernet adapter in the host socket may hold `usb0`) is `10.73.0.1/30` and BusyBox `udhcpd`
+  serves the one computer `10.73.0.2` (`/run/thimsy/usb/udhcpd.conf`, its leases beside it); both
+  go at unplug. Each `ip` call is waited on for at most a second. `sys.thimsy.usb.debug` publishes
+  `off`, `waiting` or `up`. SSH itself is the Debug module's (below).
+- **Type-C role (parity-14, the contract for a later device; not built).** `device.json`
+  `usb.gadget.role` `otg` with `usb.role_switch` naming `/sys/class/usb_role/<name>/role`: the
+  session publishes `sys.thimsy.usb.role_switch=1` when that file is writable and writes `host` or
+  `device` on `persist.gammaos.usbcontrollerswitch`; a port under `/sys/class/typec` with a
+  writable `data_role` publishes `sys.thimsy.usb.typec=1`. The ARC's device port has a fixed role
+  and no Type-C controller, so nothing writes those keys and the rows stay hidden there (the
+  recorded exception, PARITY PA-256).
+
 Nano's transfer watch (W40-D8e, CU-W40-D8-5) reads the byte count of `umtprd`'s `io_thread`
 from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). The kernel shows
 a thread's `io` file only to the process's own user, so `umtprd` runs as Nano's user: in Nano's jail,
@@ -1494,6 +1557,49 @@ ext4 drive is nano's. Unchecked on a unit: that `umtprd` 1.8.1 starts as nano (i
 endpoints). Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
 the 2 s bind window, the 2 s release window (it holds the session's loop that long at most), and that the slot binds reach the responder through the jail's slave
 namespace.
+
+### Debugging (`Debug`, parity-14)
+
+USB Debugging and Wireless Debugging are SSH on Linux (DECISIONS.md CU-PARITY-14; PARITY PA-254,
+PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` in
+`persist.thimsy.usb.debug` and `persist.thimsy.ssh.enabled` (`settings.d/usb.inc`).
+
+- **D50ssh.** The module runs `D50ssh start` while either switch is on and `D50ssh stop` when both
+  are off, through `Context::spawn`, one action at a time: a change while one runs is done when it
+  ends, with the latest wish. Its first look always acts (a session that starts again after a
+  switch went off stops SSH). A start that fails is not tried again until a switch changes. SSH
+  is left running when the session stops: it is a system service, which D50ssh also starts at boot
+  from the same switches.
+- **The credential rule.** Neither switch may turn on while root's password is still the public
+  default and there is no authorized key: `sys.thimsy.ssh.credential` is `1` when
+  `/storage/.config/thimsy/ssh/root.hash` holds a valid hash that is not the default, or the data
+  partition's copy of root's `authorized_keys` (S00base binds it over `/root`) has a key line,
+  read without following a link; `0` otherwise. It is published at the start, after each
+  password, and at each look. Nano reads it without waiting and asks for a password first. A
+  switch turned on any other way without a credential is turned off again, and SSH is not started.
+  Dev images keep D50ssh's default: an unset `persist.thimsy.ssh.enabled` is on there, trusted on
+  any network, asks nothing, and the credential rule is not enforced.
+- **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads
+  the joined network from `wpa_supplicant`'s control socket (`STATUS`, every 5 s, on a
+  non-blocking datagram socket bound to an abstract name; nothing is polled while it is off). A
+  network whose BSSID is not in `/storage/.config/thimsy/ssh/wifi_trusted` (root's, 0600; one
+  BSSID a line) gets NanoPrompt's `adb_wifi` question (the request file
+  `<data>/system/nano_prompt/current.json`, `sys.gammaos.prompt.req` = `<id>.1`, with a fresh
+  16-digit nonce, `options` `["deny","allow"]` and `default` `"deny"`). Nano's seven-field reply
+  decides: allow admits Wi-Fi peers on that network now, `always=1` also adds the BSSID to the
+  file, deny turns Wireless Debugging off. Leaving the network turns it off too, as Android does;
+  a question still on screen when it stops mattering is taken down with `<id>.1|cancel`. The
+  module publishes `sys.thimsy.ssh.wifi_trusted_now` (`1` on an allowed network) for `ssh-gate`.
+- **ssh-gate.** The cable's peer is `10.73.0.2` reached on the gadget's own `10.73.0.1` (tcpsvd's
+  `TCPLOCALADDR`, or `TCPLOCALIP`), admitted only while USB Debugging is on; any other peer only
+  while Wireless Debugging is on and `sys.thimsy.ssh.wifi_trusted_now` is `1` (an unset switch on
+  a dev image: as before). With `persist.thimsy.ssh.any_network=1` D50ssh still runs the gate, with
+  `THIMSY_SSH_REACH=any`, which drops only the local-network ranges.
+
+| Verb | Does | Answer |
+|---|---|---|
+| `debug:password-set` | Looks again whether root has a credential (and publishes it). | `ok`; `error:no` |
+| `debug:set-password:<nonce>` | Takes Nano's file `/run/thimsy/nano/sshpw.<nonce>` (16 lower-case hex digits): a regular file of Nano's (or root's), of one name, at most 256 bytes, opened without following a link or waiting on a FIFO; the name is removed whatever it was. Its first line goes to `thimsy-ssh-passwd --stdin`, as root, on a pipe (never on a command line or in the store); that tool keeps only the hash and puts it into a running SSH. One at a time. | when the tool ends: `ok`; `error:thimsy-ssh-passwd exited <n>`; at once: `error:bad nonce`, `error:no password file`, `error:the password file is not one Nano made`, `error:empty password`, `error:a password is being set` |
 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 
@@ -1537,7 +1643,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
 | `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery module's notice for Nano's banner (`sys.gammaos.prompt.toast`) |
-| `/usr/share/thimsy/sounds/{charging,lock,unlock}.wav` | read: the Sounds module's sounds (AOSP's, `ATTRIBUTION.md` there; not imported yet) |
+| `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |

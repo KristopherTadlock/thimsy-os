@@ -43,10 +43,12 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "Launcher.h"
+#include "NanoDsLayout.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 
@@ -89,7 +91,8 @@ std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<android::
                                                      const android::nanoemudefs::DeviceFacts& facts,
                                                      const std::string& root = std::string());
 
-// Applications (W40-D10, CU-W40-D10-1): each definition of kind app that can run here (installed
+// Applications (W40-D10, CU-W40-D10-1): each definition of kind app, and each standalone with an "app"
+// launch entry (one that starts it with no content: parity item 19, Q6), that can run here (installed
 // under `root`, visibleOn the device), as Nano launches it ("emu:<id>", or its first package when it
 // stands for one) with its name ("" names it by id), sorted by name, case ignored. PortMaster's browser
 // is one; Nano's Applications list shows them in place of Android's packages.
@@ -106,6 +109,17 @@ std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<android::nano
 std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                          const android::nanoemudefs::DeviceFacts& facts,
                                                          const std::string& root = std::string());
+
+// The browsers (CU-BROWSER): each runnable browser definition, as Nano's browser list holds it
+// (package "emu:<id>", its name, component "emu:<id>/<entry>"), sorted by name.
+std::vector<nanoplat::BrowserApp> browsersFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                              const android::nanoemudefs::DeviceFacts& facts,
+                                              const std::string& root = std::string());
+// Write nano_browsers.txt (shared loadInstalledBrowsers' file) at `path` and bump
+// sys.gammaos.nano.browsers_generation, so a running Nano re-reads it. False when the file
+// cannot be written. THIMSY_BROWSERS_FILE overrides the path in publishAppsListed (tests).
+bool publishBrowserList(const std::vector<nanoplat::BrowserApp>& browsers, const std::string& path);
+extern const char kBrowsersFile[];
 
 // The runtime key Cap::Applications reads (Capabilities.cpp), "1" while applicationsFor lists one.
 extern const char kAppsListedKey[];
@@ -135,8 +149,14 @@ bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& de
 // so the Android-only writers stay inert. The file must sit under /storage and under the
 // definition's config home, with the writer's own name and no ".." part: a user definition
 // cannot point the seeding at another program's file.
+// CU-JOEY64-LINUX-5: Joey64's launcher DataStore, <config.home>/files/datastore/
+// launcher_settings.preferences_pb (its JOEY64_HOME root, the fork's item 4 section 2), under the
+// same rules, for the plain-folder form of its writer (romSeedPlainFoldersFor).
 std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    const std::string& package);
+// CU-JOEY64-LINUX-5: true for a package whose Linux build reads plain folders from the file
+// romSeedSettingsFileFor answers (Joey64: rom_folders_linux); false for every other package.
+bool romSeedPlainFoldersFor(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& package);
 // RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
 // retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config
 // (frontend_unix.c: the config's folder is its base, as ButtonMapPaths.cpp's raSavesDir reads it),
@@ -152,6 +172,35 @@ std::string retroarchDefaultDirFor(const std::vector<android::nanoemudefs::Defin
 // nothing.
 bool drasticFolderRowsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                           const android::nanoemudefs::DeviceFacts& facts, const std::string& root = std::string());
+
+// SeedlessDS on Linux (parity-17, DECISIONS.md CU-SEEDLESS-LINUX). Its Android package, which its
+// definition (mods/emulators/seedlessds.json) stands for.
+inline constexpr const char* kSeedlessPackage = "com.seedlessds.app";
+// Where its frontend keeps its versionCode-equivalent: the settings model it follows (111, 1.0.1's;
+// android::nanodsl::kSeedlessVersionCode), installed by its package.
+inline constexpr const char* kSeedlessPrefsVersionFile = "/usr/share/seedlessds/prefs-version";
+// SeedlessDS's data folder on Linux (the EmulatorPaths seam's seedlessDataDir): the config.home of
+// the definition that names com.seedlessds.app and can run here, no trailing slash; "" when none can
+// (no package in the image, or hidden on this device), so nothing reads or writes its files.
+std::string seedlessDataDirFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                               const android::nanoemudefs::DeviceFacts& facts, const std::string& root);
+// prefs-version's text as a versionCode: one decimal number, blanks around it allowed; -1 otherwise.
+long long seedlessPrefsVersion(const std::string& text);
+// The DS layout step's places on Linux (the EmulatorPaths seam's dsLayoutPlaces): SeedlessDS only.
+// For any other package, or with no runnable SeedlessDS definition, *p is left alone (no Io: the
+// step writes nothing). Else: `screens` as the platform measured them (never Dual Screen: Linux holds
+// a game on one output, as Android holds SeedlessDS, CU-SEEDLESS-LINUX), `running`, seedlessData the
+// definition's config.home, seedlessVersion from prefs-version's text (`prefsVersion`), Dual Screen
+// off, and plainFileIo(root).
+void dsLayoutPlacesFor(const std::string& pkg, const std::vector<android::nanoemudefs::Definition>& defs,
+                       const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
+                       const android::nanodsl::Screens& screens, const std::string& prefsVersion,
+                       const std::set<std::string>& running, android::nanodsl::Places* p);
+// Files as Nano's own user reads and writes them under `root` ("" on the device): a read takes a
+// regular file of at most 16 MiB and follows no link at its end; write and create replace the file
+// through a temporary beside it (its mode kept; 0644 for a new one); mkdirs makes the missing folders
+// (0755). No relabel step: Linux's files carry no labels to fix.
+android::nanodsl::Io plainFileIo(const std::string& root);
 
 // One entry of an image definition's "defaults" list (CU-CORES-1; the schema's `defaults`, a key
 // NanoEmuDefs does not read): the image's default emulator for `system`, which is the core `core`

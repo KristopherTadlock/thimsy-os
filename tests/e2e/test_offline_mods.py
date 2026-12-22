@@ -220,6 +220,133 @@ class OfflineMods(ModCase):
                     self.assertTrue(os.path.isfile(os.path.join(box.root, driver)))
                     self.assertIn("chown -R root:root /data/data/com.armsx2", result.calls)
 
+    def test_54_shaders(self):
+        """sharp-bilinear-simple (glsl and slang presets) in /system/etc/nano_shaders, as in the repo (owner54-6)."""
+        self.build(True)
+        proc = self.assertOk(self.run_mod("54-shaders"))
+        self.assertIn("installed the emulators' shaders in /system/etc/nano_shaders", proc.stdout)
+        src = os.path.join(util.ROOT, "mods", "shaders", "thimsy")
+        for rel in ("sharp-bilinear-simple.glslp", "sharp-bilinear-simple.slangp", "shaders/sharp-bilinear-simple.glsl",
+                    "shaders/sharp-bilinear-simple.slang"):
+            got = f"{self.system}/etc/nano_shaders/thimsy/{rel}"
+            self.assertEqual(util.slurp(got), util.slurp(os.path.join(src, rel)), rel)
+            self.assertEqual(os.stat(got).st_mode & 0o777, 0o644, rel)
+        # The presets name their shader relative to themselves, so the copy in GammaShader works.
+        self.assertIn("shader0 = shaders/sharp-bilinear-simple.glsl", util.slurp(os.path.join(src, "sharp-bilinear-simple.glslp"), text=True))
+        self.assertIn('shader0 = "shaders/sharp-bilinear-simple.slang"', util.slurp(os.path.join(src, "sharp-bilinear-simple.slangp"), text=True))
+        for rel in ("shaders/sharp-bilinear-simple.glsl", "shaders/sharp-bilinear-simple.slang"):
+            self.assertIn("License: Public domain", util.slurp(os.path.join(src, rel), text=True))
+        self.build(False)
+        self.assertIn("skipping", self.assertOk(self.run_mod("54-shaders")).stdout)
+
+    AZAHAR = "data/data/org.azahar_emu.azahar"
+    AZAHAR_LINE = "Azahar 3DS emulator|org.azahar_emu.azahar|/system/etc/azahar-2127.1.1.apk||"
+
+    def azahar_system(self):
+        self.build(True)
+        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
+            f.write(self.AZAHAR_LINE + "\n")
+
+    def test_45_azahar_malisx2(self):
+        """Azahar's driver in use, as its GPU driver screen unpacks it, and a post-install hook that puts it there
+        (owner 2026-12-18: "azahar should default to the malisx2 driver")."""
+        self.azahar_system()
+        proc = self.assertOk(self.run_mod("45-azahar"))
+        self.assertIn("Azahar will start with MaliSX2 (malisx2-0.7.1.zip) on a Mali GPU", proc.stdout)
+        driver = f"{self.AZAHAR}/files/gpu_driver"
+        with tarfile.open(f"{self.system}/etc/azahar-malisx2.tar.gz") as t:
+            members = {m.name: m for m in t}
+            meta = t.extractfile(f"{driver}/meta.json").read()
+            package = t.extractfile(f"{driver}/.thimsy_package").read()
+        # Every entry of the zip (Azahar's unzipToInternalStorage), and setup's own note of the zip.
+        self.assertEqual(sorted(members), [f"{self.AZAHAR}/files", driver, f"{driver}/.thimsy_package",
+                                           f"{driver}/README.md", f"{driver}/libvulkan_malisx2.so",
+                                           f"{driver}/meta.json"])
+        self.assertEqual(json.loads(meta), systree.MALISX2_META)
+        self.assertEqual(package, b"malisx2-0.7.1.zip")
+        for name, m in members.items():
+            self.assertEqual((m.uid, m.gid, m.mode), (0, 0, 0o771 if m.isdir() else 0o660), name)
+        setup = self.setup_sh()
+        hook = setup[setup.index("post_azahar() {"):]
+        self.assertLess(setup.index("post_azahar() {"), setup.index('step "Starting configuration of the Thimsy system..."'))
+        self.assertIn("    [ -e /dev/mali0 ] || return 0\n", hook)
+        self.assertIn(self.AZAHAR_LINE + "post_azahar", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+        # A second run changes nothing.
+        before = util.manifest(self.system)
+        self.assertIn("left as it is", self.assertOk(self.run_mod("45-azahar")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_azahar_skips(self):
+        """No Azahar in the list, or no MaliSX2 zip, or the 1.2 base: nothing changes."""
+        for case in ("no azahar", "no zip", "1.2"):
+            with self.subTest(case):
+                if case == "1.2":
+                    self.build(False)
+                elif case == "no zip":
+                    self.azahar_system()
+                    os.remove(f"{self.system}/etc/malisx2-0.7.1.zip")
+                else:
+                    self.build(True)
+                before = util.manifest(self.system)
+                self.assertIn("skipping", self.assertOk(self.run_mod("45-azahar")).stdout)
+                self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_azahar_hook_in_first_boot_setup(self):
+        """GammaOS's real setup.sh: a new Azahar, or one still on the system driver, gets MaliSX2; a driver the
+        user picked, setup's mark, and a device without a Mali GPU stay as they are."""
+        if not setup_sandbox.available():
+            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.azahar_system()
+        self.assertOk(self.run_mod("45-azahar"))
+        text = self.hook_in_setup("# MaliSX2 as Azahar's Vulkan driver", "post_azahar")
+        self.assertEqual(text.count("[ -e /dev/mali0 ] || return 0\n"), 1)
+        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        pack = util.slurp(f"{self.system}/etc/azahar-malisx2.tar.gz")
+        driver = f"{self.AZAHAR}/files/gpu_driver"
+        mark = f"{self.AZAHAR}/files/.thimsy_gpu_driver"
+        listed = "sdcard/azahar/gpu_drivers/malisx2-0.7.1.zip"
+        cases = {
+            # name: (files before, Mali GPU, MaliSX2 set up)
+            "fresh": ({}, True, True),
+            "system driver": ({f"{self.AZAHAR}/files/config.txt": "x"}, True, True),
+            "user folder": ({"sdcard/azahar/config/config.ini": "[Renderer]\n"}, True, True),
+            "own driver": ({f"{driver}/meta.json": '{"name": "Turnip"}'}, True, False),
+            "marked": ({mark: "malisx2-0.7.1.zip\n"}, True, False),
+            "setup's unfinished": ({f"{driver}/.thimsy_package": "malisx2-0.7.1.zip"}, True, True),
+            "no mali": ({}, False, False),
+        }
+        for name, (before, mali, set_up) in cases.items():
+            with self.subTest(name):
+                box = setup_sandbox.Sandbox(self.path("azahar-" + name.replace(" ", "-").replace("'", "")), text)
+                box.apps([self.AZAHAR_LINE + "post_azahar"])
+                for rel, data in (("system/etc/azahar-malisx2.tar.gz", pack),
+                                  ("system/etc/malisx2-0.7.1.zip", util.slurp(f"{self.system}/etc/malisx2-0.7.1.zip"))):
+                    with open(os.path.join(box.root, rel), "wb") as f:
+                        f.write(data)
+                if mali:
+                    box._write("state/mali0", "")
+                if before:
+                    box.completed()
+                    box.installed("org.azahar_emu.azahar")
+                for rel, data in before.items():
+                    box._write(rel, data)
+                result = box.run(umask=0o077)
+                self.assertEqual(result.returncode, 0, result.output + result.log)
+                got = os.path.join(box.root, driver)
+                if set_up:
+                    self.assertIn("Setting up the MaliSX2 driver in Azahar.", result.log)
+                    self.assertTrue(os.path.isfile(os.path.join(got, "libvulkan_malisx2.so")))
+                    self.assertEqual(util.slurp(os.path.join(box.root, mark), text=True), "malisx2-0.7.1.zip\n")
+                    self.assertIn("restorecon -R /data/data/org.azahar_emu.azahar/files", result.calls)
+                    self.assertTrue(os.path.isfile(os.path.join(box.root, listed)))
+                else:
+                    self.assertNotIn("Setting up the MaliSX2 driver in Azahar.", result.log)
+                    self.assertFalse(os.path.exists(os.path.join(got, "libvulkan_malisx2.so")))
+                    self.assertFalse(os.path.exists(os.path.join(box.root, listed)))
+                for rel, data in before.items():
+                    if name != "setup's unfinished":
+                        self.assertEqual(util.slurp(os.path.join(box.root, rel), text=True), data, rel)
+
     DOLPHIN = "data/data/org.dolphinemu.dolphinemu"
     DOLPHIN_DRIVER = f"{DOLPHIN}/files/GPUDrivers/Extracted"
     DOLPHIN_CONFIG = "sdcard/Android/data/org.dolphinemu.dolphinemu/files/Config"

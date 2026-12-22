@@ -1,13 +1,21 @@
-# Mesa with Panfrost for the Mali families (decision D11: GLES, no Vulkan on
-# Bifrost), packed by thimsy-gpu-pack as gpu-panfrost.erofs. Mesa's recipe
+# Mesa with Panfrost for the Mali families (decision D11: GLES for every
+# program), packed by thimsy-gpu-pack as gpu-panfrost.erofs. Mesa's recipe
 # builds host LLVM and Clang for Panfrost's precompiled shader library
 # (mesa_clc); no LLVM runs on the target (guess at the recipe's handling).
+# D11's amendment (CU-JOEY64-LINUX-9): Mesa's PanVK and the Khronos loader are
+# built for Joey64's parallel-RDP on RK3566. gpu_pack.py moves the driver and
+# its ICD file into the pack; the loader (libvulkan.so.1) stays in the tier
+# root. Nothing loads either unless a program asks for Vulkan, and PanVK
+# refuses Bifrost unless told otherwise, which only Joey64's joey64-run does,
+# on RK3566 only. PanVK uses the same host shader tools as Panfrost's GL
+# driver, so no target LLVM is added (checked at the first build).
 BR2_PACKAGE_MESA3D=y
 BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST=y
 BR2_PACKAGE_MESA3D_GBM=y
 BR2_PACKAGE_MESA3D_OPENGL_EGL=y
 BR2_PACKAGE_MESA3D_OPENGL_ES=y
-# BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST is not set
+BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y
+BR2_PACKAGE_VULKAN_LOADER=y
 # BR2_PACKAGE_MESA3D_LLVM is not set
 BR2_PACKAGE_LIBDRM=y
 BR2_PACKAGE_THIMSY_GPU_PACK=y

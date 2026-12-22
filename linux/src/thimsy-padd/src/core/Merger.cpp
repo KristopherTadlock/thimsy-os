@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/Merger.h"
 
+#include "core/TriggerGate.h"
+
 #include <linux/input.h>
 
 #include <algorithm>
@@ -196,7 +198,21 @@ Merger::Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>
         axes[a.first] = x;
     }
     xform_.setDevice(layout_.padKeys, axes, android::bmap::PadCodes::Standard);
+    // The trigger gate over the output axes. hasKey is false on purpose: BTN_TL2/BTN_TR2 in
+    // the layout (merge room declares them) is not driven by a trigger axis, so the synthetic
+    // key is what fires the L2/R2 hotkeys from one; physicalKeys() unions it with a real key.
+    gate_.reset(new TriggerGate());
+    TriggerSide sides[2];
+    const uint16_t axisCode[2] = {ABS_Z, ABS_RZ};
+    const uint16_t keyCode[2] = {BTN_TL2, BTN_TR2};
+    for (int t = 0; t < 2; ++t) {
+        sides[t].present = layout_.padAbs.count(axisCode[t]) > 0;
+        sides[t].keyCode = keyCode[t];
+    }
+    gate_->configure(sides[0], sides[1]);
 }
+
+Merger::~Merger() = default;
 
 void Merger::rebuildAxisRoutes() {
     axisRoutes_.clear();
@@ -337,6 +353,9 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
 
 std::set<uint16_t> Merger::physicalKeys() const {
     std::set<uint16_t> keys;
+    for (int t = 0; t < 2; ++t) {
+        if (gate_->syntheticDown(t)) keys.insert(gate_->keyCode(t));
+    }
     for (const Input& in : held_) {
         if (adopted_.count(in)) continue;  // held when its pad came: no press the hook hears
         for (const Target& t : routesOf(in)) {
@@ -398,10 +417,48 @@ void Merger::emitTo(const std::vector<int32_t>& target, const std::vector<int>* 
     if (tap && (padChanged || keysChanged)) out->push_back({Dev::Tap, EV_SYN, SYN_REPORT, 0});
 }
 
+void Merger::gateUpdate(const std::vector<int32_t>& raw) {
+    const uint16_t axisCode[2] = {ABS_Z, ABS_RZ};
+    for (int t = 0; t < 2; ++t) {
+        if (!gate_->present(t)) continue;
+        auto it = slotIndex_.find({EV_ABS, axisCode[t]});
+        if (it == slotIndex_.end()) continue;
+        if (gateAdopt_[t]) {
+            gateAdopt_[t] = false;
+            gate_->adopt(t, raw[it->second]);
+        } else {
+            gate_->onAxis(t, raw[it->second], nullptr);
+        }
+    }
+}
+
+void Merger::gateApply(std::vector<int32_t>* target) const {
+    const uint16_t axisCode[2] = {ABS_Z, ABS_RZ};
+    for (int t = 0; t < 2; ++t) {
+        // The chord has it, or the hook keeps its L2/R2 key (the synthetic one or a real
+        // BTN_TL2/BTN_TR2) until let go: a chord press in the function button's own batch,
+        // or a Custom Button Action's rule. Either way the game reads it at rest.
+        if (!gate_->present(t)) continue;
+        if (!gate_->blocked(t) && !withheld_.count(gate_->keyCode(t))) continue;
+        auto it = slotIndex_.find({EV_ABS, axisCode[t]});
+        if (it != slotIndex_.end()) (*target)[it->second] = slots_[it->second].neutral;
+    }
+}
+
 void Merger::flush(std::vector<OutEvent>* out) {
-    noteEdges();
     std::vector<int> tags;
-    std::vector<int32_t> target = desired(&tags);
+    std::vector<int32_t> target;
+    if (gate_->present(0) || gate_->present(1)) {
+        // The gate reads the raw outputs and its synthetic keys join this batch's edges, so
+        // desired() runs again after noteEdges() for the withholding they brought.
+        gateUpdate(desired());
+        noteEdges();
+        target = desired(&tags);
+        gateApply(&target);
+    } else {
+        noteEdges();
+        target = desired(&tags);
+    }
     if (xform_.active() && !calibrating_) transform(&target, &tags);
     emitTo(target, &tags, intercept_, out);
 }
@@ -498,6 +555,15 @@ void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
         if (routed(in)) held_.insert(in);
     }
     for (const auto& a : abs) apply({source, EV_ABS, a.first, a.second, 0});
+    if (adopt && source == mergedSource()) {
+        // A trigger axis held as the pad attaches counts as held from before (flush's
+        // gateUpdate adopts it), where the merged pad is the one driving that output.
+        for (const Axis& a : axes_) {
+            if (a.map.source != source || !a.raw) continue;
+            if (a.map.to == ABS_Z) gateAdopt_[0] = true;
+            if (a.map.to == ABS_RZ) gateAdopt_[1] = true;
+        }
+    }
     if (adopt) {
         // The pad's place changed with these held (merge turned on, a reassignment made with this pad
         // in the External Controllers sub-section): the device it left let them go, and they are no press here, to the
@@ -615,10 +681,26 @@ void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed
 }
 
+void Merger::releaseHeld(std::vector<OutEvent>* out) {
+    emitTo(neutral(), nullptr, intercept_, out);  // all released, centred
+    suppressHeld();
+    flush(out);  // axes where they are, held buttons not pressed
+}
+
 void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
     if (on == swap_) return;
     swap_ = on;
     flush(out);
+}
+
+void Merger::setTriggerChord(bool on, std::vector<OutEvent>* out) {
+    if (on == gate_->chord()) return;
+    gate_->setChord(on, nullptr);
+    // A trigger whose L2/R2 key the hook keeps was not the game's as the chord began: the chord's.
+    for (int t = 0; on && t < 2; ++t) {
+        if (gate_->present(t) && withheld_.count(gate_->keyCode(t))) gate_->claim(t);
+    }
+    flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 
 void Merger::setXform(const android::padxform::Config& c, std::vector<OutEvent>* out) {

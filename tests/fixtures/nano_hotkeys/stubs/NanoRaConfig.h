@@ -7,6 +7,7 @@
 // folders are made as plain folders.
 #pragma once
 
+#include <stdio.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -56,10 +57,22 @@ inline std::vector<std::string> coreOptFiles(const std::vector<std::string>& con
     }
     return out;
 }
+// The two writers Nano's shader placement uses (owner54-6), as plain file calls: the folder made when its parent
+// is there; the file written when `may` says yes.
 inline int raMakeDirLike(const std::string& path) {
     struct stat st;
     if (stat(path.c_str(), &st) == 0) return S_ISDIR(st.st_mode) ? 0 : ENOTDIR;
     return mkdir(path.c_str(), 0771) == 0 ? 0 : errno;
+}
+inline int raReplaceFile(const std::string& path, const std::string& text,
+                         const std::function<bool(bool exists, const std::string& current)>& may) {
+    struct stat st;
+    const bool exists = lstat(path.c_str(), &st) == 0;
+    if (!may(exists, std::string())) return ECANCELED;
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return errno;
+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    return fclose(f) == 0 && ok ? 0 : EIO;
 }
 }  // namespace nanora
 }  // namespace android

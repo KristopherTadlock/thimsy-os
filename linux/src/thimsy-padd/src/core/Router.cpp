@@ -17,6 +17,7 @@
 #include "core/PadClass.h"
 #include "core/Xform.h"
 #include "thimsy/padd_protocol.h"
+#include "thimsy/pkg_list.h"
 
 namespace padd {
 
@@ -34,6 +35,7 @@ static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad i
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 
 void Router::emitPad(std::vector<OutEvent> evs) {
+    browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
 }
@@ -45,21 +47,38 @@ void Router::updateMouse() {
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
     }
     // A launch in front: the stage's pid, else the game's (followGame), as the hotkey router has it.
-    const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty();
+    const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
+                    !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on == mouse_.active()) return;
     std::vector<OutEvent> out;
-    if (on) host_->mouseDevice(true);
+    // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
+    if (on && !browser_.active()) host_->mouseDevice(true);
     mouse_.setActive(on, now_, &out);
     if (!out.empty()) host_->padEvents(out);
-    if (!on) host_->mouseDevice(false);
+    if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");
+}
+
+void Router::updateBrowser() {
+    // On while the browser is in front and Controller Bindings is on; steps aside under Nano's
+    // overlay/keyboard (the intercept lease). The mouse device is shared with Mouse Mode.
+    const bool on = padReady_ && browserInFront_ && chords_.config().bindings && !intercept_ &&
+                    !hot_.launch().empty();
+    if (on == browser_.active()) return;
+    std::vector<OutEvent> out;
+    if (on && !mouse_.active()) host_->mouseDevice(true);
+    browser_.setActive(on, now_, &out);
+    if (!out.empty()) host_->padEvents(out);
+    if (!on && !mouse_.active()) host_->mouseDevice(false);
+    host_->route(on ? "browser mode on" : "browser mode off");
+    if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
 }
 
 KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s) on player 1's pad, before anything takes the keys.
         if (controller == Chords::kBuiltIn) {
-            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty(), now_);
+            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty() && !browserInFront_, now_);
         }
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
@@ -84,9 +103,11 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(hookFor(Chords::kBuiltIn));
+    { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
     // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
     // has no right stick.
     mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
+    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0, browserLowMemory_);
     return merger_->layout();
 }
 
@@ -303,6 +324,7 @@ void Router::startMirror(int id, int player) {
     p.core->setSwap(storeSwap(), &none);
     p.core->setIntercept(intercept_, &none);
     p.core->setXform(xformConfigFrom([this](const std::string& k) { return host_->get(k); }), &none);
+    p.core->setTriggerChord(triggerChord_, &none);  // before the adopting sync below
     // What the pad holds now: a button held as it came here (from Thimsy Gamepad, an old number, or
     // the row pressed on this pad) is no press on its new mirror (adopt).
     std::set<uint16_t> keys;
@@ -480,6 +502,9 @@ void Router::applySettings(int64_t nowNs) {
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
+    browser_.setConfig(mouseConfigFrom(get));
+    browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
+    browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
     if (bindings_ && !chords_.config().bindings && mouseWanted_) {
         mouseWanted_ = false;
@@ -527,6 +552,7 @@ void Router::tick(int64_t nowNs) {
     {
         std::vector<OutEvent> out;
         mouse_.tick(nowNs, &out);  // the pointer's step (Dev::Mouse only)
+        browser_.tick(nowNs, &out);
         if (!out.empty()) host_->padEvents(out);
     }
     checkGoHome();
@@ -556,7 +582,7 @@ bool Router::twoFingerTap(int64_t nowNs) {
 int64_t Router::nextDeadlineNs() const {
     int64_t next = -1;
     for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), buttons_.nextDeadlineNs(), goHomeCheckAt_,
-                       mouse_.nextDeadlineNs()}) {
+                       mouse_.nextDeadlineNs(), browser_.nextDeadlineNs()}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
     for (const PadTap& t : padTaps_) {
@@ -573,6 +599,17 @@ void Router::goHome(bool quitSent) {
     s.gameRunning = chords_.gameRunning();
     s.overlay = chords_.config().overlay;
     s.quitSent = quitSent;
+    // Keep Running in Background (parity item 19): a kept package goes home without its quit, as
+    // Android's nanoBackHoldKeeps, and the overlay parks it (overlayGoHomeStep). Only where the image
+    // keeps apps (the session's kKeepRunningKey), for a package on the list (its continuations too)
+    // that is not RetroArch or the DS player, and with a Nano menu to park it: without the overlay
+    // nothing could, so the quit is what brings Nano back.
+    if (s.overlay) {
+        const std::string pkg = host_->get(pp::kGamePackageKey);
+        const thimsy::PkgListGet get = [this](const std::string& k) { return host_->get(k); };
+        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !thimsy::neverKept(pkg) &&
+                        thimsy::pkgListHas(get, pp::kKeepRunningPkgsKey, pkg);
+    }
     const backhold::Plan p = backhold::plan(s);
     if (p.raise) {
         // RAISE_NANO: the overlay up and holding the pad, then the request; the overlay closes every
@@ -642,6 +679,7 @@ void Router::setIntercept(bool on) {
         if (!out.empty()) host_->mirrorEvents(p.second.player, out);
     }
     chords_.setMenuShown(on);
+    propagateTriggerChord();  // the menu shown or hidden ends or resumes a trigger chord
     hot_.setHeld(on, asleep_, now_, &hotOut_);
     // The menu took the pad (a summon or a lease request, the Power-hold raise among them): a
     // key_hold key is let go, as Android lets one go whenever the Quick Menu opens (HOTKEYS.md "Held
@@ -670,6 +708,7 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
     std::string t = text;
     while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ' || t.back() == '\0')) t.pop_back();
     const size_t keyLen = std::strlen(pp::kTapKeyRequest);
+    const size_t actionLen = std::strlen(pp::kTapActionRequest);
     bool ok = true;
     if (t == pp::kTapLeaseOn) {
         leases_.insert(client);
@@ -684,6 +723,18 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
         ok = end && *end == 0 && code > 0 && code <= KEY_MAX && hot_.tapKey(static_cast<uint16_t>(code), now_, &hotOut_);
         host_->route(ok ? "tap asked for key " + std::to_string(code) + ", sent on Thimsy Keys"
                         : "key request refused: \"" + t + "\"");
+    } else if (t.size() > actionLen && t.compare(0, actionLen, pp::kTapActionRequest) == 0) {
+        // The Quick Menu's "<Emulator> Menu" row (parity item 21): the game's own menu action, run
+        // once the game can take keys (HotkeyRouter::runAfterThaw). Only "menu": an overlay never
+        // runs quit or a save through here.
+        const std::string action = t.substr(actionLen);
+        ok = action == "menu";
+        if (ok) {
+            host_->route("tap asked for the game's menu action");
+            hot_.runAfterThaw(action, now_, &hotOut_);
+        } else {
+            host_->route("action request refused: \"" + t + "\"");
+        }
     } else {
         ok = false;
     }
@@ -697,6 +748,21 @@ void Router::followGame() {
     const std::string gamePid = host_->get(pp::kGamePidKey);
     const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
+    if (launch != hot_.launch()) {
+        // Keep Running (parity item 19): a launch that goes away where the image keeps apps may be
+        // parked behind the home or another launch; the same launch back (its stage's pid again) was resumed, and the
+        // game gets every held key let go, the press that resumed it among them.
+        const std::string was = hot_.launch();
+        if (!was.empty() && host_->get(pp::kKeepRunningKey) == "1") {
+            goneLaunches_.push_back(was);
+            if (goneLaunches_.size() > kGoneLaunchesKept) goneLaunches_.erase(goneLaunches_.begin());
+        }
+        const auto back = std::find(goneLaunches_.begin(), goneLaunches_.end(), launch);
+        if (!launch.empty() && back != goneLaunches_.end()) {
+            goneLaunches_.erase(back);
+            releaseIntoGame();
+        }
+    }
     bool read = !launch.empty() && launch != hot_.launch();
     if (read) {
         profilesGame_ = gamePid;
@@ -727,6 +793,21 @@ void Router::followGame() {
                            : "dock wake off");
         dockWake_.setArmed(armed);
     }
+}
+
+void Router::releaseIntoGame() {
+    if (merger_) {
+        std::vector<OutEvent> out;
+        merger_->releaseHeld(&out);
+        if (!out.empty()) emitPad(out);
+    }
+    for (auto& p : pads_) {
+        if (!p.second.core) continue;
+        std::vector<OutEvent> out;
+        p.second.core->releaseHeld(&out);
+        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
+    }
+    host_->route("a parked launch is back: every held key let go into it");
 }
 
 void Router::flushHotkeys() {
@@ -772,6 +853,23 @@ std::string Router::padIdentity(int player) const {
     std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(n.vendor & 0xffff),
                   static_cast<unsigned>(n.product & 0xffff));
     return std::string(ids) + "::" + n.name;
+}
+
+void Router::propagateTriggerChord() {
+    const bool on = chords_.triggerChord();
+    if (on == triggerChord_) return;
+    triggerChord_ = on;
+    if (merger_) {
+        std::vector<OutEvent> out;
+        merger_->setTriggerChord(on, &out);
+        if (!out.empty()) emitPad(out);
+    }
+    for (auto& p : pads_) {
+        if (!p.second.core) continue;
+        std::vector<OutEvent> out;
+        p.second.core->setTriggerChord(on, &out);
+        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
+    }
 }
 
 void Router::runActions() {
@@ -855,11 +953,13 @@ void Router::runActions() {
             }
         }
     }
+    propagateTriggerChord();
     runButtonActions();
     flushHotkeys();
     // Start+Select LED: only a change is written, and nothing while the setting is off.
     std::string startSelect;
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
+    updateBrowser();
     updateMouse();
     host_->deadline(nextDeadlineNs());
 }

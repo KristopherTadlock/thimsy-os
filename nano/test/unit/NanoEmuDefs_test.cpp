@@ -189,6 +189,10 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     // A bios target of a slot the installer does not know.
     EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
       "bios": [{"slot": "dolphin", "dir": "/storage/x"}]})"));
+    // Joey64's 64DD IPL slot (CU-JOEY64-LINUX-6) is one the installer knows.
+    std::string joey = kPpsspp;
+    joey.replace(joey.find("\"ppsspp_font\""), std::string("\"ppsspp_font\"").size(), "\"joey64\"");
+    EXPECT_EQ("(accepted)", refusal(joey));
     // The good ones still pass.
     EXPECT_EQ("(accepted)", refusal(kPpsspp));
     EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
@@ -445,4 +449,37 @@ TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
     EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
     EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
     EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
+}
+
+// CU-BROWSER: "browser": true (kind app only) and {url} as a whole argv item, filled with the page
+// as one argument or dropped when the launch has none.
+TEST(NanoEmuDefs, BrowserDefinitionAndUrlPlaceholder) {
+    const char* kCog = R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
+        "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"]}]}})";
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kCog, defs::Origin::Image, &d, &error)) << error;
+    EXPECT_TRUE(d.browser);
+    std::vector<std::string> argv;
+    ASSERT_TRUE(defs::argvFor(d.launch[0], {{"url", "https://example.com/a b"}}, &argv, &error)) << error;
+    EXPECT_EQ(argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start", "https://example.com/a b"}));
+    ASSERT_TRUE(defs::argvFor(d.launch[0], {}, &argv, &error)) << error;
+    EXPECT_EQ(argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start"}));   // dropped, not empty
+    EXPECT_FALSE(defs::knownPlaceholder("url"));
+
+    auto variant = [](const std::string& kind, const std::string& browser, const std::string& argvJson,
+                      const std::string& envJson = "{}") {
+        return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": )") + kind +
+               R"(, "browser": )" + browser + R"(, "systems": ["nes"], "launch": {"linux": [{"id": "a", "argv": )" +
+               argvJson + R"(, "env": )" + envJson + "}]}}";
+    };
+    // {url} only in a browser app definition, as a whole item, never in env.
+    EXPECT_EQ("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "{url}"])")));
+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "false", R"(["/usr/bin/x", "{url}"])")));
+    EXPECT_NE("(accepted)", refusal(variant(R"("standalone")", "true", R"(["/usr/bin/x", "{url}"])")));
+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "--url={url}"])")));
+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "{url}/y"])")));
+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x"])", R"({"U": "{url}"})")));
+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", R"("yes")", R"(["/usr/bin/x"])")));
+    EXPECT_EQ("(accepted)", refusal(variant(R"("app")", "false", R"(["/usr/bin/x"])")));
 }

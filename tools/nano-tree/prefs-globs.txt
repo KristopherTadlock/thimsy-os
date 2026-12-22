@@ -2,8 +2,6 @@
 # A glob takes in any new key under it, so test_prefs.py fails when this set changes: check the new key's
 # class (give it its own row if the glob's class is wrong for it), then
 #   python3 tools/nano-tree/tests/test_prefs.py --update-globs
-persist.gammaos.bfi.* persist.gammaos.bfi.black_floor
-persist.gammaos.bfi.* persist.gammaos.bfi.enable
 persist.gammaos.bfi.* persist.gammaos.bfi.flip.auto_dip
 persist.gammaos.bfi.* persist.gammaos.bfi.flip.contrast
 persist.gammaos.bfi.* persist.gammaos.bfi.flip.contrast.enable
@@ -18,7 +16,6 @@ persist.gammaos.bfi.* persist.gammaos.bfi.flip.rgb.r
 persist.gammaos.bfi.* persist.gammaos.bfi.flip.sat
 persist.gammaos.bfi.* persist.gammaos.bfi.flip.use_auto
 persist.gammaos.bfi.* persist.gammaos.bfi.flip.zero_eps
-persist.gammaos.bfi.* persist.gammaos.bfi.mode
 persist.gammaos.bfi.* persist.gammaos.bfi.pattern
 persist.gammaos.bfi.* persist.gammaos.bfi.polarity_period_ms
 persist.gammaos.bfi.* persist.gammaos.bfi.preset

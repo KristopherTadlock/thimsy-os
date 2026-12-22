@@ -769,12 +769,18 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             case SLOT_AZAHAR: { std::string prefs, uri; appPrefsRead(P(appdef::kAzaharPrefs), &prefs, R); const std::string a = azaharDir(prefs, &uri); if (!a.empty()) b = at(a); break; }
             case SLOT_HAKUX: b = P(kHakuxConsole); break;
             case SLOT_HAKUX_C: b = P(kHakuxC); break;
-            case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
+            case SLOT_SEEDLESSDS: {
+                // Linux: its definition's system folder (parity-17); Android: the app's own.
+                if (!(b = fixedDir("seedlessds")).empty()) break;
+                b = P(kSeedlessSys);
+                break;
+            }
             case SLOT_YABA2: {
                 if (!(b = fixedDir("yabasanshiro2")).empty()) break;
                 b = P(kYaba2Files); break;
             }
             case SLOT_MAME4DROID: b = P(kMame4droidRoms); break;
+            case SLOT_JOEY64: b = fixedDir(slotLayoutName(SLOT_JOEY64)); break;   // the layout's only (SLOTF_LAYOUT_ONLY)
             default: break;
         }
         while (b.size() > 1 && b.back() == '/') b.pop_back();
@@ -830,6 +836,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 pups.push_back(mi);
                 continue;
             }
+            // A layout-only slot (Joey64's) where the platform fixes no folder: skipped, not reported as an
+            // emulator that is missing or has no folder yet (CU-JOEY64-LINUX-6). Android's Joey64 asks for its
+            // 64DD IPL itself, so a manifest install there neither names it nor keeps its reinstall marker.
+            if ((s.flags & SLOTF_LAYOUT_ONLY) && fixedDir(slotLayoutName(s.kind)).empty()) continue;
             if (!isInstalled(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
             const std::string b = base(s.kind);
             if (b.empty()) { noFolder.insert(slotAppName(s.kind)); continue; }

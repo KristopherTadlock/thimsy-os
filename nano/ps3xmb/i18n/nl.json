@@ -3594,6 +3594,7 @@
  "Key map profile %s": "Toetsenprofiel %s",
  "Macros not shown": "Macro's niet getoond",
  "Joey64's controls file could not be read": "Het besturingsbestand van Joey64 kon niet worden gelezen",
+ "%s's settings file could not be read": "Het instellingenbestand van %s kon niet worden gelezen",
  "Mapping read from DraStic profile 1 (assumed)": "Toewijzing gelezen uit DraStic-profiel 1 (aangenomen)",
  "Mapping: %s": "Toewijzing: %s",
  "No reader for %s": "Instellingen van %s niet leesbaar",
@@ -4117,5 +4118,12 @@
  "Nunchuk tilt back": "Nunchuk kantelen (achteruit)",
  "Nunchuk tilt left": "Nunchuk kantelen (links)",
  "Nunchuk tilt right": "Nunchuk kantelen (rechts)",
- "It is still running.": "Het draait nog."
+ "It is still running.": "Het draait nog.",
+ "Set an SSH password for root": "Stel een SSH-wachtwoord in voor root",
+ "The password was not set; debugging stays off": "Het wachtwoord is niet ingesteld; foutopsporing blijft uit",
+ "Setting the password...": "Wachtwoord instellen...",
+ "File transfer restarts: the copy in progress stops": "Bestandsoverdracht start opnieuw: de lopende kopie stopt",
+ "Log in over SSH with the password or key you set, through the USB cable.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via de USB-kabel.",
+ "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat.",
+ "%s Menu": "%s-menu"
 }

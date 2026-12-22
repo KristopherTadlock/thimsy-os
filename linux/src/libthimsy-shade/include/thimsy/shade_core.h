@@ -34,7 +34,8 @@ extern "C" {
  * persist.* keys are sorted key=value lines of one file, with \\, \n and \r escapes; sys.* keys are
  * one file per key under the run folder, holding the raw value. Only the keys a global shader needs
  * are kept (ts_store_key_kept): persist.props also holds the user's scraper account, and no line of
- * it outside the shader keys is ever copied. */
+ * it outside the shader keys (and the three Black Frame Insertion keys the plane hook reads) is ever
+ * copied. */
 #define TS_STORE_MAX 160
 #define TS_STORE_KEY_MAX 128
 #define TS_STORE_VALUE_MAX 512
@@ -50,7 +51,9 @@ typedef struct {
     int dropped; /* kept keys that did not fit (TS_STORE_MAX) or were too long */
 } ts_store;
 
-/* persist.gammaos.shader.*, sys.thimsy.shader.*, sys.gammaos.nano.launch_app and .app_launched. */
+/* persist.gammaos.shader.*, sys.thimsy.shader.*, sys.gammaos.nano.launch_app and .app_launched, and
+ * persist.gammaos.bfi.enable, .mode and .black_floor (Black Frame Insertion, parity item 15: read by
+ * libthimsy-plane's hook). */
 int ts_store_key_kept(const char* key);
 
 void ts_store_clear(ts_store* st);

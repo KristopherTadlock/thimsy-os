@@ -29,6 +29,7 @@
 #include "core/fbtable.h"
 #include "core/menu.h"
 #include "core/menu_plane.h"
+#include "core/bfi.h"
 #include "core/menu_proto.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
@@ -50,6 +51,7 @@ typedef struct {
                                       const uint32_t[4], const uint64_t[4], uint32_t*, uint32_t);
     int (*drmModeRmFB)(int, uint32_t);
     int (*drmModeCloseFB)(int, uint32_t);
+    int (*drmHandleEvent)(int, drmEventContextPtr);
     struct gbm_device* (*gbm_create_device)(int);
     void (*gbm_device_destroy)(struct gbm_device*);
     EGLBoolean (*eglSwapBuffers)(EGLDisplay, EGLSurface);
@@ -87,6 +89,29 @@ drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
  * game the atomic cap (CU-DUAL-PANEL-9). drmSetClientCap's return; -1 with ENOSYS when missing. */
 int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value);
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
+
+/* ---- Keep Running's re-target (retarget.c, core/retarget.h; DECISIONS KEEPRUN-3) ---------------- */
+
+/* 1 once a re-target happened: the game's old ids are mapped. */
+int tp_retarget_active(void);
+/* The game's framebuffer and mode-blob ids on its new lease (the ids themselves before a re-target). */
+uint32_t tp_retarget_fb(uint32_t id);
+uint64_t tp_retarget_blob(uint64_t id);
+/* The id to hand the game for a framebuffer or a mode blob it just made: the kernel's own, but for a
+ * number the game still holds for an object from before a re-target (tp_idmap_give). */
+uint32_t tp_retarget_give_fb(uint32_t real);
+uint32_t tp_retarget_give_blob(uint32_t real);
+/* The game removes the framebuffer it calls id: the kernel's id, and the map forgets it. */
+uint32_t tp_retarget_take_fb(uint32_t id);
+/* A mode blob the game made, as the kernel got it, by the id the game has: made again at a re-target. */
+void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* 1 for a kept game on its display lease (THIMSY_DRM_LEASE_FD and THIMSY_STAGE_SOCK), whose lease can go
+ * while it is parked. Read once. */
+int tp_retarget_possible(void);
+/* The game's KMS call on fd failed with err. For a kept game (THIMSY_DRM_LEASE_FD and
+ * THIMSY_STAGE_SOCK set) whose lease is gone, fetches the new one from the stage and moves the game
+ * onto it; 1 when the call should be made again. Takes tp_g.lock (recursive). Never per frame. */
+int tp_retarget(int fd, int err);
 
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
 void* tp_interposer_for(const char* name);
@@ -168,6 +193,48 @@ typedef struct {
     uint64_t value;
 } tp_req_prop;
 
+/* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
+ * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
+ * request sets itself (bit i of req_rect: property i of plane_rect), and whether it sets a fence
+ * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held). */
+typedef struct {
+    uint32_t plane, fb_prop, game_fb;
+    uint32_t mode_crtc, mode_prop;
+    uint64_t mode_blob;
+    uint32_t req_rect_plane;
+    unsigned req_rect;
+    int fence;
+} tp_atomic_scan;
+
+/* A game flip Black Frame Insertion holds for its next content refresh (bfi_kms.c). */
+typedef struct {
+    int kind;                /* 0 none, 1 a legacy page flip, 2 an atomic commit */
+    int fd;
+    uint32_t crtc_id;
+    uint32_t fb_id;          /* the game's framebuffer (an atomic commit's primary FB_ID) */
+    uint32_t flags;          /* as the game asked, less ASYNC, and less EVENT when its event is synthetic */
+    void* user_data;
+    int own_event;           /* the commit that shows it carries the game's own event */
+    int tries;               /* refused content commits so far */
+    uint64_t frame_id;       /* the cadence's id (core/bfi.h) */
+    drmModeAtomicReqPtr req; /* an atomic commit: the hook's copy of the game's request */
+    tp_atomic_scan scan;
+} tp_bfi_frame;
+
+/* A page-flip event BFI owes the game: synthetic ones are delivered by the interposed
+ * drmHandleEvent at the first vblank after after_ns; real ones ride on the hook's next commit. */
+typedef struct {
+    void* user_data;
+    int fd;
+    uint32_t crtc_id;
+    int64_t after_ns;
+    uint32_t queued_vbl; /* tp_g.bfi_vbl_count when queued: one left untaken for long is stale */
+    int real;
+    int tries;           /* a real one: commits that were to carry it and were refused */
+} tp_bfi_event;
+
+#define TP_BFI_EVENTS 32
+
 typedef struct {
     pthread_mutex_t lock;
     int forked; /* in a child after fork: everything passes through */
@@ -211,6 +278,14 @@ typedef struct {
     /* The turned copy (ORIENT D4c, core/turn.h; shade_pass.c). turn_deg is read once, before the
      * game's first query (tp_turn_init); the rest lives in the frame context. */
     int turn_deg;               /* 0 off; 90, 180 or 270: the hook turns the game's frames */
+    int live_turn_delta;        /* parity item 20: the live turn beyond turn_deg, clockwise as
+                                   turn_deg is (the overlay's `turn <delta>` converted from the
+                                   session's counter-clockwise value, or Thimsy's SDL's
+                                   thimsy_plane_turn_copy); while it is not 0 the copy runs and
+                                   fits the turned frame into the panel. Guarded by lock */
+    int live_rotation;          /* parity item 20: the overlay's `rotation <deg>` for Thimsy's SDL,
+                                   as the session's THIMSY_PANEL_ROTATION value (counter-clockwise);
+                                   -1 for none yet. Atomic: SDL reads it at its swap */
     int turn_failed;            /* the copy failed: the game's frames pass through, sideways (logged) */
     tp_scanout turn_ring[TP_RING];
     int turn_ring_count, turn_ring_next;
@@ -268,6 +343,42 @@ typedef struct {
     int thread_started;
     int wake_fd; /* eventfd: wakes the thread for a compile request, an attach or a summon */
 
+    /* Black Frame Insertion (parity item 15; shell/bfi_kms.c), tp_g.lock held unless said. */
+    tp_bfi bfi;                   /* the cadence (core/bfi.h) */
+    tp_bfi_settings bfi_settings; /* the three keys as the frame path last took them */
+    int bfi_started;              /* BFI held a frame this launch: the thread keeps up with it */
+    int bfi_active;               /* the last answer of refresh_locked */
+    int bfi_kind;                 /* the game's flips: 1 legacy, 2 atomic */
+    uint32_t bfi_crtc;            /* the CRTC BFI runs on, with what was read of it */
+    int bfi_crtc_index;
+    uint32_t bfi_mode_w, bfi_mode_h;
+    int64_t bfi_refresh_ns;
+    uint32_t bfi_plane, bfi_fb_prop; /* an atomic game's primary plane and its FB_ID property */
+    int bfi_black_on;             /* the CRTC shows black (layer: the black buffer; ctm, gamma: the colour) */
+    int bfi_black_mode;           /* the mode the black on screen was made in */
+    int bfi_restore_tries;
+    int bfi_vbl_failed;           /* drmWaitVBlank failed: the thread ticks by the clock */
+    int64_t bfi_tick_ns;          /* by the clock: when the next tick is due */
+    int64_t bfi_vbl_ns;           /* the last vblank seen (the thread's wait, or a wake-up event) */
+    unsigned bfi_vbl_seq;
+    uint32_t bfi_vbl_count;
+    int64_t bfi_last_flip_ns;     /* the game's last held flip, for its frame period */
+    int bfi_handle_seen;          /* the game calls drmHandleEvent: its events can be synthetic */
+    int bfi_fallback_hold;        /* an event went untaken: held frames keep their own events */
+    int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl;
+    uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_format;
+    double bfi_black_floor_made;
+    uint32_t bfi_black_blob;      /* ctm or gamma: the black CTM or GAMMA_LUT blob, kept */
+    int bfi_black_blob_mode;
+    double bfi_black_blob_floor;
+    uint32_t bfi_props_crtc;      /* the CRTC whose colour properties were read */
+    uint32_t bfi_ctm_prop, bfi_gamma_prop;
+    uint64_t bfi_gamma_size;
+    tp_bfi_event bfi_events[TP_BFI_EVENTS];
+    int bfi_event_count;          /* also read without the lock (atomic): drmHandleEvent's fast check */
+    tp_bfi_frame bfi_pending;
+    int bfi_copy;                 /* BFI shows a held frame: shade_for copies it when nothing else does */
+
     /* The menu plane (overlay.md 2A.3 to 2A.6). */
     int attached;           /* the game showed its fd and CRTC: the thread connects to the overlay */
     uint32_t last_shown_fb; /* what the game's last commit put on its plane (a shaded copy or its own) */
@@ -310,8 +421,18 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface);
  * sideways from then on). It also sets the plane's rectangle for atomic games (rect_rewrite).
  * tp_turn_refused_locked: the kernel refused a turned buffer; the turn stops for this game. */
 void tp_turn_init(void);
+/* Whether the copy runs for this frame (tp_g.lock held): a launch turn, or a live one (parity item
+ * 20), even when the two add up to a whole turn: a hook port's frame is at the swapped mode, so it
+ * is still fitted into the panel's. */
+static inline int tp_turn_active(void) { return tp_g.turn_deg != 0 || tp_g.live_turn_delta != 0; }
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
 void tp_turn_refused_locked(const char* what);
+/* Black Frame Insertion's copy (tp_g.lock held): fb_id drawn unturned into one of the turn's scanout
+ * buffers, whose id it returns; 0 to show fb_id itself (a turned game, whose frame is a copy already,
+ * or the copy failed: logged once). A frame BFI shows is a copy, never the game's own buffer: the
+ * game is told its frame was shown at the vblank where it would have been without BFI, and reuses
+ * the buffer before it then, maybe while BFI still shows that one. */
+uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id);
 
 /* Frees the context, the chains, the imports and the scanout buffers (tp_g.lock held). */
 void tp_shade_free_locked(void);
@@ -347,6 +468,18 @@ void tp_shade_mode_changed_locked(void);
  * fb_id (the game's framebuffer, or a shaded or turned copy) into an n x n picture, one nearest texel
  * a pixel, and reads it into out (n * n * 4 bytes, R, G, B, A). 1 when out holds it. */
 int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out);
+
+/* The Screenshot tile's capture (parity-09, shot.c), tp_g.lock held, on the hook's thread, never
+ * in the game's flip: what the panel shows, upright -- the panel's mode, black around the plane's
+ * rectangle, which holds the shaded or turned copy when there is one, else the game's last
+ * framebuffer (core/turn.h's tp_turn_shot_*). tp_shade_shot_size_locked names its size (the mode's,
+ * swapped when the panel is turned; the buffer's own while the mode cannot be read); the capture
+ * draws it into a full-size target in the frame context (freed right after), turned upright by
+ * the inverse of the panel's turn when the source is the turned copy, and reads it back into out
+ * (h rows of stride bytes, RGBA8888). 1 when out holds it; 0 with *why "no-frame" (nothing shown
+ * yet, or its size changed) or "no-context". fd is the card's. */
+int tp_shade_shot_size_locked(int fd, uint32_t* w, uint32_t* h, const char** why);
+int tp_shade_shot_locked(int fd, uint8_t* out, uint32_t w, uint32_t h, uint32_t stride, const char** why);
 
 /* The watch thread compiles bundle dir in the compile context and publishes it as pending. */
 void tp_shade_compile_on_thread(const char* dir);
@@ -416,6 +549,12 @@ int tp_sample_active_locked(void);
 int64_t tp_sample_due_locked(void);
 /* Takes a sample if one is due. */
 void tp_sample_run_locked(int64_t now);
+
+/* ---- The Screenshot tile (shot.c; parity-09) ---------------------------------------------------- */
+
+/* tp_g.lock held, on the hook's thread: the overlay's `shot <n>`; answers `shot <n> ...` with a
+ * sealed memfd, or `shot <n> fail <why>`. */
+void tp_shot_on_message_locked(const tp_msg* m);
 
 /* ---- The links' transport (seqpacket.c) ------------------------------------------------------- */
 
@@ -560,5 +699,62 @@ void tp_menu_quad_drop_locked(int idx);
 
 /* The game's display or contexts are going: forget every import and cached GL name. */
 void tp_menu_quad_forget_locked(void);
+
+
+/* ---- Black Frame Insertion (shell/bfi_kms.c; parity item 15) ---------------------------------- */
+
+/* tp_bfi_thread_locked's answer when the thread is to wait for the next vblank before its next
+ * tick. */
+#define TP_BFI_WAIT_VBLANK ((int64_t)-1)
+
+/* 1 while persist.gammaos.bfi.enable is on, and after it is turned off until the thread has nothing
+ * left to send or take away (atomic; the interposers' fast check while it is off). */
+int tp_bfi_on_fast(void);
+/* 1 while BFI has page-flip events queued for the game (atomic). */
+int tp_bfi_events_fast(void);
+/* The watch thread read the store: the three keys, published for the frame path. */
+void tp_bfi_publish_settings(const ts_store* store);
+/* 1 while BFI runs: enabled, the hook's thread up, no menu, not stacked, not disabled. */
+int tp_bfi_active_locked(void);
+/* The interposers, tp_g.lock held, BFI on: 1 when the game's frame is held for a content refresh
+ * (the call returns 0 to the game at once), or, while BFI stops, for the thread's next tick; 0 to go
+ * on as without BFI. An atomic hold copies req. */
+int tp_bfi_hold_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data);
+int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data,
+                              const tp_atomic_scan* scan);
+/* After a held blocking atomic commit, without the lock: waits one vblank, as the commit would. */
+void tp_bfi_wait_after_hold(int fd);
+/* A game frame went through without being held while BFI is on (modeset: it set a mode). */
+void tp_bfi_passed_locked(int modeset);
+/* The game removed a framebuffer: a held frame on it is dropped (its event still sent). */
+void tp_bfi_fb_removed_locked(uint32_t fb_id);
+/* The hook's thread, without the lock: waits for the next vblank on BFI's CRTC. Returns its time
+ * (monotonic ns) with *seq, or -1 when the wait failed. */
+int64_t tp_bfi_wait_vblank_unlocked(unsigned* seq);
+/* The hook's thread, tp_g.lock held, each wake-up: vbl_ns is the vblank just waited for (0 none,
+ * -1 the wait failed). Commits the refresh BFI decides; returns TP_BFI_WAIT_VBLANK, a time (ns) for
+ * the next tick, or 0 when BFI needs nothing (no thread wake). */
+int64_t tp_bfi_thread_locked(int64_t now_ns, int64_t vbl_ns, unsigned vbl_seq);
+/* The game's device is going: everything BFI made on it is freed, a held frame dropped. */
+void tp_bfi_teardown_locked(void);
+/* The drmHandleEvent interposer's work while BFI is on or has events queued. */
+int tp_bfi_handle_event(int fd, drmEventContextPtr evctx);
+
+/* interpose.c's frame paths, shared with the frames BFI holds (tp_g.lock held): a legacy flip and
+ * an atomic commit from the hold on. */
+int tp_flip_game_frame_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data);
+int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data,
+                              const tp_atomic_scan* scan);
+/* Adds the colour file's CTM and GAMMA_LUT for crtc to req (0, the identity, for a property the
+ * file does not set), from a plan kept until the file changes. 0 when added. */
+int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc);
+void tp_colour_bfi_forget_locked(void);
+/* With tp_g.lock held: the hook's own state on the game's CRTC goes with its device or its lease (Refresh
+ * Rate Lock's blob, the colour's, the fd still open), and after a re-target lit the screen, the colour
+ * file's colour on the new lease (interpose.c). */
+void tp_display_forget_locked(void);
+void tp_display_lit_locked(int fd, uint32_t crtc);
+/* 1 while Dual-Stack Display's stacked view is on (no BFI then). */
+int tp_stack_active_locked(void);
 
 #endif /* THIMSY_PLANE_HOOK_H */

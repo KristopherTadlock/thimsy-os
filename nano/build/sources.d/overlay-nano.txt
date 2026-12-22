@@ -5,3 +5,4 @@
 platform/linux/display/DisplayOverlayPlane.cpp
 platform/linux/display/OverlayRgbFollow.cpp
 platform/linux/display/OverlayPlaneEgl.cpp
+platform/linux/Screenshot.cpp

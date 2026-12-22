@@ -61,6 +61,29 @@ void fk_flip_busy(uint32_t crtc_id, int count);
 /* SetCrtc refuses (EINVAL) a mode whose viewport at x, y runs off its framebuffer, as the kernel
  * does; off by default (older scenarios set a larger mode over the game's last buffers). */
 void fk_check_viewport(int on);
+/* Keep Running's revoked lease (DECISIONS KEEPRUN-3): while set, a page flip, SetCrtc or atomic
+ * commit on a descriptor that names the same open file as fd (fstat's device and inode) fails with
+ * ENOENT, as a lessee's call fails once its lease is revoked, and is logged "revoked <op>". A new
+ * file put at that descriptor's number works. fd -1 clears it; fk_reset does too. */
+void fk_revoke_file(int fd);
+
+/* The vblank clock: vblank n of a CRTC is n refresh periods after fk_reset. Its refresh is the
+ * mode's (vrefresh Hz) unless set here in millihertz (59960 for the ARC's panel). drmWaitVBlank
+ * sleeps to the vblank asked for and reports its time (CLOCK_MONOTONIC) and number, or with
+ * DRM_VBLANK_EVENT queues a vblank event; a page flip or atomic commit with DRM_MODE_PAGE_FLIP_EVENT
+ * queues its event for the next vblank. drmHandleEvent delivers the events that are due (sleeping
+ * until the earliest when none is), as libdrm's reads them. */
+void fk_crtc_refresh_mhz(uint32_t crtc_id, uint32_t mhz);
+/* While on, a non-blocking flip or commit on a CRTC whose last one has not landed (its vblank has
+ * not passed) is refused with EBUSY and logged `busy crtc=<id>`; a blocking one waits for it. */
+void fk_strict_flips(int on);
+int fk_events_queued(void);
+/* drmHandleEvent's work, under another name: a game that reads the DRM fd itself and never calls
+ * drmHandleEvent (the hook interposes that name only). evctx is a drmEventContextPtr. */
+int fk_read_events(int fd, void* evctx);
+/* DRM_IOCTL_MODE_MAP_DUMB gives handle h the offset h * FK_DUMB_MAP_STRIDE: a test that uses a memfd
+ * as the game's fd reads what was written into a dumb buffer there. */
+#define FK_DUMB_MAP_STRIDE (8ull << 20)
 
 /* The log since the last clear: one line per call, "op args...\n". */
 const char* fk_log(void);
@@ -101,6 +124,7 @@ int fk_blobs_live(void); /* blobs made by drmModeCreatePropertyBlob and not dest
 #define FK_PROP_GAMMA_LUT_SIZE 302u
 #define FK_PROP_MODE_ID 303u
 #define FK_PROP_ACTIVE 304u
+#define FK_PROP_OUT_FENCE_PTR 305u /* a CRTC's: the kernel writes the out-fence fd at the pointer */
 #define FK_PROP_FB_ID 1u   /* a plane's */
 #define FK_PROP_CRTC_ID 2u /* a plane's */
 

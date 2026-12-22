@@ -34,6 +34,10 @@
 //     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
 //     game pid set (the stage clears drawn between games), in front when a game pid is set for the
 //     definition the switch started.
+//     A kept app (GamePause::parks, its package on Keep Running's list) is not closed at all, as
+//     Android leaves it running: start with parkOld hands the next launch to the session first
+//     (`next:park`), then has the stage park the old app; the session starts the next one instead
+//     of the home. The stage ends this overlay with the park.
 //   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
 //     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
 //     and records each call; startedDrawn and startedInFront answer as the firmware's, from the
@@ -58,7 +62,9 @@ enum class Closed {
 };
 
 Closed closeForSwitch(std::string* why);
-bool start(const std::string& pkg, const std::string& amCmd, std::string* why);
+// parkOld (Linux only; Keep Running, KEEPRUN): the app under the overlay stays, so closeForSwitch was
+// not called: the platform parks it and starts `pkg` over it. False: nothing was started or parked.
+bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool parkOld = false);
 void giveUp(const std::string& pkg);
 
 // The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's

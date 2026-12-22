@@ -15,6 +15,12 @@
 //     xpad pads alike; 306 <-> 307 on an Xbox One S pad's first Bluetooth firmware, whose 308 is LB);
 //   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event (of its family);
 //   - the hotkey layer's withholding (KeyHook, as Merger's);
+//   - analog triggers in a hotkey chord (core/TriggerGate.h): a trigger axis the chord took,
+//     or whose L2/R2 key (real or synthetic) the hook keeps, reads at rest for the game until
+//     let go, and a trigger with no key of its own (an xpad pad's
+//     ABS_Z/ABS_RZ) sends the hook a synthetic BTN_TL2/BTN_TR2 edge at half travel, so the
+//     L2/R2 hotkeys fire from it; the mirror still declares exactly the pad's inputs, so the
+//     synthetic key never reaches a game;
 //   - intercept: turning it on releases every held output and centres every axis in one batch,
 //     then the events go to the tap only; inputs held at either switch are suppressed until they
 //     are released (as Merger::setIntercept);
@@ -41,6 +47,7 @@
 #include "core/Calibrate.h"
 #include "core/Merger.h"
 #include "core/PadSpec.h"
+#include "core/TriggerGate.h"
 #include "core/Xform.h"
 
 namespace padd {
@@ -73,7 +80,12 @@ class Mirror {
 
     void setIntercept(bool on, std::vector<OutEvent>* out);
     bool intercept() const { return intercept_; }
+    // A parked game coming back (Keep Running): as Merger::releaseHeld.
+    void releaseHeld(std::vector<OutEvent>* out);
     void setSwap(bool on, std::vector<OutEvent>* out);
+    // A hotkey chord that takes the triggers started or ended (core/Chords.h's triggerChord,
+    // through the Router): a trigger axis it takes goes to rest, or comes back, in one batch.
+    void setTriggerChord(bool on, std::vector<OutEvent>* out);
     bool swap() const { return swap_; }
     void setKeyHook(KeyHook hook) { hook_ = std::move(hook); }
     // The pad settings (core/Xform.h's xformConfigFrom); a change shows at once, in one batch. Its
@@ -95,6 +107,14 @@ class Mirror {
     };
 
     void apply(const SourceEvent& ev);
+    // Which trigger a pad axis is (0 left, 1 right), -1 for none: ABS_Z/ABS_BRAKE left,
+    // ABS_RZ/ABS_GAS right, where isTriggerOf calls it a trigger.
+    int triggerSideOf(uint16_t code) const;
+    // The game reads trigger t at rest: the chord has it (the gate's block), or the hook keeps
+    // its L2/R2 key, real or synthetic, until that key is let go.
+    bool triggerHeldBack(int t) const;
+    // A trigger axis's new raw value: the gate reads the greater of the side's axes.
+    void triggerMoved(int t, uint16_t code, int32_t raw, bool adopt);
     std::vector<int32_t> neutral() const;
     std::vector<int32_t> desired() const;
     void noteEdges();
@@ -124,6 +144,14 @@ class Mirror {
     std::set<uint16_t> withheld_;
     std::vector<int32_t> shownLive_;
     std::vector<int32_t> shownTap_;
+
+    TriggerGate gate_;
+    int triggerAxis_[2] = {-1, -1};  // each side's primary axis code, -1: the pad has none
+    int triggerAxis2_[2] = {-1, -1};  // its other trigger axis (ABS_BRAKE beside ABS_Z), -1: none
+    AxisRange triggerRange_[2];       // their ranges, for scaleTrigger's 0..255
+    AxisRange triggerRange2_[2];
+    int triggerValue_[2] = {0, 0};   // each axis's last scaled value; the gate reads the greater
+    int triggerValue2_[2] = {0, 0};
 
     XformStage xform_;
     int64_t nowNs_ = 0;  // the time of the last batch (SYN_REPORT), for the combo window

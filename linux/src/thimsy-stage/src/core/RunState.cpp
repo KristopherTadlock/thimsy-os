@@ -24,8 +24,8 @@ Acts RunState::add(Ms now, unsigned reason) {
     Acts out;
     const unsigned before = reasons_;
     reasons_ |= reason;
-    if ((reason & kReasonSleep) && !(before & kReasonSleep)) {
-        out.push_back(Act::log("run state: sleep, the game's cgroup is frozen"));
+    if ((reason & (kReasonSleep|kReasonPark)) && !(before & (kReasonSleep|kReasonPark))) {
+        out.push_back(Act::log((reason & kReasonPark) ? "run state: park, the game's cgroup is frozen" : "run state: sleep, the game's cgroup is frozen"));
         out.push_back(Act::cgroupFreeze(true));
         // A frozen RetroArch cannot answer: the question is asked again at the thaw.
         querying_ = false;
@@ -41,8 +41,8 @@ Acts RunState::remove(Ms now, unsigned reason) {
     Acts out;
     const unsigned before = reasons_;
     reasons_ &= ~reason;
-    if ((reason & kReasonSleep) && (before & kReasonSleep)) {
-        out.push_back(Act::log("run state: awake, the game's cgroup is thawed"));
+    if ((reason & (kReasonSleep|kReasonPark)) && (before & (kReasonSleep|kReasonPark)) && !(reasons_ & (kReasonSleep|kReasonPark))) {
+        out.push_back(Act::log("run state: thawed"));
         out.push_back(Act::cgroupFreeze(false));
     }
     if ((before & kHoldReasons) && !(reasons_ & kHoldReasons))
@@ -60,8 +60,8 @@ Acts RunState::dropHolds(bool thaw) {
     settled_ = false;
     querying_ = false;
     queryDeadline_ = kNever;
-    if (thaw && (reasons_ & kReasonSleep)) {
-        reasons_ &= ~kReasonSleep;
+    if (thaw && (reasons_ & (kReasonSleep|kReasonPark))) {
+        reasons_ &= ~(kReasonSleep|kReasonPark);
         out.push_back(Act::log("run state: thawed for the close"));
         out.push_back(Act::cgroupFreeze(false));
     }

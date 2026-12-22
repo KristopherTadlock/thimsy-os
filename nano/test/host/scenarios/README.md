@@ -41,7 +41,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | Step | Value | Does |
 |---|---|---|
 | `boot` | object, below | sets the jail up and starts Nano |
-| `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `exited` bool | waits until all of them hold |
+| `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `after` {fields}, `none` {fields}, `exited` bool | waits until all of them hold; `after` (with `event`): the event comes later than the last event matching it, e.g. a show after a hide; `none`: no event of the current process matches it (holds at once: wait first) |
 | `expect_prop` | {cond} | waits until the property's value (as the store keeps it) matches |
 | `expect_persist` | {cond} on a `persist.*` key | waits until `persist.props` on disk holds it |
 | `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
@@ -52,6 +52,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect_no_launch` | `true` | fails if the fake launcher recorded a launch since this Nano process started, or since the launch the last `expect_launch` matched (put a `wait_ms` before it) |
 | `expect_shader` | `{"enabled": bool, "type": name\|"off"\|"unknown", "params": {suffix: number}, "orientation": "auto"\|"vertical"\|"horizontal"}` | waits until libthimsy-shade's runner reads these from the jail's store: `thimsy-shade-settings` (`make -C linux/src/libthimsy-shade tools`), named by `THIMSY_SHADE_SETTINGS`, on `persist.props` and the run dir |
 | `press` | key name or code | key down, `hold_ms` (default 80), key up, each followed by `SYN_REPORT` |
+| `events` | list of `[type, code, value]` | writes the events to `device` (default the first) as they are, no `SYN_REPORT` added: type `SYN`, `KEY` or `ABS`, code a key name (`BTN_TOUCH`), an axis (`MT_SLOT`, `MT_TRACKING_ID`, `MT_POSITION_X`, `MT_POSITION_Y`, `MT_PRESSURE`, `MT_TOUCH_MAJOR`), `REPORT` or `DROPPED`, or a number. A touchscreen's contacts (parity-13) |
 | `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
 | `barrier` | bool | turns the frame barrier on (each present then waits for a grant) or off |
 | `frames` | N | grants N presents and waits until they happened (barrier on) |
@@ -86,6 +87,11 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `quick_resume`: `"firmware"` (the default) or `"linux"`: whose Quick Resume answers at boot the fake
   boot gives (`FakeBoot.h`, parity-07): the firmware's (a preview, always allowed, always ready) or
   Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
+- `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
+  "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
+- `touch_viz_nano_draws`: false gives the firmware's answer to `platform/seams/TouchViz.h` (Android's
+  framework draws Show Touches and Pointer Location, so Nano does not); true, Linux's, by default.
+- A device's `props`: its `INPUT_PROP_*` numbers (1 is `INPUT_PROP_DIRECT`, a touchscreen).
 - `caps`: `NanoPlatform.h`'s Caps as the host answers them, by their enumerator names
   (`FakeCapabilities.h`): `{"GlobalShaders": bool, "ShaderStatusEveryCustomType": bool,
   "CustomShaders": bool, "QuickResume": bool}`, or `"linux"` for Linux's shader answers (true, true, false). Unset Caps
@@ -163,9 +169,14 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_parked_banner.jsonl` | round 2 T2: a toast published as system_server publishes one (`toast.json`, then `sys.gammaos.prompt.toast`) over the parked overlay: one frame, the layer cropped to the banner and shown not stale, the game neither paused nor silenced (`expect_no_event`); when its duration ends the crop is lifted and the layer hidden, and the instance stays parked |
 | `first_boot_setup.jsonl` | parity-01: an empty store runs the setup wizard to "You're all set!": the host's SetupInstall tails the jail's `setup.log` lines, `setup_done` is persisted, no `settings`/`locksettings` command, and the home presents afterwards |
 | `systems_seed_linux.jsonl` | parity-02: the bundled systems list seeds `/data/system/nano_systems.json`, seeded systems take the image defaults (GBA mgba, NES fceumm), a system with no default here is `noEmulator` |
+| `hud_over_game.jsonl` | parity-08: the `--overlay` instance parked behind a game; a volume step as the session writes it draws a frame on the layer and shows it (not stale), the layer hides about 1.5 s after the last step, a brightness step the same, and the instance stays parked. The parked bar's frame count, the 30/s cap, banners and the wait are `test/unit/NanoHudPark_test.cpp`'s |
+| `overlay_show_touches.jsonl` | parity-13: Show Touches on before the `--overlay` instance starts, parked from the start: the parked loop reads the setting itself; a finger on the touchscreen (read without a grab) gives a parked frame and the whole layer shown, the lift a hide after the fade; a toast with Show Touches on shares that frame (uncropped), and so does the volume bar |
+| `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
+| `overlay_touch_viz_firmware.jsonl` | parity-13: with the firmware's TouchViz answer (`touch_viz_nano_draws` false) a finger gives no parked frame and no layer |
+| `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `first_boot_setup`, `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu` and `quick_resume_cap_off` are first guesses at the XMB's layout,
+The key sequences of `first_boot_setup`, `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download`, `overlay_quick_menu`, `overlay_emu_menu`, `quick_resume_cap_off` and the three parity-13 overlay scenarios are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events. `overlay_parked_banner`
 has no key sequence, but its waits are likewise first guesses until its first run.
 

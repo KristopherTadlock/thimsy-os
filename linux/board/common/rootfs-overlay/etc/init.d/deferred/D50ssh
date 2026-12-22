@@ -2,7 +2,9 @@
 # D50ssh: SSH, dropbear run per connection by BusyBox tcpsvd.
 # SPDX-License-Identifier: MIT
 #
-# The switch is persist.thimsy.ssh.enabled: on by default in dev images
+# The switches (parity-14) are persist.thimsy.ssh.enabled (Wireless
+# Debugging) and persist.thimsy.usb.debug (USB Debugging): either starts SSH.
+# persist.thimsy.ssh.enabled is on by default in dev images
 # (ro.thimsy.build.type=dev), off in release images until the user turns it
 # on (decision OA-3). Root logs in with a password or with a key in
 # /root/.ssh/authorized_keys (S00base binds root's home from the data
@@ -18,7 +20,11 @@
 # no address list, so tcpsvd starts /usr/libexec/thimsy/ssh-gate for each
 # connection, and the gate starts "dropbear -i" only for a peer in a private,
 # link-local or loopback range (TCPREMOTEADDR). This needs no netfilter in
-# the kernel and fails closed.
+# the kernel and fails closed. Any network still goes through the gate, with
+# THIMSY_SSH_REACH=any: only the ranges are dropped, and the debugging rules
+# (the cable's peer needs USB Debugging, any other needs Wireless Debugging
+# on an allowed network; parity-14) still hold, so USB Debugging alone never
+# opens SSH on Wi-Fi.
 #
 # Actions: start, stop, and "password" (thimsy-ssh-passwd: the shadow again,
 # with the hash now on the card, if SSH runs). One at a time, under
@@ -228,12 +234,16 @@ start)
 	type=$BUILD_PROP_OUT
 	default=0
 	[ "$type" = dev ] && default=1
-	thimsy_persist persist.thimsy.ssh.enabled $default
-	[ "$PERSIST_OUT" = 1 ] || exit 0
+	ssh_wanted() {
+		thimsy_persist persist.thimsy.ssh.enabled $default
+		[ "$PERSIST_OUT" = 1 ] && return 0
+		thimsy_persist persist.thimsy.usb.debug 0
+		[ "$PERSIST_OUT" = 1 ]
+	}
+	ssh_wanted || exit 0
 	take_lock
-	# A stop may have run (and the switch gone off) while this waited.
-	thimsy_persist persist.thimsy.ssh.enabled $default
-	[ "$PERSIST_OUT" = 1 ] || exit 0
+	# A stop may have run (and the switches gone off) while this waited.
+	ssh_wanted || exit 0
 	pid_of "$PIDFILE" "$TCPSVD_NAME" && exit 0
 	if ! command -v "$TCPSVD" > /dev/null 2>&1; then
 		thimsy_warn $TAG "SSH is on, but tcpsvd is not on this image"
@@ -261,11 +271,8 @@ start)
 	[ "$PERSIST_OUT" = 1 ] && reach=any
 	listen_addr
 	mkdir -p "$RUN_DIR"
-	if [ "$reach" = any ]; then
-		"$TCPSVD" -c 10 "$ADDR_OUT" 22 "$DROPBEAR" -i -r "$KEY" > /dev/null 2>&1 9>&- &
-	else
-		"$TCPSVD" -c 10 "$ADDR_OUT" 22 "$GATE" "$DROPBEAR" -i -r "$KEY" > /dev/null 2>&1 9>&- &
-	fi
+	THIMSY_SSH_REACH=$reach "$TCPSVD" -c 10 "$ADDR_OUT" 22 "$GATE" "$DROPBEAR" -i -r "$KEY" \
+		> /dev/null 2>&1 9>&- &
 	svd=$!
 	printf '%s\n' "$svd" > "$PIDFILE"
 	wait_exec "$svd" "$TCPSVD_NAME"

@@ -26,6 +26,18 @@
  *   pause on | pause off the pause gate (2A.5)
  *   heartbeat            every 500 ms while the menu is shown or `pause on` holds (section 8,
  *                        guard 2); any other line counts as one too
+ *   shot <n>             the Control Center's Screenshot tile (parity-09): one picture of what the
+ *                        game's panel shows, upright, answered below; n is the overlay's counter
+ *   turn <delta>         per-app Screen Orientation's live turn (parity item 20): the hook's copy
+ *                        turns the game's frames by delta (0, 90, 180, 270, in the session's
+ *                        counter-clockwise convention, as THIMSY_PANEL_ROTATION) beyond its launch
+ *                        turn, fitted into the panel with black bars; 0 turns the copy off again.
+ *                        For programs that only take their turn at launch (config, hook, Cog)
+ *   rotation <deg>       the same change for programs that turn themselves: the new launch
+ *                        rotation (0, 90, 180, 270, the session's convention). Thimsy's SDL reads
+ *                        it at its next swap through thimsy_plane_rotation; RetroArch, turned by
+ *                        the stage's THIMSY_ROTATION, gets it too, so the shader follows the new
+ *                        turn. The hook makes no copy for it
  *   sample <n> <fps> <prefx> | sample off   Follow Screen over the game (W40-D12b; DECISIONS.md
  *                        CU-W40-D12b-1): sample the game's frame fps times a second (1 to 60) as an
  *                        n x n picture (8 to 256), before the global shader (prefx 1) or as shown
@@ -62,6 +74,10 @@
  *                                                  mirrored in sys.gammaos.shader.crop.state
  *   target <surface|composition>                   a custom preset's resolved target; mirrored in
  *                                                  sys.gammaos.shader.custom.target_now
+ *   shot <n> <w> <h> <stride>  + 1 fd              the answer to `shot`: a sealed memfd of RGBA8888
+ *                                                  rows (R,G,B,A in memory), stride bytes a row, the
+ *                                                  picture upright; or `shot <n> fail <why>` with why
+ *                                                  no-frame, no-context or memfd and no fd
  *   samples <n>  + 1 fd                            the answer to `sample`: a sealed memfd of
  *                                                  tp_sample_bytes(n), the hook's to write, the
  *                                                  overlay's to read (tp_sample_read); sent again
@@ -123,6 +139,9 @@ typedef enum {
     TP_MSG_PAUSE_OFF,
     TP_MSG_HEARTBEAT,
     TP_MSG_SAMPLE,
+    TP_MSG_SHOT, /* overlay -> hook: `shot <n>` */
+    TP_MSG_TURN,
+    TP_MSG_ROTATION,
     /* hook -> overlay (parsed too, for the tests and for the overlay's own copy of the rules) */
     TP_MSG_HELLO,
     TP_MSG_ALLOC,
@@ -135,7 +154,8 @@ typedef enum {
     TP_MSG_SHADER,
     TP_MSG_GRID,
     TP_MSG_TARGET,
-    TP_MSG_SAMPLES
+    TP_MSG_SAMPLES,
+    TP_MSG_SHOT_ANSWER /* hook -> overlay: `shot <n> <w> <h> <stride>` + fd, or `shot <n> fail <why>` */
 } tp_msg_kind;
 
 typedef struct {
@@ -153,6 +173,9 @@ typedef struct {
     int sample_n;             /* sample (0: `sample off`), samples */
     int sample_fps;           /* sample */
     int sample_prefx;         /* sample: 1 before the global shader, 0 as shown */
+    int shot_id;              /* shot, shot answer: the overlay's counter */
+    uint32_t shot_stride;     /* shot answer: bytes a row (pitch holds it too) */
+    int degrees;              /* turn, rotation: 0, 90, 180 or 270 */
     char text[TP_PROTO_LINE_MAX]; /* path's name and reason, shader's, grid's and target's words */
 } tp_msg;
 
@@ -180,7 +203,16 @@ int tp_proto_target(char* out, size_t cap, const char* target);
 /* `sample <n> <fps> <prefx>`, or `sample off` for n 0 (the overlay's line; written here for the tests),
  * and the hook's answer `samples <n>`. */
 int tp_proto_sample(char* out, size_t cap, int n, int fps, int prefx);
+/* `turn <delta>` / `rotation <deg>` (parity item 20); a value that is no quarter turn writes 0. */
+int tp_proto_turn(char* out, size_t cap, int delta);
+int tp_proto_rotation(char* out, size_t cap, int deg);
 int tp_proto_samples(char* out, size_t cap, int n);
+
+/* `shot <n>` (the overlay's line), its answer `shot <n> <w> <h> <stride>` (+ 1 fd) and the
+ * failure `shot <n> fail <why>` (why: no-frame, no-context, memfd; anything else is memfd). */
+int tp_proto_shot(char* out, size_t cap, int id);
+int tp_proto_shot_answer(char* out, size_t cap, int id, uint32_t w, uint32_t h, uint32_t stride);
+int tp_proto_shot_fail(char* out, size_t cap, int id, const char* why);
 
 const char* tp_alpha_name(tp_alpha_form a);
 

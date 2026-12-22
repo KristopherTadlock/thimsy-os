@@ -20,7 +20,15 @@
 
 #include "GamePause.h"
 
+#include <stdio.h>
+
+#include <cutils/properties.h>
+
+#include "NanoJson.h"
+#include "NanoOrientToken.h"  // orienttoken::turnFor (parity item 20)
+
 #include <errno.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -43,7 +51,9 @@ std::string stagePath(const std::string& configured) {
 }
 
 LinuxGamePause::LinuxGamePause(Options options)
-    : stagePath_(stagePath(options.stagePath)), gate_(std::move(options.gate)) {}
+    : stagePath_(stagePath(options.stagePath)),
+      keepRunning_(std::move(options.keepRunning)),
+      gate_(std::move(options.gate)) {}
 
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
     struct sockaddr_un addr;
@@ -75,6 +85,46 @@ bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
     return ok;
 }
 
+bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply) {
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (verb == nullptr || path.empty() || path.size() >= sizeof addr.sun_path) {
+        ALOGW("game pause: stage socket path too long or empty: %s", path.c_str());
+        return false;
+    }
+    memcpy(addr.sun_path, path.data(), path.size());
+    const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    bool ok = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) == 0;
+    if (ok) {
+        const size_t len = strlen(verb);
+        ok = ::send(fd, verb, len, MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(len);
+    }
+    if (!ok) {
+        ALOGI("game pause: `%s` not sent to %s (%s)", verb, path.c_str(), strerror(errno));
+        close(fd);
+        return false;
+    }
+    struct pollfd p;
+    p.fd = fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    int r;
+    do {
+        r = poll(&p, 1, timeoutMs);
+    } while (r < 0 && errno == EINTR);
+    char buf[128];
+    const ssize_t n = r > 0 ? recv(fd, buf, sizeof buf, MSG_DONTWAIT) : -1;
+    close(fd);
+    if (n <= 0) {
+        ALOGW("game pause: the stage did not answer `%s` within %d ms", verb, timeoutMs);
+        return false;
+    }
+    if (reply) reply->assign(buf, static_cast<size_t>(n));
+    return true;
+}
+
 void LinuxGamePause::gate(bool on) {
     const char* verb = on ? "pause on" : "pause off";
     if (!gate_) {
@@ -87,6 +137,77 @@ void LinuxGamePause::gate(bool on) {
 void LinuxGamePause::setGate(Gate gate) {
     std::lock_guard<std::mutex> lock(mu_);
     gate_ = std::move(gate);
+}
+
+void LinuxGamePause::setVerbSender(VerbSender sender) {
+    std::lock_guard<std::mutex> lock(mu_);
+    verbSender_ = std::move(sender);
+}
+
+namespace {
+// The session's Accel module's turn (IIO-ACCEL; display/Display.h's kAccelTurnKey, whose header's
+// padd and colour includes this file does without): what a token of "auto" turns by.
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+}  // namespace
+
+// Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
+// it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
+// the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
+// `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap),
+// and a program that only took its turn at launch is turned by the hook's copy (`turn <delta>`,
+// the per-frame GPU work Q9 accepts for those programs until their next launch).
+bool LinuxGamePause::turnLive(const std::string& token) {
+    const char* path = getenv("THIMSY_LAUNCH_JSON");
+    std::string content;
+    if (FILE* f = fopen(path && *path ? path : "/run/thimsy/launch.json", "re")) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);
+        fclose(f);
+    }
+    android::njson::Value root;
+    if (!android::njson::parse(content, &root) || !root.isObject()) {
+        ALOGW("live turn: no launch.json to read; the next launch turns");
+        return false;
+    }
+    auto str = [&root](const char* key) {
+        const android::njson::Value* v = root.find(key);
+        return v && v->isString() ? v->str : std::string();
+    };
+    if (!str("output").empty()) return false;  // a monitor is never turned
+    const android::njson::Value* rot = root.find("rotation");
+    const int launch = rot && rot->type == android::njson::Type::Number ? (int)rot->num : 0;
+    char pb[PROPERTY_VALUE_MAX] = {};
+    property_get("ro.thimsy.device.panel.rotation", pb, "0");
+    const int panel = atoi(pb);
+    const int panelTurn = panel == 90 || panel == 180 || panel == 270 ? panel : 0;
+    property_get(kAccelTurnKey, pb, "");
+    const int now = (panelTurn + android::orienttoken::turnFor(token, atoi(pb))) % 360;
+    VerbSender sender;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        sender = verbSender_;
+    }
+    if (str("close") == "retroarch") {
+        const std::string verb = "ra THIMSY_ROTATION " + std::to_string(now / 90);
+        const bool ok = send(verb.c_str());
+        // RetroArch turns its picture in its own last pass; the hook's global shader follows the
+        // new turn from the same `rotation` line Thimsy's SDL reads (RetroArch links no SDL).
+        const bool told = ok && sender && sender("rotation " + std::to_string(now));
+        ALOGI("live turn: RetroArch rotation %d (%s; the hook %s)", now, ok ? "sent" : "not sent",
+              told ? "told" : "not told");
+        return ok;
+    }
+    if (!sender) {
+        ALOGW("live turn: no hook connection; the next launch turns");
+        return false;
+    }
+    const std::string line = (str("rotation_mode") == "sdl" && str("sdl_program") == "1")
+                                     ? "rotation " + std::to_string(now)
+                                     : "turn " + std::to_string((now - launch + 360) % 360);
+    const bool ok = sender(line);
+    ALOGI("live turn: `%s` (%s)", line.c_str(), ok ? "sent" : "not sent");
+    return ok;
 }
 
 void LinuxGamePause::pause(const std::string& package, int pid, unsigned /*reasons*/) {
@@ -160,6 +281,21 @@ void LinuxGamePause::closeGame(const std::string& package, int pid) {
         package_.clear();
         pid_ = 0;
     }
+}
+
+bool LinuxGamePause::park() {
+    // Only where the image keeps apps (the marker, and not a low-memory device): elsewhere every way
+    // home closes the app, as before (parity item 19, section 1).
+    if (!keepRunning_ || !keepRunning_()) return false;
+    std::string reply;
+    if (!requestStageVerb(stagePath_, "park", kParkAnswerMs, &reply)) return false;
+    while (!reply.empty() && (reply.back() == '\n' || reply.back() == '\r')) reply.pop_back();
+    if (reply != "ok") {
+        ALOGW("game pause: the stage did not park the game (%s); going home closes it", reply.c_str());
+        return false;
+    }
+    ALOGI("game pause: the game is frozen behind the home (park)");
+    return true;
 }
 
 bool LinuxGamePause::paused() const {

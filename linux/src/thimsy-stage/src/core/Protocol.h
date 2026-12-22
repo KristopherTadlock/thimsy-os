@@ -22,6 +22,12 @@
 //                             sys.gammaos.nano.rescue_active: the overlay's restart waits while it is up
 //   path <a|b|c|d|none> [why] how the menu reaches the screen (2A.4), as the hook told the overlay
 //   status                    one line of state, for logs and tests
+//   park                      Keep Running (parity item 19): freeze the game behind the home. Answered
+//                             only once cgroup.events reads frozen 1 ("ok"), or after 500 ms
+//                             ("error frozen", the game thawed again); then the overlay and
+//                             thimsy-rescue are stopped and the session is told `parked`
+//   lease                     the kept game's plane hook, after a resume: answered "lease" with the
+//                             game's new display lease (SCM_RIGHTS), or "error no lease"
 //
 // The launch channel (fd 3, a SOCK_SEQPACKET socketpair the session made; overlay.md 4.2):
 //   stage -> session  "hello 1"                     the protocol's version, first
@@ -38,12 +44,17 @@
 //                                                   step the game ended in; parity-07 Quick Resume:
 //                                                   only graceful saved), sent before the stage exits;
 //                                                   `close now` sends none
+//                     "parked"                      the game is frozen for the home (a park)
+//                     "unparked" | "unpark-failed <why>"             the answer to unpark
 //   session -> stage  "spawned <pid>"               (+ the game's pidfd, or no fd: the stage opens one)
 //                     "spawn-failed <why>"
 //                     "exited <pid> code <n>" | "exited <pid> signal <n>"
 //                     "freeze sleep" | "thaw sleep"
 //                     "close" | "close now"         the session closes the game (power, STAGE-2)
 //                     "next"                      start the new game launch.json names (Between only)
+//                     "unpark"                      (+ the game's new display lease, or no fd) a parked
+//                                                   launch comes back: the stage serves stage.sock
+//                                                   again, thaws the game, restarts its children
 //   stage -> session  "between"                   the old game is gone, the overlay kept (a switch)
 //                     "next-failed <why>"         next refused (e.g. display); the stage stays Between
 #pragma once
@@ -60,6 +71,7 @@ enum Reason : unsigned {
     kReasonClock = 1u << 1,  // the PSP clock's Freeze App Under Clock
     kReasonSleep = 1u << 2,  // the session's sleep: the cgroup freezer
     kReasonRescue = 1u << 3, // thimsy-rescue's CPU Quick Menu over the game (overlay.md 8.1)
+    kReasonPark = 1u << 4,   // Keep Running (parity item 19): the cgroup freezer behind the home
 };
 // The overlay's reasons: they go with it (its exit, its reset).
 constexpr unsigned kOverlayReasons = kReasonMenu | kReasonClock;
@@ -83,6 +95,9 @@ enum class VerbKind {
     RescueActive,  // arg: "0" or "1"
     Path,
     Status,
+    Park,         // stage.sock only (the overlay's way home)
+    Lease,        // stage.sock only (the kept game's plane hook)
+    Unpark,       // the launch channel only, with the new lease fd
     FreezeSleep,  // the launch channel only
     ThawSleep,    // the launch channel only
     Invalid,
@@ -116,7 +131,7 @@ struct ChanMsg {
     bool signaled = false;  // Exited: by a signal
     int code = 0;         // Exited: the exit code or the signal
     std::string text;     // SpawnFailed: why; Invalid: why
-    Verb verb;            // ChanKind::Verb: close, close now, freeze sleep, thaw sleep
+    Verb verb;            // ChanKind::Verb: close, close now, freeze sleep, thaw sleep, unpark
 };
 
 // A packet from the session.

@@ -266,11 +266,13 @@ class ScreenTimeout(util.TestCase):
                       "st.drasticParked = mDrasticParked.load(std::memory_order_relaxed);",
                       'st.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);',
                       "st.panelApp = !mPanelApp.empty();",
-                      'st.mediaPlaying = property_get_bool("sys.gammaos.nano.media_playing", false);'):
+                      'st.mediaPlaying = property_get_bool("sys.gammaos.nano.media_playing", false);',
+                      # Stay Awake While Charging, only with outside power in (parity-13).
+                      "st.stayAwakeOnPower = mStayAwakeSetting.load() && mExternalPowerCached;"):
             self.assertIn(state, tick)
         policy = self.new(REL_POLICY)
         fields = re.findall(r"^\s+bool (\w+) = false;", policy, re.M)
-        self.assertEqual(13, len(fields))
+        self.assertEqual(14, len(fields))
         for field in fields:
             self.assertIn(f"st.{field} = ", tick)
             self.assertIn(f"s.{field}", arrangement.block(policy, "inline bool pauseTimer", "\n}\n")

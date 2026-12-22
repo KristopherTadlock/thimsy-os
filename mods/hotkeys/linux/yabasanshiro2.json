@@ -1,6 +1,19 @@
 {
-  "definitions": [
-    "yabasanshiro2"
-  ],
-  "id": "yabasanshiro2"
+  "id": "yabasanshiro2",
+  "definitions": ["yabasanshiro2"],
+  "provision": [
+    {
+      "file": "/storage/.config/yabasanshiro2/yabasanshiro2.ini",
+      "format": "ini",
+      "assign": "=",
+      "mode": "once",
+      "always": true,
+      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", "contains": "shader0"},
+      "template": "# Thimsy: sharp bilinear once (owner54-6)\n",
+      "values": {
+        "filter": "7",
+        "custom_shader": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp"
+      }
+    }
+  ]
 }

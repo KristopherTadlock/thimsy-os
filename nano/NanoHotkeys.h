@@ -51,6 +51,11 @@ struct ProvisionState {
     // under "<file>#l3r3" (owner "l3r3-binds"): only those are ever taken off. Empty: none recorded,
     // none taken off.
     std::string sidecar;
+    // A "requires" file is read raw (nanora::raRawPath), not through shared storage's FUSE, which may
+    // still be mounting at a launch (owner54-6). false where the Android emulators' files are not
+    // (Host::androidSteps): Linux has no FUSE layer and its /storage is the real folder, which
+    // raRawPath would send to /mnt/media_rw (CU-SYNC56-3).
+    bool rawRequires = true;
 };
 
 // What provision, arcadeRemap and raComboSync act on (W37-arcade). This file is built into the unit
@@ -82,6 +87,11 @@ struct Host {
     // The emulators the platform's launcher knows to be running, added to the launch-time run's
     // running set (the seam's hotkeyRunningEmulators()). Unset: none.
     std::function<std::set<std::string>()> launchRunning;
+    // Thimsy's shaders shipped in the image (shaderImage) and the folder the emulators' shader rules name
+    // (shaderFolder), copied file by file where missing before the rules run (owner54-6). Empty: no copy
+    // (Linux, whose rules name the RetroArch package's files; the HotkeyPaths seam's hotkeyShaderCopy).
+    std::string shaderImage;
+    std::string shaderFolder;
 };
 // A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 // on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -159,6 +169,12 @@ bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs
 // profile folders, launchRoot, androidSteps (the /proc scan) and launchRunning.
 void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
 void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept);
+
+// An app's settings file as provisioning reads one (Azahar's SharedPreferences for its user folder
+// too): no link followed on the way or at the file, a plain file of one link, at most
+// appdef::kMaxSettingsFile (16 MB). false, and `out` empty, otherwise (bmapsize56 review: root once
+// read Azahar's preferences with no bound, through any link). The reading is NanoProvisionFile's.
+bool readSettingsFile(const std::string& path, std::string* out);
 
 // Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 // launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and

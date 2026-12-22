@@ -26,6 +26,7 @@
 
 #include "NanoMenu.h"
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
+#include "NanoQuickEmuMenu.h"   // the Quick Menu's "<Emulator> Menu" row (parity item 21)
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
@@ -38,6 +39,7 @@
 #include "NanoMenuPS3Globe.h"
 #include "NanoMenuPS3Data.h"
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
+#include "NanoOrientToken.h" // orienttoken::targetPackage: the row over a ROM game (parity item 20)
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
@@ -51,6 +53,7 @@
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
 #include "NanoPlatform.h" // nanoplat::Cap: the Power submenu's reboot modes (W6-caps), the Global Shaders rows (W26-shaders)
+#include "NanoSearchEngines.h"  // nanosearch: the Internet Search engines (CU-BROWSER)
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
 #include <utils/SystemClock.h>  // android::uptimeMillis() for touch-gesture timing (long-press, tap, velocity)
 #include <utils/Timers.h>       // systemTime()
@@ -113,7 +116,9 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuSysRules.h"  // Daylight Saving's zone, Set Manually's instant, Restore Default Settings (CU-MENU-A)
 #include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
 #include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
+#include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
+#include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
@@ -701,6 +706,8 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
     it.binding = ps3BindingForItem(it.label, it.payloadStr);
     if (d->name && strstr(d->name, "%s")) it.label = fnText(d->name);
     if (d->desc)  it.desc  = strstr(d->desc, "%s") ? fnText(d->desc) : std::string(d->desc);
+    // Linux's debugging rows are SSH, not adb: their own help text (parity-14).
+    if (const char* help = nanoseam::debug::helpText(it.label.c_str())) it.desc = help;
     if (d->value) it.value = d->value;   // static informational default from the DATA tree
     // For a settings-bound row, store the LIVE current value: the DSi list and the Minima
     // selected-row preview draw it.value directly (the XMB path resolves live on its own), so
@@ -989,9 +996,8 @@ static bool ps3FeatureRowAvailable(const char* name) {
     // (Cap::QuickResume; Linux: the quick-resume marker its backend installs, parity plan item 7).
     // Without it the switch would toggle a key nothing acts on.
     // The Network column's browser rows open a page in the platform's browser (Cap::WebBrowser;
-    // Linux: the web-browser marker, parity plan item 18). Default Browser is also bound to a
-    // setting Linux does not support yet, so it stays hidden there either way; item 18 decides
-    // whether it shows with one browser. (menurows::featureRowShown, CU-ROWS-1.)
+    // Linux: the web-browser marker thimsy-cog installs, CU-BROWSER). Default Browser's setting is
+    // supported behind the same Cap (settings.d/browser.inc). (menurows::featureRowShown, CU-ROWS-1.)
     return menurows::featureRowShown(name, NanoMenu::platformRowCaps());
 }
 
@@ -1483,6 +1489,7 @@ enum {
     QA_EXT_PAD_SET,      // a Player Number row: ask for that number (it.b = the number)
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
     QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
+    QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2096,6 +2103,18 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     // lands where it did (D11's row after Close: Kiosk Mode or Power) until the owner says otherwise
     // (OWNER_DECISIONS_45.md wiibmap53-8).
     if (bmapQuickRowShown()) out.push_back(quickActionItem("Button Map", QA_BUTTON_MAP, 5));
+    // The emulator's own menu (parity item 21, NanoQuickEmuMenu.h; DECISIONS.md CU-SEEDLESS-SCREENS-2):
+    // "SeedlessDS Menu" over a game whose profile says menu_row (Linux's only; Android opens it with
+    // Back). After Power and Button Map, so the cursor still lands where it did (D11, wiibmap53-8). The
+    // label is translated here: "%s Menu" with the profile's name filled in, which the draw passes as is.
+    {
+        std::string emuName;
+        if (emuMenuRowShown(&emuName)) {
+            char label[160];
+            snprintf(label, sizeof(label), trDyn("%s Menu"), emuName.c_str());
+            out.push_back(quickActionItem(label, QA_EMU_MENU, 5));
+        }
+    }
     // Resume Audio Player: only while music plays in the background (musicTick rebuilds the
     // categories as it starts and stops).
     if (mMusicResumeShown) out.push_back(quickActionItem("Resume Audio Player", QA_RESUME_AUDIO, 3));
@@ -2132,6 +2151,50 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
 bool NanoMenu::quickCloseRowShown() const {
     if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return false;
     return nanoclose::rowShown(mOverlayMode, mOverlayWallpaper, mRaiseFocus, closeLiveFacts());
+}
+
+// The Quick Menu's "<Emulator> Menu" row shows (parity item 21; NanoQuickEmuMenu.h): where Close shows,
+// over a game whose hotkey profile says menu_row and has a menu action, on a platform that can run that
+// action from here (nanoseam::gameMenuActionPresent: Linux). *name gets the profile's name for the label.
+// Read when the Quick Menu's rows are built, as bmapQuickRowShown is.
+bool NanoMenu::emuMenuRowShown(std::string* name) {
+    if (!nanoseam::gameMenuActionPresent() || !quickCloseRowShown()) return false;
+    const std::vector<nanohotkeys::Profile> profiles = nanohotkeys::loadProfiles();
+    if (!nanoquick::emuMenuRowShown(true, mRaiseFocus.game(), mRaiseFocus.pkg, profiles)) return false;
+    const nanohotkeys::Profile* p = nanoquick::emuMenuProfile(mRaiseFocus.pkg, profiles);
+    if (p == nullptr) return false;
+    if (name) *name = nanoquick::emuMenuName(*p);
+    return true;
+}
+
+// Quick Menu > "<Emulator> Menu" (parity item 21): the game's own menu, one overlay at a time, as the
+// Button Map row does (bmapOpenFromQuickMenu): the Quick Menu closes and the game resumes, then the
+// platform runs the profile's menu action (on Linux thimsy-padd taps its key once the game has thawed;
+// nanoseam::runGameMenuAction gives the pad back first). The emulator's menu is the game's own picture,
+// not a Nano overlay: the Anbernic button opens the Quick Menu over it as over any game.
+void NanoMenu::emuMenuOpenFromQuickMenu() {
+    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+    if (!overGame) {   // the row shows only over a game; nothing to send the action to
+        showXmbMessage(trDyn("Unavailable"), std::string(), 200);
+        return;
+    }
+    // A direction held on the Quick Menu stops repeating there; the Anbernic button's return point, the
+    // Applications summon and the PSP clock's raise are dropped, as for the Button Map row.
+    navRelease(NavDir::None);
+    mQsReturn = QsReturn();
+    mAppsSummoned = false;
+    mPspClockRaisedOverlay = false;
+    overlayResume();
+    if (mOverlayShown) {
+        // The game went while the menu was up: the overlay stayed as the launcher (overlayResume).
+        ALOGI("emu menu: the game is gone; its menu action not asked for");
+        return;
+    }
+    // The overlay is down (drop_input 0): the platform gives the menu's hold on the pad back and asks
+    // for the action, so the game, not Nano, gets the key. menuFeedPoll's next pass ends the silence as
+    // after any hide (a no-op once the lease went back here; the give-back itself when it could not).
+    const bool asked = nanoseam::runGameMenuAction();
+    ALOGI("emu menu: Quick Menu closed, the game's menu action %s", asked ? "asked for" : "could not be asked for");
 }
 
 // Where the cursor lands when the Quick Menu is raised (D11): the row after Close while it shows.
@@ -3186,9 +3249,19 @@ void NanoMenu::launchAndroidSettings() {
 // the opaque overlay). Preselect the row matching the app's current override.
 void NanoMenu::buildAppOrientSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Screen Orientation";
-    char pb[PROPERTY_VALUE_MAX] = {};
-    property_get("sys.gammaos.nano.launched_pkg", pb, "");
-    std::string cur = pb[0] ? appOrientGet(std::string(pb)) : std::string();
+    // The app in front, else a ROM game's emulator package (parity item 20): the row preselects
+    // that entry over a game too, as QA_APP_ORIENT_SET writes it.
+    orienttoken::Inputs in;
+    {
+        char pb[PROPERTY_VALUE_MAX] = {};
+        property_get("sys.gammaos.nano.launched_pkg", pb, "");
+        in.launchedPkg = pb;
+        property_get("sys.gammaos.nano.launch_app", pb, "");
+        in.launchApp = pb;
+    }
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    const std::string target = orienttoken::targetPackage(in);
+    std::string cur = target.empty() ? std::string() : appOrientGet(target);
     struct { const char* label; const char* token; int icon; } rows[] = {
         {"Default",             "",             22},
         {"Auto",                "auto",         70},
@@ -3198,12 +3271,17 @@ void NanoMenu::buildAppOrientSubmenu(Ps3Level& out) {
         {"Portrait (reverse)",  "rev_portrait", 91},
     };
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        // Auto needs an accelerometer (parity item 20): without one a stored "auto" resolves to
+        // no turn, and the choice is not offered.
+        if (std::string(rows[i].token) == "auto" &&
+            !nanoplat::get().has(nanoplat::Cap::Accelerometer))
+            continue;
         Ps3Item it; it.label = rows[i].label; it.kind = PS3_QUICK;
         // Carry the token in payloadStr (not value) so it is NOT rendered in the row's
         // right-hand value column - the label already says which orientation it is.
         it.a = QA_APP_ORIENT_SET; it.payloadStr = rows[i].token;
         it.iconTex = iconTexForIcon(rows[i].icon); it.nmapTex = nmapForIcon(rows[i].icon); it.iconR = it.iconG = it.iconB = 1.0f;
-        if (cur == rows[i].token) out.sel = (int)i;
+        if (cur == rows[i].token) out.sel = (int)out.items.size();
         out.items.push_back(it);
     }
 }
@@ -6541,23 +6619,11 @@ void NanoMenu::ps3XmbBumperSkip(int dir) {
 // Opens a URL in the user's browser (see launchUrl). The browser is a separate app, so
 // nano holds nothing browser-related when it is not open (zero idle cost). The search
 // engine is a persisted prop, default Google.
-struct NanoSearchEngine { const char* key; const char* label; const char* query; const char* home; };
-static const NanoSearchEngine kNanoSearchEngines[] = {
-    { "google",     "Google",     "https://www.google.com/search?q=%s",           "https://www.google.com"     },
-    { "bing",       "Bing",       "https://www.bing.com/search?q=%s",             "https://www.bing.com"       },
-    { "duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s",                 "https://duckduckgo.com"     },
-    { "brave",      "Brave",      "https://search.brave.com/search?q=%s",         "https://search.brave.com"   },
-    { "startpage",  "Startpage",  "https://www.startpage.com/sp/search?query=%s", "https://www.startpage.com"  },
-    { "ecosia",     "Ecosia",     "https://www.ecosia.org/search?q=%s",           "https://www.ecosia.org"     },
-};
-static const int kNanoSearchEngineCount = (int)(sizeof(kNanoSearchEngines)/sizeof(kNanoSearchEngines[0]));
-
+using NanoSearchEngine = nanosearch::Engine;
 static const NanoSearchEngine& nanoSearchEngine() {
     char buf[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.search_engine", buf, "google");
-    for (int i = 0; i < kNanoSearchEngineCount; ++i)
-        if (!strcmp(buf, kNanoSearchEngines[i].key)) return kNanoSearchEngines[i];
-    return kNanoSearchEngines[0];   // unknown/empty -> Google
+    return nanosearch::engineFor(buf);
 }
 
 static std::string nanoSearchUrl(const std::string& query) {
@@ -6573,16 +6639,23 @@ static std::string nanoSearchUrl(const std::string& query) {
 // resolves ActivityInfo from it, and without it the launch falls back to LAUNCHER and the URL is
 // dropped. Tab-delimited (parseAmIntent prefers tabs) so a URL can never be split on whitespace,
 // and written to the intent file because a URL routinely exceeds the 92-byte property limit.
+bool NanoMenu::writeUrlIntent(const std::string& comp, const std::string& url) {
+    const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
+    const char* f = "/data/system/nano_launch_intent.txt";
+    int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (ifd < 0) return false;
+    ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w;
+    close(ifd);
+    chmod(f, 0644);
+    return true;
+}
+
 static void nanoWriteUrlLaunch(const std::string& comp, const std::string& url) {
     const std::string pkg = comp.substr(0, comp.find('/'));
-    const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
     commitLaunch(LaunchTuple()
             .app(pkg.c_str())
             .launchedPkg(pkg.c_str()));
-    const char* f = "/data/system/nano_launch_intent.txt";
-    int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
-    commitLaunch(LaunchTuple().intent(ifd >= 0 ? "file" : ""));
+    commitLaunch(LaunchTuple().intent(NanoMenu::writeUrlIntent(comp, url) ? "file" : ""));
 }
 
 void NanoMenu::launchUrl(const std::string& url) {
@@ -6605,6 +6678,10 @@ void NanoMenu::launchUrl(const std::string& url) {
     for (const auto& b : mBrowserEntries)
         if (b.packageName == picked) { comp = b.component; break; }
     if (comp.empty() && mBrowserEntries.size() == 1) comp = mBrowserEntries.front().component;
+    // Where the platform lists the browsers itself there is no Android to ask (CU-BROWSER): the
+    // first listed is the default until the user picks one.
+    if (comp.empty() && nanoplat::get().emulators->listsBrowsers())
+        comp = mBrowserEntries.front().component;
     const bool askAndroid = comp.empty();
     const std::string fallback = mBrowserEntries.front().component;
 
@@ -7752,10 +7829,35 @@ void NanoMenu::ps3XmbSelect() {
                     // so the next orientationTick republishes force_orientation; the app
                     // re-clamps the instant the overlay is dismissed. Then collapse back to
                     // the Quick Menu with the standard submenu animation (as QA_FF_DEVICE_SET).
-                    char lp[PROPERTY_VALUE_MAX] = {};
-                    property_get("sys.gammaos.nano.launched_pkg", lp, "");
+                    // The app in front, else a ROM game's emulator package (parity item 20, Q8):
+                    // "Default" erases that entry, giving the game Nano's own setting again.
+                    orienttoken::Inputs in;
+                    {
+                        char lp[PROPERTY_VALUE_MAX] = {};
+                        property_get("sys.gammaos.nano.launched_pkg", lp, "");
+                        in.launchedPkg = lp;
+                        property_get("sys.gammaos.nano.launch_app", lp, "");
+                        in.launchApp = lp;
+                    }
+                    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+                    const std::string target = orienttoken::targetPackage(in);
                     overlayLetGameRun(1500);   // it lays itself out again (PLAN.md 1.4)
-                    if (lp[0]) appOrientSet(std::string(lp), it.payloadStr);
+                    if (!target.empty()) {
+                        appOrientSet(target, it.payloadStr);
+                        // Turn it live as the menu closes (parity item 20): the resolved token
+                        // for the program in front. The firmware's turnLive does nothing
+                        // (WindowManagerService reads force_orientation); Linux's sends the
+                        // program its new turn.
+                        char nb[PROPERTY_VALUE_MAX] = {};
+                        property_get("persist.gammaos.nano.orientation", nb, "landscape");
+                        in.nanoSetting = nb;
+                        property_get("persist.gammaos.nano.orient_mode", nb, "normal");
+                        in.orientMode = nb;
+                        in.nanoInFront = false;
+                        const std::string token = orienttoken::resolve(
+                            in, [this](const std::string& pkg) { return appOrientGet(pkg); });
+                        nanoplat::get().pause->turnLive(token);
+                    }
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
                         mPs3Stack.pop_back();
@@ -7904,6 +8006,7 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_PERFORMANCE:  openPerformanceChooser(); return;
                 case QA_CLOSE_APP:    overlayCloseChosen(); return;  // the firmware asks first (D12)
                 case QA_BUTTON_MAP:   bmapOpenFromQuickMenu(); mDisplayDirty = true; return;   // wiibmap53
+                case QA_EMU_MENU:     emuMenuOpenFromQuickMenu(); mDisplayDirty = true; return;   // parity item 21
                 case QA_PANEL_APP_BACK:
                     panelAppBack();
                     return;
@@ -13727,10 +13830,22 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // Off, and the notice (shown by adbWifiRefused) says why.
                     mPs3BindCache.erase(b->label);
                     mDisplayDirty = true;
+                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() && nanodebug::isDebugKey(b->key) &&
+                           debugCredentialGate(b->key, readSettingValue(b->source, b->key, "0"),
+                                               opts[mPs3DlgSel].value,
+                                               [this, b, v = opts[mPs3DlgSel].value] {
+                                                   debugTransferNotice(b->key,
+                                                                       readSettingValue(b->source, b->key, "0"), v);
+                                                   writeSettingValue(b->source, b->key, v);
+                                                   mPs3BindCache.erase(b->label);
+                                                   mDisplayDirty = true;
+                                               })) {
+                    mDisplayDirty = true;
                 } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()) {
                     const std::string v = opts[mPs3DlgSel].value;
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
+                    noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
                     // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
                     // and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8): provisioning
@@ -14097,10 +14212,9 @@ void NanoMenu::screenChoiceSet(const std::string& pkg, int which) {
 // DualStackPropertyUtils.isPackageInList(persist.gammaos.nano.background_pkgs). Explicit Kill All /
 // Kill Background still stop it.
 bool NanoMenu::backgroundHas(const std::string& pkg) {
-    // Only where the platform can keep a game running behind the home (Cap::KeepRunning; Linux:
-    // the keep-running marker, parity plan item 19). A stale list from a card that came from
-    // Android must not leave a game running on an image that cannot keep one, so every reader
-    // (the overlay's close paths) sees false here until the backend is in the image.
+    // Only where the platform can keep an app behind the home (Cap::KeepRunning; Linux: the
+    // keep-running marker and MemTotal above the low-memory cutoff, parity items 6 and 19). A list
+    // restored from another device is ignored elsewhere, so every way home closes the app there.
     return menurows::backgroundKept(nanoPkgListHas(kBackgroundProp, pkg), mRowCaps);
 }
 void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListSet(kBackgroundProp, pkg, enable); }
@@ -14419,7 +14533,8 @@ void NanoMenu::openXmbOpt() {
                     Ps3OptSub s; s.label = l; s.kind = 3; s.orient = v; return s;
                 };
                 osub.push_back(O("Default", ""));
-                osub.push_back(O("Auto", "auto"));
+                if (nanoplat::get().has(nanoplat::Cap::Accelerometer))
+                    osub.push_back(O("Auto", "auto"));  // parity item 20: Auto needs the sensor
                 osub.push_back(O("Landscape", "landscape"));
                 osub.push_back(O("Landscape (reverse)", "rev_landscape"));
                 osub.push_back(O("Portrait", "portrait"));

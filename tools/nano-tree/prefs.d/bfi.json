@@ -1,0 +1,35 @@
+{
+  "comment": [
+    "Black Frame Insertion's rows (parity item 15, BFI-1): they replace prefs.json's persist.gammaos.bfi.* glob for the three keys Linux ports (prefs.d/README.md).",
+    "Android: GammaOS's SurfaceFlinger reads them on every composite. Linux: nano/platform/linux/settings.d/bfi.inc shows them behind Cap::Bfi (the bfi marker), and libthimsy-plane's hook (src/shell/bfi_kms.c) reads them through its settings watch and inserts the black refreshes. The other 22 persist.gammaos.bfi.* keys stay hidden on Linux and keep the glob's row."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.bfi.enable",
+      "class": "D",
+      "type": "bool",
+      "default": "false",
+      "encoding": "true/false",
+      "linux": "persist.gammaos.bfi.enable (nano/platform/linux/settings.d/bfi.inc; read by libthimsy-plane)",
+      "note": "Black Frame Insertion on or off (Toolbox, and Settings > BFI > Enable). Android: SurfaceFlinger. Linux: libthimsy-plane holds each game flip and shows black refreshes between content refreshes on the active output, live over a running game, with no refresh gate (BFI-1)."
+    },
+    {
+      "match": "persist.gammaos.bfi.mode",
+      "class": "D",
+      "type": "enum",
+      "values": ["ctm", "gamma", "layer"],
+      "default": "ctm",
+      "linux": "persist.gammaos.bfi.mode (nano/platform/linux/settings.d/bfi.inc; read by libthimsy-plane)",
+      "note": "How the black refresh is made. Linux: layer is a black dumb buffer on the game's primary plane; ctm and gamma zero the CRTC's CTM or GAMMA_LUT for an atomic game on a CRTC that has them, else layer (logged). Android's engine also knows 're', which Nano's list does not offer."
+    },
+    {
+      "match": "persist.gammaos.bfi.black_floor",
+      "class": "D",
+      "type": "float",
+      "default": "0.0",
+      "range": "0:1",
+      "linux": "persist.gammaos.bfi.black_floor (nano/platform/linux/settings.d/bfi.inc; read by libthimsy-plane)",
+      "note": "The black refresh's level, 0 to 1: a grey fill of the black buffer (layer), or the CTM's diagonal or the GAMMA_LUT's top (ctm, gamma)."
+    }
+  ]
+}

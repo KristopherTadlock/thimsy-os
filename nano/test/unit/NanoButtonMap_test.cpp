@@ -334,6 +334,34 @@ TEST(ButtonMapPad, ExternalPadsKeepTheirOwnPrint) {
     }
 }
 
+// The same Xbox pad on Linux: padd's trigger gate gives the hotkeys its L2/R2 at half pull
+// (axisHotkeys), so the names are its triggers and the function button + L2/R2 rows are shown.
+TEST(ButtonMapSetting, TriggerNamesOnAnAxesOnlyPadWhereThePlatformPressesThem) {
+    DeviceId x;
+    x.vendor = 0x045e;
+    x.product = 0x02ea;
+    GamepadState gp;
+    gp.axisHotkeys = true;
+    const PadModel xbox = padModel(standardPadSpec(x), gp);
+    EXPECT_FALSE(xbox.viaGammapad);
+    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", xbox));
+    EXPECT_EQ(Phys::R2, settingButton("BUTTON_R2", xbox));
+    EXPECT_EQ(312, buttonMapEvdev("BUTTON_L2", xbox));   // Nano's own key from the axis
+    EXPECT_TRUE(sameButton("BUTTON_R2", "BUTTON_R2", xbox));
+    EXPECT_FALSE(sameButton("BUTTON_L2", "BUTTON_R2", xbox));
+    ReaderEnv env;
+    env.prop = [](const std::string&) { return std::string(); };
+    const std::map<std::string, std::string> acts = {{"fast_forward", "retroarch"}, {"rewind", "retroarch"}};
+    std::string keys;
+    for (const auto& r : chordRows(acts, env, xbox, "Home")) keys += r.keys + "|";
+    EXPECT_NE(std::string::npos, keys.find("LT")) << keys;
+    EXPECT_NE(std::string::npos, keys.find("RT")) << keys;
+    // A pad with neither the key nor the axis still names no button.
+    PadSpec bare = standardPadSpec(x);
+    bare.axes.clear();
+    EXPECT_EQ(Phys::kCount, settingButton("BUTTON_L2", padModel(bare, gp)));
+}
+
 // NanoPadStandard.h's table is what settingButton reads on a pad with no table entry: thimsy-padd
 // resolves the hotkey and Button Map settings with standardSettingButton on Linux, so it names the
 // same button as Nano's menus and as Android's keycode (BUTTON_Y the top one, BUTTON_X the left).
@@ -350,15 +378,22 @@ TEST(ButtonMapPad, StandardTableIsWhatSettingButtonReads) {
             EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
             EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
             EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
-            if (!b.key) {
-                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
-                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
-                continue;
-            }
-            EXPECT_EQ(settingButton(b.name, m), b.phys);
+            // L2 and R2 too: a standard pad's triggers are keys as well as axes (BTN_TL2/BUTTON_L2). An
+            // Xbox pad's are the axes only: no button by that name there (TriggerNamesOnAnAxesOnlyPad),
+            // though Nano's own trigger key is still drawn.
+            EXPECT_EQ(settingButton(b.name, m), !b.key && vendor == 0x045e ? Phys::kCount : b.phys);
             const Input ev = m.input(b.phys, Input::kEvKey);
             EXPECT_EQ(ev.kind, Input::kEvKey);
             EXPECT_EQ(ev.code, b.evdev);
+            if (!b.key) {
+                // ... and still the trigger axis, labelled by the pad's print.
+                const Input ax = m.input(b.phys, Input::kEvAbs);
+                EXPECT_EQ(ax.kind, Input::kEvAbs);
+                EXPECT_EQ(ax.code, b.phys == Phys::L2 ? 2 : 5);   // ABS_Z, ABS_RZ
+                EXPECT_EQ(m.labelOf(b.phys), vendor == 0x045e   ? (b.phys == Phys::L2 ? "LT" : "RT")
+                                             : vendor == 0x057e ? (b.phys == Phys::L2 ? "ZL" : "ZR")
+                                                                : (b.phys == Phys::L2 ? "L2" : "R2"));
+            }
         }
         for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
             EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;
@@ -1139,6 +1174,74 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
     EXPECT_EQ("L3 + R3", passes());
     props["persist.gammaos.hotkeys.combo"] = "NONE";
     EXPECT_EQ("none", passes());
+}
+
+// CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
+// bookmark rows grey everywhere on Linux.
+TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
+    EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
+    EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
+    EXPECT_TRUE(isBrowserPackage("com.brave.browser", "com.brave.browser", "emu:cog"));
+    Context ctx;
+    ctx.kind = Context::kBrowser;
+    ctx.browserPkg = "emu:cog";
+    ctx.browserLabel = "Cog";   // the platform's name for it (Emulators::browsers)
+    ctx.browserTabs = false;
+    ctx.browserNoBookmarks = true;
+    ReaderEnv env;
+    const MapResult r = build(env, ctx, cube(true), catalog());
+    EXPECT_EQ("Cog", r.emulatorName);
+    std::map<std::string, const Row*> byAction;
+    for (const Row& row : r.rows) byAction[row.consoleName] = &row;
+    for (const char* action : {"Previous tab", "Next tab", "Close tab", "New tab"}) {
+        ASSERT_TRUE(byAction.count(action)) << action;
+        EXPECT_TRUE(byAction[action]->dim) << action;
+        EXPECT_EQ("Not on this device", byAction[action]->note) << action;
+    }
+    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
+        ASSERT_TRUE(byAction.count(action)) << action;
+        EXPECT_TRUE(byAction[action]->dim) << action;
+        EXPECT_EQ("Not in this browser", byAction[action]->note) << action;
+    }
+    EXPECT_FALSE(byAction["Enter"]->dim);
+    ctx.browserTabs = true;   // ARC-D: tabs live, bookmarks still greyed
+    const MapResult d = build(env, ctx, cube(true), catalog());
+    for (const Row& row : d.rows)
+        if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
+}
+
+// CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
+// browser list, with its names; any of them gets Browser Controls, the user's list still wins, and
+// Android's default (Brave, Fulguris) is unchanged where the platform lists none.
+TEST(ButtonMapBrowser, PlatformListedBrowsersAndTheirNames) {
+    ContextInputs in = over("emu:surf");
+    in.defaultBrowserPkgs = "emu:cog,emu:surf";
+    in.browserLabels = {{"emu:cog", "Cog"}, {"emu:surf", "Surf"}};
+    in.browserTabs = false;
+    in.browserNoBookmarks = true;
+    Context c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kBrowser, c.kind);
+    EXPECT_EQ("emu:surf", c.browserPkg);
+    EXPECT_EQ("Surf", c.browserLabel);
+    EXPECT_FALSE(c.browserTabs);
+    EXPECT_TRUE(c.browserNoBookmarks);
+    ReaderEnv env;
+    EXPECT_EQ("Surf", build(env, c, cube(true), catalog()).emulatorName);
+    in.fgPkg = "emu:cog";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kBrowser, c.kind);
+    EXPECT_EQ("Cog", c.browserLabel);
+    in.browserPkgs = "emu:surf";   // the user's list wins over the platform's
+    EXPECT_NE(Context::kBrowser, resolveContext(in, catalog()).kind);
+    // Android: no platform list, gammapad's default.
+    ContextInputs a = over("com.brave.browser");
+    c = resolveContext(a, catalog());
+    EXPECT_EQ(Context::kBrowser, c.kind);
+    EXPECT_EQ("", c.browserLabel);
+    EXPECT_TRUE(c.browserTabs);
+    EXPECT_FALSE(c.browserNoBookmarks);
+    EXPECT_EQ("Brave", build(env, c, cube(true), catalog()).emulatorName);
+    EXPECT_NE(Context::kBrowser, resolveContext(over("emu:cog"), catalog()).kind);
 }
 
 // ---- the hotkeys section ----

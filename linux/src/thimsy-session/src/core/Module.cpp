@@ -197,6 +197,11 @@ void Context::launchEnded() {
     host_->endLaunch();
 }
 
+void Context::launchFollows() {
+    if (host_->launchOwner_ != index_) return;
+    host_->giveBackLaunch();
+}
+
 LaunchFds Context::launchFds(const GameInfo& game) {
     if (host_->launchOwner_ != index_) return {};
     return host_->launchFds(game);
@@ -518,12 +523,16 @@ LaunchFds ModuleHost::launchFds(const GameInfo& game) {
 }
 
 void ModuleHost::endLaunch() {
-    // Every module, before Nano is started again: a module that took the card's master for the
+    giveBackLaunch();
+    if (services_) services_->launchEnded();
+}
+
+void ModuleHost::giveBackLaunch() {
+    // Every module, before Nano (or the next launch) starts: a module that took the card's master for the
     // launch (DUAL-1) gives it back first.
     for (size_t i = 0; i < entries_.size(); ++i) {
         call(i, "launch end", [&] { entries_[i].module->onLaunchEnded(*entries_[i].ctx); });
     }
-    if (services_) services_->launchEnded();
 }
 
 std::vector<ModuleStep> ModuleHost::sleepSteps() const {

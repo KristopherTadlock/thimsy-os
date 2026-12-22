@@ -43,11 +43,13 @@ class RunTimeoutTest(util.TestCase):
         self.assertLess(time.monotonic() - start, 15)
         with open(pidfile) as f:
             helper = int(f.read())
-        for _ in range(50):   # killed, then reaped by its new parent
-            if state_of(helper) in (None, "Z"):
+        # Killed ("Z"), then reaped by its new parent ("X" while the kernel drops it, then gone).
+        for _ in range(50):
+            state = state_of(helper)
+            if state in (None, "Z", "X"):
                 break
             time.sleep(0.1)
-        self.assertIn(state_of(helper), (None, "Z"), "the helper is still running")
+        self.assertIn(state, (None, "Z", "X"), "the helper is still running")
 
     def test_output_held_open_outside_the_group_is_not_called_d_state(self):
         # A helper in a session of its own escapes the kill and holds the pipes for 3 s; run() stops

@@ -60,6 +60,37 @@ constexpr const char kTransferOn[] = "transfer:on";   // the request's text afte
 constexpr const char kSupportedKey[] = "sys.thimsy.usb.supported";
 constexpr const char kStateKey[] = "sys.thimsy.usb.state";
 constexpr const char kResponderKey[] = "sys.thimsy.usb.responder";
+// USB Debugging (parity-14): SSH over a CDC NCM link beside MTP. Read
+// persist.thimsy.usb.debug ("1" on); publish sys.thimsy.usb.debug
+// ("off", "waiting" for a computer, "up" once configured with NCM linked).
+constexpr const char kDebugKey[] = "persist.thimsy.usb.debug";
+constexpr const char kDebugStateKey[] = "sys.thimsy.usb.debug";
+constexpr const char kNcmName[] = "usb0";            // functions/ncm.usb0
+constexpr const char kDebugAddress[] = "10.73.0.1/30";   // the device; the computer gets .2
+constexpr const char kDebugPeer[] = "10.73.0.2";
+constexpr const char kUdhcpdConf[] = "/run/thimsy/usb/udhcpd.conf";
+constexpr unsigned kCompositeProductId = 0x0104;     // Multifunction Composite Gadget, while NCM is linked
+
+constexpr const char kUdhcpdLeases[] = "/run/thimsy/usb/udhcpd.leases";
+
+// What the gadget holds, with debugging off or on (parity-14).
+struct GadgetPlan {
+    std::vector<std::string> functions;   // configfs function names, in link order
+    unsigned productId = 0x0100;   // kProductId (below)
+    const char* configuration = "MTP";
+    // The device descriptor's class triple: 0/0/0 (each interface says its own) for MTP alone;
+    // Misc/IAD (0xEF/0x02/0x01) while composite, which Windows' composite driver needs to bind an
+    // interface-association function such as NCM beside MTP.
+    unsigned deviceClass = 0x00;
+    unsigned deviceSubClass = 0x00;
+    unsigned deviceProtocol = 0x00;
+};
+GadgetPlan gadgetPlan(bool debug);
+// sys.thimsy.usb.debug's value.
+const char* debugState(bool debug, bool configured);
+// BusyBox udhcpd's config: the one computer on the cable, nothing else, on ifname (the NCM
+// function's network device, which the kernel names usb%d: functions/ncm.usb0/ifname).
+std::string renderUdhcpdConf(const std::string& ifname);
 constexpr const char kSerialKey[] = "sys.thimsy.usb.serial";
 // Read: Nano's first frame, the drives, the device's name, the release.
 constexpr const char kFirstFrameKey[] = "sys.thimsy.nano.first_frame";
@@ -331,6 +362,9 @@ class Connection {
     void wake(Ms now);
     // Nano's usb:transfer:on: a failed connection is tried again now; anything else is kept.
     void transferOn(Ms now);
+    // The gadget's shape changed (USB Debugging toggled, parity-14): a connection that is up
+    // ends and a new one starts, as a responder restart does.
+    void restart(Ms now);
     // The session stops: the connection ends.
     void stop(Ms now);
     // A session that restarts found the UDC bound to the gadget and its umtprd alive: the

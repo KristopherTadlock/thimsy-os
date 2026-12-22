@@ -44,6 +44,7 @@ static void forget_fb(uint32_t fb_id) {
     /* Path (d) puts back, and `frozen` hands Nano, last_shown_fb first: never a removed one. */
     if (tp_g.last_shown_fb == fb_id) tp_g.last_shown_fb = 0;
     stack_fb_removed_locked(fb_id); /* nor is a removed one sent to the lower panel again */
+    tp_bfi_fb_removed_locked(fb_id); /* nor shown by BFI's next content refresh */
     pthread_mutex_unlock(&tp_g.lock);
 }
 
@@ -67,6 +68,7 @@ TP_EXPORT int drmModeAddFB(int fd, uint32_t width, uint32_t height, uint8_t dept
             if (fd >= 0) tp_g.drm_fd = fd;
             record_fb(&fb);
         }
+        *buf_id = tp_retarget_give_fb(*buf_id); /* Keep Running: never an id the game holds already */
     }
     return r;
 }
@@ -102,8 +104,10 @@ TP_EXPORT int drmModeAddFB2(int fd, uint32_t width, uint32_t height, uint32_t pi
     tp_real_resolve();
     if (tp_real.drmModeAddFB2 == NULL) return -ENOSYS;
     r = tp_real.drmModeAddFB2(fd, width, height, pixel_format, bo_handles, pitches, offsets, buf_id, flags);
-    if (r == 0 && buf_id && !tp_g.forked)
+    if (r == 0 && buf_id && !tp_g.forked) {
         record_fb2(fd, width, height, pixel_format, bo_handles, pitches, offsets, NULL, *buf_id, flags);
+        *buf_id = tp_retarget_give_fb(*buf_id);
+    }
     return r;
 }
 
@@ -116,8 +120,10 @@ TP_EXPORT int drmModeAddFB2WithModifiers(int fd, uint32_t width, uint32_t height
     if (tp_real.drmModeAddFB2WithModifiers == NULL) return -ENOSYS;
     r = tp_real.drmModeAddFB2WithModifiers(fd, width, height, pixel_format, bo_handles, pitches, offsets, modifier,
                                            buf_id, flags);
-    if (r == 0 && buf_id && !tp_g.forked)
+    if (r == 0 && buf_id && !tp_g.forked) {
         record_fb2(fd, width, height, pixel_format, bo_handles, pitches, offsets, modifier, *buf_id, flags);
+        *buf_id = tp_retarget_give_fb(*buf_id);
+    }
     return r;
 }
 
@@ -125,6 +131,7 @@ TP_EXPORT int drmModeRmFB(int fd, uint32_t buffer_id) {
     tp_real_resolve();
     if (tp_real.drmModeRmFB == NULL) return -ENOSYS;
     tp_hook_start();
+    buffer_id = tp_retarget_take_fb(buffer_id); /* Keep Running: the id on the new lease */
     if (!tp_g.forked) forget_fb(buffer_id); /* before: the kernel may hand the id out again at once */
     return tp_real.drmModeRmFB(fd, buffer_id);
 }
@@ -133,6 +140,7 @@ TP_EXPORT int drmModeCloseFB(int fd, uint32_t buffer_id) {
     tp_real_resolve();
     if (tp_real.drmModeCloseFB == NULL) return -ENOSYS;
     tp_hook_start();
+    buffer_id = tp_retarget_take_fb(buffer_id);
     if (!tp_g.forked) forget_fb(buffer_id);
     return tp_real.drmModeCloseFB(fd, buffer_id);
 }
@@ -162,7 +170,6 @@ TP_EXPORT struct gbm_device* gbm_create_device(int fd) {
 }
 
 static void forget_prop_caches(void);
-static void display_forget_locked(void);
 
 /* Record-only too: RetroArch's drm_ctx destroys its GBM device when it reinitialises video. The
  * scanout ring was allocated on it, so the ring, the imports and the contexts go first, while the
@@ -175,10 +182,11 @@ TP_EXPORT void gbm_device_destroy(struct gbm_device* gbm) {
         for (i = 0; i < TP_GBM_MAX; i++) {
             if (tp_g.gbms[i].gbm != gbm) continue;
             /* The menu's buffers are on the game's fd, which may close next: freed first too. */
+            tp_bfi_teardown_locked();
             tp_menu_teardown_locked("the game destroyed its GBM device");
             tp_shade_teardown_locked("the game destroyed its GBM device");
             forget_prop_caches(); /* the next device's ids may differ */
-            display_forget_locked();
+            tp_display_forget_locked();
             tp_g.gbms[i].gbm = NULL;
             tp_g.gbms[i].fd = -1;
         }
@@ -742,13 +750,19 @@ TP_EXPORT drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t crtc_id) {
  * blob, and every blob the hook makes itself (tp_real_create_blob), goes as it is. */
 TP_EXPORT int drmModeCreatePropertyBlob(int fd, const void* data, size_t size, uint32_t* id) {
     drmModeModeInfo m;
+    int r;
     tp_real_resolve();
     if (tp_real.drmModeCreatePropertyBlob == NULL) return -ENOSYS;
-    if (data == NULL || size != sizeof(m) || !view_turned())
-        return tp_real.drmModeCreatePropertyBlob(fd, data, size, id);
+    if (data == NULL || size != sizeof(m)) return tp_real.drmModeCreatePropertyBlob(fd, data, size, id);
     memcpy(&m, data, sizeof(m));
-    turn_mode(&m);
-    return tp_real.drmModeCreatePropertyBlob(fd, &m, sizeof(m), id);
+    if (view_turned()) turn_mode(&m);
+    r = tp_real.drmModeCreatePropertyBlob(fd, &m, sizeof(m), id);
+    /* A mode blob: kept for Keep Running's re-target, which makes it again on a new lease. */
+    if (r == 0 && id != NULL) {
+        *id = tp_retarget_give_blob(*id);
+        tp_retarget_note_mode(*id, &m);
+    }
+    return r;
 }
 
 TP_EXPORT drmModeResPtr drmModeGetResources(int fd) {
@@ -1079,8 +1093,59 @@ static void colour_stack_below_locked(int fd) {
     colour_plan_release(fd, &p);
 }
 
+/* Black Frame Insertion's copy of the colour (bfi_kms.c): in its ctm and gamma modes the black
+ * refresh replaces the CRTC's CTM or GAMMA_LUT, and every content refresh puts the colour back in
+ * the same commit as the frame. The plan is made once and kept, with its blobs, until the colour
+ * file changes or the device goes; each of the CRTC's two properties the plan does not set goes
+ * back to 0 (the identity), since the black refresh replaced whatever was there. tp_g.lock guards
+ * it. */
+static struct {
+    int valid;
+    int fd;
+    uint32_t crtc;
+    colour_plan plan;
+} s_bfi_colour = {.fd = -1};
+
+void tp_colour_bfi_forget_locked(void) {
+    if (s_bfi_colour.valid && s_bfi_colour.fd >= 0) colour_plan_release(s_bfi_colour.fd, &s_bfi_colour.plan);
+    memset(&s_bfi_colour, 0, sizeof(s_bfi_colour));
+    s_bfi_colour.fd = -1;
+}
+
+int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
+    colour_plan* p = &s_bfi_colour.plan;
+    if (crtc == 0 || tp_g.drm_fd < 0) return -1;
+    if (!s_bfi_colour.valid || s_bfi_colour.fd != tp_g.drm_fd || s_bfi_colour.crtc != crtc) {
+        uint32_t ctm_prop, gamma_prop;
+        uint64_t gamma_size;
+        tp_colour_bfi_forget_locked();
+        s_bfi_colour.valid = 1;
+        s_bfi_colour.fd = tp_g.drm_fd;
+        s_bfi_colour.crtc = crtc;
+        if (!colour_plan_make_locked(tp_g.drm_fd, crtc, p)) {
+            colour_plan_release(tp_g.drm_fd, p); /* a plan with nothing to set holds no blob, but be sure */
+            memset(p, 0, sizeof(*p));
+        }
+        crtc_colour_props(tp_g.drm_fd, crtc, &ctm_prop, &gamma_prop, &gamma_size);
+        if (!p->set_ctm && ctm_prop != 0) {
+            p->ctm_prop = ctm_prop;
+            p->ctm_blob = 0;
+            p->set_ctm = 1;
+        }
+        if (!p->set_gamma && gamma_prop != 0 && gamma_size >= 2) {
+            p->gamma_prop = gamma_prop;
+            p->gamma_blob = 0;
+            p->set_gamma = 1;
+        }
+    }
+    return colour_plan_add(req, crtc, p);
+}
+
+int tp_stack_active_locked(void) { return s_stack.active; }
+
 void tp_colour_changed_locked(void) {
     colour_plan p;
+    tp_colour_bfi_forget_locked(); /* BFI's next content refresh carries the new colour */
     if (tp_g.forked || s_colour.crtc == 0 || s_colour.fd < 0 || s_colour.fd != tp_g.drm_fd) return;
     if (!colour_plan_make_locked(s_colour.fd, s_colour.crtc, &p)) {
         /* Removed, unreadable or for another output: what is on the CRTC stays (Nano clears it by
@@ -1346,8 +1411,9 @@ static void atomic_extras_done_locked(int fd, atomic_extras* x, int committed, i
 
 /* The game tore its device down (tp_g.lock held, the fd still open): the hook's blobs go, and the
  * next mode set is a first one again. */
-static void display_forget_locked(void) {
+void tp_display_forget_locked(void) {
     modemap_forget_locked();
+    tp_colour_bfi_forget_locked();
     s_colour.fd = -1;
     s_colour.crtc = 0;
     s_colour.hash = 0;
@@ -1355,6 +1421,10 @@ static void display_forget_locked(void) {
     s_stack.retry_fb = 0; /* its fd may close next */
     s_lockmode.valid = 0;
 }
+
+/* Keep Running's re-target lit the screen on the game's new lease (retarget.c): Nano had the CRTC
+ * meanwhile, so the colour is given again as after a mode set. */
+void tp_display_lit_locked(int fd, uint32_t crtc) { colour_after_setcrtc_locked(fd, crtc); }
 
 /* ---- The flips -------------------------------------------------------------------------------- */
 
@@ -1374,7 +1444,14 @@ static uint32_t shade_for(int fd, uint32_t fb_id) {
         tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) == TP_DO_SHADE)
         out = tp_shade_s1_locked(fd, fb_id, 1);
     s_frame_shaded = out != 0;
-    if (tp_g.turn_deg == 0) return out;
+    if (!tp_turn_active()) {
+        /* Black Frame Insertion shows its held frames from a copy (tp_bfi_copy_frame_locked): the
+         * game reuses its own buffer as soon as its event comes, which may be while BFI shows it. */
+        if (out != 0 || !tp_g.bfi_copy) return out;
+        turned = tp_bfi_copy_frame_locked(fd, fb_id);
+        s_frame_turned = turned != 0;
+        return turned;
+    }
     turned = tp_turn_frame_locked(fd, out ? out : fb_id);
     if (turned == 0) return out; /* the copy failed (logged): the shaded frame, or the game's, unturned */
     s_frame_turned = 1;
@@ -1387,19 +1464,13 @@ static void frame_refused_locked(const char* what) {
     if (s_frame_turned) tp_turn_refused_locked(what);
 }
 
-TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
+/* With tp_g.lock held: a legacy game frame's flip from the hold on, the part BFI's held frames go
+ * through too (bfi_kms.c), so the global shader, the turned copy, the menu and the lower panel see
+ * every frame that is shown and no frame that is dropped. The game's own call when the shaded one is
+ * refused. Returns the flip's result. */
+int tp_flip_game_frame_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
     uint32_t out_fb;
     int r;
-    tp_real_resolve();
-    if (tp_real.drmModePageFlip == NULL) return -ENOSYS;
-    if (tp_g.forked) return tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
-    tp_hook_start();
-    tp_menu_gate_wait(); /* the pause gate, for a game the hook reaches only at its flip (2A.5) */
-    pthread_mutex_lock(&tp_g.lock);
-    tp_g.drm_fd = fd;
-    tp_g.crtc_id = crtc_id;
-    tp_g.last_game_fb = fb_id;
-    if (!tp_g.attached) tp_menu_attach_locked();
     out_fb = shade_for(fd, fb_id);
     if (tp_menu_live()) {
         int handled = 0;
@@ -1409,7 +1480,6 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
             tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
             stack_flip_below_locked(fd, crtc_id, tp_g.last_shown_fb, flags);
             tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
-            pthread_mutex_unlock(&tp_g.lock);
             return 0;
         }
         flags = tp_menu_flip_flags(flags); /* no ASYNC while the menu is up */
@@ -1431,6 +1501,28 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
         stack_flip_below_locked(fd, crtc_id, tp_g.last_shown_fb, flags);
     }
     if (tp_menu_live()) tp_menu_game_commit_locked(r == 0);
+    return r;
+}
+
+static int page_flip_once(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
+    int r;
+    tp_real_resolve();
+    if (tp_real.drmModePageFlip == NULL) return -ENOSYS;
+    if (tp_g.forked) return tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
+    tp_hook_start();
+    tp_menu_gate_wait(); /* the pause gate, for a game the hook reaches only at its flip (2A.5) */
+    pthread_mutex_lock(&tp_g.lock);
+    tp_g.drm_fd = fd;
+    tp_g.crtc_id = crtc_id;
+    tp_g.last_game_fb = fb_id;
+    if (!tp_g.attached) tp_menu_attach_locked();
+    /* Black Frame Insertion holds the frame for its next content refresh (one atomic load when off). */
+    if (tp_bfi_on_fast() && tp_bfi_hold_page_flip_locked(fd, crtc_id, fb_id, flags, user_data)) {
+        pthread_mutex_unlock(&tp_g.lock);
+        return 0;
+    }
+    r = tp_flip_game_frame_locked(fd, crtc_id, fb_id, flags, user_data);
+    if (r == 0 && tp_bfi_on_fast()) tp_bfi_passed_locked(0);
     pthread_mutex_unlock(&tp_g.lock);
     return r;
 }
@@ -1458,8 +1550,8 @@ static int setcrtc_real(int fd, uint32_t crtc_id, uint32_t fb, uint32_t x, uint3
     return r;
 }
 
-TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y,
-                             uint32_t* connectors, int count, drmModeModeInfoPtr mode) {
+static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y, uint32_t* connectors,
+                         int count, drmModeModeInfoPtr mode) {
     uint32_t out_fb = 0;
     int r, live, modeset, mode_changed;
     drmModeModeInfoPtr game_mode = mode;
@@ -1552,6 +1644,8 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
         tp_shade_mode_changed_locked();
         tp_menu_mode_changed_locked();
     }
+    /* A frame shown by set-CRTC is not held: BFI's cadence counts it as shown content. */
+    if (r == 0 && buffer_id != 0 && tp_bfi_on_fast()) tp_bfi_passed_locked(mode_changed);
     if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
@@ -1567,7 +1661,15 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
 /* What a property id is, found once per id from its name (tp_g.lock held). Every id is cached,
  * the ones the hook does not care about as PROP_OTHER, so a game that sets many properties does
  * no drmModeGetProperty ioctl per call; once the table is full the oldest entry is replaced. */
-enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER, PROP_MODE_ID, PROP_RECT0 /* + 0..7: SRC_X ... CRTC_H */ };
+enum {
+    PROP_UNKNOWN = 0,
+    PROP_FB_ID,
+    PROP_ROTATION,
+    PROP_OTHER,
+    PROP_MODE_ID,
+    PROP_FENCE, /* IN_FENCE_FD or OUT_FENCE_PTR: Black Frame Insertion never holds such a commit */
+    PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
+};
 
 /* The primary plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2), in shade_pass.c's order. */
 static const char* const kRectProps[8] = {"SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"};
@@ -1597,6 +1699,7 @@ static int prop_kind(int fd, uint32_t prop_id) {
         if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
         else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
         else if (strcmp(p->name, "MODE_ID") == 0) kind = PROP_MODE_ID;
+        else if (strcmp(p->name, "IN_FENCE_FD") == 0 || strcmp(p->name, "OUT_FENCE_PTR") == 0) kind = PROP_FENCE;
         else {
             int k;
             for (k = 0; k < 8; k++)
@@ -1657,6 +1760,15 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
     int r;
     tp_real_resolve();
     if (tp_real.drmModeAtomicAddProperty == NULL) return -ENOSYS;
+    if (tp_retarget_active() && !tp_g.forked) {
+        /* Keep Running: the game's framebuffer and mode ids name their copies on the new lease. */
+        int kind;
+        pthread_mutex_lock(&tp_g.lock);
+        kind = prop_kind(tp_g.drm_fd, property_id);
+        pthread_mutex_unlock(&tp_g.lock);
+        if (kind == PROP_FB_ID) value = tp_retarget_fb((uint32_t)value);
+        else if (kind == PROP_MODE_ID) value = tp_retarget_blob(value);
+    }
     r = tp_real.drmModeAtomicAddProperty(req, object_id, property_id, value);
     if (r < 0 || tp_g.forked) return r;
     pthread_mutex_lock(&tp_g.lock);
@@ -1665,7 +1777,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
         /* The rectangle only for a primary plane: a game that also places a cursor or an overlay
          * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
          * is no ioctl per frame). */
-        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID ||
+        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID || kind == PROP_FENCE ||
             (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
@@ -1816,66 +1928,25 @@ static int test_commit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* us
     return tp_real.drmModeAtomicCommit(fd, req, flags, user_data); /* as asked (or no memory for the copy) */
 }
 
-TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
-    uint32_t plane = 0, fb_prop = 0, game_fb = 0, out_fb = 0, mode_crtc = 0, mode_prop = 0;
-    int i, r, live;
-    /* The primary plane's rectangle this request sets itself (bit i: property i), and what the plane
-     * holds after a successful commit: 1 the shaded buffer's rectangle, 0 the game's own, -1 as
-     * before. */
-    uint32_t req_rect_plane = 0;
-    unsigned req_rect = 0;
-    int rect_put = -1;
-    uint64_t mode_blob = 0; /* the game's MODE_ID in this request, 0 none */
+/* With tp_g.lock held: an atomic game's commit from the hold on, the part BFI's held frames go
+ * through too (bfi_kms.c): the shader's buffer in place of the game's frame, the display extras, the
+ * menu, the plane's rectangle, and what the plane holds after. sc is what the interposer read from
+ * the request. Returns the commit's result. */
+int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data,
+                              const tp_atomic_scan* sc) {
+    const uint32_t plane = sc->plane, fb_prop = sc->fb_prop, game_fb = sc->game_fb;
     const int modeset = (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
+    uint32_t out_fb = 0;
+    int r, live;
+    int rect_put = -1;
     atomic_extras x;
     drmModeAtomicReqPtr use;
-    tp_real_resolve();
-    if (tp_real.drmModeAtomicCommit == NULL) return -ENOSYS;
-    if (tp_g.forked) return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
-    /* A test commit is the game's question about its own buffers: answer it as asked, shade nothing
-     * (Refresh Rate Lock's MODE_ID swap aside, test_commit). */
-    if (flags & DRM_MODE_ATOMIC_TEST_ONLY) return test_commit(fd, req, flags, user_data);
-    tp_hook_start();
-    tp_menu_gate_wait(); /* the pause gate, for an atomic game's next commit (2A.5) */
-    pthread_mutex_lock(&tp_g.lock);
-    tp_g.drm_fd = fd;
-    for (i = 0; i < TP_REQ_MAX; i++) {
-        const tp_req_prop* e = &tp_g.req_props[i];
-        int kind;
-        if (e->req != req) continue;
-        kind = prop_kind(fd, e->property_id); /* cached: no ioctl */
-        if (kind == PROP_MODE_ID) { /* a CRTC's: asked before plane_is_primary, which caches only planes */
-            mode_crtc = e->object_id;
-            mode_prop = e->property_id;
-            mode_blob = e->value;
-            continue;
-        }
-        if (!plane_is_primary(fd, e->object_id)) continue;
-        if (kind == PROP_FB_ID && e->value != 0) {
-            plane = e->object_id;
-            fb_prop = e->property_id;
-            game_fb = (uint32_t)e->value;
-        } else if (kind == PROP_ROTATION) {
-            tp_g.plane_rotation = tp_plane_rotation_cw(e->value);
-        } else if (kind >= PROP_RECT0) {
-            tp_shade_note_rect_locked(e->object_id, kind - PROP_RECT0, e->property_id, e->value);
-            if (e->object_id != req_rect_plane) {
-                req_rect_plane = e->object_id;
-                req_rect = 0;
-            }
-            req_rect |= 1u << (kind - PROP_RECT0);
-        }
-    }
-    if (game_fb != 0) {
-        tp_g.last_game_fb = game_fb;
-        if (!tp_g.attached) tp_menu_attach_locked();
-        out_fb = shade_for(fd, game_fb);
-    }
+    if (game_fb != 0) out_fb = shade_for(fd, game_fb);
     /* The display extras (PLANE-DISPLAY): at a mode set, the colour for a CRTC that has not had it
      * and Refresh Rate Lock's MODE_ID; at any commit that repeats the game's MODE_ID, the locked
      * one again. Neither applies to most commits, which then go on as before. The plane's
      * rectangle (SHADE-CHAIN) goes into the request with the extras. */
-    atomic_extras_make_locked(fd, req, flags, mode_crtc, mode_prop, mode_blob, &x);
+    atomic_extras_make_locked(fd, req, flags, sc->mode_crtc, sc->mode_prop, sc->mode_blob, &x);
     use = x.req != NULL ? x.req : req;
     live = tp_menu_live();
     if (live && modeset) tp_menu_before_modeset_locked();
@@ -1899,9 +1970,8 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
                 tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             }
             if (mreq != use) tp_g.rect_on_plane = want == RECT_OUT;
-            else if (req_rect == 0xffu && req_rect_plane == tp_g.plane_rect_plane) tp_g.rect_on_plane = 0;
+            else if (sc->req_rect == 0xffu && sc->req_rect_plane == tp_g.plane_rect_plane) tp_g.rect_on_plane = 0;
             atomic_extras_done_locked(fd, &x, 1, modeset, 0);
-            pthread_mutex_unlock(&tp_g.lock);
             return 0;
         }
     }
@@ -1932,11 +2002,11 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         /* What the plane holds now: what this commit added, else the game's own when its request
          * set all eight values, else as before. */
         if (rect_put >= 0) tp_g.rect_on_plane = rect_put;
-        else if (req_rect == 0xffu && req_rect_plane == tp_g.plane_rect_plane) tp_g.rect_on_plane = 0;
+        else if (sc->req_rect == 0xffu && sc->req_rect_plane == tp_g.plane_rect_plane) tp_g.rect_on_plane = 0;
         /* A new MODE_ID blob from the game (the locked one in its place or not): the mode behind
          * the plane's rectangle is read again (shade_pass.c). */
-        if (modeset && mode_blob != 0 && mode_blob != s_mode_blob) {
-            s_mode_blob = mode_blob;
+        if (modeset && sc->mode_blob != 0 && sc->mode_blob != s_mode_blob) {
+            s_mode_blob = sc->mode_blob;
             tp_shade_mode_changed_locked();
             tp_menu_mode_changed_locked();
         }
@@ -1947,6 +2017,71 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         else
             tp_menu_game_commit_locked(r == 0);
     }
+    return r;
+}
+
+static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
+    int i, r;
+    /* The primary plane's FB_ID, the game's MODE_ID, and the primary plane's rectangle this request
+     * sets itself (bit i of req_rect: property i). */
+    tp_atomic_scan sc;
+    const int modeset = (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
+    tp_real_resolve();
+    if (tp_real.drmModeAtomicCommit == NULL) return -ENOSYS;
+    if (tp_g.forked) return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+    /* A test commit is the game's question about its own buffers: answer it as asked, shade nothing
+     * (Refresh Rate Lock's MODE_ID swap aside, test_commit). */
+    if (flags & DRM_MODE_ATOMIC_TEST_ONLY) return test_commit(fd, req, flags, user_data);
+    tp_hook_start();
+    tp_menu_gate_wait(); /* the pause gate, for an atomic game's next commit (2A.5) */
+    pthread_mutex_lock(&tp_g.lock);
+    tp_g.drm_fd = fd;
+    memset(&sc, 0, sizeof(sc));
+    for (i = 0; i < TP_REQ_MAX; i++) {
+        const tp_req_prop* e = &tp_g.req_props[i];
+        int kind;
+        if (e->req != req) continue;
+        kind = prop_kind(fd, e->property_id); /* cached: no ioctl */
+        if (kind == PROP_MODE_ID) { /* a CRTC's: asked before plane_is_primary, which caches only planes */
+            sc.mode_crtc = e->object_id;
+            sc.mode_prop = e->property_id;
+            sc.mode_blob = e->value;
+            continue;
+        }
+        if (kind == PROP_FENCE) { /* a plane's IN_FENCE_FD or a CRTC's OUT_FENCE_PTR */
+            sc.fence = 1;
+            continue;
+        }
+        if (!plane_is_primary(fd, e->object_id)) continue;
+        if (kind == PROP_FB_ID && e->value != 0) {
+            sc.plane = e->object_id;
+            sc.fb_prop = e->property_id;
+            sc.game_fb = (uint32_t)e->value;
+        } else if (kind == PROP_ROTATION) {
+            tp_g.plane_rotation = tp_plane_rotation_cw(e->value);
+        } else if (kind >= PROP_RECT0) {
+            tp_shade_note_rect_locked(e->object_id, kind - PROP_RECT0, e->property_id, e->value);
+            if (e->object_id != sc.req_rect_plane) {
+                sc.req_rect_plane = e->object_id;
+                sc.req_rect = 0;
+            }
+            sc.req_rect |= 1u << (kind - PROP_RECT0);
+        }
+    }
+    if (sc.game_fb != 0) {
+        tp_g.last_game_fb = sc.game_fb;
+        if (!tp_g.attached) tp_menu_attach_locked();
+        /* Black Frame Insertion holds the frame for its next content refresh (one atomic load when
+         * off). A mode set is never held. */
+        if (!modeset && tp_bfi_on_fast() && tp_bfi_hold_atomic_locked(fd, req, flags, user_data, &sc)) {
+            pthread_mutex_unlock(&tp_g.lock);
+            /* A blocking commit returns once its frame is on screen: the game keeps that pace. */
+            if (!(flags & DRM_MODE_ATOMIC_NONBLOCK)) tp_bfi_wait_after_hold(fd);
+            return 0;
+        }
+    }
+    r = tp_commit_game_req_locked(fd, req, flags, user_data, &sc);
+    if (r == 0 && (sc.game_fb != 0 || modeset) && tp_bfi_on_fast()) tp_bfi_passed_locked(modeset);
     pthread_mutex_unlock(&tp_g.lock);
     return r;
 }
@@ -1975,6 +2110,22 @@ TP_EXPORT EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     return tp_real.eglSwapBuffers(dpy, surface);
 }
 
+/* Black Frame Insertion delivers the events of the flips it holds here (bfi_kms.c): while it runs,
+ * and while any of its events is still queued after it stops. Otherwise the real function, after
+ * two atomic loads. */
+TP_EXPORT int drmHandleEvent(int fd, drmEventContextPtr evctx) {
+    tp_real_resolve();
+    if (tp_g.forked || (!tp_bfi_on_fast() && !tp_bfi_events_fast())) {
+        if (tp_real.drmHandleEvent == NULL) {
+            errno = ENOSYS;
+            return -1;
+        }
+        return tp_real.drmHandleEvent(fd, evctx);
+    }
+    tp_hook_start();
+    return tp_bfi_handle_event(fd, evctx);
+}
+
 /* ---- Exported API ----------------------------------------------------------------------------- */
 
 TP_EXPORT void thimsy_plane_shade_owned(int owned) {
@@ -1991,4 +2142,49 @@ TP_EXPORT unsigned thimsy_plane_settings_generation(void) {
     gen = tp_g.settings_gen;
     pthread_mutex_unlock(&tp_g.settings_lock);
     return gen;
+}
+
+/* ---- Keep Running's re-target (retarget.c): the exported flip, mode set and commit -------------------
+ * Each is the call above once, with the game's ids mapped onto a new lease after a re-target; when it
+ * fails as a revoked lease's call does, the hook moves the game onto its new lease (tp_retarget) and
+ * makes the call once more. A call that works costs one branch. */
+
+static int failed_errno(int r) { return r == -1 ? errno : -r; }
+
+TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
+    int r = page_flip_once(fd, crtc_id, tp_retarget_fb(fb_id), flags, user_data);
+    if (r < 0 && !tp_g.forked && tp_retarget(fd, failed_errno(r)))
+        r = page_flip_once(fd, crtc_id, tp_retarget_fb(fb_id), flags, user_data);
+    return r;
+}
+
+TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y,
+                             uint32_t* connectors, int count, drmModeModeInfoPtr mode) {
+    int r = set_crtc_once(fd, crtc_id, tp_retarget_fb(buffer_id), x, y, connectors, count, mode);
+    if (r < 0 && !tp_g.forked && tp_retarget(fd, failed_errno(r)))
+        r = set_crtc_once(fd, crtc_id, tp_retarget_fb(buffer_id), x, y, connectors, count, mode);
+    return r;
+}
+
+TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
+    tp_req_prop mine[TP_REQ_MAX];
+    int n = 0, i, r;
+    r = atomic_commit_once(fd, req, flags, user_data);
+    if (r >= 0 || tp_g.forked || (flags & DRM_MODE_ATOMIC_TEST_ONLY) || req == NULL) return r;
+    /* The request's framebuffer and mode values, before the re-target's teardown forgets them. */
+    pthread_mutex_lock(&tp_g.lock);
+    for (i = 0; i < TP_REQ_MAX; i++)
+        if (tp_g.req_props[i].req == req) mine[n++] = tp_g.req_props[i];
+    pthread_mutex_unlock(&tp_g.lock);
+    if (!tp_retarget(fd, failed_errno(r))) return r;
+    for (i = 0; i < n; i++) {
+        int kind;
+        pthread_mutex_lock(&tp_g.lock);
+        kind = prop_kind(fd, mine[i].property_id);
+        pthread_mutex_unlock(&tp_g.lock);
+        /* Added again with the new ids (mapped by the interposer); libdrm keeps the later of two. */
+        if (kind == PROP_FB_ID || kind == PROP_MODE_ID)
+            drmModeAtomicAddProperty(req, mine[i].object_id, mine[i].property_id, mine[i].value);
+    }
+    return atomic_commit_once(fd, req, flags, user_data);
 }

@@ -295,10 +295,12 @@ class KeyboardTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_OskDevice(device);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskPump(_this);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
-            # The keyboard, then Dual Screen's lease (DUAL-1b), last in the series.
-            self.assertEqual([p.name for p in series_files(name)[-2:]],
-                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (len(series_files(name)) - 1),
-                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % len(series_files(name))], name)
+            # The keyboard, Dual Screen's lease (DUAL-1b), then per-app orientation's live turn
+            # (parity item 20), last in the series.
+            self.assertEqual([p.name for p in series_files(name)[-3:]],
+                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (len(series_files(name)) - 2),
+                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % (len(series_files(name)) - 1),
+                              "%04d-thimsy-live-rotation.patch" % len(series_files(name))], name)
 
     def test_driver_opens_the_card_through_the_lease(self):
         # DUAL-1b (DECISIONS.md CU-DUAL-8): every open of the card asks the linked hook's
@@ -408,9 +410,16 @@ class RecipeTest(unittest.TestCase):
     def test_build_options(self):
         for pkg, var in (("thimsy-sdl2", "THIMSY_SDL2"), ("thimsy-sdl3", "THIMSY_SDL3")):
             mk = self.read(pkg, pkg + ".mk")
+            # Vulkan on in both (D11's amendment, CU-JOEY64-LINUX-9): thimsy-sdl2's sdl2-compat choice runs on
+            # thimsy-sdl3, so Joey64's SDL_Vulkan_* reach a Vulkan-capable SDL whichever SDL2 the image has.
             for opt in ("-DSDL_KMSDRM=ON", "-DSDL_KMSDRM_SHARED=ON", "-DSDL_OPENGLES=ON", "-DSDL_OPENGL=OFF",
-                        "-DSDL_VULKAN=OFF", "-DSDL_X11=OFF", "-DSDL_WAYLAND=OFF"):
+                        "-DSDL_VULKAN=ON", "-DSDL_X11=OFF", "-DSDL_WAYLAND=OFF"):
                 self.assertIn(opt, mk, (pkg, opt))
+            self.assertNotIn("-DSDL_VULKAN=OFF", mk, pkg)
+            if pkg == "thimsy-sdl3":
+                # No Vulkan renderer or SDL_GPU: SDL_Renderer keeps only the GLES renderer the patches turn.
+                for opt in ("-DSDL_RENDER_VULKAN=OFF", "-DSDL_GPU=OFF", "-DSDL_RENDER_GPU=OFF"):
+                    self.assertIn(opt, mk, (pkg, opt))
             self.assertIn("-DSDL_THIMSY=1", mk, pkg)
             self.assertIn("--no-as-needed -lthimsy-plane", mk, pkg)
             self.assertIn("-Wl,-rpath,/usr/lib/thimsy", mk, pkg)
@@ -481,6 +490,127 @@ class FragmentTest(unittest.TestCase):
             self.assertEqual(merged.errors, [], name)
             self.assertTrue(merged.is_y("BR2_PACKAGE_THIMSY_SDL2"), name)
         self.assertGreater(seen, 0)
+
+
+def patched_file(name: str, rel: str) -> str:
+    """Thimsy's own file rel as the whole series leaves it: the file a patch adds, then every later
+    patch's hunks on it, each at its line (an offset allowed) with its old lines matching exactly,
+    as git apply and GNU patch would need them with no fuzz."""
+    text = None
+    for p in series_files(name):
+        f = parse_patch(p).get(rel)
+        if not f:
+            continue
+        if f["new"]:
+            text = [b[1:] for b in f["hunks"][0][4]]
+            continue
+        assert text is not None, (p.name, rel)
+        shift = 0
+        for old_start, old_len, _new_start, _new_len, body in f["hunks"]:
+            old = [b[1:] for b in body if b[:1] in " -"]
+            new = [b[1:] for b in body if b[:1] in " +"]
+            at = old_start - 1 + shift
+            if text[at:at + old_len] != old:
+                found = [i for i in range(len(text)) if text[i:i + old_len] == old]
+                assert len(found) == 1, (p.name, rel, old_start, len(found))
+                at = found[0]
+            text[at:at + old_len] = new
+            shift = at + len(new) - (old_start - 1 + old_len)
+    assert text is not None, (name, rel)
+    return "\n".join(text) + "\n"
+
+
+def c_function(text: str, signature: str) -> str:
+    """The body of the C function that starts at the line `signature` (to its closing brace at
+    column 0)."""
+    start = text.index("\n" + signature + "\n") + 1
+    end = text.index("\n}\n", start)
+    return text[start:end + 3]
+
+
+class LiveRotationTest(unittest.TestCase):
+    """Parity item 20: Thimsy's SDL follows the overlay's live `rotation` (the hook's
+    thimsy_plane_rotation) at every swap; DECISIONS.md ORIENT-APP."""
+
+    EVENTS = {"sdl2": "SDL_WINDOWEVENT_RESIZED", "sdl3": "SDL_EVENT_WINDOW_RESIZED"}
+
+    def glue(self, name):
+        return patched_file(name, KMS + "SDL_kmsdrm_thimsy.c")
+
+    def test_last_in_the_series(self):
+        for name in SERIES:
+            self.assertRegex(series_files(name)[-1].name, r"^\d{4}-thimsy-live-rotation\.patch$", name)
+
+    def test_the_series_applies(self):
+        for name in SERIES:
+            text = self.glue(name)
+            self.assertIn("static void follow_live_rotation(SDL_Window *window)", text, name)
+
+    def test_read_at_every_swap_not_only_the_first_call(self):
+        # The launch value is read once (the `if (s_rotation < 0)` block); the live one is read
+        # before every swap picks its path, also for a program launched unturned (no Thimsy window
+        # then, so it never reaches KMSDRM_Thimsy_SwapWindow).
+        for name in SERIES:
+            text = self.glue(name)
+            rotation = c_function(text, "int KMSDRM_Thimsy_Rotation(void)")
+            self.assertNotIn("live_rotation()", rotation, name)
+            self.assertNotIn("thimsy_plane_rotation", rotation, name)
+            owns = c_function(text, "int KMSDRM_Thimsy_OwnsSwap(SDL_Window *window)")
+            self.assertLess(owns.index("follow_live_rotation(window);"), owns.index("thimsy_of(window, 0)"), name)
+            follow = c_function(text, "static void follow_live_rotation(SDL_Window *window)")
+            self.assertIn("live_rotation()", follow, name)
+            self.assertIn("KMSDRM_CreateSurfaces(video, window);", follow, name)
+            self.assertLess(follow.index("s_rotation = live;"), follow.index("KMSDRM_CreateSurfaces"), name)
+
+    def test_sdl_rotate_off_keeps_it_unturned(self):
+        for name in SERIES:
+            text = self.glue(name)
+            rotation = c_function(text, "int KMSDRM_Thimsy_Rotation(void)")
+            off = rotation[rotation.index('SDL_getenv("THIMSY_SDL_ROTATE")'):]
+            self.assertLess(off.index("s_rotate_off = 1;"), off.index("}"), name)
+            live = c_function(text, "static int live_rotation(void)")
+            self.assertLess(live.index("if (s_rotate_off)"), live.index('hook_symbol("thimsy_plane_rotation")'), name)
+            # The session's counter-clockwise value, turned clockwise as THIMSY_PanelRotation does.
+            self.assertIn("return (360 - v) % 360;", live, name)
+
+    def test_size_event_declared_and_named_per_series(self):
+        for name in SERIES:
+            text = self.glue(name)
+            common = text.index("/* ---- Common to Thimsy's SDL2 and SDL3 series")
+            include = '#include "../../events/SDL_windowevents_c.h"'
+            self.assertIn(include, text, name)
+            self.assertLess(text.index(include), common, name)
+            define = "#define THIMSY_EVENT_RESIZED %s\n" % self.EVENTS[name]
+            self.assertIn(define, text, name)
+            self.assertLess(text.index(define), common, name)
+            self.assertIn("SDL_SendWindowEvent(window, THIMSY_EVENT_RESIZED, w, h);", text, name)
+
+    def test_common_part_still_shared(self):
+        marker = "/* ---- Common to Thimsy's SDL2 and SDL3 series"
+        g2, g3 = self.glue("sdl2"), self.glue("sdl3")
+        self.assertEqual(g2[g2.index(marker):], g3[g3.index(marker):])
+
+    def test_renderer_window_hands_the_turn_to_the_hook(self):
+        follow = c_function(self.glue("sdl3"), "static void follow_live_rotation(SDL_Window *window)")
+        start = follow.index("tw->mode == THIMSY_MODE_RENDERER")
+        renderer = follow[start:follow.index("return;", start)]
+        self.assertIn('hook_symbol("thimsy_plane_turn_copy")', renderer)
+        self.assertIn("turn_copy((live - KMSDRM_Thimsy_Rotation() + 360) % 360);", renderer)
+        self.assertNotIn("KMSDRM_CreateSurfaces", renderer)
+
+    def test_hook_exports_what_it_looks_up(self):
+        header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
+        exported = set()
+        for src in (PLANE / "src" / "shell").glob("*.c"):
+            exported |= set(re.findall(r"^TP_EXPORT [\w* ]*?\b(thimsy_plane_\w+)\(",
+                                       src.read_text(encoding="utf-8"), flags=re.M))
+        for name in SERIES:
+            p = series_files(name)[-1]
+            looked = set(re.findall(r'hook_symbol\("(\w+)"\)', p.read_text(encoding="utf-8")))
+            self.assertEqual(looked, {"thimsy_plane_rotation", "thimsy_plane_turn_copy"}, name)
+            for n in looked:
+                self.assertIn(n, exported, (name, n))
+                self.assertIn(n + "(", header, (name, n))
 
 
 if __name__ == "__main__":

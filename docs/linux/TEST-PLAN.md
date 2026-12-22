@@ -24,6 +24,33 @@ Terms: **Phase 0** is the first hands-on look at a unit (the ARC-D first); a **b
   - dual screen: the game on the monitor pauses and the built-in screen's app is not covered (`am start` has no `--display` yet);
   - summon-to-first-frame of the map stays within its budget, and `getprop aaudio.mmap_policy` per SoC (only for the opt-in `sigstop`).
 
+### Analog triggers in hotkey chords (parity-10, #131): host-tested, device checks open
+
+On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
+
+- [ ] Merge Controllers off. Connect an Xbox 360 or Xbox One pad (xpad) as player 2. In RetroArch with a racing game, hold the pad's guide button and pull R2: fast forward toggles; the car does not accelerate.
+- [ ] Same with L2: rewind (with rewind on) and no brake.
+- [ ] Hold R2 halfway (past 50%), then press guide: the car keeps accelerating, no hotkey runs; let R2 go below about 37% and pull again with guide held: fast forward, no acceleration.
+- [ ] Rest R2 at about 30%, press guide: the car stops accelerating during the chord, resumes on guide release.
+- [ ] A DualSense as player 2: the first and third checks behave the same.
+- [ ] Press guide and pull R2 fully at the same moment, several times: fast forward each time, never acceleration.
+- [ ] A DualSense as player 2: press guide and pull R2 fully at the same moment, then ease R2 back slowly with guide held: fast forward, and no acceleration at any point.
+- [ ] A Custom Button Action rule on R2 (a keyboard key): on the Xbox pad as player 2, pulling R2 past halfway fires the action and the car does not accelerate until R2 is let go.
+- [ ] Hold Select + Start (the combo armed), let go of Start only, keep Select held, pull R2: the car accelerates (the chord ended with Start).
+- [ ] Pull the pad's USB cable while R2 is held, reconnect: the Start + Select combo and function chords still work.
+- [ ] Merge Controllers on with one Xbox pad: the first and third checks on player 1 behave as before this change (regression check).
+
+### Button Map for Flycast and Mupen64Plus on Linux (parity-11, #132): host-tested, device checks open
+
+Mupen64Plus must build first (plan item 3 pins GLideN64). On an ARC-D or ARC-S:
+
+- [ ] 1. Launch a Dreamcast game in Flycast standalone with no saved mapping. Open the Button Map: it says "Flycast", shows the defaults, and they match what the buttons do in game (A, B, X, Y, L2/R2 as L/R, Start).
+- [ ] 2. In Flycast's own menu, remap a button and save. Reopen the Button Map: it shows "Mapping: SDL_Thimsy Gamepad.cfg" and the new bind.
+- [ ] 3. Launch an N64 game in Mupen64Plus (GLideN64). The built-in controls play the game (A, B, Z, Start, d-pad; the C buttons are on the right stick, so on the ARC they need step 5's pad).
+- [ ] 4. Open the Button Map over it: "Mupen64Plus", the profile's binds, matching step 3.
+- [ ] 5. Merge a USB Xbox pad and repeat 3 and 4: the analog stick and C buttons work on the pad's sticks.
+- [ ] 6. Delete the Thimsy section from `/usr/share/mupen64plus/InputAutoCfg.ini` on a dev image: the Button Map says Mupen64Plus uses the keyboard.
+
 ## Emulators
 
 ### Per-device emulator picks (per_device_config_plan.md phase 2, step/w11-picks): done except what needs the device id
@@ -101,6 +128,7 @@ Terms: **Phase 0** is the first hands-on look at a unit (the ARC-D first); a **b
 - [ ] Main Screen's trial in Dual Screen (on the ARC-D with a monitor on HDMI, after the checks above; CU-DUAL-14). At the home in Dual Screen, External Display shows Main Screen: choose the built-in screen and Nano moves to the panel at once, the monitor becomes the second screen, and Keep This Main Screen? counts down 15 s with the cursor on Keep. Let it run out: Nano goes back to the monitor (session log: "dual: Main Screen's trial was not kept"). Choose it again and Keep: it stays after a reboot (`persist.gammaos.display.main` is `panel`). Choose the monitor: back at once, no dialog. With a game running, the row says "Close the game to change the main screen". Unplug the monitor during a trial: Nano is on the panel alone, and plugging it back finds the monitor main. Move to Other Screen and Open on Monitor / Built-in Screen do not show (CU-DUAL-15).
 - [ ] Nano's home on two panels (on an RG DS or RG DS Plus, once it has a board and a device.json with `panels.count` 2, `panels.main` 1 and the top panel's `mount_rotation`; CU-DUAL-PANEL-1, -2). `getprop ro.thimsy.device.panels.main` reads 1. The splash shows on both panels; the XMB is on the top panel, upright (not turned twice: if it is upside down, the kernel's `panel orientation` and `mount_rotation` both turn it), and the bottom panel shows the bottom wallpaper and clock. Touch on the bottom panel reaches the bottom pass, not the XMB (note the touchscreens' names, e.g. `gt9xx`). Settings > Theme shows Bottom Wallpaper, Bottom Clock and Bottom Clock FPS, and not Control Centre Double Tap or Timeout; an app's options show no Dual-Stack Display or Run on Primary Screen. With a game running, nothing opens on the bottom panel (the Control Center is DUAL-PANEL-b's). Calibration and Display Colour change the top panel; note what the bottom panel does (the RK3568 has one gamma LUT).
 - [ ] The session's split of the RG DS's panels (after the check above; CU-DUAL-PANEL-5). `getprop sys.thimsy.display.panel_main` names the top panel's DSI connector and `sys.thimsy.display.panel_second` the bottom one's; `sys.thimsy.display.dual` stays 0. Launch a hooked `kms` game (PPSSPP): the session log says "dual: leased DSI-x to the game, DSI-y to the overlay", the game shows on the top panel only, and nothing of it reaches the bottom panel. Close it: the leases are revoked and Nano lights both panels again. A game without the hook still runs, on the whole card.
+- [ ] The Screenshot tile (parity-09, CU-SHOT-1). ARC-D and ARC-S: no Control Center over a game, so no Screenshot tile; Power + Volume Down does nothing but its usual keys (the owner's choice, as Android's chord is refused in Nano mode). On the first two-panel Linux device or dev setup: over a RetroArch game, tap Screenshot in the Control Center: no sound and no banner; `/storage/emulated/0/Pictures/Screenshots/Screenshot_<date>_<time>.png` exists, upright, at the top panel's size, showing the game; with a global shader on the PNG shows the shaded picture; ten taps in a row during play show no visible hitch; over USB (MTP) the folder and files show under internal storage.
 - [ ] The Control Center's volume and backlights on Linux (any device for the volume; the RG DS for the backlights, with `panels.backlight` naming its two nodes; CU-DUAL-PANEL-6). `setprop sys.thimsy.session.request 90:volume:40`: `sys.thimsy.session.done` reads `90:ok`, the sound is at 40 % on the output that plays (the speaker, the headphones, a Bluetooth sink), no volume bar shows, and a second later `persist.gammaos.nano.volume` reads 8; the volume keys then step on from 40. On the RG DS, `getprop ro.thimsy.device.panels.backlight.<port>` names each panel's node under `/sys/class/backlight`, the top panel's at `panels.main`'s port (note the real names for its device.json).
 - [ ] The Control Center on the RG DS's bottom panel over a game (after the two checks above, with `panels.touch` naming each panel's touchscreen; CU-DUAL-PANEL-7). `getprop sys.thimsy.display.panels_split` reads 1, and Settings shows Control Centre Double Tap and Timeout. Launch a hooked `kms` game: the overlay's log says "second screen: the session names the bottom panel DSI-y" and "the bottom panel is the overlay's", and the dashboard fades in on the bottom panel, upright (note whether it is turned like the top panel). Touch a slider and a tile: they follow the finger (if not, note both touchscreens' names with `cat /proc/bus/input/devices`; two of one name need a match on more than the name). The brightness sliders change each panel; the volume slider changes the game's sound. Swipe to the app grid: it shows, and a tap launches nothing (DUAL-2b). The Control Centre Timeout dims the bottom panel. Hold power: the overlay opens on the top panel and the bottom panel shows the theme's bottom screen; close it and the dashboard returns. Close the game: Nano lights both panels again. A game without the hook: no Control Center, the game on the whole card.
 - [ ] A Dual-Stack Display game's lease on the RG DS (after the checks above; CU-DUAL-PANEL-8). With `persist.gammaos.dualstack.pkgs` naming DraStic's package (`setprop`, or the row once `Cap::DualStack` shows it), launch a DS game undocked: `/run/thimsy/launch.json` has `"dual_stack": "1"`, the session log says "leased DSI-x and DSI-y to drastic (Dual-Stack Display: DSI-x on top)", `sys.thimsy.display.leased` reads `<top>+<below>`, the game's `/proc/<pid>/environ` holds `THIMSY_OUTPUT` and `THIMSY_OUTPUT_BELOW`, and the overlay has no lease (no Control Center on the bottom panel). The game's picture is the next check. Docked, the field is absent and the game goes to the TV.
@@ -117,7 +145,7 @@ What the review of the linux-next stack fixed was built and tested on the host o
 - [ ] File transfer as nano device check (Phase 0, on the ARC-D; CU-REVIEW-6, after M0's check of `usb.gadget`): plug the device into a PC. `sys.thimsy.usb.state` reads `connected` and `sys.thimsy.usb.responder` a pid; `ps` shows that `umtprd` as user nano (uid 1000) and `/proc/<pid>/status` has `NoNewPrivs: 1`. The PC lists the storages and a copy works both ways (a ROM to the card, a save back). While a large file is written, Nano can read the transfer's counters (`cat /proc/<pid>/task/*/io` as nano gives numbers, and `nano.log` has no line that the counts are refused), and the idle sleep waits until the copy ends (OA-81). Unplug and plug in again: a fresh `umtprd`, again as nano. `mount` shows the FunctionFS with `uid=1000,gid=1000`. Also note, for the conformance check, whether ROCKNIX's RK3566 config already sets `TASK_IO_ACCOUNTING`, `TASK_XACCT` and `TASKSTATS`.
 - [ ] File Transfer supported late device check (Phase 0, a board whose USB port can change role; CU-SESSION-ROWS-4): boot with the port in host role (`sys.thimsy.usb.supported` `0`, no File Transfer row), switch it to device role without restarting the session: within a few seconds `supported` reads `1`, the row appears, and a computer gets a connection.
 - [ ] No privileges for games and the stage device check (Phase 0, any device; CU-REVIEW-5): with a game running, `/proc/<pid>/status` of the game and of `thimsy-stage` shows `Uid: 1000` and `NoNewPrivs: 1`; a set-uid program started from a game's shell (a port's script that runs `su` or `ping`, where the image has one) does not become root. `overlay.log` and `rescue.log` have no warning that the priority or `mlockall` was refused.
-- [ ] First-boot tree device check (Phase 0, a fresh card and a card from an older image; CU-REVIEW-3): after the first boot `/storage/.config/thimsy/.tree-v2` is there (no `.tree-v1` beside it) and `.owner` reads 3; `/storage/.config/ppsspp`, `scummvm`, `drastic`, `flycast` and `mupen64plus`, `/storage/.local/share`, `/storage/.cache` and `/storage/ports` are there and nano's, while `/storage` and `/storage/.config` are root's (0755). PPSSPP, ScummVM, Flycast, Mupen64Plus and DraStic each save a setting and a game, and `/storage/.cache/thimsy/shaders` is made by a shader compile. On the older card the same holds after one boot, with nothing of the user's moved.
+- [ ] First-boot tree device check (Phase 0, a fresh card and a card from an older image; CU-REVIEW-3): after the first boot `/storage/.config/thimsy/.tree-v3` is there (no `.tree-v1` or `.tree-v2` beside it) and `.owner` reads 4; `/storage/.config/ppsspp`, `scummvm`, `drastic`, `flycast`, `mupen64plus` and `seedlessds` (parity-17), `/storage/.local/share`, `/storage/.cache` and `/storage/ports` are there and nano's, while `/storage` and `/storage/.config` are root's (0755). PPSSPP, ScummVM, Flycast, Mupen64Plus and DraStic each save a setting and a game, and `/storage/.cache/thimsy/shaders` is made by a shader compile. On the older card the same holds after one boot, with nothing of the user's moved.
 - [ ] RetroArch turned once device check (Phase 0, on a portrait panel; CU-REVIEW-10): launch a RetroArch game. The picture is upright and fills the panel as before W40-D4d (not turned twice, not a quarter turn off); the game's `/proc/<pid>/environ` has no `THIMSY_TURN_COPY`, and Nano's log says nothing of a rotation mode ignored for the shipped definitions. A port with rotation mode `hook` is still turned by the hook.
 - [ ] The pad back with the game device check (Phase 0, any device; CU-REVIEW-18 part 5): in a game open the Quick Menu, move in it, close it with Back and with the menu button: the game takes the pad at once each time, with no button stuck down. Repeat ten times, and once with a summon whose menu does not open (press the button as a launch ends).
 - [ ] Resume from the CPU Quick Menu device check (Phase 0, any device; CU-REVIEW-18 parts 1 to 3): with a game running, `thimsy-prop get init.svc.nano-rescue` reads `running` (and `stopped` after `thimsy-rescue` is killed, until the stage starts it again). Hang the overlay (`kill -STOP` its pid) and raise the menu: the CPU Quick Menu comes up and the game is paused. Choose Resume: the game runs, and the menu does not open again by itself (the summon keys `qs_summon` and `show_overlay` read 0). With the CPU menu up, kill the stopped overlay: the game stays paused under the CPU menu until Resume.
@@ -261,7 +289,7 @@ Round 2 (2026-12-14):
 ### Session power keys and battery (SESSION-POWER, wave 2 of linux-catchup-plan-v2, 2026-12-08): written, uncompiled
 
 - [ ] Build check (OA-36), once builds are allowed: `nice -n 19 make -C linux/src/thimsy-session -j1 check` (new: `core/PowerWatch.cpp`, `modules/Battery.cpp`, `PlugWake.cpp`, `Sounds.cpp`; tests `power_watch_test`, `battery_test`, `plug_wake_test`, `sounds_test`; changed: `key_machine_test`; the E2E's `SessionPower`, which holds Power 7 s); `make -f nano/platform/linux/tests/platform.mk check` (new: `settings_sounds_test`); the image with `features/sounds.fragment` (`aplay`).
-- [ ] Cube check for Screen Lock Sounds (OQ-LOCKSOUNDS, a device fact): in Nano mode on the Cube, with Settings > Sound Settings > Screen Lock Sounds on, do the lock and unlock sounds play when the device sleeps (Power) and wakes? If they do, ship the marker `usr/share/thimsy/features/lock-sounds` (with the sounds above): `Cap::LockSounds` turns on and the row shows; an unset key then reads on, as Nano's row does (CU-SESSION-POWER-8). That is a deviation from the plan's default 0 for the key, awaiting the owner: the other choice is to play only on "1" and seed `persist.thimsy.sound.lock=0` in the image's persist defaults. If they do not, nothing ships and the row stays hidden on Linux, as it should be on Android too (an Android change: hide it there).
+- [ ] Cube confirmation for Screen Lock Sounds (OQ-LOCKSOUNDS, answered from Android's code by CU-PARITY-12-2): in Nano mode on the Cube, with Settings > Sound Settings > Screen Lock Sounds on, sleep (Power) and wake play no lock or unlock sound. If they ever do, CU-PARITY-12-2 is reopened (the `lock-sounds` marker plus the Lock and Unlock WAVs).
 - [ ] Cube check, brightness over a game: in Nano mode with a game in front, does Anbernic + Volume show a brightness bar on Android? Record it in PARITY.md section 3 (the row "Function + Volume over a game shows no brightness bar").
 - [ ] Phase 0, the power key (CU-SESSION-POWER-1, 10): on each device, hold Power and time the power chip's own cut-off (`device.json` `power.pmic_cutoff_ms`; at or under 7 s the orderly shutdown never runs: then lower the chip's setting in the family hook or U-Boot if it can be). Check that the power key's node is one the session reads (`linux/docs/session.md`, Keys) and that no process grabs it (`thimsy-session` logs "power hold: orderly" at 7 s with a game running, and the game's save survives).
 - [ ] Phase 0, the battery (CU-SESSION-POWER-7, 10): on an ARC, the `power_supply` names and types, whether `capacity` moves with a uevent (else the 60 s read carries it), and the voltage at which the RK817 gauge reads 0 % under load: set `power.shutdown_mv` per device if the gauge's 0 % comes too late.
@@ -522,4 +550,106 @@ Round 2 (2026-12-14):
 
 ## Android and Linux parity (OA-72)
 
+### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
+
+- [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.
+- [ ] **Host scenario** `overlay_emu_menu.jsonl` where nano-headless builds (G10): its two Down presses and waits are first guesses.
+- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device"), once plan item 17 and the fork's 21a and 21b are in the image. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
+
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+### parity-12: charging sounds, no lock sounds, monitor modes (device, RG ARC-D / ARC-S)
+
+- [ ] Unplug, then plug in the charger at the home: the AOSP charging sound plays once,
+  through the speaker, mixed with Nano's music. Settings > Sound Settings shows Charging
+  Sounds, On; Off silences it, On restores it. Headphones in: it plays in the headphones.
+  During a RetroArch game: it plays over the game without a stutter.
+- [ ] Charge screen (a charger switched the device on): pull the charger out and plug it
+  back in within 10 s; no sound plays, as Android's charger mode (CU-PARITY-12-4). Hold
+  Power 2 s to boot, then unplug and plug in at the home: the sound plays.
+- [ ] Sound Settings has no Screen Lock Sounds row; Power to sleep and wake play nothing.
+  Cube confirmation (OQ-LOCKSOUNDS): Android Nano mode likewise plays no lock sounds.
+- [ ] Docked to an HDMI TV at the home: External Display shows Output Resolution and
+  Forget Monitor Resolutions; a pick redraws with the 15 s countdown, Keep holds it
+  across a Nano restart, Forget returns to Auto. Undocked: Forget shows, no Output
+  Resolution.
+
+### parity-13: developer options (device, RG ARC-D / ARC-S)
+
+- [ ] ARC-D home, Screen timeout 30 s, Stay Awake off, charger in: dims and sleeps at
+  30 s. Stay Awake on: stays lit 5 minutes charging; pull the charger, sleeps 30 s later.
+  Same on a computer's USB cable.
+- [ ] Show Touches on: the disc is under the finger at the home in each Screen
+  Orientation, fades after lift; over a DS game discs show, the game still takes the
+  touches, frame time within overlay.md 7.1. Pointer Location: two trails and the bar
+  update, trails stay after lift; over a game the bar stays, frame time recorded;
+  `cat /proc/bus/input/devices` and padd's log show the touchscreen is not grabbed.
+- [ ] Show Touches turned on at the home, then a game started: dots over the game at
+  once, with no Quick Menu opened first. Pointer Location over a game, Quick Menu opened
+  and closed: the bar comes back. With either on, the function button still raises the
+  Quick Menu at once while a finger moves.
+- [ ] Quick Menu over a game: dots show over the menu. ARC-S: Stay Awake only.
+  Reboot: all three values kept. Cube: Stay Awake holds nano-144's own-timer home.
+
+### Parity-14 USB/Wireless Debugging (SSH) and Type-C role: written, device checks owed
+
+- [ ] 1. ARC UDC enumeration: the device port enumerates as a USB device on a computer (the M0 check); record the result and remove the guess from device.json. Until then the USB Debugging row gates on `sys.thimsy.usb.supported`.
+- [ ] 2. USB Debugging on with no password/key: the keyboard asks once, then the switch turns on; cancelling leaves it off. No confirm otherwise.
+- [ ] 3. Plugged into a computer: MTP and the NCM link both appear (composite product id); `ssh root@10.73.0.1` works with the set password/key; the computer gets 10.73.0.2 by DHCP.
+- [ ] 4. Toggling USB Debugging while connected restarts the gadget (a copy in flight is interrupted); unplug takes usb0 and udhcpd down.
+- [ ] 5. Wireless Debugging on an untrusted network: the adb_wifi question shows SSID/BSSID; Allow admits SSH, Always trusts across reboots, Deny turns the switch off.
+- [ ] 6. Leaving the Wi-Fi network turns Wireless Debugging off; ssh-gate refuses LAN peers while it is off or untrusted, and the cable peer while USB Debugging is off.
+- [ ] 7. Both switches off: D50ssh stopped; reboot keeps both switches' states.
+- [ ] 8. No USB Controller Switch / Type-C rows on the ARC.
+- [ ] 9. Cube (Android): the adb rows behave as before and never ask for a password; toggling USB Debugging during an MTP copy shows "File transfer restarts: the copy in progress stops" first.
+- [ ] 10. Windows 11 and macOS: MTP and the NCM link both appear (Misc/IAD device class while composite); record whether NCM needs a driver on each.
+- [ ] 11. The password set from Nano is the session's work: `/storage/.config/thimsy/ssh/root.hash` is root's and 0600, nothing named `sshpw.*` is left in `/run/thimsy/nano`, and `ssh root@` takes the new password at once with SSH running.
+- [ ] 12. Release image, a key in the data partition's `home/root/.ssh/authorized_keys` and no password: USB Debugging alone turns on without asking, `/root` is bound, and the key logs in over the cable.
+- [ ] 13. Dev image with neither switch set: SSH on the LAN works as before parity-14, and the Wireless Debugging question is not asked.
+- [ ] 14. A computer on a Wi-Fi network that takes 10.73.0.2 cannot log in with only USB Debugging on (ssh-gate's local-address rule), and `persist.thimsy.ssh.any_network=1` with only USB Debugging on refuses a non-cable peer.
+- [ ] 15. A USB Ethernet adapter in the ARC's host socket: the debug link lands on the NCM device the kernel named (`functions/ncm.usb0/ifname`), not on the adapter.
+
+## Black Frame Insertion (parity item 15)
+
+- [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
+- [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
+- [ ] Live toggle/mode/black-floor mid-game.
+- [ ] Menu up stops BFI, close resumes.
+- [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
+- [ ] Shader on: shader once per shown frame, black replaces shaded copy.
+- [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
+
+## Keep Running in Background (parity item 19, KEEPRUN): written, uncompiled; the marker ships off
+
+Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
+protocol, stage_core, launch, router_lease, libthimsy config). Device checks, from
+`docs/linux/design/parity-19-keep-running.md` (build with `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN=y`):
+
+- [ ] **1. ARC-D, PortMaster's GUI with Keep Running on: Quick Menu > Home.** The home shows; the
+  launch's `game/cgroup.events` reads `frozen 1`; `sys.thimsy.launch.parked` lists it.
+- [ ] **2. Start it again from Applications.** It is where it was, with sound and input, within 2 s;
+  the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
+  they fail, the option stays off and PARITY records the gap.)
+- [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
+  disk), then B starts.
+- [ ] **4. Park an app, play and quit a RetroArch game.** The app is still parked; resume it.
+- [ ] **5. Back held 3 s over the kept app; Close App over a resumed kept app.** Home, the app kept; the
+  close ends it at once.
+- [ ] **6. ARC-D: park two apps, start a heavy PSP game.** Record PSI and whether the oldest is evicted
+  before the home stalls (sets the PSI threshold and kEvictAvailableKb, both guesses).
+- [ ] **7. Power off with one active and one parked launch.** Both close within 8 s.
+- [ ] **8. Sleep and wake with a parked app.** It stays frozen.
+- [ ] **9. The home's menu sounds play while an app with sound is parked.**
+- [ ] **10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.**
+
+### Per-app Screen Orientation (parity item 20, ORIENT-APP): written, uncompiled, device checks owed
+
+- [ ] 1. PortMaster's GUI, options > Screen Orientation > Portrait: it opens on the panel unturned; `THIMSY_PANEL_ROTATION=0` in its environment.
+- [ ] 2. Over a running SNES game, Quick Menu > Display > Screen Orientation > Portrait: the game turns when the menu closes, without restarting; the next SNES game starts portrait; Default returns it to Nano's setting.
+- [ ] 3. Nano's Screen Orientation Portrait, then a SNES game with no entry: the game is portrait; the Quick Menu over it is upright.
+- [ ] 4. Force Orientation > Force Landscape with the app set to Portrait: landscape.
+- [ ] 5. Over ScummVM, Quick Menu > Screen Orientation > Portrait: it turns at once, letterboxed; the next launch is full-screen portrait with no copy.
+- [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
+- [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
+- [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
+- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).
