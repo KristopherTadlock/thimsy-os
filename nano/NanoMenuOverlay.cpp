@@ -2269,6 +2269,8 @@ void NanoMenu::overlayHide() {
         mTouchVizBatches.clear();
     }
     mOverlayShown = false;
+    // Back to the app: a launch still waiting for emulator files must not start over it later.
+    mLaunchQueued = QueuedLaunch();
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)
     mOverlayWallpaper = false;     // next in-game summon starts in scrim mode
     // Clear any PSP-clock standalone summon so a stale prop cannot re-trigger the
@@ -2746,7 +2748,8 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
         fg = overlayResolveForegroundPkg(&pauseActivity);
         if (fg.empty() && pauseActivity) fg = mOverlayPausedPkg;
     }
-    std::thread([includeForeground, fg, release]() {
+    const uint32_t launchGen = mLaunchGen.load();
+    std::thread([this, includeForeground, fg, release, launchGen]() {
         overlayPauseStopping(release);   // Kill All: the gated game reads its stop (Linux)
         std::string list = overlayShellCapture("pm list packages -3 2>/dev/null");
         size_t pos = 0;
@@ -2763,6 +2766,10 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
             if (pkg.empty() || pkg.find('.') == std::string::npos) continue;
             if (pkg.find("gammaos") != std::string::npos) continue;          // never ourselves
             if (!includeForeground && !fg.empty() && pkg == fg) continue;    // keep the running game
+            // The sweep takes seconds and the launcher works meanwhile: what the user started since is
+            // not one of the apps to stop.
+            if (mLaunchGen.load() != launchGen &&
+                android::base::GetProperty("sys.gammaos.nano.launch_app", "") == pkg) continue;
             nanoseam::apps::forceStop(pkg);
             killed++;
         }
@@ -3214,7 +3221,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             usleep(100000);
             if (pkg.empty() || nanoseam::overlaylaunch::startedInFront(pkg, overlayResolveForegroundPkg())) break;
         }
-        property_set("sys.gammaos.nano.killing", "0");
+        // A newer launch (after a Back hold ended this one) holds the guard for its own transition.
+        if (mLaunchGen.load() == launchGen) property_set("sys.gammaos.nano.killing", "0");
     }).detach();
 }
 
@@ -3613,6 +3621,7 @@ void NanoMenu::overlayPoll() {
                     mOverlayLaunchPending = false;
                     mOverlayLaunchWatch = false;
                     mOverlayLaunchTarget.clear();
+                    mLaunchQueued = QueuedLaunch();   // and one still waiting for emulator files
                 }
             }
         }
