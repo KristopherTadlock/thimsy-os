@@ -510,6 +510,23 @@ class CommittedRecipes(unittest.TestCase):
         self.assertNotRegex(frag, r"(?m)^# tiers:")
         self.assertFalse((REPO / "tools" / "seedlessds").exists())   # no SeedlessDS source in thimsy-os
 
+    @staticmethod
+    def dependency_words(mk: Path) -> list:
+        """Every word of every value the recipe gives its _DEPENDENCIES: later += lines and each
+        branch of an ifeq too, which Recipe.vars (the first value) leaves out."""
+        values = lp.Recipe(mk).values.get(lp.prefix_of(mk.stem) + "_DEPENDENCIES", [])
+        return [w for v in values for w in re.split(r"[\s,()]+", v) if w]
+
+    def test_dependency_words_reads_every_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mk = Path(tmp) / "thimsy-foo.mk"
+            mk.write_text("THIMSY_FOO_DEPENDENCIES = one $(if $(BR2_PACKAGE_X),two)\n"
+                          "ifeq ($(BR2_PACKAGE_Y),y)\nTHIMSY_FOO_DEPENDENCIES += \\\n\tthree \\\n\tudev\n"
+                          "else\nTHIMSY_FOO_DEPENDENCIES += four\nendif\n", encoding="utf-8")
+            words = self.dependency_words(mk)
+        for w in ("one", "two", "three", "udev", "four"):
+            self.assertIn(w, words)
+
     def test_no_recipe_waits_for_a_udev_daemon(self):
         # The image has libudev-zero, which gives Buildroot's HAS_LIBUDEV and the libudev virtual
         # package. HAS_UDEV and udev are eudev's and systemd's: a package that asks for them is
@@ -522,8 +539,7 @@ class CommittedRecipes(unittest.TestCase):
                 code = re.sub(r"(?m)#.*$", "", f.read_text(encoding="utf-8"))
                 self.assertNotIn("BR2_PACKAGE_HAS_UDEV", code, str(f))
                 if f.suffix == ".mk":
-                    deps = lp.Recipe(f).vars.get(lp.prefix_of(f.stem) + "_DEPENDENCIES", "")
-                    self.assertNotIn("udev", re.split(r"[\s,()]+", deps), str(f))
+                    self.assertNotIn("udev", self.dependency_words(f), str(f))
         for pkg in ("thimsy-sdl2", "thimsy-sdl3"):
             mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertIn("$(if $(BR2_PACKAGE_HAS_LIBUDEV),libudev)", mk)
