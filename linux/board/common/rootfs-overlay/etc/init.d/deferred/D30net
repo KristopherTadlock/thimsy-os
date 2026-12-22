@@ -209,14 +209,16 @@ save_default_mtu() {
 }
 
 # Wireless Debugging's row shows only where Wi-Fi exists (parity-14):
-# sys.thimsy.net.wifi=1 when a wlan interface is there, else 0.
+# sys.thimsy.net.wifi=1 when a wlan interface is there, else 0. Through
+# thimsy-prop, as D15swap's keys: nano may write the props folder, and a link
+# planted under the name would be written through with root's rights.
 publish_wifi_cap() {
 	_v=0
 	for _i in "$R"/sys/class/net/wlan*; do
 		[ -e "$_i" ] && _v=1
 	done
-	mkdir -p "$R/run/thimsy/props" 2>/dev/null
-	printf '%s' "$_v" > "$R/run/thimsy/props/sys.thimsy.net.wifi" 2>/dev/null || :
+	"$PROP" set sys.thimsy.net.wifi "$_v" > /dev/null 2>&1 ||
+		thimsy_log $TAG "sys.thimsy.net.wifi was not set"
 }
 
 case ${1:-start} in

@@ -122,6 +122,17 @@ class TestD30Net(NetCase):
         # the interface's own MTU, for wpa-action to go back to
         self.assertEqual(self.w.read("run/thimsy/net/mtu.wlan0").strip(), "1500")
 
+    # parity-14: Wireless Debugging's row follows it. Root writes it beside Nano, in a folder nano
+    # may write, so it goes through thimsy-prop, never through a name nano could have linked.
+    def test_the_wifi_capability_goes_through_thimsy_prop(self) -> None:
+        self.w.run(D30, "start")
+        self.assertIn(["set", "sys.thimsy.net.wifi", "1"], self.args_of("thimsy-prop"))
+        (self.w.root / "sys/class/net/wlan0/mtu").unlink()
+        (self.w.root / "sys/class/net/wlan0").rmdir()
+        self.w.clear_calls()
+        self.w.run(D30, "start")
+        self.assertIn(["set", "sys.thimsy.net.wifi", "0"], self.args_of("thimsy-prop"))
+
     # OA-27: the control socket's group is nano, for Nano's user; an older file's GROUP=0 line is
     # rewritten and nothing else changes. The list is in wifi/, root's own folder (0700): nano may
     # write the config folder, where wpa_supplicant would write its temporary file by name.
@@ -255,7 +266,9 @@ class TestD30NetAirplane(NetCase):
     """CU-NET-WIFI-7: airplane mode at boot."""
 
     def sets(self) -> List[List[str]]:
-        return [a[1:] for a in self.args_of("thimsy-prop") if a and a[0] == "set"]
+        """The stored settings written; sys.thimsy.net.wifi is a run key, set at every start."""
+        return [a[1:] for a in self.args_of("thimsy-prop")
+                if a and a[0] == "set" and a[1].startswith("persist.")]
 
     def bluetooth_device(self) -> None:
         self.w.write("run/thimsy/props/ro/ro.thimsy.device.bluetooth", "true\n")
@@ -408,6 +421,19 @@ class TestWpaAction(NetCase):
         self.assertIn("mtu=\n", active)
         self.assertIn("proxy=\n", active)
         self.assertIn("static without an address", self.w.boot_log())
+
+    def test_an_address_that_is_none_is_left_out(self) -> None:
+        # It used to flush the interface's address and record the network as applied.
+        for address in ("999.1.1.1", "10.0.0.256", "10.0.0", "10.0.0.1.2", "10.0.0.0001"):
+            with self.subTest(address=address):
+                self.conf(HOME_HEX, ip="static", address=address, dns1="1.1.1.300")
+                self.w.clear_calls()
+                self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
+                self.wait_for("udhcpc")
+                active = self.w.read("run/thimsy/net/active")
+                self.assertIn("ip=dhcp\n", active)
+                self.assertIn("dns1=\n", active)
+                self.assertNotIn(["-4", "addr", "flush", "dev", "wlan0"], self.ip_calls())
 
     def test_bad_id_is_automatic(self) -> None:
         self.conf(HOME_HEX, ip="static", address="10.0.0.9")

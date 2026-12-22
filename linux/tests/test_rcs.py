@@ -1089,6 +1089,27 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"])
 
+    def test_a_link_under_a_stamps_name_is_not_written_through(self) -> None:
+        """.tree-v3 and .owner are names nano could make on an image that did not have them yet."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        nowhere = self.w.root / "storage/made-through-the-link"
+        (cfg / ".tree-v3").unlink()
+        os.symlink(str(nowhere), str(cfg / ".tree-v3"))
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse(nowhere.exists())
+        self.assertTrue((cfg / ".tree-v3").is_file() and not (cfg / ".tree-v3").is_symlink())
+        victim = self.w.root / "storage/victim"
+        write_lf(victim, "keep\n")
+        (cfg / ".owner").unlink()
+        os.symlink(str(victim), str(cfg / ".owner"))
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
+
     def test_a_tree_finished_at_a_later_boot_is_given_then(self) -> None:
         """A boot that could not make one folder still records the owners' version; the boot that
         finishes the tree gives the trees again, so the late folder is not left root's."""
@@ -2108,6 +2129,22 @@ class TestD62(WorldCase):
         got = (self.w.root / "storage/.config/thimsy/firmware-check").read_text(encoding="utf-8")
         self.assertEqual(sorted(got.splitlines()), ["differs rtl_bt/rtl8821cs_fw.bin", "missing brcm/missing.bin"])
         self.assertIn("2 of 4 files missing or changed", self.w.boot_log())
+
+    def test_a_manifest_that_checks_nothing_is_not_ok(self) -> None:
+        """A firmware.json cut short, or with no file list, read as "ok" with 0 files checked. A
+        pack that says it has no files is one."""
+        whole = fw_json("anbernic-rg-arc-d", self.FILES, 6)
+        out = self.w.root / "storage/.config/thimsy/firmware-check"
+        first = whole.index('"sha256"')
+        for text, last in (("", "differs firmware.json"), ("{}", "differs firmware.json"),
+                           (whole[:first], "differs firmware.json"),
+                           (whole[:whole.index('"format"')], "differs firmware.json"),
+                           (fw_json("anbernic-rg-arc-d", {}, 6), "ok")):
+            with self.subTest(text=text[:60]):
+                (self.w.root / "storage/.config/thimsy/root/firmware-check.key").unlink(missing_ok=True)
+                self.w.write("run/thimsy/info/firmware.json", text)
+                self.w.run(self.D62, "start")
+                self.assertEqual(out.read_text(encoding="utf-8").splitlines(), [last])
 
     def test_manifest_with_packs_is_keyed_and_checked(self) -> None:
         """A non-empty packs list (pack ids, strings) between files and release: the key is still
