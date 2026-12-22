@@ -11,8 +11,8 @@ PATHS INVENTORY: hard-coded platform paths and device nodes in Nano's shared cod
 - A small C++ literal scanner reads each file, skips // and /* */ comments, keeps "..." and R"(...)" literals, and matches absolute roots inside them.
 - A root must start a path and must not be followed by a word character (so "/sys" does not match "/system").
 - Counts are matches inside string literals. One literal can hold more than one, for example a shell command string.
-- Script: C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\paths.py
-- Full per-match listing: C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\all.txt
+- Script: scratchpad\paths.py (the audit's own working folder, not in the repository)
+- Full per-match listing: scratchpad\all.txt
 - Other numbers below marked "grep" are whole-file grep counts, comments included.
 
 **Total.** 784 path-root literals, not counting /dev/null (129, almost all "2>/dev/null" inside shell strings).

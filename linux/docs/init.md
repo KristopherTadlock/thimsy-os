@@ -210,7 +210,8 @@ the device boots without the pack: Wi-Fi and Bluetooth may not work then
 (a card written from an image without firmware; Nano says so, C++, later).
 The log line is `firmware pack: <device> <release> (manifest N) on <part>`;
 the files are counted and hashed later by `D62fwcheck`, which writes `ok`, or
-one `missing <path>` or `differs <path>` line per file, to
+one `missing <path>` or `differs <path>` line per file (`differs
+firmware.json` for a list that is cut short or names no file), to
 `/storage/.config/thimsy/firmware-check`, once per pack (keyed by
 `firmware.json`'s `release` and `manifest_version` in
 `root/firmware-check.key`). The result is S00base's, made root's own (0644)

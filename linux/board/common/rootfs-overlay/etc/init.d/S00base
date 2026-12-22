@@ -419,6 +419,8 @@ first_boot_tree() {
 	# goes first, so it does that even when an earlier boot, which left this
 	# tree incomplete, recorded the owners' version already.
 	rm -f "$THIMSY_CONFIG/.owner"
+	# Not through a link nano left under the name on an earlier image.
+	rm -f "$stamp"
 	: > "$stamp" || return 1
 	# The stamps of the trees before this one.
 	rm -f "$THIMSY_CONFIG/.tree-v1" "$THIMSY_CONFIG/.tree-v2"
@@ -593,7 +595,7 @@ nano_owner() {
 	# zone file it names.
 	[ ! -L "$THIMSY_CONFIG/localtime" ] ||
 		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$THIMSY_CONFIG/localtime" || return 1
-	printf '%s\n' "$OWNER_VERSION" > "$_stamp"
+	rm -f "$_stamp" && printf '%s\n' "$OWNER_VERSION" > "$_stamp"
 }
 
 # /root is an empty 0700 directory of the read-only root. Root's home is

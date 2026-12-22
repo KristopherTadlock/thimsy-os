@@ -1,4 +1,4 @@
-ARCH AUDIT: Nano platform seam as designed and as built (thimsy-os-linux, branch linux). Read only, nothing edited. All counts were made by me unless I say otherwise. Code counts used the repo's own lexer (`tools/nano-tree/nanotree/ratchets.py` `lex`, so comments and strings are blanked out) over `nano/build/sources.txt [core]` (105 files) or over `shared_sources()` minus test/ and compat/. My scratch scripts are C:\Users\krist\AppData\Local\Temp\claude\a05db0c91d486b22\216a381f-418c-48c8-9542-04375b17814b\scratchpad\count.py, count2.py and count3.py.
+ARCH AUDIT: Nano platform seam as designed and as built (thimsy-os-linux, branch linux). Read only, nothing edited. All counts were made by me unless I say otherwise. Code counts used the repo's own lexer (`tools/nano-tree/nanotree/ratchets.py` `lex`, so comments and strings are blanked out) over `nano/build/sources.txt [core]` (105 files) or over `shared_sources()` minus test/ and compat/. My scratch scripts are scratchpad\count.py, count2.py and count3.py.
 
 == 0. The seam as built ==
 
@@ -179,14 +179,14 @@ No document states an end state in which the shell gate or ControlKeys goes away
 7. Once the call sites are gone, the gate could shrink to an assert-or-log tripwire (refuse everything, with a test that it is never hit), and linux-ux-15's raw-execve bypass would no longer be needed. No document proposes this today.
 
 **Key files:**
-- C:/Users/krist/code/thimsy-os-linux/nano/NanoPlatform.h
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/ShellGate.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/ControlKeys.cpp
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/linker-wraps.txt
-- C:/Users/krist/code/thimsy-os-linux/nano/platform/linux/actions/Run.cpp
-- C:/Users/krist/code/thimsy-os-linux/tools/nano-tree/tests/test_shell_sites.py
-- C:/Users/krist/code/thimsy-os-linux/tools/nano-tree/tests/test_nano_ratchets.py
-- C:/Users/krist/code/thimsy-os-linux/tools/nano-tree/props.txt
-- C:/Users/krist/code/thimsy-os-linux/nano/build/sources.txt
-- C:/Users/krist/code/thimsy-os-linux/docs/linux/IMPLEMENTATION.md
-- C:/Users/krist/code/thimsy-os-linux/docs/linux/DECISIONS.md
+- nano/NanoPlatform.h
+- nano/platform/linux/ShellGate.cpp
+- nano/platform/linux/ControlKeys.cpp
+- nano/platform/linux/linker-wraps.txt
+- nano/platform/linux/actions/Run.cpp
+- tools/nano-tree/tests/test_shell_sites.py
+- tools/nano-tree/tests/test_nano_ratchets.py
+- tools/nano-tree/props.txt
+- nano/build/sources.txt
+- docs/linux/IMPLEMENTATION.md
+- docs/linux/DECISIONS.md

@@ -216,6 +216,21 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(self.run_seed().returncode, 0)
         self.assertEqual(self.settings()["data_folder_linux"], "/storage/1111-2222/emulator_config/joey64")
 
+    def test_a_run_cut_short_leaves_the_profile_unused(self):
+        """The settings say the data folder is answered, so they must not be there without it."""
+        self.boot_card()
+        prefs = self.home / "shared_prefs"
+        prefs.parent.mkdir(parents=True)
+        prefs.write_text("in the way", encoding="utf-8")
+        self.assertNotEqual(self.run_seed().returncode, 0)
+        self.assertFalse(self.ds.exists())
+        prefs.unlink()
+        proc = self.run_seed()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.ds.is_file())
+        self.assertTrue((prefs / "data_folder.xml").is_file())
+        self.assertEqual([p.name for p in self.ds.parent.iterdir()], [self.ds.name])
+
     def test_a_used_profile_is_never_touched(self):
         self.boot_card()
         (self.files / "datastore").mkdir(parents=True)

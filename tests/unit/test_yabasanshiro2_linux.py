@@ -88,6 +88,7 @@ int main() {
     assert(yabaCompleteConfig(done) == done);
     assert(yabaCompleteConfig(yabaDefaultConfigText()) == yabaDefaultConfigText());
     assert(yabaCompleteConfig("") == yabaCompleteConfig("# only a comment\n").substr(17));
+    assert(yabaCartFile(7) == "dram32.ram" && yabaCartFile(3) == "cart3.ram");
     return 0;
 }
 '''

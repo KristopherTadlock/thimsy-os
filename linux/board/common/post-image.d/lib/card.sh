@@ -80,7 +80,7 @@ card_init() {
 			_want=$_a
 			continue
 			;;
-		-*) ;;
+		-*) card_die "unknown option '$_a'" ;;
 		*)
 			if [ "$_want" = hw ] && [ -z "$FAMILY" ]; then
 				FAMILY=$_a

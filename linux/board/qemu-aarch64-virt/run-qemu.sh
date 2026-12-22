@@ -39,6 +39,10 @@ die() {
 	echo "run-qemu: $*" >&2
 	exit 2
 }
+# QEMU splits an option's value at commas; a doubled one is a comma.
+qopt() {
+	printf '%s' "$1" | sed 's/,/,,/g'
+}
 value() {
 	[ $# -ge 2 ] || die "$1 needs a value"
 }
@@ -86,6 +90,10 @@ qemu=${QEMU:-qemu-system-aarch64}
 if [ "$dry" = 0 ]; then
 	[ -f "$kernel" ] || die "no kernel at $kernel (build thimsy_qemu_aarch64_hw first)"
 	[ -f "$card" ] || die "no card at $card"
+	# The copy is made by deleting --work first.
+	if [ "$inplace" = 0 ] && [ "$work" -ef "$card" ]; then
+		die "--work is the card itself; use --in-place to boot it"
+	fi
 	command -v "$qemu" > /dev/null 2>&1 || die "$qemu is not on PATH"
 fi
 
@@ -99,16 +107,16 @@ fi
 
 set -- -M virt $accel -smp "$smp" -m "$mem" -nographic -no-reboot \
 	-kernel "$kernel" -append "$cmdline" \
-	-drive "file=$work,if=virtio,format=raw" \
+	-drive "file=$(qopt "$work"),if=virtio,format=raw" \
 	-device virtio-gpu-pci -device virtio-keyboard-pci \
 	-netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
-	${qmp:+-qmp} ${qmp:+"unix:$qmp,server,nowait"} "$@"
+	${qmp:+-qmp} ${qmp:+"unix:$(qopt "$qmp"),server,nowait"} "$@"
 
 if [ "$dry" = 1 ]; then
 	printf '%s' "$qemu"
 	for a in "$@"; do
 		case $a in
-		*[!A-Za-z0-9_./:,=+-]*) printf " '%s'" "$a" ;;
+		*[!A-Za-z0-9_./:,=+-]*) printf " '%s'" "$(printf '%s' "$a" | sed "s/'/'\\\\''/g")" ;;
 		*) printf ' %s' "$a" ;;
 		esac
 	done

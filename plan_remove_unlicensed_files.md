@@ -1,7 +1,8 @@
 # Plan: remove files we have no right to redistribute
 
-Status: planned, not started (written 2026-11-10). Google apps are already removed in the
-working tree (see 1.1); nothing else here has been changed yet.
+Status: partly done (written 2026-11-10). The Google apps, MiXplorer and Daijisho are removed;
+`TODO.md` ("Redistribution clean-up") lists what is left, and `ASSETS.md` ("Changes since the
+audit") the art and sounds replaced since. The text below is the plan as written.
 
 ## 1. The problem
 

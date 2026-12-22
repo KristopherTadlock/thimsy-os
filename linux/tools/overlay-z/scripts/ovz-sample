@@ -313,7 +313,14 @@ mode_maps() {
 		fi
 		sdl2=$(echo "$libs" | grep -c 'libSDL2')
 		sdl3=$(echo "$libs" | grep -c 'libSDL3')
-		if [ "$sdl2" -gt 1 ] || [ "$sdl3" -gt 1 ]; then
+		# SDL2 and SDL3 together are one SDL only when the SDL2 is sdl2-compat, which
+		# answers for SDL3: its versions end in .50 and up (libSDL2-2.0.so.0.3200.74).
+		both=
+		if [ "$sdl2" -eq 1 ] && [ "$sdl3" -eq 1 ] &&
+			! echo "$libs" | grep -qE 'libSDL2-2\.0\.so\.0\.[0-9]+\.[5-9][0-9]$'; then
+			both=1
+		fi
+		if [ "$sdl2" -gt 1 ] || [ "$sdl3" -gt 1 ] || [ -n "$both" ]; then
 			echo "  FAIL: more than one SDL in the process"
 			rc=1
 		else

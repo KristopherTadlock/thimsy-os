@@ -27,6 +27,11 @@
 # it (owners do not matter: mkfs.erofs runs with --all-root). A device with
 # Bluetooth on a tier with no pack fails the build.
 #
+# As the first part, it also removes what an earlier build in this tree left for
+# the devices it makes: cards/<id>/, cards/.family/, the card and its update
+# file. 30-genimage.sh and 50-update-file.sh take what is in cards/<id>/, and a
+# build that fails half way must not leave the last one's card to be taken.
+#
 # (guess) fsck.erofs of the pinned erofs-utils (1.7 or later) has --extract
 # and --overwrite; unpacking as root keeps owners and modes.
 set -eu
@@ -75,6 +80,12 @@ if [ "$ROLE" != hw ]; then
 fi
 
 card_device_list
+rm -rf "$CARDS/.family"
+for id in $DEVICES; do
+	rm -rf "${CARDS:?}/$id"
+	rm -f "$BIN/thimsy-$id.img" "$BIN/thimsy-$id.img.bmap" \
+		"$BIN"/thimsy-linux-*"-$id.update.tar"
+done
 card_tier_images
 tier_root=$TIER_IMAGES/rootfs.erofs
 card_is_erofs "$tier_root" || card_die "$tier_root is missing or not an EROFS image"

@@ -1,8 +1,8 @@
 APIS INVENTORY: Android APIs, headers and libraries in Nano's shared code, and how the Linux build copes with them
-Repo: C:/Users/krist/code/thimsy-os-linux (branch linux). Read-only. I compiled or built nothing.
+Repo: thimsy-os-linux (branch linux). Read-only. I compiled or built nothing.
 
 ## 0. How I counted, and what counts as "shared"
-- Partition source: C:/Users/krist/code/thimsy-os-linux/nano/build/sources.txt. Section sizes: [core] 105, [drm] 1, [firmware] 21, [dropped-linux] 10 (a subset of [firmware]), [linux] 19, [host] 16, [scrape] 6, [test-unit] 54.
+- Partition source: nano/build/sources.txt. Section sizes: [core] 105, [drm] 1, [firmware] 21, [dropped-linux] 10 (a subset of [firmware]), [linux] 19, [host] 16, [scrape] 6, [test-unit] 54.
 - "Shared" here means the top-level nano/*.cpp, *.h and *.inc files plus bootscreen/NanoBootArt.*, without the 15 firmware-only top-level files. Those 15 are main.cpp, NanoMenuDrmBuffers.cpp, NanoMenuRgbFollow.cpp, NanoMenuShares.cpp, NanoBootChime.cpp, NanoMenuDrasticPark.cpp, NanoBtStable.cpp, LibretroRunner.cpp, FakeJNI.cpp/.h, DrasticRunner.cpp/.h, DrasticGpu3d.cpp and DrasticSettings.cpp/.h. Third-party files (stb_image.h, libretro.h) are also left out.
 - That leaves about 201 files. They cover [core], [drm] (NanoMenuDrm.cpp, which Linux compiles into nano_platform_linux) and [scrape].
 - Include counts come from grep for `#include <android/|android-base/|cutils/|utils/|log/|binder/|gui/|ui/|aidl/|android/hardware/|aaudio/|media/|jni.h|sys/system_properties|private/|system/|vndk/|ziparchive/|EGL/eglext|tinyalsa>`, split into firmware-only and shared.
@@ -55,7 +55,7 @@ In total, shared files have 292 Android-header include lines in 88 files; the fi
 
 - On top of the table, EGL/eglext.h appears in 5 shared files. It is Khronos, not Android, but it carries Android extensions (see section 4).
 - The table counts direct includes only. NanoMenu.h includes binder/IBinder.h, utils/Thread.h, android/sensor.h, android/looper.h and sys/system_properties.h, and 53 files include NanoMenu.h.
-- The census (C:/Users/krist/code/thimsy-os-linux/tools/nano-tree/include-census.json, "sources" section, counting "stub" entries) shows how far stubs reach transitively. 66 Android.bp sources reach at least one layer-2 stub header. 57 of them are compiled on Linux (56 [core] plus NanoMenuDrm.cpp); the other 9 are firmware.
+- The census (tools/nano-tree/include-census.json, "sources" section, counting "stub" entries) shows how far stubs reach transitively. 66 Android.bp sources reach at least one layer-2 stub header. 57 of them are compiled on Linux (56 [core] plus NanoMenuDrm.cpp); the other 9 are firmware.
 - The top stub-reachers among Linux-compiled files: NanoMenu.cpp 23, NanoMenuPS3Clock.cpp 17, NanoMenuRender.cpp 15, NanoMenuPS3Menu.cpp 13, NanoMenuVideo.cpp 12, NanoVideo.cpp 11, NanoMenuSystem.cpp 11, NanoMenuMedia.cpp 11, NanoMenuEsdeMenu.cpp 11, NanoMenuOverlay.cpp 10, NanoTsDemux.cpp 8.
 - Most of the files at 3 reach stubs only through NanoMenu.h.
 

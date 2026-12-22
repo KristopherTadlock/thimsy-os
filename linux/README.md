@@ -7,10 +7,11 @@ family. It follows FlipBase's layout and build (FlipBase arrives here by a
 subtree merge, decision D19) and takes each family's kernel patches and device
 facts from ROCKNIX (plan section 3).
 
-Status: **skeleton**. The tree, its options, the defconfigs and the build's
-entry point exist; the package recipes, init scripts, board files and card
-assembly are written by the later steps of `docs/linux/IMPLEMENTATION.md`
-section G. Nothing here has been built yet.
+Status: **written, not yet built**. The options, defconfigs, package recipes,
+init scripts, board files, card assembly and the build's entry point
+(`build.sh`) are here, and CI runs their host tests (`tests/run.sh`). No image
+has come out of a full build or started on a device yet; `TODO.md` at the
+repository root lists what is open.
 
 ## Layout
 

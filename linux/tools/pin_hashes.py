@@ -201,6 +201,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     today = datetime.date.today().isoformat()
     dirs = lp.package_dirs(args.linux)
     names = [d.name for d in dirs]
+    unknown = [p for p in args.package or () if p not in names]
+    if unknown:
+        print("pin_hashes: no package %s" % ", ".join(unknown), file=sys.stderr)
+        return 2
     for d in dirs:
         name = d.name
         if args.package and name not in args.package:

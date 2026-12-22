@@ -147,6 +147,19 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(self.syncs(), ["marked"])
         self.assertFalse((self.control / ".thimsy-copying").exists())
 
+    def test_a_failed_sync_keeps_the_mark(self) -> None:
+        good = self.sync.read_text()
+        self.sync.write_text("#!/bin/sh\nexit 1\n")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("sync failed", r.stderr)
+        self.assertTrue((self.control / ".thimsy-copying").exists())
+        self.assertTrue((self.control / "gptokeyb").is_symlink())
+        self.sync.write_text(good)
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual(self.syncs(), ["marked"])
+        self.assertFalse((self.control / ".thimsy-copying").exists())
+
     def test_a_cut_copy_is_made_again(self) -> None:
         """Review C9: the pin is copied with the rest, so a copy cut after it looked complete and
         was never finished. Here the reading tar takes the pin and then fails."""

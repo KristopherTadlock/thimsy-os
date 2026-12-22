@@ -967,7 +967,8 @@ Rules this adds:
 `deferred/D62fwcheck` (new, after D60): once per pack (keyed by
 `firmware.json`'s release and `manifest_version`), `sha256sum` every file
 against `firmware.json` and write the result to
-`/storage/.config/thimsy/firmware-check` (`ok`, or the files that differ).
+`/storage/.config/thimsy/firmware-check` (`ok`, or the files that differ; `differs firmware.json` for a list that is
+cut short or names no file).
 Nano shows it later (C++, later). It never changes the card.
 
 Kernel options added to `kernel-critical.conf`'s `[all]` section, so the

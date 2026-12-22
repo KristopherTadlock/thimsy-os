@@ -16,6 +16,14 @@ build, so you can rebuild it yourself.
 - Edition: Full (Android 14 / LineageOS 21, with Google Play)
 - Prebuilt firmware: none published at the moment; build it yourself (see Building)
 
+## Linux
+
+A Linux build of Thimsy OS for handhelds (Thimsy Base: Buildroot, no Android)
+is being written in [`linux/`](linux/README.md), from the same Nano source. No
+Linux image is released yet. [`linux/README.md`](linux/README.md) describes the
+tree and its build (`linux/build.sh`), and `docs/linux/` holds the design and
+the decisions.
+
 ## Changes from upstream
 
 Emulators updated to their latest releases (installed on first boot):
@@ -23,7 +31,7 @@ Emulators updated to their latest releases (installed on first boot):
 | Emulator | Upstream v1.2 | This build |
 |---|---|---|
 | RetroArch | 1.22.1 | 1.22.2 |
-| RetroArch cores | 152 cores, mixed 2023-2025 builds | one core per system (see `mods/retroarch-cores.txt`), latest buildbot nightlies at build time |
+| RetroArch cores | 152 cores, mixed 2023-2025 builds | one core per system (see `mods/retroarch-cores.txt`), the buildbot nightlies pinned in `mods/retroarch-cores.lock` |
 | Flycast | 2.5 | 2.7 |
 | PPSSPP | 1.19.2 | 2.0 |
 

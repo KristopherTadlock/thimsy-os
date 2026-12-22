@@ -152,6 +152,12 @@ class ProblemsTest(unittest.TestCase):
             with self.subTest(path=bad):
                 self.check(lambda d: d["entries"].append(lf(bad, "rtw88/rtw8821c_fw.bin")), repr(bad))
 
+    def test_make_lists_take_plain_names_only(self):
+        for bad in ("LICENCE a", "LICENCE.$(shell id)", "LICENCE#x"):
+            with self.subTest(path=bad):
+                self.check(lambda d: d["entries"].append(lf("LICENCES/x", bad, purpose="licence")), repr(bad))
+                self.check(lambda d: d["entries"].append(lf(bad, load="builtin")), repr(bad))
+
     def test_another_linux_firmware_tag(self):
         self.check(lambda d: d["entries"].append(lf("x.bin", tag="20261124")), "linux-firmware 20261124")
 

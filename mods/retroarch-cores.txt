@@ -1,7 +1,8 @@
 # RetroArch cores to ship. One core per line; "D - core" marks the default
 # core for its system. Comment a line out to drop it. Any other core on the
 # libretro buildbot (nightly/android/latest/arm64-v8a) can be added by name.
-# Listed cores are updated to the latest buildbot nightly at build time.
+# Listed cores are the nightlies pinned in retroarch-cores.lock; a build with
+# REFRESH_CORES=1 (scripts/refresh_cores.sh) moves them to the latest ones.
 #
 # "D - " marks the core nano-systems.txt and esde-emulators.txt use for the
 # system. Dreamcast, N64, DS, and PSP use their standalone apps.
