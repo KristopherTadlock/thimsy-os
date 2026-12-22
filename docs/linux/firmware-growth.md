@@ -134,11 +134,11 @@ OA-61's catalog already sources firmware for each device. If a card holds only i
   - brcm/*.txt for other boards: small (70 files)
   - none of these fixes Snapdragon device growth
 
-Notes and data (scratchpad):
-- C:/Users/krist/AppData/Local/Temp/claude/a05db0c91d486b22/216a381f-418c-48c8-9542-04375b17814b/scratchpad/fwgrowth/notes.md
-- C:/Users/krist/AppData/Local/Temp/claude/a05db0c91d486b22/216a381f-418c-48c8-9542-04375b17814b/scratchpad/fwgrowth/table.md
-- C:/Users/krist/AppData/Local/Temp/claude/a05db0c91d486b22/216a381f-418c-48c8-9542-04375b17814b/scratchpad/fwgrowth/growth.json (per tag: patterns, folders, file lists, iwlwifi/rtw89 versions, qcom sets)
-- Script: C:/Users/krist/AppData/Local/Temp/claude/a05db0c91d486b22/216a381f-418c-48c8-9542-04375b17814b/scratchpad/fwgrowth/grow.py, cache in fwgrowth/cache/
+Notes and data (scratchpad, the working folder of this study; not in the repository):
+- scratchpad/fwgrowth/notes.md
+- scratchpad/fwgrowth/table.md
+- scratchpad/fwgrowth/growth.json (per tag: patterns, folders, file lists, iwlwifi/rtw89 versions, qcom sets)
+- Script: scratchpad/fwgrowth/grow.py, cache in fwgrowth/cache/
 
 ## Recommendation (research, not yet an owner decision)
 
@@ -180,4 +180,4 @@ If the owner keeps the full family list on every card:
 - https://api.github.com/repos/ROCKNIX/distribution/commits?path=projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk (pin history 20250311 -> 20260110 on 2026-01-30 -> 20260309 on 2026-05-03)
 - https://api.github.com/repos/ROCKNIX/extra-firmware/commits?path=<family> and commits 925dfb5 (2026-10-07), 45794934 (2026-11-23)
 - Local: scratchpad/fwsize/*.json, fwsize/synth/fit.json and table.json (headroom and per-device need at 20260309), fwsize/lf.py and lfsizes.py (model reproduced)
-- C:/Users/krist/code/thimsy-os-linux/docs/linux/DECISIONS.md OA-61 (read only)
+- docs/linux/DECISIONS.md OA-61 (read only)

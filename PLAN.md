@@ -12,7 +12,7 @@ Owner request, in short:
 5. Add a System Settings toggle that forces the CPU menu on, write unit tests for the GPU-lock case, and write a small app that forces a GPU lock so the fallback can be checked on a device.
 
 Trees:
-- This repo: `/home/michaeltadlock/thimsy`, branch `nano-144`. The plan is written against the current head (`ed72365`), which contains the requested base `4e054dc` (322 commits on top of it). The local branch is also 5 commits ahead of `origin/nano-144`. Nothing was reset or rebased.
+- This repo, branch `nano-144`. The plan is written against the current head (`ed72365`), which contains the requested base `4e054dc` (322 commits on top of it). The local branch is also 5 commits ahead of `origin/nano-144`. Nothing was reset or rebased.
 - AOSP: `~/aosp-gammaos` (GammaOS Next 1.4.4 base). Its `.thimsy-patch.sha256` doesn't match the current patch, so it must be synced first (`scripts/aosp/system.sh` / `sync_patch.py`). The code is edited there and the patch regenerated, as for every other plan.
 
 Paths:

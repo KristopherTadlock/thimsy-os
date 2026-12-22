@@ -2,7 +2,7 @@
 
 ## Card layout and mount paths: Android and Linux (OA-8 audit, paths slice)
 
-Repo: C:/Users/krist/code/thimsy-os-linux (branch linux). I only read files. "Plan" means linux_handheld_plan.md. Anything marked (inference) is my reading and has not been checked on a device.
+Repo: thimsy-os-linux (branch linux). I only read files. "Plan" means linux_handheld_plan.md. Anything marked (inference) is my reading and has not been checked on a device.
 
 ### 1. Verdict
 - **Stock-style Android (vold names the volume by its serial):** the absolute path is the same on both sides. Both use `/storage/<exFAT serial, XXXX-XXXX upper case>`, so `/storage/<id>/...` paths stay valid in both directions.

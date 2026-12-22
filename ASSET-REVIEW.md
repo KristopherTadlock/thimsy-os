@@ -1,6 +1,7 @@
 # Sony and Nintendo assets to replace: review list
 
-For review (written 2026-11-12, research only; nothing changed). It lists every Sony- or
+For review (written 2026-11-12, research only; `ASSETS.md`, "Changes since the audit", lists
+what was replaced since). It lists every Sony- or
 Nintendo-derived asset the 1.0a image ships, how the user meets each one, and what a replacement must
 match. Evidence details are in `ASSETS.md`. APKs and emulator data are in
 `plan_remove_unlicensed_files.md`.

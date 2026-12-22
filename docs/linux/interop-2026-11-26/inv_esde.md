@@ -2,7 +2,7 @@
 
 ES-DE store on the card: inventory and Linux resolution (OA-8 audit, esde task)
 
-Root: C:/Users/krist/code/thimsy-os-linux/nano (shared by the Android and Linux builds). Android seeding: C:/Users/krist/code/thimsy-os-nano. I edited nothing and built nothing.
+Root: nano (shared by the Android and Linux builds). Android seeding: thimsy-os-nano. I edited nothing and built nothing.
 
 ## A. How the store is located (both builds, same code)
 

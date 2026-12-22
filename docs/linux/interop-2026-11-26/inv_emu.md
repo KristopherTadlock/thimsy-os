@@ -2,7 +2,7 @@
 
 emulator_config and emulator choice: Android against Linux (task "emu")
 
-Scope: read-only. Repo C:/Users/krist/code/thimsy-os-linux. "(inf)" marks inference, not checked on a device or a build.
+Scope: read-only. Repo thimsy-os-linux. "(inf)" marks inference, not checked on a device or a build.
 
 ## 0. Headline findings
 
