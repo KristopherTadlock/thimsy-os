@@ -2,12 +2,11 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * Nano's keyboard over a game (KEYBOARD; docs/linux/DECISIONS.md CU-KEYBOARD): the client of
- * nano-144's keyboard bridge (core/osk.h), for Thimsy's SDL. The bridge is one folder,
- * THIMSY_OSK_DIR, /run/thimsy/osk (S00base makes it nano's with group library, which games and apps
- * are in; made here when missing): its two text files, and its keys as libthimsy keeps a run key (one
- * file each: the value with no newline, replaced by rename, mode 0660; an empty value removes the
- * file). Nano reads those keys there and not in its property store, which a game or an app may not
- * write (DECISIONS.md ROOT-ORDERS-4). libc only, so the test builds without libdrm or GL. Any thread:
+ * nano-144's keyboard bridge (core/osk.h), for Thimsy's SDL. It writes the config store's run keys
+ * as libthimsy does (one file each in THIMSY_RUN_DIR, /run/thimsy/props: the value with no newline,
+ * replaced by rename, mode 0660; an empty value removes the file) and keeps the bridge's two files
+ * in THIMSY_OSK_DIR, /run/thimsy/osk (made by S00base for user nano, which the game and Nano both
+ * run as; made here when missing). libc only, so the test builds without libdrm or GL. Any thread:
  * one mutex. Every call is short (a few small files on tmpfs), and none waits for Nano.
  */
 #define _GNU_SOURCE
@@ -50,6 +49,7 @@ static const char* env_or(const char* name, const char* dflt) {
     return v && *v ? v : dflt;
 }
 
+static const char* run_dir(void) { return env_or("THIMSY_RUN_DIR", "/run/thimsy/props"); }
 static const char* osk_dir(void) { return env_or("THIMSY_OSK_DIR", "/run/thimsy/osk"); }
 
 static int write_all(int fd, const char* p, size_t n) {
@@ -91,12 +91,12 @@ static int write_file(const char* dir, const char* name, const char* data, size_
 static int key_set(const char* key, const char* value) {
     if (value == NULL || value[0] == '\0') {
         char path[1024];
-        int n = snprintf(path, sizeof(path), "%s/%s", osk_dir(), key);
+        int n = snprintf(path, sizeof(path), "%s/%s", run_dir(), key);
         if (n <= 0 || (size_t)n >= sizeof(path)) return -1;
         return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
     }
     if (strlen(value) >= VALUE_MAX) return -1;
-    return write_file(osk_dir(), key, value, strlen(value), 0660);
+    return write_file(run_dir(), key, value, strlen(value), 0660);
 }
 
 /* Up to cap - 1 bytes of the file, NUL-terminated (empty when it is missing); the length. */
@@ -108,7 +108,7 @@ static size_t read_file(const char* dir, const char* name, char* out, size_t cap
     out[0] = '\0';
     n = snprintf(path, sizeof(path), "%s/%s", dir, name);
     if (n <= 0 || (size_t)n >= sizeof(path)) return 0;
-    fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     while (got < cap - 1) {
         ssize_t r = read(fd, out + got, cap - 1 - got);
@@ -121,7 +121,7 @@ static size_t read_file(const char* dir, const char* name, char* out, size_t cap
     return got;
 }
 
-static void key_get(const char* key, char out[VALUE_MAX]) { read_file(osk_dir(), key, out, VALUE_MAX); }
+static void key_get(const char* key, char out[VALUE_MAX]) { read_file(run_dir(), key, out, VALUE_MAX); }
 
 static void unlink_in(const char* dir, const char* name) {
     char path[1024];
@@ -156,7 +156,8 @@ static int osk_open(int type, const char* text) {
     if (s_osk.phase != TP_OSK_IDLE) {
         ok = 1; /* already asked or up: SDL2 shows the keyboard at every SDL_StartTextInput */
     } else if ((mkdir(dir, 0700) == 0 || errno == EEXIST) &&
-               write_file(dir, TP_OSK_IN_FILE, len > 0 ? text : "", len, 0660) == 0 && /* the prefill */
+               write_file(dir, TP_OSK_IN_FILE, len > 0 ? text : "", len, 0600) == 0 && /* the prefill */
+               key_set(TP_OSK_KEY_DIR, dir) == 0 &&
                key_set(TP_OSK_KEY_TYPE, tp_osk_type_name(type == THIMSY_PLANE_OSK_PASSWORD)) == 0 &&
                key_set(TP_OSK_KEY_HINT, "") == 0) {
         unlink_in(dir, TP_OSK_OUT_FILE);

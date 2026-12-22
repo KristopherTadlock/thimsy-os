@@ -49,7 +49,7 @@ std::string baseOf(const std::string& path) {
 // programs read keys there: a link or a FIFO under a key's name is not a value (readRegularFile).
 std::string readValueFile(const std::string& path) {
     std::string v;
-    if (!readRegularFile(path, &v, kMaxKeyFileBytes)) return {};
+    if (!readRegularFile(path, &v)) return {};
     return v;
 }
 

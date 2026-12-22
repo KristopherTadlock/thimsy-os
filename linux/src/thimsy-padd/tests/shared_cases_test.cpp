@@ -648,20 +648,20 @@ TEST(SharedCases, PlayersThroughTheRouter) {
 }
 
 // The one Merge Controllers key and its default (on), as padd reads it before any pad is placed; the
-// retired persist.gammaos.gamepad.merge is never read. A request already in sys.thimsy.padd.assign
+// older persist.gammaos.gamepad.merge counts while it is unset (padmerge::mergeStored). A request already in sys.thimsy.padd.assign
 // when padd starts is not acted on.
 TEST(SharedCases, TheMergeKey) {
     int run = 0;
     for (const Value& c : players()["merge_on"].elements()) {
         PlanHost host;
         host.store[thimsy::padd::kMergeKey] = c["value"].asString();
-        host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();  // retired: never read
+        host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();
         Router router(arcSpec(), &host);
         router.begin(0);
         EXPECT_EQ(router.merging(), c["want"].asBool()) << c["value"].asString();
         ++run;
     }
-    EXPECT_GE(run, 7);
+    EXPECT_GE(run, 10);
     PlanHost host;
     host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, 0, 2);
     Router router(arcSpec(), &host);

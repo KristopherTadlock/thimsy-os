@@ -8,7 +8,7 @@
  *
  * The bridge, as Nano runs it on both builds:
  *   the client writes the field's text to <dir>/nano_osk_in.txt and sets the run keys
- *     sys.gammaos.nano.osk_type text|password, then
+ *     sys.gammaos.nano.osk_dir <dir>, sys.gammaos.nano.osk_type text|password, then
  *     sys.gammaos.nano.osk_req <id>, which Nano takes (clears) when it opens its keyboard;
  *   sys.gammaos.nano.osk_abort <id> withdraws it (Nano closes and answers cancel);
  *   Nano answers sys.gammaos.nano.osk_done ok:<id> with the text in <dir>/nano_osk_out.txt, or
@@ -33,6 +33,7 @@
 extern "C" {
 #endif
 
+#define TP_OSK_KEY_DIR "sys.gammaos.nano.osk_dir"
 #define TP_OSK_KEY_TYPE "sys.gammaos.nano.osk_type"
 #define TP_OSK_KEY_HINT "sys.gammaos.nano.osk_hint"
 #define TP_OSK_KEY_REQ "sys.gammaos.nano.osk_req"

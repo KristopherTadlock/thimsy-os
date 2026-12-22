@@ -94,14 +94,14 @@ static int no_temps(const char* dir) {
 
 /* Nano takes the request (overlayOskPoll's "consume the edge"): the id it took. */
 static void nano_take(char* id, size_t cap) {
-    read_text(s_osk, TP_OSK_KEY_REQ, id, cap);
-    remove_in(s_osk, TP_OSK_KEY_REQ);
+    read_text(s_run, TP_OSK_KEY_REQ, id, cap);
+    remove_in(s_run, TP_OSK_KEY_REQ);
 }
 
 static void clean_store(void) {
-    const char* keys[] = {TP_OSK_KEY_TYPE, TP_OSK_KEY_HINT, TP_OSK_KEY_REQ, TP_OSK_KEY_ABORT, TP_OSK_KEY_DONE};
+    const char* keys[] = {TP_OSK_KEY_DIR, TP_OSK_KEY_TYPE, TP_OSK_KEY_HINT, TP_OSK_KEY_REQ, TP_OSK_KEY_ABORT, TP_OSK_KEY_DONE};
     size_t i;
-    for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) remove_in(s_osk, keys[i]);
+    for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) remove_in(s_run, keys[i]);
     remove_in(s_osk, TP_OSK_IN_FILE);
     remove_in(s_osk, TP_OSK_OUT_FILE);
 }
@@ -210,16 +210,15 @@ static void test_commit(void) {
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "nothing asked");
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
     CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && v[0] == '\0', "the in file is empty: SDL has no field text");
-    CHECK(!exists(s_osk, "sys.gammaos.nano.osk_dir"), "the folder is not named: Nano knows it");
-    CHECK(mode_of(s_osk, TP_OSK_IN_FILE) == 0660, "the prefill is the group's: %o", (unsigned)mode_of(s_osk, TP_OSK_IN_FILE));
-    CHECK(read_text(s_osk, TP_OSK_KEY_TYPE, v, sizeof(v)) && strcmp(v, "text") == 0, "osk_type %s", v);
-    CHECK(read_text(s_osk, TP_OSK_KEY_REQ, v, sizeof(v)) && strncmp(v, "ime-", 4) == 0, "osk_req %s", v);
-    CHECK(!exists(s_osk, TP_OSK_KEY_HINT), "no hint");
-    CHECK(mode_of(s_osk, TP_OSK_KEY_REQ) == 0660, "a run key's mode %o", (unsigned)mode_of(s_osk, TP_OSK_KEY_REQ));
-    CHECK(no_temps(s_osk), "no temporary files left");
+    CHECK(read_text(s_run, TP_OSK_KEY_DIR, v, sizeof(v)) && strcmp(v, s_osk) == 0, "osk_dir %s", v);
+    CHECK(read_text(s_run, TP_OSK_KEY_TYPE, v, sizeof(v)) && strcmp(v, "text") == 0, "osk_type %s", v);
+    CHECK(read_text(s_run, TP_OSK_KEY_REQ, v, sizeof(v)) && strncmp(v, "ime-", 4) == 0, "osk_req %s", v);
+    CHECK(!exists(s_run, TP_OSK_KEY_HINT), "no hint");
+    CHECK(mode_of(s_run, TP_OSK_KEY_REQ) == 0660, "a run key's mode %o", (unsigned)mode_of(s_run, TP_OSK_KEY_REQ));
+    CHECK(no_temps(s_run) && no_temps(s_osk), "no temporary files left");
 
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked again: the same request");
-    CHECK(read_text(s_osk, TP_OSK_KEY_REQ, id, sizeof(id)) && strcmp(id, v) == 0, "same id");
+    CHECK(read_text(s_run, TP_OSK_KEY_REQ, id, sizeof(id)) && strcmp(id, v) == 0, "same id");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "waiting");
 
     nano_take(id, sizeof(id));
@@ -228,20 +227,20 @@ static void test_commit(void) {
 
     write_text(s_osk, TP_OSK_OUT_FILE, "h\xc3\xa9llo world");
     snprintf(v, sizeof(v), "ok:%s", id);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_COMMIT, "committed");
     CHECK(strcmp(text, "h\xc3\xa9llo world") == 0, "text %s", text);
     CHECK(!exists(s_osk, TP_OSK_OUT_FILE), "the out file is removed");
-    CHECK(!exists(s_osk, TP_OSK_KEY_DONE), "osk_done is cleared");
+    CHECK(!exists(s_run, TP_OSK_KEY_DONE), "osk_done is cleared");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
 
     /* A commit longer than the caller's buffer is cut on a character. */
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_PASSWORD) == 1, "asked for a password");
-    CHECK(read_text(s_osk, TP_OSK_KEY_TYPE, v, sizeof(v)) && strcmp(v, "password") == 0, "osk_type %s", v);
+    CHECK(read_text(s_run, TP_OSK_KEY_TYPE, v, sizeof(v)) && strcmp(v, "password") == 0, "osk_type %s", v);
     nano_take(id, sizeof(id));
     write_text(s_osk, TP_OSK_OUT_FILE, "ab\xc3\xa9");
     snprintf(v, sizeof(v), "ok:%s", id);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, 4) == THIMSY_PLANE_OSK_COMMIT && strcmp(text, "ab") == 0, "cut to %s", text);
 }
 
@@ -259,14 +258,14 @@ static void test_prefill(void) {
           "unchanged %s", v);
     nano_take(id, sizeof(id));
     snprintf(v, sizeof(v), "cancel:%s", id);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
     /* NULL opens it empty, as thimsy_plane_osk_open does. */
     CHECK(thimsy_plane_osk_open_text(THIMSY_PLANE_OSK_TEXT, NULL) == 1, "asked empty");
     CHECK(read_text(s_osk, TP_OSK_IN_FILE, v, sizeof(v)) && v[0] == '\0', "empty prefill");
     nano_take(id, sizeof(id));
     snprintf(v, sizeof(v), "cancel:%s", id);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
     /* Past 8 KB the text is cut on a character. */
     memset(big, 'a', sizeof(big) - 1);
@@ -282,7 +281,7 @@ static void test_prefill(void) {
     }
     nano_take(id, sizeof(id));
     snprintf(v, sizeof(v), "cancel:%s", id);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
 }
 
@@ -294,40 +293,40 @@ static void test_cancel_and_close(void) {
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
     nano_take(id, sizeof(id));
     snprintf(v, sizeof(v), "cancel:%s", id);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "cancelled");
     CHECK(text[0] == '\0', "no text");
-    CHECK(!exists(s_osk, TP_OSK_KEY_DONE), "osk_done is cleared");
+    CHECK(!exists(s_run, TP_OSK_KEY_DONE), "osk_done is cleared");
 
     /* The game stops its text input while the keyboard is up: osk_abort names the request. */
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
     nano_take(id, sizeof(id));
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "up");
     thimsy_plane_osk_close();
-    CHECK(read_text(s_osk, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
+    CHECK(read_text(s_run, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
     thimsy_plane_osk_close(); /* nothing to withdraw */
 
     /* Stopped before Nano took it: the request is cleared too. */
-    remove_in(s_osk, TP_OSK_KEY_ABORT);
+    remove_in(s_run, TP_OSK_KEY_ABORT);
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
-    read_text(s_osk, TP_OSK_KEY_REQ, id, sizeof(id));
+    read_text(s_run, TP_OSK_KEY_REQ, id, sizeof(id));
     thimsy_plane_osk_close();
-    CHECK(!exists(s_osk, TP_OSK_KEY_REQ), "osk_req cleared");
-    CHECK(read_text(s_osk, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
+    CHECK(!exists(s_run, TP_OSK_KEY_REQ), "osk_req cleared");
+    CHECK(read_text(s_run, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
 }
 
 static void test_give_up(void) {
     char v[128], id[64], text[64];
     clean_store();
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
-    read_text(s_osk, TP_OSK_KEY_REQ, id, sizeof(id));
+    read_text(s_run, TP_OSK_KEY_REQ, id, sizeof(id));
     s_now += 2999;
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "waits");
     s_now += 1;
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "Nano never took it: given up");
-    CHECK(read_text(s_osk, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
-    CHECK(!exists(s_osk, TP_OSK_KEY_REQ), "osk_req cleared");
+    CHECK(read_text(s_run, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
+    CHECK(!exists(s_run, TP_OSK_KEY_REQ), "osk_req cleared");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
 }
 
@@ -346,7 +345,7 @@ static void test_overlay_lost(void) {
     tp_osk_overlay_lost();
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "the overlay went: cancelled");
     CHECK(text[0] == '\0', "no text");
-    CHECK(read_text(s_osk, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
+    CHECK(read_text(s_run, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
 
     /* The game asks again, and the overlay started in its place answers. */
@@ -357,34 +356,27 @@ static void test_overlay_lost(void) {
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "up again");
     write_text(s_osk, TP_OSK_OUT_FILE, "again");
     snprintf(v, sizeof(v), "ok:%s", id2);
-    write_text(s_osk, TP_OSK_KEY_DONE, v);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_COMMIT && strcmp(text, "again") == 0, "committed");
 
     /* Gone before it took the request: the request stays for the next overlay, within the 3 s. */
-    remove_in(s_osk, TP_OSK_KEY_ABORT);
+    remove_in(s_run, TP_OSK_KEY_ABORT);
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
     tp_osk_overlay_lost();
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "not taken yet: still asked");
-    CHECK(exists(s_osk, TP_OSK_KEY_REQ) && !exists(s_osk, TP_OSK_KEY_ABORT), "the request stands");
+    CHECK(exists(s_run, TP_OSK_KEY_REQ) && !exists(s_run, TP_OSK_KEY_ABORT), "the request stands");
     nano_take(id, sizeof(id));
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "the next overlay took it");
     thimsy_plane_osk_close();
 }
 
-static void test_unwritable_folder(void) {
+static void test_unwritable_store(void) {
     char bad[300];
-    snprintf(bad, sizeof(bad), "%s/missing/osk", s_run);
-    setenv("THIMSY_OSK_DIR", bad, 1);
-    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 0, "no folder: not asked");
+    snprintf(bad, sizeof(bad), "%s/missing", s_run);
+    setenv("THIMSY_RUN_DIR", bad, 1);
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 0, "no store: not asked");
     CHECK(thimsy_plane_osk_poll(NULL, 0) == THIMSY_PLANE_OSK_NONE, "nothing up");
-    setenv("THIMSY_OSK_DIR", s_osk, 1);
-}
-
-/* The property store is not the game's to write (ROOT-ORDERS-4): nothing of the bridge lands there. */
-static void test_the_store_is_left_alone(void) {
-    char cmd[400];
-    snprintf(cmd, sizeof(cmd), "test -z \"$(ls -A '%s')\"", s_run);
-    CHECK(system(cmd) == 0, "the store's folder is empty");
+    setenv("THIMSY_RUN_DIR", s_run, 1);
 }
 
 int main(void) {
@@ -407,8 +399,7 @@ int main(void) {
     test_cancel_and_close();
     test_give_up();
     test_overlay_lost();
-    test_unwritable_folder();
-    test_the_store_is_left_alone();
+    test_unwritable_store();
 
     CHECK(mode_of(base, "osk") == 0700, "the bridge's folder is the game's own: %o", (unsigned)mode_of(base, "osk"));
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", base);

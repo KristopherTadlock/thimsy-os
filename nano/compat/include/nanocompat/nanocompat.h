@@ -52,10 +52,6 @@ struct InitOptions {
     // Start the store's watcher thread, so other processes' writes reach the cache, the serials,
     // __system_property_wait and the observers at once. The Linux platform wants this.
     bool watch = true;
-    // The folder of the keyboard bridge (/run/thimsy/osk), which games and apps may write: the
-    // sys.gammaos.nano.osk_* keys are files there instead of in runDir, and osk_dir always reads as
-    // this folder. Empty: those keys are in the store like any other.
-    std::string oskDir;
 };
 
 // Opens the process-wide store (and starts its watcher if asked). Call it before any Nano thread
