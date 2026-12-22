@@ -458,3 +458,12 @@ TEST_F(HttpTest, LoopbackOnlyTransport) {
     EXPECT_EQ(r.transportCode, 7);
     EXPECT_LT(msSince(t0), 2000);
 }
+
+// PR 160 N2: no user name or password in a log line, whatever part of the URL is there.
+TEST(HttpRules, UrlForLogIsSchemeAndHost) {
+    EXPECT_EQ(http::urlForLog("https://user:p@ss@host.lan:8080/live/token?x=1"), "https://host.lan:8080");
+    EXPECT_EQ(http::urlForLog("http://user:secret@host.lan"), "http://host.lan");
+    EXPECT_EQ(http::urlForLog("http://host.lan?token=a@b"), "http://host.lan");
+    EXPECT_EQ(http::urlForLog("http://host.lan/a@b"), "http://host.lan");
+    EXPECT_EQ(http::urlForLog("not a url"), "?");
+}

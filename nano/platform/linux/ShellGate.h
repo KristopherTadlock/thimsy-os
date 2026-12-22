@@ -68,6 +68,7 @@ struct Command {
     Verdict verdict = Verdict::Refuse;
     std::string route;                // for Route: "setprop", "getprop", "powerctl"
     const char* allow = nullptr;      // for Pass: the allow-list entry's call site
+    std::string op;                   // the operator before it: ";", "&&", "||" or "\n"; "" for the first
 };
 
 struct Decision {

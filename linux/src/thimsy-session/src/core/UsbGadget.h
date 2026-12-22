@@ -69,6 +69,7 @@ constexpr const char kNcmName[] = "usb0";            // functions/ncm.usb0
 constexpr const char kDebugAddress[] = "10.73.0.1/30";   // the device; the computer gets .2
 constexpr const char kDebugPeer[] = "10.73.0.2";
 constexpr const char kUdhcpdConf[] = "/run/thimsy/usb/udhcpd.conf";
+constexpr const char kUdhcpdPid[] = "/run/thimsy/usb/udhcpd.pid";
 constexpr unsigned kCompositeProductId = 0x0104;     // Multifunction Composite Gadget, while NCM is linked
 
 constexpr const char kUdhcpdLeases[] = "/run/thimsy/usb/udhcpd.leases";

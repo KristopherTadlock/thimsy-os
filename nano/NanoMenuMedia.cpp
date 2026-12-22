@@ -39,6 +39,7 @@
 #include <log/log.h>
 
 #include "NanoMenu.h"
+#include "NanoAtomicFile.h"
 #include "NanoAudio.h"
 #include "NanoVideo.h"
 
@@ -116,18 +117,10 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
                        "\",\"dur\":" + durbuf + "}";
 
     const char* path = "/data/system/nano_media_meta.json";
-    const char* tmp  = "/data/system/nano_media_meta.json.tmp";
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
-    size_t off = 0; bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
+    if (!atomicfile::writeFile(path, text)) {
+        ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
+        return;
     }
-    fsync(fd); close(fd);
-    if (!ok) { unlink(tmp); return; }
-    if (rename(tmp, path) != 0) { unlink(tmp); return; }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
 }

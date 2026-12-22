@@ -104,6 +104,8 @@ void UsbModule::adopt(Context& ctx, pid_t pid) {
     sync_.adopt(have, bound_);
     conn_.adopt(pid, ctx.now());
     conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
+    // The debug link of that session too: run() keeps it, or ends it when USB Debugging went off.
+    debugLinkUp_ = io_->adoptDebugLink();
     pid_ = pid;
     exitFd_ = io_->watchExit(pid);
     if (exitFd_ >= 0 && !ctx.watchFd(exitFd_, kAdoptedExit)) {

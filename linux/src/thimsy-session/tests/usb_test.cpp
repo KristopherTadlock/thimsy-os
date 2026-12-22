@@ -61,6 +61,7 @@ class FakeUsbIo : public usb::UsbIo {
         return releaseResult;
     }
     void debugLink(bool up) override { calls.push_back(up ? "debuglink up" : "debuglink down"); }
+    bool adoptDebugLink() override { return debugLinkLeft; }
     void pause(Ms ms) override { paused += ms; }
     pid_t liveConnection(const std::string& u) override { return u == "fcc00000.usb" ? live : 0; }
     int watchExit(pid_t) override {
@@ -112,6 +113,7 @@ class FakeUsbIo : public usb::UsbIo {
     usb::ReleaseResult releaseResult = usb::ReleaseResult::Ok;
     Ms paused = 0;
     pid_t live = 0;
+    bool debugLinkLeft = false;   // a session before left its debug link up
     int exitWrite = -1;
     std::string kept;
     std::string prepared;
@@ -643,11 +645,13 @@ TEST(UsbModule, TheSlotsAreKeptForASessionThatRestarts) {
 }
 
 struct AdoptRig : UsbRig {
+    bool debugLinkLeft = false;
     void startAdopting(const std::string& kept, const std::string& udc, const std::string& extcon) {
         svc.setDevice(kArc);
         std::unique_ptr<FakeUsbIo> owned(new FakeUsbIo(&svc));
         io = owned.get();
         io->live = 4242;
+        io->debugLinkLeft = debugLinkLeft;
         io->kept = kept;
         io->udc = udc;
         io->extcon = extcon;
@@ -786,4 +790,28 @@ TEST(UsbModule, TogglingUsbDebuggingWhileConnectedStartsAFreshConnection) {
     EXPECT_EQ(r.key(usb::kStateKey), "connected");
     EXPECT_TRUE(r.io->count("debuglink up"));
     EXPECT_EQ(r.key(usb::kDebugStateKey), "up");
+}
+
+// A session that starts again takes over the debug link with the connection: no second udhcpd while
+// USB Debugging is on, and the link goes when it was turned off meanwhile.
+TEST(UsbModule, TheDebugLinkIsAdoptedWithItsConnection) {
+    AdoptRig on;
+    on.debugLinkLeft = true;
+    on.svc.store().set(usb::kDebugKey, "1");
+    on.startAdopting("", "configured", "USB=1\nSDP=1\n");
+    EXPECT_FALSE(on.io->count("debuglink up"));
+    EXPECT_FALSE(on.io->count("debuglink down"));
+    EXPECT_EQ(on.key(usb::kDebugStateKey), "up");
+
+    AdoptRig off;
+    off.debugLinkLeft = true;
+    off.startAdopting("", "configured", "USB=1\nSDP=1\n");
+    EXPECT_TRUE(off.io->count("debuglink down"));
+    EXPECT_EQ(off.key(usb::kDebugStateKey), "off");
+
+    // None was left (the crash came before it): brought up as for a new connection.
+    AdoptRig none;
+    none.svc.store().set(usb::kDebugKey, "1");
+    none.startAdopting("", "configured", "USB=1\nSDP=1\n");
+    EXPECT_TRUE(none.io->count("debuglink up"));
 }

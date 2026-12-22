@@ -216,6 +216,7 @@ class SystemUsbIo : public UsbIo {
         if (!up) {
             if (udhcpdPid_ > 0) kill(-udhcpdPid_, SIGTERM);
             udhcpdPid_ = 0;
+            unlink(ctx_.path(kUdhcpdPid).c_str());
             SpawnSpec s;
             s.argv = {ctx_.tool("ip"), "link", "set", debugIf_, "down"};
             runWait(s, 1000);
@@ -238,7 +239,22 @@ class SystemUsbIo : public UsbIo {
         dhcp.argv = {ctx_.tool("udhcpd"), "-f", ctx_.path(kUdhcpdConf)};
         dhcp.logFile = ctx_.path("/run/thimsy/log/udhcpd.log");
         udhcpdPid_ = ctx_.spawn(std::move(dhcp), nullptr);
-        if (udhcpdPid_ <= 0) ctx_.log("cannot start udhcpd for the debug link");
+        if (udhcpdPid_ <= 0) {
+            ctx_.log("cannot start udhcpd for the debug link");
+            return;
+        }
+        // For the session after this one (adoptDebugLink).
+        if (!writeText(ctx_.path(kUdhcpdPid), std::to_string(udhcpdPid_) + "\n", &err)) ctx_.log(err);
+    }
+
+    bool adoptDebugLink() override {
+        if (fake_ || debugLinkUp_ || !runDirIsOurs(false, nullptr)) return false;
+        const pid_t pid = readPidFile(ctx_.path(kUdhcpdPid));
+        if (pid <= 0 || !alive(pid) || cmdline(pid).find("udhcpd") == std::string::npos) return false;
+        udhcpdPid_ = pid;
+        debugIf_ = ncmIfname();
+        debugLinkUp_ = true;
+        return true;
     }
 
     bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) override {
@@ -387,6 +403,7 @@ class SystemUsbIo : public UsbIo {
             ctx_.log("stopping the umtprd a session before left (" + std::to_string(pid) + ")");
             if (!fake_) kill(-pid, SIGTERM);
         }
+        if (adoptDebugLink()) debugLink(false);
         unlink(ctx_.path(kPidFile).c_str());
         unlink(ctx_.path(kKeptFile).c_str());
         if (!fake_) {

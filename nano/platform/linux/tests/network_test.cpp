@@ -1138,7 +1138,7 @@ TEST_F(NetworkTest, JoinWithSettingsSavesSetsIdStrAndApplies) {
         return "";
     });
     ASSERT_TRUE(wpa.ok());
-    EXPECT_TRUE(nanolinux::net::joinWithConfig("Home", 2, "password1", staticConfig(), o));
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", staticConfig()));
     const std::string file = root_ + "/storage/.config/thimsy/net/486f6d65.conf";
     const std::string text = slurp(file);
     EXPECT_NE(text.find("\nip=static\naddress=192.168.1.50\n"), std::string::npos) << text;
@@ -1165,7 +1165,7 @@ TEST_F(NetworkTest, JoinWithSettingsNotConnectedLeavesItToWpaCli) {
     nanoseam::wificonfig::IpConfig ip;
     ip.manualMtu = true;
     ip.mtu = "1450";
-    EXPECT_TRUE(nanolinux::net::joinWithConfig("Cafe", 0, "", ip, o));
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*make(), "Cafe", 0, "", ip));
     EXPECT_TRUE(exists(root_ + "/storage/.config/thimsy/net/43616665.conf"));
     EXPECT_EQ(wpa.count("SET_NETWORK 2 id_str \"43616665\""), 1);
     for (const std::string& r : runs) EXPECT_EQ(r.find("wifi:apply"), std::string::npos) << r;
@@ -1176,10 +1176,10 @@ TEST_F(NetworkTest, RefusedSettingsChangeNothing) {
     ASSERT_TRUE(wpa.ok());
     nanoseam::wificonfig::IpConfig ip = staticConfig();
     ip.address = "999.1.1.1";
-    EXPECT_FALSE(nanolinux::net::joinWithConfig("Home", 2, "password1", ip, o));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", ip));
     EXPECT_TRUE(wpa.commands().empty());
     EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
-    EXPECT_FALSE(nanolinux::net::joinWithConfig("", 2, "password1", staticConfig(), o));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*make(), "", 2, "password1", staticConfig()));
 }
 
 // A proxy host Linux cannot use gives the network no proxy; the network is still saved and joined.
@@ -1192,7 +1192,7 @@ TEST_F(NetworkTest, JoinWithSettingsGoesOnWithoutAnUnusableProxy) {
     ASSERT_TRUE(wpa.ok());
     nanoseam::wificonfig::IpConfig ip = staticConfig();
     ip.proxyHost = "a;reboot";
-    EXPECT_TRUE(nanolinux::net::joinWithConfig("Home", 2, "password1", ip, o));
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", ip));
     const std::string text = slurp(root_ + "/storage/.config/thimsy/net/486f6d65.conf");
     EXPECT_NE(text.find("\naddress=192.168.1.50\n"), std::string::npos) << text;
     EXPECT_NE(text.find("\nproxy=\n"), std::string::npos) << text;
@@ -1202,7 +1202,7 @@ TEST_F(NetworkTest, JoinWithSettingsGoesOnWithoutAnUnusableProxy) {
 }
 
 TEST_F(NetworkTest, JoinWithSettingsNeedsWpaSupplicant) {
-    EXPECT_FALSE(nanolinux::net::joinWithConfig("Home", 2, "password1", staticConfig(), o));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*make(), "Home", 2, "password1", staticConfig()));
     EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
 }
 
@@ -1479,4 +1479,48 @@ TEST_F(NetworkTest, ForgetFailedJoinRemovesItsSettings) {
     list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n5\tCafe\tany\t\n";
     EXPECT_TRUE(n->forgetFailedJoin(3, [] { return true; }));
     EXPECT_TRUE(exists(file));
+}
+
+// PR 160 N4: the wizard's join runs on the Network that reports its outcome, so the cause of a
+// failure is wpa_supplicant's own word, not the timeout's.
+TEST_F(NetworkTest, AJoinWithSettingsReportsItsCause) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_TRUE(nanolinux::net::joinWithConfig(*n, "Home", 2, "password1", staticConfig()));
+    ASSERT_TRUE(wpa.attached());
+    for (int i = 0; i < 3; i++) ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-NETWORK-NOT-FOUND"));
+    nanowifi::Fail reason = nanowifi::Fail::None;
+    for (int i = 0; i < 100 && reason != nanowifi::Fail::NotFound; i++) {
+        usleep(10000);
+        reason = n->wifiNetState("Home").reason;
+    }
+    EXPECT_EQ(reason, nanowifi::Fail::NotFound);
+}
+
+// PR 160 N5: a saved WEP network that is open now is made anew, without the old key: wpa_supplicant
+// would go on using it.
+TEST_F(NetworkTest, AWepNetworkJoinedAsOpenIsMadeAnew) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "GET_NETWORK 0 key_mgmt") return "NONE";
+        if (c == "GET_NETWORK 0 wep_key0") return "*";
+        if (c == "ADD_NETWORK") return "4\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=4\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Home", 0, "", true));   // false: the command did not fail
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 key_mgmt NONE"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 0"), 0);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+    EXPECT_EQ(wpa.count("SELECT_NETWORK 4"), 1);
+    // A new WEP key goes into the saved network.
+    EXPECT_FALSE(n->joinWifi("Home", 1, "0123456789", true));
+    EXPECT_EQ(wpa.count("SET_NETWORK 0 wep_key0 0123456789"), 1);
 }

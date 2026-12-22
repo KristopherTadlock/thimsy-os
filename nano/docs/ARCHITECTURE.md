@@ -185,7 +185,7 @@ delegate into them.
 
 ## Subsystem map
 
-The ~120 source files group into 15 subsystems (core + render, XMB visuals, media
+The source files group into 15 subsystems (core + render, XMB visuals, media
 players, demuxers, codecs, OSK, runners, scraper, net/shares/OTA, hardware audio, settings,
 file management, i18n/strings, support). See [SUBSYSTEMS.md](SUBSYSTEMS.md) for the full
 file-by-file index and per-subsystem docs.

@@ -440,6 +440,7 @@ bool isAssignment(const std::string& w) {
 struct Simple {
     std::vector<std::string> words;                        // redirections and their targets dropped
     std::vector<std::pair<std::string, std::string>> redirs;  // (operator, target)
+    std::string op;                                           // the operator before it ("" for the first)
 };
 
 std::vector<Simple> splitSimple(const std::vector<Token>& toks) {
@@ -449,7 +450,12 @@ std::vector<Simple> splitSimple(const std::vector<Token>& toks) {
     for (const Token& t : toks) {
         if (t.type == Token::Sep) {
             if (!cur.words.empty() || !cur.redirs.empty()) out.push_back(cur);
+            // A newline after && or || only continues the line.
+            const std::string op = t.text == "\n" && cur.words.empty() && cur.redirs.empty() &&
+                                           (cur.op == "&&" || cur.op == "||")
+                                       ? cur.op : t.text;
             cur = Simple();
+            cur.op = op;
             target = false;
             continue;
         }
@@ -646,6 +652,7 @@ Decision classifyImpl(std::string_view s, int depth) {
     bool anyRefuse = false, anyRoute = false, anyPass = false, namedRefuse = false;
     for (const Simple& sc : simple) {
         Command c = decideSimple(sc, depth);
+        c.op = sc.op;
         if (c.verdict == Verdict::Refuse && !namedRefuse) {
             // The first refused command, or a later one that runs something when the first only assigns.
             const bool named = c.shape != kAssignmentShape;
@@ -679,13 +686,14 @@ Decision classifyImpl(std::string_view s, int depth) {
 
 // Runs a Route decision: (exit code, standard output).
 std::pair<int, std::string> runRoutes(const Decision& d) {
-    // In order; the status is the last command's. A route string only has ; && || and newlines
-    // between its commands (classifyImpl refuses the rest), and every route but a failed setprop
-    // succeeds, so && and || are not told apart.
+    // In order, as sh does: a command after && runs only when the status so far is 0, one after ||
+    // only when it is not; the status is that of the last command that ran. A route string has only
+    // ; && || and newlines between its commands (classifyImpl refuses the rest).
     int last = 0;
     std::string out;
     for (size_t i = 0; i < d.commands.size(); i++) {
         const Command& c = d.commands[i];
+        if ((c.op == "&&" && last != 0) || (c.op == "||" && last == 0)) continue;
         const std::vector<std::string>& a = c.words;
         noteRouted(c.shape);
         int rc = 0;

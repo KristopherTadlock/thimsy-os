@@ -37,6 +37,7 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoAtomicFile.h"
 
 namespace nanolinux {
 namespace monitormodes {
@@ -107,27 +108,9 @@ class RealEnv : public Env {
     }
     bool writeFile(const std::string& path, const std::string& text) override {
         makeParent(path);
-        const std::string tmp = path + ".tmp";
-        const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (fd < 0) {
-            ALOGW("%s: %s", tmp.c_str(), strerror(errno));
-            return false;
-        }
-        size_t done = 0;
-        while (done < text.size()) {
-            const ssize_t w = ::write(fd, text.data() + done, text.size() - done);
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) break;
-            done += (size_t)w;
-        }
-        const bool ok = done == text.size() && ::fsync(fd) == 0;
-        ::close(fd);
-        if (!ok || ::rename(tmp.c_str(), path.c_str()) != 0) {
-            ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
-            ::unlink(tmp.c_str());
-            return false;
-        }
-        return true;
+        if (android::atomicfile::writeFile(path, text)) return true;
+        ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
+        return false;
     }
     void removeFile(const std::string& path) override { ::unlink(path.c_str()); }
     void removeAtTerm(const std::string& path) override {

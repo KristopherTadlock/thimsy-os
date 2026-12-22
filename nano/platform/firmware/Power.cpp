@@ -251,15 +251,18 @@ class FirmwarePower : public nanoplat::Power {
             nanoThreadNormalPriority();
             for (;;) {
                 const int lvl = sPending.exchange(-1);
-                if (lvl < 0) break;
+                if (lvl < 0) {
+                    sRunning.store(false);
+                    // A level queued before the flag cleared started no worker of its own: take it,
+                    // unless a later call has started one.
+                    if (sPending.load() < 0 || sRunning.exchange(true)) break;
+                    continue;
+                }
                 sPushed.store(lvl);
                 char cmd[128];
                 snprintf(cmd, sizeof(cmd), "settings put system screen_brightness %d 2>/dev/null", lvl);
                 (void)system(cmd);
             }
-            sRunning.store(false);
-            // A level queued between the last exchange and the flag clear is picked up by the next
-            // call (it sees sPending >= 0 and starts a new worker).
         }).detach();
     }
 

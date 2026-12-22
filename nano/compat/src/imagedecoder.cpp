@@ -105,6 +105,8 @@ extern "C" {
 static constexpr int32_t kDataSpaceSrgb = (1 << 16) | (2 << 22) | (1 << 27);
 // The largest image decoded, in pixels (256 MiB of RGBA).
 static constexpr int64_t kMaxPixels = int64_t(1) << 26;
+// The largest file read by AImageDecoder_createFromFd.
+static constexpr size_t kMaxFileBytes = size_t(1) << 30;
 
 struct AImageDecoderHeaderInfo {
     int32_t width = 0;
@@ -2090,7 +2092,10 @@ extern "C" int AImageDecoder_createFromFd(int fd, AImageDecoder** outDecoder) {
     struct stat st;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
         const off_t here = lseek(fd, 0, SEEK_CUR);
-        if (here >= 0 && here < st.st_size) bytes.reserve(size_t(st.st_size - here));
+        if (here >= 0 && here < st.st_size) {
+            if (uint64_t(st.st_size - here) > kMaxFileBytes) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+            bytes.reserve(size_t(st.st_size - here));
+        }
     }
     uint8_t buf[65536];
     for (;;) {
@@ -2100,7 +2105,7 @@ extern "C" int AImageDecoder_createFromFd(int fd, AImageDecoder** outDecoder) {
             return ANDROID_IMAGE_DECODER_SEEK_ERROR;
         }
         if (n == 0) break;
-        if (bytes.size() + size_t(n) > (size_t(1) << 30)) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        if (bytes.size() + size_t(n) > kMaxFileBytes) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         bytes.insert(bytes.end(), buf, buf + n);
     }
     if (bytes.empty()) return ANDROID_IMAGE_DECODER_INCOMPLETE;

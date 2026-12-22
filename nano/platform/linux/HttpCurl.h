@@ -309,9 +309,7 @@ inline void logFailure(const std::string& log, const char* fn, const Request& re
     if (log.empty() || r.ok()) return;
     FILE* f = fopen(log.c_str(), "ae");
     if (f == nullptr) return;
-    const size_t s = req.url.find("://");
-    const size_t e = s == std::string::npos ? std::string::npos : req.url.find_first_of("/?#", s + 3);
-    const std::string host = e == std::string::npos ? req.url.substr(0, 64) : req.url.substr(0, e);
+    const std::string host = nanoseam::http::urlForLog(req.url);
     fprintf(f, "http: %s %s: %s (http %d, curl %d, %lld bytes)\n", fn, host.c_str(),
             nanoseam::http::statusName(r.status), r.httpCode, r.transportCode, static_cast<long long>(r.bytes));
     fclose(f);

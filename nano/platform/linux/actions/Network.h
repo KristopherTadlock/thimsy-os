@@ -165,11 +165,13 @@ bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, s
 // a netmask.
 int prefixOfNetmask(const std::string& mask);
 
-// The WifiConfig seam's Linux side: saves the settings for `ssid`, joins it as joinWifi does (force),
-// and runs the action script when it is connected. Blocks for the join's waits (about 25 s at most),
-// then the action script (30 s at most): call it from a worker thread.
-bool joinWithConfig(const std::string& ssid, int security, const std::string& key,
-                    const nanoseam::wificonfig::IpConfig& ip, Options options = Options());
+// The WifiConfig seam's Linux side, on the platform's own Network (what create() returned), so the
+// join holds its lock and wifiNetState reports the cause of a failure: saves the settings for `ssid`,
+// joins it as joinWifi does (force), and runs the action script when it is connected. Blocks for the
+// join's waits (about 25 s at most), then the action script (30 s at most): call it from a worker
+// thread. false for another Network.
+bool joinWithConfig(nanoplat::Network& net, const std::string& ssid, int security, const std::string& key,
+                    const nanoseam::wificonfig::IpConfig& ip);
 
 // One probe now, on the caller's thread (wifiLink runs it on its own): true when the answer passed.
 bool probeInternet(const Options& options);

@@ -215,13 +215,6 @@ int64_t fileSize(const std::string& path) {
     return stat(path.c_str(), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
 }
 
-// The scheme and host of a URL, for the log: a playlist URL the user typed may carry a token.
-std::string urlHost(const std::string& url) {
-    const size_t s = url.find("://");
-    const size_t e = s == std::string::npos ? std::string::npos : url.find_first_of("/?#", s + 3);
-    return e == std::string::npos ? url.substr(0, 64) : url.substr(0, e);
-}
-
 // Waits for a program that writes `path` itself (or `partPath` first, then renames it), reporting
 // the size of the file being written as progress, and stops it on a cancel or when that file
 // passes maxBytes. A stop removes the file being written: `path`, or only `partPath`. With
@@ -318,7 +311,7 @@ Response get(const Request& req, std::string* body, int64_t maxBytes, const Canc
     } else if (body) {
         body->swap(text);
     }
-    if (!r.ok()) ALOGW("http: get %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
+    if (!r.ok()) ALOGW("http: get %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
     return r;
 }
 
@@ -332,7 +325,7 @@ Response stream(const Request& req, const ChunkFn& onChunk, int64_t maxBytes, co
     if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
     pump(&c, onChunk, maxBytes, cancel, &r);
     if (!r.ok() && r.status != Status::Cancelled) {
-        ALOGW("http: stream %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
+        ALOGW("http: stream %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
     }
     return r;
 }
@@ -358,7 +351,7 @@ Response download(const Request& req, const std::string& path, const ProgressFn&
         if (!spawn(curlArgv(req, path), true, req.diagLog, &c)) return r;
         watchFile(&c, path, "", progress, cancel, maxBytes, &r);
     }
-    if (!r.ok()) ALOGW("http: download %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
+    if (!r.ok()) ALOGW("http: download %s: %s (rc %d)", urlForLog(req.url).c_str(), statusName(r.status), r.transportCode);
     return r;
 }
 

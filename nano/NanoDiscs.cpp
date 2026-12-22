@@ -29,6 +29,7 @@
 
 #include <map>
 
+#include "NanoAtomicFile.h"
 #include "NanoJson.h"
 
 namespace android {
@@ -601,16 +602,7 @@ bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int 
     readSmall(recordFile, kMaxSmallFile, &text);   // none yet, or unreadable: a new record
     const std::string next = withDisc(text, m3uPath, index, time < 0 ? (long long)::time(nullptr) : time, stateDisc,
                                    ldciTime);
-    const std::string tmp = recordFile + ".tmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return false;
-    const bool ok = write(fd, next.data(), next.size()) == (ssize_t)next.size() && fsync(fd) == 0;
-    close(fd);
-    if (!ok || rename(tmp.c_str(), recordFile.c_str()) != 0) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return true;
+    return android::atomicfile::writeFile(recordFile, next, 0600);
 }
 
 int preselect(int ldci, long long ldciTime, const Recorded& recorded, size_t discs) {

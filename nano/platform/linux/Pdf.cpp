@@ -51,6 +51,8 @@
 
 #include <log/log.h>
 
+#include "NanoJson.h"
+
 extern char** environ;
 
 namespace nanolinux {
@@ -84,7 +86,8 @@ bool parseSizeReply(const std::string& line, float* pw, float* ph) {
     float a = 0.0f, b = 0.0f;
     int used = 0;
     if (sscanf(line.c_str(), "ok %f %f%n", &a, &b, &used) != 2 || used != (int)line.size()) return false;
-    if (!std::isfinite(a) || !std::isfinite(b) || a > 1e6f || b > 1e6f) return false;
+    // On the bits (NanoJson.h): Nano is built with -ffast-math, which may drop a std::isfinite.
+    if (android::njson::nonFinite(a) || android::njson::nonFinite(b) || a > 1e6f || b > 1e6f) return false;
     *pw = a < 1.0f ? 1.0f : a;
     *ph = b < 1.0f ? 1.0f : b;
     return true;

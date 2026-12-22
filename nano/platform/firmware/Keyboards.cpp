@@ -56,7 +56,9 @@ bool select(const std::string& id) {
     std::string out = capture("ime enable " + q + " 2>&1; ime set " + q + " 2>&1", 1024);
     for (char& c : out) if (c == '\n') c = ' ';
     ALOGI("keyboard %s: %s", id.c_str(), out.c_str());
-    return out.find("Unknown input method") == std::string::npos;
+    // "cmd: Can't find service: input_method": asked before system_server had it, so not chosen.
+    return out.find("Unknown input method") == std::string::npos &&
+           out.find("Can't find service") == std::string::npos;
 }
 
 std::string currentLine() {

@@ -75,6 +75,9 @@ class UsbIo {
     // when unreadable) up at kDebugAddress with BusyBox udhcpd serving the one computer, or down
     // again. Idempotent. Each ip call is waited on for at most a second.
     virtual void debugLink(bool /*up*/) {}
+    // With an adopted connection: takes over the debug link a session before left up (its udhcpd, by
+    // the pid file), so it is not started twice and debugLink(false) ends it. Whether there was one.
+    virtual bool adoptDebugLink() { return false; }
     // /sys/class/udc/<udc>/state ("" when unreadable).
     virtual std::string udcState(const std::string& udc) = 0;
     // The text of the extcon state file that has a USB device-side line (extconCable), "" if none.

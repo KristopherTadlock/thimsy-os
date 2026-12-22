@@ -1,6 +1,6 @@
 # Subsystems
 
-The ~120 source files group into 15 subsystems. Each file has a single clear role.
+The source files group into 15 subsystems. Each file has a single clear role.
 Deep-dive docs for individual subsystems live under `docs/` and are linked as they land.
 
 ## Core menu + rendering infrastructure
