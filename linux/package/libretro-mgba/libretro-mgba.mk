@@ -14,6 +14,12 @@ LIBRETRO_MGBA_VERSION = 1cf9aba08f86ce07e855cb255bfc254c56e24cd8
 LIBRETRO_MGBA_SITE = $(call github,libretro,mgba,$(LIBRETRO_MGBA_VERSION))
 LIBRETRO_MGBA_LICENSE = MPL-2.0
 LIBRETRO_MGBA_LICENSE_FILES = LICENSE
-LIBRETRO_MGBA_MAKEFILE = Makefile.libretro
+# libretro's fork builds with CMake alone since August 2026: its
+# Makefile.libretro is gone. These are the options its own CI builds every core
+# with, Android's too (.gitlab-ci.yml's CORE_ARGS): the library's sources
+# without the desktop programs and their dependencies, and the libretro core.
+LIBRETRO_MGBA_CONF_OPTS = \
+	-DLIBMGBA_ONLY=ON \
+	-DBUILD_LIBRETRO=ON
 
-$(eval $(libretro-core-package))
+$(eval $(libretro-cmake-core-package))
