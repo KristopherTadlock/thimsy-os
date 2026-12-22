@@ -6879,7 +6879,7 @@ private:
     // ---- Internet Connection Settings wizard (NanoMenuPS3Menu.cpp) -------------
     // 1:1 port of the web NETCONF wireless flow with a real cmd-wifi backend:
     // intro -> method -> connection -> WLAN scan/AP list -> security/key (OSK) ->
-    // IP/DNS/MTU/proxy/UPnP (Custom) -> review -> save (connect) -> test. Rendered
+    // IP/DNS/MTU/proxy (Custom) -> review -> save (connect) -> test. Rendered
     // with the same chrome as the fullscreen dialogs + a horizontal slide.
     bool   mPs3WizActive = false;
     int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
@@ -6899,17 +6899,18 @@ private:
     std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
     // Collected values (mirror web wizState.values):
     std::string mPs3WizSsid;              // chosen SSID
+    std::string mPs3WizApName;            // the scan list's network under the cursor, and its row
+    int    mPs3WizApRow = -1;
+    void   wizApFollow();                 // a new scan result: the cursor stays on that network
     int    mPs3WizSecTok = 0;             // cmd-wifi security token: 0 open,1 wep,2 wpa2,3 wpa3,4 owe
     std::string mPs3WizSecLabel;          // display security label
     std::string mPs3WizKey;               // WEP/WPA passphrase
     bool   mPs3WizChangePwOnly = false;   // saved-net "Change Password": key -> WS_SAVE (skip IP/advanced walk)
     std::string mPs3WizMethod, mPs3WizConn, mPs3WizWlanMode;
-    std::string mPs3WizIpMode, mPs3WizDnsMode, mPs3WizMtuMode, mPs3WizProxyMode, mPs3WizUpnp;
+    std::string mPs3WizIpMode, mPs3WizDnsMode, mPs3WizMtuMode, mPs3WizProxyMode;
     std::string mPs3WizIpAddr, mPs3WizSubnet, mPs3WizRouter, mPs3WizPdns, mPs3WizSdns;
     std::string mPs3WizMtu, mPs3WizProxyAddr, mPs3WizProxyPort;
     std::string mPs3WizOpmode, mPs3WizSpeedDuplex;          // wired op-mode + speed/duplex
-    std::string mPs3WizPppoeUser, mPs3WizPppoePass;         // PPPoE
-    std::string mPs3WizDhcpHost;                            // DHCP host name
     std::string mPs3WizEapUser, mPs3WizEapPass;             // EAP authentication
     int mPs3WizPendingTextField = -1;   // text-field OSK to open from the render loop
                                         // (deferred so chained text fields don't open

@@ -16891,14 +16891,10 @@ enum WizScr {
     WS_EASY_WIRED_CHECK,                                  // Easy + Wired
     WS_WIRED_OPMODE, WS_WIRED_SPEED,                      // Custom + Wired
     WS_IP, WS_IP_ADDR, WS_IP_SUBNET, WS_IP_ROUTER, WS_IP_PDNS, WS_IP_SDNS,
-    WS_PPPOE_USER, WS_PPPOE_PASS,
-    WS_DHCP_HOST, WS_DHCP_HOST_ENTRY,
     WS_DNS, WS_DNS_PDNS, WS_DNS_SDNS,
     WS_MTU_Q, WS_MTU,
     WS_PROXY_Q, WS_PROXY_ADDR, WS_PROXY_PORT,
-    WS_UPNP,
-    WS_WLAN, WS_WLAN_AUTO, WS_AOSS_PROMPT, WS_AOSS_WAIT,
-    WS_RAKU1, WS_RAKU2, WS_RAKU3, WS_AOSS_DONE,
+    WS_WLAN,
     WS_SCANNING, WS_APLIST, WS_MANAGE, WS_SSID, WS_SECURITY,
     WS_WEP_KEY, WS_WPA_KEY,
     WS_EAP_AUTH, WS_EAP_USER, WS_EAP_PASS,
@@ -16985,8 +16981,7 @@ enum WizKind { WK_INFO, WK_CHOOSER, WK_CONFIRM, WK_SCANLIST, WK_PROGRESS,
                WK_TEXT, WK_REVIEW, WK_RESULT, WK_TEST };
 enum WizField { WF_SSID = 0, WF_WEP_KEY, WF_WPA_KEY, WF_IP_ADDR, WF_IP_SUBNET,
                 WF_IP_ROUTER, WF_IP_PDNS, WF_IP_SDNS, WF_DNS_PDNS, WF_DNS_SDNS,
-                WF_MTU, WF_PROXY_ADDR, WF_PROXY_PORT, WF_PPPOE_USER, WF_PPPOE_PASS,
-                WF_DHCP_HOST, WF_EAP_USER, WF_EAP_PASS,
+                WF_MTU, WF_PROXY_ADDR, WF_PROXY_PORT, WF_EAP_USER, WF_EAP_PASS,
                 WF_DT_DATE, WF_DT_TIME, WF_BT_PIN, WF_BT_PASSKEY, WF_BT_PIN16 };
 struct WizDesc {
     int kind = WK_INFO;
@@ -17004,19 +16999,28 @@ static const char* const WIZ_SEC_OPTS[] = {
     "None", "WEP", "WPA-PSK (TKIP)", "WPA-PSK (AES)",
     "WPA2-PSK (TKIP)", "WPA2-PSK (AES)", "WPA-PSK / WPA2-PSK",
     "EAP Authentication", nullptr };
+// Set via Internet's run: each has a number, and the page waits until its own has ended. How that
+// one went is sClockNetOk.
+static std::atomic<unsigned> sClockNetRun{0}, sClockNetEnded{0};
+static std::atomic<bool> sClockNetOk{false};
+// Receive Registration Request: the system could not be made discoverable.
+static std::atomic<bool> sBtReceiveFailed{false};
 static void wizDesc(int id, WizDesc& d) {
     d = WizDesc{};
     switch (id) {
     case WS_INTRO: d.kind = WK_INFO;
-        d.body = "Adjust settings for connection to the Internet.\nIf making a wired connection, you must have an Ethernet cable connected."; break;
+        d.body = nanoseam::wirednet::automatic()
+            ? "Adjust settings for connection to the Internet.\nIf making a wired connection, you must have an Ethernet cable connected."
+            : "Adjust settings for connection to the Internet."; break;
     case WS_METHOD: d.kind = WK_CHOOSER; d.body = "Select a setting method.";
         d.opts[0] = "Easy"; d.opts[1] = "Custom"; break;
     case WS_CONN: d.kind = WK_CHOOSER; d.body = "Select a connection method.";
         d.opts[0] = "Wireless"; d.opts[1] = "Wired Connection"; break;
 
-    // ---- Wired connection (Easy: auto-detect; Custom: pick op-mode) ----
+    // ---- Wired connection: the platform sets the adapter up by itself (WiredNet), so there is nothing
+    // to enter or save, only to test. ----
     case WS_EASY_WIRED_CHECK: d.kind = WK_PROGRESS;
-        d.body = "Checking network configuration...\nPlease wait."; d.autoMs = 2600; d.autoNext = WS_EASY_ADV; break;
+        d.body = "Checking network configuration...\nPlease wait."; d.autoMs = 2600; d.autoNext = WS_TEST_CONFIRM; break;
     case WS_WIRED_OPMODE: d.kind = WK_CHOOSER;
         d.body = "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.";
         d.opts[0] = "Auto-Detect"; d.opts[1] = "Speed and Duplex"; break;
@@ -17028,22 +17032,12 @@ static void wizDesc(int id, WizDesc& d) {
 
     // ---- IP Address Setting ----
     case WS_IP: d.kind = WK_CHOOSER; d.body = "IP Address Setting";
-        d.opts[0] = "Automatic"; d.opts[1] = "Manual"; d.opts[2] = "PPPoE"; break;
+        d.opts[0] = "Automatic"; d.opts[1] = "Manual"; break;
     case WS_IP_ADDR:   d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "IP Address";     d.field = WF_IP_ADDR;   break;
     case WS_IP_SUBNET: d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Subnet Mask";    d.field = WF_IP_SUBNET; break;
     case WS_IP_ROUTER: d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Default Router"; d.field = WF_IP_ROUTER; break;
     case WS_IP_PDNS:   d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Primary DNS";    d.field = WF_IP_PDNS;   break;
     case WS_IP_SDNS:   d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Secondary DNS";  d.field = WF_IP_SDNS;   break;
-
-    // ---- PPPoE ----
-    case WS_PPPOE_USER: d.kind = WK_TEXT; d.title = "PPPoE"; d.label = "PPPoE User Name"; d.field = WF_PPPOE_USER; break;
-    case WS_PPPOE_PASS: d.kind = WK_TEXT; d.title = "PPPoE"; d.label = "PPPoE Password";  d.field = WF_PPPOE_PASS; d.mask = true; break;
-
-    // ---- DHCP host name (Automatic IP) ----
-    case WS_DHCP_HOST: d.kind = WK_CHOOSER;
-        d.body = "Set the DHCP host name.\nIn most cases this setting does not need to be changed.";
-        d.opts[0] = "Do Not Set"; d.opts[1] = "Set"; break;
-    case WS_DHCP_HOST_ENTRY: d.kind = WK_TEXT; d.title = "DHCP Host Name"; d.label = "DHCP Host Name"; d.field = WF_DHCP_HOST; break;
 
     // ---- DNS ----
     case WS_DNS: d.kind = WK_CHOOSER; d.body = "DNS Setting\nIn most cases, select [Automatic].";
@@ -17051,32 +17045,16 @@ static void wizDesc(int id, WizDesc& d) {
     case WS_DNS_PDNS: d.kind = WK_TEXT; d.title = "DNS Setting"; d.label = "Primary DNS";   d.field = WF_DNS_PDNS; break;
     case WS_DNS_SDNS: d.kind = WK_TEXT; d.title = "DNS Setting"; d.label = "Secondary DNS"; d.field = WF_DNS_SDNS; break;
 
-    // ---- MTU / Proxy / UPnP ----
+    // ---- MTU / Proxy ----
     case WS_MTU_Q: d.kind = WK_CHOOSER; d.body = "MTU"; d.opts[0] = "Automatic"; d.opts[1] = "Manual"; break;
     case WS_MTU: d.kind = WK_TEXT; d.title = "MTU"; d.label = "MTU"; d.field = WF_MTU; break;
     case WS_PROXY_Q: d.kind = WK_CHOOSER; d.body = "Proxy Server"; d.opts[0] = "Do Not Use"; d.opts[1] = "Use"; break;
     case WS_PROXY_ADDR: d.kind = WK_TEXT; d.title = "Proxy Server"; d.label = "Address";     d.field = WF_PROXY_ADDR; break;
     case WS_PROXY_PORT: d.kind = WK_TEXT; d.title = "Proxy Server"; d.label = "Port Number"; d.field = WF_PROXY_PORT; break;
-    case WS_UPNP: d.kind = WK_CHOOSER; d.body = "UPnP"; d.opts[0] = "Enable"; d.opts[1] = "Disable"; break;
 
     // ---- WLAN ----
     case WS_WLAN: d.kind = WK_CHOOSER; d.title = "WLAN Settings"; d.body = "WLAN Settings";
-        d.opts[0] = "Scan"; d.opts[1] = "Enter Manually"; d.opts[2] = "Automatic"; break;
-    case WS_WLAN_AUTO: d.kind = WK_CHOOSER; d.title = "WLAN Settings";
-        d.body = "Automatic setup by access point type.";
-        d.opts[0] = "AOSS"; d.opts[1] = "Rakuraku WLAN Start"; break;
-    case WS_AOSS_PROMPT: d.kind = WK_INFO; d.title = "AOSS";
-        d.body = "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled."; break;
-    case WS_AOSS_WAIT: d.kind = WK_PROGRESS; d.title = "AOSS";
-        d.body = "It will take about 10 seconds for the access point to be ready.\nPlease wait..."; d.autoMs = 4200; d.autoNext = WS_AOSS_DONE; break;
-    case WS_RAKU1: d.kind = WK_PROGRESS; d.title = "Rakuraku WLAN Start";
-        d.body = "Preparing...\nPlease wait."; d.autoMs = 1800; d.autoNext = WS_RAKU2; break;
-    case WS_RAKU2: d.kind = WK_INFO; d.title = "Rakuraku WLAN Start";
-        d.body = "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled."; break;
-    case WS_RAKU3: d.kind = WK_INFO; d.title = "Rakuraku WLAN Start";
-        d.body = "Press the \"Rakuraku Start Button\" again. Press and hold until the \"POWER\" LED turns [Orange].\nIf you don't press the button within 30 seconds, the operation will be canceled."; break;
-    case WS_AOSS_DONE: d.kind = WK_RESULT; d.title = "WLAN Settings";
-        d.body = "Save completed.\nIt may take 1 minute or longer to restart the access point."; break;
+        d.opts[0] = "Scan"; d.opts[1] = "Enter Manually"; break;
 
     case WS_SCANNING: d.kind = WK_PROGRESS; d.title = "WLAN Settings";
         d.body = "Scanning...\nPlease wait."; d.autoMs = 2500; d.autoNext = WS_APLIST; break;
@@ -17110,7 +17088,8 @@ static void wizDesc(int id, WizDesc& d) {
         d.body = "Obtaining the date and time via the Internet...";
         d.autoMs = 2600; d.autoNext = WS_DT_SVI_DONE; break;
     case WS_DT_SVI_DONE: d.kind = WK_RESULT; d.title = "Set via Internet";
-        d.body = "The date and time have been set."; break;
+        d.body = sClockNetOk.load() ? "The date and time have been set."
+                                    : "The date and time could not be set.\nCheck the Internet connection and try again."; break;
     // Date and Time: Set Manually (date entry -> time entry -> result). Web sm_date/sm_time/sm_done.
     case WS_DT_SM_DATE: d.kind = WK_TEXT; d.title = "Set Manually";
         d.label = "Date (YYYY/MM/DD)"; d.field = WF_DT_DATE; break;
@@ -17155,7 +17134,8 @@ static void wizDesc(int id, WizDesc& d) {
         d.body = "Press the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes."; break;
     // ---- Accessory: receive an inbound registration request ----
     case WS_BT_INBOUND_WAIT: d.kind = WK_PROGRESS; d.title = "Receive Registration Request";
-        d.body = "Your system is now discoverable.\nRegister this system from the other Bluetooth® device.\n\nWaiting..."; break;  // advances when a request arrives
+        d.body = sBtReceiveFailed.load() ? "Your system could not be made discoverable.\nGo back and try again." :
+                 "Your system is now discoverable.\nRegister this system from the other Bluetooth® device.\n\nWaiting..."; break;  // advances when a request arrives
     case WS_BT_INBOUND_CONFIRM: d.kind = WK_CONFIRM; d.title = "Receive Registration Request"; break;  // dynamic body in render
     case WS_BT_INBOUND_PAIRING: d.kind = WK_PROGRESS; d.title = "Receive Registration Request";
         d.body = "Registering...\nPlease wait."; d.autoNext = WS_BT_REGISTER_DONE; break;
@@ -17184,11 +17164,10 @@ void NanoMenu::startNetWizard() {
     mPs3WizConn = mPs3WizWlanMode = "";
     mPs3WizMethod = "Easy";   // Easy/Custom chooser removed: the whole flow takes the Easy path
     mPs3WizIpMode = "Automatic"; mPs3WizDnsMode = "Automatic"; mPs3WizMtuMode = "Automatic";
-    mPs3WizProxyMode = "Do Not Use"; mPs3WizUpnp = "Enable";
+    mPs3WizProxyMode = "Do Not Use";
     mPs3WizIpAddr = mPs3WizSubnet = mPs3WizRouter = mPs3WizPdns = mPs3WizSdns = "";
     mPs3WizMtu = mPs3WizProxyAddr = mPs3WizProxyPort = "";
     mPs3WizOpmode = mPs3WizSpeedDuplex = "";
-    mPs3WizPppoeUser = mPs3WizPppoePass = mPs3WizDhcpHost = "";
     mPs3WizEapUser = mPs3WizEapPass = "";
     mPs3WizAnim = 0.0f;
     mPs3WizPendingTextField = -1;
@@ -17331,7 +17310,8 @@ void NanoMenu::btWizStartReceive() {
     property_set("sys.gammaos.bt.inbound_open", "1");
     // Discoverable for 120 s (platform/seams/BtPairing.h: the firmware runs gammaos-net bt
     // discoverable 120 as before; Linux asks bluetoothctl, CU-MENU-A-4).
-    std::thread([]() { nanoseam::btpair::setDiscoverable(120); }).detach();
+    sBtReceiveFailed = false;
+    std::thread([]() { if (!nanoseam::btpair::setDiscoverable(120)) sBtReceiveFailed = true; }).detach();
 }
 
 void NanoMenu::btWizStopReceive() {
@@ -17492,7 +17472,8 @@ void NanoMenu::wizEnter(int id, int dir) {
         btWizInboundAcceptAsync(mBtWizSelAddr, mBtWizInVariant);
     }
     // Date and Time: Set via Internet -> enable Android automatic time + time zone
-    // (NTP) and nudge a refresh on a background thread (the 2.6s dwell is real work).
+    // (NTP) and set the clock on a background thread. The page shows for 2.6 s at least, and until
+    // the clock was set or could not be (8 s on Android, 15 s on Linux at most).
     if (id == WS_DT_SVI_PROGRESS) {
         // Daylight Saving Off left a fixed Etc/GMT zone, which nothing here replaces (no telephony
         // or location zone provider): go back to the real zone.
@@ -17503,9 +17484,13 @@ void NanoMenu::wizEnter(int id, int dir) {
         if (!strncmp(tz, "Etc/", 4) && ol[0] && tzStandardOffset(ol) != INT32_MAX) olson = ol;
         // The automatic zone back on and the clock set from the network (platform/seams/Clock.h:
         // the firmware's commands as before; Linux: network time on and the session's sync-time).
-        std::thread([olson]{
+        const unsigned run = ++sClockNetRun;
+        std::thread([olson, run]{
             nanoseam::sysclock::setAutoTimeZone(olson);
-            setClockFromInternet();
+            const bool ok = setClockFromInternet();
+            if (sClockNetRun.load() != run) return;   // opened again since: that run answers
+            sClockNetOk = ok;
+            sClockNetEnded = run;
         }).detach();
         // auto_time_zone is now on; the Olson tz captures DST automatically and the
         // "Daylight Saving" row reflects it live (drawPs3Clock -> mPs3DstNow).
@@ -17543,8 +17528,6 @@ void NanoMenu::wizOpenTextField(int field) {
     case WF_IP_SDNS: cur = &mPs3WizSdns; break;       case WF_DNS_PDNS: cur = &mPs3WizPdns; break;
     case WF_DNS_SDNS: cur = &mPs3WizSdns; break;      case WF_MTU: cur = &mPs3WizMtu; break;
     case WF_PROXY_ADDR: cur = &mPs3WizProxyAddr; break; case WF_PROXY_PORT: cur = &mPs3WizProxyPort; break;
-    case WF_PPPOE_USER: cur = &mPs3WizPppoeUser; break; case WF_PPPOE_PASS: cur = &mPs3WizPppoePass; break;
-    case WF_DHCP_HOST: cur = &mPs3WizDhcpHost; break;
     case WF_EAP_USER: cur = &mPs3WizEapUser; break;   case WF_EAP_PASS: cur = &mPs3WizEapPass; break;
     case WF_DT_DATE: cur = &mPs3DtDate; break;        case WF_DT_TIME: cur = &mPs3DtTime; break;
     case WF_BT_PIN: case WF_BT_PASSKEY: case WF_BT_PIN16: cur = &mBtWizPin; break;
@@ -17560,8 +17543,6 @@ void NanoMenu::wizOpenTextField(int field) {
         case WF_IP_SDNS: mPs3WizSdns = val; break;       case WF_DNS_PDNS: mPs3WizPdns = val; break;
         case WF_DNS_SDNS: mPs3WizSdns = val; break;      case WF_MTU: mPs3WizMtu = val; break;
         case WF_PROXY_ADDR: mPs3WizProxyAddr = val; break; case WF_PROXY_PORT: mPs3WizProxyPort = val; break;
-        case WF_PPPOE_USER: mPs3WizPppoeUser = val; break; case WF_PPPOE_PASS: mPs3WizPppoePass = val; break;
-        case WF_DHCP_HOST: mPs3WizDhcpHost = val; break;
         case WF_EAP_USER: mPs3WizEapUser = val; break;   case WF_EAP_PASS: mPs3WizEapPass = val; break;
         case WF_DT_DATE: mPs3DtDate = val; break;        case WF_DT_TIME: mPs3DtTime = val; break;
         case WF_BT_PIN: mBtWizPin = val.empty() ? "0000" : val; break;   // default PIN 0000
@@ -17621,7 +17602,7 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
         int Y = 0, Mo = 0, D = 0;
         if (!(val.size() == 10 && val[4] == '/' && val[7] == '/' &&
               sscanf(val.c_str(), "%d/%d/%d", &Y, &Mo, &D) == 3 &&
-              Y >= 1970 && Y <= 2099 && Mo >= 1 && Mo <= 12))
+              Y >= 2000 && Y <= 2099 && Mo >= 1 && Mo <= 12))
             return trDyn("Enter a valid date (YYYY/MM/DD)");
         static const int dim[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
         int maxd = dim[Mo - 1];
@@ -17669,7 +17650,7 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
         for (char c : val) if (c < '0' || c > '9') return trDyn("PIN must be digits only");
         return "";
     }
-    default: return "";   // SSID, keys, proxy host, EAP, PPPoE, DHCP host: free text
+    default: return "";   // SSID, keys, proxy host, EAP: free text
     }
 }
 
@@ -17794,6 +17775,7 @@ void NanoMenu::wizConfirm() {
         return;
     }
     if (mPs3WizId == WS_APLIST) {             // pick the selected real access point
+        wizApFollow();
         std::vector<WifiNetEntry> aps;
         { std::lock_guard<std::mutex> lk(mWifiListMutex);
           for (auto& e : mWifiEntries) if (e.bssid != "__TOGGLE__") aps.push_back(e); }
@@ -17925,7 +17907,9 @@ void NanoMenu::wizNav(int dir, bool /*horizontal*/) {
 int NanoMenu::wizNextScreen(int id, int sel) {
     auto afterAuth = [&]() { return (mPs3WizMethod == "Easy") ? WS_EASY_ADV : WS_IP; };
     switch (id) {
-    case WS_INTRO: return WS_CONN;   // Easy/Custom step removed: default is Easy (set in startNetWizard)
+    case WS_INTRO:
+        if (!nanoseam::wirednet::automatic()) { mPs3WizConn = "Wireless"; return WS_WLAN; }   // the only one
+        return WS_CONN;   // Easy/Custom step removed: default is Easy (set in startNetWizard)
     case WS_METHOD: mPs3WizMethod = sel ? "Custom" : "Easy"; return WS_CONN;  // dead: WS_METHOD no longer in the flow
     case WS_CONN:
         mPs3WizConn = sel ? "Wired Connection" : "Wireless";
@@ -17946,19 +17930,13 @@ int NanoMenu::wizNextScreen(int id, int sel) {
 
     // ---- IP ----
     case WS_IP:
-        mPs3WizIpMode = (sel == 1) ? "Manual" : (sel == 2) ? "PPPoE" : "Automatic";
-        if (sel == 1) return WS_IP_ADDR;        // Manual
-        if (sel == 2) return WS_PPPOE_USER;     // PPPoE
-        return WS_DHCP_HOST;                    // Automatic -> DHCP host name
+        mPs3WizIpMode = (sel == 1) ? "Manual" : "Automatic";
+        return (sel == 1) ? WS_IP_ADDR : WS_DNS;
     case WS_IP_ADDR: return WS_IP_SUBNET;   case WS_IP_SUBNET: return WS_IP_ROUTER;
     case WS_IP_ROUTER: return WS_IP_PDNS;   case WS_IP_PDNS: return WS_IP_SDNS;
     case WS_IP_SDNS: return WS_MTU_Q;
-    case WS_PPPOE_USER: return WS_PPPOE_PASS;
-    case WS_PPPOE_PASS: return WS_DNS;
-    case WS_DHCP_HOST: return sel ? WS_DHCP_HOST_ENTRY : WS_DNS;   // Set -> entry
-    case WS_DHCP_HOST_ENTRY: return WS_DNS;
 
-    // ---- DNS / MTU / Proxy / UPnP ----
+    // ---- DNS / MTU / Proxy ----
     case WS_DNS: mPs3WizDnsMode = sel ? "Manual" : "Automatic";
         return sel ? WS_DNS_PDNS : WS_MTU_Q;
     case WS_DNS_PDNS: return WS_DNS_SDNS;   case WS_DNS_SDNS: return WS_MTU_Q;
@@ -17966,20 +17944,13 @@ int NanoMenu::wizNextScreen(int id, int sel) {
         return sel ? WS_MTU : WS_PROXY_Q;
     case WS_MTU: return WS_PROXY_Q;
     case WS_PROXY_Q: mPs3WizProxyMode = sel ? "Use" : "Do Not Use";
-        return sel ? WS_PROXY_ADDR : WS_UPNP;
-    case WS_PROXY_ADDR: return WS_PROXY_PORT;   case WS_PROXY_PORT: return WS_UPNP;
-    case WS_UPNP: mPs3WizUpnp = sel ? "Disable" : "Enable"; return WS_REVIEW;
+        return sel ? WS_PROXY_ADDR : WS_REVIEW;
+    case WS_PROXY_ADDR: return WS_PROXY_PORT;   case WS_PROXY_PORT: return WS_REVIEW;
 
     // ---- WLAN ----
-    case WS_WLAN: mPs3WizWlanMode = (sel == 1) ? "Manual" : (sel == 2) ? "Automatic" : "Scan";
+    case WS_WLAN: mPs3WizWlanMode = (sel == 1) ? "Manual" : "Scan";
         if (sel == 1) return WS_SSID;           // Enter Manually
-        if (sel == 2) return WS_WLAN_AUTO;      // Automatic (AOSS / Rakuraku)
         return WS_SCANNING;                     // Scan
-    case WS_WLAN_AUTO: return sel ? WS_RAKU1 : WS_AOSS_PROMPT;
-    case WS_AOSS_PROMPT: return WS_AOSS_WAIT;
-    case WS_RAKU2: return WS_RAKU3;
-    case WS_RAKU3: return WS_AOSS_DONE;
-    case WS_AOSS_DONE: return WS_TEST_CONFIRM;
     case WS_SSID: return WS_SECURITY;
     case WS_SECURITY: {
         const char* lab = (sel >= 0 && sel < 8 && WIZ_SEC_OPTS[sel]) ? WIZ_SEC_OPTS[sel] : "None";
@@ -18055,8 +18026,9 @@ void NanoMenu::renderNetWizard() {
         mPs3WizScreenStart = mEffectTime;   // the dwell starts with the work
     }
     // Auto-advance for the timed progress screens (scan / wired check).
-    if (d.kind == WK_PROGRESS && d.autoMs > 0 &&
-        (mEffectTime - mPs3WizScreenStart) * 1000.0f >= (float)d.autoMs) {
+    float shownFor = mEffectTime - mPs3WizScreenStart; if (shownFor < 0.0f) shownFor += 500.0f;   // it wraps
+    if (d.kind == WK_PROGRESS && d.autoMs > 0 && shownFor * 1000.0f >= (float)d.autoMs &&
+        !(mPs3WizId == WS_DT_SVI_PROGRESS && sClockNetEnded.load() != sClockNetRun.load())) {   // still asking
         mPs3WizStack.push_back(mPs3WizId);
         wizEnter(d.autoNext, 1);
         wizDesc(mPs3WizId, d);
@@ -18073,6 +18045,8 @@ void NanoMenu::renderNetWizard() {
             wizDesc(mPs3WizId, d);
         }
     }
+    if (mPs3WizId == WS_APLIST) wizApFollow();
+    else mPs3WizApRow = -1;
     // Pairing asks the user something (gammaos-net bt pair --ask): a PIN, the pass key the device
     // shows, or whether the codes match.
     // The request ("<seq>\t<variant>\t<key>") stays published until it is answered or gone.
@@ -18559,7 +18533,6 @@ void NanoMenu::renderNetWizard() {
         rows.push_back({"Secondary DNS", mPs3WizSdns.empty() ? "Automatic" : mPs3WizSdns});
         rows.push_back({"MTU", mPs3WizMtuMode == "Manual" ? (mPs3WizMtu.empty() ? "-" : mPs3WizMtu) : "Automatic"});
         rows.push_back({"Proxy Server", mPs3WizProxyMode.empty() ? "Do Not Use" : mPs3WizProxyMode});
-        rows.push_back({"UPnP", mPs3WizUpnp.empty() ? "Enable" : mPs3WizUpnp});
         float fs = FS(23.0f);
         float availV = innerBot - (innerTop + 90.0f) - 30.0f;
         float lhV = fminf(44.0f, availV / (float)rows.size());
@@ -18638,6 +18611,25 @@ void NanoMenu::wizTouchList(const TouchRect& area, float left, float width, floa
         return true;
     });
     for (int i = first; i <= last; i++) wizTouchRow({left, top + pitch * (float)(i - first), width, pitch}, i);
+}
+
+void NanoMenu::wizApFollow() {
+    std::lock_guard<std::mutex> lk(mWifiListMutex);
+    int row = 0, found = -1;
+    const std::string* atSel = nullptr;
+    for (const auto& e : mWifiEntries) {
+        if (e.bssid == "__TOGGLE__") continue;
+        if (row == mPs3WizSel) atSel = &e.ssid;
+        if (found < 0 && !mPs3WizApName.empty() && e.ssid == mPs3WizApName) found = row;
+        row++;
+    }
+    // The cursor has not moved since the last look, but its row holds another network: follow it.
+    if (mPs3WizSel == mPs3WizApRow && found >= 0 && !(atSel && *atSel == mPs3WizApName)) {
+        mPs3WizSel = mPs3WizApRow = found;
+        return;
+    }
+    mPs3WizApRow = mPs3WizSel;
+    mPs3WizApName = atSel ? *atSel : std::string();
 }
 
 void NanoMenu::wizTouchRow(const TouchRect& r, int idx) {
@@ -19038,7 +19030,6 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
         rows.push_back({"Secondary DNS", mPs3WizSdns.empty() ? "Automatic" : mPs3WizSdns});
         rows.push_back({"MTU", mPs3WizMtuMode == "Manual" ? (mPs3WizMtu.empty() ? "-" : mPs3WizMtu) : "Automatic"});
         rows.push_back({"Proxy Server", mPs3WizProxyMode.empty() ? "Do Not Use" : mPs3WizProxyMode});
-        rows.push_back({"UPnP", mPs3WizUpnp.empty() ? "Enable" : mPs3WizUpnp});
         float availDS = (LIST_BOT - 34.0f);
         float lineDs = fminf(20.0f, availDS / (float)rows.size());
         float ty = 34.0f;
@@ -19527,7 +19518,6 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
         rows.push_back({"Secondary DNS", mPs3WizSdns.empty() ? "Automatic" : mPs3WizSdns});
         rows.push_back({"MTU", mPs3WizMtuMode == "Manual" ? (mPs3WizMtu.empty() ? "-" : mPs3WizMtu) : "Automatic"});
         rows.push_back({"Proxy Server", mPs3WizProxyMode.empty() ? "Do Not Use" : mPs3WizProxyMode});
-        rows.push_back({"UPnP", mPs3WizUpnp.empty() ? "Enable" : mPs3WizUpnp});
         float availH = g.bodyBot - g.bodyTop, lineH = fminf(rowH * 0.9f, availH / (float)rows.size()), ty = g.bodyTop + lineH * 0.5f;
         for (auto& kv : rows) { tLeft(kv.k.c_str(), rx + pad + g.btnMg, ty, fsHint, 0.60f, 0.60f, 0.64f); tRight(kv.v.c_str(), rx + rw - pad, ty, fsHint, 0.95f, 0.95f, 0.95f); ty += lineH; }
     }
