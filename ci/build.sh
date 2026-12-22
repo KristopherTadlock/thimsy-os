@@ -33,4 +33,5 @@ if [ -x "$THIMSY_BUILD_DIR/output-$T/per-package/yabasanshiro2/target/usr/bin/ya
   stage legal-info-clean legal-info-prepare seedlessds-legal-info yabasanshiro2-legal-info
   bash ci/check-legal.sh "$T" || bad=1
 fi
+grep -q "yabasanshiro2-legal-info" ci/stages && { bash ci/check-legal.sh "$T" yabasanshiro2 || bad=1; }
 exit $bad
