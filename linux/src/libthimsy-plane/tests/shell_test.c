@@ -4042,7 +4042,7 @@ static void scenario_turn_fd_bfi(void) {
     unsetenv("THIMSY_OVERLAY_SOCK");
     dev_arc_turns();
     fk_crtc_refresh_mhz(CRTC, 120000);
-    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    CHECK(vk_open(&v, 10, FK_AFBC_MOD) == 1 && vk_test(&v, 0) == 0 && vk_first(&v) == 0, "started:\n%s", fk_log());
     fk_crtc_refresh_mhz(CRTC, 120000);
     memset(&b, 0, sizeof(b));
     s_bfi = &b;

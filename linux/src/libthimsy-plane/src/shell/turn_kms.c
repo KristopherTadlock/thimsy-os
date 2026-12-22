@@ -122,6 +122,7 @@ static struct {
     uint32_t seen_w;         /* the width of the mode the program was last shown */
     prog_state prog;
     uint32_t turned_plane;   /* the plane that holds a rotation of the hook's, 0 for none */
+    int copying;             /* the last frame shown was a turned copy */
     int shows;               /* a frame of the program's went through here */
     /* The last answer, for one kind of buffer. */
     int decided;
@@ -154,8 +155,8 @@ static int launch_deg(void) {
 
 static int total_deg(void) { return (launch_deg() + s_delta) % 360; }
 
-/* Something to turn, or a turn of the hook's still on a plane. */
-static int busy(void) { return launch_deg() != 0 || s_delta != 0 || T.turned_plane != 0; }
+/* Something to turn, or a turn of the hook's still on screen. */
+static int busy(void) { return launch_deg() != 0 || s_delta != 0 || T.turned_plane != 0 || T.copying; }
 
 static void forget_planes(void) {
     int i;
@@ -606,6 +607,7 @@ static drmModeAtomicReqPtr build(drmModeAtomicReqPtr base, const prog_state* now
     if (!bad && show != prog) {
         bad |= add(req, prog->t.id, prog->p.fb_id, 0);
         bad |= add(req, prog->t.id, prog->p.crtc_id, 0);
+        bad |= tp_menu_keep_plane_locked(req, prog->t.id); /* the program names it with every frame */
         if (v->fence_fd >= 0) {
             bad |= add_opt(req, prog->t.id, prog->in_fence, (uint64_t)-1);
             bad |= add_opt(req, show->t.id, show->in_fence, (uint64_t)(int64_t)v->fence_fd);
@@ -638,7 +640,7 @@ static drmModeAtomicReqPtr build(drmModeAtomicReqPtr base, const prog_state* now
 static int retry_later(int r) { return r == -EBUSY || r == -EINTR; }
 
 /* Refused for what the plane was asked, not for who asks (a revoked lease, no master, a bad descriptor). */
-int tp_turn_refusal(int r) {
+static int tp_turn_refusal(int r) {
     return r != 0 && !retry_later(r) && r != -EACCES && r != -EPERM && r != -ENOENT && r != -ENODEV && r != -EBADF;
 }
 
@@ -892,6 +894,10 @@ int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v,
         m->s_rewrite = tp_g.rect_rewrite;
         memcpy(m->s_rect, tp_g.rect_out, sizeof(m->s_rect));
         m->s_plane = T.prog.plane;
+        m->s_rect_plane = tp_g.plane_rect_plane;
+        m->s_rect_mask = tp_g.plane_rect_mask;
+        memcpy(m->s_rect_props, tp_g.plane_rect_props, sizeof(m->s_rect_props));
+        memcpy(m->s_plane_rect, tp_g.plane_rect, sizeof(m->s_plane_rect));
     }
     tp_g.turn_own = 1;
     tp_g.turn_must = m->path == PATH_COPY;
@@ -900,6 +906,8 @@ int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v,
     tp_g.panel_rotation = m->path == PATH_COPY ? launch_deg() : cw;
     tp_g.turn_fence = m->path == PATH_COPY ? v->fence_fd : -1;
     T.prog.plane = now.plane; /* tp_turn_copy_mods_locked's */
+    rect_ids(show, ids);
+    for (i = 0; i < 8; i++) tp_shade_note_rect_locked(show->t.id, i, ids[i], rect[i]);
     if (m->path == PATH_COPY && test) {
         /* The answer for a buffer the copy will show: the copy's own, tested on the program's plane. */
         const uint32_t out = tp_turn_frame_locked(fd, now.fb);
@@ -918,8 +926,6 @@ int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v,
     m->sc.game_crtc = now.crtc;
     m->sc.req_rect_plane = show->t.id;
     m->sc.req_rect = 0xffu;
-    rect_ids(show, ids);
-    for (i = 0; i < 8; i++) tp_shade_note_rect_locked(show->t.id, i, ids[i], rect[i]);
     tp_g.plane_rotation = m->path == PATH_PLANE ? cw : 0;
     if (tp_g.show_plane != show->t.id) {
         tp_menu_plane_moves_locked();
@@ -942,6 +948,10 @@ int tp_turn_end_locked(tp_turn_made* m, int r, int test) {
         tp_g.rect_rewrite = m->s_rewrite;
         memcpy(tp_g.rect_out, m->s_rect, sizeof(m->s_rect));
         T.prog.plane = m->s_plane;
+        tp_g.plane_rect_plane = m->s_rect_plane;
+        tp_g.plane_rect_mask = m->s_rect_mask;
+        memcpy(tp_g.plane_rect_props, m->s_rect_props, sizeof(m->s_rect_props));
+        memcpy(tp_g.plane_rect, m->s_plane_rect, sizeof(m->s_plane_rect));
     }
     if (test) {
         if (T.menu_moves) tp_menu_plane_moved_locked();
@@ -955,6 +965,7 @@ int tp_turn_end_locked(tp_turn_made* m, int r, int test) {
         memcpy(T.prog.rect, m->rect, sizeof(T.prog.rect));
         T.prog.mask = m->rect_mask;
         T.turned_plane = m->path == PATH_PLANE ? m->sc.plane : 0;
+        T.copying = m->path == PATH_COPY;
         if (m->fb != 0) T.shows = 1;
     } else if (r != 0 && m->path == PATH_PLANE && tp_turn_refusal(r) && s_env != TP_TP_PATH_PLANE) {
         tp_log("turn: plane %u refused a frame it had taken in a test (%d): the copy until the next mode set",
@@ -988,6 +999,7 @@ static uint32_t object_prop(int fd, uint32_t obj, uint32_t type, const char* nam
 void tp_turn_plain_locked(void) {
     tp_turn_release_locked();
     memset(&T.prog, 0, sizeof(T.prog));
+    T.copying = 0;
     tp_g.turn_must = tp_g.turn_deg = tp_g.live_turn_delta = 0;
     tp_g.plane_rotation = 0;
 }

@@ -489,6 +489,9 @@ typedef struct {
     unsigned rect_mask;
     int saved, s_own, s_must, s_deg, s_delta, s_panel, s_rewrite; /* a test's: put back after it */
     uint64_t s_rect[8];
+    uint32_t s_rect_plane, s_rect_props[8];
+    uint64_t s_plane_rect[8];
+    unsigned s_rect_mask;
     uint32_t s_plane;
 } tp_turn_made;
 
@@ -761,6 +764,9 @@ void tp_menu_after_modeset_locked(void);
  * one for where they are after the commit (moved). Nothing for a menu that has not picked yet. */
 void tp_menu_plane_moves_locked(void);
 void tp_menu_plane_moved_locked(void);
+/* Adds the menu's own state to a request that names plane, which the menu is on: the turned program's
+ * plane, which its every commit fills (turn_kms.c). 0, or -1 when it could not. */
+int tp_menu_keep_plane_locked(drmModeAtomicReqPtr req, uint32_t plane);
 /* fb is one of the menu's own framebuffers (tp_g.lock held): never the game's frame. */
 int tp_menu_is_ours_locked(uint32_t fb);
 /* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if

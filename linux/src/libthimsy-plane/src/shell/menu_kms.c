@@ -781,7 +781,10 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     return r;
 }
 
+static int s_on_idx = -1; /* the menu's buffer on its plane, -1 with none (tp_g.lock) */
+
 static void note_on_plane(int idx) {
+    s_on_idx = idx;
     if (idx < 0) return;
     MK->on_plane = MK->menu_plane;
     MK->on_props = MK->menu_props;
@@ -1341,6 +1344,11 @@ void tp_menu_after_modeset_locked(void) {
     tp_menu_drain_locked();
 }
 
+int tp_menu_keep_plane_locked(drmModeAtomicReqPtr req, uint32_t plane) {
+    if (!MK->probed || s_on_idx < 0 || MK->on_plane != plane || MK->menu_plane != plane) return 0;
+    return add_plane(req, s_on_idx);
+}
+
 static int s_moves; /* the menu left its plane for the game's next commit (tp_g.lock) */
 
 void tp_menu_plane_moves_locked(void) {
@@ -1406,6 +1414,7 @@ void tp_menu_teardown_locked(const char* why) {
     MK->caps_atomic = MK->caps_universal = -1;
     MK->game_atomic = 0;
     MK->menu_plane = MK->primary = MK->game_plane = MK->on_plane = 0;
+    s_on_idx = -1;
     MK->primary_rect_saved = 0;
     MK->set0_sent = 0;
     MK->vblank_pending = 0;
