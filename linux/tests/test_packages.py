@@ -497,6 +497,21 @@ class CommittedRecipes(unittest.TestCase):
         self.assertLessEqual({"thimsy-sdl3", "thimsy-sdl3-ttf"}, set(var("ppsspp", "DEPENDENCIES")))
         self.assertNotIn("thimsy-sdl2", var("ppsspp", "DEPENDENCIES"))
 
+    def test_no_patch_is_applied_twice(self):
+        """CU-FIRST-IMAGE-9: Buildroot applies BR2_GLOBAL_PATCH_DIR's <package>/ and <package>/<version>/
+        itself, and apply-patches.sh stops at a patch it has applied: a recipe with a hook for the same
+        folder never gets past its patch step (thimsy-cog's first build)."""
+        patches = LINUX / "gpl" / "patches"
+        for mk in sorted(LINUX.glob("*/package/*/*.mk")) + sorted(LINUX.glob("package/*/*.mk")):
+            if "$(APPLY_PATCHES)" in mk.read_text(encoding="utf-8"):
+                self.assertFalse((patches / mk.parent.name).is_dir(), mk.parent.name)
+
+    def test_the_browsers_gstreamer_has_libavfilter(self):
+        # gst-libav 1.24's meson.build requires it, and thimsy-ffmpeg leaves it out otherwise.
+        mk = (LINUX / "gpl/package/thimsy-ffmpeg/thimsy-ffmpeg.mk").read_text(encoding="utf-8")
+        branch = mk.split("else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)", 1)[1].split("\nelse", 1)[0]
+        self.assertIn("--enable-avfilter", branch)
+
     def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
         """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
         build needed libcore.so and five more that nothing installs, so it could never load."""

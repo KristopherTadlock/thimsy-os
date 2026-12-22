@@ -3,4 +3,4 @@ base_run=51121387432
 gfx=no
 gfx_run=51121387432
 early=[]
-late=["ra3","sa3","sb3","nano3"]
+late=["browser2"]
