@@ -546,17 +546,14 @@ inline Recovery recoverAction(const PauseRecord& r, const std::function<bool()>&
 // and thimsy_app_control carries out only the latest request per package, so a suspend that lands
 // late, after its resume, is dropped as superseded instead of freezing the app again.
 
-// What a request acts on: the app's package, or a native process by pid (a native session,
-// which has no package).
+// What a request acts on: the app's package.
 struct Target {
     std::string pkg;
-    int pid = 0;
 
-    bool native() const { return pkg.empty() && pid > 0; }
-    bool valid() const { return !pkg.empty() || pid > 0; }
-    bool operator==(const Target& o) const { return pkg == o.pkg && pid == o.pid; }
+    bool valid() const { return !pkg.empty(); }
+    bool operator==(const Target& o) const { return pkg == o.pkg; }
     bool operator!=(const Target& o) const { return !(*this == o); }
-    bool operator<(const Target& o) const { return pkg != o.pkg ? pkg < o.pkg : pid < o.pid; }
+    bool operator<(const Target& o) const { return pkg < o.pkg; }
 };
 
 // How a driver's call ended.
@@ -1005,12 +1002,6 @@ class PauseWorker {
     // The other hold has the game through the same driver: one engagement for both.
     bool shared(const Layer& l, Driver d) const { return d != Driver::kNone && other(l).driver == d; }
 
-    // A native game can only be frozen: the menu's driver for it is appctl, whatever the profile says.
-    Choice menuChoice(const Target& t) {
-        if (t.native()) return Choice{Driver::kAppCtl, Driver::kNone};
-        return mDrivers.choiceFor(t.pkg);
-    }
-
     // The menu's freeze thawed so the app can act: forgotten as a resume forgets it, and remembered
     // as let run, so the hold's later changes do not freeze it again.
     Outcome letRun(int64_t madeNs) {
@@ -1037,14 +1028,14 @@ class PauseWorker {
             drop(mMenu);
         }
         if (menu && !mMenu.held()) {
-            if (r.target.valid() && !wasLetRun) o = take(mMenu, r, menuChoice(r.target));
+            if (r.target.valid() && !wasLetRun) o = take(mMenu, r, mDrivers.choiceFor(r.target.pkg));
         } else if (!menu && mMenu.held()) {
             o = letGo(mMenu, r.madeNs, Outcome::kResumed);
         }
         if (o.retry) return o;   // the clock stands aside while the menu's ask is scheduled again
         Outcome c;
         if (clock && !mClock.held() && !mMenu.held()) {
-            if (!r.target.pkg.empty()) c = take(mClock, r, clockChoice(menuChoice(r.target)));
+            if (r.target.valid()) c = take(mClock, r, clockChoice(mDrivers.choiceFor(r.target.pkg)));
         } else if (!clock && mClock.held()) {
             c = letGo(mClock, r.madeNs, Outcome::kResumed);
         }

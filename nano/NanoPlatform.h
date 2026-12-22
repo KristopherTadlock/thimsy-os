@@ -964,20 +964,20 @@ class GamePause {
     // thread. pause: the hold's set of reasons (overlaypause::kReason*) is now `reasons`, never 0:
     // the first reason arrived, or the set changed while held (Linux pauses once for any set; the
     // firmware pauses the menu's and the clock's reasons differently). `package` is the app under the
-    // overlay; `pid` is a native game's (a native session, which has no package), else 0.
+    // overlay.
     // resume: undo the pause it made, as a menu close does (a game the player had paused stays paused
     // where the driver can tell).
-    virtual void pause(const std::string& package, int pid, unsigned reasons) = 0;
+    virtual void pause(const std::string& package, unsigned reasons) = 0;
     virtual void resume() = 0;
     // resume, but only the game named: a main screen change's waiting resume (NanoMenuOverlay.cpp's
     // swapResumeWait) must not thaw a different game a newer raise holds (SYNC54 slice 5). A game
     // that is not held, or another game held, is left as it is. Any thread; returns at once.
-    virtual void resumeTarget(const std::string& package, int pid) = 0;
+    virtual void resumeTarget(const std::string& package) = 0;
     // The worker's read-back: this game is held now, or a suspend of it is scheduled to be tried
     // again (the firmware's busy-binder retry), so the ask still stands. The menu asks instead of
     // reckoning from its own flags (overlaySwapSuspended; needsSuspend's clientEffective). Any
     // thread; reads the platform's own state and does not block.
-    virtual bool held(const std::string& package, int pid) = 0;
+    virtual bool held(const std::string& package) = 0;
 
     // The game is closing while paused (Close Game, Kill All, a launch over it, a power-off, the
     // microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only lets
@@ -1030,11 +1030,10 @@ class GamePause {
     // closeGame: close the game under the overlay now, with no exit key and no save, after stopping()
     // and before abandon(false) (overlaypause::Release::kAbandonAfterGone). The firmware:
     // thimsy_app_control's terminate while it is still frozen (no thaw and no Esc save: nano-144,
-    // PLAN.md 2.3), `am force-stop` only when the service gave no answer; a native session
-    // (`pid`) thawed and SIGKILLed. Linux: the stage's `close now`, cgroup.kill at once (SIGKILL to the
+    // PLAN.md 2.3), `am force-stop` only when the service gave no answer. Linux: the stage's `close now`, cgroup.kill at once (SIGKILL to the
     // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
-    virtual void closeGame(const std::string& package, int pid) = 0;
+    virtual void closeGame(const std::string& package) = 0;
 
     // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
     // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,

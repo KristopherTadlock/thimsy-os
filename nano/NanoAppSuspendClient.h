@@ -100,10 +100,9 @@ bool unfreezeBinder(int pid);
 // freeze.
 void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutMs = 120000);
 
-// A native process: its cgroup v2 freezer (/sys/fs/cgroup/<path>/cgroup.freeze from
-// /proc/<pid>/cgroup), else SIGSTOP / SIGCONT. A native session is a binder client only, so freezing
-// it cannot block anyone calling into it.
-bool freezeNative(int pid, bool freeze);
+// Thaws one process of an app system_server froze, without it: its cgroup v2 freezer
+// (/sys/fs/cgroup/<path>/cgroup.freeze from /proc/<pid>/cgroup), else SIGCONT. After unfreezeBinder.
+bool thawProcess(int pid);
 // The cgroup v2 path of pid ("/uid_0/pid_123"), empty when it has none. procRoot and the cgroup root
 // are parameters for the host tests.
 std::string cgroupPathOf(int pid, const std::string& procRoot = "/proc");

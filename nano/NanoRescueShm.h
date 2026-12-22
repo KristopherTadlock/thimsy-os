@@ -42,7 +42,7 @@ namespace nanorescue {
 
 constexpr const char* kHeartbeatDir = "/dev/nano";
 constexpr const char* kHeartbeatPath = "/dev/nano/overlay_hb";
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 enum class OverlayState : uint32_t {
     Hidden = 0,          // parked behind an app, or not up yet
@@ -68,7 +68,6 @@ struct OverlayHeartbeat {
     std::atomic<uint64_t> progressSeq;   // render-loop iterations
     std::atomic<uint64_t> gpuOpStartNs;  // CLOCK_MONOTONIC when the current GPU section began, 0 when none
     std::atomic<uint64_t> lastFrameNs;   // when the last frame was queued
-    std::atomic<int32_t> nativeFrozenPid;  // a native pid the overlay froze (0: none), for a thaw if it dies
     std::atomic<uint32_t> summonSeq;     // raises the overlay took
     std::atomic<uint64_t> displayChangeNs;  // CLOCK_MONOTONIC of the last display-change mark, 0 when none
 };
@@ -87,7 +86,6 @@ struct Snapshot {
     uint64_t progressSeq = 0;
     uint64_t gpuOpStartNs = 0;
     uint64_t lastFrameNs = 0;
-    int32_t nativeFrozenPid = 0;
     uint32_t summonSeq = 0;
     uint64_t displayChangeNs = 0;
 };
@@ -104,7 +102,6 @@ inline Snapshot read(const OverlayHeartbeat& hb) {
     s.progressSeq = hb.progressSeq.load(std::memory_order_relaxed);
     s.gpuOpStartNs = hb.gpuOpStartNs.load(std::memory_order_relaxed);
     s.lastFrameNs = hb.lastFrameNs.load(std::memory_order_relaxed);
-    s.nativeFrozenPid = hb.nativeFrozenPid.load(std::memory_order_relaxed);
     s.summonSeq = hb.summonSeq.load(std::memory_order_relaxed);
     s.displayChangeNs = hb.displayChangeNs.load(std::memory_order_acquire);
     return s;

@@ -21742,7 +21742,7 @@ index 00000000000..29e9399f7e1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.cpp
 new file mode 100644
-index 00000000000..e2c044dd94d
+index 00000000000..0268ed62afc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.cpp
 @@ -0,0 +1,212 @@
@@ -21944,15 +21944,15 @@ index 00000000000..e2c044dd94d
 +    return n == (ssize_t)strlen(text);
 +}
 +
-+bool freezeNative(int pid, bool freeze) {
++bool thawProcess(int pid) {
 +    if (pid <= 1) return false;
 +    const std::string cg = cgroupPathOf(pid);
-+    if (!cg.empty() && writeFile("/sys/fs/cgroup" + cg + "/cgroup.freeze", freeze ? "1" : "0")) {
-+        ALOGI("appctl: %s native pid %d (cgroup %s)", freeze ? "froze" : "thawed", pid, cg.c_str());
++    if (!cg.empty() && writeFile("/sys/fs/cgroup" + cg + "/cgroup.freeze", "0")) {
++        ALOGI("appctl: thawed pid %d (cgroup %s)", pid, cg.c_str());
 +        return true;
 +    }
-+    const bool ok = kill(pid, freeze ? SIGSTOP : SIGCONT) == 0;
-+    ALOGI("appctl: %s native pid %d by signal (%s)", freeze ? "stopped" : "continued", pid, ok ? "ok" : "failed");
++    const bool ok = kill(pid, SIGCONT) == 0;
++    ALOGI("appctl: continued pid %d by signal (%s)", pid, ok ? "ok" : "failed");
 +    return ok;
 +}
 +
@@ -21960,10 +21960,10 @@ index 00000000000..e2c044dd94d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h
 new file mode 100644
-index 00000000000..cab3f333788
+index 00000000000..3be23b95eb5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,111 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22066,10 +22066,9 @@ index 00000000000..cab3f333788
 +// freeze.
 +void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutMs = 120000);
 +
-+// A native process: its cgroup v2 freezer (/sys/fs/cgroup/<path>/cgroup.freeze from
-+// /proc/<pid>/cgroup), else SIGSTOP / SIGCONT. A native session is a binder client only, so freezing
-+// it cannot block anyone calling into it.
-+bool freezeNative(int pid, bool freeze);
++// Thaws one process of an app system_server froze, without it: its cgroup v2 freezer
++// (/sys/fs/cgroup/<path>/cgroup.freeze from /proc/<pid>/cgroup), else SIGCONT. After unfreezeBinder.
++bool thawProcess(int pid);
 +// The cgroup v2 path of pid ("/uid_0/pid_123"), empty when it has none. procRoot and the cgroup root
 +// are parameters for the host tests.
 +std::string cgroupPathOf(int pid, const std::string& procRoot = "/proc");
@@ -46453,10 +46452,10 @@ index 00000000000..d6a91a7b896
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h b/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h
 new file mode 100644
-index 00000000000..73776f78bbd
+index 00000000000..a95d1aa7453
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,118 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46547,18 +46546,15 @@ index 00000000000..73776f78bbd
 +// Close row shows only for a live app in front (closeapp52/closerow52): gone once the
 +// platform says it finished behind another, or it is the app in front and that app is
 +// gone, or nothing is in front at all. Another app in front (a dialog, a picker) does not
-+// hide it. A native session is gone once its pid does not run. Unknown facts (not
-+// published) never hide it: the row is not taken away on a guess.
++// hide it. Unknown facts (not published) never hide it: the row is not taken away on a guess.
 +struct LiveFacts {
 +    bool published = false;
 +    std::string front;
 +    bool frontGone = false;
 +    std::string prevGone;
-+    bool pidRunning = false;
 +};
 +inline bool focusGone(const nanofocus::Focus& f, const LiveFacts& live) {
 +    if (!f.any()) return true;
-+    if (f.kind == nanofocus::FocusKind::NativeGame) return !live.pidRunning;
 +    if (!live.prevGone.empty() && live.prevGone == f.pkg) return true;
 +    if (!live.published) return false;
 +    if (live.front.empty()) return true;

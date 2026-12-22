@@ -99,10 +99,5 @@ TEST(CloseLabel, TheRowShowsOnlyForALiveAppInFront) {
     EXPECT_FALSE(rowShown(true, false, game, live));
     live.published = false;                             // not known yet: never on a guess
     EXPECT_TRUE(rowShown(true, false, game, live));
-    const Focus ds = focus(FocusKind::NativeGame, "");
-    live.pidRunning = true;
-    EXPECT_TRUE(rowShown(true, false, ds, live));
-    live.pidRunning = false;
-    EXPECT_FALSE(rowShown(true, false, ds, live));
     EXPECT_FALSE(rowShown(true, false, Focus(), live));
 }

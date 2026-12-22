@@ -88,18 +88,15 @@ inline std::string translatedName(const std::string& name, Tr tr) {
 // Close row shows only for a live app in front (closeapp52/closerow52): gone once the
 // platform says it finished behind another, or it is the app in front and that app is
 // gone, or nothing is in front at all. Another app in front (a dialog, a picker) does not
-// hide it. A native session is gone once its pid does not run. Unknown facts (not
-// published) never hide it: the row is not taken away on a guess.
+// hide it. Unknown facts (not published) never hide it: the row is not taken away on a guess.
 struct LiveFacts {
     bool published = false;
     std::string front;
     bool frontGone = false;
     std::string prevGone;
-    bool pidRunning = false;
 };
 inline bool focusGone(const nanofocus::Focus& f, const LiveFacts& live) {
     if (!f.any()) return true;
-    if (f.kind == nanofocus::FocusKind::NativeGame) return !live.pidRunning;
     if (!live.prevGone.empty() && live.prevGone == f.pkg) return true;
     if (!live.published) return false;
     if (live.front.empty()) return true;

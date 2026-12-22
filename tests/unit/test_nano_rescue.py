@@ -297,16 +297,16 @@ class NoAppLeft(dual.Sections):
         tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
         tick = tick[:tick.index("\n}\n")]
         # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
-        self.assertIn("} else if (fg.empty()) {\n            gone = overlayFgPublished();", tick)
+        self.assertIn("} else if (fg.empty()) {\n        gone = overlayFgPublished();", tick)
         # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
         # front (an app kept behind whose task is the top one now), the noted process decides.
         # The pid is taken only when two reads in a row give it (fg_live and fg_pkg are two writes: one read
         # can pair this app with the next app's pid); the raise's own read is only the first of the two.
         self.assertIn("const int pid = overlayFgLivePid();\n"
-                      "            if (pid != 0 && pid == mRaiseFocusPidSeen) mRaiseFocusPid = pid;\n"
-                      "            mRaiseFocusPidSeen = pid;\n"
-                      "            gone = overlayFgGone();", tick)
-        show_read = overlay[overlay.index("mRaiseFocus = overlayResolveFocus(launcherRaise, &mRaiseNativePid);"):]
+                      "        if (pid != 0 && pid == mRaiseFocusPidSeen) mRaiseFocusPid = pid;\n"
+                      "        mRaiseFocusPidSeen = pid;\n"
+                      "        gone = overlayFgGone();", tick)
+        show_read = overlay[overlay.index("mRaiseFocus = overlayResolveFocus(launcherRaise);"):]
         show_read = show_read[:show_read.index("mRaiseSuspended = false;")]
         self.assertIn("mRaiseFocusPid = 0;", show_read)
         self.assertIn("mRaiseFocusPidSeen = (!mRaiseFocus.pkg.empty() &&", show_read)
@@ -314,7 +314,7 @@ class NoAppLeft(dual.Sections):
         # An app that finished (its process may stay cached) while an app kept behind it is in front:
         # system_server names it in fg_prev_gone once it has no task left; else its noted process decides.
         self.assertIn('gone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "") == mRaiseFocus.pkg ||\n'
-                      "                   (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);", tick)
+                      "               (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);", tick)
         self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_prev_gone", gone);', bridge)
         publish = bridge[bridge.index("private void publishForegroundPackage(String pkg, ActivityManager.RunningTaskInfo top) {"):]
         # Written before fg_pkg, so a reader of fg_pkg then fg_prev_gone sees the value for the change it read.
@@ -464,7 +464,7 @@ class Wiring(util.TestCase):
         self.assertIn("nanoappctl::closeFallbackAllowed(status)", src)
         thaw = src[src.index("void thawDirect("):]
         thaw = thaw[:thaw.index("\n    }\n")]
-        self.assertLess(thaw.index("unfreezeBinder(pid)"), thaw.index("freezeNative(pid, false)"))
+        self.assertLess(thaw.index("unfreezeBinder(pid)"), thaw.index("thawProcess(pid)"))
         self.assertIn("resumeWhenAnswering(f.pkg, at)", thaw)
         # The overlay's Close goes through the firmware GamePause since W34-1 (its appctl driver).
         pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")

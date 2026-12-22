@@ -425,18 +425,14 @@ public:
         return mHb ? nanorescue::read(*mHb) : nanorescue::Snapshot();
     }
 
-    bool targetAlive(const nanofocus::Focus& f, int nativePid) override {
+    bool targetAlive(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int64_t now = monoMs();
         if (now - mAliveCheckMs < 500 && f.pkg == mAlivePkg) return mAlive;
         mAliveCheckMs = now;
         mAlivePkg = f.pkg;
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            mAlive = nativePid > 1 && kill(nativePid, 0) == 0;
-        } else {
-            const int uid = mPackages.uidOf(f.pkg);
-            // An unknown package (a list not readable): taken as running, so the menu keeps its row.
-            mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
-        }
+        const int uid = mPackages.uidOf(f.pkg);
+        // An unknown package (a list not readable): taken as running, so the menu keeps its row.
+        mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
         return mAlive;
     }
 
@@ -515,43 +511,30 @@ nanorescuecore::CallResult result(uint32_t code, int status) {
     }
 }
 
+// The native pid the interface carries is the Linux stage's game's; on Android every game is a package.
 class DeviceActions : public nanorescuecore::Actions {
 public:
     explicit DeviceActions(Packages& packages) : mPackages(packages) {}
 
-    nanorescuecore::CallResult suspend(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame)
-            return nanoappctl::freezeNative(nativePid, true) ? nanorescuecore::CallResult::Ok
-                                                             : nanorescuecore::CallResult::Failed;
+    nanorescuecore::CallResult suspend(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int st = nanoappctl::call(nanoappctl::kSuspend, f.pkg, 300);
         ALOGI("suspend %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kSuspend, st);
     }
 
-    nanorescuecore::CallResult resume(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame)
-            return nanoappctl::freezeNative(nativePid, false) ? nanorescuecore::CallResult::Ok
-                                                              : nanorescuecore::CallResult::Failed;
+    nanorescuecore::CallResult resume(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int st = nanoappctl::call(nanoappctl::kResume, f.pkg, 1000);
         ALOGI("resume %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kResume, st);
     }
 
-    nanorescuecore::CallResult terminate(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            if (nativePid <= 1) return nanorescuecore::CallResult::Failed;
-            nanoappctl::freezeNative(nativePid, false);
-            return kill(nativePid, SIGKILL) == 0 ? nanorescuecore::CallResult::Ok : nanorescuecore::CallResult::Failed;
-        }
+    nanorescuecore::CallResult terminate(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int st = nanoappctl::call(nanoappctl::kTerminate, f.pkg, 1000);
         ALOGI("terminate %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kTerminate, st);
     }
 
-    bool killDirect(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            return nativePid > 1 && kill(nativePid, SIGKILL) == 0;
-        }
+    bool killDirect(const nanofocus::Focus& f, int /*nativePid*/) override {
         const std::vector<int> pids = pidsOfPackage(mPackages, f.pkg);
         size_t killed = 0;
         for (int pid : pids) killed += kill(pid, SIGKILL) == 0;   // a frozen cgroup still takes SIGKILL
@@ -563,16 +546,12 @@ public:
     // system_server's thaw done here, in its order: the binder freeze, then the cgroup. Then the
     // resume, made now, goes to system_server until it answers, so its freezer state (the frozen flag
     // and stickiness OomAdjuster honours) follows; a suspend made later wins over it.
-    void thawDirect(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            nanoappctl::freezeNative(nativePid, false);
-            return;
-        }
+    void thawDirect(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int64_t at = nanoappctl::requestClockNs();
         const std::vector<int> pids = pidsOfPackage(mPackages, f.pkg);
         for (int pid : pids) {
             nanoappctl::unfreezeBinder(pid);
-            nanoappctl::freezeNative(pid, false);
+            nanoappctl::thawProcess(pid);
         }
         ALOGW("thawed %zu process(es) of %s directly", pids.size(), f.pkg.c_str());
         nanoappctl::resumeWhenAnswering(f.pkg, at);

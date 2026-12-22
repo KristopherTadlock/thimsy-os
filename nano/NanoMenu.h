@@ -1334,8 +1334,8 @@ private:
     // Android the firmware's `appctl` driver is nano-144's freeze through thimsy_app_control). Render
     // thread. overlayGameHold adds (on) or removes the reasons (overlaypause::kReason*, a mask) and
     // tells the platform (nanoplat::GamePause) the set when the first arrives or it changes, and to
-    // resume when the last leaves. The menu's reason pauses this raise's focus (its package, or the
-    // native game by pid); the clock's pauses mOverlayPausedPkg. overlayGameRelease: the game
+    // resume when the last leaves. The menu's reason pauses this raise's focus; the clock's
+    // pauses mOverlayPausedPkg. overlayGameRelease: the game
     // is leaving the overlay (quit, kill, a launch over it, a power-off); every reason is dropped
     // without a resume, and it returns true when Nano held the game, so the caller then asks the
     // platform to abandon the pause (Close Game: not resumed first) or, for an app kept running, to
@@ -1364,17 +1364,14 @@ private:
     // After overlayLetGameRun, for an action that did not happen (a refused move): the menu's hold
     // is taken again, so the game is paused again while the menu stays (nano-144's re-freeze).
     void overlayGameHoldAgain();
-    // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
-    void overlayNativeHeld(int pid);
     overlaypause::Hold mGameHold;     // render thread
     std::string mGameHoldPkg;         // render thread: who the hold pauses (set when it starts)
-    int mGameHoldPid = 0;
     bool mGameLetRun = false;         // render thread: letRun was asked during this hold
     // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by
     // the microSD move's worker when it stops RetroArch, so it sees a hold that began after the job.
     std::atomic<bool> mGameHeldRetroArch{false};
     // Who has focus for this raise (NanoFocus.h); launcherRaise: the overlay rises as the home.
-    nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
+    nanofocus::Focus overlayResolveFocus(bool launcherRaise);
     bool romLaunchActive() const;
     bool overlayAppToReturnTo() const;
     // Ends this raise's focus when its app is no longer there (NanoFocus.h fgGone), twice a second.
@@ -1417,7 +1414,6 @@ private:
     void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
     void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
     nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
-    int mRaiseNativePid = 0;          // the native game's pid while it has focus
     int mRaiseFocusPid = 0;           // the focused app's process, from fg_live while fg_pkg names it (0: not known)
     // The last pid fg_live gave while fg_pkg named the focused app: mRaiseFocusPid takes a pid only when two
     // reads in a row give it, as fg_live and fg_pkg are two properties (between their writes a reader can
