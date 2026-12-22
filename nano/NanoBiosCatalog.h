@@ -64,7 +64,7 @@ enum SlotKind {
     SLOT_AZAHAR,          // Azahar's folder (CITRA_DIRECTORY)
     SLOT_HAKUX,           // /data/data/com.rfandango.haku_x/files/console
     SLOT_VITA3K,          // installed by Vita3K itself (its install service)
-    SLOT_SEEDLESSDS,      // /data/data/com.seedlessds.app/files/SeedlessDS/system
+    SLOT_SEEDLESSDS,      // /data/data/com.seedlessds.app/files/SeedlessDS/system (Linux: the definition's)
     SLOT_MAME4DROID,      // Android/data/com.seleuco.mame4d2024/files/roms (in Nano's -rompath for it)
     SLOT_HAKUX_C,         // /data/data/com.rfandango.haku_x/files/native/hdd/Partition2 (the emulated C: drive)
     SLOT_YABA2,           // /data/data/org.devmiyax.yabasanshioro2/files/bios (YabaSanshiro 2's own BIOS folder)

@@ -769,7 +769,12 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             case SLOT_AZAHAR: { std::string prefs, uri; appPrefsRead(P(appdef::kAzaharPrefs), &prefs, R); const std::string a = azaharDir(prefs, &uri); if (!a.empty()) b = at(a); break; }
             case SLOT_HAKUX: b = P(kHakuxConsole); break;
             case SLOT_HAKUX_C: b = P(kHakuxC); break;
-            case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
+            case SLOT_SEEDLESSDS: {
+                // Linux: its definition's system folder (parity-17); Android: the app's own.
+                if (!(b = fixedDir("seedlessds")).empty()) break;
+                b = P(kSeedlessSys);
+                break;
+            }
             case SLOT_YABA2: {
                 if (!(b = fixedDir("yabasanshiro2")).empty()) break;
                 b = P(kYaba2Files); break;

@@ -22,6 +22,7 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoAppFiles.h"
@@ -147,6 +148,13 @@ std::vector<std::string> dolphinGameInis(const DolphinDisc& d);
 // @(a+b) hotkeys, ! guards (left out) and !x alone ("Shown while x held"); any other form is shown as
 // written, with the note "advanced".
 void dolphinExpression(const std::string& expr, EmuBind* b);
+// SeedlessDS's Linux key table (parity-17, DECISIONS.md CU-SEEDLESS-LINUX-3): each SDL game
+// controller element, by SDL's name ("a", "x", "dpup", "lefttrigger"), and the Android key code the
+// Linux frontend sends for it: the code Android's built-in pad gives at the same position
+// (docs/linux/controls.md C-5A: a bottom 96, b right 97, x left 99, y top 100), so keymap.xml's codes
+// mean the same buttons on both builds. The fork's linux/src/input.c holds the same table; the
+// reader maps a code back through it (env.paths.sdlPads).
+std::vector<std::pair<std::string, int>> seedlessSdlKeyTable();
 
 }  // namespace bmap
 }  // namespace android

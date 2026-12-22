@@ -144,7 +144,7 @@ class DefaultsInstalledTest(unittest.TestCase):
 
     def test_the_standalones_are_the_effective_defaults(self):
         # parity-03: the duplicate cores are not shipped, so N64 and Dreamcast
-        # default to the standalones; DS to the interim melonDS DS core.
+        # default to the standalones; DS to SeedlessDS (parity-17).
         for name, target in self.tree.targets.items():
             if target.kind != "tier":
                 continue
@@ -152,7 +152,7 @@ class DefaultsInstalledTest(unittest.TestCase):
             with self.subTest(target=name):
                 self.assertEqual(defaults["n64"], "mupen64plus")
                 self.assertEqual(defaults["dreamcast"], "flycast")
-                self.assertEqual(defaults["nds"], "core:melondsds")
+                self.assertEqual(defaults["nds"], "seedlessds")
                 self.assertEqual(defaults["psp"], "ppsspp")
                 self.assertEqual(defaults["scummvm"], "scummvm")
 

@@ -548,6 +548,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     // as PPSSPP's External Display for Dual Screen) are provisioned.
     const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     ProvisionState state = host.state ? host.state() : provisionState();
+    if (!host.androidSteps) state.rawRequires = false;
     if (!host.sidecar.empty()) state.sidecar = host.sidecar;
     const MovedFolders moved = movedFolders();
     // Looked at again before the steps that write into emulators' own files: one started since this
@@ -649,6 +650,12 @@ void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool ke
         return out;
     };
     in.state = provisionState;
+    if (!host.androidSteps)
+        in.state = [] {
+            ProvisionState s = provisionState();
+            s.rawRequires = false;
+            return s;
+        };
     in.nowMs = bootMs();
     const LaunchRun r = provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in);
     if (r == LaunchRun::kNoRules) return;
@@ -838,12 +845,10 @@ void provisionFile(const std::string& path, const njson::Value& rule, const Prov
     nanoprovision::RuleState st;
     st.comboOnSticks = state.comboOnSticks;
     st.sidecar = state.sidecar;
-    // A "requires" file raw on Android, not through shared storage's FUSE, which may still be mounting at a
-    // launch (owner54-6). Linux has no FUSE layer and its /storage is the real folder (raRawPath would send
-    // /storage/.config to /mnt/media_rw): its "requires" files are read as named (CU-SYNC56-3).
-    st.expandPath = [](const std::string& p) {
+    const bool raw = state.rawRequires;
+    st.expandPath = [raw](const std::string& p) {
         const std::string e = expandPath(p);
-        return nanoseam::hotkeyAndroidEmulatorFiles() ? nanora::raRawPath(e) : e;
+        return raw ? nanora::raRawPath(e) : e;
     };
     nanoprovision::provisionFile(path, rule, st);
 }

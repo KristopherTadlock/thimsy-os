@@ -70,7 +70,8 @@ class SchemaTest(unittest.TestCase):
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
             "bsnes", "doublecherrygb", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
-            "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation",
+            "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "seedlessds",
+            "swanstation",
             "yabasanshiro2"])
 
     def test_each_matches_the_schema(self):
@@ -311,7 +312,7 @@ class DefaultsTest(unittest.TestCase):
     # OA-67's light defaults, plus the image's other systems' cores (CU-CORES-2).
     LIGHT = {
         "nes": "core:fceumm", "fds": "core:mesen", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
-        "gba": "core:mgba", "n64": "org.mupen64plusae.v3.fzurita", "nds": "core:melondsds",
+        "gba": "core:mgba", "n64": "org.mupen64plusae.v3.fzurita", "nds": "com.seedlessds.app",
         "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx",
         "mastersystem": "core:genesis_plus_gx", "gamegear": "core:genesis_plus_gx",
         "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive", "psx": "core:pcsx_rearmed",
@@ -470,6 +471,39 @@ class StandalonesTest(unittest.TestCase):
         self.assertEqual([b["slot"] for b in d["bios"]], ["flycast"])
         self.assertEqual(d["config"]["main"], d["config"]["home"] + "/emu.cfg")
         self.assertNotIn("devices", d)   # Dreamcast is in the light package (OA-67)
+
+    def test_seedlessds(self):
+        """parity-17 (DECISIONS.md CU-SEEDLESS-LINUX): SeedlessDS's Linux frontend is the only nds
+        default, under Android's package so Nano's SeedlessDS code (Button Map, DS layout, hotkeys,
+        BIOS) names it; its settings in /storage/.config/seedlessds; built against thimsy-sdl2, so the
+        plane hook is linked; SIGTERM with 5 s, the frontend saving backup memory before it exits."""
+        d = self.defs["seedlessds"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual(d["packages"], ["com.seedlessds.app"])
+        self.assertEqual(d["systems"], ["nds"])
+        self.assertEqual(d["defaults"], [{"system": "nds"}])
+        nds = [n for n, x in self.defs.items() for e in x.get("defaults", []) if e["system"] == "nds"]
+        self.assertEqual(nds, ["seedlessds"])
+        self.assertNotIn("melondsds", [e.get("core") for e in self.defs["retroarch"].get("defaults", [])
+                                       if e["system"] == "nds"])
+        self.assertEqual(d["config"], {"home": "/storage/.config/seedlessds",
+                                       "main": "/storage/.config/seedlessds/shared_prefs/seedless_config.xml"})
+        self.assertEqual(d["bios"], [{"slot": "seedlessds", "dir": "{home}/system"}])
+        e, = d["launch"]["linux"]
+        self.assertEqual(e["argv"], ["/usr/bin/seedlessds", "{file.path}"])
+        self.assertEqual(e["env"], {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"})
+        self.assertEqual(e["hook"], "linked")
+        self.assertEqual(e["display"], "kms")
+        self.assertTrue(e["sdl"])
+        self.assertEqual(e["rotation"], {"mode": "sdl"})
+        self.assertEqual(e["close"], {"step": "sigterm", "grace_ms": 5000})
+        self.assertEqual(e["exit_key"], "hotkey+start")
+        self.assertNotIn("devices", d)   # every Linux family runs it (GLES2)
+        # The BIOS slot is the installer's (NanoBiosCatalog's SLOT_SEEDLESSDS) and NanoEmuDefs takes it.
+        schema = load(SCHEMA)
+        self.assertIn("seedlessds", schema["properties"]["bios"]["items"]["properties"]["slot"]["enum"])
+        emudefs = (REPO / "nano" / "NanoEmuDefs.cpp").read_text(encoding="utf-8")
+        self.assertRegex(emudefs, r'kSlots = \{[^}]*"seedlessds"')
 
     def test_mupen64plus(self):
         d = self.defs["mupen64plus"]

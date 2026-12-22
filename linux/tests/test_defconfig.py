@@ -392,6 +392,20 @@ class CommittedTree(unittest.TestCase):
         for c in ALPHA_CORES + LIGHT_CORES:
             self.assertIn("BR2_PACKAGE_LIBRETRO_" + c.upper(), symbols)
 
+    def test_seedlessds_is_in_every_tier(self):
+        """parity-17 (CU-SEEDLESS-LINUX): the nds default ships in every tier's build-time defconfig."""
+        ref = "configs/fragments/features/seedlessds.fragment"
+        self.assertIn(ref, self.tree.feature_refs())
+        self.assertIsNone(self.tree.feature_tiers(ref))
+        self.assertIn("BR2_PACKAGE_SEEDLESSDS", self.tree.external_symbols())
+        tiers = [n for n, t in self.tree.targets.items() if t.kind == "tier"]
+        self.assertTrue(tiers)
+        for name in tiers:
+            with self.subTest(target=name):
+                self.assertIn(ref, self.tree.features_for(name))
+                m = self.tree.merge(name, features=True)
+                self.assertEqual(m.errors, [])
+
     def test_cores_in_the_app_fragments(self):
         alpha = {s.symbol for s in self.tree.parse("apps-alpha")}
         light = {s.symbol for s in self.tree.parse("configs/fragments/features/emulators-light.fragment")}

@@ -1,3 +1,965 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
+new file mode 100644
+index 00000000000..1a2f115a962
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
+@@ -0,0 +1,321 @@
++// Show Touches and Pointer Location's model (NanoTouchViz.h, parity-13): contacts,
++// the fade, trails kept after lift, velocity, the bar text and the layer rule.
++
++#include <gtest/gtest.h>
++
++#include <cmath>
++
++#include "NanoTouchViz.h"
++
++using namespace android::nanotouchviz;
++
++TEST(TouchViz, DownMoveUp) {
++    Model m;
++    EXPECT_EQ(m.downCount(), 0);
++    m.down(0, 100, 200, 1000);
++    EXPECT_EQ(m.downCount(), 1);
++    EXPECT_TRUE(std::fabs((m.contact(0).x) - (100)) < 0.001f);
++    m.move(0, 110, 210, 1016);
++    EXPECT_TRUE(std::fabs((m.contact(0).y) - (210)) < 0.001f);
++    m.up(0, 1100);
++    EXPECT_EQ(m.downCount(), 0);
++    EXPECT_EQ(m.seenCount(), 1);
++    m.move(0, 999, 999, 1200);   // up: moves are not the contact's
++    EXPECT_TRUE(std::fabs((m.contact(0).x) - (110)) < 0.001f);
++}
++
++TEST(TouchViz, ShowTouchesFadesAfterLift) {
++    Model m;
++    m.down(1, 10, 10, 0);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 100)) - (0.6f)) < 0.001f);
++    m.up(1, 1000);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 1000)) - (0.6f)) < 0.001f);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 1125)) - (0.3f)) < 0.5f);
++    EXPECT_TRUE(std::fabs((m.showAlpha(1, 1250)) - (0.0f)) < 0.001f);
++    EXPECT_TRUE(std::fabs((m.showAlpha(2, 1000)) - (0.0f)) < 0.001f);   // never seen
++}
++
++TEST(TouchViz, PointerTrailKeptAfterLiftUntilNextDown) {
++    Model m;
++    m.down(0, 0, 0, 0);
++    m.move(0, 10, 0, 16);
++    m.up(0, 32);
++    EXPECT_EQ(m.contact(0).trail.size(), 2u);   // kept, as Android's
++    m.down(0, 50, 50, 100);
++    EXPECT_EQ(m.contact(0).trail.size(), 1u);   // the next touch replaces it
++    EXPECT_TRUE(std::fabs((m.contact(0).trail[0].x) - (50)) < 0.001f);
++}
++
++TEST(TouchViz, TrailIsCapped) {
++    Model m;
++    m.down(0, 0, 0, 0);
++    for (int i = 1; i <= 200; i++) m.move(0, (float)i, 0, i * 8);
++    EXPECT_EQ(m.contact(0).trail.size(), kTrailMax);
++    EXPECT_TRUE(std::fabs((m.contact(0).trail.back().x) - (200)) < 0.001f);
++}
++
++TEST(TouchViz, VelocityFromTheLastHundredMs) {
++    Model m;
++    m.down(0, 0, 0, 0);
++    m.move(0, 1000, 0, 500);    // old, fast: outside the window
++    m.move(0, 1010, 20, 600);   // 10 px in x, 20 in y over 100 ms
++    float vx, vy;
++    m.velocity(0, vx, vy);
++    EXPECT_TRUE(std::fabs((vx) - (100.0f)) < 0.5f);
++    EXPECT_TRUE(std::fabs((vy) - (200.0f)) < 0.5f);
++    Model still;
++    still.down(0, 5, 5, 0);
++    still.velocity(0, vx, vy);
++    EXPECT_TRUE(std::fabs((vx) - (0.0f)) < 0.001f);
++}
++
++TEST(TouchViz, BarText) {
++    Model m;
++    EXPECT_EQ(m.barText(), "P: 0 / 0");
++    m.down(0, 100, 200, 0, 0.5f, 0.25f);
++    m.down(1, 300, 400, 0);
++    const std::string bar = m.barText();
++    EXPECT_EQ(bar.rfind("P: 2 / 2", 0), 0u) << bar;
++    EXPECT_NE(bar.find("X: 100.0"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Y: 400.0"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Xv:"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Prs: 0.50"), std::string::npos) << bar;
++    EXPECT_NE(bar.find("Size: 0.25"), std::string::npos) << bar;
++}
++
++TEST(TouchViz, LayerShownRule) {
++    Model m;
++    EXPECT_FALSE(m.layerShown(false, false, 0));
++    EXPECT_TRUE(m.layerShown(false, true, 0));    // Pointer Location: always
++    EXPECT_FALSE(m.layerShown(true, false, 0));   // Show Touches: nothing down
++    m.down(0, 1, 1, 100);
++    EXPECT_TRUE(m.layerShown(true, false, 100));
++    m.up(0, 200);
++    EXPECT_TRUE(m.layerShown(true, false, 300));   // fading
++    EXPECT_FALSE(m.layerShown(true, false, 500));  // fade done: released
++}
++
++TEST(TouchViz, SlotsAreBounded) {
++    Model m;
++    m.down(-1, 0, 0, 0);
++    m.down(kMaxSlots, 0, 0, 0);
++    EXPECT_EQ(m.downCount(), 0);
++}
++
++TEST(TouchViz, FadingOnlyWhileADiscFades) {
++    Model m;
++    EXPECT_FALSE(m.fading(true, 0));
++    m.down(0, 1, 1, 0);
++    EXPECT_FALSE(m.fading(true, 10));    // down: nothing changes by itself
++    m.up(0, 100);
++    EXPECT_TRUE(m.fading(true, 200));
++    EXPECT_FALSE(m.fading(false, 200));  // Pointer Location alone: the trail stays as it is
++    EXPECT_FALSE(m.fading(true, 100 + kFadeMs));
++}
++
++// EvdevBatch: a panel's events into the model a report at a time (parity-13).
++namespace {
++
++// Raw = panel pixels; a negative raw X has no place (as touchMapRaw refuses one without a range).
++struct IdentityMap {
++    bool operator()(int rx, int ry, float& x, float& y) const {
++        if (rx < 0) return false;
++        x = (float)rx;
++        y = (float)ry;
++        return true;
++    }
++};
++
++bool feedAbs(EvdevBatch& b, Model& m, int code, int value, int64_t ms = 0) {
++    return b.feed(m, kEvAbs, code, value, ms, IdentityMap{});
++}
++bool syn(EvdevBatch& b, Model& m, int64_t ms = 0) {
++    return b.feed(m, kEvSyn, kSynReport, 0, ms, IdentityMap{});
++}
++bool nearly(float a, float b) { return std::fabs(a - b) < 0.001f; }
++
++}  // namespace
++
++TEST(TouchVizEvdev, NewContactXThenYIsOnePointAtXY) {
++    Model m;
++    EvdevBatch b;
++    // An earlier contact in slot 0 left Y at 50.
++    feedAbs(b, m, kAbsMtSlot, 0);
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 10);
++    feedAbs(b, m, kAbsMtPositionY, 50);
++    syn(b, m, 0);
++    feedAbs(b, m, kAbsMtTrackingId, -1);
++    syn(b, m, 10);
++    // The new contact: X first, then Y; nothing moves until the report ends.
++    feedAbs(b, m, kAbsMtTrackingId, 2, 20);
++    EXPECT_FALSE(feedAbs(b, m, kAbsMtPositionX, 300, 20));
++    EXPECT_FALSE(m.contact(0).down);
++    feedAbs(b, m, kAbsMtPositionY, 400, 20);
++    EXPECT_TRUE(syn(b, m, 20));
++    ASSERT_TRUE(m.contact(0).down);
++    ASSERT_EQ(m.contact(0).trail.size(), 1u);   // no point at (300, 50)
++    EXPECT_TRUE(nearly(m.contact(0).trail[0].x, 300));
++    EXPECT_TRUE(nearly(m.contact(0).trail[0].y, 400));
++}
++
++TEST(TouchVizEvdev, DiagonalMoveIsOnePointPerReport) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 7);
++    feedAbs(b, m, kAbsMtPositionX, 0);
++    feedAbs(b, m, kAbsMtPositionY, 0);
++    syn(b, m, 0);
++    for (int i = 1; i <= 3; i++) {
++        feedAbs(b, m, kAbsMtPositionX, i * 10, i * 16);
++        feedAbs(b, m, kAbsMtPositionY, i * 10, i * 16);
++        EXPECT_TRUE(syn(b, m, i * 16));
++    }
++    const auto& t = m.contact(0).trail;
++    ASSERT_EQ(t.size(), 4u);   // the down and three moves, no staircase
++    for (size_t i = 0; i < t.size(); i++) EXPECT_TRUE(nearly(t[i].x, t[i].y)) << i;
++    float vx, vy;
++    m.velocity(0, vx, vy);
++    EXPECT_TRUE(nearly(vx, vy));
++    EXPECT_FALSE(syn(b, m, 100));   // an empty report changes nothing
++}
++
++TEST(TouchVizEvdev, TrackingIdAloneIsANewContact) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 30);
++    feedAbs(b, m, kAbsMtPositionY, 40);
++    syn(b, m, 0);
++    feedAbs(b, m, kAbsMtTrackingId, -1);
++    EXPECT_TRUE(syn(b, m, 10));
++    EXPECT_FALSE(m.contact(0).down);
++    // The next finger lands where the last one lifted: MT-B sends no X or Y, only the id.
++    feedAbs(b, m, kAbsMtTrackingId, 2);
++    EXPECT_TRUE(syn(b, m, 20));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).downMs, 20);
++    // A new id while the slot is still down (lift and land in one report): a fresh trail.
++    feedAbs(b, m, kAbsMtPositionX, 35);
++    syn(b, m, 30);
++    EXPECT_EQ(m.contact(0).trail.size(), 2u);
++    feedAbs(b, m, kAbsMtTrackingId, 3);
++    EXPECT_TRUE(syn(b, m, 40));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).downMs, 40);
++    EXPECT_EQ(m.contact(0).trail.size(), 1u);
++}
++
++TEST(TouchVizEvdev, SlotsAndPressure) {
++    Model m;
++    EvdevBatch b;
++    b.setRanges(255, 100);
++    feedAbs(b, m, kAbsMtSlot, 0);
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 1);
++    feedAbs(b, m, kAbsMtPositionY, 2);
++    feedAbs(b, m, kAbsMtPressure, 51);
++    feedAbs(b, m, kAbsMtTouchMajor, 25);
++    feedAbs(b, m, kAbsMtSlot, 1);
++    feedAbs(b, m, kAbsMtTrackingId, 2);
++    feedAbs(b, m, kAbsMtPositionX, 100);
++    feedAbs(b, m, kAbsMtPositionY, 200);
++    syn(b, m, 0);
++    EXPECT_EQ(m.downCount(), 2);
++    EXPECT_TRUE(nearly(m.contact(0).pressure, 0.2f));
++    EXPECT_TRUE(nearly(m.contact(0).size, 0.25f));
++    EXPECT_TRUE(nearly(m.contact(1).x, 100));
++    EXPECT_TRUE(nearly(m.contact(1).pressure, 1.0f));   // none reported for it yet: full, as Android's
++    feedAbs(b, m, kAbsMtSlot, 0);
++    feedAbs(b, m, kAbsMtTrackingId, -1);
++    syn(b, m, 10);
++    EXPECT_FALSE(m.contact(0).down);
++    EXPECT_TRUE(m.contact(1).down);
++    // Out-of-range slots are ignored.
++    feedAbs(b, m, kAbsMtSlot, kMaxSlots);
++    feedAbs(b, m, kAbsMtTrackingId, 9);
++    EXPECT_FALSE(syn(b, m, 20));
++}
++
++TEST(TouchVizEvdev, NoPressureRangeReadsAsAndroidShowsIt) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 1);
++    feedAbs(b, m, kAbsMtPositionY, 1);
++    feedAbs(b, m, kAbsMtPressure, 40);
++    syn(b, m, 0);
++    EXPECT_TRUE(nearly(m.contact(0).pressure, 1.0f));
++    EXPECT_TRUE(nearly(m.contact(0).size, 0.0f));
++}
++
++TEST(TouchVizEvdev, SynDroppedSkipsToTheNextReportThenResyncs) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 10);
++    feedAbs(b, m, kAbsMtPositionY, 10);
++    syn(b, m, 0);
++    feedAbs(b, m, kAbsMtPositionX, 999);   // a partial report, then the queue overflowed
++    EXPECT_FALSE(b.feed(m, kEvSyn, kSynDropped, 0, 5, IdentityMap{}));
++    EXPECT_TRUE(b.needsResync());
++    feedAbs(b, m, kAbsMtTrackingId, -1);   // dropped with the rest of the report
++    EXPECT_FALSE(syn(b, m, 10));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_TRUE(nearly(m.contact(0).x, 10));
++    EXPECT_TRUE(b.needsResync());
++    // The device now: slot 0 lifted, slot 1 down at (50, 60) with a new id.
++    const int ids[2] = {-1, 4}, xs[2] = {0, 50}, ys[2] = {0, 60};
++    EXPECT_TRUE(b.resync(m, 1, true, ids, xs, ys, 2, 20, IdentityMap{}));
++    EXPECT_FALSE(b.needsResync());
++    EXPECT_FALSE(m.contact(0).down);
++    ASSERT_TRUE(m.contact(1).down);
++    EXPECT_TRUE(nearly(m.contact(1).y, 60));
++    // The selector came back with the state: the next event is slot 1's.
++    feedAbs(b, m, kAbsMtPositionX, 55);
++    EXPECT_TRUE(syn(b, m, 30));
++    EXPECT_TRUE(nearly(m.contact(1).x, 55));
++}
++
++TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, -5);   // IdentityMap has no place for it
++    feedAbs(b, m, kAbsMtPositionY, 5);
++    EXPECT_FALSE(syn(b, m, 0));
++    EXPECT_FALSE(m.contact(0).down);
++    feedAbs(b, m, kAbsMtPositionX, 5);
++    EXPECT_TRUE(syn(b, m, 10));
++    EXPECT_TRUE(m.contact(0).down);
++}
++
++TEST(TouchVizEvdev, SlotlessPanelFollowsBtnTouch) {
++    Model m;
++    EvdevBatch b;
++    b.setSlotted(false);
++    b.feed(m, kEvKey, kBtnTouch, 1, 0, IdentityMap{});
++    feedAbs(b, m, kAbsMtPositionX, 7);
++    feedAbs(b, m, kAbsMtPositionY, 8);
++    EXPECT_TRUE(syn(b, m, 0));
++    EXPECT_TRUE(m.contact(0).down);
++    b.feed(m, kEvKey, kBtnTouch, 0, 10, IdentityMap{});
++    EXPECT_TRUE(syn(b, m, 10));
++    EXPECT_FALSE(m.contact(0).down);
++}
++
++TEST(TouchVizEvdev, ResetLiftsWhatThePanelHeld) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 1);
++    feedAbs(b, m, kAbsMtPositionY, 1);
++    syn(b, m, 0);
++    EXPECT_TRUE(b.reset(m, 50));
++    EXPECT_FALSE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).upMs, 50);
++    EXPECT_FALSE(b.reset(m, 60));
++    // After a reset the panel starts over: a position alone is no contact.
++    feedAbs(b, m, kAbsMtPositionX, 3);
++    EXPECT_FALSE(syn(b, m, 70));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouch_test.cpp
+new file mode 100644
+index 00000000000..3991f788ba1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouch_test.cpp
+@@ -0,0 +1,203 @@
++#include <gtest/gtest.h>
++
++#include "NanoTouch.h"
++
++using namespace android;
++
++TEST(TouchZones, TapWithinSlopFires) {
++  TouchZones z; int taps = 0;
++  z.beginFrame(); z.tap({0, 0, 100, 100}, [&] { taps++; }); z.endFrame();
++  z.down(10, 10, 1000); z.move(15, 15, 1010); z.up(1020);
++  EXPECT_EQ(taps, 1);
++}
++TEST(TouchZones, DragPastSlopIsNotATap) {
++  TouchZones z; int taps = 0;
++  z.beginFrame(); z.tap({0, 0, 100, 100}, [&] { taps++; }); z.endFrame();
++  z.down(10, 10, 1000); z.move(40, 10, 1010); z.up(1020);
++  EXPECT_EQ(taps, 0);
++}
++TEST(TouchZones, HoldRunsAfterHalfSecondAndReleaseDoesNothing) {
++  TouchZones z; int taps = 0, held = 0;
++  z.beginFrame(); z.tap({0, 0, 100, 100}, [&] { taps++; }, [&] { held++; }); z.endFrame();
++  z.down(10, 10, 3000);
++  EXPECT_TRUE(z.tick(16, 3499)); EXPECT_EQ(held, 0);
++  z.tick(16, 3500); EXPECT_EQ(held, 1);
++  z.up(3600); EXPECT_EQ(taps, 0);
++}
++TEST(TouchZones, SlowDragStepsOncePerPitchNoFling) {
++  TouchZones z; int steps = 0;
++  z.beginFrame(); z.scroll({0, 0, 100, 400}, TouchZones::kUpDown, 50, [&](int d) { steps += d; return true; }); z.endFrame();
++  z.down(50, 300, 4000);
++  for (int i = 1; i <= 15; i++) z.move(50, 300 - i * 10, 4000 + i * 100);
++  z.up(5600);
++  EXPECT_EQ(steps, 3); EXPECT_FALSE(z.flinging());
++}
++TEST(TouchZones, FlickFlingsAndStops) {
++  TouchZones z; int steps = 0;
++  z.beginFrame(); z.scroll({0, 0, 100, 400}, TouchZones::kUpDown, 50, [&](int d) { steps += d; return true; }); z.endFrame();
++  z.down(50, 300, 6000); z.move(50, 280, 6010); z.move(50, 240, 6020); z.move(50, 200, 6030); z.up(6040);
++  ASSERT_TRUE(z.flinging());
++  int64_t t = 6040; while (z.tick(16, t += 16) && t < 20000) {}
++  EXPECT_FALSE(z.flinging()); EXPECT_GT(steps, 2);
++}
++TEST(TouchZones, FingerOnFlingStopsItAndTapsNothing) {
++  TouchZones z; int steps = 0, taps = 0;
++  z.beginFrame();
++  z.scroll({0, 0, 100, 400}, TouchZones::kUpDown, 50, [&](int d) { steps += d; return true; });
++  z.tap({0, 0, 100, 400}, [&] { taps++; });
++  z.endFrame();
++  z.down(50, 300, 0); z.move(50, 260, 10); z.move(50, 200, 20); z.up(30);
++  ASSERT_TRUE(z.flinging());
++  z.down(50, 100, 60); z.up(70);
++  EXPECT_FALSE(z.flinging()); EXPECT_EQ(taps, 0);
++}
++TEST(TouchZones, PressFiresOnDownViaTakeFired) {
++  TouchZones z; int n = 0;
++  z.beginFrame(); z.press({0, 0, 50, 50}, [&] { n++; }); z.endFrame();
++  z.down(5, 5, 7000);
++  TouchZones::Action a; ASSERT_TRUE(z.takeFired(a)); a();
++  EXPECT_EQ(n, 1); EXPECT_FALSE(z.tracking());
++  TouchRect r; float alpha; EXPECT_TRUE(z.pressShown(7050, r, alpha)); EXPECT_FALSE(z.pressShown(7200, r, alpha));
++}
++TEST(TouchZones, BlockHidesZonesBelow) {
++  TouchZones z; int taps = 0, blockTaps = 0;
++  z.beginFrame(); z.tap({0, 0, 100, 100}, [&] { taps++; }); z.block({0, 0, 100, 100}, [&] { blockTaps++; }); z.endFrame();
++  z.down(10, 10, 8000); z.up(8010);
++  EXPECT_EQ(taps, 0); EXPECT_EQ(blockTaps, 1);
++}
++TEST(TouchZones, TapMarginGivesWayToRealTap) {
++  TouchZones z; int a = 0, m = 0;
++  z.beginFrame(); z.tap({0, 0, 20, 20}, [&] { a++; }); z.tapMargin({0, 0, 60, 60}, [&] { m++; }); z.endFrame();
++  z.down(5, 5, 0); z.up(10); z.down(40, 40, 100); z.up(110);
++  EXPECT_EQ(a, 1); EXPECT_EQ(m, 1);
++}
++TEST(TouchZones, ShortDragOnListTakesOneStepElseSwipes) {
++  TouchZones z; int steps = 0, swipes = 0; bool canMove = true;
++  z.beginFrame();
++  z.scroll({0, 0, 400, 400}, TouchZones::kAcross, 200, [&](int d) { if (!canMove) return false; steps += d; return true; });
++  z.swipe({0, 0, 400, 400}, [&](int, int) { swipes++; });
++  z.endFrame();
++  z.down(300, 50, 0); z.move(240, 50, 500); z.up(1000);       // 60 px < pitch, slow: one step
++  EXPECT_EQ(steps, 1); EXPECT_EQ(swipes, 0);
++  canMove = false;
++  z.down(300, 50, 2000); z.move(240, 50, 2500); z.up(3000);
++  EXPECT_EQ(swipes, 1);
++}
++TEST(TouchRect, ClipAndGrow) {
++  TouchRect r{10, 10, 10, 10};
++  TouchRect c = r.clippedTo({15, 0, 100, 100}); EXPECT_FLOAT_EQ(c.x, 15); EXPECT_FLOAT_EQ(c.w, 5);
++  TouchRect e = r.clippedTo({50, 50, 1, 1}); EXPECT_EQ(e.w, 0); EXPECT_FALSE(e.contains(50, 50));
++  TouchRect g = r.grownTo(40, 40); EXPECT_FLOAT_EQ(g.x, -5); EXPECT_FLOAT_EQ(g.w, 40);
++}
++
++TEST(TouchZones, PressHighlightFadesOverItsLifetime) {
++  TouchZones z;
++  z.beginFrame(); z.press({10, 20, 30, 40}, [] {}); z.endFrame();
++  TouchRect r; float alpha = 0;
++  EXPECT_FALSE(z.pressShown(1000, r, alpha));   // nothing pressed yet
++  z.down(15, 25, 1000);
++  ASSERT_TRUE(z.pressShown(1000, r, alpha));
++  EXPECT_FLOAT_EQ(alpha, 1.0f); EXPECT_FLOAT_EQ(r.x, 10); EXPECT_FLOAT_EQ(r.w, 30);
++  ASSERT_TRUE(z.pressShown(1080, r, alpha)); EXPECT_NEAR(alpha, 0.5f, 1e-6);
++  EXPECT_FALSE(z.pressShown(1160, r, alpha));
++  EXPECT_FALSE(z.pressShown(999, r, alpha));    // a clock before the press shows nothing
++  EXPECT_TRUE(z.tick(16, 1100));                // frames keep coming while it is lit
++  EXPECT_FALSE(z.tick(16, 1200));
++}
++TEST(TouchZones, PressMarginLightsItsVisibleRect) {
++  TouchZones z; int n = 0;
++  z.beginFrame(); z.pressMargin({0, 0, 80, 80}, [&] { n++; }, {30, 30, 20, 20}); z.endFrame();
++  z.down(5, 5, 500);
++  TouchZones::Action a; ASSERT_TRUE(z.takeFired(a)); a();
++  EXPECT_EQ(n, 1);
++  TouchRect r; float alpha;
++  ASSERT_TRUE(z.pressShown(510, r, alpha));
++  EXPECT_FLOAT_EQ(r.x, 30); EXPECT_FLOAT_EQ(r.w, 20);
++}
++TEST(TouchZones, TakeFiredOnlyOncePerDown) {
++  TouchZones z;
++  z.beginFrame(); z.press({0, 0, 50, 50}, [] {}); z.endFrame();
++  TouchZones::Action a;
++  EXPECT_FALSE(z.takeFired(a));
++  z.down(5, 5, 100);
++  EXPECT_TRUE(z.takeFired(a));
++  EXPECT_FALSE(z.takeFired(a));
++  z.down(500, 500, 200);                       // a down off the button clears nothing new
++  EXPECT_FALSE(z.takeFired(a));
++}
++TEST(TouchZones, PressGestureIgnoresTheRestOfTheTouch) {
++  TouchZones z; int fired = 0, swipes = 0;
++  z.beginFrame();
++  z.swipe({0, 0, 400, 400}, [&](int, int) { swipes++; });
++  z.press({0, 0, 50, 50}, [&] { fired++; });
++  z.endFrame();
++  z.down(5, 5, 0); z.move(200, 5, 50); z.up(60);
++  EXPECT_EQ(swipes, 0);
++  EXPECT_EQ(fired, 0);                         // the caller runs it via takeFired, not the zones
++  TouchZones::Action a; ASSERT_TRUE(z.takeFired(a)); a();
++  EXPECT_EQ(fired, 1);
++}
++TEST(TouchZones, PressOverScrollActsOnReleaseLikeATap) {
++  TouchZones z; int fired = 0, steps = 0;
++  z.beginFrame();
++  z.scroll({0, 0, 100, 400}, TouchZones::kUpDown, 50, [&](int d) { steps += d; return true; });
++  z.press({0, 0, 100, 50}, [&] { fired++; });
++  z.endFrame();
++  z.down(10, 10, 0);
++  TouchZones::Action a; EXPECT_FALSE(z.takeFired(a));
++  z.up(20);
++  EXPECT_EQ(fired, 1);
++  z.down(10, 40, 100); z.move(10, 20, 150); z.move(10, -80, 300); z.up(800);   // a drag from it scrolls
++  EXPECT_EQ(fired, 1); EXPECT_EQ(steps, 2);
++}
++TEST(TouchZones, DownOnFlingDoesNotFirePressInsideIt) {
++  TouchZones z; int steps = 0;
++  z.beginFrame();
++  z.scroll({0, 0, 100, 400}, TouchZones::kUpDown, 50, [&](int d) { steps += d; return true; });
++  z.press({0, 0, 100, 50}, [] {});
++  z.press({200, 0, 50, 50}, [] {});
++  z.endFrame();
++  z.down(50, 300, 0); z.move(50, 260, 10); z.move(50, 200, 20); z.up(30);
++  ASSERT_TRUE(z.flinging());
++  z.down(10, 10, 60); z.up(70);                // on the flinging list: it only stops
++  EXPECT_FALSE(z.flinging());
++  TouchZones::Action a; EXPECT_FALSE(z.takeFired(a));
++  z.down(50, 300, 100); z.move(50, 260, 110); z.move(50, 200, 120); z.up(130);
++  ASSERT_TRUE(z.flinging());
++  z.down(210, 10, 160);                        // a button outside the fling still presses
++  EXPECT_FALSE(z.flinging());
++  EXPECT_TRUE(z.takeFired(a));
++}
++// After a pause the finger's earlier speed is stale: lifting it then must not fling.
++TEST(TouchZones, FlickAfterPauseDoesNotFling) {
++  auto run = [](bool pause) {
++    TouchZones z;
++    z.beginFrame(); z.scroll({0, 0, 100, 1000}, TouchZones::kUpDown, 50, [](int) { return true; }); z.endFrame();
++    z.down(50, 900, 0); z.move(50, 860, 10); z.move(50, 800, 20); z.move(50, 740, 30);
++    int64_t t = 30;
++    if (pause) { t += 200; z.move(50, 739, t); }
++    z.up(t + 10);
++    return z.flinging();
++  };
++  EXPECT_TRUE(run(false));
++  EXPECT_FALSE(run(true));
++}
++TEST(TouchZones, CancelEndsGestureWithoutActing) {
++  TouchZones z; int taps = 0;
++  z.beginFrame(); z.tap({0, 0, 100, 100}, [&] { taps++; }); z.endFrame();
++  z.down(10, 10, 0); z.cancel(); z.up(10);
++  EXPECT_EQ(taps, 0); EXPECT_FALSE(z.tracking());
++}
++TEST(TouchZones, ZonesAnswerOnlyAfterEndFrame) {
++  TouchZones z; int taps = 0;
++  z.beginFrame(); z.tap({0, 0, 100, 100}, [&] { taps++; });
++  EXPECT_FALSE(z.any());
++  z.down(10, 10, 0); z.up(10);
++  EXPECT_EQ(taps, 0);
++  z.endFrame();
++  EXPECT_TRUE(z.any());
++  z.down(10, 10, 20); z.up(30);
++  EXPECT_EQ(taps, 1);
++  z.clear();
++  EXPECT_FALSE(z.any());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp
+new file mode 100644
+index 00000000000..a8da110cd76
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp
+@@ -0,0 +1,420 @@
++// NanoTriggerKeys.h: the L2/R2 press Nano's menus, its Quick Resume runner and drastic-nano make from an
++// analog trigger when the pad has no trigger key (xbox_triggers_plan.md step 2), on fake devices.
++#include <gtest/gtest.h>
++
++#include <fcntl.h>
++#include <unistd.h>
++
++#include <vector>
++
++#include "NanoTriggerKeys.h"
++
++using namespace nanotrig;
++
++namespace {
++
++input_event absEv(int code, int value) {
++    input_event ev = {};
++    ev.type = EV_ABS;
++    ev.code = (uint16_t)code;
++    ev.value = value;
++    return ev;
++}
++
++input_event syn() {
++    input_event ev = {};
++    ev.type = EV_SYN;
++    ev.code = SYN_REPORT;
++    return ev;
++}
++
++struct Edge {
++    int code, value;
++    bool operator==(const Edge& o) const { return code == o.code && value == o.value; }
++};
++
++// Feeds CODE through VALUES and returns the key events the gate made.
++std::vector<Edge> drive(Gate& g, int code, const std::vector<int>& values) {
++    std::vector<Edge> out;
++    for (int v : values) {
++        g.feed(absEv(code, v));
++        input_event k;
++        while (g.pop(&k)) {
++            EXPECT_EQ(k.type, EV_KEY);
++            out.push_back({k.code, k.value});
++        }
++    }
++    return out;
++}
++
++Range range(int min, int max) {
++    Range r;
++    r.present = true;
++    r.min = min;
++    r.max = max;
++    return r;
++}
++
++// gammapad's virtual pad after the change: ABS_BRAKE/ABS_GAS 0..32767, right stick on a bipolar
++// ABS_Z/ABS_RZ, no BTN_TL2/BTN_TR2.
++Caps virtualPad() {
++    Caps c;
++    c.brake = range(0, 32767);
++    c.gas = range(0, 32767);
++    c.z = range(-32768, 32767);
++    c.rz = range(-32768, 32767);
++    return c;
++}
++
++Gate gateFor(const Caps& c) {
++    Gate g;
++    g.configure(configFor(c));
++    return g;
++}
++
++}  // namespace
++
++TEST(TriggerKeys, OneThresholdEverywhere) {
++    EXPECT_EQ(kPressFrac, 0.5f);
++    EXPECT_EQ(kReleaseFrac, 0.375f);
++    EXPECT_EQ(kPress32767, 16384);
++    EXPECT_EQ(kRelease32767, 12288);
++    EXPECT_EQ(pressPoint(0, 32767), 16384);
++    EXPECT_EQ(releasePoint(0, 32767), 12288);
++    EXPECT_EQ(pressPoint(0, 255), 128);   // Linux padd Merger.h
++    EXPECT_EQ(releasePoint(0, 255), 96);
++    EXPECT_EQ(pressPoint(0, 1023), 512);
++    EXPECT_EQ(releasePoint(0, 1023), 384);
++    // The fractions and the integer forms agree.
++    EXPECT_EQ((int)(kPressFrac * 32768), kPress32767);
++    EXPECT_EQ((int)(kReleaseFrac * 32768), kRelease32767);
++}
++
++TEST(TriggerKeys, AnAxisOnlyPadPressesOnceAtHalfAndLetsGoBelowThreeEighths) {
++    Gate g = gateFor(virtualPad());
++    EXPECT_EQ(drive(g, ABS_BRAKE, {0, 10000, 16383}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_BRAKE, {16384}), (std::vector<Edge>{{BTN_TL2, 1}}));
++    EXPECT_TRUE(g.down(0));
++    // Held and wobbling between the two points: nothing.
++    EXPECT_EQ(drive(g, ABS_BRAKE, {20000, 32767, 12300, 16383, 12288}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_BRAKE, {12287}), (std::vector<Edge>{{BTN_TL2, 0}}));
++    EXPECT_EQ(drive(g, ABS_BRAKE, {0, 12288, 16383}), std::vector<Edge>{});
++    // The whole plan sequence: exactly one press and one release.
++    Gate h = gateFor(virtualPad());
++    EXPECT_EQ(drive(h, ABS_GAS, {0, 10000, 16384, 20000, 12300, 12287, 0}),
++              (std::vector<Edge>{{BTN_TR2, 1}, {BTN_TR2, 0}}));
++}
++
++TEST(TriggerKeys, TheSidesAreIndependent) {
++    Gate g = gateFor(virtualPad());
++    EXPECT_EQ(drive(g, ABS_BRAKE, {32767}), (std::vector<Edge>{{BTN_TL2, 1}}));
++    EXPECT_EQ(drive(g, ABS_GAS, {32767}), (std::vector<Edge>{{BTN_TR2, 1}}));
++    EXPECT_EQ(drive(g, ABS_BRAKE, {0}), (std::vector<Edge>{{BTN_TL2, 0}}));
++    EXPECT_TRUE(g.down(1));
++}
++
++TEST(TriggerKeys, APadThatSendsTheKeyItselfGetsNoSecondPress) {
++    // The built-in pad with gammapad off, digital_triggers 1, a DualShock 4: key bits and axes.
++    Caps c = virtualPad();
++    c.keyL = c.keyR = true;
++    Gate g = gateFor(c);
++    EXPECT_FALSE(g.config().any());
++    EXPECT_EQ(drive(g, ABS_BRAKE, {0, 32767, 0}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_GAS, {0, 32767, 0}), std::vector<Edge>{});
++    // Its axes still give the analog pull.
++    int side = -1;
++    int16_t pull = 0;
++    EXPECT_TRUE(g.analog(ABS_GAS, 32767, &side, &pull));
++    EXPECT_EQ(side, 1);
++    EXPECT_EQ(pull, 0x7fff);
++}
++
++TEST(TriggerKeys, OnlyTheSideWithoutItsKeyIsMade) {
++    Caps c = virtualPad();
++    c.keyL = true;   // a remap left the left trigger's key on the pad
++    Gate g = gateFor(c);
++    EXPECT_EQ(drive(g, ABS_BRAKE, {32767, 0}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_GAS, {32767, 0}), (std::vector<Edge>{{BTN_TR2, 1}, {BTN_TR2, 0}}));
++}
++
++TEST(TriggerKeys, TheVirtualPadsBipolarRightStickIsNeverATrigger) {
++    Gate g = gateFor(virtualPad());
++    EXPECT_EQ(g.sideOf(ABS_Z), -1);
++    EXPECT_EQ(g.sideOf(ABS_RZ), -1);
++    EXPECT_EQ(drive(g, ABS_Z, {-32768, 0, 32767, 0}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_RZ, {32767}), std::vector<Edge>{});
++    // Bipolar Z/RZ with no ABS_BRAKE/ABS_GAS at all: still a stick.
++    Caps c;
++    c.z = range(-32768, 32767);
++    c.rz = range(-32768, 32767);
++    c.rx = c.ry = true;
++    EXPECT_EQ(configFor(c).side[0].axis, -1);
++    EXPECT_EQ(configFor(c).side[1].axis, -1);
++}
++
++TEST(TriggerKeys, AUnipolarZIsATriggerWhenTheRightStickIsElsewhere) {
++    // xpad's Xbox 360 pad: ABS_Z/ABS_RZ 0..255 triggers, ABS_RX/ABS_RY right stick, no BTN_TL2.
++    Caps c;
++    c.z = range(0, 255);
++    c.rz = range(0, 255);
++    c.rx = c.ry = true;
++    Gate g = gateFor(c);
++    EXPECT_EQ(g.sideOf(ABS_Z), 0);
++    EXPECT_EQ(g.sideOf(ABS_RZ), 1);
++    EXPECT_EQ(drive(g, ABS_Z, {0, 127}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_Z, {128}), (std::vector<Edge>{{BTN_TL2, 1}}));
++    EXPECT_EQ(drive(g, ABS_Z, {96}), std::vector<Edge>{});
++    EXPECT_EQ(drive(g, ABS_Z, {95}), (std::vector<Edge>{{BTN_TL2, 0}}));
++    EXPECT_EQ(drive(g, ABS_RZ, {255, 0}), (std::vector<Edge>{{BTN_TR2, 1}, {BTN_TR2, 0}}));
++    // gammapad's 0x02fd identity: Z/RZ 0..1023 triggers.
++    c.z = range(0, 1023);
++    c.rz = range(0, 1023);
++    Gate h = gateFor(c);
++    EXPECT_EQ(drive(h, ABS_Z, {511, 512, 384, 383}), (std::vector<Edge>{{BTN_TL2, 1}, {BTN_TL2, 0}}));
++}
++
++TEST(TriggerKeys, AUnipolarZOnAPadWithoutRxIsItsRightStick) {
++    // A DirectInput pad: right stick on ABS_Z/ABS_RZ 0..255, centred at 128.
++    Caps c;
++    c.z = range(0, 255);
++    c.rz = range(0, 255);
++    Gate g = gateFor(c);
++    EXPECT_FALSE(g.config().any());
++    EXPECT_EQ(drive(g, ABS_Z, {128, 255, 0}), std::vector<Edge>{});
++}
++
++TEST(TriggerKeys, BrakeAndGasWinOverZ) {
++    Caps c = virtualPad();
++    c.z = range(0, 255);   // even a unipolar Z
++    c.rx = true;
++    Gate g = gateFor(c);
++    EXPECT_EQ(g.sideOf(ABS_BRAKE), 0);
++    EXPECT_EQ(g.sideOf(ABS_Z), -1);
++}
++
++TEST(TriggerKeys, AnEmptyOrBrokenRangeMakesNothing) {
++    Caps c;
++    c.brake = range(0, 0);
++    c.gas = range(10, 5);
++    Gate g = gateFor(c);
++    EXPECT_EQ(g.sideOf(ABS_BRAKE), -1);
++    EXPECT_EQ(g.sideOf(ABS_GAS), -1);
++    // No axes, no keys: a keyboard.
++    EXPECT_FALSE(configFor(Caps()).any());
++}
++
++TEST(TriggerKeys, TheAnalogPullForLibretro) {
++    Gate g = gateFor(virtualPad());
++    int side = -1;
++    int16_t pull = -1;
++    EXPECT_TRUE(g.analog(ABS_BRAKE, 0, &side, &pull));
++    EXPECT_EQ(side, 0);
++    EXPECT_EQ(pull, 0);
++    EXPECT_TRUE(g.analog(ABS_BRAKE, 32767, &side, &pull));
++    EXPECT_EQ(pull, 0x7fff);
++    EXPECT_TRUE(g.analog(ABS_GAS, 16384, &side, &pull));
++    EXPECT_EQ(side, 1);
++    EXPECT_EQ(pull, 16384);
++    EXPECT_TRUE(g.analog(ABS_GAS, 40000, &side, &pull));   // clamped
++    EXPECT_EQ(pull, 0x7fff);
++    EXPECT_FALSE(g.analog(ABS_Z, 100, &side, &pull));      // the right stick
++    EXPECT_FALSE(g.analog(ABS_X, 100, &side, &pull));
++    Caps c;
++    c.rz = range(0, 255);
++    c.ry = true;
++    Gate h = gateFor(c);
++    EXPECT_TRUE(h.analog(ABS_RZ, 255, &side, &pull));
++    EXPECT_EQ(side, 1);
++    EXPECT_EQ(pull, 0x7fff);
++    EXPECT_TRUE(h.analog(ABS_RZ, -5, &side, &pull));
++    EXPECT_EQ(pull, 0);
++}
++
++TEST(TriggerKeys, TheKeyKeepsTheAxisEventsTime) {
++    Gate g = gateFor(virtualPad());
++    input_event ev = absEv(ABS_GAS, 30000);
++    ev.time.tv_sec = 12;
++    ev.time.tv_usec = 345;
++    ASSERT_TRUE(g.feed(ev));
++    input_event k;
++    ASSERT_TRUE(g.pop(&k));
++    EXPECT_EQ(k.time.tv_sec, 12);
++    EXPECT_EQ(k.time.tv_usec, 345);
++    EXPECT_FALSE(g.pop(&k));
++}
++
++TEST(TriggerKeys, ForgetStartsOver) {
++    Gate g = gateFor(virtualPad());
++    drive(g, ABS_BRAKE, {32767});
++    EXPECT_TRUE(g.down(0));
++    g.forget();
++    EXPECT_FALSE(g.probed());
++    EXPECT_FALSE(g.down(0));
++    EXPECT_EQ(g.sideOf(ABS_BRAKE), -1);
++    // forget(fd) clears that fd's gate.
++    gateOf(7).configure(configFor(virtualPad()));
++    EXPECT_TRUE(gateOf(7).probed());
++    forget(7);
++    EXPECT_FALSE(gateOf(7).probed());
++}
++
++TEST(TriggerKeys, ReadEventPutsTheKeyRightAfterTheAxisAndBeforeTheSyn) {
++    int p[2];
++    ASSERT_EQ(pipe(p), 0);
++    fcntl(p[0], F_SETFL, O_NONBLOCK);
++    Gate g = gateFor(virtualPad());
++    const input_event frame[] = {absEv(ABS_X, 100), absEv(ABS_GAS, 20000), syn(), absEv(ABS_GAS, 0), syn()};
++    ASSERT_EQ(write(p[1], frame, sizeof(frame)), (ssize_t)sizeof(frame));
++    std::vector<Edge> got;   // (type << 16 | code, value)
++    input_event ev;
++    while (readEvent(p[0], g, &ev)) got.push_back({ev.type << 16 | ev.code, ev.value});
++    const std::vector<Edge> want = {
++        {EV_ABS << 16 | ABS_X, 100}, {EV_ABS << 16 | ABS_GAS, 20000}, {EV_KEY << 16 | BTN_TR2, 1},
++        {EV_SYN << 16 | SYN_REPORT, 0}, {EV_ABS << 16 | ABS_GAS, 0}, {EV_KEY << 16 | BTN_TR2, 0},
++        {EV_SYN << 16 | SYN_REPORT, 0}};
++    EXPECT_EQ(got, want);
++    close(p[0]);
++    close(p[1]);
++}
++
++TEST(TriggerKeys, ADeviceIsProbedOnlyOnItsFirstTriggerLikeAxis) {
++    // A pipe answers no ioctl: as a device with no trigger axis, it passes everything through.
++    int p[2];
++    ASSERT_EQ(pipe(p), 0);
++    fcntl(p[0], F_SETFL, O_NONBLOCK);
++    forget(p[0]);
++    const input_event stick[] = {absEv(ABS_X, 5), syn()};
++    ASSERT_EQ(write(p[1], stick, sizeof(stick)), (ssize_t)sizeof(stick));
++    input_event ev;
++    int n = 0;
++    while (readEvent(p[0], &ev)) n++;
++    EXPECT_EQ(n, 2);
++    EXPECT_FALSE(gateOf(p[0]).probed());
++    const input_event trig[] = {absEv(ABS_BRAKE, 32767), syn()};
++    ASSERT_EQ(write(p[1], trig, sizeof(trig)), (ssize_t)sizeof(trig));
++    n = 0;
++    while (readEvent(p[0], &ev)) {
++        EXPECT_NE(ev.type, EV_KEY);
++        n++;
++    }
++    EXPECT_EQ(n, 2);
++    EXPECT_TRUE(gateOf(p[0]).probed());
++    EXPECT_FALSE(gateOf(p[0]).config().any());
++    EXPECT_FALSE(readEvent(-1, &ev));
++    close(p[0]);
++    close(p[1]);
++}
++
++TEST(TriggerKeys, ThePolicyKeysAreNotButtons) {
++    input_event ev = {};
++    ev.type = EV_KEY;
++    ev.code = KEY_MACRO1;
++    EXPECT_TRUE(isPolicyKey(ev));
++    ev.code = KEY_MACRO2;
++    EXPECT_TRUE(isPolicyKey(ev));
++    EXPECT_EQ(KEY_MACRO1, 0x290);   // gammapad TriggerGate.h kTriggerKeyL / kTriggerKeyR
++    EXPECT_EQ(KEY_MACRO2, 0x291);
++    ev.code = BTN_TL2;
++    EXPECT_FALSE(isPolicyKey(ev));
++    ev.type = EV_ABS;
++    ev.code = KEY_MACRO1;
++    EXPECT_FALSE(isPolicyKey(ev));
++}
++
++// Review finding: a drain (overlay raise, pop-up, sleep or wake, splash) reads the pad raw and throws
++// its events away. Its trigger release must not leave the gate "held": the next pull, even one whose
++// first sample is already past half, is exactly one press.
++TEST(TriggerKeys, AReleaseThrownAwayByADrainIsNotStillHeld) {
++    const int fd = 41;
++    gateOf(fd).configure(configFor(virtualPad()));
++    EXPECT_EQ(drive(gateOf(fd), ABS_GAS, {20000}), (std::vector<Edge>{{BTN_TR2, 1}}));
++    observe(fd, absEv(ABS_GAS, 5000));   // let go during the drain
++    observe(fd, absEv(ABS_GAS, 0));
++    EXPECT_FALSE(gateOf(fd).down(1));
++    input_event k;
++    EXPECT_FALSE(gateOf(fd).pop(&k));    // a drain makes no key
++    EXPECT_EQ(drive(gateOf(fd), ABS_GAS, {20000, 32767}), (std::vector<Edge>{{BTN_TR2, 1}}));
++    forget(fd);
++}
++
++// A pull thrown away by a drain is held without a press (as a key held from before): moving it further
++// presses nothing; letting go sends the release only.
++TEST(TriggerKeys, APullThrownAwayByADrainIsNotAPressLater) {
++    const int fd = 42;
++    gateOf(fd).configure(configFor(virtualPad()));
++    observe(fd, absEv(ABS_BRAKE, 30000));
++    EXPECT_TRUE(gateOf(fd).down(0));
++    EXPECT_EQ(drive(gateOf(fd), ABS_BRAKE, {31000, 16384, 12288}), std::vector<Edge>{});
++    EXPECT_EQ(drive(gateOf(fd), ABS_BRAKE, {12287}), (std::vector<Edge>{{BTN_TL2, 0}}));
++    forget(fd);
++}
++
++TEST(TriggerKeys, ObserveTouchesOnlyTriggerAxesAndKeepsWaitingKeys) {
++    const int fd = 43;
++    gateOf(fd).configure(configFor(virtualPad()));
++    ASSERT_TRUE(gateOf(fd).feed(absEv(ABS_GAS, 20000)));   // queued, not read yet
++    observe(fd, absEv(ABS_X, 0));
++    input_event key = {};
++    key.type = EV_KEY;
++    key.code = BTN_TR2;
++    observe(fd, key);
++    observe(fd, syn());
++    observe(-1, absEv(ABS_GAS, 0));                          // no fd: nothing
++    EXPECT_TRUE(gateOf(fd).down(1));
++    input_event k;
++    ASSERT_TRUE(gateOf(fd).pop(&k));
++    EXPECT_EQ(k.code, BTN_TR2);
++    EXPECT_EQ(k.value, 1);
++    EXPECT_FALSE(gateOf(fd).pop(&k));
++    forget(fd);
++}
++
++// After SYN_DROPPED the state is read from the device, with the same hysteresis and no key made.
++TEST(TriggerKeys, ResyncReadsTheTriggerAgainWithTheSamePoints) {
++    Gate g = gateFor(virtualPad());
++    drive(g, ABS_GAS, {20000});
++    g.resyncSide(1, true, 13000);   // still above the release point: held
++    EXPECT_TRUE(g.down(1));
++    g.resyncSide(1, true, 12287);   // let go in what was dropped
++    EXPECT_FALSE(g.down(1));
++    g.resyncSide(1, true, 16383);   // under half: not held
++    EXPECT_FALSE(g.down(1));
++    g.resyncSide(1, true, 16384);   // pulled in what was dropped: held, no press
++    EXPECT_TRUE(g.down(1));
++    input_event k;
++    EXPECT_FALSE(g.pop(&k));
++    g.resyncSide(1, false, 32767);  // unreadable: let go
++    EXPECT_FALSE(g.down(1));
++    ASSERT_TRUE(g.feed(absEv(ABS_BRAKE, 32767)));
++    g.dropQueued();
++    EXPECT_FALSE(g.pop(&k));
++    EXPECT_TRUE(g.down(0));
++    // A side that makes no press (the pad sends its key) is left alone.
++    Caps c = virtualPad();
++    c.keyL = true;
++    Gate h = gateFor(c);
++    h.resyncSide(0, true, 32767);
++    EXPECT_FALSE(h.down(0));
++}
++
++TEST(TriggerKeys, ResyncOnADeviceThatCannotBeReadLetsGo) {
++    int p[2];
++    ASSERT_EQ(pipe(p), 0);
++    fcntl(p[0], F_SETFL, O_NONBLOCK);
++    forget(p[0]);
++    resync(p[0]);                   // not probed: nothing to do
++    EXPECT_FALSE(gateOf(p[0]).probed());
++    gateOf(p[0]).configure(configFor(virtualPad()));
++    drive(gateOf(p[0]), ABS_GAS, {32767});
++    ASSERT_TRUE(gateOf(p[0]).feed(absEv(ABS_BRAKE, 32767)));   // a key still waiting
++    resync(p[0]);                   // a pipe answers no EVIOCGABS
++    EXPECT_FALSE(gateOf(p[0]).down(0));
++    EXPECT_FALSE(gateOf(p[0]).down(1));
++    input_event k;
++    EXPECT_FALSE(gateOf(p[0]).pop(&k));
++    EXPECT_EQ(drive(gateOf(p[0]), ABS_GAS, {20000}), (std::vector<Edge>{{BTN_TR2, 1}}));
++    resync(-1);
++    forget(p[0]);
++    close(p[0]);
++    close(p[1]);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
 index 00000000000..ae2d8974893

@@ -1047,6 +1047,47 @@ TEST(LauncherPlan, StandaloneFromItsDefinition) {
     EXPECT_NE(err.find("not shown"), std::string::npos) << err;
 }
 
+// SeedlessDS's Linux frontend (parity-17; mods/emulators/seedlessds.json as shipped): the game by
+// its path under Android's package, HOME=/storage, the plane hook linked (built against
+// thimsy-sdl2), Thimsy SDL's rotation, and SIGTERM with 5 s so it saves backup memory first.
+std::string seedlessDef() {
+    return R"({"schema": 1, "id": "seedlessds", "name": "SeedlessDS", "kind": "standalone",
+  "packages": ["com.seedlessds.app"], "systems": ["nds"], "defaults": [{"system": "nds"}],
+  "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/seedlessds",
+             "main": "/storage/.config/seedlessds/shared_prefs/seedless_config.xml"},
+  "bios": [{"slot": "seedlessds", "dir": "{home}/system"}],
+  "launch": {"linux": [{"id": "seedlessds", "argv": ["/usr/bin/seedlessds", "{file.path}"],
+    "env": {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"}, "hook": "linked", "display": "kms",
+    "sdl": true, "rotation": {"mode": "sdl"}, "first_frame_timeout_s": 20,
+    "close": {"step": "sigterm", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
+}
+
+TEST(LauncherPlan, SeedlessDsFromItsDefinition) {
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(seedlessDef())};
+    LaunchPlan plan;
+    std::string err;
+    const std::string rom = "/storage/1234-ABCD/roms/nds/Game (USA).nds";
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.seedlessds.app", rom, "nds"), defs, context(), &plan,
+                                             &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/seedlessds", rom}));
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}, {"SDL_TOUCH_MOUSE_EVENTS", "0"}}));
+    EXPECT_EQ(plan.kind, "standalone");
+    EXPECT_EQ(plan.definition, "seedlessds");
+    EXPECT_EQ(plan.package, "com.seedlessds.app");
+    EXPECT_EQ(plan.hook, "linked");
+    EXPECT_EQ(plan.display, "kms");
+    EXPECT_EQ(plan.close, "sigterm");
+    EXPECT_EQ(plan.closeGraceMs, 5000);
+    EXPECT_EQ(plan.exitKey, "hotkey+start");
+    EXPECT_EQ(plan.rotationMode, "sdl");
+    EXPECT_EQ(plan.firstFrameTimeoutS, 20);
+    EXPECT_TRUE(plan.sdl);
+    EXPECT_FALSE(plan.retroarch);
+    EXPECT_TRUE(plan.corePath.empty());
+}
+
 // ScummVM's {file.content}: the game's ID on its file's first line (nanolaunch::readLaunchFileId).
 TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     compat_test::ScratchDir d;

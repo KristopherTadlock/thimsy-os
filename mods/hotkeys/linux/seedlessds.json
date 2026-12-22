@@ -1,0 +1,5 @@
+{
+  "id": "seedlessds",
+  "definitions": ["seedlessds"],
+  "provision_paths": {"/data/data/com.seedlessds.app/": "/storage/.config/seedlessds/"}
+}

@@ -69,11 +69,10 @@
     {"system": "wonderswan", "core": "mednafen_wswan"},
     {"system": "wonderswancolor", "core": "mednafen_wswan"},
     {"system": "pico8", "core": "fake08"},
-    {"system": "3do", "core": "opera"},
-    {"system": "nds", "core": "melondsds"}
+    {"system": "3do", "core": "opera"}
   ],
   "notes": [
-    "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is the melondsds core's until SeedlessDS lands (parity-03 interim; DraStic is not shipped), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
+    "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is SeedlessDS's (seedlessds.json, parity-17; the melondsds core stays a pick), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
     "saturn's Linux default is the YabaSanshiro 2 standalone (yabasanshiro2.json, CU-YABA2-LINUX-1) on every family; Beetle Saturn (mednafen-saturn.json, strong families) and the yabasanshiro core stay picks. Android's Saturn default is unchanged (Beetle where it shows, yaba2-2).",
     "Phase 0 measurements may add a device-specific default here (CU-CORES-3): gpsp for gba on rk3326 if mgba is short of full speed there.",
     "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",

@@ -51,6 +51,11 @@ struct ProvisionState {
     // under "<file>#l3r3" (owner "l3r3-binds"): only those are ever taken off. Empty: none recorded,
     // none taken off.
     std::string sidecar;
+    // A "requires" file is read raw (nanora::raRawPath), not through shared storage's FUSE, which may
+    // still be mounting at a launch (owner54-6). false where the Android emulators' files are not
+    // (Host::androidSteps): Linux has no FUSE layer and its /storage is the real folder, which
+    // raRawPath would send to /mnt/media_rw (CU-SYNC56-3).
+    bool rawRequires = true;
 };
 
 // What provision, arcadeRemap and raComboSync act on (W37-arcade). This file is built into the unit

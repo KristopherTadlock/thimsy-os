@@ -3458,6 +3458,7 @@ ReaderPaths linuxPaths() {
     p.flycastSystemMappings = "/etc/flycast/mappings";
     p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
     p.m64DataDir = "/usr/share/mupen64plus";
+    p.seedlessData = "/storage/.config/seedlessds";
     p.portsSystem = "ports";
     return p;
 }
@@ -3723,6 +3724,58 @@ TEST(ButtonMapLinux, DrasticCfg) {
     for (const auto& b : none.binds) EXPECT_TRUE(b.in.empty()) << b.id;
 }
 
+// SeedlessDS's Linux frontend (parity-17, CU-SEEDLESS-LINUX-3): keymap.xml holds Android key codes on
+// both builds, and the frontend sends for each SDL element the code Android's built-in pad gives at
+// that position, so the reader maps a code back to the element: X (99) is the left button, Y (100)
+// the top one, as on Android (controls.md C-5A).
+TEST(ButtonMapLinux, SeedlessKeyTableIsByPosition) {
+    const std::vector<std::pair<std::string, int>> want = {
+        {"a", 96}, {"b", 97}, {"x", 99}, {"y", 100}, {"leftshoulder", 102}, {"rightshoulder", 103},
+        {"lefttrigger", 104}, {"righttrigger", 105}, {"leftstick", 106}, {"rightstick", 107},
+        {"start", 108}, {"back", 109}, {"guide", 110}, {"dpup", 19}, {"dpdown", 20}, {"dpleft", 21},
+        {"dpright", 22}};
+    EXPECT_EQ(want, seedlessSdlKeyTable());
+}
+
+TEST(ButtonMapLinux, SeedlessDefaultsByPosition) {
+    nanotest::TempDir t("bmaplinux");
+    const ReaderEnv e = linuxEnvAt(realDir(t));   // no keymap.xml yet: 1.0.1's defaults
+    const PadModel pad = thimsyPad();
+    const Context c = game("seedlessds", "nds");
+    const ReadResult rr = readEmulator(e, c, cat());
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    for (const auto& b : rr.binds)
+        for (const auto& in : b.in) EXPECT_NE(Input::kKey, in.kind) << b.id;   // no Android key is left
+    const MapResult r = build(e, c, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("Right", m["btn-b"]);
+    EXPECT_EQ("Left", m["btn-x"]);
+    EXPECT_EQ("Top", m["btn-y"]);
+    EXPECT_EQ("L1 / L2", m["btn-l"]);   // _AnalogTriggers unset is on: the trigger presses L
+    EXPECT_EQ("R1 / R2", m["btn-r"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    EXPECT_EQ("D-pad / Left stick", m["dpad"]);
+}
+
+TEST(ButtonMapLinux, SeedlessKeymapUnderItsConfigHome) {
+    const ReaderEnv e = linuxEnv("seedlessds");
+    const PadModel pad = thimsyPad();
+    const Context c = game("seedlessds", "nds");
+    EXPECT_EQ(Source::kConfig, readEmulator(e, c, cat()).source);
+    auto m = rows(build(e, c, pad, cat()), pad);
+    EXPECT_EQ("Top", m["btn-x"]);    // k_6 = 100: BUTTON_Y, the top button
+    EXPECT_EQ("Left", m["btn-y"]);   // k_7 = 99: BUTTON_X, the left button
+    EXPECT_EQ("Bottom", m["btn-a"]);
+    EXPECT_EQ("L1", m["btn-l"]);     // _AnalogTriggers false: L2 sends 104, which k_8 does not hold
+    EXPECT_EQ("R1", m["btn-r"]);
+    // Android's places hold nothing on Linux, and Linux's folder is not Android's.
+    ReaderEnv a = e;
+    a.paths.seedlessData.clear();
+    EXPECT_EQ(Source::kDefaults, readEmulator(a, c, cat()).source);
+}
+
 // The Ports system's games are PortMaster ports on Linux; Android has none.
 TEST(ButtonMapLinux, PortsContext) {
     ContextInputs in;
@@ -3812,6 +3865,7 @@ TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
         {"flycast-none", game("flycast", "dreamcast")},
         {"m64-manual", game("mupen64plus-fz", "n64")},
         {"m64-auto", game("mupen64plus-fz", "n64")},
+        {"seedlessds", game("seedlessds", "nds")},
         {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
         {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
     int checked = 0;

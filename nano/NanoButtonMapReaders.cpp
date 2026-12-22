@@ -3995,14 +3995,62 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
 // SeedlessDS
 // ============================================================================================
 
+namespace {
+
+// SeedlessDS's Linux frontend sends, for each SDL game controller element, the Android key code
+// Android's built-in pad gives at that position (gammapad's Xbox-family pad: BUTTON_X 99 is the left
+// button, BUTTON_Y 100 the top one; controls.md C-5A, P-1). ABXY Swap is padd's, player 1 only
+// (controller-position rule): the frontend sees the positions padd sends.
+struct SeedlessSdlKey {
+    Sdl element;
+    const char* name;   // SDL's element name
+    int code;           // Android key code
+};
+constexpr SeedlessSdlKey kSeedlessSdlKeys[] = {
+    {Sdl::A, "a", 96},                  {Sdl::B, "b", 97},
+    {Sdl::X, "x", 99},                  {Sdl::Y, "y", 100},
+    {Sdl::LShoulder, "leftshoulder", 102}, {Sdl::RShoulder, "rightshoulder", 103},
+    // Digital only: with _AnalogTriggers off the frontend sends 104/105 past half travel, as Android
+    // does with persist.gammaos.gamepad.digital_triggers=1 (CU-SEEDLESS-LINUX-4).
+    {Sdl::LTrigger, "lefttrigger", 104}, {Sdl::RTrigger, "righttrigger", 105},
+    {Sdl::LStick, "leftstick", 106},    {Sdl::RStick, "rightstick", 107},
+    {Sdl::Start, "start", 108},         {Sdl::Back, "back", 109},
+    {Sdl::Guide, "guide", 110},
+    {Sdl::DUp, "dpup", 19},             {Sdl::DDown, "dpdown", 20},
+    {Sdl::DLeft, "dpleft", 21},         {Sdl::DRight, "dpright", 22},
+};
+
+// A keymap.xml code in the space the pad model reads: Android's key as it is, or with SDL's pads
+// (Linux) what Thimsy Gamepad sends for the element the frontend gives that code; a code no element
+// gives (a keyboard key) is nothing.
+std::vector<Input> seedlessKeyIn(const ReaderPaths& p, int code) {
+    if (!p.sdlPads) return {Input::key(code)};
+    std::vector<Input> out;
+    for (const SeedlessSdlKey& k : kSeedlessSdlKeys)
+        if (k.code == code) addAll(&out, sdlInputs(k.element));
+    return out;
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, int>> seedlessSdlKeyTable() {
+    std::vector<std::pair<std::string, int>> out;
+    for (const SeedlessSdlKey& k : kSeedlessSdlKeys) out.emplace_back(k.name, k.code);
+    return out;
+}
+
 ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     ReadResult res;
     res.emulatorName = "SeedlessDS";
     res.console = "nds";
+    // Its data folder: Android's app, or the Linux frontend's (env.paths.seedlessData, parity-17).
+    const std::string data = env.paths.seedlessData.empty() ? std::string("/data/data/com.seedlessds.app")
+                                                             : env.paths.seedlessData;
+    const bool sdl = env.paths.sdlPads;
     std::string xml;
-    static const char* const kSeedlessKeymap = "/data/data/com.seedlessds.app/shared_prefs/keymap.xml";
-    const bool have = readAppFile(env, kSeedlessKeymap, &xml, appdef::kMaxSettingsFile);
-    if (!have && settingsUnread(env, kSeedlessKeymap)) return settingsUnreadResult(res, "SeedlessDS");
+    const std::string keymap = data + "/shared_prefs/keymap.xml";
+    const bool have = readAppFile(env, keymap, &xml, appdef::kMaxSettingsFile);
+    if (!have && settingsUnread(env, keymap)) return settingsUnreadResult(res, "SeedlessDS");
     const Prefs p = have ? parsePrefs(xml) : Prefs();
     res.source = have ? Source::kConfig : Source::kDefaults;
     static const char* const kDs[12] = {"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b",
@@ -4015,19 +4063,32 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     for (int i = 0; i < 12; i++) {
         EmuBind* b = bindFor(&res.binds, kDs[i]);
         const int code = old ? kDef[i] : p.getInt(pre + std::to_string(i), kDef[i]);
-        if (code > 0 && taken.insert(code).second) addIn(&b->in, Input::key(code));
+        if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
     }
     // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
     static const struct { int i; int axis; int dir; } kFixed[] = {
         {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},
         {0, aaxis::kHatY, -1}, {1, aaxis::kHatY, 1}, {2, aaxis::kHatX, -1}, {3, aaxis::kHatX, 1}};
-    for (const auto& f : kFixed) addIn(&bindFor(&res.binds, kDs[f.i])->in, Input::axis(f.axis, f.dir));
+    static const Sdl kHat[4] = {Sdl::DUp, Sdl::DDown, Sdl::DLeft, Sdl::DRight};
+    for (const auto& f : kFixed) {
+        std::vector<Input>* in = &bindFor(&res.binds, kDs[f.i])->in;
+        if (!sdl) addIn(in, Input::axis(f.axis, f.dir));
+        else if (f.axis == aaxis::kHatX || f.axis == aaxis::kHatY) addAll(in, sdlInputs(kHat[f.i]));
+        else addIn(in, sdlStick(false, f.axis == aaxis::kY, f.dir));
+    }
     std::string cfg;
-    const bool analogTriggers = !readAppFile(env, appdef::kSeedlessPrefs, &cfg, appdef::kMaxSettingsFile) ||
+    const std::string prefs = env.paths.seedlessData.empty() ? std::string(appdef::kSeedlessPrefs)
+                                                              : data + "/shared_prefs/seedless_config.xml";
+    const bool analogTriggers = !readAppFile(env, prefs, &cfg, appdef::kMaxSettingsFile) ||
                                 parsePrefs(cfg).get("_AnalogTriggers", "true") != "false";
     if (analogTriggers) {
-        addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
-        addIn(&bindFor(&res.binds, "btn-r")->in, Input::axis(aaxis::kRTrigger, 1));
+        if (sdl) {
+            addAll(&bindFor(&res.binds, "btn-l")->in, sdlInputs(Sdl::LTrigger));
+            addAll(&bindFor(&res.binds, "btn-r")->in, sdlInputs(Sdl::RTrigger));
+        } else {
+            addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
+            addIn(&bindFor(&res.binds, "btn-r")->in, Input::axis(aaxis::kRTrigger, 1));
+        }
     }
     if (profile) res.notes.push_back("Key map profile " + std::to_string(profile + 1));
     return res;

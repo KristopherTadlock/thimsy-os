@@ -915,7 +915,7 @@ const char* slotWhere(int kind) {
         case SLOT_AZAHAR: return "Azahar's folder (only when one has been chosen in Azahar)";
         case SLOT_HAKUX: return "hakuX's app folder, files/console";
         case SLOT_VITA3K: return "installed by Vita3K itself into its memory card folder (pref-path)";
-        case SLOT_SEEDLESSDS: return "SeedlessDS's app folder, files/SeedlessDS/system";
+        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
         case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
         case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
         case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";

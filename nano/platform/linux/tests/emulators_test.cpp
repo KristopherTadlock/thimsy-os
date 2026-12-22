@@ -22,8 +22,10 @@
 
 #include "Emulators.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <map>
 #include <memory>
@@ -86,6 +88,16 @@ const char kDrasticDef[] = R"({"schema": 1, "id": "drastic", "name": "DraStic", 
   "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
   "bios": [{"slot": "drastic", "dir": "{home}/system"}],
   "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+
+// SeedlessDS's (mods/emulators/seedlessds.json, parity-17).
+const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "SeedlessDS", "kind": "standalone",
+  "packages": ["com.seedlessds.app"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "defaults": [{"system": "nds"}],
+  "config": {"home": "/storage/.config/seedlessds",
+             "main": "/storage/.config/seedlessds/shared_prefs/seedless_config.xml"},
+  "bios": [{"slot": "seedlessds", "dir": "{home}/system"}],
+  "launch": {"linux": [{"id": "seedlessds", "argv": ["/usr/bin/seedlessds", "{file.path}"],
+                        "env": {"HOME": "/storage"}, "hook": "linked", "sdl": true}]}})";
 
 class EmulatorsTest : public ::testing::Test {
  protected:
@@ -320,7 +332,8 @@ TEST_F(DefinitionsTest, RomSeedInstalledIsARunnableDefinition) {
     install("/usr/bin/retroarch");
     defs = emudefs::load(lo);
     EXPECT_TRUE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, "com.retroarch.aarch64"));
-    // Android's apps with a romseed writer have no Linux definition: never installed here.
+    // Android's apps with a romseed writer and no Linux definition: never installed here. (SeedlessDS
+    // has one since parity-17: SeedlessDsIsInstalledButItsRomFolderIsNotSeeded.)
     for (const char* pkg : {"org.dolphinemu.dolphinemu", "com.armsx2", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.seedlessds.app"})
         EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, pkg)) << pkg;
@@ -355,6 +368,20 @@ TEST_F(DefinitionsTest, DrasticFolderRowsOnlyForTheImagesDrastic) {
     EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // not installed
     install("/usr/share/drastic/drastic-run");
     EXPECT_TRUE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));
+}
+
+// parity-17 (CU-SEEDLESS-LINUX-6): with its definition and program, SeedlessDS is installed for
+// seeding, but its writer edits rom_library.xml, SeedlessDS's own game library, which the Linux
+// frontend does not have (Nano is the library): the settings file stays "", so the writer is inert.
+TEST_F(DefinitionsTest, SeedlessDsIsInstalledButItsRomFolderIsNotSeeded) {
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    install("/usr/bin/seedlessds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    const emudefs::LoadResult defs = emudefs::load(lo);
+    ASSERT_TRUE(defs.errors.empty()) << (defs.errors.empty() ? std::string() : defs.errors[0]);
+    EXPECT_TRUE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, "com.seedlessds.app"));
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs.defs, "com.seedlessds.app"), "");
 }
 
 TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
@@ -903,4 +930,155 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     property_set("sys.boot_completed", "0");
     EXPECT_FALSE(nanoseam::romSeedReady());   // before the first frame, whatever the drives
     platform->volumes.reset();                // it holds this test's isMount
+}
+
+// ---- SeedlessDS (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
+
+// The BIOS slot the schema and NanoEmuDefs accept, and its folder: the definition's system folder.
+TEST_F(DefinitionsTest, SeedlessDsBiosSlotIsItsSystemFolder) {
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    install("/usr/bin/seedlessds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    const emudefs::LoadResult defs = emudefs::load(lo);
+    ASSERT_TRUE(defs.errors.empty()) << (defs.errors.empty() ? std::string() : defs.errors[0]);
+    ASSERT_EQ(defs.defs.size(), 1u);
+    android::nanobios::Layout l;
+    nanolinux::biosLayoutFor("/storage/1234-ABCD", defs.defs, {"rk3566", 1024}, root, &l);
+    EXPECT_EQ(l.slotDirs["seedlessds"], "/storage/.config/seedlessds/system");
+    nanolinux::biosLayoutFor("", defs.defs, {"rk3566", 1024}, root, &l);
+    EXPECT_EQ(l.slotDirs["seedlessds"], "/storage/.config/seedlessds/system");   // no card: the same
+    ASSERT_TRUE(static_cast<bool>(l.installed));
+    EXPECT_TRUE(l.installed("com.seedlessds.app"));
+}
+
+// The nds default is SeedlessDS's, by its package.
+TEST_F(DefinitionsTest, SeedlessDsIsTheNdsDefault) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    install("/usr/bin/seedlessds");
+    auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    ASSERT_EQ(d.count("nds"), 1u);
+    EXPECT_EQ(d["nds"].package, "com.seedlessds.app");
+    EXPECT_TRUE(d["nds"].coreSo.empty());
+    EXPECT_TRUE(make({"rk3566", 1024})->appInstalled("com.seedlessds.app"));
+}
+
+TEST_F(DefinitionsTest, SeedlessDataDirIsTheRunnableDefinitionsConfigHome) {
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    emudefs::LoadResult defs = emudefs::load(lo);
+    EXPECT_EQ(nanolinux::seedlessDataDirFor(defs.defs, {"rk3566", 1024}, root), "");   // not installed
+    install("/usr/bin/seedlessds");
+    defs = emudefs::load(lo);
+    EXPECT_EQ(nanolinux::seedlessDataDirFor(defs.defs, {"rk3566", 1024}, root), "/storage/.config/seedlessds");
+    EXPECT_EQ(nanolinux::seedlessDataDirFor({}, {"rk3566", 1024}, root), "");
+    // A user definition cannot point Nano's writes outside /storage.
+    std::string text = kSeedlessDef;
+    const std::string home = "\"home\": \"/storage/.config/seedlessds\"";
+    text.replace(text.find(home), home.size(), "\"home\": \"/etc/seedlessds\"");
+    define(emudefs::kImageDir, "seedlessds", text.c_str());
+    defs = emudefs::load(lo);
+    EXPECT_EQ(nanolinux::seedlessDataDirFor(defs.defs, {"rk3566", 1024}, root), "");
+}
+
+TEST(SeedlessPrefsVersion, OneNumber) {
+    EXPECT_EQ(nanolinux::seedlessPrefsVersion("111\n"), 111);
+    EXPECT_EQ(nanolinux::seedlessPrefsVersion(" 115 "), 115);
+    EXPECT_EQ(nanolinux::seedlessPrefsVersion(""), -1);
+    EXPECT_EQ(nanolinux::seedlessPrefsVersion("1.0.1"), -1);
+    EXPECT_EQ(nanolinux::seedlessPrefsVersion("111 112"), -1);
+}
+
+// The DS layout step's places on Linux: SeedlessDS only, its config home, prefs-version, never Dual
+// Screen, and the plain-file Io, with which the shared step writes 1.0.1's files under
+// /storage/.config/seedlessds/shared_prefs.
+TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    emudefs::LoadResult defs = emudefs::load(lo);
+    android::nanodsl::Screens screens;
+    screens.mode = android::nanodsl::Mode::kHandheld;
+    screens.main = {640, 480};
+    screens.panel = {640, 480};
+    android::nanodsl::Places p;
+    p.pkg = "com.seedlessds.app";
+    // Not installed: nothing (no Io).
+    nanolinux::dsLayoutPlacesFor(p.pkg, defs.defs, {"rk3566", 1024}, root, screens, "111\n", {}, &p);
+    EXPECT_FALSE(static_cast<bool>(p.io.read));
+    install("/usr/bin/seedlessds");
+    defs = emudefs::load(lo);
+    // WatermelonDS and Azahar have no Linux definition: nothing.
+    for (const char* other : {"me.magnum.melondualds", "org.azahar_emu.azahar"}) {
+        android::nanodsl::Places o;
+        o.pkg = other;
+        nanolinux::dsLayoutPlacesFor(other, defs.defs, {"rk3566", 1024}, root, screens, "111\n", {}, &o);
+        EXPECT_FALSE(static_cast<bool>(o.io.read)) << other;
+    }
+    nanolinux::dsLayoutPlacesFor(p.pkg, defs.defs, {"rk3566", 1024}, root, screens, "111\n",
+                                 {"com.retroarch.aarch64"}, &p);
+    ASSERT_TRUE(static_cast<bool>(p.io.read));
+    EXPECT_FALSE(static_cast<bool>(p.io.relabel));
+    EXPECT_EQ(p.seedlessData, "/storage/.config/seedlessds");
+    EXPECT_EQ(p.seedlessVersion, 111);
+    EXPECT_FALSE(p.seedlessDual);
+    EXPECT_EQ(p.running, (std::set<std::string>{"com.retroarch.aarch64"}));
+    EXPECT_EQ(p.screens.main, (android::nanodsl::Size{640, 480}));
+    // Dual Screen never reaches the step on Linux: one output per game.
+    android::nanodsl::Screens dual = screens;
+    dual.mode = android::nanodsl::Mode::kDual;
+    dual.second = {1920, 1080};
+    android::nanodsl::Places q;
+    q.pkg = p.pkg;
+    nanolinux::dsLayoutPlacesFor(q.pkg, defs.defs, {"rk3566", 1024}, root, dual, "115", {}, &q);
+    EXPECT_EQ(q.screens.mode, android::nanodsl::Mode::kDocked);
+    EXPECT_EQ(q.screens.second, (android::nanodsl::Size{}));
+    EXPECT_EQ(q.seedlessVersion, 115);
+
+    // The shared step with these places: 1.0.1's files under the config home, through the plain Io.
+    p.choicesFile = root + "/choices.json";
+    p.sidecar = root + "/owned.json";
+    p.romPath = "/storage/1234-ABCD/roms/nds/Game.nds";
+    p.running.clear();
+    EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kNotSetUp);   // no shared_prefs yet
+    ASSERT_EQ(p.io.mkdirs("/storage/.config/seedlessds/shared_prefs"), 0);
+    const android::nanodsl::Result r = android::nanodsl::run(p);
+    ASSERT_EQ(r.ran, android::nanodsl::Ran::kWritten);
+    std::string text;
+    ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/seedless_config.xml", &text));
+    EXPECT_NE(text.find("sharp_bilinear"), std::string::npos);
+    ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/ctrl_layout.xml", &text));
+    EXPECT_NE(text.find("top_scale"), std::string::npos);
+    EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kUnchanged);
+    // While SeedlessDS runs, nothing is written.
+    p.running = {"com.seedlessds.app"};
+    EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kRunning);
+    // 1.0.4's prefs-version: left alone.
+    p.running.clear();
+    p.seedlessVersion = nanolinux::seedlessPrefsVersion("115");
+    EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kNotSetUp);
+}
+
+// The plain Io: a link is never read or written through, a rewrite keeps the file's mode.
+TEST_F(DefinitionsTest, PlainFileIoKeepsModesAndFollowsNoLink) {
+    const android::nanodsl::Io io = nanolinux::plainFileIo(root);
+    ASSERT_EQ(io.mkdirs("/storage/x/y"), 0);
+    EXPECT_TRUE(io.isDir("/storage/x/y"));
+    EXPECT_EQ(io.write("/storage/x/y/a.xml", "one"), ENOENT);   // write needs the file
+    ASSERT_EQ(io.create("/storage/x/y/a.xml", "one"), 0);
+    ASSERT_EQ(chmod((root + "/storage/x/y/a.xml").c_str(), 0600), 0);
+    ASSERT_EQ(io.write("/storage/x/y/a.xml", "two"), 0);
+    std::string t;
+    ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
+    EXPECT_EQ(t, "two");
+    struct stat st;
+    ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 07777, 0600u);
+    ASSERT_EQ(symlink((root + "/storage/x/y/a.xml").c_str(), (root + "/storage/x/y/l.xml").c_str()), 0);
+    EXPECT_FALSE(io.read("/storage/x/y/l.xml", &t));
+    EXPECT_NE(io.create("/storage/x/y/l.xml", "three"), 0);
+    ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
+    EXPECT_EQ(t, "two");
 }
