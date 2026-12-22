@@ -3,5 +3,5 @@
 # BR2_DOWNLOAD_FORCE_CHECK_HASHES a real build refuses these files until
 # then, and linux/tools/lint_packages.py reports the package as pending.
 # One line per file:
-# sha256  <hash>  libretro-mgba-31223bd5b1a213c771ee03d263b8aec6d59fb8cb.tar.gz
+# sha256  <hash>  libretro-mgba-1cf9aba08f86ce07e855cb255bfc254c56e24cd8.tar.gz
 # sha256  <hash>  LICENSE

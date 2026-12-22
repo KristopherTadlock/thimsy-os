@@ -4,5 +4,5 @@
 # then, and linux/tools/lint_packages.py reports the package as pending.
 # A git site: Buildroot packs the clone, submodules included, as the -git4 tarball.
 # One line per file:
-# sha256  <hash>  libretro-pcsx-rearmed-a4f5fc303075e6809ccb62ec01a7ca2d6ecaf466-git4.tar.gz
+# sha256  <hash>  libretro-pcsx-rearmed-921faa093e588c892d702b96419af2196f3d08dc-git4.tar.gz
 # sha256  <hash>  COPYING

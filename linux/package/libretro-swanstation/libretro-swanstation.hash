@@ -4,5 +4,5 @@
 # then, and linux/tools/lint_packages.py reports the package as pending.
 # A git site: Buildroot packs the clone, submodules included, as the -git4 tarball.
 # One line per file:
-# sha256  <hash>  libretro-swanstation-2446aa936ab8516068c2553336c3cda29f22ac1b-git4.tar.gz
+# sha256  <hash>  libretro-swanstation-631f0fb31b809e0f889d7c551fe695788e39c1d3-git4.tar.gz
 # sha256  <hash>  LICENSE
