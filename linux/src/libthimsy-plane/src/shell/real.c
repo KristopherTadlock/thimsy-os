@@ -53,16 +53,31 @@ static void* next(const char* name) {
 /* A function pointer from dlsym's void*, as POSIX allows (a plain cast, not a type pun). */
 #define LOAD(name) (tp_real.name = (__typeof__(tp_real.name))next(#name))
 
-static void resolve(void) {
-    size_t i;
+static void resolve_dlsym(void) {
     tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", TP_DLSYM_VERSION);
     if (tp_real.dlsym == NULL) {
         /* A linked hook: libc precedes it (see next). libc is always loaded; ask it by handle. */
         void* libc = dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD);
         if (libc != NULL) tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(libc, "dlsym", TP_DLSYM_VERSION);
     }
-    if (tp_real.dlsym == NULL) return; /* every interposer then fails soft (ENOSYS); thimsy_plane_ready is 0 */
-    for (i = 0; i < sizeof(kLibs) / sizeof(kLibs[0]); i++) s_libs[i] = dlopen(kLibs[i], RTLD_NOW | RTLD_NOLOAD);
+}
+
+/* The real dlsym alone. A library's constructor may be the caller (glvnd's libGLdispatch looks up
+ * pthread_create in its own), before the libraries that need it are set up, so nothing is opened here. */
+static void* (*real_dlsym(void))(void*, const char*) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, resolve_dlsym);
+    return tp_real.dlsym;
+}
+
+static void resolve(void) {
+    size_t i;
+    if (real_dlsym() == NULL) return; /* every interposer then fails soft (ENOSYS); thimsy_plane_ready is 0 */
+    /* Only a linked hook needs them: dlopen runs the constructors a library still has to run, and a
+     * preloaded hook may be asked (an open) from one of those. */
+    if (tp_real.dlsym(RTLD_NEXT, "drmModePageFlip") == NULL || tp_real.dlsym(RTLD_NEXT, "gbm_create_device") == NULL ||
+        tp_real.dlsym(RTLD_NEXT, "eglSwapBuffers") == NULL)
+        for (i = 0; i < sizeof(kLibs) / sizeof(kLibs[0]); i++) s_libs[i] = dlopen(kLibs[i], RTLD_NOW | RTLD_NOLOAD);
     LOAD(drmModePageFlip);
     LOAD(drmModeSetCrtc);
     LOAD(drmModeAtomicCommit);
@@ -207,8 +222,7 @@ void* tp_interposer_for(const char* name) {
  * targets depends on (guess; MangoHud ships the same compromise). */
 TP_EXPORT void* dlsym(void* handle, const char* name) {
     void* mine;
-    tp_real_resolve();
-    if (tp_real.dlsym == NULL) return NULL;
+    if (real_dlsym() == NULL) return NULL;
     if (handle != RTLD_NEXT && handle != RTLD_DEFAULT && (mine = tp_interposer_for(name)) != NULL) {
         /* Only for a library that really defines the name, so a probe for a missing symbol still
          * fails as it would. */
