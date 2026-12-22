@@ -22,6 +22,13 @@ p='src/gallium/frontends/lavapipe/lvp_wsi.c'; t=open(p).read()
 t=t.replace('VkResult\nlvp_init_wsi(','static bool lvp_any(VkPhysicalDevice p, int fd) { return true; }\n\nVkResult\nlvp_init_wsi(',1)
 t=t.replace('   physical_device->wsi_device.wants_linear = true;\n','   physical_device->wsi_device.wants_linear = true;\n   if (getenv("LVP_TEST_ANY_CARD")) physical_device->wsi_device.can_present_on_device = lvp_any;\n',1)
 assert 'lvp_any;' in t; open(p,'w').write(t)
+# Lavapipe leaves the display platform out; PanVK has it (panvk_instance.h).
+p='src/gallium/frontends/lavapipe/lvp_device.c'; t=open(p).read()
+x='#if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \\\n    defined(VK_USE_PLATFORM_WIN32_KHR)'
+assert t.count(x)==1; t=t.replace(x,x.replace('(VK_USE_PLATFORM_WAYLAND_KHR)','(VK_USE_PLATFORM_DISPLAY_KHR) || defined(VK_USE_PLATFORM_WAYLAND_KHR)'))
+x='   .EXT_debug_utils                          = true,\n#ifdef LVP_USE_WSI_PLATFORM\n'
+assert t.count(x)==1; t=t.replace(x,x+'   .KHR_get_display_properties2 = true, .KHR_display = true, .EXT_acquire_drm_display = true, .EXT_direct_mode_display = true,\n')
+open(p,'w').write(t)
 PY
 meson setup b --prefix=/opt/t --libdir=lib -Dbuildtype=release -Dplatforms= -Dglx=disabled -Degl=enabled -Dgbm=enabled \
   -Dgles1=enabled -Dgles2=enabled -Dopengl=true -Dgallium-drivers=panfrost,llvmpipe,softpipe -Dvulkan-drivers=panfrost,swrast \

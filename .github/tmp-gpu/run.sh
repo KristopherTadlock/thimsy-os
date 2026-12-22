@@ -5,6 +5,7 @@ ls -l /dev/dri /dev/udmabuf 2>&1; grep -H . /sys/class/drm/card*/device/driver/m
 export LD_LIBRARY_PATH=/opt/t/lib SDL_VIDEODRIVER=kmsdrm SDL_VIDEO_DRIVER=kmsdrm SDL_VIDEO_EGL_DRIVER=libEGL.so.1 XDG_RUNTIME_DIR=/tmp
 export VK_DRIVER_FILES=$(ls /opt/t/share/vulkan/icd.d/lvp_icd*.json) LIBGL_DRIVERS_PATH=/opt/t/lib/dri EGL_LOG_LEVEL=warning
 export SDL_KMSDRM_DEVICE_INDEX=${CARD:-0} SDL_VIDEO_KMSDRM_DEVICE_INDEX=${CARD:-0} SDL_KMSDRM_REQUIRE_DRM_MASTER=1 LIBSEAT_BACKEND=noop
+export VK_LOADER_DEBUG=${VK_LOADER_DEBUG:-error}; vulkaninfo --summary 2>&1 | head -60
 bad=0
 t() { # name, expected line, then env and command
   local n=$1 want=$2; shift 2; echo "::group::$n"
