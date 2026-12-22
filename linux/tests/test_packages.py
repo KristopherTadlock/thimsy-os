@@ -266,7 +266,9 @@ class CommittedRecipes(unittest.TestCase):
         # The fork tarball is an extra download, so legal-info saves it as
         # corresponding source; build.sh writes the hash file, so the pinned
         # lines live in extra-downloads.hash and there is no .hash here.
-        self.assertIn("file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
+        # "file+": dl-wrapper gives an extra download with no method to wget,
+        # which has no file:// (the first Buildroot build stopped there).
+        self.assertIn("file+file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
         self.assertFalse((d / "yabasanshiro2.hash").exists())
         hashes = (d / "extra-downloads.hash").read_text(encoding="utf-8")
         self.assertIn("94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f", hashes)
