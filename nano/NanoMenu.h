@@ -856,6 +856,11 @@ private:
     void handleSettingsTreeRight();
     void startSettingsValueRefresh();
     std::string getSettingsCachedValue(int nodeIdx) const;
+    void settingsCacheSaved(int nodeIdx, const std::string& val);   // a value just saved, as the row shows it
+    // Saves a setting for a menu. False: the store refused it (a value too long, a write that failed)
+    // and the user was told, so the caller keeps showing the stored value. Menu thread.
+    bool saveSetting(SettingSource source, const std::string& key, const std::string& val);
+    void settingNotSaved(const std::string& val);   // that message, for a write made another way
     void settingsToggleValue(int nodeIdx);
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
@@ -1886,6 +1891,8 @@ private:
     void gameDelete(bool withMedia);
     std::string mGameDeletePath;
     int mGameDeleteSys = -1;
+    static constexpr int kDlgDelCollection = 81;       // Delete Collection's question (theme key)
+    std::string mCollectionDel;                        // the collection it asks about
     // Multi-disc games (NanoDiscs.h): launching an .m3u of two or more discs asks which disc to start
     // (theme key kDlgDiscChoice), the last one played chosen first; the answer runs the launch again.
     static constexpr int kDlgDiscChoice = 80;
@@ -2818,6 +2825,7 @@ private:
     // device shows BOTH DSi screens stacked instead of dropping the top screen.
     int  mNdsStackMode = 0;
     bool mNdsStack = false;       // effective: stack both DSi screens on one panel this frame
+    bool mNdsBackdropDone = false;   // renderNds drew the backdrop of both stacked halves
     bool mNdsHadSecondary = false;// latched: a secondary panel has been seen (never flips back,
                                   // so a transient glFbo=0 during the boot handoff can't briefly
                                   // toggle a dual device into single-screen stacked mode)
@@ -3434,6 +3442,9 @@ private:
     void   loadWallpaperTextures();               // (re)decode the wallpaper stills from the props (frees old)
     void   wallpaperRetryIfNeeded();              // retry the wallpaper load until it succeeds (cold-boot storage race)
     int64_t mWpRetryLastMs = 0;                   // throttle stamp for wallpaperRetryIfNeeded
+    int    mWpRetries = 0;                        // tries in a row that left a wallpaper missing
+    struct WpBad { std::string path; int64_t mtime = 0, size = 0; int tries = 0; };
+    WpBad  mWpBad[2];                             // the local picture that did not decode, top and bottom
     void   drawWallpaperFill(int panel);          // cover-fit blit of the panel's wallpaper over the full panel
     void   compositeWallpaperIntoWorkTex(int panel);  // paint the panel's wallpaper into ps3bg's work texture so
                                                   // the frost backdrops, glass icons + PSP clock sample it, not the gradient
@@ -4103,6 +4114,7 @@ private:
     bool gpCaptureHandleKey(int code, int value); // latch the first press during capture
     void popToActionEdit();                       // pop pickers back to the edit level + rebuild
     std::string actScopePrefix();                 // prop prefix for the active scope
+    bool actScopeForWrite();                      // makes the app's profile before its first rule; false (told) at the limit
     int  actProfileIndexForPkg(const std::string& pkg, bool create);
     void actReadRule(int code, int& hold, std::string& s, std::string& l);
     void actSetSlot(int code, int slot, const std::string& spec);  // slot 0=short 1=long
@@ -6884,7 +6896,7 @@ private:
     // ---- Internet Connection Settings wizard (NanoMenuPS3Menu.cpp) -------------
     // 1:1 port of the web NETCONF wireless flow with a real cmd-wifi backend:
     // intro -> method -> connection -> WLAN scan/AP list -> security/key (OSK) ->
-    // IP/DNS/MTU/proxy/UPnP (Custom) -> review -> save (connect) -> test. Rendered
+    // IP/DNS/MTU/proxy (Custom) -> review -> save (connect) -> test. Rendered
     // with the same chrome as the fullscreen dialogs + a horizontal slide.
     bool   mPs3WizActive = false;
     int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
@@ -6904,17 +6916,18 @@ private:
     std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
     // Collected values (mirror web wizState.values):
     std::string mPs3WizSsid;              // chosen SSID
+    std::string mPs3WizApName;            // the scan list's network under the cursor, and its row
+    int    mPs3WizApRow = -1;
+    void   wizApFollow();                 // a new scan result: the cursor stays on that network
     int    mPs3WizSecTok = 0;             // cmd-wifi security token: 0 open,1 wep,2 wpa2,3 wpa3,4 owe
     std::string mPs3WizSecLabel;          // display security label
     std::string mPs3WizKey;               // WEP/WPA passphrase
     bool   mPs3WizChangePwOnly = false;   // saved-net "Change Password": key -> WS_SAVE (skip IP/advanced walk)
     std::string mPs3WizMethod, mPs3WizConn, mPs3WizWlanMode;
-    std::string mPs3WizIpMode, mPs3WizDnsMode, mPs3WizMtuMode, mPs3WizProxyMode, mPs3WizUpnp;
+    std::string mPs3WizIpMode, mPs3WizDnsMode, mPs3WizMtuMode, mPs3WizProxyMode;
     std::string mPs3WizIpAddr, mPs3WizSubnet, mPs3WizRouter, mPs3WizPdns, mPs3WizSdns;
     std::string mPs3WizMtu, mPs3WizProxyAddr, mPs3WizProxyPort;
     std::string mPs3WizOpmode, mPs3WizSpeedDuplex;          // wired op-mode + speed/duplex
-    std::string mPs3WizPppoeUser, mPs3WizPppoePass;         // PPPoE
-    std::string mPs3WizDhcpHost;                            // DHCP host name
     std::string mPs3WizEapUser, mPs3WizEapPass;             // EAP authentication
     int mPs3WizPendingTextField = -1;   // text-field OSK to open from the render loop
                                         // (deferred so chained text fields don't open
@@ -7023,6 +7036,9 @@ private:
     int mSettingsEditNodeIdx;
     bool mSettingsValuesDirty;
     mutable std::mutex mSettingsValueMutex;
+    // The rows saved from the tree, each with its place in the order of saves (under that mutex).
+    std::unordered_map<int, unsigned> mSettingsValueWritten;
+    unsigned mSettingsValueWrites = 0;
     std::unordered_map<int, std::string> mSettingsValueCache;
     size_t mSettingsBuiltNodes = 0;   // the builder's nodes; External Controllers' rows follow them
     int mSettingsExtPadsListSel = 0;  // the cursor in External Controllers when Player Number opened

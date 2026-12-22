@@ -1376,6 +1376,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:libpng:png.h",
     "nano:NanoArcadeRemap.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoCloseLabel.h",
@@ -1418,9 +1419,11 @@
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/GameMenu.h",
+    "nano:platform/seams/PadAxes.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/ShaderCompile.h",
+    "nano:platform/seams/WiredNet.h",
     "nano:shade/GlobalShaderModel.h",
     "nano:shade/ShadeFileIo.h",
     "nano:stb_image.h",
@@ -2752,6 +2755,11 @@
     "stub:compat/stubs/include/utils/String8.h"
    ]
   },
+  "platform/firmware/PadAxes.cpp": {
+   "includes": [
+    "nano:platform/seams/PadAxes.h"
+   ]
+  },
   "platform/firmware/PadOpen.cpp": {
    "includes": [
     "nano:platform/seams/PadOpen.h"
@@ -2919,6 +2927,11 @@
   "platform/firmware/WifiConfig.cpp": {
    "includes": [
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/firmware/WiredNet.cpp": {
+   "includes": [
+    "nano:platform/seams/WiredNet.h"
    ]
   },
   "platform/firmware/WriteBuffer.cpp": {
@@ -3305,6 +3318,11 @@
     "shim:compat/include/android-base/properties.h"
    ]
   },
+  "platform/host/PadAxes.cpp": {
+   "includes": [
+    "nano:platform/seams/PadAxes.h"
+   ]
+  },
   "platform/host/PadOpen.cpp": {
    "includes": [
     "nano:platform/linux/PadOpenKey.h",
@@ -3396,6 +3414,11 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/host/WiredNet.cpp": {
+   "includes": [
+    "nano:platform/seams/WiredNet.h"
    ]
   },
   "platform/host/WriteBuffer.cpp": {
@@ -3819,6 +3842,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/PadAxes.cpp": {
+   "includes": [
+    "nano:platform/seams/PadAxes.h"
+   ]
+  },
   "platform/linux/PadOpen.cpp": {
    "includes": [
     "nano:platform/linux/PadOpenKey.h",
@@ -4099,6 +4127,11 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/actions/Network.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/linux/WiredNet.cpp": {
+   "includes": [
+    "nano:platform/seams/WiredNet.h"
    ]
   },
   "platform/linux/WriteBuffer.cpp": {
@@ -5024,6 +5057,7 @@
     "missing:Capabilities.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
+    "nano:platform/seams/PadAxes.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -9818,6 +9852,12 @@
     ]
    }
   },
+  "platform/firmware/PadAxes.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/PadOpen.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9977,6 +10017,12 @@
    "needs": {}
   },
   "platform/firmware/WifiConfig.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/WiredNet.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -11229,6 +11275,7 @@
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLaunch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/PadAxes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PadOpen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Panels.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Pdf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
@@ -11251,6 +11298,7 @@
    "platform/firmware/UsbTransfer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/WifiConfig.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/WiredNet.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/WriteBuffer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",

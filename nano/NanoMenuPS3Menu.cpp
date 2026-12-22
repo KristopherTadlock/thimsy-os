@@ -38,6 +38,7 @@
 #include "NanoVideo.h"
 #include "NanoMenuPS3Globe.h"
 #include "NanoMenuPS3Data.h"
+#include "NanoAtomicFile.h"  // saving nano_categories.json
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
 #include "NanoOrientToken.h" // orienttoken::targetPackage: the row over a ROM game (parity item 20)
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
@@ -77,6 +78,7 @@
 #include <sys/ioctl.h>
 #include <linux/input.h>
 #include <algorithm>
+#include <set>
 #include <vector>
 #include <functional>
 #include <sys/stat.h>   // stat() for ROM file size in the Information page
@@ -120,9 +122,11 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "platform/seams/PadAxes.h"       // the right stick's codes on this platform's pads (calibration)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
+#include "platform/seams/WiredNet.h"      // Internet Connection Settings' Wired Connection
 
 namespace android {
 
@@ -294,6 +298,9 @@ static void ps3BoxDownscaleRGBA(const uint8_t* src, int sw, int sh,
     }
 }
 
+// The largest icon or theme picture decoded (64 MB as RGBA); a larger one is not shown.
+static constexpr int kIconSideMax = 4096;
+
 // maxSize>0 right-sizes the category icon to the panel (source art is 512 but is
 // drawn at <=CAT_ICON_ACTIVE px); 0 keeps full resolution.
 static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
@@ -315,6 +322,10 @@ static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
     png_read_info(png, info);
     int w = png_get_image_width(png, info);
     int h = png_get_image_height(png, info);
+    if (w > kIconSideMax || h > kIconSideMax) {
+        png_destroy_read_struct(&png, &info, nullptr); fclose(fp);
+        return 0;
+    }
     int color = png_get_color_type(png, info);
     int depth = png_get_bit_depth(png, info);
     if (depth == 16) png_set_strip_16(png);
@@ -374,6 +385,10 @@ GLuint NanoMenu::loadColorIconTexAbs(const char* absPath) {
     png_read_info(png, info);
     int w = png_get_image_width(png, info);
     int h = png_get_image_height(png, info);
+    if (w > kIconSideMax || h > kIconSideMax) {
+        png_destroy_read_struct(&png, &info, nullptr); fclose(fp);
+        return 0;
+    }
     int color = png_get_color_type(png, info);
     int depth = png_get_bit_depth(png, info);
     if (depth == 16) png_set_strip_16(png);
@@ -609,6 +624,7 @@ void NanoMenu::ndsSaveReturnPath() {
 // hard-guarded so it can NEVER re-launch: it stops the moment a step fails to grow the stack
 // (a leaf / changed data) and cancels any launch-fade or launched_pkg the replay might arm.
 // One-shot (the prop is cleared on read); called once from initPs3Menu after the menu builds.
+static bool ps3QaOpensSubmenu(int qa);   // defined with the Quick Menu actions below
 void NanoMenu::ndsRestoreReturnPath() {
     if (!mNdsTheme) return;
     char buf[256] = {};
@@ -642,11 +658,14 @@ void NanoMenu::ndsRestoreReturnPath() {
         chain.push_back(st);
     }
     if (chain.empty()) return;
-    auto resolve = [](const Step& st, const std::vector<Ps3Item>& items) {
+    auto stepIs = [](const Step& st, const Ps3Item& it) {   // a legacy slot index names no item
+        return !st.byId || (it.kind == st.kind && it.a == st.a && it.b == st.b);
+    };
+    auto resolve = [&stepIs](const Step& st, const std::vector<Ps3Item>& items) {
         const int n = (int)items.size();
         if (st.byId) {
             for (int i = 0; i < n; i++)
-                if (items[i].kind == st.kind && items[i].a == st.a && items[i].b == st.b) return i;
+                if (stepIs(st, items[i])) return i;
             return 0;   // the item is gone (ROM deleted, system hidden): the level's first card
         }
         return (st.slot >= 0 && st.slot < n) ? st.slot : 0;
@@ -667,6 +686,12 @@ void NanoMenu::ndsRestoreReturnPath() {
 
     for (size_t i = 1; i < chain.size(); i++) {
         size_t before = mPs3Stack.size();
+        // Only a row that opens a level is pressed: not one put in the place of an item that is
+        // gone, and never a Quick Menu action (Power Off).
+        const std::vector<Ps3Item>& items = ps3CurItems();
+        const int at = ps3CurSel();
+        if (at < 0 || at >= (int)items.size() || !stepIs(chain[i - 1], items[at])) break;
+        if (items[at].kind == PS3_QUICK && !ps3QaOpensSubmenu(items[at].a)) break;
         ps3XmbSelect();                                  // drill the current item (ps3CurSel == chain[i-1])
         if (mPs3Stack.size() <= before) break;           // a leaf / changed data: stop, do not go deeper
         int nk = (int)mPs3Stack.back().items.size();
@@ -1743,22 +1768,9 @@ void NanoMenu::saveCatOrder() {
     std::string text = njson::serialize(root, true);
 
     const std::string path = catOrderPath();
-    const std::string tmp = path + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp.c_str(), errno); return; }
-    size_t off = 0;
-    bool ok = true;
-    while (off < text.size()) {
-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
-        if (w <= 0) { ok = false; break; }
-        off += (size_t)w;
-    }
-    fsync(fd);
-    close(fd);
-    if (!ok) { unlink(tmp.c_str()); ALOGW("NanoMenu: write of nano_categories.json failed"); return; }
-    if (rename(tmp.c_str(), path.c_str()) != 0) {
-        ALOGW("NanoMenu: rename of nano_categories.json failed (errno %d)", errno);
-        unlink(tmp.c_str());
+    if (!atomicfile::writeFile(path, text)) {
+        ALOGW("NanoMenu: saving nano_categories.json failed (errno %d)", errno);
+        settingNotSaved(std::string());
         return;
     }
     (void)chown(path.c_str(), 0, 0);
@@ -3111,6 +3123,24 @@ static std::string nanoCaptureCmd(const std::string& cmdline) {
     return out;
 }
 
+// The launch hand-off's intent file, whole or not at all: false when it could not be written.
+static bool writeLaunchIntentFile(const std::string& intent) {
+    const char* f = "/data/system/nano_launch_intent.txt";
+    int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (ifd < 0) return false;
+    size_t done = 0;
+    while (done < intent.size()) {
+        const ssize_t w = write(ifd, intent.data() + done, intent.size() - done);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) break;
+        done += (size_t)w;
+    }
+    const bool ok = close(ifd) == 0 && done == intent.size();
+    if (!ok) { unlink(f); return false; }   // never half an intent: the launch goes without the file
+    chmod(f, 0644);
+    return true;
+}
+
 // Resolve the activity ("pkg/activity") an intent goes to, given as `cmd package resolve-activity`
 // arguments. This runs a synchronous binder popen (bounded by nanoCaptureCmd's hard timeout);
 // callers on the render thread MUST keep it off the frame path, where it could stall past the
@@ -3229,11 +3259,9 @@ void NanoMenu::launchAndroidSettings() {
         commitLaunch(LaunchTuple()
                 .app(pkg.c_str())
                 .launchedPkg(pkg.c_str()));
-        const char* f = "/data/system/nano_launch_intent.txt";
-        int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-        if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
+        const bool written = writeLaunchIntentFile(intent);
         commitLaunch(LaunchTuple()
-                .intent(ifd >= 0 ? "file" : "")
+                .intent(written ? "file" : "")
                 // Trigger LAST, once the intent file + target props are in place, so the framework hand-off
                 // never observes a half-written launch request.
                 .retroarch("1"));
@@ -3735,8 +3763,7 @@ void NanoMenu::colorPickerApply() {
     if (!mCpBinding) return;
     if (mCpApplyMode == 2) {   // Background Colour: stored as a bare 6-digit hex
         std::string hex = cpHex(mCpHue, mCpSat, mCpVal).substr(1);
-        writeSettingValue(mCpBinding->source, mCpBinding->key, hex);
-        mPs3BindCache[mCpBinding->label] = hex;
+        if (saveSetting(mCpBinding->source, mCpBinding->key, hex)) mPs3BindCache[mCpBinding->label] = hex;
         refreshBoundValuesInStack();
         mDisplayDirty = true;
         return;
@@ -3781,7 +3808,7 @@ std::string NanoMenu::customAccentHex() const {
 //     LED Brightness slider stays meaningful for the Follow / animation effect modes.
 void NanoMenu::applyRgbSolidColor(const std::string& hex, const Ps3SettingBinding* b) {
     if (!b) return;
-    writeSettingValue(b->source, b->key, hex);
+    if (!saveSetting(b->source, b->key, hex)) return;
     if (!strcmp(b->key, "persist.gammaos.primary.rgb_hex_custom"))
         writeSettingValue(SettingSource::kProp, "persist.gammaos.primary.rgb_hex", hex);
     writeSettingValue(SettingSource::kProp, "persist.gammaos.rgb.effect", "none");
@@ -3991,8 +4018,9 @@ void NanoMenu::renderGamepadTest() {
     const float lSideX = cx - DS(300.0f), rSideX = cx + DS(300.0f);
     const float pillY = cy - DS(64.0f), pw = DS(90.0f), ph = DS(34.0f);
 
-    int rsx = axPresent(ABS_RX) ? ABS_RX : ABS_Z;
-    int rsy = axPresent(ABS_RY) ? ABS_RY : ABS_RZ;
+    const bool stickOnRx = nanoseam::padaxes::rightStickOnRxRy() || axPresent(ABS_RX);
+    int rsx = stickOnRx ? ABS_RX : ABS_Z;
+    int rsy = stickOnRx ? ABS_RY : ABS_RZ;
     bool up = B(BTN_DPAD_UP)    || gpAxisNorm(ABS_HAT0Y) < -0.5f;
     bool dn = B(BTN_DPAD_DOWN)  || gpAxisNorm(ABS_HAT0Y) >  0.5f;
     bool lf = B(BTN_DPAD_LEFT)  || gpAxisNorm(ABS_HAT0X) < -0.5f;
@@ -4000,7 +4028,7 @@ void NanoMenu::renderGamepadTest() {
     auto trigFill = [&](int axA, int axB, int dcode){
         float fill = 0.0f;
         if (axPresent(axA)) fill = (gpAxisNorm(axA) + 1.0f) * 0.5f;
-        else if (axPresent(axB)) fill = (gpAxisNorm(axB) + 1.0f) * 0.5f;
+        else if (stickOnRx && axPresent(axB)) fill = (gpAxisNorm(axB) + 1.0f) * 0.5f;
         if (B(dcode)) fill = fmaxf(fill, 1.0f);
         return fill;
     };
@@ -4108,6 +4136,8 @@ void NanoMenu::gamepadCalibOpen() {
         mGpCalRsx = rs.x; mGpCalRsy = rs.y;
     }
     mGpSelectDownMs = 0;
+    // Linux's pads follow gamepad.rst: thimsy-padd looks the right stick's calibration up by RX/RY.
+    if (nanoseam::padaxes::rightStickOnRxRy()) { mGpCalRsx = ABS_RX; mGpCalRsy = ABS_RY; }
     mGpScreenOpenMs = mGpCalStepMs = (long)android::uptimeMillis();
     mPs3DlgBlurValid = false;                 // force a fresh frosted-wave capture on open
     mGpCalibActive = true;
@@ -4128,8 +4158,12 @@ void NanoMenu::gpCalibTick() {
             if (v > mGpCalMax[i]) mGpCalMax[i] = v;
         }
     } else if (mGpCalStep == 3) {
-        int lt = raw(mGpAxis.count(ABS_BRAKE) ? ABS_BRAKE : ABS_Z);
-        int rt = raw(mGpAxis.count(ABS_GAS)   ? ABS_GAS   : ABS_RZ);
+        // How far each trigger went, 0..32767 of its own range (0..255 on Linux). ABS_Z/ABS_RZ are the
+        // triggers only where the right stick is not on them.
+        const bool zIsStick = (mGpCalRsx == ABS_Z);
+        auto travel = [&](int c) { return mGpAxis.count(c) ? (int)((gpAxisNorm(c) + 1.0f) * 0.5f * 32767.0f) : 0; };
+        int lt = travel(zIsStick || mGpAxis.count(ABS_BRAKE) ? ABS_BRAKE : ABS_Z);
+        int rt = travel(zIsStick || mGpAxis.count(ABS_GAS)   ? ABS_GAS   : ABS_RZ);
         if (lt > mGpCalTrigMax[0]) mGpCalTrigMax[0] = lt;
         if (rt > mGpCalTrigMax[1]) mGpCalTrigMax[1] = rt;
     }
@@ -4154,14 +4188,15 @@ void NanoMenu::gpCalibNext(int dir) {
 }
 
 void NanoMenu::gpCalibSave() {
+    bool ok = true;
     int deadRaw = (int)(mGpCalDead / 100.0f * 32767.0f);
     float sens = mGpCalSens / 100.0f;
     auto save = [&](int absCode, int cen, int mn, int mx){
-        if (mx <= mn) { mn = cen - 25000; mx = cen + 25000; }   // no capture -> a sane default
+        nanopadaxes::calibRange(cen, &mn, &mx);   // a side not moved far enough -> the default
         char key[64], val[96];
         snprintf(key, sizeof(key), "persist.gammaos.gamepad.cal_axis%d", absCode);
         snprintf(val, sizeof(val), "%d,%d,%d,%d,%.3f,0", cen, mn, mx, deadRaw, sens);
-        property_set(key, val);
+        if (property_set(key, val) != 0) ok = false;
     };
     // Left stick -> ABS_X/ABS_Y; the right stick to the codes the virtual pad sends it on (ABS_Z/ABS_RZ,
     // ABS_RX/ABS_RY on the 0x02fd layout), which gammapad's calibration is looked up by.
@@ -4174,6 +4209,10 @@ void NanoMenu::gpCalibSave() {
     property_get("persist.gammaos.gamepad.config_version", cv, "0");
     char nv[16]; snprintf(nv, sizeof(nv), "%d", atoi(cv) + 1);
     property_set("persist.gammaos.gamepad.config_version", nv);
+    if (!ok) {   // never "Calibration saved"
+        mGpCalibActive = false;
+        settingNotSaved(std::string());
+    }
 }
 
 void NanoMenu::renderGamepadCalib() {
@@ -4209,7 +4248,7 @@ void NanoMenu::renderGamepadCalib() {
         "Calibration saved",
     };
     static const char* kTitle[7] = {
-        "Centre", "Left Stick", "Right Stick", "Triggers", "Deadzone", "Sensitivity", "Done" };
+        "Centre", "Left Stick", "Right Stick", "Trigger Test", "Deadzone", "Sensitivity", "Done" };
     int st = mGpCalStep; if (st < 0) st = 0; if (st > 6) st = 6;
 
     // Step indicator + instruction inside the band, just under the header divider.
@@ -4692,22 +4731,21 @@ std::string slEventName(int type, int code) {
     }
     char b[40]; snprintf(b, sizeof(b), "type %d code %d", type, code); return std::string(b);
 }
-// Open the /dev/input/eventN whose EVIOCGNAME equals devName; if devName is empty,
-// return the first openable node. Caller closes the returned fd (>=0 on success).
-int slOpenDeviceByName(const std::string& devName) {
+// Open the /dev/input/eventN nodes whose EVIOCGNAME equals devName; if devName is empty ("Any
+// device"), every node that opens. The caller closes them.
+std::vector<int> slOpenDevicesByName(const std::string& devName) {
+    std::vector<int> found;
     DIR* d = opendir("/dev/input");
-    if (!d) return -1;
-    int found = -1;
+    if (!d) return found;
     struct dirent* e;
     while ((e = readdir(d)) != nullptr) {
         if (strncmp(e->d_name, "event", 5) != 0) continue;
         char path[64]; snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
-        if (devName.empty()) { found = fd; break; }
         char nm[256] = {0};
-        if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) > 0 && devName == nm) { found = fd; break; }
-        close(fd);
+        if (devName.empty() || (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) > 0 && devName == nm)) found.push_back(fd);
+        else close(fd);
     }
     closedir(d);
     return found;
@@ -4749,23 +4787,24 @@ void NanoMenu::buildSlideEventSubmenu(Ps3Level& out) {
         // Preselect on BOTH type and code (a KEY and a SW can share a numeric code).
         if (code == curCode && type == curType) out.sel = (int)out.items.size() - 1;
     };
-    int fd = slOpenDeviceByName(devName);
-    if (fd >= 0) {
+    std::set<std::pair<int, int>> events;   // type and code, once however many devices send it
+    for (int fd : slOpenDevicesByName(devName)) {
         unsigned long evbit[(EV_MAX + 1) / (8 * sizeof(unsigned long)) + 1] = {0};
         if (ioctl(fd, EVIOCGBIT(0, sizeof(evbit)), evbit) >= 0) {
             if (slTestBit(EV_KEY, evbit)) {
                 unsigned long keybit[(KEY_MAX + 1) / (8 * sizeof(unsigned long)) + 1] = {0};
                 if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybit)), keybit) >= 0)
-                    for (int c = 0; c <= KEY_MAX; ++c) if (slTestBit(c, keybit)) row(EV_KEY, c);
+                    for (int c = 0; c <= KEY_MAX; ++c) if (slTestBit(c, keybit)) events.insert({EV_KEY, c});
             }
             if (slTestBit(EV_SW, evbit)) {
                 unsigned long swbit[(SW_MAX + 1) / (8 * sizeof(unsigned long)) + 1] = {0};
                 if (ioctl(fd, EVIOCGBIT(EV_SW, sizeof(swbit)), swbit) >= 0)
-                    for (int c = 0; c <= SW_MAX; ++c) if (slTestBit(c, swbit)) row(EV_SW, c);
+                    for (int c = 0; c <= SW_MAX; ++c) if (slTestBit(c, swbit)) events.insert({EV_SW, c});
             }
         }
         close(fd);
     }
+    for (const auto& e : events) row(e.first, e.second);
     // If the device exposes nothing usable (or no device resolved), still offer the
     // current code so the row is never empty and the choice stays visible.
     if (out.items.empty()) row(curType, curCode);
@@ -4851,7 +4890,8 @@ bool NanoMenu::applyBootToTarget() {
         const std::string id = v.substr(4);
         int sysIdx = -1;
         for (size_t s = 0; s < mXmbSystems.size(); s++) if (mXmbSystems[s].id == id) { sysIdx = (int)s; break; }
-        if (sysIdx < 0) return false;
+        // Turned off since: the default landing. Not whether it has games: the scan may still run.
+        if (sysIdx < 0 || !mXmbSystems[sysIdx].enabled) return false;
         int game = -1;
         for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { game = (int)i; break; }
         if (game < 0) return false;
@@ -4883,6 +4923,9 @@ void NanoMenu::buildLaunchTargetAppSubmenu(Ps3Level& out) {
     std::string curPkg = cur;
     size_t slash = curPkg.find('/'); if (slash != std::string::npos) curPkg = curPkg.substr(0, slash);
     GLuint bevel = bevelForIconIdx(16);
+    { Ps3Item it; it.kind = PS3_QUICK; it.a = QA_LAUNCH_SET; it.label = "Not Set";
+      it.iconTex = iconTexForIcon(16); it.nmapTex = nmapForIcon(16);
+      it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
     for (const auto& a : mActivityEntries) {
         const std::string& pkg = a.packageName;
         bool seen = false;
@@ -5161,7 +5204,9 @@ using android::padactions::kActionKeys;
 std::string NanoMenu::actScopePrefix() {
     // The same prefixes as NanoPadActions.h's scopePrefix (NanoPadActions_test); written out here so
     // the settings inventory finds the family's keys (tools/nano-tree/nanotree/prefs.py).
-    if (mActionScopePkg.empty() || mActionScopePa < 0)
+    // An app with no profile yet has index -1: no such key exists, so it reads as no rules, and
+    // actScopeForWrite makes the profile before anything is stored.
+    if (mActionScopePkg.empty())
         return "persist.gammaos.gamepad.";
     return "persist.gammaos.gamepad.pa" + std::to_string(mActionScopePa) + "_";
 }
@@ -5204,11 +5249,21 @@ void NanoMenu::actReadRule(int code, int& hold, std::string& s, std::string& l) 
     for (auto& x : rules) if (x.code == code) { hold = x.hold; s = x.s; l = x.l; return; }
 }
 
+bool NanoMenu::actScopeForWrite() {
+    if (mActionScopePkg.empty() || mActionScopePa >= 0) return true;
+    mActionScopePa = actProfileIndexForPkg(mActionScopePkg, true);
+    if (mActionScopePa >= 0) return true;
+    showXmbMessage(trDyn("Cannot Save"), trDyn("20 apps have their own actions, which is the most there can be."), 240);
+    return false;
+}
+
 void NanoMenu::actSetSlot(int code, int slot, const std::string& spec) {
     // A system property value caps at PROPERTY_VALUE_MAX; reject an over-long
-    // spec rather than let property_set silently drop it and corrupt the rule.
+    // spec rather than let property_set drop it and corrupt the rule.
     // (Long shell commands should use the "sh <script>" escape hatch.)
-    if ((int)spec.size() >= PROPERTY_VALUE_MAX - 1) return;
+    if (spec.size() >= PROPERTY_VALUE_MAX) { settingNotSaved(spec); return; }
+    if (spec.empty() && !mActionScopePkg.empty() && mActionScopePa < 0) return;   // nothing to take away
+    if (!actScopeForWrite()) return;
     std::string prefix = actScopePrefix();
     std::vector<NanoActRule> rules = actLoadRules(prefix);
     NanoActRule* r = nullptr;
@@ -5223,6 +5278,7 @@ void NanoMenu::actSetSlot(int code, int slot, const std::string& spec) {
 }
 
 void NanoMenu::actSetHold(int code, int hold) {
+    if (!actScopeForWrite()) return;
     std::string prefix = actScopePrefix();
     std::vector<NanoActRule> rules = actLoadRules(prefix);
     for (auto& x : rules) if (x.code == code) { x.hold = hold; actStoreRules(prefix, rules); return; }
@@ -5231,6 +5287,7 @@ void NanoMenu::actSetHold(int code, int hold) {
 }
 
 void NanoMenu::actRemove(int code) {
+    if (!mActionScopePkg.empty() && mActionScopePa < 0) return;   // no profile yet: no rule
     std::string prefix = actScopePrefix();
     std::vector<NanoActRule> rules = actLoadRules(prefix);
     for (size_t i = 0; i < rules.size(); i++)
@@ -5393,7 +5450,7 @@ void NanoMenu::buildActionKeyList(Ps3Level& out) {
     before = out.items.size(); sect("Keys & Media");
     for (const auto& k : kActionKeys) row(k.name, k.code);
     if (out.items.size() == before + 1) out.items.pop_back();
-    out.sel = mActionListFilter.empty() ? 1 : 0;
+    out.sel = mActionListFilter.empty() ? 2 : 0;   // past the search row and the first heading
 }
 
 void NanoMenu::buildActionAppList(Ps3Level& out) {
@@ -5635,15 +5692,15 @@ static bool nanoValidNotifKey(const std::string& k) {
 
 void NanoMenu::readNotifications(std::vector<NanoNotif>& out) {
     out.clear();
-    FILE* f = popen("dumpsys notification --noredact 2>/dev/null", "r");
-    if (!f) return;
-    char buf[8192];
+    const std::string dump = nanoCaptureCmd("dumpsys notification --noredact 2>/dev/null");   // 3 s at most
     bool inList = false, inExtras = false, have = false;
     NanoNotif cur;
     auto flush = [&]() { if (have) { out.push_back(cur); cur = NanoNotif(); have = false; inExtras = false; } };
-    while (fgets(buf, sizeof(buf), f)) {
-        std::string line(buf);
-        while (!line.empty() && (line.back()=='\n' || line.back()=='\r')) line.pop_back();
+    for (size_t at = 0; at < dump.size(); ) {
+        const size_t nl = std::min(dump.find('\n', at), dump.size());
+        std::string line = dump.substr(at, nl - at);
+        at = nl + 1;
+        while (!line.empty() && line.back()=='\r') line.pop_back();
         if (line.rfind("  Notification List:", 0) == 0) { inList = true; continue; }
         if (!inList) continue;
         if (line.rfind("    NotificationRecord(0x", 0) == 0) {
@@ -5676,7 +5733,6 @@ void NanoMenu::readNotifications(std::vector<NanoNotif>& out) {
         }
     }
     flush();
-    pclose(f);
 }
 
 void NanoMenu::buildNotificationsSubmenu(Ps3Level& out) {
@@ -6642,13 +6698,7 @@ static std::string nanoSearchUrl(const std::string& query) {
 // and written to the intent file because a URL routinely exceeds the 92-byte property limit.
 bool NanoMenu::writeUrlIntent(const std::string& comp, const std::string& url) {
     const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
-    const char* f = "/data/system/nano_launch_intent.txt";
-    int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (ifd < 0) return false;
-    ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w;
-    close(ifd);
-    chmod(f, 0644);
-    return true;
+    return writeLaunchIntentFile(intent);
 }
 
 static void nanoWriteUrlLaunch(const std::string& comp, const std::string& url) {
@@ -7558,7 +7608,7 @@ void NanoMenu::ps3XmbSelect() {
                 }
                 case QA_SHADER_PICK:    shaderChooseType(it.b); return;
                 case QA_EXT_DISPLAY_PICK: {
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.display.mode", it.payloadStr);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.display.mode", it.payloadStr);
                     int keep = mPs3Stack.back().sel;
                     buildExternalDisplaySubmenu(mPs3Stack.back());
                     mPs3Stack.back().sel = keep;
@@ -7601,15 +7651,9 @@ void NanoMenu::ps3XmbSelect() {
                     Ps3Level lvl; buildActionPerAppMenu(lvl); mPs3Stack.push_back(lvl); break;
                 }
                 case QA_ACTION_PERAPP_PICK: {
-                    int pa = actProfileIndexForPkg(it.value, true);
-                    if (pa < 0) {
-                        // Per-app profile limit (20) reached. Do NOT fall back to
-                        // the global scope (that would silently edit global rules);
-                        // stay on the picker so the selection is a visible no-op.
-                        mActionScopePkg.clear(); mActionScopePa = -1;
-                        mDisplayDirty = true; return;
-                    }
-                    mActionScopePkg = it.value; mActionScopePa = pa;
+                    // -1 while the app has no profile: the first change saved makes it
+                    // (actScopeForWrite), so looking uses none of the 20.
+                    mActionScopePkg = it.value; mActionScopePa = actProfileIndexForPkg(it.value, false);
                     Ps3Level lvl; buildActionMenu(lvl); mPs3Stack.push_back(lvl); break;
                 }
                 case QA_ACTION_ADD: actionCaptureOpen(0); break;
@@ -7700,7 +7744,7 @@ void NanoMenu::ps3XmbSelect() {
                         "persist.gammaos.gamepad.devices", ""), ';');
                     auto f = std::find(sel.begin(), sel.end(), it.value);
                     if (f != sel.end()) sel.erase(f); else sel.push_back(it.value);
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.devices", gpJoin(sel, ';'));
+                    saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.devices", gpJoin(sel, ';'));
                     property_set("persist.gammaos.gamepad.full_reload", "1");
                     if (!mPs3Stack.empty()) { int s = mPs3Stack.back().sel; buildDevicesSubmenu(mPs3Stack.back());
                         if (s >= 0 && s < (int)mPs3Stack.back().items.size()) mPs3Stack.back().sel = s; }
@@ -7712,7 +7756,7 @@ void NanoMenu::ps3XmbSelect() {
                     std::vector<std::string> nw; bool removed = false;
                     for (auto& s : sel) { if (strtol(s.c_str(), nullptr, 0) == it.b) removed = true; else nw.push_back(s); }
                     if (!removed) nw.push_back(std::to_string(it.b));
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.blacklist_pass", gpJoin(nw, ','));
+                    saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.blacklist_pass", gpJoin(nw, ','));
                     if (!mPs3Stack.empty()) { int s = mPs3Stack.back().sel; buildBlacklistSubmenu(mPs3Stack.back());
                         if (s >= 0 && s < (int)mPs3Stack.back().items.size()) mPs3Stack.back().sel = s; }
                     mDisplayDirty = true; return;
@@ -7740,14 +7784,14 @@ void NanoMenu::ps3XmbSelect() {
                         if (s == it.value) removed = true; else nw.push_back(s);
                     }
                     if (!removed) nw.push_back(it.value);
-                    writeSettingValue(SettingSource::kProp, key, gpJoin(nw, ','));
+                    saveSetting(SettingSource::kProp, key, gpJoin(nw, ','));
                     mPs3BindCache.erase(up ? "On Slide Up" : "On Slide Down");
                     if (!mPs3Stack.empty()) { int s = mPs3Stack.back().sel; buildSlideActionSubmenu(mPs3Stack.back(), up);
                         if (s >= 0 && s < (int)mPs3Stack.back().items.size()) mPs3Stack.back().sel = s; }
                     mDisplayDirty = true; return;
                 }
                 case QA_FF_DEVICE_SET: {
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.ff_vibrate_device", it.value);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.ff_vibrate_device", it.value);
                     property_set("persist.gammaos.gamepad.full_reload", "1");   // FF device rebind
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
@@ -7763,7 +7807,7 @@ void NanoMenu::ps3XmbSelect() {
                     // the selection moves to the chosen row, and drop the "Default Browser"
                     // bind cache so its parent row re-reads the new package. launchUrl reads
                     // the prop on the next Internet Browser / Search / Go to URL.
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.nano.browser_pkg", it.value);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.nano.browser_pkg", it.value);
                     mPs3BindCache.erase("Default Browser");
                     if (!mPs3Stack.empty()) {
                         buildDefaultBrowserSubmenu(mPs3Stack.back());
@@ -7774,7 +7818,7 @@ void NanoMenu::ps3XmbSelect() {
                     // Pick the startup target. Persist it, drop the "Startup Menu" bind cache so its
                     // parent row re-reads the label, and rebuild the picker in place so the check
                     // moves to the chosen row. Applied on the next boot by applyBootToTarget.
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.nano.boot_to", it.value);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.nano.boot_to", it.value);
                     mPs3BindCache.erase("Startup Menu");
                     if (!mPs3Stack.empty()) buildBootToSubmenu(mPs3Stack.back());
                     mDisplayDirty = true; return;
@@ -7793,9 +7837,11 @@ void NanoMenu::ps3XmbSelect() {
                     // Commit the launch target ("pkg" = default activity, or "pkg/Activity"). Rebuild
                     // the activity list in place so the selection dot moves; drop the bind cache so the
                     // parent "Slide Launch Target" row re-reads the new value on back-out.
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.rotate.launch_target", it.value);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.rotate.launch_target", it.value);
                     mPs3BindCache.erase("Slide Launch Target");
-                    if (!mPs3Stack.empty()) buildLaunchTargetActivitySubmenu(mPs3Stack.back(), mLaunchPickPkg);
+                    if (it.value.empty()) {   // Not Set, a row of the app list itself
+                        if (!mPs3Stack.empty()) buildLaunchTargetAppSubmenu(mPs3Stack.back());
+                    } else if (!mPs3Stack.empty()) buildLaunchTargetActivitySubmenu(mPs3Stack.back(), mLaunchPickPkg);
                     mDisplayDirty = true; return;
                 }
                 case QA_SLIDE_DEV_SET: {
@@ -7803,7 +7849,7 @@ void NanoMenu::ps3XmbSelect() {
                     // selection dot moves to the chosen row, and drop the "Slide Device"
                     // bind cache so its parent row re-reads the new dev_name. The reader
                     // (NanoMenuInput) filters on this name the next time the slide fires.
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.rotate.dev_name", it.value);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.rotate.dev_name", it.value);
                     mPs3BindCache.erase("Slide Device");
                     if (!mPs3Stack.empty()) {
                         buildSlideDeviceSubmenu(mPs3Stack.back());
@@ -7814,8 +7860,8 @@ void NanoMenu::ps3XmbSelect() {
                     // Pick the slide-trigger event: writes both the code and its evdev
                     // type so the reader matches exactly. it.value carries the type as a
                     // string ("1" = EV_KEY, "5" = EV_SW), it.b the code. Rebuild in place.
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.rotate.key_code", std::to_string(it.b));
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.rotate.key_type", it.value);
+                    saveSetting(SettingSource::kProp, "persist.gammaos.rotate.key_code", std::to_string(it.b));
+                    saveSetting(SettingSource::kProp, "persist.gammaos.rotate.key_type", it.value);
                     mPs3BindCache.erase("Slide Button Code");
                     mPs3BindCache.erase("Slide Event Type");
                     if (!mPs3Stack.empty()) {
@@ -7881,12 +7927,16 @@ void NanoMenu::ps3XmbSelect() {
                                        mDisplayDirty = true; return; }
                 case QA_COMBO_PICK: {
                     if (mComboStage == 1) { mComboB1 = it.b; mComboStage = 2; }
+                    else if (mComboStage == 2 && it.b == mComboB1) {   // the pad daemon skips such a pair
+                        showXmbMessage(trDyn("Choose a different button."), std::string(), 180);
+                        mDisplayDirty = true; return;
+                    }
                     else if (mComboStage == 2) { mComboB2 = it.b; mComboStage = 3; }
                     else if (mComboStage == 3) {
                         std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
                         std::vector<std::string> ents = gpSplit(cur, ',');
                         ents.push_back(std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b));
-                        writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", gpJoin(ents, ','));
+                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", gpJoin(ents, ','));
                         mComboStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildComboSubmenu(mPs3Stack.back());
@@ -7896,7 +7946,7 @@ void NanoMenu::ps3XmbSelect() {
                     std::vector<std::string> ents = gpSplit(readSettingValue(SettingSource::kProp,
                         "persist.gammaos.gamepad.combo_map", ""), ',');
                     ents.erase(std::remove(ents.begin(), ents.end(), it.value), ents.end());
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", gpJoin(ents, ','));
+                    saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", gpJoin(ents, ','));
                     if (!mPs3Stack.empty()) { int s = mPs3Stack.back().sel; buildComboSubmenu(mPs3Stack.back());
                         if (s >= 0 && s < (int)mPs3Stack.back().items.size()) mPs3Stack.back().sel = s; }
                     mDisplayDirty = true; return;
@@ -7912,7 +7962,7 @@ void NanoMenu::ps3XmbSelect() {
                         std::vector<std::string> ents = gpSplit(readSettingValue(SettingSource::kProp,
                             "persist.gammaos.gamepad.axis_btn", ""), ',');
                         ents.push_back(std::to_string(mAxbAxis) + ":" + std::to_string(mAxbBtn) + ":" + it.value);
-                        writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", gpJoin(ents, ','));
+                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", gpJoin(ents, ','));
                         mAxbStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildAxisBtnSubmenu(mPs3Stack.back());
@@ -7922,7 +7972,7 @@ void NanoMenu::ps3XmbSelect() {
                     std::vector<std::string> ents = gpSplit(readSettingValue(SettingSource::kProp,
                         "persist.gammaos.gamepad.axis_btn", ""), ',');
                     ents.erase(std::remove(ents.begin(), ents.end(), it.value), ents.end());
-                    writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", gpJoin(ents, ','));
+                    saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", gpJoin(ents, ','));
                     if (!mPs3Stack.empty()) { int s = mPs3Stack.back().sel; buildAxisBtnSubmenu(mPs3Stack.back());
                         if (s >= 0 && s < (int)mPs3Stack.back().items.size()) mPs3Stack.back().sel = s; }
                     mDisplayDirty = true; return;
@@ -7985,7 +8035,7 @@ void NanoMenu::ps3XmbSelect() {
                     // the normal slide-out so the "src -> dst" label refreshes.
                     std::map<int,int> m = padremap::parseRemap(readSettingValue(SettingSource::kProp, mRemapKey, ""));
                     if (it.b < 0 || it.b == mRemapSrc) m.erase(mRemapSrc); else m[mRemapSrc] = it.b;
-                    writeSettingValue(SettingSource::kProp, mRemapKey, padremap::serializeRemap(m));
+                    saveSetting(SettingSource::kProp, mRemapKey, padremap::serializeRemap(m));
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
                         mPs3Stack.pop_back();
@@ -10189,8 +10239,19 @@ void NanoMenu::loadWallpaperTextures() {
                 mMpArtCv.notify_one();
                 return;
             }
+            // A picture that is there but did not decode three times is damaged: left alone until the
+            // file changes, or every retry would decode it again on the render thread.
+            WpBad& bad = mWpBad[(&tex == &mWpTexTop) ? 0 : 1];
+            struct stat st = {};
+            const bool there = ::stat(np.c_str(), &st) == 0;
+            const bool same = there && bad.path == np && bad.mtime == (int64_t)st.st_mtime
+                              && bad.size == (int64_t)st.st_size;
+            if (same && bad.tries >= 3) { curPath.clear(); return; }
             tex = photoDecodeTex(np, 2048, &w, &h);
-            if (!tex) curPath.clear();   // decode failed: fall back to the wave / DSi field
+            if (!tex) {
+                curPath.clear();         // decode failed: fall back to the wave / DSi field
+                if (there) bad = WpBad{np, (int64_t)st.st_mtime, (int64_t)st.st_size, same ? bad.tries + 1 : 1};
+            }
         }
     };
     // TOP panel: a video path drives the single video decoder instead of a still; anything else is a still.
@@ -10224,7 +10285,8 @@ void NanoMenu::loadWallpaperTextures() {
 // everything set is loaded (or nothing is set) this does no work. Called once per frame from render().
 void NanoMenu::wallpaperRetryIfNeeded() {
     int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
-    if (mWpRetryLastMs != 0 && now - mWpRetryLastMs < 2000) return;   // ~every 2s
+    // About every 2 s for the first minute, then every 30 s (a card or share that comes much later).
+    if (mWpRetryLastMs != 0 && now - mWpRetryLastMs < (mWpRetries < 30 ? 2000 : 30000)) return;
     mWpRetryLastMs = now;
     const bool dsi = mNdsTheme;
     const char* topProp = dsi ? "persist.gammaos.nano.wp.dsi.top"    : "persist.gammaos.nano.wp.xmb.top";
@@ -10236,7 +10298,12 @@ void NanoMenu::wallpaperRetryIfNeeded() {
     if (t[0]) topNeeds = wpIsVideoPath(t) ? !mWpTopIsVideo    // video: open failed / was given up
                                           : (mWpTexTop == 0); // still: not decoded
     const bool botNeeds = (b[0] && mWpTexBottom == 0);
-    if (topNeeds || botNeeds) loadWallpaperTextures();   // idempotent path-compare retry
+    if (topNeeds || botNeeds) {
+        mWpRetries++;
+        loadWallpaperTextures();   // idempotent path-compare retry
+    } else {
+        mWpRetries = 0;
+    }
 }
 
 // True when the given panel (0 top, 1 bottom) has a custom wallpaper to draw.
@@ -11137,7 +11204,7 @@ void NanoMenu::eqPreviewOpenWorker() {
             mEqPrevOpening = false; return;
         }
         mEqPrevPos = 0;
-        stream->start();
+        if (!stream->start()) ALOGW("nano: EQ preview: the output did not start");
         mEqPrevStream = stream.release();   // a nanoplat::AudioStream*, deleted by stopEqPreview
         mEqPreviewOn = true;
     }
@@ -11175,7 +11242,8 @@ void NanoMenu::stopEqPreview() {
 // not ready when first toggled), retry the async open about once a second.
 void NanoMenu::eqPreviewTick() {
     if (!mEqPreviewWanted.load() || mEqPreviewOn.load() || mEqPrevOpening.load()) return;
-    if (mEffectTime - mEqPrevRetryT < 1.0f) return;
+    float waited = mEffectTime - mEqPrevRetryT; if (waited < 0.0f) waited += 500.0f;   // mEffectTime wraps
+    if (waited < 1.0f) return;
     mEqPrevRetryT = mEffectTime;
     tryStartEqPreviewAsync();
 }
@@ -11275,7 +11343,7 @@ void NanoMenu::openBoundChooser(const Ps3SettingBinding* b) {
         bool allowBlank = isPassword;   // a password field must be clearable
         openOskForPassword(label, [this, src, key, label, allowBlank](const std::string& val) {
             if (val.empty() && !allowBlank) return;   // keep the previous value rather than blanking it
-            writeSettingValue(src, key, val);
+            if (!saveSetting(src, key, val)) return;   // the user was told; the stored value stays
             mPs3BindCache[label] = val;
             if (label == "System Name") mPs3SystemName = val;   // keep the legacy cache in sync
             mDisplayDirty = true;
@@ -12534,7 +12602,8 @@ void NanoMenu::loadShaderParamMeta() {
     FILE* f = fopen(gsMetaPath(), "r");
     if (!f) return;
     char line[1024];
-    while (fgets(line, sizeof(line), f)) {
+    // At most as many as the shader compiler takes from one preset (SB_MAX_PARAMS).
+    while (mShaderParams.size() < 1024 && fgets(line, sizeof(line), f)) {
         char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
         gs_param_meta m;
         if (!gs_param_meta_parse(line, strlen(line), &m)) continue;
@@ -13569,6 +13638,23 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             mVideoDelPlIdx = -1;
             break;
         }
+        case kDlgDelCollection: {  // Delete Collection (sel 1 = Delete), by name: the list may have changed
+            const auto c = std::find_if(mXmbCollections.begin(), mXmbCollections.end(),
+                                        [this](const XmbCollection& x) { return x.name == mCollectionDel; });
+            mCollectionDel.clear();
+            if (sel != 1 || c == mXmbCollections.end()) break;
+            mXmbCollections.erase(c);
+            saveCollections();
+            buildPs3Cats();   // the Game > Collections entry disappears if that was the last collection
+            if (!mPs3Stack.empty() && !mPs3Stack.back().items.empty()
+                && mPs3Stack.back().items.back().kind == PS3_COLLECTION_NEW) {
+                int keep = mPs3Stack.back().sel; buildCollectionsSubmenu(mPs3Stack.back());
+                int n = (int)mPs3Stack.back().items.size();
+                mPs3Stack.back().sel = (keep < n) ? keep : (n > 0 ? n - 1 : 0);
+            }
+            mDisplayDirty = true;
+            break;
+        }
         case 48: {  // Delete-Playlist confirm (photo): sel 1 = Delete
             if (sel == 1 && mPhotoDelPlIdx >= 0 && mPhotoDelPlIdx < (int)mPhotoPlaylists.size()) {
                 int keepRow = -1;
@@ -13674,6 +13760,8 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         }
                     }
                     mPs3BindCache.erase("Effect");   // cached control value -> re-read next draw
+                    mPs3BindCache.erase("RGB LED");  // this turns the LEDs on or off too
+                    refreshBoundValuesInStack();
                     mDisplayDirty = true;
                 }
             } else if (!strcmp(b->options, "@rgbcolor")) {
@@ -13685,6 +13773,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                              ? mPs3DlgSwatch[mPs3DlgSel] : -1;
                 if (sw == -2) {
                     colorPickerOpen(b, ps3BoundValue(b));
+                    toast = false;   // nothing changed yet
                 } else if (sw >= 0 && sw < kPs3ColorCount) {
                     applyRgbSolidColor(ps3SwatchHex(sw), b);
                 }
@@ -13693,9 +13782,11 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 if (mPs3DlgSel == kMinimaBgCount) {
                     std::string cur = ps3BoundValue(b);
                     colorPickerOpen(b, minimaBgPreset(cur) == 0 ? std::string() : cur, 2);   // black seeds azure
+                    toast = false;
                 } else if (mPs3DlgSel >= 0 && mPs3DlgSel < kMinimaBgCount) {
-                    writeSettingValue(b->source, b->key, kMinimaBgOpts[mPs3DlgSel].hex);
-                    mPs3BindCache[b->label] = kMinimaBgOpts[mPs3DlgSel].hex;
+                    if (saveSetting(b->source, b->key, kMinimaBgOpts[mPs3DlgSel].hex))
+                        mPs3BindCache[b->label] = kMinimaBgOpts[mPs3DlgSel].hex;
+                    else toast = false;
                     refreshBoundValuesInStack();
                 }
                 mDisplayDirty = true;
@@ -13704,12 +13795,13 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 toast = false;
             } else if (!strcmp(b->label, "Wi-Fi") && mPs3DlgSel == 2) {   // Scan, the third option
                 startWifiScanWizard();
+                toast = false;
                 mPs3BindCache.erase(b->label);
                 mDisplayDirty = true;
             } else if (mPs3DlgSlider) {
                 std::string v = ps3FormatNum(mPs3DlgSldVal, mPs3DlgSldScale);
-                writeSettingValue(b->source, b->key, v);
-                mPs3BindCache[b->label] = v;
+                if (saveSetting(b->source, b->key, v)) mPs3BindCache[b->label] = v;
+                else toast = false;
                 refreshBoundValuesInStack();   // update the DSi/Minima frozen row-value snapshot live
                 mDisplayDirty = true;
             } else {
@@ -13718,6 +13810,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         && adbWifiRefused(b->key, opts[mPs3DlgSel].value)) {
                     // Wireless Debugging with no Wi-Fi network: nothing is written, the switch stays
                     // Off, and the notice (shown by adbWifiRefused) says why.
+                    toast = false;
                     mPs3BindCache.erase(b->label);
                     mDisplayDirty = true;
                 } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() && nanodebug::isDebugKey(b->key) &&
@@ -13726,15 +13819,22 @@ void NanoMenu::closePs3Dialog(bool apply) {
                                                [this, b, v = opts[mPs3DlgSel].value] {
                                                    debugTransferNotice(b->key,
                                                                        readSettingValue(b->source, b->key, "0"), v);
-                                                   writeSettingValue(b->source, b->key, v);
+                                                   saveSetting(b->source, b->key, v);
                                                    mPs3BindCache.erase(b->label);
                                                    mDisplayDirty = true;
                                                })) {
+                    toast = false;   // nothing is written until the password is set
+                    mDisplayDirty = true;
+                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size() && [&] {
+                               const std::string& v = opts[mPs3DlgSel].value;
+                               hotkeyTakeButton(b, v);
+                               return !saveSetting(b->source, b->key, v);
+                           }()) {
+                    toast = false;   // the user was told; the row keeps the stored value
+                    mPs3BindCache.erase(b->label);
                     mDisplayDirty = true;
                 } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()) {
                     const std::string v = opts[mPs3DlgSel].value;
-                    hotkeyTakeButton(b, v);
-                    writeSettingValue(b->source, b->key, v);
                     noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
                     // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
@@ -13901,8 +14001,11 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // Quick Settings "DPAD/Analog Swap" tile writes BOTH transform
                     // props to the same value (the standalone Settings rows above
                     // stay independent, so key on the label not the prop).
-                    if (!strcmp(b->label, "DPAD/Analog Swap"))
+                    if (!strcmp(b->label, "DPAD/Analog Swap")) {
                         writeSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.dpad_to_analog", v);
+                        mPs3BindCache.erase("D-Pad to Analog");
+                        refreshBoundValuesInStack();
+                    }
                     // ROM library scan-behaviour toggles: the recursion / .m3u grouping
                     // is baked into each system's cached list, so a change must re-scan
                     // the whole library (drops the caches + kicks a fresh bg scan).
@@ -14017,8 +14120,12 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 case 68: case 70:                            // a monitor mode: its own messages
                 case 71: case 72:                            // the main screen: its own messages
                 case kDlgCloseApp:                           // Close Game / Close App
+                case kDlgDelCollection:                      // Delete Collection
                 case kDlgDiscChoice:                         // a multi-disc game's disc: a launch
                     break;                                   // confirm/action, not a setting
+                case 42:                                     // custom shader: Cancel changed nothing
+                    if (mPs3DlgSel == 1) photoShowBanner(trDyn("Setting changed"));
+                    break;
                 default:
                     photoShowBanner(trDyn("Setting changed"));
                     break;
@@ -14396,7 +14503,11 @@ void NanoMenu::openXmbOpt() {
             break;
         }
         case PS3_APP: {
-            add("Start", "start", true); add("Information", "info", false);
+            // Information, Uninstall, Refresh, Show All Apps and Add to Android Games ask Android's
+            // package manager; Linux's Applications are the image's own (as the tree's apps_info row).
+            const bool managed = nanoplat::get().has(nanoplat::Cap::SystemSettingsApp);
+            add("Start", "start", true);
+            if (managed) add("Information", "info", false);
             const std::string& p = it.payloadStr;   // package name (set at buildAppSubmenu)
             // Remembered for the app (screenChoiceSet); only where an app can run on the second
             // screen (Cap::SecondScreenApps, CU-DUAL-15).
@@ -14407,7 +14518,7 @@ void NanoMenu::openXmbOpt() {
             // Pin to / Remove from the Game-home "Pinned Apps" shortcut list (label reflects state).
             if (!p.empty())
                 add(isAppPinned(p) ? "Remove from Home" : "Pin to Home", "togpin", false);
-            if (!p.empty() && p != "org.thimsy.androidgames") {
+            if (managed && !p.empty() && p != "org.thimsy.androidgames") {
                 bool hidden = false;
                 const bool listed = !androidGameFile(p, &hidden).empty() && !hidden;
                 add(listed ? "Remove from Android Games" : "Add to Android Games", "togandroidgame", false);
@@ -14438,6 +14549,7 @@ void NanoMenu::openXmbOpt() {
             addDualStack(p);   // per-app Dual-Stack allowlist toggle (dual-screen devices only)
             addPrimaryScreen(p);   // per-app "Run on primary screen" toggle (dual-screen devices only)
             addKeepAlive(p);   // per-app "Keep Running in Background" toggle (all devices)
+            if (!managed) break;
             // Uninstall is offered only for real user apps - never the launcher-shortcut
             // kind, and never the same excluded packages the Applications loader hides
             // (NanoMenuState.cpp): those are system/protected and must not be removed.
@@ -15330,19 +15442,13 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         mOskQuery = cur; mOsk.caret = (int)mOskQuery.size();
         return;
     }
-    if (act == "delcol") {
+    if (act == "delcol") {   // asked first (theme key kDlgDelCollection), starting on Cancel
         int ci = mPs3OptCtxA;
         if (ci < 0 || ci >= (int)mXmbCollections.size()) return;
-        mXmbCollections.erase(mXmbCollections.begin() + ci);
-        saveCollections();
-        buildPs3Cats();   // the Game > Collections entry disappears if that was the last collection
-        if (!mPs3Stack.empty() && !mPs3Stack.back().items.empty()
-            && mPs3Stack.back().items.back().kind == PS3_COLLECTION_NEW) {
-            int keep = mPs3Stack.back().sel; buildCollectionsSubmenu(mPs3Stack.back());
-            int n = (int)mPs3Stack.back().items.size();
-            mPs3Stack.back().sel = (keep < n) ? keep : (n > 0 ? n - 1 : 0);
-        }
-        mDisplayDirty = true;
+        mCollectionDel = mXmbCollections[ci].name;
+        mediaDeleteConfirm(ps3Fmt(trDyn("Delete %s"), mCollectionDel.c_str()),
+                           "This removes the collection. Your games are not deleted.");
+        mPs3DlgThemeKey = kDlgDelCollection;
         return;
     }
     if (act == "managegs") {
@@ -16877,14 +16983,10 @@ enum WizScr {
     WS_EASY_WIRED_CHECK,                                  // Easy + Wired
     WS_WIRED_OPMODE, WS_WIRED_SPEED,                      // Custom + Wired
     WS_IP, WS_IP_ADDR, WS_IP_SUBNET, WS_IP_ROUTER, WS_IP_PDNS, WS_IP_SDNS,
-    WS_PPPOE_USER, WS_PPPOE_PASS,
-    WS_DHCP_HOST, WS_DHCP_HOST_ENTRY,
     WS_DNS, WS_DNS_PDNS, WS_DNS_SDNS,
     WS_MTU_Q, WS_MTU,
     WS_PROXY_Q, WS_PROXY_ADDR, WS_PROXY_PORT,
-    WS_UPNP,
-    WS_WLAN, WS_WLAN_AUTO, WS_AOSS_PROMPT, WS_AOSS_WAIT,
-    WS_RAKU1, WS_RAKU2, WS_RAKU3, WS_AOSS_DONE,
+    WS_WLAN,
     WS_SCANNING, WS_APLIST, WS_MANAGE, WS_SSID, WS_SECURITY,
     WS_WEP_KEY, WS_WPA_KEY,
     WS_EAP_AUTH, WS_EAP_USER, WS_EAP_PASS,
@@ -16971,8 +17073,7 @@ enum WizKind { WK_INFO, WK_CHOOSER, WK_CONFIRM, WK_SCANLIST, WK_PROGRESS,
                WK_TEXT, WK_REVIEW, WK_RESULT, WK_TEST };
 enum WizField { WF_SSID = 0, WF_WEP_KEY, WF_WPA_KEY, WF_IP_ADDR, WF_IP_SUBNET,
                 WF_IP_ROUTER, WF_IP_PDNS, WF_IP_SDNS, WF_DNS_PDNS, WF_DNS_SDNS,
-                WF_MTU, WF_PROXY_ADDR, WF_PROXY_PORT, WF_PPPOE_USER, WF_PPPOE_PASS,
-                WF_DHCP_HOST, WF_EAP_USER, WF_EAP_PASS,
+                WF_MTU, WF_PROXY_ADDR, WF_PROXY_PORT, WF_EAP_USER, WF_EAP_PASS,
                 WF_DT_DATE, WF_DT_TIME, WF_BT_PIN, WF_BT_PASSKEY, WF_BT_PIN16 };
 struct WizDesc {
     int kind = WK_INFO;
@@ -16990,19 +17091,28 @@ static const char* const WIZ_SEC_OPTS[] = {
     "None", "WEP", "WPA-PSK (TKIP)", "WPA-PSK (AES)",
     "WPA2-PSK (TKIP)", "WPA2-PSK (AES)", "WPA-PSK / WPA2-PSK",
     "EAP Authentication", nullptr };
+// Set via Internet's run: each has a number, and the page waits until its own has ended. How that
+// one went is sClockNetOk.
+static std::atomic<unsigned> sClockNetRun{0}, sClockNetEnded{0};
+static std::atomic<bool> sClockNetOk{false};
+// Receive Registration Request: the system could not be made discoverable.
+static std::atomic<bool> sBtReceiveFailed{false};
 static void wizDesc(int id, WizDesc& d) {
     d = WizDesc{};
     switch (id) {
     case WS_INTRO: d.kind = WK_INFO;
-        d.body = "Adjust settings for connection to the Internet.\nIf making a wired connection, you must have an Ethernet cable connected."; break;
+        d.body = nanoseam::wirednet::automatic()
+            ? "Adjust settings for connection to the Internet.\nIf making a wired connection, you must have an Ethernet cable connected."
+            : "Adjust settings for connection to the Internet."; break;
     case WS_METHOD: d.kind = WK_CHOOSER; d.body = "Select a setting method.";
         d.opts[0] = "Easy"; d.opts[1] = "Custom"; break;
     case WS_CONN: d.kind = WK_CHOOSER; d.body = "Select a connection method.";
         d.opts[0] = "Wireless"; d.opts[1] = "Wired Connection"; break;
 
-    // ---- Wired connection (Easy: auto-detect; Custom: pick op-mode) ----
+    // ---- Wired connection: the platform sets the adapter up by itself (WiredNet), so there is nothing
+    // to enter or save, only to test. ----
     case WS_EASY_WIRED_CHECK: d.kind = WK_PROGRESS;
-        d.body = "Checking network configuration...\nPlease wait."; d.autoMs = 2600; d.autoNext = WS_EASY_ADV; break;
+        d.body = "Checking network configuration...\nPlease wait."; d.autoMs = 2600; d.autoNext = WS_TEST_CONFIRM; break;
     case WS_WIRED_OPMODE: d.kind = WK_CHOOSER;
         d.body = "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.";
         d.opts[0] = "Auto-Detect"; d.opts[1] = "Speed and Duplex"; break;
@@ -17014,22 +17124,12 @@ static void wizDesc(int id, WizDesc& d) {
 
     // ---- IP Address Setting ----
     case WS_IP: d.kind = WK_CHOOSER; d.body = "IP Address Setting";
-        d.opts[0] = "Automatic"; d.opts[1] = "Manual"; d.opts[2] = "PPPoE"; break;
+        d.opts[0] = "Automatic"; d.opts[1] = "Manual"; break;
     case WS_IP_ADDR:   d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "IP Address";     d.field = WF_IP_ADDR;   break;
     case WS_IP_SUBNET: d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Subnet Mask";    d.field = WF_IP_SUBNET; break;
     case WS_IP_ROUTER: d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Default Router"; d.field = WF_IP_ROUTER; break;
     case WS_IP_PDNS:   d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Primary DNS";    d.field = WF_IP_PDNS;   break;
     case WS_IP_SDNS:   d.kind = WK_TEXT; d.title = "IP Address Setting"; d.label = "Secondary DNS";  d.field = WF_IP_SDNS;   break;
-
-    // ---- PPPoE ----
-    case WS_PPPOE_USER: d.kind = WK_TEXT; d.title = "PPPoE"; d.label = "PPPoE User Name"; d.field = WF_PPPOE_USER; break;
-    case WS_PPPOE_PASS: d.kind = WK_TEXT; d.title = "PPPoE"; d.label = "PPPoE Password";  d.field = WF_PPPOE_PASS; d.mask = true; break;
-
-    // ---- DHCP host name (Automatic IP) ----
-    case WS_DHCP_HOST: d.kind = WK_CHOOSER;
-        d.body = "Set the DHCP host name.\nIn most cases this setting does not need to be changed.";
-        d.opts[0] = "Do Not Set"; d.opts[1] = "Set"; break;
-    case WS_DHCP_HOST_ENTRY: d.kind = WK_TEXT; d.title = "DHCP Host Name"; d.label = "DHCP Host Name"; d.field = WF_DHCP_HOST; break;
 
     // ---- DNS ----
     case WS_DNS: d.kind = WK_CHOOSER; d.body = "DNS Setting\nIn most cases, select [Automatic].";
@@ -17037,32 +17137,16 @@ static void wizDesc(int id, WizDesc& d) {
     case WS_DNS_PDNS: d.kind = WK_TEXT; d.title = "DNS Setting"; d.label = "Primary DNS";   d.field = WF_DNS_PDNS; break;
     case WS_DNS_SDNS: d.kind = WK_TEXT; d.title = "DNS Setting"; d.label = "Secondary DNS"; d.field = WF_DNS_SDNS; break;
 
-    // ---- MTU / Proxy / UPnP ----
+    // ---- MTU / Proxy ----
     case WS_MTU_Q: d.kind = WK_CHOOSER; d.body = "MTU"; d.opts[0] = "Automatic"; d.opts[1] = "Manual"; break;
     case WS_MTU: d.kind = WK_TEXT; d.title = "MTU"; d.label = "MTU"; d.field = WF_MTU; break;
     case WS_PROXY_Q: d.kind = WK_CHOOSER; d.body = "Proxy Server"; d.opts[0] = "Do Not Use"; d.opts[1] = "Use"; break;
     case WS_PROXY_ADDR: d.kind = WK_TEXT; d.title = "Proxy Server"; d.label = "Address";     d.field = WF_PROXY_ADDR; break;
     case WS_PROXY_PORT: d.kind = WK_TEXT; d.title = "Proxy Server"; d.label = "Port Number"; d.field = WF_PROXY_PORT; break;
-    case WS_UPNP: d.kind = WK_CHOOSER; d.body = "UPnP"; d.opts[0] = "Enable"; d.opts[1] = "Disable"; break;
 
     // ---- WLAN ----
     case WS_WLAN: d.kind = WK_CHOOSER; d.title = "WLAN Settings"; d.body = "WLAN Settings";
-        d.opts[0] = "Scan"; d.opts[1] = "Enter Manually"; d.opts[2] = "Automatic"; break;
-    case WS_WLAN_AUTO: d.kind = WK_CHOOSER; d.title = "WLAN Settings";
-        d.body = "Automatic setup by access point type.";
-        d.opts[0] = "AOSS"; d.opts[1] = "Rakuraku WLAN Start"; break;
-    case WS_AOSS_PROMPT: d.kind = WK_INFO; d.title = "AOSS";
-        d.body = "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled."; break;
-    case WS_AOSS_WAIT: d.kind = WK_PROGRESS; d.title = "AOSS";
-        d.body = "It will take about 10 seconds for the access point to be ready.\nPlease wait..."; d.autoMs = 4200; d.autoNext = WS_AOSS_DONE; break;
-    case WS_RAKU1: d.kind = WK_PROGRESS; d.title = "Rakuraku WLAN Start";
-        d.body = "Preparing...\nPlease wait."; d.autoMs = 1800; d.autoNext = WS_RAKU2; break;
-    case WS_RAKU2: d.kind = WK_INFO; d.title = "Rakuraku WLAN Start";
-        d.body = "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled."; break;
-    case WS_RAKU3: d.kind = WK_INFO; d.title = "Rakuraku WLAN Start";
-        d.body = "Press the \"Rakuraku Start Button\" again. Press and hold until the \"POWER\" LED turns [Orange].\nIf you don't press the button within 30 seconds, the operation will be canceled."; break;
-    case WS_AOSS_DONE: d.kind = WK_RESULT; d.title = "WLAN Settings";
-        d.body = "Save completed.\nIt may take 1 minute or longer to restart the access point."; break;
+        d.opts[0] = "Scan"; d.opts[1] = "Enter Manually"; break;
 
     case WS_SCANNING: d.kind = WK_PROGRESS; d.title = "WLAN Settings";
         d.body = "Scanning...\nPlease wait."; d.autoMs = 2500; d.autoNext = WS_APLIST; break;
@@ -17096,7 +17180,8 @@ static void wizDesc(int id, WizDesc& d) {
         d.body = "Obtaining the date and time via the Internet...";
         d.autoMs = 2600; d.autoNext = WS_DT_SVI_DONE; break;
     case WS_DT_SVI_DONE: d.kind = WK_RESULT; d.title = "Set via Internet";
-        d.body = "The date and time have been set."; break;
+        d.body = sClockNetOk.load() ? "The date and time have been set."
+                                    : "The date and time could not be set.\nCheck the Internet connection and try again."; break;
     // Date and Time: Set Manually (date entry -> time entry -> result). Web sm_date/sm_time/sm_done.
     case WS_DT_SM_DATE: d.kind = WK_TEXT; d.title = "Set Manually";
         d.label = "Date (YYYY/MM/DD)"; d.field = WF_DT_DATE; break;
@@ -17141,7 +17226,8 @@ static void wizDesc(int id, WizDesc& d) {
         d.body = "Press the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes."; break;
     // ---- Accessory: receive an inbound registration request ----
     case WS_BT_INBOUND_WAIT: d.kind = WK_PROGRESS; d.title = "Receive Registration Request";
-        d.body = "Your system is now discoverable.\nRegister this system from the other Bluetooth® device.\n\nWaiting..."; break;  // advances when a request arrives
+        d.body = sBtReceiveFailed.load() ? "Your system could not be made discoverable.\nGo back and try again." :
+                 "Your system is now discoverable.\nRegister this system from the other Bluetooth® device.\n\nWaiting..."; break;  // advances when a request arrives
     case WS_BT_INBOUND_CONFIRM: d.kind = WK_CONFIRM; d.title = "Receive Registration Request"; break;  // dynamic body in render
     case WS_BT_INBOUND_PAIRING: d.kind = WK_PROGRESS; d.title = "Receive Registration Request";
         d.body = "Registering...\nPlease wait."; d.autoNext = WS_BT_REGISTER_DONE; break;
@@ -17170,11 +17256,10 @@ void NanoMenu::startNetWizard() {
     mPs3WizConn = mPs3WizWlanMode = "";
     mPs3WizMethod = "Easy";   // Easy/Custom chooser removed: the whole flow takes the Easy path
     mPs3WizIpMode = "Automatic"; mPs3WizDnsMode = "Automatic"; mPs3WizMtuMode = "Automatic";
-    mPs3WizProxyMode = "Do Not Use"; mPs3WizUpnp = "Enable";
+    mPs3WizProxyMode = "Do Not Use";
     mPs3WizIpAddr = mPs3WizSubnet = mPs3WizRouter = mPs3WizPdns = mPs3WizSdns = "";
     mPs3WizMtu = mPs3WizProxyAddr = mPs3WizProxyPort = "";
     mPs3WizOpmode = mPs3WizSpeedDuplex = "";
-    mPs3WizPppoeUser = mPs3WizPppoePass = mPs3WizDhcpHost = "";
     mPs3WizEapUser = mPs3WizEapPass = "";
     mPs3WizAnim = 0.0f;
     mPs3WizPendingTextField = -1;
@@ -17317,7 +17402,8 @@ void NanoMenu::btWizStartReceive() {
     property_set("sys.gammaos.bt.inbound_open", "1");
     // Discoverable for 120 s (platform/seams/BtPairing.h: the firmware runs gammaos-net bt
     // discoverable 120 as before; Linux asks bluetoothctl, CU-MENU-A-4).
-    std::thread([]() { nanoseam::btpair::setDiscoverable(120); }).detach();
+    sBtReceiveFailed = false;
+    std::thread([]() { if (!nanoseam::btpair::setDiscoverable(120)) sBtReceiveFailed = true; }).detach();
 }
 
 void NanoMenu::btWizStopReceive() {
@@ -17478,7 +17564,8 @@ void NanoMenu::wizEnter(int id, int dir) {
         btWizInboundAcceptAsync(mBtWizSelAddr, mBtWizInVariant);
     }
     // Date and Time: Set via Internet -> enable Android automatic time + time zone
-    // (NTP) and nudge a refresh on a background thread (the 2.6s dwell is real work).
+    // (NTP) and set the clock on a background thread. The page shows for 2.6 s at least, and until
+    // the clock was set or could not be (8 s on Android, 15 s on Linux at most).
     if (id == WS_DT_SVI_PROGRESS) {
         // Daylight Saving Off left a fixed Etc/GMT zone, which nothing here replaces (no telephony
         // or location zone provider): go back to the real zone.
@@ -17489,9 +17576,13 @@ void NanoMenu::wizEnter(int id, int dir) {
         if (!strncmp(tz, "Etc/", 4) && ol[0] && tzStandardOffset(ol) != INT32_MAX) olson = ol;
         // The automatic zone back on and the clock set from the network (platform/seams/Clock.h:
         // the firmware's commands as before; Linux: network time on and the session's sync-time).
-        std::thread([olson]{
+        const unsigned run = ++sClockNetRun;
+        std::thread([olson, run]{
             nanoseam::sysclock::setAutoTimeZone(olson);
-            setClockFromInternet();
+            const bool ok = setClockFromInternet();
+            if (sClockNetRun.load() != run) return;   // opened again since: that run answers
+            sClockNetOk = ok;
+            sClockNetEnded = run;
         }).detach();
         // auto_time_zone is now on; the Olson tz captures DST automatically and the
         // "Daylight Saving" row reflects it live (drawPs3Clock -> mPs3DstNow).
@@ -17529,8 +17620,6 @@ void NanoMenu::wizOpenTextField(int field) {
     case WF_IP_SDNS: cur = &mPs3WizSdns; break;       case WF_DNS_PDNS: cur = &mPs3WizPdns; break;
     case WF_DNS_SDNS: cur = &mPs3WizSdns; break;      case WF_MTU: cur = &mPs3WizMtu; break;
     case WF_PROXY_ADDR: cur = &mPs3WizProxyAddr; break; case WF_PROXY_PORT: cur = &mPs3WizProxyPort; break;
-    case WF_PPPOE_USER: cur = &mPs3WizPppoeUser; break; case WF_PPPOE_PASS: cur = &mPs3WizPppoePass; break;
-    case WF_DHCP_HOST: cur = &mPs3WizDhcpHost; break;
     case WF_EAP_USER: cur = &mPs3WizEapUser; break;   case WF_EAP_PASS: cur = &mPs3WizEapPass; break;
     case WF_DT_DATE: cur = &mPs3DtDate; break;        case WF_DT_TIME: cur = &mPs3DtTime; break;
     case WF_BT_PIN: case WF_BT_PASSKEY: case WF_BT_PIN16: cur = &mBtWizPin; break;
@@ -17546,8 +17635,6 @@ void NanoMenu::wizOpenTextField(int field) {
         case WF_IP_SDNS: mPs3WizSdns = val; break;       case WF_DNS_PDNS: mPs3WizPdns = val; break;
         case WF_DNS_SDNS: mPs3WizSdns = val; break;      case WF_MTU: mPs3WizMtu = val; break;
         case WF_PROXY_ADDR: mPs3WizProxyAddr = val; break; case WF_PROXY_PORT: mPs3WizProxyPort = val; break;
-        case WF_PPPOE_USER: mPs3WizPppoeUser = val; break; case WF_PPPOE_PASS: mPs3WizPppoePass = val; break;
-        case WF_DHCP_HOST: mPs3WizDhcpHost = val; break;
         case WF_EAP_USER: mPs3WizEapUser = val; break;   case WF_EAP_PASS: mPs3WizEapPass = val; break;
         case WF_DT_DATE: mPs3DtDate = val; break;        case WF_DT_TIME: mPs3DtTime = val; break;
         case WF_BT_PIN: mBtWizPin = val.empty() ? "0000" : val; break;   // default PIN 0000
@@ -17607,7 +17694,7 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
         int Y = 0, Mo = 0, D = 0;
         if (!(val.size() == 10 && val[4] == '/' && val[7] == '/' &&
               sscanf(val.c_str(), "%d/%d/%d", &Y, &Mo, &D) == 3 &&
-              Y >= 1970 && Y <= 2099 && Mo >= 1 && Mo <= 12))
+              Y >= 2000 && Y <= 2099 && Mo >= 1 && Mo <= 12))
             return trDyn("Enter a valid date (YYYY/MM/DD)");
         static const int dim[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
         int maxd = dim[Mo - 1];
@@ -17655,7 +17742,7 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
         for (char c : val) if (c < '0' || c > '9') return trDyn("PIN must be digits only");
         return "";
     }
-    default: return "";   // SSID, keys, proxy host, EAP, PPPoE, DHCP host: free text
+    default: return "";   // SSID, keys, proxy host, EAP: free text
     }
 }
 
@@ -17780,6 +17867,7 @@ void NanoMenu::wizConfirm() {
         return;
     }
     if (mPs3WizId == WS_APLIST) {             // pick the selected real access point
+        wizApFollow();
         std::vector<WifiNetEntry> aps;
         { std::lock_guard<std::mutex> lk(mWifiListMutex);
           for (auto& e : mWifiEntries) if (e.bssid != "__TOGGLE__") aps.push_back(e); }
@@ -17911,7 +17999,9 @@ void NanoMenu::wizNav(int dir, bool /*horizontal*/) {
 int NanoMenu::wizNextScreen(int id, int sel) {
     auto afterAuth = [&]() { return (mPs3WizMethod == "Easy") ? WS_EASY_ADV : WS_IP; };
     switch (id) {
-    case WS_INTRO: return WS_CONN;   // Easy/Custom step removed: default is Easy (set in startNetWizard)
+    case WS_INTRO:
+        if (!nanoseam::wirednet::automatic()) { mPs3WizConn = "Wireless"; return WS_WLAN; }   // the only one
+        return WS_CONN;   // Easy/Custom step removed: default is Easy (set in startNetWizard)
     case WS_METHOD: mPs3WizMethod = sel ? "Custom" : "Easy"; return WS_CONN;  // dead: WS_METHOD no longer in the flow
     case WS_CONN:
         mPs3WizConn = sel ? "Wired Connection" : "Wireless";
@@ -17932,19 +18022,13 @@ int NanoMenu::wizNextScreen(int id, int sel) {
 
     // ---- IP ----
     case WS_IP:
-        mPs3WizIpMode = (sel == 1) ? "Manual" : (sel == 2) ? "PPPoE" : "Automatic";
-        if (sel == 1) return WS_IP_ADDR;        // Manual
-        if (sel == 2) return WS_PPPOE_USER;     // PPPoE
-        return WS_DHCP_HOST;                    // Automatic -> DHCP host name
+        mPs3WizIpMode = (sel == 1) ? "Manual" : "Automatic";
+        return (sel == 1) ? WS_IP_ADDR : WS_DNS;
     case WS_IP_ADDR: return WS_IP_SUBNET;   case WS_IP_SUBNET: return WS_IP_ROUTER;
     case WS_IP_ROUTER: return WS_IP_PDNS;   case WS_IP_PDNS: return WS_IP_SDNS;
     case WS_IP_SDNS: return WS_MTU_Q;
-    case WS_PPPOE_USER: return WS_PPPOE_PASS;
-    case WS_PPPOE_PASS: return WS_DNS;
-    case WS_DHCP_HOST: return sel ? WS_DHCP_HOST_ENTRY : WS_DNS;   // Set -> entry
-    case WS_DHCP_HOST_ENTRY: return WS_DNS;
 
-    // ---- DNS / MTU / Proxy / UPnP ----
+    // ---- DNS / MTU / Proxy ----
     case WS_DNS: mPs3WizDnsMode = sel ? "Manual" : "Automatic";
         return sel ? WS_DNS_PDNS : WS_MTU_Q;
     case WS_DNS_PDNS: return WS_DNS_SDNS;   case WS_DNS_SDNS: return WS_MTU_Q;
@@ -17952,20 +18036,13 @@ int NanoMenu::wizNextScreen(int id, int sel) {
         return sel ? WS_MTU : WS_PROXY_Q;
     case WS_MTU: return WS_PROXY_Q;
     case WS_PROXY_Q: mPs3WizProxyMode = sel ? "Use" : "Do Not Use";
-        return sel ? WS_PROXY_ADDR : WS_UPNP;
-    case WS_PROXY_ADDR: return WS_PROXY_PORT;   case WS_PROXY_PORT: return WS_UPNP;
-    case WS_UPNP: mPs3WizUpnp = sel ? "Disable" : "Enable"; return WS_REVIEW;
+        return sel ? WS_PROXY_ADDR : WS_REVIEW;
+    case WS_PROXY_ADDR: return WS_PROXY_PORT;   case WS_PROXY_PORT: return WS_REVIEW;
 
     // ---- WLAN ----
-    case WS_WLAN: mPs3WizWlanMode = (sel == 1) ? "Manual" : (sel == 2) ? "Automatic" : "Scan";
+    case WS_WLAN: mPs3WizWlanMode = (sel == 1) ? "Manual" : "Scan";
         if (sel == 1) return WS_SSID;           // Enter Manually
-        if (sel == 2) return WS_WLAN_AUTO;      // Automatic (AOSS / Rakuraku)
         return WS_SCANNING;                     // Scan
-    case WS_WLAN_AUTO: return sel ? WS_RAKU1 : WS_AOSS_PROMPT;
-    case WS_AOSS_PROMPT: return WS_AOSS_WAIT;
-    case WS_RAKU2: return WS_RAKU3;
-    case WS_RAKU3: return WS_AOSS_DONE;
-    case WS_AOSS_DONE: return WS_TEST_CONFIRM;
     case WS_SSID: return WS_SECURITY;
     case WS_SECURITY: {
         const char* lab = (sel >= 0 && sel < 8 && WIZ_SEC_OPTS[sel]) ? WIZ_SEC_OPTS[sel] : "None";
@@ -18041,8 +18118,9 @@ void NanoMenu::renderNetWizard() {
         mPs3WizScreenStart = mEffectTime;   // the dwell starts with the work
     }
     // Auto-advance for the timed progress screens (scan / wired check).
-    if (d.kind == WK_PROGRESS && d.autoMs > 0 &&
-        (mEffectTime - mPs3WizScreenStart) * 1000.0f >= (float)d.autoMs) {
+    float shownFor = mEffectTime - mPs3WizScreenStart; if (shownFor < 0.0f) shownFor += 500.0f;   // it wraps
+    if (d.kind == WK_PROGRESS && d.autoMs > 0 && shownFor * 1000.0f >= (float)d.autoMs &&
+        !(mPs3WizId == WS_DT_SVI_PROGRESS && sClockNetEnded.load() != sClockNetRun.load())) {   // still asking
         mPs3WizStack.push_back(mPs3WizId);
         wizEnter(d.autoNext, 1);
         wizDesc(mPs3WizId, d);
@@ -18059,6 +18137,8 @@ void NanoMenu::renderNetWizard() {
             wizDesc(mPs3WizId, d);
         }
     }
+    if (mPs3WizId == WS_APLIST) wizApFollow();
+    else mPs3WizApRow = -1;
     // Pairing asks the user something (gammaos-net bt pair --ask): a PIN, the pass key the device
     // shows, or whether the codes match.
     // The request ("<seq>\t<variant>\t<key>") stays published until it is answered or gone.
@@ -18545,7 +18625,6 @@ void NanoMenu::renderNetWizard() {
         rows.push_back({"Secondary DNS", mPs3WizSdns.empty() ? "Automatic" : mPs3WizSdns});
         rows.push_back({"MTU", mPs3WizMtuMode == "Manual" ? (mPs3WizMtu.empty() ? "-" : mPs3WizMtu) : "Automatic"});
         rows.push_back({"Proxy Server", mPs3WizProxyMode.empty() ? "Do Not Use" : mPs3WizProxyMode});
-        rows.push_back({"UPnP", mPs3WizUpnp.empty() ? "Enable" : mPs3WizUpnp});
         float fs = FS(23.0f);
         float availV = innerBot - (innerTop + 90.0f) - 30.0f;
         float lhV = fminf(44.0f, availV / (float)rows.size());
@@ -18624,6 +18703,25 @@ void NanoMenu::wizTouchList(const TouchRect& area, float left, float width, floa
         return true;
     });
     for (int i = first; i <= last; i++) wizTouchRow({left, top + pitch * (float)(i - first), width, pitch}, i);
+}
+
+void NanoMenu::wizApFollow() {
+    std::lock_guard<std::mutex> lk(mWifiListMutex);
+    int row = 0, found = -1;
+    const std::string* atSel = nullptr;
+    for (const auto& e : mWifiEntries) {
+        if (e.bssid == "__TOGGLE__") continue;
+        if (row == mPs3WizSel) atSel = &e.ssid;
+        if (found < 0 && !mPs3WizApName.empty() && e.ssid == mPs3WizApName) found = row;
+        row++;
+    }
+    // The cursor has not moved since the last look, but its row holds another network: follow it.
+    if (mPs3WizSel == mPs3WizApRow && found >= 0 && !(atSel && *atSel == mPs3WizApName)) {
+        mPs3WizSel = mPs3WizApRow = found;
+        return;
+    }
+    mPs3WizApRow = mPs3WizSel;
+    mPs3WizApName = atSel ? *atSel : std::string();
 }
 
 void NanoMenu::wizTouchRow(const TouchRect& r, int idx) {
@@ -19024,7 +19122,6 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
         rows.push_back({"Secondary DNS", mPs3WizSdns.empty() ? "Automatic" : mPs3WizSdns});
         rows.push_back({"MTU", mPs3WizMtuMode == "Manual" ? (mPs3WizMtu.empty() ? "-" : mPs3WizMtu) : "Automatic"});
         rows.push_back({"Proxy Server", mPs3WizProxyMode.empty() ? "Do Not Use" : mPs3WizProxyMode});
-        rows.push_back({"UPnP", mPs3WizUpnp.empty() ? "Enable" : mPs3WizUpnp});
         float availDS = (LIST_BOT - 34.0f);
         float lineDs = fminf(20.0f, availDS / (float)rows.size());
         float ty = 34.0f;
@@ -19513,7 +19610,6 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
         rows.push_back({"Secondary DNS", mPs3WizSdns.empty() ? "Automatic" : mPs3WizSdns});
         rows.push_back({"MTU", mPs3WizMtuMode == "Manual" ? (mPs3WizMtu.empty() ? "-" : mPs3WizMtu) : "Automatic"});
         rows.push_back({"Proxy Server", mPs3WizProxyMode.empty() ? "Do Not Use" : mPs3WizProxyMode});
-        rows.push_back({"UPnP", mPs3WizUpnp.empty() ? "Enable" : mPs3WizUpnp});
         float availH = g.bodyBot - g.bodyTop, lineH = fminf(rowH * 0.9f, availH / (float)rows.size()), ty = g.bodyTop + lineH * 0.5f;
         for (auto& kv : rows) { tLeft(kv.k.c_str(), rx + pad + g.btnMg, ty, fsHint, 0.60f, 0.60f, 0.64f); tRight(kv.v.c_str(), rx + rw - pad, ty, fsHint, 0.95f, 0.95f, 0.95f); ty += lineH; }
     }

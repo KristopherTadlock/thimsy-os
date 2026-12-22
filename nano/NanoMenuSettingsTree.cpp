@@ -251,8 +251,9 @@ void NanoMenu::buildSettingsTree() {
              "15000:15 seconds,30000:30 seconds,60000:1 minute,"
              "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
              "1800000:30 minutes,-1:Never");
-      b.toggle("dark_theme", "Dark Theme",
-               SettingSource::kSecure, "ui_night_mode", "2");
+      // A list, as the XMB row: Android's values are 1 (off) and 2 (on), not a toggle's 0 and 1.
+      b.list("dark_theme", "Dark Theme",
+             SettingSource::kSecure, "ui_night_mode", "1", "1:Off,2:On");
       // Screen Orientation is the single control for accelerometer_rotation (its
       // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
       // controls on the same key desync (Auto-Rotate On silently overrides a fixed
@@ -644,7 +645,7 @@ void NanoMenu::buildSettingsTree() {
         b.text("rgb_brightness", "LED Brightness",
                SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
         b.toggle("rgb_scale", "Scale with Display Brightness",
-                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "false");
+                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
         b.toggle("rgb_fade", "Fade Enable",
                  SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
         b.text("rgb_fade_fps", "Fade FPS",
@@ -1093,10 +1094,10 @@ std::string readSettingValue(SettingSource src, const std::string& key,
     return nanoplat::get().settings->read(platformSource(src), key, def);
 }
 
-void writeSettingValue(SettingSource src, const std::string& key,
+bool writeSettingValue(SettingSource src, const std::string& key,
                        const std::string& val) {
-    // A write the platform did not take (an unsupported setting) changes nothing more.
-    if (!nanoplat::get().settings->write(platformSource(src), key, val)) return;
+    // A write the platform did not take (an unsupported setting, a value too long) changes nothing more.
+    if (!nanoplat::get().settings->write(platformSource(src), key, val)) return false;
     // The friendly slide-clock Parallax rows (on/off, strength, direction) recompose into the single
     // pspclock.tilt.cal "gain,rot,sx,sy" string that pspClockPollTilt re-reads ~1s. The rot field is a
     // per-device accel-mount correction the user never sets, so preserve whatever is already in
@@ -1131,6 +1132,20 @@ void writeSettingValue(SettingSource src, const std::string& key,
         snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
         property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
     }
+    return true;
+}
+
+bool NanoMenu::saveSetting(SettingSource source, const std::string& key, const std::string& val) {
+    if (writeSettingValue(source, key, val)) return true;
+    if (!settingSupported(source, key)) return true;   // nothing to keep here; its row is not shown
+    settingNotSaved(val);
+    return false;
+}
+
+void NanoMenu::settingNotSaved(const std::string& val) {
+    showXmbMessage(trDyn("Cannot Save"), trDyn(val.size() >= PROPERTY_VALUE_MAX
+                                                   ? "This is too long to be saved."
+                                                   : "The setting could not be saved."), 240);
 }
 
 std::string settingsListOptions(const SettingNode& n) {
@@ -1153,7 +1168,12 @@ bool ps3BindingSupported(const Ps3SettingBinding* b) {
 void NanoMenu::startSettingsValueRefresh() {
     std::vector<int> visible = mSettingsTreeVisible;
     std::vector<SettingNode> nodes = mSettingsNodes;
-    std::thread([this, visible, nodes]() {
+    unsigned began;
+    {
+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+        began = mSettingsValueWrites;
+    }
+    std::thread([this, visible, nodes, began]() {
         std::unordered_map<int, std::string> cache;
         for (int idx : visible) {
             if (idx < 0 || idx >= (int)nodes.size()) continue;
@@ -1165,7 +1185,12 @@ void NanoMenu::startSettingsValueRefresh() {
         }
         {
             std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-            for (auto& kv : cache) mSettingsValueCache[kv.first] = std::move(kv.second);
+            for (auto& kv : cache) {
+                // A row changed since this read began keeps what was saved: the read may be older.
+                const auto w = mSettingsValueWritten.find(kv.first);
+                if (w == mSettingsValueWritten.end() || w->second <= began)
+                    mSettingsValueCache[kv.first] = std::move(kv.second);
+            }
         }
         mSettingsValuesDirty = false;
         mDisplayDirty = true;
@@ -1179,6 +1204,12 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
     if (nodeIdx >= 0 && nodeIdx < (int)mSettingsNodes.size())
         return mSettingsNodes[nodeIdx].defaultVal;
     return "";
+}
+
+void NanoMenu::settingsCacheSaved(int nodeIdx, const std::string& val) {
+    std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+    mSettingsValueCache[nodeIdx] = val;
+    mSettingsValueWritten[nodeIdx] = ++mSettingsValueWrites;
 }
 
 // Airplane Mode, from either row (the Settings tree's toggle and the XMB menu's): the radios
@@ -1222,12 +1253,12 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
     // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
     // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
     if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);
-    else writeSettingValue(n.source, n.key, newVal);
-    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
-    {
-        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-        mSettingsValueCache[nodeIdx] = newVal;
+    else if (!saveSetting(n.source, n.key, newVal)) {   // the user was told: the row keeps its value
+        mDisplayDirty = true;
+        return;
     }
+    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
+    settingsCacheSaved(nodeIdx, newVal);
     // Airplane Mode turns the radios off and back as the Quick Menu's toggle does
     // (airplaneModeApply, shared with the XMB row).
     if (effect == settingrows::ToggleEffect::AirplaneMode) airplaneModeApply(!isOn);
@@ -1259,11 +1290,11 @@ void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
     int newIdx = curIdx + direction;
     if (newIdx < 0) newIdx = (int)opts.size() - 1;
     if (newIdx >= (int)opts.size()) newIdx = 0;
-    writeSettingValue(n.source, n.key, opts[newIdx].value);
-    {
-        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-        mSettingsValueCache[nodeIdx] = opts[newIdx].value;
+    if (!saveSetting(n.source, n.key, opts[newIdx].value)) {
+        mDisplayDirty = true;
+        return;
     }
+    settingsCacheSaved(nodeIdx, opts[newIdx].value);
     if (n.key == "persist.sys.locale") {
         nanoInitLocaleFromSystem();
         buildMenu();
@@ -1274,11 +1305,7 @@ void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
 void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
     const auto& n = mSettingsNodes[nodeIdx];
-    writeSettingValue(n.source, n.key, val);
-    {
-        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-        mSettingsValueCache[nodeIdx] = val;
-    }
+    if (saveSetting(n.source, n.key, val)) settingsCacheSaved(nodeIdx, val);
     mDisplayDirty = true;
 }
 

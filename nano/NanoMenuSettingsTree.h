@@ -78,10 +78,11 @@ std::vector<SettingListOption> parseListOptions(const std::string& opts);
 // Direct setting read/write primitives, through the platform's settings stores
 // (nanoplat::Settings, NanoPlatform.h; W6-caps). Shared by the legacy tree and the PS3
 // settings-binding path. A setting the platform does not support reads as `def`, and a
-// write to it does nothing.
+// write to it does nothing. The write returns false when nothing was stored; a menu's own write
+// goes through NanoMenu::saveSetting, which tells the user.
 std::string readSettingValue(SettingSource src, const std::string& key,
                              const std::string& def);
-void writeSettingValue(SettingSource src, const std::string& key,
+bool writeSettingValue(SettingSource src, const std::string& key,
                        const std::string& val);
 // Whether the platform supports the setting: the menus hide a row bound to one it does not.
 bool settingSupported(SettingSource src, const std::string& key);

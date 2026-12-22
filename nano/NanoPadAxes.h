@@ -36,4 +36,14 @@ inline StickAxes rightStickAxes(int devicePid) {
 // used to start at 8%, which on top of that left about 13% of the stick's throw doing nothing.
 constexpr int kCalibDeadzoneDefault = 0;
 
+// A side of a stick's range as the wizard saves it: at least kCalibMinTravel from the centre (a quarter
+// of full travel; a stick turned in full circles goes well past it), else the default. A stick barely
+// moved, or moved one way only, would otherwise give full travel from a small movement.
+constexpr int kCalibMinTravel = 8192;
+constexpr int kCalibDefaultTravel = 25000;
+inline void calibRange(int center, int* min, int* max) {
+    if (center - *min < kCalibMinTravel) *min = center - kCalibDefaultTravel;
+    if (*max - center < kCalibMinTravel) *max = center + kCalibDefaultTravel;
+}
+
 }  // namespace nanopadaxes

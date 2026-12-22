@@ -202,11 +202,11 @@ class WifiPassword(util.TestCase):
         self.assertIn("nanowifi::adbWifiToggleAllowed(true, wifiConnectedNow())", refused)
         self.assertIn('showXmbMessage(trDyn("Please connect to a Wi-Fi network")', refused)
         tree = self.src("NanoMenuSettingsTree.cpp")
-        self.assertLess(tree.index("adbWifiRefused(n.key.c_str(), newVal)"), tree.index("writeSettingValue(n.source, n.key, newVal);"))
+        self.assertLess(tree.index("adbWifiRefused(n.key.c_str(), newVal)"), tree.index("saveSetting(n.source, n.key, newVal)"))
         ps3 = self.src("NanoMenuPS3Menu.cpp")
         self.assertIn("adbWifiRefused(b->key, opts[mPs3DlgSel].value)", ps3)
         self.assertLess(ps3.index("adbWifiRefused(b->key, opts[mPs3DlgSel].value)"),
-                        ps3.index("hotkeyTakeButton(b, v);\n                    writeSettingValue(b->source, b->key, v);"))
+                        ps3.index("return !saveSetting(b->source, b->key, v);"))
         # Only the check writes nothing: it never calls writeSettingValue itself.
         self.assertNotIn("writeSettingValue", refused)
 

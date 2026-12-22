@@ -1,0 +1,7 @@
+# The WiredNet seam (whether Internet Connection Settings offers Wired Connection) for Linux and the
+# host. The firmware's file is Android.bp's platform/firmware/*.cpp glob; the header is
+# nano/platform/seams/WiredNet.h.
+[linux]
+platform/linux/WiredNet.cpp
+[host]
+platform/host/WiredNet.cpp

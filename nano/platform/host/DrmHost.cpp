@@ -235,6 +235,8 @@ void drmPaceWithoutVsync() {
     // Every present already waits for the next "vblank" (HostControl's pacer).
 }
 
+void drmWaitPrimaryVblank() {}   // as above
+
 bool drmCreateDumbBuffer(int, uint32_t, uint32_t, DrmBuffer* out) {
     if (out) *out = {};
     return false;  // no DRM device on the host
