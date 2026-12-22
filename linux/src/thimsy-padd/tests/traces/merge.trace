@@ -18,9 +18,11 @@
 #   - Merge turned on again with the 8BitDo pad's bottom button held (the press that toggled it): it joins
 #     player 1 again; its button is let go on player 2's device and never pressed on Thimsy Gamepad,
 #     before or after it is let go.
-#   - The 8BitDo pad unplugged and plugged in again: its remembered number, 1.
+#   - The 8BitDo pad unplugged and plugged in again: its remembered number, 1, is the DualSense's now, so it
+#     takes the lowest free one, 2.
 #   - A game runs; the DualSense unplugged with its guide (function) button held: no tap, so no Quick Menu.
-#     The 8BitDo pad unplugged and plugged in again is player 1 still.
+#     The 8BitDo pad unplugged and plugged in again is player 2 still, though player 1 is free: a controller
+#     gets its number back.
 #   - Player LEDs (controls.md 4.12, OA-76 Q7): each time a pad's player changes, its own LEDs are asked to
 #     show it: the Xbox 360 pad's ring (xpad0) shows 1; the DualSense's player LEDs and lightbar show 2,
 #     then 1 when it is given player 1; the 8BitDo pad has no LEDs the kernel exposes (none).
@@ -108,11 +110,11 @@ leds event11
 910 set persist.gammaos.gamepad.merge_external=1
 920 event11 EV_KEY BTN_SOUTH 0
 920 event11 EV_SYN SYN_REPORT 0
-# The 8BitDo pad unplugged and plugged in again: its remembered number.
+# The 8BitDo pad unplugged and plugged in again: number 1 is taken, so 2.
 1100 gone event11
 1120 plug event11
 # A game runs; the DualSense's guide button held (withheld: the function button), and the pad unplugged:
-# no summon. The 8BitDo pad again: player 1.
+# no summon. The 8BitDo pad again: its own number, 2.
 1200 game 1
 1210 event9 EV_KEY BTN_MODE 1
 1210 event9 EV_SYN SYN_REPORT 0

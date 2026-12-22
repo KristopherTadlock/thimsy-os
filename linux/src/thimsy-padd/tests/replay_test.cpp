@@ -258,29 +258,30 @@ TEST(Replay, MergeIsOnInEveryDisplayModeAndFollowsItsKey) {
 TEST(Replay, TheExternalControllersSubSectionReassigns) {
     std::string err;
     std::string got = replay(kArc + "set sys.thimsy.padd.assign=\"7 2 2\"\n" + kXbox + kEightBitDo +
-                                     "10 assign pad 1\n"
-                                     "20 assign pad 1\n"
-                                     "30 assign pad 17\n"
+                                     "10 assign xbox 1\n"
+                                     "20 assign xbox 1\n"
+                                     "30 assign xbox 17\n"
                                      "40 assign xbox 16\n"
                                      "50 set persist.gammaos.gamepad.merge_external=0\n"
-                                     "60 assign pad 0\n",
+                                     "60 assign xbox 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    // At start: the Xbox pad (id 2) joins player 1, the 8BitDo pad (id 3) is player 2; the old
-    // request is left alone.
-    EXPECT_NE(got.find("set sys.thimsy.padd.pads=\"2:1 3:2\"\n"), std::string::npos) << got;
-    // The 8BitDo pad to player 1: the two share it, and player 2's device goes (on the home).
-    EXPECT_NE(got.find("10 place pad -> p1\n"), std::string::npos) << got;
+    // At start: the 8BitDo pad (id 3), on USB, joins player 1, the Bluetooth Xbox pad (id 2) is player 2;
+    // the old request is left alone.
+    EXPECT_NE(got.find("set sys.thimsy.padd.pads=\"3:1 2:2\"\n"), std::string::npos) << got;
+    // The Xbox pad to player 1: the two share it, and player 2's device goes (on the home).
+    EXPECT_NE(got.find("10 place xbox -> p1\n"), std::string::npos) << got;
     EXPECT_NE(got.find("10 gone p2\n"), std::string::npos) << got;
     EXPECT_NE(got.find("10 set sys.thimsy.padd.pads=\"2:1 3:1\"\n"), std::string::npos) << got;
     // The number it has, and one there is not: nothing.
-    EXPECT_NE(got.find("20 assign pad -> p1\n30 assign pad -> p17\n40 "), std::string::npos) << got;
+    EXPECT_NE(got.find("20 assign xbox -> p1\n30 assign xbox -> p17\n40 "), std::string::npos) << got;
     EXPECT_NE(got.find("40 place xbox -> p16\n"), std::string::npos) << got;
-    // Merge off moves the automatic pad of player 1 only: both were set by hand.
-    EXPECT_EQ(got.find("50 place"), std::string::npos) << got;
-    // Automatic: the lowest free number, 2 with merge off.
-    EXPECT_NE(got.find("60 place pad -> p2\n"), std::string::npos) << got;
-    EXPECT_NE(got.find("60 set sys.thimsy.padd.pads=\"3:2 2:16\"\n"), std::string::npos) << got;
+    // Merge off moves the automatic pad of player 1; the one set by hand stays.
+    EXPECT_NE(got.find("50 place pad -> p2\n"), std::string::npos) << got;
+    EXPECT_EQ(got.find("50 place xbox"), std::string::npos) << got;
+    // Automatic: the lowest free number, 3 now.
+    EXPECT_NE(got.find("60 place xbox -> p3\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("60 set sys.thimsy.padd.pads=\"3:2 2:3\"\n"), std::string::npos) << got;
 }
 
 // Player LEDs (controls.md 4.12): the pad's LEDs are asked to show its player whenever it changes,

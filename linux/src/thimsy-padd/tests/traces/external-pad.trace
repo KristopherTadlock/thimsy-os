@@ -62,6 +62,7 @@ node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_START
 node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
 caps event3 keys BTN_BACK
+90 game 1
 100 event7 EV_KEY BTN_SOUTH 1
 100 event7 EV_ABS ABS_X 30000
 100 event7 EV_SYN SYN_REPORT 0
@@ -90,7 +91,8 @@ caps event3 keys BTN_BACK
 240 event7 EV_KEY BTN_SOUTH 0
 240 event7 EV_SYN SYN_REPORT 0
 250 intercept 0
-# Unplugged while a shoulder and a trigger are held: everything is let go before its device goes, on the home at once.
+# Unplugged while a shoulder and a trigger are held: everything is let go, and its device stays while
+# the game runs.
 300 event7 EV_KEY BTN_TL 1
 300 event7 EV_ABS ABS_Z 255
 300 event7 EV_SYN SYN_REPORT 0

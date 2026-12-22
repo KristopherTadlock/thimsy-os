@@ -538,7 +538,7 @@ TEST(SharedCases, PlayersThroughTheRouter) {
             std::map<int, padd_test::Pad> pads;  // by the case's id, which is the host's too
             int n = 0;
             long seq = 0;
-            std::map<int, int> before;  // pad id -> its player before the step
+            std::map<int, int> shown;  // pad id -> the number its LEDs show; one that has to wait keeps it
             for (const Value& st : c["steps"].elements()) {
                 SCOPED_TRACE(name + " (display mode '" + mode + "'), step " + std::to_string(n++));
                 b.host.lightCalls = 0;
@@ -554,6 +554,7 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                     b.host.pads.erase(id);
                     b.host.lit.erase(id);
                     pads.erase(id);
+                    shown.erase(id);
                 } else if (what == "merge") {
                     b.merge(st["on"].asBool());
                 } else if (what == "assign") {
@@ -563,7 +564,6 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                           thimsy::padd::assignValue(++seq, handle, static_cast<int>(st["player"].asInt())));
                 }
                 std::set<int> taken;
-                std::map<int, int> now;
                 std::vector<thimsy::padd::PadPlace> places;
                 int changed = 0;
                 android::padslots::SlotsFile file;
@@ -584,10 +584,9 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                     EXPECT_EQ(b.router->playerOf(pid), player) << "pad " << pid;
                     // Its LEDs show its player, merged (1) or its own number; waiting, nothing new.
                     EXPECT_TRUE(player == 0 || (b.host.lit.count(pid) && b.host.lit[pid] == player)) << "pad " << pid;
-                    now[pid] = player;
                     if (player > 0) places.push_back({handle, player});
-                    auto was = before.find(pid);
-                    if (player > 0 && (was == before.end() || was->second != player)) ++changed;
+                    if (player > 0 && shown[pid] != player) ++changed;
+                    if (player > 0) shown[pid] = player;
                     if (player > 1) taken.insert(player);
                 }
                 // On the home a player has a device while it has a pad.
@@ -607,7 +606,6 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                 EXPECT_EQ(b.host.get(thimsy::padd::kPadsKey), thimsy::padd::padsValue(places));
                 // Only the pads whose player changed were lit (a pad gone is not).
                 EXPECT_EQ(b.host.lightCalls, changed);
-                before = now;
                 const int merged = static_cast<int>(st["merged"].asInt(-1));
                 EXPECT_EQ(b.router->mergedPad() ? *b.router->mergedPad() : -1, merged);
                 EXPECT_EQ(b.host.get(thimsy::padd::kMergedKey),
