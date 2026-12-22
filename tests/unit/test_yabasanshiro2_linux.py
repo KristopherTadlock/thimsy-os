@@ -163,3 +163,17 @@ class YabaSanshiro2Linux(util.TestCase):
         self.assertLess(close.index("PerKeyUp("), close.index("SDL_GameControllerClose("))
         self.assertEqual(main.count("SDL_GameControllerOpen("), 1)
         self.assertEqual(main.count("SDL_GameControllerClose("), 1)
+
+    def test_one_thread_has_the_window(self):
+        """The drawing thread has the window; this one keeps the shared context with no surface, and a
+        resize takes the window back and gives it up again (CU-YABA8-LINUX-2)."""
+        main = util.slurp(os.path.join(FRONTEND, "main.cpp"), text=True)
+        self.assertIn("SDL_GL_MakeCurrent(nullptr, g_sub_ctx)", main)
+        self.assertNotIn("SDL_GL_MakeCurrent(g_window, g_sub_ctx)", main)
+        self.assertEqual(main.count("VIDOGL.Resize("), 1)
+        body = main[main.index("void resizeCore("):]
+        body = body[:body.index("\n}")]
+        steps = ["SDL_GL_MakeCurrent(g_window, nullptr)", "VdpRevoke();", "YuiUseOGLOnThisThread();",
+                 "OSDChangeCore(", "VIDOGL.Resize(", "VdpResume();", "YuiRevokeOGLOnThisThread();"]
+        at = [body.index(s) for s in steps]
+        self.assertEqual(at, sorted(at))
