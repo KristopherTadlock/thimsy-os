@@ -26,6 +26,7 @@
 #include <string>
 
 #include "compat_test_util.h"
+#include "platform/seams/ButtonMapPaths.h"
 
 namespace bm = nanolinux::buttonmap;
 
@@ -80,6 +81,12 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("ports", p.portsSystem);
+}
+
+// padd presses the hotkeys' L2/R2 for a pad whose triggers are axes only (CU-PARITY-10), so the map's
+// rows and the Button Map Button name them there.
+TEST(ButtonMapPaths, HotkeysTakeAxisOnlyTriggers) {
+    EXPECT_TRUE(nanoseam::axisTriggerHotkeys());
 }
 
 // A launcher with no default config folder still gets RetroArch's own: config/ beside the config.

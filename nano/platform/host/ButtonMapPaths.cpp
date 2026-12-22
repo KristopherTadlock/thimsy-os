@@ -25,5 +25,6 @@
 namespace nanoseam {
 
 void buttonMapPaths(android::bmap::ReaderPaths* /*out*/) {}
+bool axisTriggerHotkeys() { return false; }
 
 }  // namespace nanoseam

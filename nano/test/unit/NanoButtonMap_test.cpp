@@ -334,6 +334,34 @@ TEST(ButtonMapPad, ExternalPadsKeepTheirOwnPrint) {
     }
 }
 
+// The same Xbox pad on Linux: padd's trigger gate gives the hotkeys its L2/R2 at half pull
+// (axisHotkeys), so the names are its triggers and the function button + L2/R2 rows are shown.
+TEST(ButtonMapSetting, TriggerNamesOnAnAxesOnlyPadWhereThePlatformPressesThem) {
+    DeviceId x;
+    x.vendor = 0x045e;
+    x.product = 0x02ea;
+    GamepadState gp;
+    gp.axisHotkeys = true;
+    const PadModel xbox = padModel(standardPadSpec(x), gp);
+    EXPECT_FALSE(xbox.viaGammapad);
+    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", xbox));
+    EXPECT_EQ(Phys::R2, settingButton("BUTTON_R2", xbox));
+    EXPECT_EQ(312, buttonMapEvdev("BUTTON_L2", xbox));   // Nano's own key from the axis
+    EXPECT_TRUE(sameButton("BUTTON_R2", "BUTTON_R2", xbox));
+    EXPECT_FALSE(sameButton("BUTTON_L2", "BUTTON_R2", xbox));
+    ReaderEnv env;
+    env.prop = [](const std::string&) { return std::string(); };
+    const std::map<std::string, std::string> acts = {{"fast_forward", "retroarch"}, {"rewind", "retroarch"}};
+    std::string keys;
+    for (const auto& r : chordRows(acts, env, xbox, "Home")) keys += r.keys + "|";
+    EXPECT_NE(std::string::npos, keys.find("LT")) << keys;
+    EXPECT_NE(std::string::npos, keys.find("RT")) << keys;
+    // A pad with neither the key nor the axis still names no button.
+    PadSpec bare = standardPadSpec(x);
+    bare.axes.clear();
+    EXPECT_EQ(Phys::kCount, settingButton("BUTTON_L2", padModel(bare, gp)));
+}
+
 // NanoPadStandard.h's table is what settingButton reads on a pad with no table entry: thimsy-padd
 // resolves the hotkey and Button Map settings with standardSettingButton on Linux, so it names the
 // same button as Nano's menus and as Android's keycode (BUTTON_Y the top one, BUTTON_X the left).

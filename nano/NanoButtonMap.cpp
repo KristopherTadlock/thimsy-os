@@ -402,6 +402,7 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
     m.drawing = src.drawing;
     m.motionSensor = src.motionSensor;
     m.viaGammapad = gp.running;
+    m.axisHotkeys = gp.axisHotkeys;
     m.swapped = gp.running && !gp.swap;
     for (const auto& b : src.buttons) {
         const int i = (int)b.phys;
@@ -479,9 +480,10 @@ Phys settingButton(const std::string& value, const PadModel& m) {
     if (!p.empty()) return p[0];
     // gammapad's virtual pad with its triggers as axes only: BUTTON_L2 / BUTTON_R2 are its triggers,
     // which gammapad's Thimsy Trigger Keys (for PhoneWindowManager's hotkeys) and Nano press at half
-    // pull. Only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets key
-    // 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't happen.
-    if (m.viaGammapad) {
+    // pull. On Android only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets
+    // key 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't
+    // happen. Linux's padd presses them for such a pad too (axisHotkeys).
+    if (m.viaGammapad || m.axisHotkeys) {
         if (k == akey::kL2 && !m.physFor(Input::axis(aaxis::kLTrigger, 1)).empty()) return Phys::L2;
         if (k == akey::kR2 && !m.physFor(Input::axis(aaxis::kRTrigger, 1)).empty()) return Phys::R2;
     }

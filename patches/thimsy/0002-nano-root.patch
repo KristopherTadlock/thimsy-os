@@ -16272,10 +16272,10 @@ index 00000000000..7239ad9d222
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..38d8f2c6e2e
+index 00000000000..9ef856882f9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1874 @@
+@@ -0,0 +1,1876 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16680,6 +16680,7 @@ index 00000000000..38d8f2c6e2e
 +    m.drawing = src.drawing;
 +    m.motionSensor = src.motionSensor;
 +    m.viaGammapad = gp.running;
++    m.axisHotkeys = gp.axisHotkeys;
 +    m.swapped = gp.running && !gp.swap;
 +    for (const auto& b : src.buttons) {
 +        const int i = (int)b.phys;
@@ -16757,9 +16758,10 @@ index 00000000000..38d8f2c6e2e
 +    if (!p.empty()) return p[0];
 +    // gammapad's virtual pad with its triggers as axes only: BUTTON_L2 / BUTTON_R2 are its triggers,
 +    // which gammapad's Thimsy Trigger Keys (for PhoneWindowManager's hotkeys) and Nano press at half
-+    // pull. Only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets key
-+    // 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't happen.
-+    if (m.viaGammapad) {
++    // pull. On Android only there: an axes-only pad with gammapad off (an Xbox pad on xpad) never gets
++    // key 104/105 to PhoneWindowManager and has no Trigger Keys device, so its L2/R2 hotkeys can't
++    // happen. Linux's padd presses them for such a pad too (axisHotkeys).
++    if (m.viaGammapad || m.axisHotkeys) {
 +        if (k == akey::kL2 && !m.physFor(Input::axis(aaxis::kLTrigger, 1)).empty()) return Phys::L2;
 +        if (k == akey::kR2 && !m.physFor(Input::axis(aaxis::kRTrigger, 1)).empty()) return Phys::R2;
 +    }
@@ -18152,10 +18154,10 @@ index 00000000000..38d8f2c6e2e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..744cbb1d490
+index 00000000000..5526bf721e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,614 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18275,6 +18277,9 @@ index 00000000000..744cbb1d490
 +    // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
 +    // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
 +    bool l2Key = false, r2Key = false;
++    // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
++    // axes only (nanoseam::axisTriggerHotkeys: Linux's padd does, Android has nothing that would).
++    bool axisHotkeys = false;
 +};
 +
 +// Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
@@ -18321,6 +18326,7 @@ index 00000000000..744cbb1d490
 +    std::string id, name, drawing;
 +    bool motionSensor = false;       // PadSpec.motionSensor
 +    bool viaGammapad = false;
++    bool axisHotkeys = false;        // GamepadState.axisHotkeys
 +    bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
 +    std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
 +    std::array<bool, kPhysCount> present{};
@@ -56737,10 +56743,10 @@ index 88e7cae6699..44e0814f4ef 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..b8bef084c55
+index 00000000000..ee2b148cd39
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1479 @@
+@@ -0,0 +1,1483 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -56816,7 +56822,11 @@ index 00000000000..b8bef084c55
 +    return *dirs.begin();
 +}
 +
-+bmap::GamepadState gamepadState() { return bmap::gamepadStateFrom(prop); }
++bmap::GamepadState gamepadState() {
++    bmap::GamepadState gp = bmap::gamepadStateFrom(prop);
++    gp.axisHotkeys = nanoseam::axisTriggerHotkeys();
++    return gp;
++}
 +
 +bmap::DeviceId deviceOfFd(int fd) {
 +    bmap::DeviceId d;

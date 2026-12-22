@@ -267,4 +267,7 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
                         nanolinux::emulatorDefinitions().defs);
 }
 
+// padd's trigger gate, on the merged pad and on every mirror (core/TriggerGate.h, CU-PARITY-10).
+bool axisTriggerHotkeys() { return true; }
+
 }  // namespace nanoseam

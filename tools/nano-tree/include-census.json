@@ -4429,7 +4429,8 @@
   "platform/linux/tests/buttonmappaths_test.cpp": {
    "includes": [
     "missing:ButtonMapPaths.h",
-    "missing:compat_test_util.h"
+    "missing:compat_test_util.h",
+    "nano:platform/seams/ButtonMapPaths.h"
    ]
   },
   "platform/linux/tests/capabilities_test.cpp": {

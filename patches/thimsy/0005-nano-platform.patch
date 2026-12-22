@@ -10465,10 +10465,10 @@ index 00000000000..7b9c9ae8d68
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
 new file mode 100644
-index 00000000000..f1bd184cf13
+index 00000000000..e573eb0b74e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,29 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10495,6 +10495,7 @@ index 00000000000..f1bd184cf13
 +namespace nanoseam {
 +
 +void buttonMapPaths(android::bmap::ReaderPaths* /*out*/) {}
++bool axisTriggerHotkeys() { return false; }
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
@@ -17218,10 +17219,10 @@ index 00000000000..745a199be6e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 new file mode 100644
-index 00000000000..c7124c77255
+index 00000000000..571ee7c65f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,57 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17267,6 +17268,16 @@ index 00000000000..c7124c77255
 +// The menu thread calls it once per opening of the map, never per frame. Linux's opens one evdev
 +// node (up to 32, event0 to event31, when player 1's key is unset) and reads one key; nothing blocks for long.
 +void buttonMapPaths(android::bmap::ReaderPaths* out);
++
++// Whether the hotkeys take L2 and R2 from a pad in hand whose triggers are axes only (no BTN_TL2 /
++// BTN_TR2, an Xbox pad), when no virtual pad stands in front of it (GamepadState::axisHotkeys).
++//   - Firmware: false. With gammapad off such a pad never gives PhoneWindowManager key 104/105, so
++//     its L2/R2 hotkeys cannot happen; with it on, the virtual pad's triggers count anyway.
++//   - Linux: true. padd's trigger gate gives every pad, a mirror too, the hotkeys' L2/R2 at half
++//     pull (linux/src/thimsy-padd core/TriggerGate.h; CU-PARITY-10).
++//   - Host: the firmware's.
++// A constant: no read, no file.
++bool axisTriggerHotkeys();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h

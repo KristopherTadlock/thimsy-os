@@ -117,6 +117,9 @@ struct GamepadState {
     // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
     // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
     bool l2Key = false, r2Key = false;
+    // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
+    // axes only (nanoseam::axisTriggerHotkeys: Linux's padd does, Android has nothing that would).
+    bool axisHotkeys = false;
 };
 
 // Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
@@ -163,6 +166,7 @@ struct PadModel {
     std::string id, name, drawing;
     bool motionSensor = false;       // PadSpec.motionSensor
     bool viaGammapad = false;
+    bool axisHotkeys = false;        // GamepadState.axisHotkeys
     bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
