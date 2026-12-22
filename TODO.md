@@ -1369,7 +1369,7 @@ What the merge of nano-144 (to 112f3fd, W34-nano144) leaves for the Linux build.
 
 ## Linux handhelds
 
-### Thimsy OS on Linux firmware (linux_handheld_plan.md): not started (user request, 2026-11-24; base changed 2026-11-25)
+### Thimsy OS on Linux firmware (linux_handheld_plan.md): written, no image built yet (user request, 2026-11-24; base changed 2026-11-25)
 - **Goal:** a Linux build of Thimsy OS for handhelds with no Android 14 base, with the same Nano UI, one card profile that works in Android and Linux devices, an installer that writes bootable cards, and boot time tracked from the first build. **Coverage (owner, 2026-11-25):** the broadest device support, initially ROCKNIX's (16 families, about 83 products, 97 DTBs, AYN, Retroid and AYANEO included); devices that already boot Linux first; the Odin 2 not a focus.
 - **Features Linux is missing compared with Android (owner, OA-66 A76):** [`docs/linux/FEATURE-GAPS.md`](docs/linux/FEATURE-GAPS.md) lists each one with its Linux status (in v1, later, not planned, unknown), decision and plan, the two v1 must-haves (the Nano Quick Menu over a game, A75; ES-DE parity with Nano on Android, A78) and the open questions for the owner. Any change that drops or defers an Android feature on Linux adds a row there.
 - **Parity the other way (owner, OA-72):** [`docs/linux/PARITY.md`](docs/linux/PARITY.md) takes each behaviour decided for Linux and says whether Android has it, the change it needs and where; the Android changes not yet done are under "Android and Linux parity" below.
