@@ -1,0 +1,7 @@
+# The PadAxes seam (the right stick's codes, for the calibration wizard and the controller test) for
+# Linux and the host. The firmware's file is Android.bp's platform/firmware/*.cpp glob; the header is
+# nano/platform/seams/PadAxes.h.
+[linux]
+platform/linux/PadAxes.cpp
+[host]
+platform/host/PadAxes.cpp

@@ -120,9 +120,11 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "platform/seams/PadAxes.h"       // the right stick's codes on this platform's pads (calibration)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
+#include "platform/seams/WiredNet.h"      // Internet Connection Settings' Wired Connection
 
 namespace android {
 
@@ -3991,8 +3993,9 @@ void NanoMenu::renderGamepadTest() {
     const float lSideX = cx - DS(300.0f), rSideX = cx + DS(300.0f);
     const float pillY = cy - DS(64.0f), pw = DS(90.0f), ph = DS(34.0f);
 
-    int rsx = axPresent(ABS_RX) ? ABS_RX : ABS_Z;
-    int rsy = axPresent(ABS_RY) ? ABS_RY : ABS_RZ;
+    const bool stickOnRx = nanoseam::padaxes::rightStickOnRxRy() || axPresent(ABS_RX);
+    int rsx = stickOnRx ? ABS_RX : ABS_Z;
+    int rsy = stickOnRx ? ABS_RY : ABS_RZ;
     bool up = B(BTN_DPAD_UP)    || gpAxisNorm(ABS_HAT0Y) < -0.5f;
     bool dn = B(BTN_DPAD_DOWN)  || gpAxisNorm(ABS_HAT0Y) >  0.5f;
     bool lf = B(BTN_DPAD_LEFT)  || gpAxisNorm(ABS_HAT0X) < -0.5f;
@@ -4000,7 +4003,7 @@ void NanoMenu::renderGamepadTest() {
     auto trigFill = [&](int axA, int axB, int dcode){
         float fill = 0.0f;
         if (axPresent(axA)) fill = (gpAxisNorm(axA) + 1.0f) * 0.5f;
-        else if (axPresent(axB)) fill = (gpAxisNorm(axB) + 1.0f) * 0.5f;
+        else if (stickOnRx && axPresent(axB)) fill = (gpAxisNorm(axB) + 1.0f) * 0.5f;
         if (B(dcode)) fill = fmaxf(fill, 1.0f);
         return fill;
     };
@@ -4108,6 +4111,8 @@ void NanoMenu::gamepadCalibOpen() {
         mGpCalRsx = rs.x; mGpCalRsy = rs.y;
     }
     mGpSelectDownMs = 0;
+    // Linux's pads follow gamepad.rst: thimsy-padd looks the right stick's calibration up by RX/RY.
+    if (nanoseam::padaxes::rightStickOnRxRy()) { mGpCalRsx = ABS_RX; mGpCalRsy = ABS_RY; }
     mGpScreenOpenMs = mGpCalStepMs = (long)android::uptimeMillis();
     mPs3DlgBlurValid = false;                 // force a fresh frosted-wave capture on open
     mGpCalibActive = true;
@@ -4128,8 +4133,12 @@ void NanoMenu::gpCalibTick() {
             if (v > mGpCalMax[i]) mGpCalMax[i] = v;
         }
     } else if (mGpCalStep == 3) {
-        int lt = raw(mGpAxis.count(ABS_BRAKE) ? ABS_BRAKE : ABS_Z);
-        int rt = raw(mGpAxis.count(ABS_GAS)   ? ABS_GAS   : ABS_RZ);
+        // How far each trigger went, 0..32767 of its own range (0..255 on Linux). ABS_Z/ABS_RZ are the
+        // triggers only where the right stick is not on them.
+        const bool zIsStick = (mGpCalRsx == ABS_Z);
+        auto travel = [&](int c) { return mGpAxis.count(c) ? (int)((gpAxisNorm(c) + 1.0f) * 0.5f * 32767.0f) : 0; };
+        int lt = travel(zIsStick || mGpAxis.count(ABS_BRAKE) ? ABS_BRAKE : ABS_Z);
+        int rt = travel(zIsStick || mGpAxis.count(ABS_GAS)   ? ABS_GAS   : ABS_RZ);
         if (lt > mGpCalTrigMax[0]) mGpCalTrigMax[0] = lt;
         if (rt > mGpCalTrigMax[1]) mGpCalTrigMax[1] = rt;
     }
@@ -4154,14 +4163,15 @@ void NanoMenu::gpCalibNext(int dir) {
 }
 
 void NanoMenu::gpCalibSave() {
+    bool ok = true;
     int deadRaw = (int)(mGpCalDead / 100.0f * 32767.0f);
     float sens = mGpCalSens / 100.0f;
     auto save = [&](int absCode, int cen, int mn, int mx){
-        if (mx <= mn) { mn = cen - 25000; mx = cen + 25000; }   // no capture -> a sane default
+        nanopadaxes::calibRange(cen, &mn, &mx);   // a side not moved far enough -> the default
         char key[64], val[96];
         snprintf(key, sizeof(key), "persist.gammaos.gamepad.cal_axis%d", absCode);
         snprintf(val, sizeof(val), "%d,%d,%d,%d,%.3f,0", cen, mn, mx, deadRaw, sens);
-        property_set(key, val);
+        if (property_set(key, val) != 0) ok = false;
     };
     // Left stick -> ABS_X/ABS_Y; the right stick to the codes the virtual pad sends it on (ABS_Z/ABS_RZ,
     // ABS_RX/ABS_RY on the 0x02fd layout), which gammapad's calibration is looked up by.
@@ -4174,6 +4184,10 @@ void NanoMenu::gpCalibSave() {
     property_get("persist.gammaos.gamepad.config_version", cv, "0");
     char nv[16]; snprintf(nv, sizeof(nv), "%d", atoi(cv) + 1);
     property_set("persist.gammaos.gamepad.config_version", nv);
+    if (!ok) {   // never "Calibration saved"
+        mGpCalibActive = false;
+        settingNotSaved(std::string());
+    }
 }
 
 void NanoMenu::renderGamepadCalib() {
@@ -4209,7 +4223,7 @@ void NanoMenu::renderGamepadCalib() {
         "Calibration saved",
     };
     static const char* kTitle[7] = {
-        "Centre", "Left Stick", "Right Stick", "Triggers", "Deadzone", "Sensitivity", "Done" };
+        "Centre", "Left Stick", "Right Stick", "Trigger Test", "Deadzone", "Sensitivity", "Done" };
     int st = mGpCalStep; if (st < 0) st = 0; if (st > 6) st = 6;
 
     // Step indicator + instruction inside the band, just under the header divider.

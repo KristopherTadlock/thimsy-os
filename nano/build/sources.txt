@@ -242,6 +242,8 @@ platform/firmware/Network.cpp
 platform/firmware/OverlayLaunch.cpp
 # platform/firmware/OverlayLayerSf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/OverlayLayerSf.cpp
+# platform/firmware/PadAxes.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/PadAxes.cpp
 # platform/firmware/PadOpen.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/PadOpen.cpp
 # platform/firmware/Panels.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -286,6 +288,8 @@ platform/firmware/UsbTransfer.cpp
 platform/firmware/Volumes.cpp
 # platform/firmware/WifiConfig.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/WifiConfig.cpp
+# platform/firmware/WiredNet.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/WiredNet.cpp
 # platform/firmware/WriteBuffer.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/WriteBuffer.cpp
 # NanoMenuDrmBuffers.cpp: the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead
