@@ -116,7 +116,7 @@ std::string biosManifestDir();
 bool romSeedInstalled(const std::string& package);
 // Whether this platform has a seeding writer for `package` at all. False is cleanly
 // inert (the seeding neither waits for nor retries its settings file); true with no
-// settings file yet is waited for. Linux: RetroArch, Flycast and PPSSPP only --
+// settings file yet is waited for. Linux: RetroArch, Flycast, PPSSPP and Joey64 only --
 // YabaSanshiro 2's Linux frontend has no game-folder list to seed (Nano is the
 // library; CU-YABA2-LINUX-1), and the other Android writers have no Linux build.
 // The firmware and the host: true (their writers are the Android ones).
@@ -128,15 +128,16 @@ bool romSeedWriterOnPlatform(const std::string& package);
 // finds those through Launcher::retroarchFiles and the apps' own home/memstick settings).
 // Linux (SYNC54 slice 2): the definition's config.main for the writers whose file format the
 // Linux build shares -- Flycast's emu.cfg (Dreamcast.ContentPath) and PPSSPP's ppsspp.ini
-// (PinnedPaths/CurrentDirectory) -- and "" for every other writer, so the Android-only
-// writers (M64Plus FZ's library, SeedlessDS, Joey64, YabaSanshiro 2, ARMSX2, Dolphin,
+// (PinnedPaths/CurrentDirectory) -- Joey64's DataStore under its definition's home
+// (CU-JOEY64-LINUX-5), and "" for every other writer, so the Android-only
+// writers (M64Plus FZ's library, SeedlessDS, YabaSanshiro 2, ARMSX2, Dolphin,
 // Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
 // RetroArch stays "" (the menu's Launcher seam). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
 // CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
-// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders_linux).
+// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders as paths).
 // The firmware and the host: false (Android's apps read folders through grants). Linux: true for Joey64,
-// whose Linux build reads plain paths from its own DataStore key (the fork's item 4 section 7).
+// whose Linux build reads plain paths from the DataStore key that holds tree URIs on Android.
 bool romSeedPlainFolders(const std::string& package);
 // A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 // app_metadata.xml, set before its settings so its first start does not reset them);

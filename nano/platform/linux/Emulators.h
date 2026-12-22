@@ -139,7 +139,7 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
 extern const char kBiosManifestDir[];
 // romseed's "installed" on Linux (the EmulatorPaths seam's romSeedInstalled, C2): the definition
 // `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses.
-// RetroArch, Flycast and PPSSPP have both a Linux definition and a romseed writer (slice 2);
+// RetroArch, Flycast, PPSSPP (slice 2) and Joey64 have both a Linux definition and a romseed writer;
 // Mupen64Plus's definition stands for M64Plus FZ, whose library writer is Android-only.
 bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
@@ -156,7 +156,7 @@ bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& de
 std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    const std::string& package);
 // CU-JOEY64-LINUX-5: true for a package whose Linux build reads plain folders from the file
-// romSeedSettingsFileFor answers (Joey64: rom_folders_linux); false for every other package.
+// romSeedSettingsFileFor answers (Joey64: rom_folders); false for every other package.
 bool romSeedPlainFoldersFor(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& package);
 // RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
 // retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config

@@ -405,13 +405,16 @@ std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 // romseed on Linux (C2, SYNC54 slice 2): an emulator is installed when its definition can run
 // here, by the rule the BIOS installer uses (romSeedInstalledFor). RetroArch's config is the
 // menu's (Launcher seam); Flycast's emu.cfg and PPSSPP's ppsspp.ini are their definitions'
-// config.main (romSeedSettingsFileFor); every other writer is an Android app's and inert.
+// config.main, and Joey64's DataStore is under its definition's home (romSeedSettingsFileFor);
+// every other writer is an Android app's and inert. A package added there is added here too, or
+// the menu's seedersOf drops it before its file is ever asked for.
 bool romSeedInstalled(const std::string& package) {
     return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
 }
 bool romSeedWriterOnPlatform(const std::string& package) {
     return package == "com.retroarch.aarch64" || package == "com.flycast.emulator" ||
-           package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold";
+           package == "org.ppsspp.ppsspp" || package == "org.ppsspp.ppssppgold" ||
+           package == nanolinux::kJoey64Package;
 }
 std::string romSeedSettingsFile(const std::string& package) {
     return nanolinux::romSeedSettingsFileFor(defs(), package);

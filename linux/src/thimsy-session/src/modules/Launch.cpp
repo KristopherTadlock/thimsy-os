@@ -125,6 +125,14 @@ bool parseSpec(std::string_view text, Spec* out, std::string* err) {
         }
         s.rotation = static_cast<int>(rot->asInt());
     }
+    if (const json::Value* g = v.find("close_grace_ms")) {
+        if (!g->isNull()) {
+            if (!g->isInt() || g->asInt() < 0 || g->asInt() > 60000) {
+                return fail(err, "\"close_grace_ms\" must be 0 to 60000");
+            }
+            s.closeGraceMs = static_cast<Ms>(g->asInt());
+        }
+    }
     s.display = v["display"].asString("kms");
     if (!oneOf(s.display, {"kms", "wayland"})) return fail(err, "\"display\" must be kms or wayland");
     s.hook = v["hook"].asString("");
@@ -993,7 +1001,7 @@ std::string LaunchModule::onNextAfterPark(Context& ctx) {
     }
     then_.on = true;
     then_.spec = spec;
-    ctx.setTimerIn(kTimerThen, kThenWaitMs);
+    ctx.setTimerIn(kTimerThen, closeLimitMs(a_.spec.closeGraceMs));
     ctx.log(spec.definition + " starts once launch " + std::to_string(a_.n) + " is parked");
     return "ok";
 }
@@ -1038,7 +1046,7 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
     if (i >= 0) {
         a_.replaceN = parked_[static_cast<size_t>(i)].n;
         phase_ = Phase::WaitingForReplace;
-        ctx.setTimerIn(kTimerReplace, kReplaceWaitMs);
+        ctx.setTimerIn(kTimerReplace, closeLimitMs(parked_[static_cast<size_t>(i)].spec.closeGraceMs));
         closeParked(ctx, static_cast<size_t>(i), false, "replaced by a launch of " + then.spec.definition);
         return;
     }
@@ -1123,7 +1131,7 @@ std::string LaunchModule::resumeParked(Context& ctx, const Request& r, int n) {
 
 // `launch:replace:<n>` (Q4): the same package with another game. launch.json is the new launch's; it is
 // checked first, so a bad one leaves the parked launch alone. The parked one is closed by its ladder
-// (it saves as at any quit), and the new launch starts once it has ended, kReplaceWaitMs at most.
+// (it saves as at any quit), and the new launch starts once it has ended, closeLimitMs at most.
 std::string LaunchModule::replaceParked(Context& ctx, const Request& r, int n) {
     if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
     const int i = parkedIndex(n);
@@ -1132,7 +1140,7 @@ std::string LaunchModule::replaceParked(Context& ctx, const Request& r, int n) {
     if (!err.empty()) return err;
     a_.replaceN = n;
     closeParked(ctx, static_cast<size_t>(i), false, "replaced by a launch of " + a_.spec.definition);
-    ctx.setTimerIn(kTimerReplace, kReplaceWaitMs);
+    ctx.setTimerIn(kTimerReplace, closeLimitMs(parked_[static_cast<size_t>(i)].spec.closeGraceMs));
     return holdNano(ctx);
 }
 
@@ -1658,39 +1666,45 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
 // Only a launch the stage runs and whose channel is open; otherwise the session signals the game.
 Ms LaunchModule::closeGame(Context& ctx, bool now) {
     // Keep Running (section 7): every parked launch closes by its own ladder beside the active one, in
-    // parallel, so the wait stays the ladder's. `close` thaws it first (the stage's dropHolds).
-    Ms parkedWait = 0;
+    // parallel, so the wait is the longest ladder's. `close` thaws it first (the stage's dropHolds).
+    Ms wait = 0;
+    const auto waitFor = [&wait, now](const Spec& s) {
+        wait = std::max(wait, now ? kStageCloseNowWaitMs : stageCloseWaitMs(s.closeGraceMs));
+    };
     size_t closed = 0;
     then_ = Then();   // nothing starts after this
     if (phase_ == Phase::WaitingForReplace) {
         // The launch that waits for a parked one's ladder does not start any more; the ladder goes on.
+        const int i = parkedIndex(a_.replaceN);
+        waitFor(i >= 0 ? parked_[static_cast<size_t>(i)].spec : Spec());
         answer(ctx, "error:the session closes everything");
         ctx.cancelTimer(kTimerReplace);
         phase_ = Phase::Idle;
         a_ = Active();
-        parkedWait = now ? kStageCloseNowWaitMs : kStageCloseWaitMs;
         ctx.launchEnded();
     }
     for (size_t i = 0; i < parked_.size(); ++i) {
         if (parked_[i].closing) continue;
+        waitFor(parked_[i].spec);
         closeParked(ctx, i, now, now ? "the session closes everything now" : "power-off or reboot");
         ++closed;
     }
     if (closed > 0) {
-        parkedWait = now ? kStageCloseNowWaitMs : kStageCloseWaitMs;
         ctx.log("power: closing " + std::to_string(closed) + " parked launch(es) beside the active one");
     }
     if (phase_ != Phase::Starting && phase_ != Phase::Running && phase_ != Phase::Between &&
         phase_ != Phase::StartingNext)
-        return parkedWait;
-    if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return parkedWait;
+        return wait;
+    if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return wait;
     const char* verb = now ? kCloseNowVerb : kCloseVerb;
     if (!sendPacket(a_.channel, verb)) {
         ctx.log(std::string("the launch channel took no \"") + verb + "\": the session closes the game itself");
-        return parkedWait;
+        return wait;
     }
     ctx.log(std::string("asked the stage to ") + verb + " launch " + std::to_string(a_.n));
-    return now ? kStageCloseNowWaitMs : kStageCloseWaitMs;
+    waitFor(a_.spec);
+    if (phase_ == Phase::StartingNext) waitFor(a_.nextSpec);   // the stage may have the next game already
+    return wait;
 }
 
 void LaunchModule::killLaunch(Context& ctx) { killLaunchOf(ctx, a_); }
@@ -2169,7 +2183,11 @@ void LaunchModule::onTimer(Context& ctx, int id) {
             // The parked launch's ladder took too long: what is left of it is killed, and the new
             // launch goes on (the killed one is reaped as its processes go).
             const int i = a_.replaceN > 0 ? parkedIndex(a_.replaceN) : -1;
-            if (i >= 0) killParked(ctx, static_cast<size_t>(i), "its ladder did not end within 10 s for a replace");
+            if (i >= 0) {
+                const Ms limit = closeLimitMs(parked_[static_cast<size_t>(i)].spec.closeGraceMs);
+                killParked(ctx, static_cast<size_t>(i),
+                           "its ladder did not end within " + std::to_string(limit / 1000) + " s for a replace");
+            }
             a_.replaceN = 0;
             if (phase_ == Phase::WaitingForReplace) {
                 phase_ = Phase::WaitingForNano;

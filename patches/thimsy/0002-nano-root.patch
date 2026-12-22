@@ -36201,7 +36201,7 @@ index 00000000000..c94ffad5f01
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..ec00bc3f6de
+index 00000000000..00ee39e3340
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 @@ -0,0 +1,227 @@
@@ -36290,7 +36290,7 @@ index 00000000000..ec00bc3f6de
 +struct Close {
 +    CloseStep step = CloseStep::Sigterm;
 +    std::string key;    // CloseStep::Key: the evdev key name (KEY_ESC)
-+    int graceMs = 3000; // then SIGKILL
++    int graceMs = 3000; // this step's wait; then SIGTERM, 3 s more and the kill (thimsy-stage's ladder)
 +};
 +
 +// One launch.linux entry.
