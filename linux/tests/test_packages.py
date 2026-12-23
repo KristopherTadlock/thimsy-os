@@ -468,6 +468,92 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
+    def test_the_first_builds_faults_stay_fixed(self):
+        """CU-FIRST-IMAGE-9: each of these stopped the package's first build."""
+        def var(pkg, name):
+            return lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[lp.prefix_of(pkg) + "_" + name].split()
+        # ScummVM's configure stops at an option it does not know; there is no --enable-opengl.
+        self.assertNotIn("--enable-opengl", var("scummvm", "CONF_OPTS"))
+        self.assertIn("--opengl-mode=gles2", var("scummvm", "CONF_OPTS"))
+        # "install -s" is the build machine's strip.
+        self.assertIn("INSTALL_STRIP_FLAG=", var("mupen64plus", "MAKE_OPTS"))
+        # The toolchain file hides the source's own CMake modules.
+        for pkg in ("thimsy-gptokeyb", "thimsy-gptokeyb2"):
+            self.assertIn("-DLIBEVDEV_DIR=$(@D)/cmake/modules", var(pkg, "CONF_OPTS"))
+        # RetroArch's configure takes --enable-glslang as the system's glslang and stops without it.
+        ra = (LINUX / "package/retroarch/retroarch.mk").read_text(encoding="utf-8")
+        self.assertNotRegex(ra, r"(?m)^\s*--enable-glslang\b")
+        self.assertRegex(ra, r"(?m)^\s*--enable-builtinglslang\b")
+        # Beetle PSX's unix platform links desktop GL, which the image does not have.
+        self.assertIn("GL_LIB=-lGLESv2", var("libretro-mednafen-psx-hw", "MAKE_OPTS"))
+        # SwanStation writes its library at the top of the build: the default name, no folder.
+        self.assertNotIn("LIBRETRO_SWANSTATION_SO",
+                         lp.Recipe(LINUX / "package/libretro-swanstation/libretro-swanstation.mk").vars)
+        # Both stop configuring without these.
+        self.assertIn("libcurl", var("flycast", "DEPENDENCIES"))
+        self.assertEqual(var("flycast", "SUPPORTS_IN_SOURCE_BUILD"), ["NO"])
+        # libinterpose defines open and open64, one name under _FILE_OFFSET_BITS=64.
+        self.assertIn("-U_FILE_OFFSET_BITS", " ".join(var("thimsy-gptokeyb2", "CONF_OPTS")))
+        # gptokeyb2 needs libinterpose.so: its run path is where both are installed, not the build folder.
+        self.assertIn("-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON", var("thimsy-gptokeyb2", "CONF_OPTS"))
+        self.assertIn("-DCMAKE_INSTALL_RPATH=/usr/lib/thimsy/portmaster", var("thimsy-gptokeyb2", "CONF_OPTS"))
+        self.assertLessEqual({"thimsy-sdl3", "thimsy-sdl3-ttf"}, set(var("ppsspp", "DEPENDENCIES")))
+        self.assertNotIn("thimsy-sdl2", var("ppsspp", "DEPENDENCIES"))
+
+    def test_no_patch_is_applied_twice(self):
+        """CU-FIRST-IMAGE-9: Buildroot applies BR2_GLOBAL_PATCH_DIR's <package>/ and <package>/<version>/
+        itself, and apply-patches.sh stops at a patch it has applied: a recipe with a hook for the same
+        folder never gets past its patch step (thimsy-cog's first build)."""
+        patches = LINUX / "gpl" / "patches"
+        for mk in sorted(LINUX.glob("*/package/*/*.mk")) + sorted(LINUX.glob("package/*/*.mk")):
+            if "$(APPLY_PATCHES)" in mk.read_text(encoding="utf-8"):
+                self.assertFalse((patches / mk.parent.name).is_dir(), mk.parent.name)
+
+    def test_the_browsers_gstreamer_has_libavfilter(self):
+        # gst-libav 1.24's meson.build requires it, and thimsy-ffmpeg leaves it out otherwise.
+        mk = (LINUX / "gpl/package/thimsy-ffmpeg/thimsy-ffmpeg.mk").read_text(encoding="utf-8")
+        branch = mk.split("else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)", 1)[1].split("\nelse", 1)[0]
+        self.assertIn("--enable-avfilter", branch)
+
+    def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
+        """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
+        build needed libcore.so and five more that nothing installs, so it could never load."""
+        macro = (LINUX / "package/libretro/libretro.mk").read_text(encoding="utf-8")
+        body = macro.split("define inner-libretro-cmake-core-package", 1)[1].split("\nendef\n\n", 1)[0]
+        self.assertIn("$(2)_CONF_OPTS += -DBUILD_SHARED_LIBS=OFF", body)
+        install = macro.split("define libretro-install-core", 1)[1].split("endef", 1)[0]
+        self.assertIn("(NEEDED)", install)
+        self.assertIn("exit 1", install)
+        for pkg in ("ppsspp", "flycast"):
+            opts = lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[pkg.upper() + "_CONF_OPTS"].split()
+            self.assertIn("-DBUILD_SHARED_LIBS=OFF", opts, pkg)
+
+    def test_ppsspp_leaves_the_context_and_the_swap_to_sdl(self):
+        # Its own EGL code takes X11 or Wayland windows only, and Thimsy's SDL turns and hooks the
+        # picture in SDL's swap (CU-FIRST-IMAGE-10).
+        opts = lp.Recipe(LINUX / "package/ppsspp/ppsspp.mk").vars["PPSSPP_CONF_OPTS"].split()
+        self.assertIn("-DUSING_EGL=OFF", opts)
+        self.assertIn("-DUSING_FBDEV=ON", opts)
+        self.assertIn("-DUSING_GLES2=ON", opts)
+
+    def test_melondsds_fetches_nothing_while_it_configures(self):
+        """CU-FIRST-IMAGE-9: every source its CMake would clone is a hashed download at a full commit."""
+        r = lp.Recipe(LINUX / "package/libretro-melondsds/libretro-melondsds.mk").vars
+        deps = [d.split("=") for d in r["LIBRETRO_MELONDSDS_DEPS"].split()]
+        # cmake/FetchDependencies.cmake's fetch_dependency lines at the pin, in FetchContent's lower case.
+        self.assertEqual({d[0] for d in deps},
+                         {"melonds", "libretro-common", "embed-binaries", "glm", "libslirp", "pntr", "fmt",
+                          "yamc", "span-lite", "date", "zlib"})
+        hashes = (LINUX / "package/libretro-melondsds/libretro-melondsds.hash").read_text(encoding="utf-8")
+        for name, repo, commit in deps:
+            self.assertRegex(commit, r"\A[0-9a-f]{40}\Z", name)
+            self.assertRegex(repo, r"\A[^/]+/[^/]+\Z", name)
+            self.assertIn("  %s-%s.tar.gz\n" % (name, commit), hashes)
+        opts = r["LIBRETRO_MELONDSDS_CONF_OPTS"].split()
+        for opt in ("-DFETCHCONTENT_BASE_DIR=$(@D)/thimsy-deps", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"):
+            self.assertIn(opt, opts)
+        self.assertEqual(r["LIBRETRO_MELONDSDS_SUPPORTS_IN_SOURCE_BUILD"], "NO")
+
     def test_spirv_cross_builds_outside_its_source_folder(self):
         """CU-FIRST-IMAGE-9: its CMakeLists.txt stops an in-source build, Buildroot's default."""
         v = lp.Recipe(LINUX / "package/spirv-cross/spirv-cross.mk").vars
@@ -683,6 +769,15 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("THIMSY_BAR_SITE is not set", errors)
         self.assertIn("THIMSY_BAR_LICENSE_FILES is not set", errors)
         self.assertIn("FOO_SITE is not THIMSY_BAR_...", errors)
+
+    def test_a_name_buildroot_sets_itself_is_an_error(self):
+        # thimsy-fonts and retroarch-joypad-autoconfig kept their install folder in <PKG>_DIR, which
+        # Buildroot sets to the build folder: both installed under it and the first build stopped.
+        self.add("thimsy-bar", mk=self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "$(eval", "THIMSY_BAR_DIR = /usr/share/bar\nTHIMSY_BAR_INSTALL_DIR = /usr/share/bar\n\n$(eval"))
+        errors = self.lint().errors
+        self.assertEqual(len([e for e in errors if "is Buildroot's own" in e]), 1, errors)
+        self.assertIn("THIMSY_BAR_DIR is Buildroot's own", "\n".join(errors))
 
     def test_an_included_makefile_is_an_error(self):
         # BUILD-14 review: generic-package takes the package's name and folder from the last

@@ -1,6 +1,7 @@
 //! First-start preseed (A65, D12): the installer writes
-//! `thimsy/install.json` so the first-boot wizard shows the chosen Linux
-//! profile preselected instead of asking. The keys are bare
+//! `thimsy/install.json` so the first-boot wizard can show the chosen Linux
+//! profile preselected instead of asking (thimsy-prop publishes it; the
+//! wizard does not read it yet: TODO.md, D9b). The keys are bare
 //! (`{"profile": "small"}`): thimsy-prop prefixes each with
 //! `ro.thimsy.install.` (G1a-12, libthimsy/tools/thimsy-prop.cpp
 //! installSource), so a full property name here would land as
@@ -159,7 +160,7 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
         // without force, replaced with it, like any other difference.
         SmallRead::TooLarge if !force => {
             return Err(EngineError::new(
-                Code::BadInput,
+                Code::PreseedExists,
                 "thimsy/install.json already exists with different contents; \
                  pass --force to replace it",
             )
@@ -181,7 +182,7 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
             }
             if !force {
                 return Err(EngineError::new(
-                    Code::BadInput,
+                    Code::PreseedExists,
                     "thimsy/install.json already exists with different contents; \
                      pass --force to replace it",
                 )
@@ -291,7 +292,12 @@ mod tests {
             install_json(d, "small").unwrap(),
         )
         .unwrap();
-        assert!(write_preseed(root.path(), d, "small", false).is_err());
+        // The wrong card is bad_input, which --force does not override:
+        // preseed_exists is the only code it does.
+        for force in [false, true] {
+            let err = write_preseed(root.path(), d, "small", force).unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::BadInput, "{force}");
+        }
         assert!(write_preseed(root.path(), s_dev, "small", true).is_ok());
     }
 
@@ -321,7 +327,8 @@ mod tests {
         // force, replaced with it. (Medium is not offered on the ARC-S.)
         write_preseed(dir.path(), d, "small", false).unwrap();
         std::fs::write(&p, "{}\n").unwrap();
-        assert!(write_preseed(dir.path(), d, "small", false).is_err());
+        let err = write_preseed(dir.path(), d, "small", false).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::PreseedExists);
         write_preseed(dir.path(), d, "small", true).unwrap();
         let map = check_install_json(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(map["profile"], "small");
@@ -356,8 +363,38 @@ mod tests {
         assert!(write_preseed(root.path(), d, "small", true).is_err());
         std::fs::remove_file(dir.join("install.json")).unwrap();
         std::fs::write(dir.join("install.json"), "x".repeat(64 * 1024 + 1)).unwrap();
-        assert!(write_preseed(root.path(), d, "small", false).is_err());
+        let err = write_preseed(root.path(), d, "small", false).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::PreseedExists);
         write_preseed(root.path(), d, "small", true).unwrap();
+    }
+
+    /// The same device and profile saved by an older installer is the same
+    /// choice: kept as it is, with or without force. Another profile, or
+    /// the same profile for another device, is a different one.
+    #[test]
+    fn an_older_installers_same_preseed_is_kept_not_a_conflict() {
+        let cat = Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-arc-d").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("thimsy/install.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = r#"{"device":"anbernic-rg-arc-d","installer":"0.0.1-old","profile":"small"}"#;
+        std::fs::write(&path, old).unwrap();
+        for force in [false, true] {
+            write_preseed(root.path(), d, "small", force).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), old, "{force}");
+        }
+        let err = write_preseed(root.path(), d, "medium", false).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::PreseedExists);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        write_preseed(root.path(), d, "medium", true).unwrap();
+        let map = check_install_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(map["profile"], "medium");
+        assert_eq!(map["installer"], crate::INSTALLER_VERSION);
+
+        std::fs::write(&path, old.replace("arc-d", "arc-s")).unwrap();
+        let err = write_preseed(root.path(), d, "small", false).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::PreseedExists);
     }
 
     #[test]

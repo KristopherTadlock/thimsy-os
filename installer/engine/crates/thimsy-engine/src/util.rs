@@ -277,6 +277,19 @@ pub(crate) fn read_small_regular(path: &Path, cap: u64) -> std::io::Result<Small
     Ok(SmallRead::Text(text))
 }
 
+/// The name a temporary stands for: `<name>.tmp.<pid>` or
+/// `<name>.tmp.<pid>-<n>`, the shape [`write_atomic`] and the storage job
+/// give theirs. `None`: `name` is no such temporary.
+pub(crate) fn strip_pid_tmp(name: &str) -> Option<&str> {
+    let (base, tail) = name.rsplit_once(".tmp.")?;
+    let (pid, retry) = match tail.split_once('-') {
+        Some((pid, retry)) => (pid, Some(retry)),
+        None => (tail, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (!base.is_empty() && digits(pid) && retry.is_none_or(digits)).then_some(base)
+}
+
 /// Atomically writes a small file (write to `<name>.tmp.<pid>`, then
 /// rename). `job::cache_kind` knows the temporary's shape, so `clean`
 /// removes one an interrupted write leaves in the cache.
@@ -338,5 +351,34 @@ pub fn human_bytes(n: u64) -> String {
         format!("{n} B")
     } else {
         format!("{v:.2} {}", UNITS[i])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_pid_tmp;
+
+    #[test]
+    fn a_temporarys_name_gives_the_file_it_stands_for() {
+        for (name, base) in [
+            ("game.gb.tmp.12", "game.gb"),
+            ("game.gb.tmp.12-3", "game.gb"),
+            ("a.tmp.1.tmp.2", "a.tmp.1"),
+        ] {
+            assert_eq!(strip_pid_tmp(name), Some(base), "{name}");
+        }
+        for name in [
+            "game.gb",
+            "game.gb.tmp",
+            "game.gb.tmp.",
+            "game.gb.tmp.abc",
+            "game.gb.tmp.12-",
+            "game.gb.tmp.12-x",
+            "game.gb.tmp.-3",
+            "game.gb.tmp.12.part",
+            ".tmp.12",
+        ] {
+            assert_eq!(strip_pid_tmp(name), None, "{name}");
+        }
     }
 }

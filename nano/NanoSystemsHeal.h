@@ -141,9 +141,12 @@ struct ImageDefault {
 };
 
 // The default stored for a system: by its ROM folder, else by its id (the
-// store's keys, OA-38); defaults.end() when there is none. The one lookup
-// takeImageDefaults and NanoMenu::emuDefaultFields both make, so a seeded
-// system and a system adopted from a card find the same default.
+// store's keys, OA-38), else, for either in turn, under the name the emulator
+// catalog calls by it ("wonderswan" for "ws": esdesys::emuCatalogPlatformOf), so
+// a system the catalog made has its image default too; defaults.end() when there
+// is none. The one lookup takeImageDefaults, NanoMenu::emuDefaultFields and
+// imageDefaultPlayer make, so a seeded system, one adopted from a card and one
+// Nano adds by itself find the same default.
 std::map<std::string, ImageDefault>::const_iterator findImageDefault(
     const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
 
@@ -178,6 +181,14 @@ struct Player {
 
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
+
+// The player of a catalog platform (`uid`, its id) that is its image default
+// (findImageDefault), as an index into players; -1 when there is no default or it is
+// not among them. What a system Nano adds by itself starts with where the image's
+// defaults are the platform's own (CU-YABA2-LINUX-1): NanoMenu::emuAutoAddPick asks
+// it of the players that run.
+int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
+                       const std::vector<Player>& players);
 
 // A platform's players in the emulator picker's order: those that run (all of them, *noneReady set,
 // when none does), RetroArch cores first, then by label (case-insensitive).

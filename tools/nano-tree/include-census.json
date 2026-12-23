@@ -2560,6 +2560,7 @@
     "nano:NanoDsLayout.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoRaConfig.h",
+    "nano:NanoRomSeed.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",

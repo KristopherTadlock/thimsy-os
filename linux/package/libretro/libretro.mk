@@ -59,9 +59,14 @@ LIBRETRO_CORE_NAMES += $$($(2)_CORE)
 endif
 endef
 
-# libretro-install-core FILE CORE: installs one built core.
+# libretro-install-core FILE CORE: installs one built core. A core that needs a
+# library the image lacks builds and then never loads, so it stops the build.
 define libretro-install-core
 	$(INSTALL) -D -m 0644 $(1) $(TARGET_DIR)$(LIBRETRO_INSTALL_DIR)/$(2)_libretro.so
+	for lib in $$($(TARGET_READELF) -d $(1) | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'); do \
+		test -e $(TARGET_DIR)/usr/lib/$$lib || test -e $(TARGET_DIR)/lib/$$lib || { \
+			echo "libretro: $(2)_libretro.so needs $$lib, which nothing installs (CU-FIRST-IMAGE-9)"; exit 1; }; \
+	done
 endef
 
 define inner-libretro-core-package
@@ -87,8 +92,11 @@ endif
 $(call inner-generic-package,$(1),$(2),$(3),$(4))
 endef
 
+# BUILD_SHARED_LIBS off: Buildroot's cmake-package turns it on, and a core's own
+# parts would then be libraries that nothing installs.
 define inner-libretro-cmake-core-package
 $(call libretro-core-defaults,$(1),$(2))
+$(2)_CONF_OPTS += -DBUILD_SHARED_LIBS=OFF
 
 ifndef $(2)_INSTALL_TARGET_CMDS
 define $(2)_INSTALL_TARGET_CMDS

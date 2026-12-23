@@ -1052,6 +1052,7 @@ protected:
     env.layout.packagesList = "";
     env.layout.installed = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
     env.layout.slotDirs = {{"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}};
+    env.layout.yaba2Ini = "/storage/.config/yabasanshiro2/yabasanshiro2.ini";
     env.layout.allowedRoots = {"/storage"};
     env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
     env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
@@ -1113,6 +1114,24 @@ TEST_F(SaturnLinuxE2e, AGoneOrPathLikeBiosIsReplacedAndAPresentOneKept) {
   put(ini, "bios=../../../etc/x.bin\n");
   install();
   EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
+}
+
+TEST_F(SaturnLinuxE2e, TheLayoutsSettingsFileIsUsedWhereverItIs) {
+  fake("mpr-17933.bin", 55);
+  mkdirs(root + "/storage/yaba/conf");
+  env.layout.yaba2Ini = "/storage/yaba/conf/settings.ini";
+  const InstallProgress p = install();
+  EXPECT_EQ("bios=mpr-17933.bin\n", get(root + "/storage/yaba/conf/settings.ini")) << allLines(p);
+  EXPECT_FALSE(exists(ini)) << allLines(p);
+}
+
+TEST_F(SaturnLinuxE2e, NoSettingsFileWritesNoSetting) {
+  const std::string eur = fake("mpr-17933.bin", 56);
+  env.layout.yaba2Ini.clear();
+  const InstallProgress p = install();
+  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_FALSE(exists(ini)) << allLines(p);
+  EXPECT_FALSE(exists(root + "/data/data/org.devmiyax.yabasanshioro2")) << allLines(p);   // nor Android's
 }
 
 // ---- Joey64's 64DD IPL (CU-JOEY64-LINUX-6): a layout-only slot ----

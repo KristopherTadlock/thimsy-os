@@ -5896,7 +5896,7 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..c86e16a741e
+index 00000000000..a84a6ee114a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 @@ -0,0 +1,1268 @@
@@ -6826,7 +6826,7 @@ index 00000000000..c86e16a741e
 +        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
 +        case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
 +        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
-+        case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";
++        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: /storage/.config/yabasanshiro2/bios) and its BIOS setting";
 +        case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
 +        default: return "";
 +    }
@@ -8948,10 +8948,10 @@ index 00000000000..05805d0e492
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
 new file mode 100644
-index 00000000000..6d8d119f05d
+index 00000000000..9873e4ce789
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,667 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9434,6 +9434,53 @@ index 00000000000..6d8d119f05d
 +    return out;
 +}
 +
++namespace {
++
++// The last line of ini that sets key: where it starts and ends (its newline not included), and the
++// value's text. false when none does.
++bool iniPlainLine(const std::string& ini, const char* key, size_t* from, size_t* to, std::string* value) {
++    auto plain = [](const std::string& s) {
++        const size_t a = s.find_first_not_of(" \t\r\n");
++        return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
++    };
++    bool found = false;
++    for (size_t pos = 0; pos < ini.size();) {
++        size_t end = ini.find('\n', pos);
++        if (end == std::string::npos) end = ini.size();
++        const std::string line = plain(ini.substr(pos, end - pos));
++        const size_t eq = line.find('=');
++        if (eq != std::string::npos && line[0] != '#' && line[0] != '[' && plain(line.substr(0, eq)) == key) {
++            *from = pos;
++            *to = end;
++            *value = plain(line.substr(eq + 1));
++            found = true;
++        }
++        pos = end + 1;
++    }
++    return found;
++}
++
++}  // namespace
++
++std::string iniPlainGet(const std::string& ini, const char* key) {
++    size_t from, to;
++    std::string value;
++    return iniPlainLine(ini, key, &from, &to, &value) ? value : std::string();
++}
++
++std::string iniPlainSet(const std::string& ini, const char* key, const std::string& value) {
++    size_t from, to;
++    std::string old, out = ini;
++    const std::string line = std::string(key) + "=" + value;
++    if (iniPlainLine(ini, key, &from, &to, &old)) {
++        if (to > from && ini[to - 1] == '\r') to--;
++        out.replace(from, to - from, line);
++        return out;
++    }
++    if (!out.empty() && out.back() != '\n') out += '\n';
++    return out + line + "\n";
++}
++
 +int appOwnerUid(const std::string& path, const std::string& root) {
 +    for (const std::string& base : {root + "/data/data", root + "/data/media/0/Android/data"}) {
 +        if (!under(path, base)) continue;
@@ -9574,10 +9621,10 @@ index 00000000000..6d8d119f05d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
 new file mode 100644
-index 00000000000..ee441cf2039
+index 00000000000..222dc5c1d6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,142 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9692,6 +9739,12 @@ index 00000000000..ee441cf2039
 +void prefsRemoveBool(std::string* prefs, const std::string& name);
 +std::string iniMainGet(const std::string& ini, const char* key);           // key in [scummvm] ("" = not set)
 +std::string iniMainSet(const std::string& ini, const char* key, const std::string& value);
++// The same for a settings text with no sections (YabaSanshiro 2's yabasanshiro2.ini on Linux), as its
++// program reads it: exact key, spaces around the key and value dropped, a [header] or # line passed
++// over, the last line of a key the one that counts. Set rewrites that line, or adds one at the end;
++// every other byte is kept.
++std::string iniPlainGet(const std::string& ini, const char* key);          // "" = not set
++std::string iniPlainSet(const std::string& ini, const char* key, const std::string& value);
 +
 +// ---- an app's settings files, as root ----
 +// The owner of the app folder (/data/data/<pkg> or Android/data/<pkg>) a path is in: -1 when it is in
@@ -9716,10 +9769,10 @@ index 00000000000..ee441cf2039
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..68e09b3e996
+index 00000000000..80e4d7e8639
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1523 @@
+@@ -0,0 +1,1492 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10841,52 +10894,21 @@ index 00000000000..68e09b3e996
 +            const int score = (c.rec & regionBit(region)) ? 3 : r == (int)region ? 2 : 1;
 +            if (score > bestScore) { bestScore = score; best = (int)i; }
 +        }
-+        if (best >= 0 && !fixedDir("yabasanshiro2").empty()) {
-+            // Linux (CU-YABA2-LINUX-1): the standalone's settings file names the BIOS
-+            // (bios=<file> in yabasanshiro2.ini beside its bios folder); unset or gone
-+            // takes the recommended region's file, bios=builtin chosen stays. No
-+            // Android prefs or version note on this platform.
-+            const std::string ini = dirName(dirName(ops[best].dst)) + "/yabasanshiro2.ini";
++        if (best >= 0 && !L.yaba2Ini.empty()) {
++            // Linux (CU-YABA2-LINUX-1): the settings file names the BIOS; bios=builtin chosen stays, as
++            // the app's type does. No prefs and no version note.
 +            std::string text;
-+            appFileRead(ini, &text, R);
-+            std::string cur;   // the ini's bios= (iniMainGet is ScummVM-section only)
-+            for (size_t pos = 0; pos < text.size();) {
-+                size_t end = text.find('\n', pos);
-+                if (end == std::string::npos) end = text.size();
-+                const std::string line = text.substr(pos, end - pos);
-+                const size_t eq = line.find('=');
-+                if (eq != std::string::npos && sdTrimDir(line.substr(0, eq)) == "bios")
-+                    cur = sdTrimDir(line.substr(eq + 1));
-+                pos = end + 1;
-+            }
-+            const std::string name = baseName(ops[best].dst);
++            appFileRead(R + L.yaba2Ini, &text, R);
++            const std::string cur = iniPlainGet(text, "bios"), name = baseName(ops[best].dst);
 +            const bool gone = !cur.empty() && cur != "builtin"
 +                && (cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
 +            if (cur.empty() || gone) {
-+                std::string out;
-+                bool done = false;
-+                for (size_t pos = 0; pos <= text.size();) {
-+                    size_t end = text.find('\n', pos);
-+                    if (end == std::string::npos) end = text.size();
-+                    std::string line = text.substr(pos, end - pos);
-+                    const size_t eq = line.find('=');
-+                    if (!done && eq != std::string::npos && sdTrimDir(line.substr(0, eq)) == "bios") {
-+                        line = "bios=" + name;
-+                        done = true;
-+                    }
-+                    out += line;
-+                    if (end == text.size()) break;
-+                    out += '\n';
-+                    pos = end + 1;
-+                }
-+                if (!done) {
-+                    if (!out.empty() && out.back() != '\n') out += '\n';
-+                    out += "bios=" + name + "\n";
-+                }
-+                if (appFileWrite(ini, out, env.run, R)) ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
-+                else ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
++                if (appFileWrite(R + L.yaba2Ini, iniPlainSet(text, "bios", name), env.run, R))
++                    ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
++                else
++                    ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
 +            }
-+        } else if (best >= 0) {
++        } else if (best >= 0 && fixedDir("yabasanshiro2").empty()) {
 +            std::string prefs;
 +            appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
 +            const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
@@ -11245,10 +11267,10 @@ index 00000000000..68e09b3e996
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
 new file mode 100644
-index 00000000000..898c957ec4c
+index 00000000000..4a44b3fef19
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11325,6 +11347,10 @@ index 00000000000..898c957ec4c
 +    std::map<std::string, std::string> slotDirs;
 +    std::string scummvmIni = "/data/data/org.scummvm.scummvm/files/scummvm.ini";   // appdef::kScummvmIni
 +    std::string scummvmExtraDefault = "/data/data/org.scummvm.scummvm/files/extra";   // extrapath when unset
++    // YabaSanshiro 2's settings file, whose bios= names its BIOS (Linux: its definition's config.main,
++    // from the definition its slot's folder came from). "": the Android app's SharedPreferences, and
++    // where slotDirs fixes its folder, no setting at all.
++    std::string yaba2Ini;
 +    // Folders installs may go to besides Android's (shared storage, a card that is in, the app's own
 +    // data): Linux's /storage.
 +    std::vector<std::string> allowedRoots;
@@ -22268,10 +22294,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..3c0704f6cc0
+index 00000000000..d399362747e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4690 @@
+@@ -0,0 +1,4712 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25636,7 +25662,9 @@ index 00000000000..3c0704f6cc0
 +    res.emulatorName = "DraStic";
 +    res.console = "nds";
 +    std::string text;
-+    const bool have = !env.paths.drasticCfg.empty() && readAppFile(env, env.paths.drasticCfg, &text, 1u << 20);
++    const bool have = !env.paths.drasticCfg.empty()
++        && readAppFile(env, env.paths.drasticCfg, &text, appdef::kMaxSettingsFile);
++    if (!have && settingsUnread(env, env.paths.drasticCfg)) return settingsUnreadResult(res, "DraStic");
 +    res.source = have ? Source::kConfig : Source::kDefaults;
 +    for (const auto& s : kDrasticSlots)
 +        if (s.anchor) bindFor(&res.binds, s.anchor);
@@ -26013,7 +26041,8 @@ index 00000000000..3c0704f6cc0
 +    res.emulatorName = "Mupen64Plus";
 +    res.console = "n64";
 +    std::string cfgText;
-+    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, 1u << 20);
++    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, appdef::kMaxSettingsFile);
++    if (!haveCfg && settingsUnread(env, env.paths.m64Cfg)) return settingsUnreadResult(res, "Mupen64Plus");
 +    const std::vector<IniSection> cfg = haveCfg ? parseIniOrdered(cfgText) : std::vector<IniSection>();
 +    const IniSection* control = nullptr;
 +    const IniSection* coreEvents = nullptr;
@@ -26834,8 +26863,10 @@ index 00000000000..3c0704f6cc0
 +        // Linux (CU-YABA2-LINUX-1): the frontend's keymap_v2.json, the app's keys
 +        // with SDL game-controller names for values. The frontend writes it once
 +        // with its defaults and drives its pad from the same file at each start
-+        // (yabaParseKeymap), so the map shown is the map in use; a missing or
-+        // unreadable file shows those defaults. The Linux frontend has no
++        // (yabaParseKeymap), so the map shown is the map in use: a slot keeps its
++        // default for a value that is no SDL name (yabaPadName's list), and a
++        // missing file, or one that is not a JSON object, shows the defaults. One
++        // that is there but unread says so. The Linux frontend has no
 +        // in-game menu, so no MENU key and no Start+X+Y+Z chord are shown: the
 +        // game is left by the universal hotkeys (F8, the shared profile).
 +        static const struct { const char* name; Sdl sdl; } kSdlNames[] = {
@@ -26847,6 +26878,17 @@ index 00000000000..3c0704f6cc0
 +            {"dpleft", Sdl::DLeft}, {"dpright", Sdl::DRight},
 +            {"lefttrigger", Sdl::LTrigger}, {"righttrigger", Sdl::RTrigger},
 +        };
++        // A stick axis on a button's slot presses it on the positive side (the frontend's padDown).
++        static const struct { const char* name; bool right, vertical; } kSdlSticks[] = {
++            {"leftx", false, false}, {"lefty", false, true}, {"rightx", true, false}, {"righty", true, true}};
++        // Names SDL knows that Thimsy Gamepad has no input for: taken, and shown with no input.
++        static const char* const kSdlOthers[] = {"misc1", "paddle1", "paddle2", "paddle3", "paddle4", "touchpad"};
++        auto sdlName = [&](const std::string& s) {
++            for (const auto& n : kSdlNames) if (s == n.name) return true;
++            for (const auto& n : kSdlSticks) if (s == n.name) return true;
++            for (const char* n : kSdlOthers) if (s == n) return true;
++            return false;
++        };
 +        static const char* const kDefault[kYSlots] = {
 +            "dpup", "dpdown", "dpleft", "dpright", "lefttrigger", "righttrigger",
 +            "start", "a", "b", "rightshoulder", "x", "y", "leftshoulder",
@@ -26855,13 +26897,16 @@ index 00000000000..3c0704f6cc0
 +        for (int s = 0; s < kYSlots; s++) names[s] = kDefault[s];
 +        std::string text;
 +        res.source = Source::kDefaults;
-+        if (readAppFile(env, env.paths.yabasanshiro2Keymap, &text, 1u << 20)) {
++        if (!readAppFile(env, env.paths.yabasanshiro2Keymap, &text, appdef::kMaxSettingsFile)) {
++            if (settingsUnread(env, env.paths.yabasanshiro2Keymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
++        } else {
 +            njson::Value v;
 +            if (njson::parse(text, &v) && v.isObject()) {
 +                res.source = Source::kConfig;
 +                for (int s = 0; s < kYSlots; s++)
 +                    for (const auto& kv : v.obj)
-+                        if (kv.first == kYabaKeys[s] && kv.second.isString()) names[s] = kv.second.str;
++                        if (kv.first == kYabaKeys[s] && kv.second.isString() && sdlName(kv.second.str))
++                            names[s] = kv.second.str;   // a repeated key's last value that is a name
 +            } else {
 +                res.notes.push_back("Settings file not readable by YabaSanshiro 2, defaults shown");
 +            }
@@ -26878,6 +26923,9 @@ index 00000000000..3c0704f6cc0
 +                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
 +                break;
 +            }
++            for (const auto& n : kSdlSticks)
++                if (names[s] == n.name)
++                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, sdlStick(n.right, n.vertical, 1));
 +        }
 +        return res;
 +    }
@@ -45009,10 +45057,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..0267a7f37d5
+index 00000000000..ad9490fe72e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,857 @@
+@@ -0,0 +1,864 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -45418,19 +45466,26 @@ index 00000000000..0267a7f37d5
 +        ALOGI("dolphin wii: %ld ms%s%s", ms, launchId3.empty() ? "" : ", launching ", launchId3.c_str());
 +}
 +
++// `file` is below one of `roots` (each ends in "/"). An empty list holds nothing back.
++bool underAny(const std::string& file, const std::vector<std::string>& roots) {
++    return roots.empty() || std::any_of(roots.begin(), roots.end(), [&](const std::string& root) {
++        return file.compare(0, root.size(), root) == 0;
++    });
++}
++
 +// One profile's provision rules, in their order (a rule may need the file an earlier one made).
 +// With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
-+// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below it
++// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below one of them
 +// (the launch-time run: the app's private files). state: the L3/R3 screen keys' (ProvisionState),
 +// for the "stickClicks" rules of both runs. The caller holds the lock.
 +void provisionProfileRules(const Profile& p, bool hotkeysOn, const MovedFolders& moved, const std::string& raConfig,
-+                           const ProvisionState& state, const std::string& onlyUnder = std::string(),
++                           const ProvisionState& state, const std::vector<std::string>& onlyUnder = {},
 +                           const std::string& raDefault = std::string()) {
 +    const njson::Value* rules = p.json.find("provision");
 +    if (!rules || !rules->isArray()) return;
 +    for (const auto& rule : rules->arr) {
 +        if (!hotkeysOn && !rule.getBool("always")) continue;
-+        if (!onlyUnder.empty() && rule.getString("file").compare(0, onlyUnder.size(), onlyUnder) != 0) continue;
++        if (!underAny(rule.getString("file"), onlyUnder)) continue;
 +        const std::string file = expandPath(rule.getString("file"));
 +        if (file.empty()) continue;   // ${azahar} with no user folder yet
 +        for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig,
@@ -45447,13 +45502,12 @@ index 00000000000..0267a7f37d5
 +    return rules && rules->isArray() && !rules->arr.empty();
 +}
 +
-+// A rule on a file below `root` (the launch-time run's rules).
-+bool hasRulesUnder(const Profile& p, const std::string& root) {
++// A rule on a file below one of `roots` (the launch-time run's rules).
++bool hasRulesUnder(const Profile& p, const std::vector<std::string>& roots) {
 +    const njson::Value* rules = p.json.find("provision");
 +    if (!rules || !rules->isArray()) return false;
-+    return std::any_of(rules->arr.begin(), rules->arr.end(), [&](const njson::Value& r) {
-+        return r.getString("file").compare(0, root.size(), root) == 0;
-+    });
++    return std::any_of(rules->arr.begin(), rules->arr.end(),
++                       [&](const njson::Value& r) { return underAny(r.getString("file"), roots); });
 +}
 +
 +bool namesPackage(const Profile& p, const std::string& pkg) {
@@ -45533,7 +45587,7 @@ index 00000000000..0267a7f37d5
 +    h.sidecar = nanoowned::kOwnedFile;
 +    h.profileDirs = {kDirs[0], kDirs[1]};
 +    h.androidSteps = true;   // Nano's own files: the firmware's layout
-+    h.launchRoot = kAppDataRoot;
++    h.launchRoots = {kAppDataRoot};
 +    return h;
 +}
 +
@@ -45589,7 +45643,7 @@ index 00000000000..0267a7f37d5
 +            ALOGI("hotkeys: %s is being launched; left to its launch", p.id.c_str());
 +            continue;
 +        }
-+        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);
++        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
 +    }
 +    close(lock);   // releases the lock
 +}
@@ -45604,11 +45658,12 @@ index 00000000000..0267a7f37d5
 +}
 +
 +std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
-+                                           const std::set<std::string>& running, const std::string& appRoot) {
++                                           const std::set<std::string>& running,
++                                           const std::vector<std::string>& appRoots) {
 +    std::vector<const Profile*> out;
 +    if (pkg.empty() || pkg == "*") return out;
 +    for (const auto& p : profiles) {
-+        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoot)) continue;
++        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoots)) continue;
 +        if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return running.count(pk) > 0; }))
 +            continue;
 +        out.push_back(&p);
@@ -45624,7 +45679,7 @@ index 00000000000..0267a7f37d5
 +        return LaunchRun::kNoRules;
 +    property_set(kLaunchMarkProp, (pkg + " " + std::to_string(in.nowMs)).c_str());
 +    // An app without rules on its private files stops here, before the lock and the process list.
-+    if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;
++    if (launchProfiles(profiles, pkg, {}, in.appRoots).empty()) return LaunchRun::kNoRules;
 +    if (in.kept) return LaunchRun::kKept;
 +    const int lock = open(in.lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return LaunchRun::kBusy;
@@ -45633,12 +45688,12 @@ index 00000000000..0267a7f37d5
 +        return LaunchRun::kBusy;
 +    }
 +    const std::vector<const Profile*> todo =
-+        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoot);
++        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoots);
 +    // Private files only: no moved folders (PPSSPP's, Flycast's) and no RetroArch config there. The
 +    // L3/R3 screen keys follow the hotkey combo as in the background run (WatermelonDS's are private).
 +    const ProvisionState state = !todo.empty() && in.state ? in.state() : ProvisionState();
 +    for (const Profile* p : todo)
-+        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot);
++        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoots);
 +    close(lock);   // releases the lock
 +    return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
 +}
@@ -45651,7 +45706,7 @@ index 00000000000..0267a7f37d5
 +    in.lockPath = host.lock;
 +    in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
 +    in.kept = kept;
-+    in.appRoot = host.launchRoot;   // SYNC54 slice 3: Linux's config homes, not /data/data/
++    in.appRoots = host.launchRoots;   // SYNC54 slice 3: Linux's config homes, not /data/data/
 +    // The /proc scan names Android packages; on Linux it can never match a profile's, so it
 +    // is not run there. The platform's running list names a Linux game by the same id, so it
 +    // is unioned in (on Android it says what the scan says). A kept app is also the caller's
@@ -45872,7 +45927,7 @@ index 00000000000..0267a7f37d5
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..3bbe4bf098e
+index 00000000000..d8481e6a337
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 @@ -0,0 +1,231 @@
@@ -45959,9 +46014,9 @@ index 00000000000..3bbe4bf098e
 +    // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
 +    // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
 +    bool androidSteps = false;
-+    // The root the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
-+    // hotkeyLaunchRoot(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
-+    std::string launchRoot;
++    // The roots the launch-time run is kept to (provisionBeforeLaunchWith; the HotkeyPaths seam's
++    // hotkeyLaunchRoots(), SYNC54 slice 3): kAppDataRoot in nanoHost(), Linux's config homes there.
++    std::vector<std::string> launchRoots;
 +    // The emulators the platform's launcher knows to be running, added to the launch-time run's
 +    // running set (the seam's hotkeyRunningEmulators()). Unset: none.
 +    std::function<std::set<std::string>()> launchRunning;
@@ -45990,17 +46045,17 @@ index 00000000000..3bbe4bf098e
 +
 +// The app-private folder the launch-time run is kept to on Android: /data/data/<package>/...
 +// (local storage, the folders Nano can make). Shared storage (FUSE) and the card are left to
-+// the background run. The platform's root is the HotkeyPaths seam's hotkeyLaunchRoot()
-+// (Linux: /storage/.config/, the definitions' config homes; SYNC54 slice 3), which
++// the background run. The platform's roots are the HotkeyPaths seam's hotkeyLaunchRoots()
++// (Linux: where the definitions' config homes are; SYNC54 slice 3), which
 +// provisionBeforeLaunch passes; this constant is the Android default LaunchInputs carries.
 +inline constexpr const char* kAppDataRoot = "/data/data/";
 +
 +// The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
-+// have a rule on a file under appRoot, unless one of their packages has a process (an app kept
++// have a rule on a file under one of appRoots, unless one of their packages has a process (an app kept
 +// running writes its settings when it closes). The fallback profile ("*") names no app of its own.
 +std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
 +                                           const std::set<std::string>& running,
-+                                           const std::string& appRoot = kAppDataRoot);
++                                           const std::vector<std::string>& appRoots = {kAppDataRoot});
 +
 +// The state now: the combo and Universal Hotkeys' properties and the device's stick clicks, as
 +// raComboSync reads them; the sidecar at nanoowned::kOwnedFile.
@@ -46012,7 +46067,7 @@ index 00000000000..3bbe4bf098e
 +    int waitMs = 500;             // how long a busy lock is waited for
 +    bool hotkeysOn = true;        // Universal Hotkeys on (off: only the rules marked "always")
 +    bool kept = false;            // a kept app (Keep in background): it may still be running
-+    std::string appRoot = kAppDataRoot;
++    std::vector<std::string> appRoots = {kAppDataRoot};
 +    std::function<std::set<std::string>()> running;   // the packages with a process, read under the lock
 +    // The L3/R3 screen keys' state (provisionState on the device), read only when rules run; unset:
 +    // ProvisionState() (no combo on the sticks, nothing recorded).
@@ -46037,14 +46092,14 @@ index 00000000000..3bbe4bf098e
 +bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
 +
 +// Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
-+// provision rules on its private files only (hotkeyLaunchRoot: /data/data/ on Android,
-+// /storage/.config/ on Linux), so a first game right after an install or a Clear
++// provision rules on its private files only (hotkeyLaunchRoots: /data/data/ on Android,
++// the config homes on Linux), so a first game right after an install or a Clear
 +// Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
 +// only on demand). A busy lock is waited for up to half a second; nothing when the app has a
 +// process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
 +// otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
 +// provisionBeforeLaunch() is provisionBeforeLaunchWith the platform's Host (NanoHotkeysRun.cpp): its
-+// profile folders, launchRoot, androidSteps (the /proc scan) and launchRunning.
++// profile folders, launchRoots, androidSteps (the /proc scan) and launchRunning.
 +void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
 +void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept);
 +
@@ -46109,7 +46164,7 @@ index 00000000000..3bbe4bf098e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 new file mode 100644
-index 00000000000..527a4bd623a
+index 00000000000..ba82a7b7c1b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 @@ -0,0 +1,82 @@
@@ -46152,7 +46207,7 @@ index 00000000000..527a4bd623a
 +    Host h = nanoHost();
 +    h.profileDirs = nanoseam::hotkeyProfileDirs();
 +    h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
-+    h.launchRoot = nanoseam::hotkeyLaunchRoot();
++    h.launchRoots = nanoseam::hotkeyLaunchRoots();
 +    h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };
 +    std::tie(h.shaderImage, h.shaderFolder) = nanoseam::hotkeyShaderCopy();   // owner54-6
 +    h.running = [] { return nanoplat::get().launcher->runningEmulators(); };

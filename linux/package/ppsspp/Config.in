@@ -5,7 +5,9 @@ config BR2_PACKAGE_PPSSPP
 	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_9
 	depends on BR2_PACKAGE_HAS_LIBEGL
 	depends on BR2_PACKAGE_HAS_LIBGLES
-	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43)
+	depends on BR2_PACKAGE_THIMSY_SDL3 # PPSSPP 2.0 is SDL3 (CU-FIRST-IMAGE-10)
+	select BR2_PACKAGE_THIMSY_SDL3_TTF
+	select BR2_PACKAGE_LIBCURL
 	select BR2_PACKAGE_ZLIB
 	select BR2_PACKAGE_LIBPNG
 	help
@@ -22,5 +24,5 @@ comment "ppsspp needs a toolchain w/ C++, threads, gcc >= 9"
 comment "ppsspp needs EGL and OpenGL ES"
 	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES
 
-comment "ppsspp needs thimsy-sdl2"
-	depends on !BR2_PACKAGE_THIMSY_SDL2
+comment "ppsspp needs thimsy-sdl3"
+	depends on !BR2_PACKAGE_THIMSY_SDL3

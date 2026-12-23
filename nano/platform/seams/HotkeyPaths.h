@@ -41,13 +41,14 @@ std::vector<std::string> hotkeyProfileDirs();
 // firmware and host true, Linux false (its emulators are packages; slices 3/10 wire theirs).
 bool hotkeyAndroidEmulatorFiles();
 
-// The root the launch-time provisioning run is kept to (NanoHotkeys.h provisionBeforeLaunch,
-// SYNC54 slice 3): the launched emulator's own settings folder, so a first game already has
-// its hotkeys and the launch never waits on shared storage or a card. Firmware and host:
-// "/data/data/" (the app's private folder, NanoHotkeys.h kAppDataRoot). Linux:
-// "/storage/.config/" (the definitions' config homes; the Linux overlays' rules all live
-// there, mods/hotkeys/linux/). Any thread; reads nothing.
-const char* hotkeyLaunchRoot();
+// The roots the launch-time provisioning run is kept to (NanoHotkeys.h provisionBeforeLaunch,
+// SYNC54 slice 3), each ending in "/": where the launched emulators keep their own settings, so a
+// first game already has its hotkeys and the launch never waits on shared storage or a card.
+// Firmware and host: "/data/data/" (the app's private folder, NanoHotkeys.h kAppDataRoot). Linux:
+// "/storage/.config/" and "/storage/.local/share/", where the definitions' config homes are
+// (Joey64's is in the second); test_hotkey_profiles.py holds the Linux overlays' rules
+// (mods/hotkeys/linux/) to them. Never empty. Any thread; reads nothing.
+std::vector<std::string> hotkeyLaunchRoots();
 
 // The emulators running now, by Nano's id for them, as the platform's launcher knows them
 // (SYNC54 slice 3): the launch-time run unions this into its running set, so it never edits
