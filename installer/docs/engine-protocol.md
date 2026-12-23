@@ -619,7 +619,9 @@ on-device confirmation). For `guided` devices it returns
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`
   (`TAG+="uaccess"` for each ID) and reloads udev through `pkexec` (one
   password prompt). `flash` only warns (in a `log`) when it's missing.
-- macOS and other hosts: `not_required`.
+- macOS and other hosts, and a device the catalog has no such USB ID for
+  (Windows: a download-mode ID; Linux: any): `not_required`, and `--install`
+  does nothing.
 
 A failed `drivers` ends with the current state:
 ```json

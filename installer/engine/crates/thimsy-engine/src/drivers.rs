@@ -5,7 +5,7 @@
 //! Linux needs a udev rule that lets the logged-in user open the device,
 //! written once through `pkexec`. macOS needs nothing.
 
-use crate::catalog::Device;
+use crate::catalog::{Device, UsbId};
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
 use crate::host::Host;
@@ -30,10 +30,27 @@ pub const UDEV_RULE_DIRS: &[&str] = &[
 /// The rule file `drivers --install` writes on Linux.
 pub const UDEV_RULE_FILE: &str = "/etc/udev/rules.d/70-thimsy-installer.rules";
 
+/// Whether this computer needs a driver (Windows, for Unisoc's download
+/// mode) or a device rule (Linux, for every USB ID the catalog has) before
+/// the installer can use the device. Without an ID there is nothing to
+/// install or to write a rule for.
+fn needs_setup(d: &Device, host: Host) -> bool {
+    match host {
+        Host::Windows => !usb_ids(d).is_empty(),
+        Host::Linux => !d.identify.usb.is_empty(),
+        _ => false,
+    }
+}
+
 pub fn status(d: &Device, host: Host) -> DriverStatus {
     match host {
-        Host::Windows => windows_status(d),
-        Host::Linux => linux_status(d),
+        Host::Windows if needs_setup(d, host) => windows_status(d),
+        Host::Linux if needs_setup(d, host) => linux_status(d),
+        Host::Windows | Host::Linux => DriverStatus {
+            status: "not_required",
+            detail: tr("The installer has nothing to set up on this computer for {name}")
+                .replace("{name}", &d.name),
+        },
         _ => DriverStatus {
             status: "not_required",
             detail: tr("{host} needs no driver").replace("{host}", host.display()),
@@ -42,7 +59,7 @@ pub fn status(d: &Device, host: Host) -> DriverStatus {
 }
 
 fn windows_status(d: &Device) -> DriverStatus {
-    if !d.identify.usb.is_empty() && covered_all(&usb_ids(d)) {
+    if covered_all(&usb_ids(d)) {
         return DriverStatus {
             status: "ok",
             detail: tr("A USB driver the installer can use is installed for {ids}")
@@ -249,8 +266,13 @@ fn covered_all(_ids: &[(u16, u16)]) -> bool {
     test_driver()
 }
 
+/// The device's IDs Unisoc's driver is for: those of its download mode.
+fn download_ids(d: &Device) -> impl Iterator<Item = &UsbId> {
+    d.identify.usb.iter().filter(|u| u.mode == "download")
+}
+
 fn usb_ids(d: &Device) -> Vec<(u16, u16)> {
-    d.identify.usb.iter().map(|u| (u.vid, u.pid)).collect()
+    download_ids(d).map(|u| (u.vid, u.pid)).collect()
 }
 
 fn ids(d: &Device) -> String {
@@ -267,8 +289,8 @@ fn ids(d: &Device) -> String {
 /// nothing.
 pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows => install(d, rep),
-        Host::Linux => linux_install(d, rep),
+        Host::Windows if needs_setup(d, host) => install(d, rep),
+        Host::Linux if needs_setup(d, host) => linux_install(d, rep),
         _ => {
             rep.info("No driver needed on this computer");
             Ok(())
@@ -283,8 +305,8 @@ pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
 /// nothing.
 pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows => install(d, rep),
-        Host::Linux => {
+        Host::Windows if needs_setup(d, host) => install(d, rep),
+        Host::Linux if needs_setup(d, host) => {
             if linux_status(d).status != "ok" {
                 rep.warn(format!(
                     "No udev rule gives this user access to {}; if the device isn't found, set up USB access and try again",
@@ -487,10 +509,7 @@ fn install_ids(
     covered: &dyn Fn(u16, u16) -> bool,
     run: &mut dyn FnMut(&str) -> Result<Option<i32>>,
 ) -> Result<()> {
-    let todo: Vec<_> = d
-        .identify
-        .usb
-        .iter()
+    let todo: Vec<_> = download_ids(d)
         .filter(|u| {
             let have = covered(u.vid, u.pid);
             if have {
@@ -1093,6 +1112,28 @@ pub(crate) mod tests {
             panic!("nothing to install")
         })
         .unwrap();
+    }
+
+    #[test]
+    fn nothing_is_set_up_for_a_device_without_usb_ids() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        let none = cat.device("retroid-pocket-4-pro").unwrap();
+        assert!(none.identify.usb.is_empty());
+        for host in [Host::Windows, Host::Linux] {
+            assert_eq!(status(none, host).status, "not_required");
+            assert!(status(none, host).detail.contains(&none.name));
+            // No prompt, no rule file without a rule, no error.
+            install_for(none, host, &rep).unwrap();
+            ensure_for_flash(none, host, &rep).unwrap();
+        }
+        // Unisoc's driver is for download mode only; Linux needs a rule for
+        // any ID.
+        let mut d = cat.device("anbernic-rg-cube").unwrap().clone();
+        assert!(needs_setup(&d, Host::Windows) && needs_setup(&d, Host::Linux));
+        assert!(!needs_setup(&d, Host::Macos));
+        d.identify.usb[0].mode = "fastboot".into();
+        assert!(!needs_setup(&d, Host::Windows) && needs_setup(&d, Host::Linux));
     }
 
     #[test]
