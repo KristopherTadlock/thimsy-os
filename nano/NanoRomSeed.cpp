@@ -51,6 +51,16 @@ bool isVolumeId(const std::string& v) {
     return !v.empty() && v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
 }
 
+// A volume whose folders system_server gives (NanoUriGrant.parse): 1234-ABCD, 32 hex digits or a UUID. An NTFS
+// drive's sixteen are refused every time.
+bool grantVolume(const std::string& v) {
+    if (v == "primary") return true;
+    std::string form;
+    for (char c : v) form += c == '-' ? '-' : 'x';
+    return isVolumeId(v) && (form == "xxxx-xxxx" || form == std::string(32, 'x') ||
+                             form == "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
+}
+
 bool startsWith(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }
 
 // A folder below a volume's root by plain folder names, not in a folder system_server never gives
@@ -489,6 +499,10 @@ Result mergeDolphin(std::string* text, const std::vector<std::string>& values, s
             const std::string k = trim(t.substr(0, eq));
             if (k.size() > 7 && strncasecmp(k.c_str(), "ISOPath", 7) == 0 && k.find_first_not_of("0123456789", 7) == std::string::npos) {
                 const long idx = strtol(k.c_str() + 7, nullptr, 10);
+                if (idx > 100000) {   // as the count: no list Dolphin wrote
+                    *why = "an ISOPath number is too high";
+                    return Result::kSkip;
+                }
                 maxIndex = std::max(maxIndex, idx);
                 lastIso = i;
                 const std::string val = trim(t.substr(eq + 1));
@@ -705,7 +719,12 @@ Result mergePpssppAt(std::string* text, const std::vector<std::string>& values, 
             if (eq == std::string::npos) continue;
             const std::string k = trim(t.substr(0, eq));
             if (k.size() > 4 && strncasecmp(k.c_str(), "Path", 4) == 0 && k.find_first_not_of("0123456789", 4) == std::string::npos) {
-                maxIndex = std::max(maxIndex, strtol(k.c_str() + 4, nullptr, 10));
+                const long idx = strtol(k.c_str() + 4, nullptr, 10);
+                if (idx > 100000) {
+                    *why = "a pinned path's number is too high";
+                    return Result::kSkip;
+                }
+                maxIndex = std::max(maxIndex, idx);
                 lastPath = i;
                 const std::string v = trim(t.substr(eq + 1));
                 if (!v.empty()) keys.insert(sameFolderKey(v));
@@ -1218,13 +1237,18 @@ Report seedLibrary(const Env& env, const Seed& seed) {
     const std::set<std::string> before = env.offered ? env.offered(seed.pkg) : std::set<std::string>();
     const std::set<std::string> given = env.grantedOf ? env.grantedOf(seed.pkg) : before;
     std::vector<std::string> keys;
-    for (const auto& f : seed.folders) {
+    Seed able;   // the folders that can be given: a game in another would not open
+    able.pkg = seed.pkg;
+    for (const auto& f : seed.folders)
+        if (grantVolume(f.volume)) able.folders.push_back(f);
+    if (able.folders.empty()) return done(Outcome::kUnchanged, "on a drive whose folders are never given");
+    for (const auto& f : able.folders) {
         const std::string k = sameFolderKey(folderUri(f));
         if (!given.count(k) && !env.grant(seed.pkg, f)) return done(Outcome::kLater, "a folder was not given");
         if (!before.count(k)) keys.push_back(k);
     }
     if (env.noteOffered && !keys.empty()) env.noteOffered(seed.pkg, keys);
-    Report lib = env.library(seed);
+    Report lib = env.library(able);
     lib.pkg = seed.pkg;
     return lib;
 }
@@ -1273,7 +1297,7 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
     auto merge = [&](std::string* t, const std::vector<std::string>& v, std::string* why) {
         return w.mergeAt ? w.mergeAt(t, v, file, why) : w.merge(t, v, why);
     };
-    // As written (Dolphin.ini) or with JSON's escaped slashes (ARMSX2's romsDirs, org.json: "\/").
+    // Whether a single setting names the folder, as written or with JSON's escaped slashes.
     // A whole value only (review53): a longer path or URI the value begins (ROMs/psp for ROMs) is another
     // folder. The value ends at the text's end or a separator; a trailing slash is the same folder.
     auto listedIn = [](const std::string& t, const std::string& v) {
@@ -1298,7 +1322,13 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
         }
         return whole(v) || whole(escaped);
     };
-    auto listed = [&](const std::string& v) { return listedIn(text, v); };
+    // Whether the file lists the folder: for a list, its merge has nothing to add (in any spelling: a folder the
+    // user picked before can be spelt in another case, and is granted again just the same).
+    auto listed = [&](const std::string& v) {
+        if (w.single) return listedIn(text, v);
+        std::string t = text, ignore;
+        return merge(&t, {v}, &ignore) == Result::kUnchanged;
+    };
     // Folders Nano offered this emulator before are not offered again: one the user took out of the
     // emulator's list stays out. A file Nano makes is the app's first: its data was cleared (or it was reinstalled)
     // since any earlier offer, which went with it, so every folder is offered again (romseed53-7).
@@ -1309,6 +1339,7 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
     std::vector<Folder> fresh;
     std::vector<Folder> regrant;
     for (const auto& f : seed.folders) {
+        if (w.needsGrant && !grantVolume(f.volume)) continue;   // its refusal would hold up the others for good
         const std::string v = w.uri ? folderUri(f) : folderPath(f);
         const std::string k = sameFolderKey(v);
         if (before.count(k)) {

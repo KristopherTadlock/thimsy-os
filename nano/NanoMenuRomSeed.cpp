@@ -39,7 +39,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -51,6 +50,7 @@
 #include <utils/Log.h>
 
 #include "NanoAppFiles.h"
+#include "NanoAtomicFile.h"
 #include "NanoEsdeSystemName.h"
 #include "NanoFocus.h"
 #include "NanoHakuxSetup.h"
@@ -151,24 +151,29 @@ constexpr const char* kMadeFile = "/data/system/nano_romseed_made.txt";
 // app's grants, and both show here, as WatermelonDS's own check (persistedUriPermissions) sees them.
 constexpr const char* kUriGrantsFile = "/data/system/urigrants.xml";
 
-std::string readCapped(const char* file) {
-    std::ifstream in(file, std::ios::binary);
-    std::ostringstream ss;
-    char buf[4096];
-    size_t total = 0;
-    while (in.read(buf, sizeof(buf)) || in.gcount() > 0) {
-        ss.write(buf, in.gcount());
-        total += (size_t)in.gcount();
-        if (total > (256u << 10)) break;
-    }
-    return ss.str();
+// One of Nano's records, whole. false: it is there and cannot be read (it is not written over then).
+bool readRecord(const char* file, std::string* out) {
+    if (sdReadFile(file, out)) return true;
+    out->clear();
+    struct stat st;
+    return lstat(file, &st) != 0 && errno == ENOENT;
 }
 
-std::string readOffered() { return readCapped(kOfferedFile); }
+// Lines added to a record: whole or not at all, so what it held is never lost.
+void addToRecord(const char* file, const std::string& lines) {
+    std::string all;
+    if (lines.empty()) return;
+    bool ok = readRecord(file, &all);
+    if (!all.empty() && all.back() != '\n') all += '\n';
+    ok = ok && atomicfile::writeFile(file, all + lines, 0644, atomicfile::Sync::Folder);
+    if (!ok) ALOGW("romseed: %s not written: %s", file, strerror(errno));
+}
 
 std::set<std::string> madeFolders() {
     std::set<std::string> out;
-    std::istringstream is(readCapped(kMadeFile));
+    std::string all;
+    readRecord(kMadeFile, &all);
+    std::istringstream is(all);
     for (std::string line; std::getline(is, line);)
         if (!line.empty()) out.insert(line);
     return out;
@@ -179,14 +184,14 @@ void noteMade(const std::string& path) {
     if (!nanoromseed::folderOf(path, &f)) return;
     const std::string k = nanoromseed::sameFolderKey(nanoromseed::folderUri(f));
     if (k.find('\n') != std::string::npos) return;
-    std::string all = readCapped(kMadeFile);
-    if (!all.empty() && all.back() != '\n') all += '\n';
-    writePathFile(kMadeFile, all + k + "\n");
+    addToRecord(kMadeFile, k + "\n");
 }
 
 std::set<std::string> offeredOf(const std::string& pkg) {
     std::set<std::string> out;
-    std::istringstream is(readOffered());
+    std::string all;
+    readRecord(kOfferedFile, &all);
+    std::istringstream is(all);
     for (std::string line; std::getline(is, line);) {
         const size_t tab = line.find('\t');
         if (tab != std::string::npos && line.compare(0, tab, pkg) == 0) out.insert(line.substr(tab + 1));
@@ -195,11 +200,10 @@ std::set<std::string> offeredOf(const std::string& pkg) {
 }
 
 void noteOffered(const std::string& pkg, const std::vector<std::string>& keys) {
-    std::string all = readOffered();
-    if (!all.empty() && all.back() != '\n') all += '\n';
+    std::string lines;
     for (const auto& k : keys)
-        if (k.find('\t') == std::string::npos && k.find('\n') == std::string::npos) all += pkg + "\t" + k + "\n";
-    writePathFile(kOfferedFile, all);
+        if (k.find('\t') == std::string::npos && k.find('\n') == std::string::npos) lines += pkg + "\t" + k + "\n";
+    addToRecord(kOfferedFile, lines);
 }
 
 bool dirThere(const std::string& p) {
@@ -295,8 +299,14 @@ bool keepBackup(const std::string& pkg, const std::string& path, const std::stri
     const std::string dir = std::string(appdef::kBackupRoot) + "/emulator-seed/" + pkg + (sub.empty() ? "" : "/" + sub);
     if (DIR* d = opendir(dir.c_str())) {
         bool kept = false;
-        while (const dirent* e = readdir(d))
-            if (std::string(e->d_name).compare(0, base.size() + 4, base + ".bak") == 0) kept = true;
+        while (const dirent* e = readdir(d)) {
+            const std::string n = e->d_name;   // <base>.bak or <base>.bak-<time> (keepName), not an empty one
+            struct stat st;
+            if (n.compare(0, base.size() + 4, base + ".bak") == 0 && (n.size() == base.size() + 4 || n[base.size() + 4] == '-') &&
+                fstatat(dirfd(d), n.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+                (st.st_size > 0 || text.empty()))
+                kept = true;
+        }
         closedir(d);
         if (kept) return true;
     }
@@ -304,19 +314,10 @@ bool keepBackup(const std::string& pkg, const std::string& path, const std::stri
         if (i == dir.size() || dir[i] == '/') mkdir(dir.substr(0, i).c_str(), 0775);
     const std::string name = sdadopt::keepName(dir + "/" + base, text, time(nullptr));
     if (name.empty()) return false;
-    const int fd = open(name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (fd < 0) return false;
-    bool ok = true;
-    for (size_t off = 0; ok && off < text.size();) {
-        const ssize_t n = write(fd, text.data() + off, text.size() - off);
-        if (n <= 0) ok = false;
-        else off += (size_t)n;
-    }
-    ok = fsync(fd) == 0 && ok;
-    ok = close(fd) == 0 && ok;
-    if (!ok) unlink(name.c_str());
-    else ALOGI("romseed: kept %s", name.c_str());
-    return ok;
+    // Whole or not at all: a copy cut short by a power cut would count as kept.
+    if (!atomicfile::writeFile(name, text, 0644, atomicfile::Sync::Folder)) return false;
+    ALOGI("romseed: kept %s", name.c_str());
+    return true;
 }
 
 // romseed53-3: M64Plus FZ's library (NanoM64Library). Nano's cache of what each file holds (read once per
@@ -624,7 +625,8 @@ void NanoMenu::romSeedFollow() {
                         // DS layouts, trigger pins) holds it: a launch's edit between the read and the rename
                         // would be lost otherwise (review54). Nothing holds it while waiting on this thread.
                         nanora::RaConfigLock lock;
-                        if (original.empty()) return prefsAbsent(p) && sdCreateAppFile(p, updated);
+                        // An empty file (a DataStore with nothing set) is there, and is replaced as any other.
+                        if (original.empty() && prefsAbsent(p)) return sdCreateAppFile(p, updated);
                         std::string cur;
                         return sdReadPrefs(p, &cur) && cur == original && sdWriteAppFile(p, updated);
                     }

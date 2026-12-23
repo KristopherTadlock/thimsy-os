@@ -30,8 +30,11 @@ Folder F(const std::string& volume, const std::string& rel) { return Folder{volu
 std::string merged(Result (*fn)(std::string*, const std::vector<std::string>&, std::string*), std::string text,
                    const std::vector<std::string>& values, Result expect) {
     std::string why;
+    const std::string was = text;
     const Result r = fn(&text, values, &why);
     EXPECT_EQ((int)expect, (int)r) << why;
+    if (r != Result::kMerged) EXPECT_EQ(was, text);   // nothing merged: not a byte changed
+    if (r == Result::kSkip) EXPECT_FALSE(why.empty());
     return text;
 }
 
@@ -250,12 +253,11 @@ TEST(RomSeedDolphin, GapsAndLineEnds) {
 }
 
 TEST(RomSeedDolphin, FilesItDoesNotUnderstandAreLeftAlone) {
-    std::string why;
-    std::string t = "[General]\nISOPaths = 1\n[General]\nISOPath0 = x\n";
-    EXPECT_EQ((int)Result::kSkip, (int)mergeDolphin(&t, {kGc}, &why));
-    t = "[General]\nISOPaths = many\n";
-    EXPECT_EQ((int)Result::kSkip, (int)mergeDolphin(&t, {kGc}, &why));
-    EXPECT_EQ("[General]\nISOPaths = many\n", t);
+    merged(mergeDolphin, "[General]\nISOPaths = 1\n[General]\nISOPath0 = x\n", {kGc}, Result::kSkip);
+    merged(mergeDolphin, "[General]\nISOPaths = many\n", {kGc}, Result::kSkip);
+    // A number no list has (the next one would not fit): left alone.
+    merged(mergeDolphin, "[General]\nISOPaths = 1\nISOPath9999999999999999999 = /a\n", {kGc}, Result::kSkip);
+    merged(mergePpsspp, "[PinnedPaths]\nPath9999999999999999999 = /a\n", {"/storage/emulated/0/ROMs/psp"}, Result::kSkip);
 }
 
 TEST(RomSeedRetroarch, StartFolderOnlyWhileUnset) {
@@ -356,8 +358,7 @@ TEST(RomSeedAzahar, GameFolderOnlyWhileEmpty) {
     out = merged(mergeAzahar, prefsWith("    <string name=\"game_path\"></string>\n"), {kGc}, Result::kMerged);
     EXPECT_NE(std::string::npos, out.find("<string name=\"game_path\">" + kGc + "</string>"));
     merged(mergeAzahar, prefsWith("    <string name=\"game_path\">content://user/tree/x</string>\n"), {kGc}, Result::kUnchanged);
-    std::string why, t = "<map>\n<string name=\"game_path\">x\n</map>";
-    EXPECT_EQ((int)Result::kSkip, (int)mergeAzahar(&t, {kGc}, &why));
+    merged(mergeAzahar, "<map>\n<string name=\"game_path\">x\n</map>", {kGc}, Result::kSkip);
 }
 
 TEST(RomSeedSets, WatermelonAndSeedless) {
@@ -384,10 +385,9 @@ TEST(RomSeedSets, WatermelonAndSeedless) {
     out = merged(mergeWatermelon, prefsWith("    <set name=\"rom_search_dirs\" />\n"), {kPs2}, Result::kMerged);
     EXPECT_NE(std::string::npos, out.find("<set name=\"rom_search_dirs\">\n        <string>" + kPs2 + "</string>\n    </set>"));
     // A set of something else is left alone.
-    std::string why, t = prefsWith("    <set name=\"rom_search_dirs\">\n        <int value=\"1\" />\n    </set>\n");
-    EXPECT_EQ((int)Result::kSkip, (int)mergeWatermelon(&t, {kPs2}, &why));
-    t = "not settings";
-    EXPECT_EQ((int)Result::kSkip, (int)mergeSeedless(&t, {kPs2}, &why));
+    merged(mergeWatermelon, prefsWith("    <set name=\"rom_search_dirs\">\n        <int value=\"1\" />\n    </set>\n"), {kPs2},
+           Result::kSkip);
+    merged(mergeSeedless, "not settings", {kPs2}, Result::kSkip);
 }
 
 // romlib52: a fresh install has no folder for the system yet: the emulator's first one is made and seeded.
@@ -573,6 +573,10 @@ TEST(RomSeedWriters, TheTable) {
         EXPECT_EQ(!w.library, w.merge != nullptr) << w.pkg;   // a library writer has no folder setting to merge
         EXPECT_TRUE(hasWriter(w.pkg));
     }
+    EXPECT_EQ((std::set<std::string>{"com.armsx2", "org.dolphinemu.dolphinemu", kRetroarchPkg, "org.azahar_emu.azahar",
+                                     "me.magnum.melondualds", kSeedlessPkg, "com.joeysretro.joey64", kFlycastPkg, kPpssppPkg,
+                                     kM64Pkg, kYaba2Pkg}),
+              pkgs);
     EXPECT_FALSE(hasWriter("com.rfandango.haku_x"));   // Nano's own follower keeps hakuX's
     // The ones that read only through a grant, and RetroArch's plain path.
     for (const auto& w : writers()) {
@@ -580,6 +584,8 @@ TEST(RomSeedWriters, TheTable) {
         EXPECT_EQ(p == "com.armsx2" || p == "org.dolphinemu.dolphinemu" || p == "org.azahar_emu.azahar" || p == "me.magnum.melondualds" || p == "com.seedlessds.app" || p == "com.joeysretro.joey64" || p == kM64Pkg,
                   w.needsGrant) << p;
         EXPECT_EQ(p != kRetroarchPkg && p != kFlycastPkg && p != kPpssppPkg && p != kYaba2Pkg, w.uri) << p;   // those take plain paths
+        // On shared storage or a card (edited in place), not in the app's own folder.
+        EXPECT_EQ(p == "org.dolphinemu.dolphinemu" || p == kRetroarchPkg || p == kFlycastPkg || p == kPpssppPkg, w.shared) << p;
         // Flycast/PPSSPP files are found by the device (Env::fileOf), not named in the table.
         EXPECT_EQ(p == kPpssppPkg, w.mergeAt != nullptr) << p;   // PPSSPP's memory stick is its ini file's
         // One value, set only while empty (romseed53 review): only what the file then names counts as offered.
@@ -621,7 +627,8 @@ struct Disk {
     std::map<std::string, std::string> files;
     std::set<std::string> installed, running;
     std::set<std::string> granted;   // "pkg|uri"
-    std::set<std::string> refuseGrant;
+    std::set<std::string> refuseGrant;   // a package, or "pkg|uri" for one folder
+    std::set<std::string> sharedPaths, ownPaths;          // read or written as shared files, as an app's own
     std::map<std::string, std::string> backups;   // pkg -> text kept first
     bool failWrite = false, failBackup = false;
     bool record = false;                                  // Nano keeps its record of what it offered
@@ -639,16 +646,19 @@ struct Disk {
         Env e;
         e.installed = [this](const std::string& p) { return installed.count(p) > 0; };
         e.running = [this](const std::string& p) { return running.count(p) > 0; };
-        e.read = [this](const std::string& path, bool, std::string* out) {
+        e.read = [this](const std::string& path, bool shared, std::string* out) {
+            (shared ? sharedPaths : ownPaths).insert(path);
             if (unreadable.count(path)) return false;
             auto it = files.find(path);
             if (it == files.end()) return false;
             *out = it->second;
             return true;
         };
-        e.write = [this](const std::string& path, bool, const std::string& original, const std::string& updated) {
+        e.write = [this](const std::string& path, bool shared, const std::string& original, const std::string& updated) {
+            (shared ? sharedPaths : ownPaths).insert(path);
             if (failWrite || failWriteAt.count(path) || unreadable.count(path)) return false;
-            if (original.empty() ? files.count(path) > 0 : files[path] != original) return false;   // "" = made
+            const auto it = files.find(path);   // "" = made, or an empty file replaced
+            if (it == files.end() ? !original.empty() : it->second != original) return false;
             files[path] = updated;
             writes.push_back(path);
             return true;
@@ -661,7 +671,7 @@ struct Disk {
             return true;
         };
         e.grant = [this](const std::string& pkg, const Folder& f) {
-            if (refuseGrant.count(pkg)) return false;
+            if (refuseGrant.count(pkg) || refuseGrant.count(pkg + "|" + folderUri(f))) return false;
             granted.insert(pkg + "|" + folderUri(f));
             return true;
         };
@@ -721,6 +731,8 @@ TEST(RomSeedSync, SeedsGrantsBacksUpAndIsIdempotent) {
     EXPECT_EQ(armOrig, d.backups["com.armsx2"]);                         // the original, before the edit
     EXPECT_EQ(1u, d.granted.count("com.armsx2|" + kPs2));                // ARMSX2 reads it only through a grant
     EXPECT_EQ(1u, d.granted.count("org.dolphinemu.dolphinemu|" + kGc));  // and so is Dolphin's
+    EXPECT_EQ((std::set<std::string>{kDolphinFile}), d.sharedPaths);     // on shared storage; ARMSX2's is its own
+    EXPECT_EQ((std::set<std::string>{kArmsx2File}), d.ownPaths);
     // Again: nothing changes, no grant and no backup are asked for again.
     const std::map<std::string, std::string> before = d.files;
     d.granted.clear();
@@ -800,6 +812,18 @@ TEST(RomSeedSync, Joey64GetsItsNewFolderAndTheGrant) {
     EXPECT_EQ(1u, d.backups.count("com.joeysretro.joey64"));
 }
 
+// A settings file that is there and empty (a DataStore with nothing set) is seeded as any other.
+TEST(RomSeedSync, Joey64sEmptyFileIsSeeded) {
+    Disk d;
+    d.record = true;
+    d.installed = {"com.joeysretro.joey64"};
+    const std::string file = androidSettingsFile("com.joeysretro.joey64");
+    d.files[file] = "";
+    const std::vector<Report> r = sync(d.env(), {{"com.joeysretro.joey64", {F("primary", "ROMs/n64")}}});
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(pbEntry("rom_folders", 'S', {kN64}), d.files[file]);
+}
+
 // CU-JOEY64-LINUX-5: Joey64's Linux build reads the same rom_folders as Android's, holding plain paths. The
 // platform says so (Env::plainFolders, the EmulatorPaths seam's romSeedPlainFolders): no grant, absolute paths,
 // every other setting kept byte for byte, and the file is never made by Nano (its first-run seed makes it).
@@ -811,8 +835,8 @@ TEST(RomSeedSync, Joey64OnLinuxGetsPlainFolders) {
     Env e = d.env();
     e.fileOf = [&file](const std::string& pkg) { return pkg == "com.joeysretro.joey64" ? file : std::string(); };
     e.plainFolders = [](const std::string& pkg) { return pkg == "com.joeysretro.joey64"; };
-    const std::vector<Seed> seeds = {{"com.joeysretro.joey64", {F("ABCD-1234", "ROMs/n64"), F("EFGH-5678", "ROMs/n64")}}};
-    const std::string card = folderPath(F("ABCD-1234", "ROMs/n64")), usb = folderPath(F("EFGH-5678", "ROMs/n64"));
+    const std::vector<Seed> seeds = {{"com.joeysretro.joey64", {F("ABCD-1234", "ROMs/n64"), F("E0F1-5678", "ROMs/n64")}}};
+    const std::string card = folderPath(F("ABCD-1234", "ROMs/n64")), usb = folderPath(F("E0F1-5678", "ROMs/n64"));
     ASSERT_EQ('/', card[0]);
     // No DataStore yet (Joey64 never started, its seed not run): nothing made, tried again.
     std::vector<Report> r = sync(e, seeds);
@@ -910,11 +934,71 @@ TEST(RomSeedSync, NothingIsWrittenWhenAStepFails) {
     r = sync(d.env(), {twoSeeds()[0]});
     EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
     EXPECT_EQ(orig, d.files[kArmsx2File]);
+    EXPECT_TRUE(d.backups.empty());
     d.failBackup = false;
     d.failWrite = true;
+    d.record = true;
     r = sync(d.env(), {twoSeeds()[0]});
     EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
     EXPECT_EQ(orig, d.files[kArmsx2File]);
+    EXPECT_TRUE(d.offeredKeys["com.armsx2"].empty());   // not offered yet: tried again, and seeded then
+    d.failWrite = false;
+    r = sync(d.env(), {twoSeeds()[0]});
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(orig, d.backups["com.armsx2"]);
+    EXPECT_EQ(1u, d.offeredKeys["com.armsx2"].size());
+}
+
+// The second folder of two refused: the file waits whole, and both are listed once it is given.
+TEST(RomSeedSync, OneFolderRefusedHoldsTheFileBack) {
+    Disk d;
+    d.record = true;
+    d.installed = {"org.dolphinemu.dolphinemu"};
+    d.files[kDolphinFile] = "[General]\nISOPaths = 0\n";
+    d.refuseGrant = {"org.dolphinemu.dolphinemu|" + kWii};
+    std::vector<Report> r = sync(d.env(), {twoSeeds()[1]});
+    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
+    EXPECT_EQ("[General]\nISOPaths = 0\n", d.files[kDolphinFile]);
+    EXPECT_TRUE(d.offeredKeys["org.dolphinemu.dolphinemu"].empty());
+    d.refuseGrant.clear();
+    r = sync(d.env(), {twoSeeds()[1]});
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ("[General]\nISOPaths = 2\nISOPath0 = " + kGc + "\nISOPath1 = " + kWii + "\n", d.files[kDolphinFile]);
+}
+
+// Android gives no folder of an NTFS drive (its name is sixteen hex digits): the others are not held up by it.
+TEST(RomSeedSync, AnNtfsDrivesFolderDoesNotHoldUpTheOthers) {
+    const Folder ntfs = F("0123456789ABCDEF", "ROMs/gc");
+    Disk d;
+    d.record = true;
+    d.installed = {"org.dolphinemu.dolphinemu"};
+    d.files[kDolphinFile] = "[General]\nISOPaths = 0\n";
+    d.refuseGrant = {"org.dolphinemu.dolphinemu|" + folderUri(ntfs)};
+    std::vector<Report> r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {F("primary", "Roms/Nintendo GameCube"), ntfs}}});
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ("[General]\nISOPaths = 1\nISOPath0 = " + kGc + "\n", d.files[kDolphinFile]);
+    EXPECT_EQ(1u, d.offeredKeys["org.dolphinemu.dolphinemu"].size());
+    r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {ntfs}}});
+    EXPECT_TRUE(allSettled(r));
+}
+
+// A folder the user picked is listed in their spelling (another case): it is given again all the same.
+TEST(RomSeedSync, AListedFolderInAnotherSpellingIsGrantedAgain) {
+    Disk d;
+    d.record = true;
+    d.installed = {"org.dolphinemu.dolphinemu"};
+    const std::string ini = "[General]\nISOPaths = 1\nISOPath0 = " + std::string(kTree) + "primary%3Aroms%2Fnintendo%20gamecube\n";
+    d.files[kDolphinFile] = ini;
+    const std::vector<Seed> seeds = {{"org.dolphinemu.dolphinemu", {F("primary", "Roms/Nintendo GameCube")}}};
+    std::vector<Report> r = sync(d.env(), seeds);
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(ini, d.files[kDolphinFile]);
+    EXPECT_EQ(1u, d.granted.count("org.dolphinemu.dolphinemu|" + kGc));
+    // Offered before, and its grants gone since (its data cleared).
+    d.grantState = true;
+    d.granted.clear();
+    r = sync(d.env(), seeds);
+    EXPECT_EQ(1u, d.granted.count("org.dolphinemu.dolphinemu|" + kGc));
 }
 
 TEST(RomSeedSync, NotInstalledNoFileAndBadFiles) {
@@ -1093,6 +1177,14 @@ TEST(RomSeedSeeders, ThePlayerThenEveryOtherEmulatorThatCanPlayIt) {
     EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kYaba2Pkg}), seedersFor({"saturn"}, kRetroarchPkg, true));
     EXPECT_EQ((std::vector<std::string>{kYaba2Pkg}), seedersFor({"Saturn"}, kYaba2Pkg, false));
     EXPECT_EQ((std::vector<std::string>{"com.armsx2"}), seedersFor({"ps2"}, "xyz.other.ps2", false));
+    // Every other name in the table.
+    const std::vector<std::pair<std::string, std::vector<const char*>>> table = {
+        {"org.dolphinemu.dolphinemu", {"gc", "gamecube", "ngc", "wii"}},
+        {"org.azahar_emu.azahar", {"n3ds", "3ds"}},
+        {kFlycastPkg, {"dreamcast", "dc", "naomi", "naomi2", "naomigd", "atomiswave"}},
+        {kPpssppPkg, {"psp", "pspminis"}}};
+    for (const auto& row : table)
+        for (const char* sys : row.second) EXPECT_EQ((std::vector<std::string>{row.first}), seedersFor({sys}, "", false)) << sys;
 }
 
 TEST(RomSeedPlan, EveryEmulatorOfASystemGetsItsFolders) {
@@ -1709,6 +1801,7 @@ TEST(RomSeedYaba2, VersionNoteOnlyWhileUnset) {
     for (const char* v : {"    <int name=\"last_version_code\" value=\"x\" />\n", "    <int name=\"last_version_code\" />\n"}) {
         std::string k = prefsWith(v);
         EXPECT_EQ((int)Result::kSkip, (int)mergeVersionNote(&k, 372, &why)) << v;
+        EXPECT_EQ(prefsWith(v), k);
     }
 }
 

@@ -86,7 +86,9 @@ class RomSeedGlue(util.TestCase):
         # The copy of the original is kept once, in Nano Backup, never over an earlier one.
         self.assertIn('std::string(appdef::kBackupRoot) + "/emulator-seed/" + pkg', glue)
         self.assertIn("sdadopt::keepName(", glue)
-        self.assertIn("O_CREAT | O_EXCL", glue)
+        self.assertIn("atomicfile::writeFile(name, text, 0644, atomicfile::Sync::Folder)", glue)
+        # The records are added to only when read whole, and replaced whole.
+        self.assertIn("ok = ok && atomicfile::writeFile(file, all + lines, 0644, atomicfile::Sync::Folder);", glue)
         # RetroArch's own config, as launches pass it, as root reaches it: the platform's Launcher
         # files (C2), which on the firmware are raRawPath of raLaunchConfigNow, as read here before.
         self.assertIn("nanoplat::get().launcher->retroarchFiles()", glue)
@@ -424,7 +426,7 @@ class RomSeedSeedlessAndYaba(util.TestCase):
         self.assertIn("if (errno != ENOENT) return false;", absent)
         follow = function_body(glue, "void NanoMenu::romSeedFollow() {")
         self.assertIn("env.absent = [](const std::string& p, bool shared) { return !shared && prefsAbsent(p); };", follow)
-        self.assertIn("if (original.empty()) return prefsAbsent(p) && sdCreateAppFile(p, updated);", follow)
+        self.assertIn("if (original.empty() && prefsAbsent(p)) return sdCreateAppFile(p, updated);", follow)
         # The same writer as every app-private settings file: temp + rename, the app's owner and label, the
         # shared_prefs folder made as the app's when it never made it (nanobios::appFileWrite). review53: a
         # made file goes into place only while its name is still free (a check then a rename would replace a

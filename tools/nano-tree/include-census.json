@@ -1571,6 +1571,7 @@
   "NanoMenuRomSeed.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoEsdeSystemName.h",
     "nano:NanoFocus.h",
     "nano:NanoHakuxSetup.h",
