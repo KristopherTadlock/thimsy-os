@@ -1269,15 +1269,12 @@
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
-    "lib:libpng:png.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuPS3Particles.h",
+    "nano:NanoWaveRules.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/utils/Log.h"
-   ],
-   "conditional": [
-    "arch:arm_neon.h"
    ]
   },
   "NanoMenuPS3Bg.h": {
@@ -7128,6 +7125,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoWaveRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWaveRules.h"
+   ]
+  },
   "test/unit/NanoWifiResult_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8629,9 +8632,6 @@
     "lib:gles": [
      "GLES2/gl2.h",
      "GLES2/gl2ext.h"
-    ],
-    "lib:libpng": [
-     "png.h"
     ]
    }
   },
@@ -11295,6 +11295,12 @@
    "needs": {}
   },
   "test/unit/NanoVidContainer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWaveRules_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

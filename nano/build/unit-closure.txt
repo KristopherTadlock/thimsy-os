@@ -138,5 +138,6 @@ NanoAppRefresh_test	NanoAppRefresh.cpp	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoLogUrl_test	-	-
 NanoVidContainer_test	-	-
+NanoWaveRules_test	-	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-
