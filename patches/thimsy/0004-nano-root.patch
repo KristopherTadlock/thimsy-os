@@ -28428,7 +28428,7 @@ index 6a4a89c92ff..1ff12983be9 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..f695e2a6115 100644
+index f9a33380b54..4cadf648605 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -28519,19 +28519,18 @@ index f9a33380b54..f695e2a6115 100644
  }
  
  // POSIX single-quote wrap with escape for embedded single quotes.
-@@ -143,6 +158,8 @@ std::string shellQuote(const std::string& s) {
+@@ -143,164 +158,7 @@ std::string shellQuote(const std::string& s) {
      return out;
  }
  
-+namespace {
-+
- int rssiToBars(int rssi) {
-     if (rssi >= -55) return 4;
-     if (rssi >= -66) return 3;
-@@ -151,157 +168,6 @@ int rssiToBars(int rssi) {
-     return 0;
- }
- 
+-int rssiToBars(int rssi) {
+-    if (rssi >= -55) return 4;
+-    if (rssi >= -66) return 3;
+-    if (rssi >= -77) return 2;
+-    if (rssi >= -88) return 1;
+-    return 0;
+-}
+-
 -int securityFromFlags(const std::string& flags) {
 -    // Scan-result "flags" column looks like: [WPA2-PSK-CCMP][ESS] or [ESS] (open)
 -    // We just pick the strongest hint.
@@ -28682,11 +28681,11 @@ index f9a33380b54..f695e2a6115 100644
 -    }
 -    return out;
 -}
--
++namespace {
+ 
  // Merge saved + scan results, dedup by SSID.
  //
- // `cmd wifi list-networks` emits one line per auth type a saved profile
-@@ -392,123 +258,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+@@ -392,123 +250,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
      return scannedDedup;
  }
  
@@ -28831,7 +28830,7 @@ index f9a33380b54..f695e2a6115 100644
          out.push_back(std::move(d));
      }
      return out;
-@@ -516,6 +292,13 @@ std::vector<NanoMenu::BtDevEntry> parseBtScanResults(const std::string& text) {
+@@ -516,6 +284,13 @@ std::vector<NanoMenu::BtDevEntry> parseBtScanResults(const std::string& text) {
  
  } // anonymous namespace
  
@@ -28845,7 +28844,7 @@ index f9a33380b54..f695e2a6115 100644
  // ---------------------------------------------------------------------------
  // Settings column lifecycle
  // ---------------------------------------------------------------------------
-@@ -527,7 +310,6 @@ void NanoMenu::initSettingsItems() {
+@@ -527,7 +302,6 @@ void NanoMenu::initSettingsItems() {
      mSettingsTreeSelected = 0;
      mSettingsTreeScrollTop = 0;
      mSettingsEditNodeIdx = -1;
@@ -28853,7 +28852,7 @@ index f9a33380b54..f695e2a6115 100644
      buildSettingsTree();
  }
  
-@@ -561,10 +343,7 @@ void NanoMenu::openWifiScreen() {
+@@ -561,10 +335,7 @@ void NanoMenu::openWifiScreen() {
  void NanoMenu::closeWifiScreen() {
      mWifiManageActive = false;
      mWifiRepromptPending.store(false, std::memory_order_relaxed);
@@ -28865,7 +28864,7 @@ index f9a33380b54..f695e2a6115 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -573,129 +352,47 @@ void NanoMenu::closeWifiScreen() {
+@@ -573,129 +344,47 @@ void NanoMenu::closeWifiScreen() {
      mDisplayDirty = true;
  }
  
@@ -29029,7 +29028,7 @@ index f9a33380b54..f695e2a6115 100644
      // Force the render pipeline to pick up the fresh list. Without this
      // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
      // marker, missing toggle-row state flip, etc.) until the next input
-@@ -703,6 +400,45 @@ void NanoMenu::refreshWifiList() {
+@@ -703,6 +392,45 @@ void NanoMenu::refreshWifiList() {
      mDisplayDirty = true;
  }
  
@@ -29075,7 +29074,7 @@ index f9a33380b54..f695e2a6115 100644
  int NanoMenu::wifiRealApCount() {
      std::lock_guard<std::mutex> lk(mWifiListMutex);
      int n = 0;
-@@ -710,18 +446,22 @@ int NanoMenu::wifiRealApCount() {
+@@ -710,18 +438,22 @@ int NanoMenu::wifiRealApCount() {
      return n;
  }
  
@@ -29102,7 +29101,7 @@ index f9a33380b54..f695e2a6115 100644
  
      // First-boot resilience. On a fresh wipe the Wi-Fi firmware/driver takes far
      // longer than one scan window to return results (the first boot is saturated by
-@@ -735,30 +475,29 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -735,30 +467,29 @@ void NanoMenu::wifiScanThreadFunc() {
      // no-op. Device-verified: the driver becomes ready on the SAME boot (no reboot),
      // just several tens of seconds in. The list populates live while the user is on the
      // AP list because it reads mWifiEntries, which each pass refreshes.
@@ -29146,7 +29145,7 @@ index f9a33380b54..f695e2a6115 100644
      // AOSP Android 14's `cmd wifi` has no "connect to saved network by
      // ID" subcommand. Kicking a scan and hoping auto-join picks the
      // right network doesn't actually switch between two saved networks
-@@ -774,27 +513,43 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -774,27 +505,43 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      // same 35s so it remains visible throughout the full
      // disconnect-scan-connect-maybe-retry cycle (cross-band switches
      // on congested 5 GHz need 20-25s end-to-end).
@@ -29201,7 +29200,7 @@ index f9a33380b54..f695e2a6115 100644
          }
          // Rebuild the list immediately so the connected marker and
          // selection land before the follow-up scan fires. refreshWifiList
-@@ -805,168 +560,160 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,168 +552,160 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -29478,7 +29477,7 @@ index f9a33380b54..f695e2a6115 100644
      if (mWifiEntries.empty()) return;
      if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected++;
      mDisplayDirty = true;
-@@ -1001,7 +748,7 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1001,7 +740,7 @@ void NanoMenu::handleWifiScreenSelect() {
          // can Connect / Change Password / Forget. This replaces the old "reconnect
          // with the saved key" behaviour, which had no way to correct a wrong saved
          // password -- the framework just silently retried the bad key. See
@@ -29487,7 +29486,7 @@ index f9a33380b54..f695e2a6115 100644
          openWifiManage(e);
          return;
      }
-@@ -1021,7 +768,9 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,7 +760,9 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -29498,7 +29497,7 @@ index f9a33380b54..f695e2a6115 100644
      openOskForPassword(prompt,
          [this](const std::string& pw) {
              if (pw.empty()) {
-@@ -1068,54 +817,244 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,54 +809,244 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -29694,7 +29693,7 @@ index f9a33380b54..f695e2a6115 100644
 +                    // a newer attempt's connect cannot slip between them and lose its profile.
 +                    forgotten = nanoplat::get().net->forgetFailedJoin(
 +                            e.savedNetId, [this, gen] { return mWifiAttemptGen.load() == gen; });
-+                    if (!forgotten) return;   // a newer attempt took over: nothing to say
++                    if (mWifiAttemptGen.load() != gen) return;   // a newer attempt took over: nothing to say
 +                    break;
 +                }
 +            }
@@ -29786,7 +29785,7 @@ index f9a33380b54..f695e2a6115 100644
  }
  
  void NanoMenu::openWifiManage(const WifiNetEntry& e) {
-@@ -1176,14 +1115,15 @@ void NanoMenu::wifiManageActivate() {
+@@ -1176,14 +1107,15 @@ void NanoMenu::wifiManageActivate() {
      switch (action) {
      case WMA_CONNECT:
          if (netId >= 0) {
@@ -29805,7 +29804,7 @@ index f9a33380b54..f695e2a6115 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) {
                  int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1212,91 +1152,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +1144,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -29905,7 +29904,7 @@ index f9a33380b54..f695e2a6115 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +1178,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +1170,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -29921,7 +29920,7 @@ index f9a33380b54..f695e2a6115 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +1217,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +1209,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -29934,7 +29933,7 @@ index f9a33380b54..f695e2a6115 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +1234,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +1226,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -29945,7 +29944,7 @@ index f9a33380b54..f695e2a6115 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +1247,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +1239,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -29957,7 +29956,7 @@ index f9a33380b54..f695e2a6115 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +1270,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +1262,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -29970,7 +29969,7 @@ index f9a33380b54..f695e2a6115 100644
      }
  }
  
-@@ -1396,71 +1283,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +1275,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -30042,7 +30041,7 @@ index f9a33380b54..f695e2a6115 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,18 +1290,7 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,18 +1282,7 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -30062,7 +30061,7 @@ index f9a33380b54..f695e2a6115 100644
      auto orDash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
      std::string body;
      body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
-@@ -1494,7 +1305,10 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1494,7 +1297,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -30074,7 +30073,7 @@ index f9a33380b54..f695e2a6115 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,101 +1319,90 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,101 +1311,90 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -30232,7 +30231,7 @@ index f9a33380b54..f695e2a6115 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1414,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1406,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -30242,7 +30241,7 @@ index f9a33380b54..f695e2a6115 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1626,9 +1428,17 @@ void NanoMenu::startNetTest() {
+@@ -1626,9 +1420,17 @@ void NanoMenu::startNetTest() {
                          + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                          + "\n" + trDyn("IP Address") + "  "
                          + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
@@ -30263,7 +30262,7 @@ index f9a33380b54..f695e2a6115 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1642,21 +1452,14 @@ void NanoMenu::openBtScreen() {
+@@ -1642,21 +1444,14 @@ void NanoMenu::openBtScreen() {
      // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
      // never run it inline. Show a loading state and let the scan
      // thread populate the list.
@@ -30288,7 +30287,7 @@ index f9a33380b54..f695e2a6115 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -1666,160 +1469,60 @@ void NanoMenu::closeBtScreen() {
+@@ -1666,160 +1461,60 @@ void NanoMenu::closeBtScreen() {
  }
  
  void NanoMenu::refreshBtList() {
@@ -30382,13 +30381,8 @@ index f9a33380b54..f695e2a6115 100644
 -                mDisplayDirty = true;
 -                return;
 -            }
-+        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
-+        if (l.haveRadio) {
-+            fromBridge = true;
-+            btOn = l.radioOn;
-+            devs = std::move(l.rows);
-         }
-     }
+-        }
+-    }
 -
 -    // gammaos-net bt list-bonded is the same getBondedDevices() call
 -    // Settings uses; it works whether or not `cmd bluetooth_manager`
@@ -30421,11 +30415,12 @@ index f9a33380b54..f695e2a6115 100644
 -        for (auto& d : mBtEntries) {
 -            if (d.address == "__TOGGLE__") continue;
 -            if (!d.bonded) preservedUnbonded.push_back(d);
--        }
-+    if (!fromBridge) {
-+        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
-+        btOn = list.on;
-+        devs = toMenu(std::move(list.devices));
++        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
++        if (l.haveRadio) {
++            fromBridge = true;
++            btOn = l.radioOn;
++            devs = std::move(l.rows);
+         }
      }
 -    if (btOn) {
 -        for (auto& u : preservedUnbonded) {
@@ -30435,7 +30430,11 @@ index f9a33380b54..f695e2a6115 100644
 -            }
 -            if (!alreadyBonded) devs.push_back(std::move(u));
 -        }
--    }
++    if (!fromBridge) {
++        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
++        btOn = list.on;
++        devs = toMenu(std::move(list.devices));
+     }
 -    // Prepend a synthetic toggle row. Sentinel: address == "__TOGGLE__".
 -    // renderBtScreen / handleBtScreenSelect detect it via address.
 +    // Prepend a synthetic toggle row, its cod the radio's state (1 on). Sentinel: address ==
@@ -30488,7 +30487,7 @@ index f9a33380b54..f695e2a6115 100644
      mDisplayDirty = true;
  }
  
-@@ -1827,8 +1530,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1522,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -30498,7 +30497,7 @@ index f9a33380b54..f695e2a6115 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1849,7 +1551,8 @@ void NanoMenu::discoverBtDevices() {
+@@ -1849,7 +1543,8 @@ void NanoMenu::discoverBtDevices() {
      mDisplayDirty = true;
  }
  
@@ -30508,7 +30507,7 @@ index f9a33380b54..f695e2a6115 100644
      // Populate the list immediately (runs on this background thread,
      // so the UI stays responsive).
      refreshBtList();
-@@ -1857,70 +1560,64 @@ void NanoMenu::btScanThreadFunc() {
+@@ -1857,70 +1552,64 @@ void NanoMenu::btScanThreadFunc() {
      // that transition from Paired to Connected after a reconnect appear
      // quickly. Real inquiry (ACL discovery) is a separate, heavier
      // path driven by startBtDiscoveryAsync().
@@ -30610,7 +30609,7 @@ index f9a33380b54..f695e2a6115 100644
  }
  
  void NanoMenu::pairBtDevice(const std::string& mac) {
-@@ -1929,9 +1626,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1929,9 +1618,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
      // variants (the set Settings' BluetoothPairingController handles
      // without user input). Classic gamepads / headsets typically use
      // just-works or 0000, so this works without any extra UI from us.
@@ -30621,7 +30620,7 @@ index f9a33380b54..f695e2a6115 100644
      mDisplayDirty = true;
      // createBond() blocks for up to ~30 s on the pairing confirmation,
      // so run it on a thread and refresh the list when it resolves so
-@@ -1951,62 +1646,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,62 +1638,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -30698,7 +30697,7 @@ index f9a33380b54..f695e2a6115 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1682,100 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1674,100 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -30827,7 +30826,7 @@ index f9a33380b54..f695e2a6115 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,148 +1794,113 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,148 +1786,113 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -31034,7 +31033,7 @@ index f9a33380b54..f695e2a6115 100644
      if (mBtEntries.empty()) return;
      if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
      mDisplayDirty = true;
-@@ -2274,8 +1948,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1940,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -31044,7 +31043,7 @@ index f9a33380b54..f695e2a6115 100644
          return;
      }
      if (!d.bonded) {
-@@ -2385,6 +2058,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2050,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -31059,7 +31058,7 @@ index f9a33380b54..f695e2a6115 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2084,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2076,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -31073,7 +31072,7 @@ index f9a33380b54..f695e2a6115 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2107,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2099,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -31083,7 +31082,16 @@ index f9a33380b54..f695e2a6115 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2474,8 +2163,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2431,7 +2112,7 @@ void NanoMenu::renderWifiScreen() {
+             }
+ 
+             // Signal bars (left side)
+-            int bars = rssiToBars(e.rssi);
++            int bars = nanowifi::barsOfRssi(e.rssi);
+             if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
+             drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
+                          sel ? 0.95f : 0.85f,
+@@ -2474,8 +2155,9 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -31095,7 +31103,7 @@ index f9a33380b54..f695e2a6115 100644
              selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
          }
          std::string footer = themeButtonText(trDyn(selSaved
-@@ -2485,6 +2175,11 @@ void NanoMenu::renderWifiScreen() {
+@@ -2485,6 +2167,11 @@ void NanoMenu::renderWifiScreen() {
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
                   footScale, 0.60f, 0.60f, 0.65f, 0.90f);
@@ -31107,7 +31115,7 @@ index f9a33380b54..f695e2a6115 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2515,16 +2210,20 @@ void NanoMenu::renderBtScreen() {
+@@ -2515,16 +2202,20 @@ void NanoMenu::renderBtScreen() {
          drawText(trDyn("Bluetooth"), pad, pad, titleScale, 0.95f, 0.95f, 1.0f, 1.0f);
  
      std::vector<BtDevEntry> devs;
@@ -31130,7 +31138,7 @@ index f9a33380b54..f695e2a6115 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2261,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2253,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
@@ -46664,10 +46672,10 @@ index 00000000000..16e0b779b1d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoNetLists.h b/frameworks/base/cmds/gammaos-nano/NanoNetLists.h
 new file mode 100644
-index 00000000000..f20bcadb8a2
+index 00000000000..83385fa9fd7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoNetLists.h
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,231 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46690,6 +46698,8 @@ index 00000000000..f20bcadb8a2
 +// The first field is a name anyone nearby can choose, "|" included, so a row is read from its end. A
 +// row that cannot be one (no name, no address) is left out. Entry is NanoMenu's WifiNetEntry or
 +// BtDevEntry.
++// Below them, what `cmd wifi` prints (status, list-scan-results), for the times without the bridge and for
++// a connect's outcome.
 +#pragma once
 +
 +#include <stdlib.h>
@@ -46796,6 +46806,103 @@ index 00000000000..f20bcadb8a2
 +        l.rows.push_back(std::move(d));
 +    });
 +    return l;
++}
++
++// What `cmd wifi status` says:
++//   Wifi is enabled                      (or: Wifi is disabled)
++//   Wifi is connected to "Home"
++//   WifiInfo: SSID: "Home", BSSID: ..., IP: /192.168.1.5, ..., Supplicant state: COMPLETED, ..., RSSI: -55, ...
++// A network's name can hold any of these words, so it ends at its line's last ", BSSID:" and the other
++// values are read after it.
++struct WifiStatus {
++    bool known = false, on = false;   // known: the service said whether the radio is on
++    std::string ssid;                 // the joined network, "" for none
++    int rssi = -127;                  // dBm, -127 when not known
++    std::string ip;                   // IPv4, "" for none
++};
++
++inline WifiStatus parseWifiStatus(const std::string& text) {
++    WifiStatus st;
++    const size_t npos = std::string::npos;
++    for (size_t p = 0, eol = 0; p < text.size() && st.ssid.empty(); p = eol + 1) {
++        eol = text.find('\n', p);
++        if (eol == npos) eol = text.size();
++        const std::string line = text.substr(p, eol - p);
++        if (line.rfind("Wifi is ", 0) == 0) {
++            const bool off = line.rfind("Wifi is disabled", 0) == 0;
++            if (off || line.rfind("Wifi is enabled", 0) == 0 || line.rfind("Wifi is connected to", 0) == 0) {
++                st.known = true;
++                st.on = !off;
++            }
++            continue;
++        }
++        size_t s = line.find("SSID: ");
++        while (s != npos && s > 0 && line[s - 1] == 'B') s = line.find("SSID: ", s + 1);   // not BSSID
++        const size_t e = line.rfind(", BSSID:");
++        if (s == npos || e == npos || e < s + 6) continue;
++        const size_t state = line.find("Supplicant state: ", e);
++        if (state != npos && line.compare(state + 18, 9, "COMPLETED") != 0) continue;   // still joining
++        const std::string rest = text.substr(p + e);
++        size_t at = rest.find("RSSI: ");
++        if (at == npos) at = rest.find("Rssi: ");
++        if (at != npos) {
++            const int v = atoi(rest.c_str() + at + 6);
++            if (v < 0 && v > -127) st.rssi = v;
++        }
++        at = rest.find("IP: /");
++        if (at != npos) {
++            const size_t end = rest.find_first_not_of("0123456789.", at + 5);
++            st.ip = rest.substr(at + 5, end == npos ? npos : end - (at + 5));
++            if (st.ip == "0.0.0.0" || st.ip.find('.') == npos) st.ip.clear();
++        }
++        std::string name = line.substr(s + 6, e - (s + 6));
++        if (name.size() >= 2 && name.front() == '"' && name.back() == '"') name = name.substr(1, name.size() - 2);
++        if (name != "<unknown ssid>" && name != "<none>") st.ssid = name;
++    }
++    return st;
++}
++
++// `cmd wifi list-scan-results`, one access point a line:
++//   BSSID              Frequency      RSSI           Age(sec)     SSID                 Flags
++//   aa:bb:cc:dd:ee:ff       5180      -52            1.234        The Wireless Signal  [WPA2-PSK-CCMP][ESS]
++// The first four and the last never hold a blank, the name may hold anything ("Free [WPA2] wifi"): it is
++// what is left between them. A hidden network has none and is left out.
++template <typename Entry>
++inline std::vector<Entry> parseWifiScan(const std::string& text) {
++    std::vector<Entry> out;
++    const char* blanks = " \t\r";
++    const size_t npos = std::string::npos;
++    for (size_t p = 0, eol = 0; p < text.size(); p = eol + 1) {
++        eol = text.find('\n', p);
++        if (eol == npos) eol = text.size();
++        std::string line = text.substr(p, eol - p);
++        line.erase(line.find_last_not_of(blanks) + 1);
++        std::string col[4];
++        size_t i = 0;
++        for (std::string& c : col) {
++            const size_t from = line.find_first_not_of(blanks, i);
++            i = from == npos ? npos : line.find_first_of(blanks, from);
++            if (i == npos) break;
++            c = line.substr(from, i - from);
++        }
++        if (i == npos || !isMac(col[0])) continue;   // the header, or no scan row
++        const size_t name = line.find_first_not_of(blanks, i), flags = line.find_last_of(blanks) + 1;
++        if (flags <= name || line[flags] != '[') continue;
++        Entry e{};
++        e.ssid = line.substr(name, flags - name);
++        e.ssid.erase(e.ssid.find_last_not_of(blanks) + 1);
++        if (e.ssid.size() >= 2 && e.ssid.front() == '"' && e.ssid.back() == '"')
++            e.ssid = e.ssid.substr(1, e.ssid.size() - 2);
++        if (e.ssid.empty() || e.ssid == "<unknown ssid>") continue;
++        e.bssid = col[0];
++        const int dbm = atoi(col[2].c_str());   // "-52", or with each antenna's: "-52(0:-54/1:-57)"
++        e.rssi = dbm < 0 && dbm >= -120 ? dbm : -127;
++        e.security = nanowifi::securityOfFlags(line.substr(flags));
++        e.savedNetId = -1;
++        e.connected = false;
++        out.push_back(std::move(e));
++    }
++    return out;
 +}
 +
 +}  // namespace nanonet
@@ -54796,10 +54903,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..31be44e02a7
+index 00000000000..f6e94d086d4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1169 @@
+@@ -0,0 +1,1170 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55261,7 +55368,8 @@ index 00000000000..31be44e02a7
 +    };
 +
 +    // The net poll thread (NanoMenuNet.cpp). autoEnableWifi: once at its start, turns the radio on
-+    // when it is off and networks are saved (the firmware's "remember last on/off"). pollState:
++    // when it is off though it should be on and networks are saved; never one the player turned off, nor in
++    // Airplane Mode (the firmware: nanowifi::mayStartRadio; Linux's boot script follows the switch). pollState:
 +    // each tick the bridge did not answer, the state written in place over the caller's
 +    // Unknown/0/"" (wifiBars 0-4, wifiSsid the connected network's, btConnected the devices
 +    // connected); what can't be read is left as it was.
@@ -55309,7 +55417,7 @@ index 00000000000..31be44e02a7
 +    // wifiAwaitOutcome() (nano-144 review50): forgets the saved network savedNetId after a failed join,
 +    // but only if stillCurrent() says so when it is asked, under the lock the platform's joins take,
 +    // so a newer attempt's join (which may re-add the name) cannot slip between the check and the
-+    // forget. True when it was forgotten.
++    // forget. True when it was forgotten; false when it was not asked for, or the platform refused.
 +    virtual bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) = 0;
 +    // wifiConnectedNow(): one live look at the connected network's SSID ("" for none), without the
 +    // shared helper lock and bounded to about 2 s (review50: it runs on the input thread).
@@ -56051,643 +56159,4 @@ index 00000000000..b46c41bc4e2
 +}
 +
 +}  // namespace powerhold
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp
-new file mode 100644
-index 00000000000..f6546056999
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp
-@@ -0,0 +1,633 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#include "NanoPrompt.h"
-+
-+#include <algorithm>
-+#include <cmath>
-+#include <cstdio>
-+
-+#include "NanoJson.h"
-+#include "NanoTextWrap.h"
-+
-+namespace android {
-+namespace nanoprompt {
-+
-+namespace {
-+
-+// Digits only, 1 to maxLen of them, no leading zero; the value in *out.
-+bool number(const std::string& s, size_t maxLen, int64_t* out) {
-+    if (s.empty() || s.size() > maxLen || s[0] == '0') return false;
-+    int64_t v = 0;
-+    for (char c : s) {
-+        if (c < '0' || c > '9') return false;
-+        v = v * 10 + (c - '0');
-+    }
-+    *out = v;
-+    return true;
-+}
-+
-+bool hexLower(const std::string& s, size_t len) {
-+    if (s.size() != len) return false;
-+    for (char c : s)
-+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-+    return true;
-+}
-+
-+bool dropped(uint32_t cp) {
-+    return cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp == 0x2028 || cp == 0x2029 ||
-+           (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0x200e ||
-+           cp == 0x200f || cp == 0x061c || cp == 0xfeff;
-+}
-+
-+void appendUtf8(std::string& out, uint32_t cp) {
-+    if (cp < 0x80) {
-+        out += (char)cp;
-+    } else if (cp < 0x800) {
-+        out += (char)(0xC0 | (cp >> 6));
-+        out += (char)(0x80 | (cp & 0x3F));
-+    } else if (cp < 0x10000) {
-+        out += (char)(0xE0 | (cp >> 12));
-+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
-+        out += (char)(0x80 | (cp & 0x3F));
-+    } else {
-+        out += (char)(0xF0 | (cp >> 18));
-+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
-+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
-+        out += (char)(0x80 | (cp & 0x3F));
-+    }
-+}
-+
-+}  // namespace
-+
-+ReqValue parseReq(const std::string& v) {
-+    ReqValue r;
-+    if (v.empty()) return r;
-+    if (v == "cancel") {
-+        r.kind = ReqValue::CancelAll;
-+        return r;
-+    }
-+    r.kind = ReqValue::Bad;
-+    std::string body = v;
-+    bool cancel = false;
-+    const size_t bar = v.find('|');
-+    if (bar != std::string::npos) {
-+        if (v.compare(bar, std::string::npos, "|cancel") != 0) return r;
-+        body = v.substr(0, bar);
-+        cancel = true;
-+    }
-+    const size_t dot = body.find('.');
-+    if (dot == std::string::npos) return r;
-+    int64_t id = 0, seq = 0;
-+    if (!number(body.substr(0, dot), 12, &id) || !number(body.substr(dot + 1), 9, &seq)) return r;
-+    r.kind = cancel ? ReqValue::Cancel : ReqValue::Show;
-+    r.id = id;
-+    r.seq = seq;
-+    return r;
-+}
-+
-+std::string cleanText(const std::string& s, size_t maxCodePoints) {
-+    std::string out;
-+    size_t n = 0;
-+    for (size_t i = 0; i < s.size() && n < maxCodePoints;) {
-+        const unsigned char b = (unsigned char)s[i];
-+        uint32_t cp;
-+        size_t len;
-+        if (b < 0x80) { cp = b; len = 1; }
-+        else if ((b & 0xE0) == 0xC0) { cp = b & 0x1F; len = 2; }
-+        else if ((b & 0xF0) == 0xE0) { cp = b & 0x0F; len = 3; }
-+        else if ((b & 0xF8) == 0xF0) { cp = b & 0x07; len = 4; }
-+        else { i++; continue; }
-+        if (i + len > s.size()) break;
-+        bool ok = true;
-+        for (size_t k = 1; k < len; k++) {
-+            const unsigned char c = (unsigned char)s[i + k];
-+            if ((c & 0xC0) != 0x80) { ok = false; break; }
-+            cp = (cp << 6) | (c & 0x3F);
-+        }
-+        if (!ok) { i++; continue; }
-+        i += len;
-+        // Overlong forms, surrogates and code points past U+10FFFF are not text.
-+        if ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000) ||
-+            (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
-+            continue;
-+        if (dropped(cp)) continue;
-+        appendUtf8(out, cp);
-+        n++;
-+    }
-+    return out;
-+}
-+
-+bool validFingerprint(const std::string& s) {
-+    if (s.size() != 47) return false;
-+    for (size_t i = 0; i < s.size(); i++) {
-+        const char c = s[i];
-+        if (i % 3 == 2) {
-+            if (c != ':') return false;
-+        } else if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) {
-+            return false;
-+        }
-+    }
-+    return true;
-+}
-+
-+bool validBssid(const std::string& s) {
-+    if (s.size() != 17) return false;
-+    for (size_t i = 0; i < s.size(); i++) {
-+        const char c = s[i];
-+        if (i % 3 == 2) {
-+            if (c != ':') return false;
-+        } else if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) {
-+            return false;
-+        }
-+    }
-+    return true;
-+}
-+
-+ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out) {
-+    if (json.size() > 8192) return ParseResult::BadJson;
-+    njson::Value v;
-+    if (!njson::parse(json, &v) || !v.isObject()) return ParseResult::BadJson;
-+    const njson::Value* ver = v.find("v");
-+    if (!ver || !ver->isNumber() || ver->num != (double)kSchema) return ParseResult::BadVersion;
-+    const njson::Value* id = v.find("id");
-+    if (!id || !id->isNumber() || id->num != (double)expectId) return ParseResult::WrongId;
-+    Request r;
-+    r.id = expectId;
-+    const njson::Value* type = v.find("type");
-+    if (!type || !type->isString()) return ParseResult::BadFields;
-+    if (type->str == "adb_wifi") r.type = Type::AdbWifi;
-+    else if (type->str == "adb_usb") r.type = Type::AdbUsb;
-+    else if (type->str == "usb_permission") r.type = Type::UsbPermission;
-+    else if (type->str == "battery_saver") r.type = Type::BatterySaver;
-+    else if (type->str == "brightness") r.type = Type::Brightness;
-+    else return ParseResult::Unsupported;
-+    r.nonce = v.getString("nonce");
-+    if (!hexLower(r.nonce, 16)) return ParseResult::BadFields;
-+    const njson::Value* to = v.find("timeout_ms");
-+    if (!to || !to->isNumber() || to->num < 1000 || to->num > 600000) return ParseResult::BadFields;
-+    r.timeoutMs = (int64_t)to->num;
-+    r.display = v.getInt("display", 0);
-+    const njson::Value* args = v.find("args");
-+    if (!args || !args->isObject()) return ParseResult::BadFields;
-+    if (r.type == Type::AdbWifi) {
-+        const njson::Value* ssid = args->find("ssid");
-+        const njson::Value* bssid = args->find("bssid");
-+        if (!ssid || !ssid->isString() || !bssid || !bssid->isString()) return ParseResult::BadFields;
-+        r.ssid = cleanText(ssid->str, kMaxText);
-+        if (!validBssid(bssid->str)) return ParseResult::BadFields;
-+        r.bssid = bssid->str;
-+    } else if (r.type == Type::AdbUsb) {
-+        const njson::Value* fp = args->find("fingerprint");
-+        if (!fp || !fp->isString() || !validFingerprint(fp->str)) return ParseResult::BadFields;
-+        r.fingerprint = fp->str;
-+        for (char& c : r.fingerprint)
-+            if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
-+    } else if (r.type == Type::UsbPermission) {
-+        const njson::Value* label = args->find("app_label");
-+        const njson::Value* pkg = args->find("app_pkg");
-+        const njson::Value* dev = args->find("device");
-+        const njson::Value* kind = args->find("kind");
-+        if (!label || !label->isString() || !pkg || !pkg->isString() || !dev || !dev->isString() ||
-+            !kind || !kind->isString())
-+            return ParseResult::BadFields;
-+        // The package is shown under the label, so a renamed app can't pass as another: it must be
-+        // a real package name.
-+        if (!validPackage(pkg->str)) return ParseResult::BadFields;
-+        if (kind->str != "device" && kind->str != "accessory") return ParseResult::BadFields;
-+        r.appPkg = pkg->str;
-+        r.appLabel = cleanText(label->str, kMaxText);
-+        if (r.appLabel.empty()) r.appLabel = r.appPkg;
-+        r.device = cleanText(dev->str, kMaxText);
-+        r.accessory = kind->str == "accessory";
-+        r.audioWarning = args->getString("audio_warning") == "1";
-+    } else if (r.type == Type::BatterySaver) {
-+        // Settings' schedule ("Based on percentage") asks for its first confirmation with its level.
-+        const njson::Value* lv = args->find("level");
-+        if (lv) {
-+            int64_t n = 0;
-+            if (!lv->isString() || !number(lv->str, 2, &n) || n < 10 || n > 75) return ParseResult::BadFields;
-+            r.saverLevel = (int)n;
-+        }
-+    }
-+    const njson::Value* cb = v.find("checkbox");
-+    if (cb && !cb->isNull()) {
-+        // Only the debugging pop-ups have a box: USB permission's "Always" is left out (D21).
-+        if (r.type != Type::AdbWifi && r.type != Type::AdbUsb) return ParseResult::BadFields;
-+        if (!cb->isObject() || cb->getString("id") != "always") return ParseResult::BadFields;
-+        r.checkbox = true;   // never ticked at first, whatever the request says
-+    }
-+    const njson::Value* opts = v.find("options");
-+    if (!opts || !opts->isArray() || opts->arr.size() != 2 || opts->arr[0].asString() != "deny" ||
-+        opts->arr[1].asString() != "allow")
-+        return ParseResult::BadFields;
-+    if (v.getString("default") != "deny") return ParseResult::BadFields;
-+    *out = r;
-+    return ParseResult::Ok;
-+}
-+
-+bool validPackage(const std::string& s) {
-+    if (s.empty() || s.size() > 255 || s[0] == '.') return false;
-+    for (char c : s)
-+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.'))
-+            return false;
-+    return true;
-+}
-+
-+bool parseToastProp(const std::string& v, int64_t* gen, bool* hide) {
-+    std::string body = v;
-+    *hide = false;
-+    const size_t bar = v.find('|');
-+    if (bar != std::string::npos) {
-+        if (v.compare(bar, std::string::npos, "|hide") != 0) return false;
-+        body = v.substr(0, bar);
-+        *hide = true;
-+    }
-+    return number(body, 12, gen);
-+}
-+
-+ParseResult parseToast(const std::string& json, int64_t expectGen, Banner* out) {
-+    if (json.size() > 8192) return ParseResult::BadJson;
-+    njson::Value v;
-+    if (!njson::parse(json, &v) || !v.isObject()) return ParseResult::BadJson;
-+    const njson::Value* ver = v.find("v");
-+    if (!ver || !ver->isNumber() || ver->num != (double)kSchema) return ParseResult::BadVersion;
-+    const njson::Value* gen = v.find("gen");
-+    if (!gen || !gen->isNumber() || gen->num != (double)expectGen) return ParseResult::WrongId;
-+    Banner b;
-+    b.gen = expectGen;
-+    const njson::Value* dur = v.find("duration_ms");
-+    if (!dur || !dur->isNumber() || dur->num < 500 || dur->num > 10000) return ParseResult::BadFields;
-+    b.durationMs = (int64_t)dur->num;
-+    const std::string kind = v.getString("kind");
-+    if (kind == "toast") {
-+        const njson::Value* text = v.find("text");
-+        if (!text || !text->isString()) return ParseResult::BadFields;
-+        b.text = cleanText(text->str, kMaxToast);
-+        if (b.text.empty()) return ParseResult::BadFields;
-+        b.pkg = cleanText(v.getString("pkg"), kMaxText);
-+    } else if (kind == "notice") {
-+        b.notice = true;
-+        b.key = v.getString("key");
-+        if (b.key.empty() || b.key.size() > 32) return ParseResult::BadFields;
-+        for (char c : b.key)
-+            if (!((c >= 'a' && c <= 'z') || c == '_')) return ParseResult::BadFields;
-+        b.arg = cleanText(v.getString("arg"), kMaxText);
-+    } else {
-+        return ParseResult::Unsupported;
-+    }
-+    *out = b;
-+    return ParseResult::Ok;
-+}
-+
-+bool BannerSlot::offer(const Banner& b, int64_t now) {
-+    if (b.text.empty()) return false;
-+    // The same text again while it shows (an app toasting in a loop): dropped.
-+    if (up && b.text == cur.text) return false;
-+    if (hasPending && b.text == pending.text) return false;
-+    pending = b;
-+    hasPending = true;
-+    return tick(now);
-+}
-+
-+bool BannerSlot::hide(int64_t gen, int64_t now) {
-+    if (hasPending && pending.gen == gen) {
-+        hasPending = false;
-+        return false;
-+    }
-+    if (up && cur.gen == gen) {
-+        up = false;
-+        tick(now);
-+        return true;
-+    }
-+    return false;
-+}
-+
-+bool BannerSlot::tick(int64_t now) {
-+    bool changed = false;
-+    if (up && now >= untilMs) {
-+        up = false;
-+        changed = true;
-+    }
-+    // The next one starts kBannerGapMs after the one before at the earliest, over it if it still
-+    // shows.
-+    if (hasPending && now - lastStartMs >= kBannerGapMs) {
-+        cur = pending;
-+        hasPending = false;
-+        up = true;
-+        startMs = lastStartMs = now;
-+        untilMs = now + cur.durationMs;
-+        changed = true;
-+    }
-+    return changed;
-+}
-+
-+std::string replyState(int64_t id, int64_t seq, const char* state, int64_t shownMs) {
-+    char b[96];
-+    snprintf(b, sizeof(b), "%lld.%lld|-|%s|%lld", (long long)id, (long long)seq, state,
-+             (long long)std::max<int64_t>(0, shownMs));
-+    return b;
-+}
-+
-+std::string replyAnswer(int64_t id, int64_t seq, const std::string& nonce, int64_t shownMs, bool allow,
-+                        int64_t pressMs, bool always) {
-+    char b[96];
-+    // The nonce goes with an allow only: a deny shows another process nothing it could reuse to
-+    // answer allow in its place.
-+    snprintf(b, sizeof(b), "%lld.%lld|%s|answer|%lld|%s|%lld|always=%d", (long long)id, (long long)seq,
-+             allow ? nonce.c_str() : "-", (long long)std::max<int64_t>(0, shownMs), allow ? "allow" : "deny",
-+             (long long)std::max<int64_t>(0, pressMs), allow && always ? 1 : 0);
-+    return b;
-+}
-+
-+std::string readyValue(int pid, const char* mode) {
-+    char b[96];
-+    snprintf(b, sizeof(b), "%d|%d|%s|%s", pid, kSchema, kTypes, mode);
-+    return b;
-+}
-+
-+int readyPid(const std::string& v, bool* handoff) {
-+    if (handoff) *handoff = false;
-+    const size_t bar = v.find('|');
-+    if (bar == std::string::npos) return 0;
-+    int64_t pid = 0;
-+    if (!number(v.substr(0, bar), 10, &pid) || pid > 0x7fffffff) return 0;
-+    const size_t last = v.rfind('|');
-+    if (handoff) *handoff = v.compare(last + 1, std::string::npos, "handoff") == 0;
-+    return (int)pid;
-+}
-+
-+bool nanoCmdline(const std::string& cmdline) {
-+    static const std::string kName = "/gammaos-nano";
-+    const std::string arg0 = cmdline.substr(0, cmdline.find('\0'));
-+    return arg0.size() >= kName.size() && arg0.compare(arg0.size() - kName.size(), kName.size(), kName) == 0;
-+}
-+
-+bool barHit(const Rect& bar, float px, float py) {
-+    if (bar.w <= 0.0f || bar.h <= 0.0f) return false;
-+    return px >= bar.x && px < bar.x + bar.w && py >= bar.y - bar.h && py < bar.y + 2.0f * bar.h;
-+}
-+
-+int barLevel(const Rect& bar, float px) {
-+    if (bar.w <= 0.0f) return 1;
-+    const float f = std::min(1.0f, std::max(0.0f, (px - bar.x) / bar.w));
-+    const int step = (int)std::lround(f * 20.0f);   // 0 to 20: 5 % each
-+    return 1 + step * 254 / 20;
-+}
-+
-+void Dialog::open(const Request& r, int64_t s) {
-+    *this = Dialog();
-+    req = r;
-+    seq = s;
-+}
-+
-+float Dialog::armFraction(int64_t now) const {
-+    if (shownMs <= 0) return 0.0f;
-+    return std::min(1.0f, std::max(0.0f, (float)(now - shownMs) / (float)kArmMs));
-+}
-+
-+int Dialog::secondsLeft(int64_t now) const {
-+    const int64_t used = shownMs > 0 ? now - shownMs : 0;
-+    const int64_t left = req.timeoutMs - used;
-+    return left <= 0 ? 0 : (int)((left + 999) / 1000);
-+}
-+
-+void Dialog::answer(bool allow, int64_t now) {
-+    if (answered) return;
-+    answered = true;
-+    allowed = allow;
-+    pressMs = now;
-+}
-+
-+bool Dialog::key(Key k, int code, int value, int64_t now) {
-+    if (req.type == Type::Brightness) {
-+        // The brightness bar grants nothing: Left and Right (held too) step the level, A, B or
-+        // Back closes it. No arming.
-+        if (answered || shownMs <= 0) return false;
-+        if ((k == Key::Left || k == Key::Right) && value != 0) {
-+            adjust += k == Key::Left ? -1 : 1;
-+            return false;
-+        }
-+        if ((k == Key::Confirm || k == Key::Cancel) && value == 1) {
-+            answer(false, now);
-+            return true;
-+        }
-+        return false;
-+    }
-+    if (answered || shownMs <= 0 || value == 2) return false;
-+    if (k == Key::Cancel) {
-+        if (value == 1) answer(false, now);
-+        return answered;
-+    }
-+    if (k == Key::Confirm) {
-+        if (value == 1) {
-+            allowCode = -1;
-+            if (focus == Focus::Checkbox) {
-+                if (hasCheckbox()) checked = !checked;
-+            } else if (focus == Focus::Deny) {
-+                answer(false, now);
-+            } else if (armed(now)) {
-+                allowCode = code;   // Allow on its release
-+            }
-+            return answered;
-+        }
-+        if (value == 0 && code == allowCode) {
-+            allowCode = -1;
-+            if (focus == Focus::Allow && armed(now)) answer(true, now);
-+            return answered;
-+        }
-+        return false;
-+    }
-+    if (value != 1 || k == Key::None) return false;
-+    allowCode = -1;
-+    if (k == Key::Left && focus == Focus::Allow) focus = Focus::Deny;
-+    else if (k == Key::Right && focus == Focus::Deny) focus = Focus::Allow;
-+    else if (k == Key::Up && focus != Focus::Checkbox && hasCheckbox()) focus = Focus::Checkbox;
-+    else if (k == Key::Down && focus == Focus::Checkbox) focus = Focus::Deny;
-+    return false;
-+}
-+
-+bool Dialog::touchDown(Target t, int64_t now) {
-+    if (answered) return false;
-+    touchTarget = armed(now) ? t : Target::None;   // a press before arming never counts
-+    return false;
-+}
-+
-+bool Dialog::touchUp(Target t, int64_t now) {
-+    const Target was = touchTarget;
-+    touchTarget = Target::None;
-+    if (answered || was == Target::None || t != was || !armed(now)) return false;
-+    allowCode = -1;
-+    if (t == Target::Checkbox) {
-+        if (hasCheckbox()) {
-+            checked = !checked;
-+            focus = Focus::Checkbox;
-+        }
-+    } else {
-+        focus = t == Target::Allow ? Focus::Allow : Focus::Deny;
-+        answer(t == Target::Allow, now);
-+    }
-+    return answered;
-+}
-+
-+Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& measure) {
-+    const float sc = std::min(screenW / 640.0f, screenH / 480.0f);
-+    const float panelW = std::min(screenW * 0.92f, 560.0f * sc);
-+    const float maxH = std::min(screenH * 0.80f, 420.0f * sc);
-+    Layout best;
-+    for (float f = 1.0f;; f -= 0.05f) {
-+        if (f < kMinScale) f = kMinScale;
-+        const bool last = f <= kMinScale + 0.001f;
-+        const float pad = 16.0f * sc * f, gap = 10.0f * sc * f;
-+        const float titleEm = 24.0f * sc * f, bodyEm = 18.0f * sc * f, btnEm = 19.0f * sc * f,
-+                    footEm = 14.0f * sc * f;
-+        const float innerW = panelW - 2.0f * pad;
-+        auto at = [&](float em) { return textwrap::Measure([&measure, em](const std::string& s) { return measure(s, em); }); };
-+        Layout L;
-+        L.scale = f;
-+        L.buttonEm = btnEm;
-+        bool fits = true;
-+        float y = 0.0f;
-+        std::vector<Line> lines;
-+        auto add = [&](const std::string& text, float em, int role, bool centre) {
-+            Line ln;
-+            ln.text = text;
-+            ln.em = em;
-+            ln.w = measure(text, em);
-+            ln.role = role;
-+            ln.y = y;
-+            ln.x = centre ? (innerW - ln.w) * 0.5f : 0.0f;
-+            lines.push_back(ln);
-+        };
-+        // The title: at most 2 lines.
-+        std::vector<std::string> tl = textwrap::wrap(t.title, innerW, at(titleEm));
-+        if (tl.size() > 2) {
-+            fits = false;
-+            tl = textwrap::clip(tl, 2, innerW, at(titleEm));
-+        }
-+        for (const auto& s : tl) { add(s, titleEm, kTitle, true); y += titleEm * 1.25f; }
-+        y += gap;
-+        // The rows: Nano's own wrap, an untrusted value is one line cut with "...".
-+        for (const auto& row : t.rows) {
-+            std::vector<std::string> rl = textwrap::wrap(row.first, innerW, at(bodyEm));
-+            if (row.second && rl.size() > 1) rl = textwrap::clip(rl, 1, innerW, at(bodyEm));
-+            for (const auto& s : rl) {
-+                add(s, bodyEm, row.second ? kValue : kLabel, false);
-+                if (!row.second && measure(s, bodyEm) > innerW + 0.5f) fits = false;
-+                y += bodyEm * 1.25f;
-+            }
-+        }
-+        y += gap;
-+        // A level bar (the brightness bar), the width of the panel.
-+        if (t.bar >= 0.0f) {
-+            L.bar = {0.0f, y, innerW, bodyEm * 0.9f};
-+            y += bodyEm * 0.9f + gap;
-+        }
-+        // The box and its label: at most 2 lines beside the box.
-+        const float box = bodyEm * 1.1f;
-+        if (!t.check.empty()) {
-+            const float labelW = innerW - box - gap;
-+            std::vector<std::string> cl = textwrap::wrap(t.check, labelW, at(bodyEm));
-+            if (cl.size() > 2) {
-+                fits = false;
-+                cl = textwrap::clip(cl, 2, labelW, at(bodyEm));
-+            }
-+            const float rowH = std::max(box, (float)cl.size() * bodyEm * 1.25f);
-+            L.checkRow = {0.0f, y, innerW, rowH};
-+            L.box = {0.0f, y + (rowH - box) * 0.5f, box, box};
-+            float ly = y + (rowH - (float)cl.size() * bodyEm * 1.25f) * 0.5f;
-+            for (const auto& s : cl) {
-+                Line ln;
-+                ln.text = s;
-+                ln.em = bodyEm;
-+                ln.w = measure(s, bodyEm);
-+                ln.role = kCheck;
-+                ln.x = box + gap;
-+                ln.y = ly + bodyEm * 0.1f;
-+                lines.push_back(ln);
-+                ly += bodyEm * 1.25f;
-+            }
-+            y += rowH + gap;
-+        }
-+        // The buttons, side by side; one alone (no allow text) in the middle.
-+        const float bh = btnEm * 1.9f;
-+        const float bw = std::max(measure(t.deny, btnEm), measure(t.allow, btnEm)) + 2.0f * pad * 1.5f;
-+        if (t.allow.empty()) {
-+            if (bw > innerW) fits = false;
-+            const float bwUsed = std::min(bw, innerW);
-+            L.deny = {(innerW - bwUsed) * 0.5f, y, bwUsed, bh};
-+            L.allow = {0.0f, y, 0.0f, 0.0f};
-+        } else {
-+            if (2.0f * bw + gap > innerW) fits = false;
-+            const float bwUsed = std::min(bw, (innerW - gap) * 0.5f);
-+            const float bx = (innerW - (2.0f * bwUsed + gap)) * 0.5f;
-+            L.deny = {bx, y, bwUsed, bh};
-+            L.allow = {bx + bwUsed + gap, y, bwUsed, bh};
-+        }
-+        y += bh + gap * 0.6f;
-+        if (!t.footer.empty()) {
-+            add(t.footer, footEm, kFooter, true);
-+            y += footEm * 1.3f;
-+        }
-+        const float panelH = y + 2.0f * pad;
-+        if (panelH > maxH) fits = false;
-+        if (fits || last) {
-+            // Into screen coordinates, centred.
-+            const float px = (screenW - panelW) * 0.5f, py = (screenH - std::min(panelH, screenH)) * 0.5f;
-+            L.panel = {px, py, panelW, panelH};
-+            const float ox = px + pad, oy = py + pad;
-+            for (auto& ln : lines) { ln.x += ox; ln.y += oy; }
-+            for (Rect* r : {&L.box, &L.deny, &L.allow, &L.checkRow, &L.bar}) { r->x += ox; r->y += oy; }
-+            L.lines = std::move(lines);
-+            L.fits = fits;
-+            return L;
-+        }
-+    }
-+}
-+
-+BannerLayout bannerLayout(const std::string& text, float screenW, float screenH, const MeasureAt& measure) {
-+    const float sc = std::min(screenW / 640.0f, screenH / 480.0f);
-+    const float em = 18.0f * sc, pad = 12.0f * sc, margin = 24.0f * sc, lineH = em * 1.25f;
-+    const float maxW = std::min(screenW * 0.9f, 600.0f * sc);
-+    const float innerMax = maxW - 2.0f * pad;
-+    const textwrap::Measure at = [&measure, em](const std::string& s) { return measure(s, em); };
-+    std::vector<std::string> ls = textwrap::wrap(text, innerMax, at);
-+    BannerLayout B;
-+    B.fits = !ls.empty() && ls.size() <= (size_t)kBannerLines;
-+    if (ls.size() > (size_t)kBannerLines) ls = textwrap::clip(ls, kBannerLines, innerMax, at);
-+    float w = 0.0f;
-+    for (const auto& s : ls) w = std::max(w, measure(s, em));
-+    if (w > innerMax + 0.5f) B.fits = false;
-+    const float boxW = std::min(maxW, w + 2.0f * pad);
-+    const float boxH = (float)ls.size() * lineH + 2.0f * pad;
-+    B.box = {(screenW - boxW) * 0.5f, screenH - margin - boxH, boxW, boxH};
-+    float y = B.box.y + pad;
-+    for (const auto& s : ls) {
-+        Line ln;
-+        ln.text = s;
-+        ln.em = em;
-+        ln.w = measure(s, em);
-+        ln.role = kLabel;
-+        ln.x = B.box.x + (boxW - ln.w) * 0.5f;
-+        ln.y = y + (lineH - em) * 0.5f;
-+        B.lines.push_back(ln);
-+        y += lineH;
-+    }
-+    return B;
-+}
-+
-+}  // namespace nanoprompt
 +}  // namespace android
