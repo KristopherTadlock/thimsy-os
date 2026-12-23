@@ -131,14 +131,6 @@ static void usage(void) {
           stderr);
 }
 
-static int is_ours(void* p) {
-    int i;
-    for (i = 0; i < GAME_BUFS; i++) {
-        if (p == (void*)&bufs[i]) return 1;
-    }
-    return 0;
-}
-
 static void kmsg_mark(const char* text) {
     int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
@@ -152,7 +144,8 @@ static void on_flip(int fd, unsigned int seq, unsigned int sec, unsigned int use
     uint64_t ts = (uint64_t)sec * 1000000u + usec;
     (void)fd;
     (void)crtc;
-    if (!is_ours(data)) {
+    /* Only the flip in flight is waited for: a second event for it is as foreign as a stranger's. */
+    if (!pending || data != (void*)pending) {
         flips.foreign++;
         return;
     }
@@ -224,7 +217,8 @@ static void pump(int timeout_ms) {
 
 static void wait_idle(void) {
     double until = ovz_now_ms() + 1000;
-    while (pending && !g_stop && ovz_now_ms() < until) pump(50);
+    /* Also after Ctrl-C: the flip in flight then is no error. */
+    while (pending && ovz_now_ms() < until) pump(50);
     if (pending) {
         /* An event that never came: count it and go on. */
         errors++;
@@ -677,13 +671,13 @@ static int parse(int argc, char** argv) {
     return 0;
 }
 
-static void open_input(void) {
+static int open_input(void) {
     unsigned char keys[KEY_MAX / 8 + 1];
     int clk = CLOCK_MONOTONIC, k, held = 0;
     input_fd = open(opt.input, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (input_fd < 0) {
         fprintf(stderr, "ovz-game: %s: %s\n", opt.input, strerror(errno));
-        return;
+        return -1;
     }
     /* Key times on the DRM events' clock, so S2's latency is one subtraction. */
     if (ioctl(input_fd, EVIOCSCLOCKID, &clk) != 0) {
@@ -691,15 +685,18 @@ static void open_input(void) {
         opt.flash = 0;
     }
     memset(keys, 0, sizeof(keys));
-    if (ioctl(input_fd, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
-        for (k = 0; k < KEY_MAX; k++) {
-            if (keys[k / 8] & (1u << (k % 8))) {
-                printf("held at start: key %d (S6 / Q4: none should be)\n", k);
-                held++;
-            }
+    if (ioctl(input_fd, EVIOCGKEY(sizeof(keys)), keys) < 0) {
+        fprintf(stderr, "ovz-game: %s: the held keys cannot be read: %s\n", opt.input, strerror(errno));
+        return -1;
+    }
+    for (k = 0; k < KEY_MAX; k++) {
+        if (keys[k / 8] & (1u << (k % 8))) {
+            printf("held at start: key %d (S6 / Q4: none should be)\n", k);
+            held++;
         }
     }
     printf("keys held at start: %d\n", held);
+    return 0;
 }
 
 static int setup_menu(void) {
@@ -872,7 +869,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (setup_menu() != 0) return 1;
-    if (opt.input) open_input();
+    if (opt.input && open_input() != 0) return 1;
     ovz_flips_init(&flips, period_ms, interval_buf, SAMPLES);
     ovz_stats_init(&latency, latency_buf, LATENCIES);
     start_ms = ovz_now_ms();
@@ -950,6 +947,11 @@ int main(int argc, char** argv) {
             if (after_freeze_pending) {
                 after_freeze = rc == -EBUSY ? "EBUSY" : "failed";
                 after_freeze_pending = 0;
+            }
+            if (b == flash_buf) {
+                /* refused: the press is answered by the next frame, white too */
+                flash_buf = NULL;
+                flash_next = 1;
             }
             if (opt.gl && b->bo) {
                 gbm_surface_release_buffer(E.surf, b->bo);
