@@ -22,6 +22,7 @@
     "lib:zlib:zlib.h",
     "nano:LibretroRunner.h",
     "nano:NanoAtomicFile.h",
+    "nano:NanoPreviewRules.h",
     "nano:NanoRaConfig.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -30,6 +31,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoPreviewRules.h",
     "nano:NanoSlots.h",
     "nano:libretro.h"
    ]
@@ -719,6 +721,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoPadTransform.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPreviewRules.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSlots.h",
@@ -6599,6 +6602,12 @@
     "nano:NanoPowerHold.h"
    ]
   },
+  "test/unit/NanoPreviewRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPreviewRules.h"
+   ]
+  },
   "test/unit/NanoPrompt_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10625,6 +10634,12 @@
    "needs": {}
   },
   "test/unit/NanoPowerHold_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPreviewRules_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

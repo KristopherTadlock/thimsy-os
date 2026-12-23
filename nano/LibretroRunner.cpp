@@ -10,11 +10,11 @@
 
 #include "LibretroRunner.h"
 #include "NanoAtomicFile.h"
+#include "NanoPreviewRules.h"
 
 #include "NanoRaConfig.h"   // raRawPath: RetroArch's config as root reads it, without FUSE
 
 #include <dlfcn.h>
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -240,8 +240,15 @@ bool LibretroRunner::init(const std::string& corePath,
             ALOGI("LibretroRunner: %zu core option(s) from the game's options file", mOptions.size());
     }
 
+    if (!nanopreview::coreTakesFile(romPath, sysInfo.valid_extensions, sysInfo.block_extract)) {
+        ALOGW("LibretroRunner: the core needs the game unpacked: %s", romPath.c_str());
+        shutdown();
+        return false;
+    }
+
     // Initialize core
     retro_init();
+    mCoreInited = true;
 
     if (retro_get_system_info) {
         ALOGI("LibretroRunner: core=%s version=%s fullpath=%d",
@@ -249,35 +256,10 @@ bool LibretroRunner::init(const std::string& corePath,
               sysInfo.need_fullpath);
     }
 
-    // Load ROM — for fullpath cores with zips, look for pre-extracted file
+    // The caller has already chosen the unpacked game over its zip.
     struct retro_game_info gameInfo = {};
     std::vector<uint8_t> romData;
-    std::string effectivePath = romPath;
-    if (sysInfo.need_fullpath && romPath.size() > 4 &&
-        romPath.substr(romPath.size() - 4) == ".zip") {
-        // Core wants a file path but got a zip — look for extracted ROM
-        // (nano_cache.sh extracts zips during populate)
-        std::string cacheDir = romPath.substr(0, romPath.rfind('/'));
-        DIR* d = opendir(cacheDir.c_str());
-        if (d) {
-            struct dirent* e;
-            while ((e = readdir(d)) != nullptr) {
-                std::string name(e->d_name);
-                if (name == "." || name == ".." || name.find(".zip") != std::string::npos ||
-                    name.find(".srm") != std::string::npos ||
-                    name.find(".state") != std::string::npos ||
-                    name.find(".sav") != std::string::npos ||
-                    name.find(".png") != std::string::npos)
-                    continue;
-                // Found a non-zip ROM file
-                effectivePath = cacheDir + "/" + name;
-                ALOGI("LibretroRunner: using extracted ROM %s", effectivePath.c_str());
-                break;
-            }
-            closedir(d);
-        }
-    }
-    gameInfo.path = effectivePath.c_str();
+    gameInfo.path = romPath.c_str();
     if (!sysInfo.need_fullpath) {
         romData = readFile(romPath);
         if (romData.empty()) {
@@ -294,6 +276,7 @@ bool LibretroRunner::init(const std::string& corePath,
         shutdown();
         return false;
     }
+    mGameLoaded = true;
 
     // Controller port device types (section 15.2), as RetroArch sets them after loading the game
     // and before it loads a state: from RetroArch's own remap chain for this core, whose folders
@@ -317,15 +300,16 @@ bool LibretroRunner::init(const std::string& corePath,
     }
 
     // Load SRAM if available
+    mSramRestored = {!saveRamPath.empty(), false};
+    mStateRestored = {!saveStatePath.empty(), false};
     if (!saveRamPath.empty() && retro_get_memory_data && retro_get_memory_size) {
         void* sramPtr = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
         size_t sramSize = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
         if (sramPtr && sramSize > 0) {
             auto sramData = readFile(saveRamPath);
-            if (sramData.size() == sramSize) {
-                memcpy(sramPtr, sramData.data(), sramSize);
-                ALOGI("LibretroRunner: loaded SRAM (%zu bytes)", sramSize);
-            }
+            mSramRestored.loaded = nanopreview::loadSram(sramPtr, sramSize, sramData);
+            ALOGI("LibretroRunner: SRAM file=%zu core=%zu, %s", sramData.size(), sramSize,
+                  mSramRestored.loaded ? "loaded" : "not all of it loaded");
         }
     }
 
@@ -373,6 +357,7 @@ bool LibretroRunner::init(const std::string& corePath,
                           stateData.size(), expectedSize);
             }
 
+            mStateRestored.loaded = restored;
             if (restored) {
                 ALOGI("LibretroRunner: restored save state (%zu bytes)",
                       stateData.size());
@@ -396,8 +381,10 @@ bool LibretroRunner::init(const std::string& corePath,
 
 void LibretroRunner::shutdown() {
     if (mCoreHandle) {
-        if (retro_unload_game) retro_unload_game();
-        if (retro_deinit) retro_deinit();
+        // As RetroArch does: a core that refused the game, or was never started, may not expect these.
+        if (mGameLoaded && retro_unload_game) retro_unload_game();
+        if (mCoreInited && retro_deinit) retro_deinit();
+        mGameLoaded = mCoreInited = false;
         dlclose(mCoreHandle);
         mCoreHandle = nullptr;
     }
@@ -462,6 +449,8 @@ void LibretroRunner::uploadFrame(const void* data, unsigned width,
     if (!data || !width || !height) return;
 
     glBindTexture(GL_TEXTURE_2D, mFrameTex);
+    // Rows have no gap: with GL's 4, an odd width in 16 bits would be drawn slanted and read past its end.
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
     GLenum format = GL_RGB;
     GLenum type = GL_UNSIGNED_SHORT_5_6_5;
@@ -472,6 +461,10 @@ void LibretroRunner::uploadFrame(const void* data, unsigned width,
     } else if (mPixelFormat == RETRO_PIXEL_FORMAT_0RGB1555) {
         format = GL_RGBA;
         type = GL_UNSIGNED_SHORT_5_5_5_1;
+        // GL ES has no 1555 with libretro's bit order: such a picture is moved over by one bit.
+        nanopreview::from0rgb1555(data, width, height, pitch, &mPicture5551);
+        data = mPicture5551.data();
+        pitch = (size_t)width * 2;
     }
 
     // Handle pitch != width * bpp by uploading row-by-row
@@ -489,6 +482,7 @@ void LibretroRunner::uploadFrame(const void* data, unsigned width,
         glTexImage2D(GL_TEXTURE_2D, 0, format, width, height,
                      0, format, type, buf.data());
     }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
     mFrameWidth = width;
     mFrameHeight = height;
@@ -654,6 +648,10 @@ bool LibretroRunner::renderOnly(int screenWidth, int screenHeight,
 // ---- Save state / SRAM ----
 
 bool LibretroRunner::saveState(const std::string& path) {
+    if (!nanopreview::mayWrite(mStateRestored, mSramRestored).state) {
+        ALOGW("LibretroRunner: the preview did not go on from the player's save: the state stays as it was");
+        return false;
+    }
     if (!retro_serialize_size || !retro_serialize) return false;
     size_t size = retro_serialize_size();
     if (size == 0) return false;
@@ -663,6 +661,10 @@ bool LibretroRunner::saveState(const std::string& path) {
 }
 
 bool LibretroRunner::saveSRAM(const std::string& path) {
+    if (!nanopreview::mayWrite(mStateRestored, mSramRestored).sram) {
+        ALOGW("LibretroRunner: the preview did not go on from the player's save: the SRAM stays as it was");
+        return false;
+    }
     if (!retro_get_memory_data || !retro_get_memory_size) return false;
     void* data = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
     size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);

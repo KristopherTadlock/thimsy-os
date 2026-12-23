@@ -11,12 +11,14 @@
 
 #include <map>
 #include <string>
+#include <vector>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
 // libretro API types (stable C ABI)
 #include "libretro.h"
 
+#include "NanoPreviewRules.h"   // what the preview may load and write back (host-tested)
 #include "NanoSlots.h"   // RunnerInput: the 8 ports' state (host-tested)
 
 class LibretroRunner {
@@ -46,7 +48,8 @@ public:
     bool renderOnly(int screenWidth, int screenHeight,
                     float saturation = 1.0f, float gradient = 0.0f);
 
-    // Save state to file (for handoff to RetroArch)
+    // Save state to file (for handoff to RetroArch). Neither this nor saveSRAM writes when the player's
+    // own state or save was there and the core did not take it (nanopreview::mayWrite).
     bool saveState(const std::string& path);
 
     // Save SRAM to file
@@ -116,6 +119,9 @@ private:
     // Core handle
     void* mCoreHandle = nullptr;
     bool mInitialized = false;
+    bool mCoreInited = false;   // retro_init ran
+    bool mGameLoaded = false;   // retro_load_game took the game
+    nanopreview::Restored mStateRestored, mSramRestored;
 
     // libretro function pointers
     void (*retro_init)() = nullptr;
@@ -154,6 +160,7 @@ private:
     unsigned mFrameHeight = 0;
     bool mFrameDirty = false;
     int mPixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
+    std::vector<uint16_t> mPicture5551;   // a 0RGB1555 picture as GL takes it
 
     // Audio state (null driver — no output)
     double mSampleRate = 44100.0;
