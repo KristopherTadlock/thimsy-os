@@ -3299,10 +3299,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..279ef817522
+index 00000000000..29d2120394b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,1286 @@
+@@ -0,0 +1,1328 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -3787,7 +3787,9 @@ index 00000000000..279ef817522
 +    EXPECT_EQ(Phys::West, c.toggle);
 +    GamepadState swap;
 +    swap.running = swap.swap = true;
-+    EXPECT_EQ(Phys::East, navConfigFor(padModel(s, swap)).back);
++    // With gammapad running and ABXY Swap on, the bottom button still sends BTN_EAST to Nano (the swap
++    // reaches the game's pad only: NanoButtonMap_test's southEvdev(cube(true, true))).
++    EXPECT_EQ(Phys::South, navConfigFor(padModel(s, swap)).back);
 +    NavInput in(c);
 +    EXPECT_EQ(NavAction::kClose, in.button(Phys::South, true, 0));
 +    EXPECT_EQ(NavAction::kClose, in.button(Phys::Start, true, 0));
@@ -4131,6 +4133,46 @@ index 00000000000..279ef817522
 +            EXPECT_TRUE(render(s, assets(), L, 0, &px));
 +        }
 +    }
++}
++
++// The answer the box is on shows in every look: its button in the accent colour, the other not (the DSi
++// and Minima looks draw their chips in the accent too, and both answers were drawn as chips).
++TEST(ButtonMapLabelsLayout, ConfirmAnswerShows) {
++    Scene s = labelledScene(true);
++    s.editing = s.confirm = true;
++    s.selRow = 0;
++    for (const Palette& pal : {paletteXmb(), paletteDsi(), paletteMinima()}) {
++        s.pal = pal;
++        for (bool yes : {false, true}) {
++            s.confirmYes = yes;
++            Layout L;
++            ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
++            std::vector<uint8_t> px;
++            ASSERT_TRUE(render(s, assets(), L, 0, &px));
++            // Beside the word, inside the button's round end.
++            auto isAccent = [&](const Rect& b) {
++                const uint8_t* p = &px[((size_t)(b.y + b.h / 2) * L.w + b.x + b.h / 2) * 4];
++                return p[0] == pal.accent.r && p[1] == pal.accent.g && p[2] == pal.accent.b;
++            };
++            EXPECT_EQ(yes, isAccent(L.yesBox));
++            EXPECT_EQ(!yes, isAccent(L.noBox));
++        }
++    }
++}
++
++// A name cut in the middle of a character is drawn, not thrown on; the fallback fonts are enough.
++TEST(ButtonMapLabelsLayout, CutCharacterAndFallbackFontAlone) {
++    Scene s = labelledScene(true);
++    ASSERT_FALSE(s.rows.empty());
++    s.rows[0].console = std::string(200, 'w') + "\xE3\x81";
++    Layout L;
++    EXPECT_TRUE(layout(s, assets(), 640, 480, &L));
++    Assets a = assets();
++    a.fallbackFonts = {a.fontPath};
++    a.fontPath = "/nonexistent.ttf";
++    EXPECT_TRUE(layout(s, a, 640, 480, &L));
++    a.fallbackFonts.clear();
++    EXPECT_FALSE(layout(s, a, 640, 480, &L));
 +}
 +
 +// Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded
@@ -30107,10 +30149,10 @@ index 00000000000..5c129eb8c1e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
 new file mode 100644
-index 00000000000..a86a48152ce
+index 00000000000..2faffd02744
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,481 @@
 +// Per-game Button Map labels (wiibmap53, NanoButtonLabels.h): each game's key, a label's cleaning, the
 +// labels file (read, edit, the damaged and newer files left alone, atomic 0600 writes), the order of
 +// the user's and Thimsy's labels, and where the file is.
@@ -30426,6 +30468,20 @@ index 00000000000..a86a48152ce
 +    writeFile(path, "{\"items\":[],\"pad\":\"" + std::string(L::kMaxFileBytes, 'x') + "\"}");
 +    EXPECT_EQ(L::Status::kDamaged, L::readLabels(path, "arcade:sf2", &m));
 +    EXPECT_EQ(L::Status::kDamaged, L::writeEdit(path, e));
++    // A save that would take the file past the bound is refused, the file as it was: it could not be read
++    // again, and every label in it would be gone from the map.
++    const std::string head = "{\"items\":[],\"pad\":\"", tail = "\"}";
++    const std::string full = head + std::string(L::kMaxFileBytes - head.size() - tail.size(), 'x') + tail;
++    writeFile(path, full);
++    EXPECT_EQ(L::Status::kOk, L::readLabels(path, "arcade:sf2", &m));
++    EXPECT_EQ(L::Status::kIoError, L::writeEdit(path, e));
++    EXPECT_EQ(full, slurp(path));
++    EXPECT_NE(0, access((path + ".tmp").c_str(), F_OK));
++    // More values than a file of that size can hold as Nano writes it: not built in memory.
++    std::string many = "{\"items\":[0";
++    for (size_t i = 0; i < L::kMaxFileValues; i++) many += ",0";
++    writeFile(path, many + "]}");
++    EXPECT_EQ(L::Status::kDamaged, L::readLabels(path, "arcade:sf2", &m));
 +    // The texts a failed save shows.
 +    EXPECT_EQ(std::string("Your labels file could not be read; nothing was changed"), L::statusText(L::Status::kDamaged));
 +    EXPECT_EQ(std::string("Labels file is from a newer Thimsy; not changed"), L::statusText(L::Status::kNewer));
@@ -32052,6 +32108,122 @@ index 00000000000..8a639a37f10
 +            || r.keys.find("Hold") != std::string::npos)
 +            EXPECT_NE(r.keys, k) << r.keys;
 +    }
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp
+new file mode 100644
+index 00000000000..d0a6c90a941
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp
+@@ -0,0 +1,110 @@
++// The Button Map's held direction (NanoButtonMapNav.h, NavInput): a D-pad direction or the left stick
++// repeats while it is held, and drop() ends the hold where what it moves changes under it: the edit mode's
++// Reset all box and its keyboard, a pad that went (NanoMenu::bmapEditCommand, bmapInputLost). The repeat
++// itself, the dead zone and the pages are the layout tests' (test/buttonmap/NanoButtonMapLayout_test.cpp).
++
++#include <gtest/gtest.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoButtonLabelEdit.h"
++#include "NanoButtonMapNav.h"
++
++using android::bmap::Nav;
++using android::bmap::NavAction;
++using android::bmap::NavInput;
++using android::bmap::NavModel;
++using android::bmap::Phys;
++using android::bmap::labels::Editor;
++
++namespace {
++
++// The repeats of a held direction from one time to another, given to the editor as bmapTick does.
++int repeats(NavInput* in, Editor* e, int64_t from, int64_t to) {
++    int n = 0;
++    for (int64_t t = from; t <= to; t += 10) {
++        const NavAction a = in->tick(t);
++        if (a == NavAction::kNone) continue;
++        EXPECT_EQ(NavAction::kLineDown, a);
++        e->key(Editor::Key::Down);
++        n++;
++    }
++    return n;
++}
++
++const std::vector<std::string> kRows = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-l", "btn-r", "btn-select", "btn-start"};
++
++}  // namespace
++
++// Down still held as the box opens: the box stays on No, and OK resets nothing.
++TEST(ButtonMapNavDrop, TheResetBoxStaysOnNo) {
++    Editor e;
++    e.open(kRows);
++    NavInput in;
++    EXPECT_EQ(NavAction::kLineDown, in.button(Phys::DDown, true, 0));
++    EXPECT_TRUE(in.holding());
++    EXPECT_EQ(2, repeats(&in, &e, 0, 440));   // at 350 and 440
++    EXPECT_EQ(2, e.row());
++    e.key(Editor::Key::Select);
++    ASSERT_TRUE(e.confirmOpen());
++    in.drop();
++    EXPECT_FALSE(in.holding());
++    EXPECT_EQ(0, repeats(&in, &e, 450, 3000));
++    EXPECT_FALSE(e.confirmOnYes());
++    EXPECT_NE(Editor::Cmd::kResetAll, e.key(Editor::Key::Ok));
++    // Let go and pressed again: as any press.
++    in.button(Phys::DDown, false, 3010);
++    EXPECT_EQ(NavAction::kLineDown, in.button(Phys::DDown, true, 3020));
++    EXPECT_EQ(NavAction::kLineDown, in.tick(3370));
++}
++
++// The stick sends an event for every small move: held through the drop it is not a new push.
++TEST(ButtonMapNavDrop, AHeldStickWaitsUntilItComesBack) {
++    NavInput in;
++    EXPECT_EQ(NavAction::kLineDown, in.stick(0.0f, 0.9f, 0));
++    EXPECT_TRUE(in.holding());
++    in.drop();
++    EXPECT_FALSE(in.holding());
++    EXPECT_EQ(NavAction::kNone, in.stick(0.0f, 0.95f, 10));
++    EXPECT_EQ(NavAction::kNone, in.stick(0.9f, 0.1f, 20));   // turned, never let go
++    EXPECT_EQ(NavAction::kNone, in.tick(2000));
++    EXPECT_EQ(NavAction::kNone, in.stick(0.0f, 0.4f, 2010));   // not back yet
++    EXPECT_EQ(NavAction::kNone, in.stick(0.0f, 0.1f, 2020));
++    EXPECT_EQ(NavAction::kLineDown, in.stick(0.0f, 0.9f, 2030));
++    EXPECT_EQ(NavAction::kLineDown, in.tick(2380));
++}
++
++// Dropped with the stick at rest: its next push acts at once.
++TEST(ButtonMapNavDrop, AStickAtRestDoesNotWait) {
++    NavInput in;
++    EXPECT_EQ(NavAction::kNone, in.stick(0.0f, 0.1f, 0));
++    in.drop();
++    EXPECT_EQ(NavAction::kLineUp, in.stick(0.0f, -0.8f, 10));
++    EXPECT_TRUE(in.holding());
++    EXPECT_EQ(NavAction::kNone, in.stick(0.0f, 0.0f, 20));
++    EXPECT_FALSE(in.holding());
++}
++
++// An item taller than the body (a long label on many lines) can be read to its end, wherever it is; without
++// one, the last page still starts at an item.
++TEST(ButtonMapNavTall, ALastItemTallerThanTheBody) {
++    NavModel m;
++    m.itemY = {0, 30, 60};
++    m.itemH = {30, 30, 250};
++    m.sections = {0};
++    m.viewH = 100;
++    Nav nav;
++    nav.setModel(m);
++    EXPECT_EQ(210.0f, nav.maxScroll());   // 60 + 250 - 100
++    nav.scrollTo(1000);
++    EXPECT_EQ(210.0f, nav.scroll());
++    EXPECT_FALSE(nav.canDown());
++    m.itemH = {30, 30, 30};
++    nav.setModel(m);
++    EXPECT_EQ(0.0f, nav.maxScroll());
++    m.itemY = {0, 60, 120};
++    m.itemH = {60, 60, 60};
++    nav.setModel(m);
++    EXPECT_EQ(120.0f, nav.maxScroll());   // two pages of one item each after the first
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644

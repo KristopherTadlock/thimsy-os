@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..bcf9dac06d9 100644
+index 0f747c9a45c..fa7fb921bab 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -465,7 +465,7 @@ index 0f747c9a45c..bcf9dac06d9 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -567,11 +808,435 @@ filegroup {
+@@ -567,11 +808,436 @@ filegroup {
      name: "drastic_nano_shared_srcs",
      srcs: [
          "NanoMenuDrm.cpp",
@@ -539,6 +539,7 @@ index 0f747c9a45c..bcf9dac06d9 100644
 +        "NanoButtonMap.cpp",
 +        "NanoButtonMapReaders.cpp",
 +        "NanoButtonMapArcade.cpp",
++        "NanoButtonMapNav.cpp",
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonLabelEdit.cpp",
 +        "NanoRaConfig.cpp",
@@ -16181,10 +16182,10 @@ index 00000000000..3ceee483af3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
 new file mode 100644
-index 00000000000..73a4e0aae0e
+index 00000000000..4200d2580f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,489 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16464,7 +16465,7 @@ index 00000000000..73a4e0aae0e
 +
 +// The file's root, checked: an object whose "items" (when there) is an array. *version its version.
 +bool parseRoot(const std::string& text, njson::Value* root, int* version) {
-+    if (!njson::parse(text, root) || !root->isObject()) return false;
++    if (!njson::parse(text, root, kMaxFileValues) || !root->isObject()) return false;
 +    const njson::Value* items = root->find("items");
 +    if (items && !items->isArray()) return false;
 +    *version = root->getInt("version", 1);
@@ -16557,12 +16558,13 @@ index 00000000000..73a4e0aae0e
 +    if (e.resetGame) {
 +        labels.obj.clear();
 +    } else if (!e.control.empty()) {
-+        for (const auto& id : e.alsoRemove) {
-+            if (id.empty() || id == e.control) continue;
-+            auto gone = std::find_if(labels.obj.begin(), labels.obj.end(),
-+                                     [&](const std::pair<std::string, njson::Value>& kv) { return kv.first == id; });
-+            if (gone != labels.obj.end()) labels.obj.erase(gone);
-+        }
++        std::set<std::string> gone(e.alsoRemove.begin(), e.alsoRemove.end());
++        gone.erase(e.control);
++        gone.erase(std::string());
++        if (!gone.empty())
++            labels.obj.erase(std::remove_if(labels.obj.begin(), labels.obj.end(),
++                                            [&](const std::pair<std::string, njson::Value>& kv) { return gone.count(kv.first) != 0; }),
++                             labels.obj.end());
 +        auto it = std::find_if(labels.obj.begin(), labels.obj.end(),
 +                               [&](const std::pair<std::string, njson::Value>& kv) { return kv.first == e.control; });
 +        if (label.empty()) {
@@ -16605,6 +16607,7 @@ index 00000000000..73a4e0aae0e
 +    const Status s = applyEdit(text, exists, e, &next);
 +    if (s != Status::kOk) return s;
 +    if (exists ? next == text : next.empty()) return Status::kOk;   // nothing changed: nothing written
++    if (next.size() > kMaxFileBytes) return Status::kIoError;       // it could not be read again
 +    // The card's nano/ folder may not be there yet (a library moved before this file existed).
 +    const std::string dir = path.substr(0, path.find_last_of('/'));
 +    if (!dir.empty() && endsWith(dir, "/nano")) mkdir(dir.c_str(), 0775);
@@ -16654,9 +16657,9 @@ index 00000000000..73a4e0aae0e
 +std::vector<std::string> clearFor(const LabelMap& user, const std::string& control,
 +                                  const std::vector<std::string>& aliases, bool reset) {
 +    std::vector<std::string> out;
++    std::set<std::string> seen;
 +    auto add = [&](const std::string& k) {
-+        if (!k.empty() && k != control && user.count(k) && std::find(out.begin(), out.end(), k) == out.end())
-+            out.push_back(k);
++        if (!k.empty() && k != control && user.count(k) && seen.insert(k).second) out.push_back(k);
 +    };
 +    for (const auto& a : aliases) add(a);
 +    // A folded row: its id is the group of others.
@@ -16674,10 +16677,10 @@ index 00000000000..73a4e0aae0e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
 new file mode 100644
-index 00000000000..7239ad9d222
+index 00000000000..e64492046c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,146 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16722,6 +16725,8 @@ index 00000000000..7239ad9d222
 +
 +constexpr size_t kMaxLabelChars = 24;                  // Unicode characters (owner question Q10)
 +constexpr size_t kMaxFileBytes = 4u << 20;             // the labels file is read whole, at map open
++// The values in it (each about 100 bytes in memory): more than a file Nano wrote of that size can hold.
++constexpr size_t kMaxFileValues = kMaxFileBytes / 16;
 +constexpr const char* kInternalPath = "/data/system/nano_button_labels.json";
 +constexpr const char* kEsdeRel = "nano/button_labels.json";   // under the ES-DE folder (store mode)
 +constexpr const char* kEsdeProp = "persist.gammaos.nano.esde.dir";
@@ -20372,10 +20377,10 @@ index 00000000000..0147ea8d58a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..a33bc2341f9
+index 00000000000..891d7a5823d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1504 @@
+@@ -0,0 +1,1533 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20433,6 +20438,7 @@ index 00000000000..a33bc2341f9
 +    p.body = {0xED, 0xED, 0xED, 255};
 +    p.chip = {52, 130, 214, 255};
 +    p.chipText = {255, 255, 255, 255};
++    p.chipDim = {214, 228, 244, 255};
 +    p.line = {90, 120, 160, 255};
 +    p.radius = 60;
 +    p.accentBar = false;
@@ -20448,6 +20454,7 @@ index 00000000000..a33bc2341f9
 +    p.textDim = {160, 160, 160, 255};
 +    p.chip = {255, 196, 0, 255};
 +    p.chipText = {20, 20, 20, 255};
++    p.chipDim = {90, 70, 10, 255};
 +    p.line = {200, 180, 120, 255};
 +    p.radius = 45;
 +    p.accentBar = false;
@@ -20474,7 +20481,8 @@ index 00000000000..a33bc2341f9
 +    char buf[256];
 +    s.title = r.consoleName;
 +    s.subtitle = r.emulatorName;
-+    if (!r.padName.empty()) s.subtitle += (s.subtitle.empty() ? "" : " \xC2\xB7 ") + r.padName;
++    // The pad's own name for itself, of any length.
++    if (!r.padName.empty()) s.subtitle += (s.subtitle.empty() ? "" : " \xC2\xB7 ") + chipLabel(r.padName, 60);
 +    s.drawing = r.drawing;
 +    switch (r.source) {
 +        case bmap::Source::kConfig:
@@ -20637,11 +20645,15 @@ index 00000000000..a33bc2341f9
 +    std::vector<FT_Face> faces;   // the first, then fallbacks
 +    Font(const std::string& path, const std::vector<std::string>& more) {
 +        if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
++        open(path);   // a theme's font that does not read leaves the others
++        for (const auto& m : more) open(m);
++    }
++    // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
++    void open(const std::string& path) {
 +        FT_Face f = nullptr;
-+        if (FT_New_Face(lib, path.c_str(), 0, &f) == 0) faces.push_back(f);
-+        else return;
-+        for (const auto& m : more)
-+            if (FT_New_Face(lib, m.c_str(), 0, &f) == 0) faces.push_back(f);
++        if (FT_New_Face(lib, path.c_str(), 0, &f) != 0) return;
++        if (FT_IS_SCALABLE(f)) faces.push_back(f);
++        else FT_Done_Face(f);
 +    }
 +    ~Font() {
 +        for (FT_Face f : faces) FT_Done_Face(f);
@@ -20666,7 +20678,7 @@ index 00000000000..a33bc2341f9
 +    const int n = cp < 0x80 ? 1 : cp < 0xE0 ? 2 : cp < 0xF0 ? 3 : 4;
 +    if (n > 1) cp &= (0x7F >> n);
 +    for (int k = 1; k < n && *i + k < t.size(); k++) cp = (cp << 6) | ((unsigned char)t[*i + k] & 0x3F);
-+    *i += n;
++    *i = std::min(*i + n, t.size());   // a sequence the text's end cuts
 +    return cp;
 +}
 +
@@ -20698,12 +20710,12 @@ index 00000000000..a33bc2341f9
 +        prevFace = face;
 +        FT_Vector shift = {pen & 63, 0};
 +        FT_Set_Transform(face, nullptr, &shift);
-+        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0;
++        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) == 0;
 +        const bool drawn = loaded && !measureOnly && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
 +        FT_Set_Transform(face, nullptr, nullptr);
 +        if (!loaded) continue;
 +        const FT_GlyphSlot s = face->glyph;
-+        if (drawn) {
++        if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
 +            Glyph g;
 +            g.x = (int)(pen >> 6) + s->bitmap_left;
 +            g.y = -s->bitmap_top;
@@ -20721,8 +20733,10 @@ index 00000000000..a33bc2341f9
 +
 +int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 +
-+// Greedy word wrap; a word wider than the line is split between characters.
-+std::vector<std::string> wrap(Font& f, const std::string& text, int px, int maxW) {
++// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
++// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
++std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
++    const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
 +    std::vector<std::string> lines;
 +    if (measure(f, text, px) <= maxW || maxW <= 0) { lines.push_back(text); return lines; }
 +    std::string cur;
@@ -21274,7 +21288,7 @@ index 00000000000..a33bc2341f9
 +    Fitted out;
 +    float s = 0;
 +    Placed p{};
-+    for (int round = 0; round < 64; round++) {
++    for (;;) {   // each round takes one chip off, or is the last
 +        float lo = 0.01f, hi = std::min(availW / dr.vb[2], availH / dr.vb[3]);
 +        // To a quarter pixel of the drawing's longer side (more steps move nothing on screen).
 +        const float extent = std::max(dr.vb[2], dr.vb[3]);
@@ -21596,7 +21610,7 @@ index 00000000000..a33bc2341f9
 +    if (portrait) {
 +        const int need = headerH + std::min(contentH, viewMax) + m.pad / 2 + footerH;
 +        ph = std::min(h - 2 * margin, need);
-+        viewH = std::min(contentH, viewMax);
++        viewH = std::max(0, std::min(contentH, viewMax));
 +    }
 +    const int px0 = (w - pw) / 2, py0 = (h - ph) / 2;
 +    L.panel = {px0, py0, pw, ph};
@@ -21744,13 +21758,24 @@ index 00000000000..a33bc2341f9
 +
 +uint32_t abgr(Rgba c) { return (uint32_t)c.a << 24 | (uint32_t)c.b << 16 | (uint32_t)c.g << 8 | c.r; }
 +
++// The text on a fill: dark on a light one (as Nano's own dialogs do on their accent).
++Rgba onFill(Rgba c) {
++    return 299 * c.r + 587 * c.g + 114 * c.b > 128 * 1000 ? Rgba{20, 20, 20, 255} : Rgba{255, 255, 255, 255};
++}
++
++// a with this share of b in it, opaque.
++Rgba mixed(Rgba a, Rgba b, float share) {
++    auto m = [share](uint8_t x, uint8_t y) { return (uint8_t)lroundf(x + ((float)y - (float)x) * share); };
++    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), 255};
++}
++
 +Rgba roleColor(const Scene& sc, const TextBox& t) {
 +    const Palette& p = sc.pal;
 +    Rgba c = p.text;
 +    switch (t.role) {
 +        case Role::kSubtitle: case Role::kHeader: case Role::kFooter: case Role::kPage: c = p.textDim; break;
 +        case Role::kBadge: case Role::kSection: case Role::kKeys: case Role::kLabelUser: c = p.accent; break;
-+        case Role::kChip: c = p.chipText; break;
++        case Role::kChip: return t.dim ? p.chipDim : p.chipText;
 +        default: break;
 +    }
 +    if (t.dim || (sc.greyed && (t.role == Role::kBody || t.role == Role::kKeys))) c = p.textDim;
@@ -21795,8 +21820,9 @@ index 00000000000..a33bc2341f9
 +    std::unique_ptr<NSVGrasterizer, void (*)(NSVGrasterizer*)> rast(nullptr, nsvgDeleteRasterizer);
 +    for (const auto& it : L.items) {
 +        if (it.y + it.h <= scroll || it.y >= scroll + L.body.h) continue;
-+        // At rest only whole items show; while the content moves the body's edge cuts them.
-+        if (!moving && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
++        // At rest only whole items show (one taller than the body never is: the edge cuts it); while the
++        // content moves the body's edge cuts them.
++        if (!moving && it.h <= L.body.h && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
 +        if (it.selected) {   // the edit mode's row: a bar of the accent colour behind it
 +            Rgba bar = sc.pal.accent;
 +            bar.a = 70;
@@ -21866,10 +21892,18 @@ index 00000000000..a33bc2341f9
 +    if (sc.confirm && L.confirmBox.w > 0) {
 +        cv.roundRect(L.confirmBox, rad, sc.pal.accent);
 +        cv.roundRect({L.confirmBox.x + 2, L.confirmBox.y + 2, L.confirmBox.w - 4, L.confirmBox.h - 4}, rad, sc.pal.panel);
-+        Rgba off = sc.pal.chip;
-+        cv.roundRect(sc.confirmYes ? L.noBox : L.yesBox, L.noBox.h / 2, off);
-+        cv.roundRect(sc.confirmYes ? L.yesBox : L.noBox, L.noBox.h / 2, sc.pal.accent);
-+        for (const auto& t : L.confirmTexts) cv.text(f, t, 0, sc.pal.text);
++        // The answer the box is on in the accent colour, the other a shade off the panel: two of the
++        // looks draw their chips in the accent, and the two answers looked alike.
++        const Rgba on = sc.pal.accent, off = mixed(sc.pal.panel, sc.pal.text, 0.18f);
++        cv.roundRect(L.noBox, L.noBox.h / 2, sc.confirmYes ? off : on);
++        cv.roundRect(L.yesBox, L.yesBox.h / 2, sc.confirmYes ? on : off);
++        // The question's lines, then No and Yes (doLayout).
++        const size_t n = L.confirmTexts.size();
++        for (size_t i = 0; i < n; i++) {
++            Rgba c = sc.pal.text;
++            if (i + 2 >= n) c = onFill((i + 1 == n) == sc.confirmYes ? on : off);
++            cv.text(f, L.confirmTexts[i], 0, c);
++        }
 +    }
 +    const float ts = std::max(6.0f, L.smallPx * 0.6f);
 +    const float ax = sc.rtl ? L.body.x + ts : L.body.r() - ts;
@@ -21882,10 +21916,10 @@ index 00000000000..a33bc2341f9
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
 new file mode 100644
-index 00000000000..f6883d6ece8
+index 00000000000..fcc90fd484a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,194 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21931,6 +21965,7 @@ index 00000000000..f6883d6ece8
 +    Rgba body{0x2E, 0x2E, 0x2E, 255};
 +    Rgba chip{44, 52, 66, 255};
 +    Rgba chipText{255, 255, 255, 255};
++    Rgba chipDim{150, 156, 168, 255};  // the text of a chip with nothing on it ("ZL: —")
 +    Rgba line{150, 170, 200, 255};
 +    int radius = 0;                    // corner radius in body-text units x 100 (0 square)
 +    bool accentBar = true;
@@ -22067,7 +22102,7 @@ index 00000000000..f6883d6ece8
 +    bmap::NavModel nav() const;
 +};
 +
-+// The panel at w x h. False when the font cannot be read.
++// The panel at w x h. False when no font can be read, the first or a fallback.
 +bool layout(const Scene& s, const Assets& a, int w, int h, Layout* out);
 +// The frame as RGBA (w x h, straight alpha), the body scrolled by scrollPx. At rest (!moving) an
 +// item the body's edge would cut is left out; while a drag or fling moves the content it is cut.
@@ -22081,10 +22116,10 @@ index 00000000000..f6883d6ece8
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.cpp
 new file mode 100644
-index 00000000000..f095e600fc8
+index 00000000000..7247d5c5a56
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.cpp
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,386 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22137,8 +22172,14 @@ index 00000000000..f095e600fc8
 +}
 +
 +// The last page starts at an item, so the scroll goes that far (with room below on that page)
-+// rather than stopping where the content's end meets the body's.
-+float Nav::maxScroll() const { return pageStarts().back(); }
++// rather than stopping where the content's end meets the body's. A last item taller than the body goes on
++// to its own end.
++float Nav::maxScroll() const {
++    const float last = pageStarts().back();
++    if (mModel.itemY.empty() || mModel.itemH.size() != mModel.itemY.size()) return last;
++    const float end = (float)(mModel.itemY.back() + mModel.itemH.back() - mModel.viewH);
++    return end > last + 0.5f ? end : last;
++}
 +
 +void Nav::clamp() { mScroll = std::clamp(mScroll, 0.0f, maxScroll()); }
 +
@@ -22421,6 +22462,11 @@ index 00000000000..f095e600fc8
 +
 +NavAction NavInput::stick(float x, float y, int64_t ms) {
 +    const float ax = fabsf(x), ay = fabsf(y);
++    mStickOut = std::max(ax, ay) >= mCfg.release;
++    if (mStickWait) {
++        if (mStickOut) return NavAction::kNone;
++        mStickWait = false;
++    }
 +    NavAction want = NavAction::kNone;
 +    const float need = mHeldByStick && mHeld != NavAction::kNone ? mCfg.release : mCfg.deadzone;
 +    if (std::max(ax, ay) >= need) {
@@ -22444,6 +22490,13 @@ index 00000000000..f095e600fc8
 +    return want;
 +}
 +
++void NavInput::drop() {
++    mHeld = NavAction::kNone;
++    mHeldPhys = Phys::kCount;
++    mHeldByStick = false;
++    mStickWait = mStickOut;
++}
++
 +NavAction NavInput::tick(int64_t ms) {
 +    if (mHeld == NavAction::kNone || ms < mNext) return NavAction::kNone;
 +    mNext += mCfg.repeatMs;
@@ -22455,10 +22508,10 @@ index 00000000000..f095e600fc8
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.h
 new file mode 100644
-index 00000000000..c3c6d7b44b2
+index 00000000000..419374c70ba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,159 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22601,12 +22654,18 @@ index 00000000000..c3c6d7b44b2
 +    NavAction button(Phys p, bool down, int64_t ms);
 +    NavAction stick(float x, float y, int64_t ms);   // the left stick, -1..1, +y down
 +    NavAction tick(int64_t ms);                      // a held direction's repeat
++    // What the direction moves changed under it (the Reset all box, the keyboard, its pad gone): a held one
++    // stops, and must be let go before it acts again. Its next press counts as any other.
++    void drop();
++    bool holding() const { return mHeld != NavAction::kNone; }   // tick repeats it
 +private:
 +    void hold(NavAction a, int64_t ms);
 +    NavConfig mCfg;
 +    NavAction mHeld = NavAction::kNone;
 +    Phys mHeldPhys = Phys::kCount;
 +    bool mHeldByStick = false;
++    bool mStickOut = false;        // the stick's last position was past release
++    bool mStickWait = false;       // dropped with the stick out: nothing until it comes back
 +    int64_t mNext = 0;
 +};
 +

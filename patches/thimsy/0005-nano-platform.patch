@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
 new file mode 100644
-index 00000000000..a1f36f0b337
+index 00000000000..49b7fcb485a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,259 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -146,6 +146,8 @@ index 00000000000..a1f36f0b337
 +        FT_Set_Transform(face, nullptr, nullptr);
 +        if (!drawn) continue;
 +        const FT_GlyphSlot s = face->glyph;
++        // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
++        if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
 +        Glyphs::G g;
 +        g.x = (int)(pen >> 6) + s->bitmap_left;
 +        g.y = -s->bitmap_top;
