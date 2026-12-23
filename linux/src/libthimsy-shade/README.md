@@ -23,7 +23,8 @@ checked against a Python reference by `linux/tests/test_global_shaders.py`, whic
 check` also runs `pixel_grid_parity` (the shared detector against Android's C++) and
 `android_crop_test` (Android's `gammaCropScale` against `tests/fixtures/crop_scale_cases.txt`);
 `make check-gl` runs the runner's GL tests and `grid_gl_test` (the pixel grid's passes on llvmpipe
-against `dump_reference.cpp`); `make bench-grid` times build 47's detector against today's, and
+against `dump_reference.cpp`, and the crops and a preset's place on straight, turned and S2 buffers
+against the rule itself); `make bench-grid` times build 47's detector against today's, and
 `make bench-grid-gl` the grid's GPU passes on llvmpipe (build 47's four Pass A rows and two-tap Pass
 B against the raw lines and the tap tables).
 
