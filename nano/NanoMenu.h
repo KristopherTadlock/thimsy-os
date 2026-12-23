@@ -6156,6 +6156,8 @@ private:
     // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
     // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
     static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
+    static bool photoDecodePixels(const std::string& path, int maxDim,   // the whole picture, within maxDim
+                                  int* w, int* h, std::vector<uint8_t>* out);
     GLuint      photoUploadCover(const uint8_t* px, int w, int h);
     void        photoWriteCoverCache(const std::string& file, const uint8_t* px, int w, int h);
     struct MpArtJob    { std::string album; std::string track; bool isTrack = false; int ti = -1;
@@ -6883,6 +6885,9 @@ private:
     // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
     // Resolves the dev override then the bundled set. Used by the grid picker.
     bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
+    // A user's own icon, a PNG or JPEG, in its colours and reduced to an icon's size; and saved as a PNG.
+    static bool decodeUserIcon(const std::string& path, std::vector<uint8_t>* outPx, int* w, int* h);
+    static bool writeUserIcon(const std::string& path, const std::vector<uint8_t>& px, int w, int h);
     GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
     // Draw an icon with the glass shader (device px coords, like drawIconTex).
     // Refraction samples the live wave (ps3bg work texture) behind the icon.

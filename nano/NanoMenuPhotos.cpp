@@ -1217,6 +1217,9 @@ void NanoMenu::photoFreeThumbs() {
 bool NanoMenu::photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out) {
     return photoDecodeCropRGBACpu(path, s, *out);
 }
+bool NanoMenu::photoDecodePixels(const std::string& path, int maxDim, int* w, int* h, std::vector<uint8_t>* out) {
+    return photoDecodeRGBACpu(path, maxDim, w, h, *out);
+}
 GLuint NanoMenu::photoUploadCover(const uint8_t* px, int w, int h) {
     return uploadRGBATex(px, w, h);
 }

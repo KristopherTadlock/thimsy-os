@@ -28,8 +28,11 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoAtomicFile.h"
+#include "NanoImageCap.h"
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
+#include "NanoPhotoRules.h"       // picture sizes, which file is an album's cover
 #include "xmb_icons.h"            // kEmbeddedIcons (console icon PNG bytes)
 
 #include <math.h>
@@ -37,6 +40,9 @@
 #include <stdlib.h>
 #include <dirent.h>
 #include <string.h>
+#include <unistd.h>
+#include <algorithm>
+#include <iterator>
 #include <vector>
 #include <string>
 
@@ -55,6 +61,7 @@
 #include <png.h>
 
 #include <utils/Log.h>
+#include <utils/Timers.h>         // systemTime()
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -196,7 +203,8 @@ static void glassReadFromMem(png_structp p, png_bytep o, png_size_t c) {
 }
 
 // Decode a PNG (file path, or memory if data!=null) to RGBA. monoWhite forces
-// RGB=255 keeping alpha (for the silvery icons). Returns false on failure.
+// RGB=255 keeping alpha (for the silvery icons). Returns false on failure, and for a picture larger than
+// NanoImageCap.h allows (its header alone could ask for gigabytes).
 static bool decodeRGBA(const char* path, const uint8_t* data, int dataSize,
                        int* outW, int* outH, std::vector<uint8_t>* out,
                        bool monoWhite) {
@@ -219,6 +227,11 @@ static bool decodeRGBA(const char* path, const uint8_t* data, int dataSize,
     else    png_set_read_fn(png, &mem, glassReadFromMem);
     png_set_sig_bytes(png, 8);
     png_read_info(png, info);
+    if (!nanoimage::sizeOk(png_get_image_width(png, info), png_get_image_height(png, info))) {
+        png_destroy_read_struct(&png, &info, nullptr);
+        if (fp) fclose(fp);
+        return false;
+    }
     int w = png_get_image_width(png, info);
     int h = png_get_image_height(png, info);
     png_byte ct = png_get_color_type(png, info);
@@ -966,7 +979,7 @@ GLuint NanoMenu::bevelFromRGBA(const uint8_t* px, int w, int h) {
             if (w >= h) { dw = cap; dh = (int)((long)h * cap / w); }
             else        { dh = cap; dw = (int)((long)w * cap / h); }
             if (dw < 4) dw = 4; if (dh < 4) dh = 4;
-            artDownscaleRGBA(px, w, h, dw, dh, capped);
+            nanophoto::resizeRgba(px, w, h, dw, dh, &capped);
             px = capped.data(); w = dw; h = dh;
         }
     }
@@ -1170,7 +1183,8 @@ GLuint NanoMenu::bevelForIconIdx(int iconIdx) {
 //   retroarch:<name>       -> /system/etc/nano_xmb/icons_retroarch/<name>.png (dev override
 //                             /data/system/nano_xmb/icons_retroarch/) mono-white + bevelFromRGBA
 //   core:<name>            -> /data/system/nano_icons/<name>.png
-//   file:/abs/path.png     -> arbitrary user PNG
+//   file:/abs/path.png     -> the user's own picture (PNG or JPEG): its outline as glass, or, when it
+//                             has none (nothing see-through), the picture itself in its colours
 //   empty / unresolved     -> generic cartridge (icon 16)
 void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint* outNmap) {
     if (outTex) *outTex = 0;
@@ -1199,6 +1213,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
 
     // Build the candidate file path(s) for this ref.
     std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false;
+    bool solid = false;   // drawn as it is, without the glass (nmap 0, as an app's icon)
     char path[512];
     if (ref.compare(0, 10, "retroarch:") == 0) {
         std::string name = ref.substr(10);
@@ -1213,8 +1228,11 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
         snprintf(path, sizeof(path), "/data/system/nano_icons/%s.png", name.c_str());
         ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
     } else if (ref.compare(0, 5, "file:") == 0) {
-        std::string p = ref.substr(5);
-        ok = decodeRGBA(p.c_str(), nullptr, 0, &w, &h, &px, true);
+        ok = decodeUserIcon(ref.substr(5), &px, &w, &h);
+        solid = ok && nanophoto::solidRgba(px);
+        if (ok && !solid)
+            for (size_t p = 0; p + 3 < px.size(); p += 4) px[p] = px[p + 1] = px[p + 2] = 255;
+        if (ok) nanophoto::squareRgba(&px, &w, &h);   // icons are drawn square: a wide one is not squeezed
     }
 
     if (!ok || w < 4 || h < 4) {
@@ -1226,7 +1244,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
         return;
     }
     GLuint tex  = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
-    GLuint nmap = bevelFromRGBA(px.data(), w, h);
+    GLuint nmap = solid ? 0 : bevelFromRGBA(px.data(), w, h);
     mPs3IconRefCache[ref] = std::make_pair(tex, nmap);
     if (outTex)  *outTex  = tex;
     if (outNmap) *outNmap = nmap;
@@ -1243,6 +1261,46 @@ bool NanoMenu::decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>
     if (decodeRGBA(path, nullptr, 0, w, h, outPx, true)) return true;
     snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
     return decodeRGBA(path, nullptr, 0, w, h, outPx, true);
+}
+
+// The longest side of a user's own icon: what the RetroArch set has.
+static constexpr int kUserIconPx = 256;
+
+bool NanoMenu::decodeUserIcon(const std::string& path, std::vector<uint8_t>* outPx, int* w, int* h) {
+    int sw = 0, sh = 0;
+    std::vector<uint8_t> png;
+    if (decodeRGBA(path.c_str(), nullptr, 0, &sw, &sh, &png, false)) {
+        nanophoto::fitWithin(sw, sh, kUserIconPx, w, h);
+        nanophoto::resizeRgba(png.data(), sw, sh, *w, *h, outPx);
+    } else if (!photoDecodePixels(path, kUserIconPx, w, h, outPx)) {   // a JPEG, upright as its camera says
+        return false;
+    }
+    return *w >= 4 && *h >= 4;
+}
+
+static void iconPngWrite(png_structp p, png_bytep data, png_size_t n) {
+    ((std::string*)png_get_io_ptr(p))->append((const char*)data, n);
+}
+static void iconPngFlush(png_structp) {}
+
+bool NanoMenu::writeUserIcon(const std::string& path, const std::vector<uint8_t>& px, int w, int h) {
+    if (w <= 0 || h <= 0 || px.size() != (size_t)w * h * 4) return false;
+    // Made before setjmp: libpng's longjmp on an error must not skip a destructor.
+    std::string file;
+    std::vector<png_bytep> rows((size_t)h);
+    for (int y = 0; y < h; y++) rows[(size_t)y] = const_cast<png_bytep>(px.data() + (size_t)y * w * 4);
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    if (!png) return false;
+    png_infop info = png_create_info_struct(png);
+    if (!info || setjmp(png_jmpbuf(png))) { png_destroy_write_struct(&png, &info); return false; }
+    png_set_write_fn(png, &file, iconPngWrite, iconPngFlush);
+    png_set_IHDR(png, info, (png_uint_32)w, (png_uint_32)h, 8, PNG_COLOR_TYPE_RGB_ALPHA, PNG_INTERLACE_NONE,
+                 PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+    png_write_info(png, info);
+    png_write_image(png, rows.data());
+    png_write_end(png, info);
+    png_destroy_write_struct(&png, &info);
+    return atomicfile::writeFile(path, file, 0644);
 }
 
 // ---------------------------------------------------------------------------

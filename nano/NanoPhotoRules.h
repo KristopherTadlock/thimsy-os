@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoJson.h"
@@ -68,6 +69,62 @@ inline void resizeRgba(const uint8_t* src, int sw, int sh, int tw, int th, std::
             for (int c = 0; c < 4; c++) (*out)[((size_t)y * tw + x) * 4 + c] = (uint8_t)((sum[c] + n / 2) / n);
         }
     }
+}
+
+// The size at which a picture's longest side is at most `side`; one that fits keeps its own.
+inline void fitWithin(int w, int h, int side, int* tw, int* th) {
+    const int longest = std::max(w, h);
+    if (longest <= side) { *tw = w; *th = h; return; }
+    *tw = std::max(1, (int)((int64_t)w * side / longest));
+    *th = std::max(1, (int)((int64_t)h * side / longest));
+}
+
+// Whether no pixel of an RGBA picture is see-through: it has no outline, only its own rectangle.
+inline bool solidRgba(const std::vector<uint8_t>& px) {
+    for (size_t i = 3; i < px.size(); i += 4) if (px[i] != 255) return false;
+    return true;
+}
+
+// An RGBA picture in the middle of a see-through square of its longer side.
+inline void squareRgba(std::vector<uint8_t>* px, int* w, int* h) {
+    const int side = std::max(*w, *h);
+    if (*w == *h) return;
+    std::vector<uint8_t> out((size_t)side * side * 4, 0);
+    const int x0 = (side - *w) / 2, y0 = (side - *h) / 2;
+    for (int y = 0; y < *h; y++)
+        std::copy_n(px->data() + (size_t)y * *w * 4, (size_t)*w * 4,
+                    out.data() + ((size_t)(y + y0) * side + x0) * 4);
+    px->swap(out);
+    *w = *h = side;
+}
+
+// The pictures of a track's folder (the names in it) that can be its cover, best first: named after the
+// track (trackFirst: Now Playing), after the folder, then the usual names. Letters' case does not count.
+inline std::vector<std::string> coverFiles(const std::string& track, bool trackFirst,
+                                           const std::vector<std::string>& names) {
+    auto lower = [](std::string s) {
+        for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 32;
+        return s;
+    };
+    auto stemOf = [](const std::string& s) { return s.substr(0, s.rfind('.')); };   // all of it without one
+    const size_t slash = track.rfind('/');
+    if (slash == std::string::npos) return {};
+    const std::string dir = track.substr(0, slash);
+    std::vector<std::string> stems;
+    if (trackFirst) stems.push_back(lower(stemOf(track.substr(slash + 1))));
+    stems.push_back(lower(dir.substr(dir.rfind('/') + 1)));
+    for (const char* s : {"cover", "folder", "front", "album", "albumart", "thumb"}) stems.push_back(s);
+    std::vector<std::pair<size_t, std::string>> found;
+    for (const auto& name : names) {
+        const std::string l = lower(name), stem = stemOf(l), ext = l.substr(stem.size());
+        if (ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".bmp" && ext != ".webp") continue;
+        const auto at = std::find(stems.begin(), stems.end(), stem);
+        if (at != stems.end()) found.emplace_back((size_t)(at - stems.begin()), name);
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<std::string> out;
+    for (auto& f : found) out.push_back(std::move(f.second));
+    return out;
 }
 
 // A file's time in nanoseconds as JSON: text, since a JSON number holds only about 16 digits. A

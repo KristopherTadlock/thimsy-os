@@ -91,6 +91,66 @@ TEST(NanoPhotoRules, TheChosenRowStaysInView) {
     EXPECT_EQ(nanophoto::firstRow(20, 8, 19), 12);
 }
 
+TEST(NanoPhotoRules, AHugeSourceIsReadInsideItsBounds) {
+    // 9,000,000 x 1 to 256 x 1: x * sw passes 2^31 from x = 239 on.
+    std::vector<uint8_t> px(9000000u * 4, 255);
+    px[px.size() - 4] = 0;   // the last pixel's red: one of 35157 in the last column
+    std::vector<uint8_t> out;
+    nanophoto::resizeRgba(px.data(), 9000000, 1, 256, 1, &out);
+    EXPECT_EQ(out, std::vector<uint8_t>(256 * 4, 255));
+}
+
+TEST(NanoPhotoRules, APictureFitsWithinASide) {
+    int w = 0, h = 0;
+    nanophoto::fitWithin(4000, 3000, 256, &w, &h);
+    EXPECT_EQ(w, 256);
+    EXPECT_EQ(h, 192);
+    nanophoto::fitWithin(200, 256, 256, &w, &h);
+    EXPECT_EQ(w, 200);
+    EXPECT_EQ(h, 256);
+    nanophoto::fitWithin(3, 16384, 256, &w, &h);   // never 0
+    EXPECT_EQ(w, 1);
+    EXPECT_EQ(h, 256);
+}
+
+TEST(NanoPhotoRules, APictureWithNothingSeeThroughIsSolid) {
+    EXPECT_TRUE(nanophoto::solidRgba({1, 2, 3, 255, 0, 0, 0, 255}));
+    EXPECT_FALSE(nanophoto::solidRgba({1, 2, 3, 255, 0, 0, 0, 254}));
+}
+
+TEST(NanoPhotoRules, AWidePictureIsPutInASquare) {
+    int w = 3, h = 1;
+    std::vector<uint8_t> px = {1, 1, 1, 255, 2, 2, 2, 255, 3, 3, 3, 255};
+    const std::vector<uint8_t> none(12, 0);
+    std::vector<uint8_t> want = none;
+    want.insert(want.end(), px.begin(), px.end());
+    want.insert(want.end(), none.begin(), none.end());
+    nanophoto::squareRgba(&px, &w, &h);
+    EXPECT_EQ(w, 3);
+    EXPECT_EQ(h, 3);
+    EXPECT_EQ(px, want);
+    // A tall one, whose side leaves an odd column: it goes to the right.
+    w = 1; h = 2;
+    px = {1, 1, 1, 255, 2, 2, 2, 255};
+    nanophoto::squareRgba(&px, &w, &h);
+    EXPECT_EQ(w, 2);
+    EXPECT_EQ(px, (std::vector<uint8_t>{1, 1, 1, 255, 0, 0, 0, 0, 2, 2, 2, 255, 0, 0, 0, 0}));
+}
+
+TEST(NanoPhotoRules, TheCoversOfAMusicFolderBestFirst) {
+    const std::vector<std::string> names = {"thumb.png", "01 Song.mp3", "folder.webp", "Cover.JPG", "cover.png",
+                                            "01 song.jpeg", "BLUE.bmp", "cover.gif", "cover", "back.jpg", "cover.jpg.txt"};
+    const std::string track = "/storage/emulated/0/Music/Blue/01 Song.mp3";
+    using List = std::vector<std::string>;
+    EXPECT_EQ(nanophoto::coverFiles(track, false, names),
+              (List{"BLUE.bmp", "Cover.JPG", "cover.png", "folder.webp", "thumb.png"}));
+    EXPECT_EQ(nanophoto::coverFiles(track, true, names),
+              (List{"01 song.jpeg", "BLUE.bmp", "Cover.JPG", "cover.png", "folder.webp", "thumb.png"}));
+    EXPECT_EQ(nanophoto::coverFiles(track, true, {}), List{});
+    EXPECT_EQ(nanophoto::coverFiles("song.mp3", true, names), List{});       // no folder
+    EXPECT_EQ(nanophoto::coverFiles("/song.mp3", false, {"cover.png"}), List{"cover.png"});
+}
+
 TEST(NanoPhotoRules, TextIsCutAtWholeCharacters) {
     const std::string s = "\xC3\xA9" "a\xE6\x97\xA5";   // é a 日
     EXPECT_EQ(nanophoto::rotateChars(s, 0), s);

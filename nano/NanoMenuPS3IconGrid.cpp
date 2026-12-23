@@ -203,7 +203,7 @@ void NanoMenu::gsOpenIconFilePicker() {
 }
 
 // Commit a user-chosen image as this system's icon. The source can live on an SD card or a share
-// that may be unmounted later, so the file is copied into nano's own storage
+// that may be unmounted later, so the picture, reduced to an icon's size, is put in nano's own storage
 // (/data/system/nano_user_icons/<id>.png, or <id>_2.png and so on when another system's icon is that
 // file: nanosys::iconFileFor) and referenced by a stable "file:" path. gsRemoveSystem unlinks it
 // unless another system's icon is that file, so a deleted custom system cleans up its imported icon
@@ -213,8 +213,9 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
     XmbSystem& s = mXmbSystems[mGsEditIdx];
 
     // Validate the file is a real PNG/JPEG by its magic bytes before committing, so a mis-named or
-    // empty file never becomes a broken icon. The decode itself (any dimension/colour) is left to
-    // resolveSystemIcon, which falls back to the generic cartridge if it ever fails.
+    // empty file never becomes a broken icon, and then by decoding it: a damaged or far too large one
+    // is said to be so here, not shown as the generic cartridge later.
+    std::vector<uint8_t> px; int w = 0, h = 0;
     {
         unsigned char sig[8] = {0};
         FILE* f = fopen(path.c_str(), "rb");
@@ -224,7 +225,7 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
                              sig[3] == 'G' && sig[4] == 0x0D && sig[5] == 0x0A && sig[6] == 0x1A &&
                              sig[7] == 0x0A);
         const bool isJpeg = (got >= 3 && sig[0] == 0xFF && sig[1] == 0xD8 && sig[2] == 0xFF);
-        if (!isPng && !isJpeg) {
+        if ((!isPng && !isJpeg) || !decodeUserIcon(path, &px, &w, &h)) {
             feInfoDialog(trDyn("Import Icon"),
                          trDyn("That file is not a readable PNG or JPG image."));
             return;
@@ -235,26 +236,11 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
     // <id>.png, unless another system's icon is that file (OA-56: this device's own system with this
     // id, held behind the card's entry or shown under a view id, keeps its own): then a free name.
     std::string dst = nanosys::iconFileFor("/data/system/nano_user_icons", s.id, otherIconRefs(mGsEditIdx));
-    // Copy the raw bytes verbatim (preserve the user's exact file; the decode above was only a check).
-    bool ok = false;
-    FILE* in = fopen(path.c_str(), "rb");
-    if (in) {
-        FILE* out = fopen(dst.c_str(), "wb");
-        if (out) {
-            char buf[1 << 16]; size_t n; ok = true;
-            while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
-                if (fwrite(buf, 1, n, out) != n) { ok = false; break; }
-            if (ferror(in)) ok = false;
-            fclose(out);
-        }
-        fclose(in);
-    }
-    if (!ok) {
-        unlink(dst.c_str());
+    // As a PNG of an icon's size: a photo's full size would be decoded again at every start.
+    if (!writeUserIcon(dst, px, w, h)) {
         feInfoDialog(trDyn("Import Icon"), trDyn("Could not copy the image into storage."));
         return;
     }
-    chmod(dst.c_str(), 0644);
 
     // Drop any cached texture for the old ref (or a prior import at this same path) so the new
     // image is decoded fresh, then point the system at it.

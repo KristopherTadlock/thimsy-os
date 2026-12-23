@@ -1391,12 +1391,16 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "lib:libpng:png.h",
+    "nano:NanoAtomicFile.h",
+    "nano:NanoImageCap.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
+    "nano:NanoPhotoRules.h",
     "nano:stb_image.h",
     "nano:xmb_icons.h",
-    "shim:compat/include/utils/Log.h"
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuPS3Layout.cpp": {

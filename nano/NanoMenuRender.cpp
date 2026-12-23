@@ -7727,6 +7727,7 @@ void NanoMenu::render() {
         // Live controller Test / Calibration screens draw over the menu when open.
         // The HSV colour picker draws here too (after every theme branch) so it is available
         // and looks identical in the XMB, DSi and Minima homes.
+        mGlassUniformsSet = false;   // for the glass buttons of these screens: the other looks' homes skip renderPs3Xmb
         if (mGpTestActive) renderGamepadTest();
         else if (mGpCalibActive) renderGamepadCalib();
         else if (mGpCaptureActive) renderGamepadCapture();
