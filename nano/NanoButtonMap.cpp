@@ -1537,11 +1537,12 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
         const std::string v = env.prop_(k);
         return v.empty() ? std::string(def) : v;
     };
+    auto on = [&](const char* k) { return hkcombo::boolValue(env.prop_(k), true); };   // as the hotkeys read them
     auto active = [&](const char* a) {
         auto it = actions.find(a);
         return it != actions.end() && it->second != "none";
     };
-    if (prop("persist.gammaos.hotkeys.enable", "1") != "0") {
+    if (on("persist.gammaos.hotkeys.enable")) {
         static const struct { const char* action; const char* prop; const char* def; const char* text; } kHot[] = {
             {"save_state", "persist.gammaos.hotkeys.save", "BUTTON_R1", "Save state"},
             {"load_state", "persist.gammaos.hotkeys.load", "BUTTON_L1", "Load state"},
@@ -1565,7 +1566,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
                 any = true;
             }
         }
-        if (active("quit") && prop("persist.gammaos.hotkeys.quithold", "1") != "0") {
+        if (active("quit") && on("persist.gammaos.hotkeys.quithold")) {
             char buf[160];
             snprintf(buf, sizeof(buf), "Hold %s for 3 s", fn.c_str());
             rows.push_back({buf, "Quit game"});
@@ -1574,7 +1575,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
         // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of
         // its buttons, or Controller Bindings is off (the combo does nothing then).
         const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
-        if (any && combo.enabled && prop("sys.gammaos.bindings.enabled", "1") != "0") {
+        if (any && combo.enabled && on("sys.gammaos.bindings.enabled")) {
             const Phys a = settingButton(hkcombo::kButtons[combo.button[0]].android, pad);
             const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
             if (a != Phys::kCount && b != Phys::kCount)

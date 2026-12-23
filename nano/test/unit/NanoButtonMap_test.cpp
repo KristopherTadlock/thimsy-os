@@ -1781,3 +1781,30 @@ TEST(ButtonMapPadRules, InversionSensitivityAndCombosMoveNothing) {
     EXPECT_TRUE(m.phys["stick-l"] == kLeftPhys);
     EXPECT_TRUE(m.phys["btn-l"] == l1);
 }
+
+// The hotkeys' switches are read as the hotkeys read them: any of property_get_bool's words for off.
+TEST(ButtonMapHotkeys, SwitchesTakeEveryWordForOff) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    auto shown = [&](const std::string& action) {
+        for (const auto& r : chordRows({{"quit", "key_sequence"}}, env, cube(), "Fn"))
+            if (r.action == action) return true;
+        return false;
+    };
+    const std::string combo = "Works in place of the function button for these";
+    EXPECT_TRUE(shown("Quit game"));
+    EXPECT_TRUE(shown(combo));
+    for (const char* off : {"0", "n", "no", "off", "false"}) {
+        SCOPED_TRACE(off);
+        props = {{"persist.gammaos.hotkeys.quithold", off}};
+        EXPECT_FALSE(shown("Quit game"));   // the Quit hotkey itself is NONE by default
+        props = {{"sys.gammaos.bindings.enabled", off}};
+        EXPECT_TRUE(shown("Quit game"));
+        EXPECT_FALSE(shown(combo));
+        props = {{"persist.gammaos.hotkeys.enable", off}};
+        EXPECT_FALSE(shown("Quit game"));
+    }
+    props = {{"persist.gammaos.hotkeys.quithold", "true"}};
+    EXPECT_TRUE(shown("Quit game"));
+}
