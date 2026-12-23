@@ -68,9 +68,9 @@ class FirmwareSystemActions : public nanoplat::SystemActions {
     }
 
     void setBluetoothEnabled(bool on) override {
-        if (!nanoNetBridgeCmd(on ? "bt_enable" : "bt_disable", ""))
-            (void)runCmd(on ? "cmd bluetooth_manager enable"
-                            : "cmd bluetooth_manager disable");
+        // The wizard's switch: without the bridge its helper stores the choice too, which
+        // `cmd bluetooth_manager` does not (Android then turned the radio back on).
+        nanoplat::get().net->setBtRadio(on);
     }
 
     void connectBluetooth(const std::string& mac) override {
