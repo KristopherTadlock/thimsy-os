@@ -77,6 +77,10 @@ extern const char kUserDefinitionsDir[];
 // safe mode is on (sys.thimsy.safe_mode, read then) only the image's, and no port (S-26b). Each
 // file refused is logged once.
 const android::nanoemudefs::LoadResult& emulatorDefinitions();
+// thimsy-session's reader takes this text (LoadOptions::readable). It is stricter than Nano's: a key given
+// twice or a letter that is not UTF-8 would list an emulator whose every launch the session refuses. False
+// with *why, which names the line.
+bool sessionCanRead(const std::string& text, std::string* why);
 // ro.thimsy.family and ro.thimsy.device.ram_mb (thimsy-prop's, from device.json), read once.
 android::nanoemudefs::DeviceFacts deviceFacts();
 // The definition `package` names that can run here (installed, shown on this device), or nullptr.

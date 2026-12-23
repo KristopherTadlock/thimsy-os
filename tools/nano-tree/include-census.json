@@ -3673,6 +3673,7 @@
   },
   "platform/linux/Emulators.cpp": {
    "includes": [
+    "libthimsy:thimsy/json.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
     "nano:NanoPlatform.h",

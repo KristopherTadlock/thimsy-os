@@ -27,6 +27,7 @@
 // Nano's start or when a caller asks, never per frame.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -144,7 +145,7 @@ struct Definition {
     bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
                            // and its argv may hold {url} as a whole item (CU-BROWSER)
     std::vector<LinuxLaunch> launch;
-    std::vector<std::string> notes;  // what a user definition named that this build does not know, left out
+    std::vector<std::string> notes;  // what a user definition says that has no effect, and why
 };
 
 // What a device is, for Devices (the caller reads ro.thimsy.family and ro.thimsy.device.ram_mb).
@@ -157,6 +158,9 @@ struct LoadOptions {
     std::string root;   // every folder read under it ("" on the device)
     std::string imageDir = kImageDir;
     std::vector<std::string> userDirs;   // the user's own, imported (none by default)
+    // Whether the platform's other reader of a user's file (thimsy-session) can read its text; false with
+    // *why. Unset: not asked.
+    std::function<bool(const std::string& text, std::string* why)> readable;
     // sys.thimsy.safe_mode is 1: only the image's definitions, and none of kind port (S-26b).
     bool safeMode = false;
 };
@@ -164,7 +168,7 @@ struct LoadOptions {
 struct LoadResult {
     std::vector<Definition> defs;      // the image's first, each folder in name order
     std::vector<std::string> errors;   // "<file>: <why>" for each file refused
-    std::vector<std::string> notes;    // "<file>: <what>" for each thing left out of a loaded one
+    std::vector<std::string> notes;    // "<file>: <what>" for each thing of a loaded one that has no effect
 };
 
 // One definition's text. False with *error when it breaks a rule (the schema's and the code's:
@@ -173,11 +177,12 @@ struct LoadResult {
 bool parse(const std::string& text, Origin origin, Definition* out, std::string* error,
            const std::string& userDir = std::string());
 
-// Every *.json in the folders: a file that fails is left out and named in errors. A user definition
-// with a shipped one's id takes its place in the list (the owner, 2026-12-22; thimsy-session reads the
-// user's folder first too), and stands for the shipped one's packages as well, so what systems.json
+// Every *.json in the folders: a file that fails is left out and named in errors. A user definition is in
+// a file named <id>.json. One with a shipped one's id takes its place in the list (the owner, 2026-12-22)
+// once its program can start, and stands for the shipped one's packages as well, so what systems.json
 // already names still finds it. The libretro frontend is never replaced: a user definition cannot take
-// the core launches. Of two user definitions with one id, the first stays.
+// the core launches. Of two user definitions with one id, the first stays. A package another definition
+// already stands for is left out of a user's, with a note.
 LoadResult load(const LoadOptions& options);
 
 // Lookups ("" or no match: nullptr). byPackage also takes the definition's id, and "emu:<id>"

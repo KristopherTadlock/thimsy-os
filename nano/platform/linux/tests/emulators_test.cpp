@@ -1279,6 +1279,28 @@ TEST_F(DefinitionsTest, AUserDefinitionWithARetiredBiosSlotStillStarts) {
     EXPECT_NE(r.errors[0].find("retired_slot"), std::string::npos);
 }
 
+// PR 160: thimsy-session refuses these three, so Nano must not list an emulator from them.
+TEST_F(DefinitionsTest, AUsersFileTheSessionCannotReadIsRefused) {
+    install("/usr/bin/ppsspp");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+    lo.readable = nanolinux::sessionCanRead;
+    const std::string good = kPpssppDef;
+    define(nanolinux::kUserDefinitionsDir, "ppsspp", good.c_str());
+    EXPECT_EQ(emudefs::load(lo).defs.size(), 1u);
+    const std::string twice = "{\n\"id\": \"ppsspp\"," + good.substr(1);
+    const std::string latin1 = "{\n\"notes\": [\"Pok\xe9mon\"]," + good.substr(1);
+    const std::string comma = good.substr(0, good.rfind('}')) + ",\n}";
+    for (const std::string& bad : {twice, latin1, comma}) {
+        define(nanolinux::kUserDefinitionsDir, "ppsspp", bad.c_str());
+        const emudefs::LoadResult r = emudefs::load(lo);
+        EXPECT_TRUE(r.defs.empty()) << bad;
+        ASSERT_EQ(r.errors.size(), 1u) << bad;
+        EXPECT_NE(r.errors[0].find("ppsspp.json: line "), std::string::npos) << r.errors[0];
+    }
+}
+
 // The BIOS slot the schema and NanoEmuDefs accept, and its folder: the definition's system folder.
 TEST_F(DefinitionsTest, SeedlessDsBiosSlotIsItsSystemFolder) {
     define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
