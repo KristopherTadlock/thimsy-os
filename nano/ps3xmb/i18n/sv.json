@@ -3518,6 +3518,8 @@
  "This archive's file names use an encoding that isn't supported.": "Filnamnen i det här arkivet använder en kodning som inte stöds.",
  "This 7z archive needs more memory to unpack than can be used safely.": "Det här 7z-arkivet behöver mer minne för att packas upp än vad som kan användas säkert.",
  "Names this drive can't store skipped: %d": "Namn som den här enheten inte kan lagra hoppades över: %d",
+ "Nothing was extracted.": "Inget extraherades.",
+ "This archive has too many files to open safely.": "Det här arkivet har för många filer för att öppnas säkert.",
  "The new folder and everything extracted into it were removed.": "Den nya mappen och allt som packades upp i den togs bort.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "Det går inte att skapa en zip här. Öppna mappen och komprimera innehållet i stället.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "Länkar kan inte komprimeras. Komprimera filen eller mappen de pekar på i stället.",

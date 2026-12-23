@@ -3518,6 +3518,8 @@
  "This archive's file names use an encoding that isn't supported.": "שמות הקבצים בארכיון זה משתמשים בקידוד שאינו נתמך.",
  "This 7z archive needs more memory to unpack than can be used safely.": "ארכיון 7z זה דורש יותר זיכרון לפריסה ממה שניתן להשתמש בו בבטחה.",
  "Names this drive can't store skipped: %d": "דולגו שמות שכונן זה לא יכול לאחסן: %d",
+ "Nothing was extracted.": "דבר לא חולץ.",
+ "This archive has too many files to open safely.": "בארכיון זה יש יותר מדי קבצים לפתיחה בטוחה.",
  "The new folder and everything extracted into it were removed.": "התיקייה החדשה וכל מה שחולץ אליה הוסרו.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "לא ניתן ליצור כאן קובץ zip. פתח את התיקייה ודחוס את התוכן שבה.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "לא ניתן לדחוס קישורים. דחוס את הקובץ או התיקייה שאליהם הם מפנים.",

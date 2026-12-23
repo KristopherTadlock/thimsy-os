@@ -3516,6 +3516,8 @@
  "This archive's file names use an encoding that isn't supported.": "Имена файлов в этом архиве используют неподдерживаемую кодировку.",
  "This 7z archive needs more memory to unpack than can be used safely.": "Для распаковки этого архива 7z нужно больше памяти, чем можно безопасно использовать.",
  "Names this drive can't store skipped: %d": "Пропущено имён, которые этот накопитель не может сохранить: %d",
+ "Nothing was extracted.": "Ничего не распаковано.",
+ "This archive has too many files to open safely.": "В этом архиве слишком много файлов, чтобы его можно было безопасно открыть.",
  "The new folder and everything extracted into it were removed.": "Новая папка и всё, что было в неё извлечено, удалены.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "Здесь нельзя создать zip. Откройте папку и сожмите её содержимое.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "Ссылки нельзя сжать. Сожмите файл или папку, на которые они указывают.",

@@ -3516,6 +3516,8 @@
  "This archive's file names use an encoding that isn't supported.": "このアーカイブのファイル名は、サポートされていない文字コードを使用しています。",
  "This 7z archive needs more memory to unpack than can be used safely.": "この7zアーカイブの展開には、安全に使用できる量を超えるメモリが必要です。",
  "Names this drive can't store skipped: %d": "このドライブに保存できない名前をスキップ: %d",
+ "Nothing was extracted.": "何も展開されませんでした。",
+ "This archive has too many files to open safely.": "このアーカイブはファイル数が多すぎるため、安全に開けません。",
  "The new folder and everything extracted into it were removed.": "新しいフォルダーと、そこに展開されたものはすべて削除されました。",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "ここにはzipを作成できません。フォルダーを開いて中身を圧縮してください。",
  "Links can't be compressed. Compress the file or folder it points to instead.": "リンクは圧縮できません。リンク先のファイルまたはフォルダーを圧縮してください。",

@@ -49,11 +49,13 @@ enum class Err {
     Write,
     Read,
     NoFreeName,
-    TooBig,        // over ZipWriter's limits (no zip64): 4 GB, 65,535 entries; readEntry: over maxBytes
+    TooBig,        // Compress: over ZipWriter's limits (no zip64), 4 GB or 65,535 entries; readEntry:
+                   // over maxBytes; opening or extracting: a list longer than is held in memory
     BadName,       // a name ZipWriter cannot store (not valid UTF-8)
     TmpfsDest,     // the zip would land on a RAM-backed folder (a storage root or a share's parent)
     Link,          // Compress was asked to zip a link
     Cancelled,
+    Nothing,       // extract: no file or folder of the selection could be extracted, or none is there
 };
 
 constexpr uint64_t k7zBlockCap = 512ull << 20;
@@ -105,7 +107,7 @@ struct ExtractResult {
     std::string dest;     // where it went: the created folder when newFolder was set
     std::string detail;   // for Write: the file and the reason
     int extracted = 0, existing = 0, unsafe = 0, links = 0, encrypted = 0, unsupported = 0;
-    int badNames = 0;          // names the destination's filesystem refuses (exFAT "a:b", too long)
+    int badNames = 0;          // names the destination refuses (exFAT "a:b"), or too long for a path
     bool rolledBack = false;   // newFolder: a failure or cancel removed everything this run wrote
     uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig puts the block size in needBytes
 };
@@ -114,7 +116,8 @@ struct ExtractResult {
 // A selected file or folder lands under its own name, so "a/b" extracts as dest/b. With newFolder,
 // dest is created, taking the first free name of "dest", "dest (2)", ...; if that extraction then
 // fails or is cancelled, the folder and everything this run put in it are removed again. Otherwise
-// dest must exist and existing files in it are skipped, never overwritten.
+// dest must exist and existing files in it are skipped, never overwritten. The files are on their drive
+// when it returns with None.
 ExtractResult extract(const std::string& archive, const std::string& inner, const std::string& dest,
                       bool newFolder, Progress& prog);
 

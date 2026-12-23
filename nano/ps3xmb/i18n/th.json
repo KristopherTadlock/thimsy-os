@@ -3518,6 +3518,8 @@
  "This archive's file names use an encoding that isn't supported.": "ชื่อไฟล์ในไฟล์บีบอัดนี้ใช้การเข้ารหัสที่ไม่รองรับ",
  "This 7z archive needs more memory to unpack than can be used safely.": "ไฟล์ 7z นี้ต้องใช้หน่วยความจำในการแตกไฟล์มากกว่าที่ใช้ได้อย่างปลอดภัย",
  "Names this drive can't store skipped: %d": "ข้ามชื่อที่ไดรฟ์นี้จัดเก็บไม่ได้: %d",
+ "Nothing was extracted.": "ไม่ได้แยกสิ่งใด",
+ "This archive has too many files to open safely.": "ไฟล์บีบอัดนี้มีไฟล์มากเกินกว่าจะเปิดได้อย่างปลอดภัย",
  "The new folder and everything extracted into it were removed.": "ลบโฟลเดอร์ใหม่และทุกอย่างที่แตกไฟล์ลงไปแล้ว",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "สร้างไฟล์ zip ที่นี่ไม่ได้ ให้เปิดโฟลเดอร์แล้วบีบอัดสิ่งที่อยู่ข้างในแทน",
  "Links can't be compressed. Compress the file or folder it points to instead.": "บีบอัดลิงก์ไม่ได้ ให้บีบอัดไฟล์หรือโฟลเดอร์ที่ลิงก์ชี้ไปแทน",

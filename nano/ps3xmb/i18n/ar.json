@@ -3518,6 +3518,8 @@
  "This archive's file names use an encoding that isn't supported.": "تستخدم أسماء الملفات في هذا الأرشيف ترميزًا غير مدعوم.",
  "This 7z archive needs more memory to unpack than can be used safely.": "يحتاج أرشيف 7z هذا إلى ذاكرة لفك ضغطه أكثر مما يمكن استخدامه بأمان.",
  "Names this drive can't store skipped: %d": "تم تخطي أسماء لا يمكن لهذا المحرك تخزينها: %d",
+ "Nothing was extracted.": "لم يُستخرج أي شيء.",
+ "This archive has too many files to open safely.": "يحتوي هذا الأرشيف على ملفات أكثر من أن يُفتح بأمان.",
  "The new folder and everything extracted into it were removed.": "تمت إزالة المجلد الجديد وكل ما تم استخراجه إليه.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "لا يمكن إنشاء ملف zip هنا. افتح المجلد واضغط محتوياته بدلاً من ذلك.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "لا يمكن ضغط الروابط. اضغط الملف أو المجلد الذي تشير إليه بدلاً من ذلك.",

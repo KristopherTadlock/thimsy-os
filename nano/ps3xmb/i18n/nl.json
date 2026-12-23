@@ -3516,6 +3516,8 @@
  "This archive's file names use an encoding that isn't supported.": "De bestandsnamen in dit archief gebruiken een niet-ondersteunde codering.",
  "This 7z archive needs more memory to unpack than can be used safely.": "Dit 7z-archief heeft meer geheugen nodig om uit te pakken dan veilig kan worden gebruikt.",
  "Names this drive can't store skipped: %d": "Namen die dit station niet kan opslaan overgeslagen: %d",
+ "Nothing was extracted.": "Er is niets uitgepakt.",
+ "This archive has too many files to open safely.": "Dit archief bevat te veel bestanden om veilig te openen.",
  "The new folder and everything extracted into it were removed.": "De nieuwe map en alles wat erin is uitgepakt, zijn verwijderd.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "Hier kan geen zip worden gemaakt. Open de map en comprimeer de inhoud.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "Koppelingen kunnen niet worden gecomprimeerd. Comprimeer het bestand of de map waarnaar ze verwijzen.",
