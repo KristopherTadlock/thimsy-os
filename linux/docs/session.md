@@ -603,7 +603,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    `port` needs a definition that says `port` (OA-45), and safe mode starts no port. A refusal is
    answered `<seq>:error:<why>` and Nano's exit is handled as any exit 0 (it comes back at once).
 2. The session holds Nano: its exit, whatever the status, does not start it again. If Nano has not
-   exited 5 s after the request, the launch is dropped (`error:Nano did not exit`).
+   exited 5 s after the request, the launch is dropped (`error:Nano did not exit`). The request always
+   counts as made before the exit: as the session reaps Nano it first reads what Nano wrote.
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.

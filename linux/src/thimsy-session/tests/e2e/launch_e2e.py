@@ -115,6 +115,11 @@ class LaunchCase(SessionCase):
         lines = self.ran("fake-game")
         return lines[0] if lines else ""
 
+    def wait_answered_ok(self) -> None:
+        """The launch's answer. With no stage the session writes the game's keys and then the answer
+        after it forked the game, whose own note may come before them."""
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="the launch's answer")
+
 
 class ALaunchThroughTheStage(LaunchCase):
     """overlay.md 4.4 with a stage: Nano held, the cgroups, the stage as fd 3's peer, the game at its
@@ -141,8 +146,8 @@ class ALaunchThroughTheStage(LaunchCase):
         self.assertEqual(self.prop("sys.thimsy.game.definition"), "fakeemu")
         # Each joined its own cgroup before exec ("0" into cgroup.procs).
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/stage/cgroup.procs"), "0")
+        wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before it joined
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
-        wait_for(self.game_line, what="the game's own note")
         self.assertEqual(self.game_line(),
                          "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
                          "GALLIUM=softpipe LANG=en_US.UTF-8")
@@ -262,12 +267,12 @@ class ALaunchWithNoStage(LaunchCase):
 
     def test_the_launch(self):
         wait_for(self.game_line, what="the game")
+        self.wait_answered_ok()
         self.assertIn("OVERLAY=unset", self.game_line())
         self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
         self.assertEqual(self.ran("thimsy-stage"), [])
         self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
         game = int(self.prop("sys.thimsy.game.pid"))
-        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
@@ -319,7 +324,7 @@ class ALaunchAskedDuringAMount(LaunchCase):
         self.uevent("add", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")
         wait_for(self.game_line, what="the game")
         self.assertEqual(self.ran("mount-saw"), ["mount-saw nano gone"])   # the order this test is about
-        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        self.wait_answered_ok()
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
         self.assertEqual((self.volume("9602-C755") or {}).get("state"), "mounted")

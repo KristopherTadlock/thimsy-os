@@ -36,3 +36,12 @@ jobs:
         env:
           LANES: ${{ matrix.mode == 'load' && '12' || '1' }}
         run: bash tools/launch-flake/repeat.sh /tmp/ts/asan/thimsy-session 900 "$LANES" ALaunchThroughTheStage ALaunchWithNoStage
+  check:
+    name: thimsy-session's own check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: make -C linux/src/thimsy-session -j"$(nproc)" O=/tmp/ts check
