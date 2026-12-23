@@ -48,7 +48,7 @@ bool sdUnder(const std::string& a, const std::string& b) {
 }
 
 bool sdOnShare(const std::string& p, const std::vector<std::string>& shareNames) {
-    if (sdUnder(p, "/mnt/shares")) return true;
+    if (p.compare(0, strlen(kSharesDir), kSharesDir) == 0) return true;
     for (const auto& n : shareNames)
         if (!n.empty() && sdUnder(p, "/storage/" + n)) return true;
     return false;
@@ -58,7 +58,7 @@ std::string sdLexical(const std::string& p, const std::vector<std::string>& shar
     std::string q = p;
     while (q.size() > 1 && q.back() == '/') q.pop_back();
     for (const auto& n : shareNames)
-        if (!n.empty() && sdUnder(q, "/storage/" + n)) return "/mnt/shares/" + q.substr(9);
+        if (!n.empty() && sdUnder(q, "/storage/" + n)) return kSharesDir + q.substr(9);
     return nanobios::rawView(q);
 }
 

@@ -667,7 +667,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
         // puts them behind "Search for Media Servers" in Photos/Music/Video as well, since all of
         // those open this same browser.
         for (const std::string& s : shareNames)
-            addDir(folderFmt(trDyn("Share: %s"), s), std::string("/mnt/shares/") + s);
+            addDir(folderFmt(trDyn("Share: %s"), s), std::string(kSharesDir) + s);
         return;
     }
     out.title = path;
