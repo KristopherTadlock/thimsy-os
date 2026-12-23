@@ -3055,7 +3055,7 @@ class TestSshPasswd(WorldCase):
         self.passwd("--stdin", stdin=b"s3cret pass\n")
         self.assertEqual(self.stored(), sha512_crypt("s3cret pass", "$6$FakeSalt") + "\n")
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "cryptpw"],
-                         [["-m", "sha512"]])
+                         [["-m", "sha512", "-S", default_hash().split("$")[2]], ["-m", "sha512"]])
         self.assertNotIn("s3cret", self.w.log.read_text(encoding="utf-8"))
         for f in (self.w.root / "storage").rglob("*"):
             if f.is_file():
@@ -3088,6 +3088,21 @@ class TestSshPasswd(WorldCase):
                 r = self.passwd(*args, stdin=stdin, env=env, check=False)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(self.stored(), old)
+
+    def test_a_release_image_never_takes_the_published_password(self) -> None:
+        """CU-FIRST-IMAGE-8. No build.props counts as release; a dev image takes it."""
+        self.passwd("--stdin", stdin=b"first\n")
+        old = self.stored()
+        for props in (None, "ro.thimsy.build.type=release\n"):
+            if props:
+                self.w.write("usr/share/thimsy/build.props", props)
+            r = self.passwd("--stdin", stdin=b"thimsy\n", check=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(b"public", r.stderr)
+            self.assertEqual(self.stored(), old)
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.passwd("--stdin", stdin=b"thimsy\n")
+        self.assertEqual(self.stored(), sha512_crypt("thimsy", "$6$FakeSalt") + "\n")
 
     def test_running_ssh_takes_it_at_once(self) -> None:
         self.w.write("etc/shadow", IMAGE_SHADOW)
