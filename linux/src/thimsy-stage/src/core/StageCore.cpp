@@ -191,6 +191,9 @@ Acts StageCore::resetOverlay(Ms now, const std::string& why) {
     if (overlay_.running()) {
         killPending_ = true;
         out.push_back(Act::signalOverlay(SIGKILL));
+    } else if (setup_.overlay) {
+        // Between two crashes, or given up: a player who asks for the menu gets another try at once.
+        overlay_.startNow(now);
     }
     return out;
 }
@@ -602,7 +605,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
                 parkPending_ = true;
                 parkDeadline_ = now + kParkFreezeMs;
                 parkPollAt_ = now + kParkPollMs;
-                watchdog_.disarm();
+                watchdog_.hold(true, now);
                 a.acts.push_back(Act::log("park: the game is frozen behind the home"));
                 append(&a.acts, runState_.add(now, kReasonPark));
                 a.acts.push_back(Act::checkCgroup());   // the fake tree, and a fast kernel, are frozen at once
@@ -659,7 +662,10 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts.push_back(Act::serveSock(true));
             a.acts.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
             if (drawn_) a.acts.push_back(Act::setKey(kKeyGameDrawn, setup_.launch.definition));
-            append(&a.acts, runState_.remove(now, kReasonPark));
+            // The sleep's hold too: a sleep that met the park left it here, and its thaw went to no launch (the
+            // session wakes the one in front only). The device is awake, or nobody could start the game.
+            append(&a.acts, runState_.remove(now, kReasonPark | kReasonSleep));
+            watchdog_.setAsleep(false, now);
             if (setup_.overlay && !overlay_.running() && !overlay_.isStarting() && !overlay_.gaveUp())
                 append(&a.acts, startOverlay(now));
             if (rescueOn() && !rescue_.running() && !rescue_.isStarting() && !rescue_.gaveUp())
@@ -705,6 +711,8 @@ Acts StageCore::parkDone(Ms now) {
     parkPollAt_ = kNever;
     parked_ = true;
     keysGivenUp_ = true;
+    watchdog_.disarm();   // the overlay goes
+    watchdog_.hold(false, now);
     unplug_.reset(false);   // nothing of it is on a screen: the unpark names the next one
     Acts out{Act::reply("ok"), Act::log("parked: the game's cgroup is frozen; the overlay and the rescue stop")};
     overlay_.park(true);
@@ -730,6 +738,8 @@ Acts StageCore::parkFailed(Ms now, const std::string& why) {
     parkPending_ = false;
     parkDeadline_ = kNever;
     parkPollAt_ = kNever;
+    // The menu is still up. What kept the game from freezing (the GPU's driver) may have hung the overlay too.
+    watchdog_.hold(false, now);
     Acts out{Act::log("park failed (" + why + "): the game runs on")};
     append(&out, runState_.remove(now, kReasonPark));
     out.push_back(Act::reply(why));
@@ -830,7 +840,7 @@ Acts StageCore::onTick(Ms now) {
             out.push_back(Act::signalRescue(SIGKILL));
         }
     }
-    if (!parked_ && !parkPending_ && watchdog_.due(now)) {
+    if (watchdog_.due(now)) {
         if (state_ == GameState::Between || (switched_ && state_ == GameState::Starting)) {
             append(&out, finish(now, kExitSwitchFailed));
             return out;

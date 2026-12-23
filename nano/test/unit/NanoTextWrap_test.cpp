@@ -102,6 +102,12 @@ TEST(TextWrap, ThaiWiderThanALineBreaksOutsideClusters) {
     EXPECT_EQ(joined, thai);
 }
 
+TEST(TextWrap, AThaiVowelCountsWithItsConsonant) {
+    // The vowel after กา's consonant, and the consonant after เก's vowel, went past the line's end.
+    EXPECT_EQ(textwrap::wrap("กกกกากก", 40, kMeas), lines({"กกก", "กากก"}));
+    EXPECT_EQ(textwrap::wrap("กกกเกก", 40, kMeas), lines({"กกก", "เกก"}));
+}
+
 TEST(TextWrap, ALongWordBreaksBetweenCharacters) {
     EXPECT_EQ(textwrap::wrap("ab abcdefghij c", 35, kMeas), lines({"ab", "abc", "def", "ghi", "j c"}));
     // One character wider than the line gets a line of its own.

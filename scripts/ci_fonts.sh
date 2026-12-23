@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The two fonts the button map's layout test needs (nano/CMakeLists.txt, NANO_TEST_FONTS), put in the
-# folder given: the files the Linux image installs, from the archives and hashes of
-# linux/package/thimsy-fonts. A version changed there and not here stops on the hash.
+# The fonts that the button map's layout test (nano/CMakeLists.txt, NANO_TEST_FONTS) and the text width
+# tests (tests/unit/test_text_fit.py) need, put in the folder given: the files the Linux image installs, from
+# the archives and hashes of linux/package/thimsy-fonts. A version changed there and not here stops on the hash.
 #   scripts/ci_fonts.sh work/test-fonts
 # Needs curl, unzip and sha256sum.
 set -euo pipefail
@@ -28,3 +28,7 @@ fetch() {   # URL FONT
 fetch https://github.com/googlefonts/roboto/releases/download/v2.138/roboto-unhinted.zip Roboto-Regular.ttf
 fetch https://github.com/notofonts/hebrew/releases/download/NotoSansHebrew-v3.001/NotoSansHebrew-v3.001.zip \
   NotoSansHebrew-Regular.ttf
+fetch https://github.com/notofonts/arabic/releases/download/NotoNaskhArabic-v2.018/NotoNaskhArabic-v2.018.zip \
+  NotoNaskhArabic-Regular.ttf
+fetch https://github.com/notofonts/thai/releases/download/NotoSansThai-v2.002/NotoSansThai-v2.002.zip \
+  NotoSansThai-Regular.ttf

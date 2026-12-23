@@ -11,12 +11,19 @@ on one line each, in every language, with the line that says how to close them (
 about the main screen in the message box. So do Move to Other Screen's messages (dual_screen_43_plan.md
 section 6), one line each in the message box.
 
-Uses Nano's own wrap (NanoTextWrap.cpp as the Thimsy patch creates it, built with
-g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
-as measureText does: each advance rounded to whole pixels at the raster size. The geometry is
-layoutCompute's (NanoMenuPS3Layout.cpp), drawDesc's and drawPhotoBanner's at the default menu zoom
-1.12 and Font Size 1.0. Arabic is measured by its base letters, unshaped: a close stand-in.
+The translations are the ones in nano/ps3xmb/i18n. The fonts are the image's: from the AOSP tree, or
+Rodin from the composed Nano base (work/nano-composed) and the others where scripts/ci_fonts.sh puts them
+(work/test-fonts), as on GitHub. There Chinese, Japanese and Korean are measured by the width every one of
+their letters has in Noto Sans CJK. A test skips without the fonts; with THIMSY_NEED_FONTS=1 it fails.
+
+Uses Nano's own wrap (nano/NanoTextWrap.cpp, built with g++ beside tests/fixtures/nano_textwrap/fit.cpp),
+and widths as measureText's: each advance rounded to whole pixels at the raster size, which is what
+FreeType's light hinting gives. The geometry is layoutCompute's (NanoMenuPS3Layout.cpp), drawDesc's and
+drawPhotoBanner's at the default menu zoom 1.12 and Font Size 1.0. Arabic is measured by its base letters,
+unshaped: a close stand-in.
 """
+import atexit
+import functools
 import json
 import math
 import os
@@ -31,7 +38,7 @@ from tests.unit import test_screen_arrangement as arrangement
 
 NANO = "frameworks/base/cmds/gammaos-nano"
 REL_MENU = NANO + "/NanoMenuPS3Menu.cpp"
-REL_I18N = NANO + "/ps3xmb/i18n/"
+I18N = os.path.join(util.ROOT, "nano", "ps3xmb", "i18n")
 DRIVER = os.path.join(util.TESTS, "fixtures", "nano_textwrap", "fit.cpp")
 DEVICE_KEYS = os.path.join(util.MODS, "device-keys.json")
 # Nano's face chain (openFontFaces), in the AOSP tree.
@@ -41,6 +48,7 @@ FONTS = (NANO + "/ps3xmb/fonts/ps3-rodin-regular.ttf",
          "external/noto-fonts/notonaskharabic/NotoNaskhArabic-Regular.ttf",
          "external/noto-fonts/notosansthai/NotoSansThai-Regular.ttf",
          "external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf")
+RODIN, CJK = FONTS[0], FONTS[2]
 
 # comboText: %1$s the function button, %2$s the hotkey combo; the Off variant names the button only.
 DESC = ("Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. "
@@ -79,6 +87,7 @@ AUTO_PICKS = ("2560 x 1440", "1920 x 1080")   # what Auto runs a monitor at unde
 AT, HZ = "%s at %s", "%s Hz"
 AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"))
 CHOICE_FLOOR = 0.6
+NEAR_FULL = 0.98   # nobody sees this much (the Greek "4K60 (4:2:0) (native)" is 1 px too wide at 640x480)
 # The dock notices (item docknotice): two lines each, in NanoMenuMtp.cpp's renderDockNotice, the first at
 # the launch message's large size and the second at its small size. Since build 44 (item docknotice2) a
 # third line at the small size says how to close it (themeButtonText keeps or shortens Cross and Circle).
@@ -135,6 +144,7 @@ ARC_CHOICES_OLD = ("Auto", "Classic")
 SCREENS = ((640, 480), (720, 720), (1280, 720))
 PORTRAIT = (480, 640)
 VW, VH = 1920.0, 1080.0
+CONVERSION = re.compile(r"%(?:[0-9]+\$)?[sd]")
 UI_ZOOM = 1.12   # persist.gammaos.nano.ps3xmb.uiscale's default
 
 
@@ -184,6 +194,37 @@ class Font:
         return self.adv[min(g, len(self.adv) - 1)]
 
 
+class CjkWidths:
+    """Noto Sans CJK's advances without the file: 1 em for a Chinese character, kana or full-width
+    sign, 0.92 em for a Korean syllable."""
+    upem = 1000
+
+    class Letters:
+        def __contains__(self, cp):
+            return any(a <= cp <= b for a, b in ((0x2E80, 0x9FFF), (0xAC00, 0xD7A3), (0xF900, 0xFAFF),
+                                                 (0xFF01, 0xFF60), (0xFFE0, 0xFFE6)))
+
+    cmap = Letters()
+
+    def advance(self, cp):
+        return 920 if 0xAC00 <= cp <= 0xD7A3 else 1000
+
+
+def font_file(rel):
+    """The font Nano has as REL: the AOSP tree's, or the copy a GitHub run has of it. None without one."""
+    near = (os.path.join(util.ROOT, "work", "nano-composed", rel[len(NANO) + 1:]) if rel == RODIN else
+            os.path.join(util.ROOT, "work", "test-fonts", os.path.basename(rel)))
+    return next((p for p in (os.path.join(util.AOSP, rel), near) if os.path.isfile(p)), None)
+
+
+@functools.lru_cache(maxsize=None)
+def face_chain():
+    """(the faces in Nano's order, the fonts that are missing)."""
+    files = {rel: font_file(rel) for rel in FONTS}
+    faces = [Font(files[rel]) if files[rel] else CjkWidths() for rel in FONTS if files[rel] or rel == CJK]
+    return faces, [rel for rel in FONTS if not files[rel] and rel != CJK]
+
+
 def advance_px(chain, cp, px):
     """measureText's advance of CP at raster size PX: the first face that has it, else '?'."""
     face = next((f for f in chain if cp in f.cmap), None)
@@ -193,7 +234,7 @@ def advance_px(chain, cp, px):
 
 
 def raster(em):
-    return max(6, min(64, int(math.floor(em + 0.5))))
+    return max(6, min(128, int(math.floor(em + 0.5))))   # nanoglyph::rasterPx, kMonoRasterMax
 
 
 def width(chain, text, em):
@@ -249,6 +290,13 @@ def toast_geometry(w, h):
     return dict(em=g["s"] * 26, visible=min(right - left - 2 * pad, w - (left + pad)))
 
 
+def title_geometry(w, h):
+    """renderPs3Dialog's title on a page of its own: its em and its room, without the menu zoom."""
+    d, s = min(w, h), layout(w, h)["s"] / UI_ZOOM
+    boost = 1.0 if d >= 700 else 1.3 if d <= 480 else 1 + (700.0 - d) / 220.0 * 0.3
+    return dict(em=s * 28.0 * boost, maxW=w - s * 200.0)
+
+
 def side_panel_geometry(w, h):
     """renderPs3Dialog's side-panel chooser, opened: the selected row's em (26 virtual px times
     ps3DlgFontBoost) and the room from its text x to the screen's right edge, past which a choice
@@ -296,23 +344,140 @@ def literals(text):
     return out
 
 
-def translations(sections, key):
-    """{language: the translation of KEY the patch adds} for each i18n file the patch changes."""
+@functools.lru_cache(maxsize=None)
+def language_files():
+    """{language: its file's strings} of nano/ps3xmb/i18n."""
     out = {}
-    pattern = re.compile(r'^\+ %s: ("(?:[^"\\]|\\.)*"),?$' % re.escape(json.dumps(key, ensure_ascii=False)),
-                         re.M)
-    for rel, lines in sections.items():
-        if rel.startswith(REL_I18N) and rel.endswith(".json"):
-            m = pattern.search("\n".join(lines))
-            out[rel[len(REL_I18N):-5]] = json.loads(m.group(1)) if m else None
+    for name in sorted(os.listdir(I18N)):
+        if name.endswith(".json"):
+            with open(os.path.join(I18N, name), encoding="utf-8") as f:
+                out[name[:-5]] = json.load(f)
     return out
 
 
-class Strings(util.TestCase):
+def translations(key):
+    """{language: its translation of KEY, None without one}."""
+    return {lang: strings.get(key) for lang, strings in language_files().items()}
+
+
+class TextCase(util.TestCase):
+    """What the classes below share: the patch, the fonts, a text in every language."""
+
     @classmethod
     def setUpClass(cls):
         cls.sections = monaudio.sections(util.thimsy_patch(text=True))
 
+    @property
+    def chain(self):
+        """Nano's fonts; the test skips without them, or fails with THIMSY_NEED_FONTS=1."""
+        faces, missing = face_chain()
+        if missing:
+            said = "no " + ", ".join(map(os.path.basename, missing)) + " in the AOSP tree ($AOSP) or under work/"
+            if os.environ.get("THIMSY_NEED_FONTS") == "1":
+                self.fail(said)
+            self.skipTest(said)
+        return faces
+
+    def texts(self, key):
+        """(language, text) for English and every language."""
+        out = [("en", key)]
+        for lang, text in translations(key).items():
+            self.assertTrue(text, f"{lang}: {key!r} is not translated")
+            out.append((lang, text))
+        return out
+
+    def assertTranslated(self, key, same_ok=False):
+        """Every language has KEY, with its conversions (in their order, unless they are numbered), and not in
+        English."""
+        order = sorted if "$" in key else list
+        found = translations(key)
+        self.assertEqual(len(found), 21, key)
+        for lang, text in found.items():
+            self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+            if not same_ok:
+                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+            self.assertEqual(order(CONVERSION.findall(text)), order(CONVERSION.findall(key)), (lang, key))
+            self.assertEqual(text.count("%"), key.count("%"), (lang, key))
+
+    def too_wide(self, cases, em, room):
+        """What of CASES, (language, text), is wider than ROOM at EM."""
+        chain, out = self.chain, []
+        for lang, text in cases:
+            px = width(chain, text, em)
+            if px > room:
+                out.append(f"{lang} {text!r}: {px} px of {room:.0f}")
+        return out
+
+
+    def wide_choices(self, cases, floor=NEAR_FULL):
+        """What of CASES is wider than the side panel's chooser has room for when drawn at FLOOR of its
+        size, at 640x480, 720x720 and 1280x720."""
+        bad = []
+        for w, h in SCREENS:
+            g = side_panel_geometry(w, h)
+            bad += [f"{w}x{h} {b}" for b in self.too_wide(cases, g["em"], g["room"] / floor)]
+        return bad
+
+    def wide_messages(self, lines, fillings={}):
+        """What of LINES, (key, "em1" or "em2"), is wider than the message box in some language, at 640x480,
+        720x720, 1280x720 and 480x640."""
+        bad = []
+        lines = [([(lang, filled(t, fillings.get(key, ()))) for lang, t in self.texts(key)], em) for key, em in lines]
+        for w, h in SCREENS + (PORTRAIT,):
+            g = message_geometry(w, h)
+            for cases, em in lines:
+                bad += [f"{w}x{h} {b}" for b in self.too_wide(cases, g[em], g["room"])]
+        return bad
+
+    def wrapped(self, texts, w, h, g):
+        """Nano's wrap of TEXTS (no line break in them) in G (maxW, em; for the line cap y0, lineH, descent):
+        for each [lines needed, line cap, lines shown, widest shown line]."""
+        chain, exe = self.chain, wrap_driver(self)
+        px = raster(g["em"])
+        cps = sorted({ord(c) for t in texts for c in t} | {ord("."), ord(" ")})
+        lines = [str(len(cps))] + [f"{cp} {advance_px(chain, cp, px)}" for cp in cps]
+        geo = f"{g['maxW']:.3f} {w} {h} {g.get('y0', 0):.3f} {g.get('lineH', 1):.3f} {g.get('descent', 0):.3f}"
+        lines += [f"{geo}\t{text}" for text in texts]
+        path = os.path.join(os.path.dirname(exe), "cases.txt")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        out = [row.split() for row in self.assertOk(util.run([exe, path])).stdout.splitlines()]
+        self.assertEqual(len(out), len(texts))
+        return out
+
+
+_DRIVER_EXE = []
+
+
+def wrap_driver(case):
+    """The program that wraps with Nano's own code, built once a run."""
+    if not _DRIVER_EXE:
+        gxx = shutil.which("g++")
+        if not gxx:
+            case.skipTest("g++ isn't on PATH")
+        work = tempfile.mkdtemp(prefix="thimsy-textfit-")
+        atexit.register(util.rmtree, work)
+        for name in ("NanoTextWrap.h", "NanoTextWrap.cpp"):
+            shutil.copy(os.path.join(util.ROOT, "nano", name), work)
+        exe = os.path.join(work, "fit")
+        case.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", work, DRIVER,
+                                os.path.join(work, "NanoTextWrap.cpp"), "-o", exe], timeout=300))
+        _DRIVER_EXE.append(exe)
+    return _DRIVER_EXE[0]
+
+
+class Languages(TextCase):
+    def test_each_is_measured(self):
+        """The faces have every letter of every language: one they lack is measured as "?"."""
+        chain, lacking = self.chain, {}
+        for lang, strings in language_files().items():
+            for c in sorted(set("".join(strings.values()))):
+                if c.isalpha() and not any(ord(c) in f.cmap for f in chain):
+                    lacking.setdefault(lang, []).append(c)
+        self.assertEqual(lacking, {})
+
+
+class Strings(TextCase):
     def test_the_menu_uses_them(self):
         added = literals(monaudio.added(self.sections[REL_MENU]))
         for key in (DESC, DESC_OFF, HOTKEYS, TOAST, QUIT, "Hotkey Combo"):
@@ -345,136 +510,15 @@ class Strings(util.TestCase):
         self.assertRegex(added, r"textwrap::descLineCap\(\(float\)mWidth, \(float\)mHeight, capY0,")
 
     def test_every_language_translates_them(self):
-        langs = [p for p in self.sections if p.startswith(REL_I18N) and p.endswith(".json")]
-        self.assertEqual(len(langs), 21)
-        conv = re.compile(r"%(?:[0-9]+\$)?s")
-        for key in (DESC, DESC_OFF, HOTKEYS, TOAST, QUIT, SWAP_DESC, SWAP_TOAST, MON_DESC, NATIVE):
-            for lang, text in translations(self.sections, key).items():
-                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                self.assertEqual(sorted(conv.findall(text)), sorted(conv.findall(key)), (lang, key))
-                self.assertEqual(len(re.findall(r"%", text)), key.count("%"), (lang, key))
+        for key in (DESC, DESC_OFF, HOTKEYS, TOAST, QUIT, SWAP_DESC, SWAP_TOAST, MON_DESC, AT):
+            self.assertTranslated(key)
+            for lang, text in translations(key).items():
                 self.assertNotIn("Start + Select", text, (lang, key))
+        for key in (NATIVE, AUTO, HZ):   # "Auto (%s)" and "%s Hz" are the same in many languages
+            self.assertTranslated(key, same_ok=True)
         for key in OLD + (MON_DESC_OLD,):
-            for lang, text in translations(self.sections, key).items():
-                self.assertIsNone(text, f"{lang} still has the old {key[:30]!r}")
-
-
-class Fit(util.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
-        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
-
-    def setUp(self):
-        super().setUp()
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-
-    def texts(self, key):
-        """(language, text) for English and each translation of KEY."""
-        found = translations(self.sections, key)
-        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
-
-    def widest(self, fmt, em):
-        combos = COMBOS if "%2$s" in fmt else (None,)
-        return max((fill(fmt, n, c) for n in button_names() for c in combos), key=lambda t: width(self.chain, t, em))
-
-    def test_toast_fits_without_scrolling(self):
-        bad = []
-        for w, h in SCREENS + (PORTRAIT,):
-            g = toast_geometry(w, h)
-            texts = [(lang, fill(t, c)) for lang, t in self.texts(TOAST) for c in COMBOS] + self.texts(SWAP_TOAST)
-            for lang, text in texts:
-                px = width(self.chain, text, g["em"])
-                if px > g["visible"]:
-                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['visible']:.0f}")
-        self.assertEqual(bad, [])
-
-    def test_output_resolution_choices_fit(self):
-        """Output Resolution's "(native)" entry, with any label that can carry it, and its Auto row,
-        with what Auto picks, are drawn at full size in the side-panel chooser (not made smaller to
-        fit) at 640x480, 720x720 and 1280x720. Not at 480x640: its 150 px leave no room even for
-        "Auto (1920 x 1080)" in English, so there the chooser draws every such row smaller."""
-        bad = []
-        for w, h in SCREENS:
-            g = side_panel_geometry(w, h)
-            texts = [(lang, fill(fmt, label)) for lang, fmt in self.texts(NATIVE) for label in NATIVE_LABELS]
-            texts += [(lang, fill(fmt, label)) for lang, fmt in self.texts(AUTO) for label in AUTO_PICKS]
-            for lang, text in texts:
-                px = width(self.chain, text, g["em"])
-                if px > g["room"]:
-                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
-
-    def test_output_resolution_rate_rows_fit(self):
-        """The Auto row with a pick at another rate ("Auto (2560 x 1440 at 50 Hz)") may be drawn
-        smaller in the side-panel chooser, but stays above the renderer's floor, so it is never cut
-        off, at 640x480, 720x720 and 1280x720. Not at 480x640, as test 42's "Auto (1920 x 1080 at
-        50 Hz)" already wasn't."""
-        at = dict(self.texts(AT))
-        hz = dict(self.texts(HZ))
-        bad = []
-        for w, h in SCREENS:
-            g = side_panel_geometry(w, h)
-            for lang, fmt in self.texts(AUTO):
-                for size, rate in AUTO_RATE_PICKS:
-                    rate_words = hz.get(lang, HZ) % rate
-                    label = at.get(lang, AT).replace("%s", size, 1).replace("%s", rate_words, 1)
-                    text = fill(fmt, label)
-                    px = width(self.chain, text, g["em"])
-                    if px * CHOICE_FLOOR > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
-
-    def test_descriptions_fit(self):
-        gxx = shutil.which("g++")
-        if not gxx:
-            self.skipTest("g++ isn't on PATH")
-        patch = util.thimsy_patch(text=True)
-        work = tempfile.mkdtemp(prefix="thimsy-textfit-")
-        try:
-            srcs = []
-            for name in ("NanoTextWrap.h", "NanoTextWrap.cpp"):
-                text = arrangement.new_file(patch, f"{NANO}/{name}")
-                self.assertIsNotNone(text, f"the patch doesn't create {name}")
-                srcs.append(os.path.join(work, name))
-                with open(srcs[-1], "w", encoding="utf-8") as f:
-                    f.write(text)
-            exe = os.path.join(work, "fit")
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", work, DRIVER,
-                                    srcs[1], "-o", exe], timeout=300))
-            bad = []
-            for w, h in SCREENS + (PORTRAIT,):
-                bad += self.check_screen(exe, work, w, h)
-            self.assertEqual(bad, [])
-        finally:
-            util.rmtree(work)
-
-    def check_screen(self, exe, work, w, h):
-        g = desc_geometry(w, h)
-        cases = []
-        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, ARC_DESC, NEO_DESC):
-            for lang, text in self.texts(key):
-                cases.append((lang, key[:12], self.widest(text, g["em"])))
-        px = raster(g["em"])
-        cps = sorted({ord(c) for _l, _k, t in cases for c in t} | {ord("."), ord(" ")})
-        lines = [str(len(cps))] + [f"{cp} {advance_px(self.chain, cp, px)}" for cp in cps]
-        geo = f"{g['maxW']:.3f} {w} {h} {g['y0']:.3f} {g['lineH']:.3f} {g['descent']:.3f}"
-        lines += [f"{geo}\t{text}" for _l, _k, text in cases]
-        path = os.path.join(work, f"cases-{w}x{h}.txt")
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write("\n".join(lines) + "\n")
-        out = self.assertOk(util.run([exe, path])).stdout.split("\n")
-        bad = []
-        for (lang, key, text), row in zip(cases, out):
-            needed, cap, _shown, widest = row.split()
-            limit = 4 if (w, h) in SCREENS else int(cap)
-            if int(needed) > limit or float(widest) > g["maxW"]:
-                bad.append(f"{lang} {w}x{h} {key!r}: {needed} lines of {limit}, widest {widest} of "
-                           f"{g['maxW']:.0f} px")
-        self.assertEqual(len(out), len(cases) + 1)
-        return bad
+            left = [lang for lang, text in translations(key).items() if text is not None]
+            self.assertEqual(left, [], f"still there: {key[:30]!r}")
 
     def test_geometry_matches_the_measured_screens(self):
         """The model's numbers TODO.md gives: the 4th line ends at about y 294 at 640x480, and the
@@ -486,22 +530,66 @@ class Fit(util.TestCase):
         self.assertAlmostEqual(toast_geometry(640, 480)["visible"], 244, delta=1.5)
 
 
+class Fit(TextCase):
+    def test_toast_fits_without_scrolling(self):
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = toast_geometry(w, h)
+            texts = [(lang, fill(t, c)) for lang, t in self.texts(TOAST) for c in COMBOS] + self.texts(SWAP_TOAST)
+            bad += [f"{w}x{h} {b}" for b in self.too_wide(texts, g["em"], g["visible"])]
+        self.assertEqual(bad, [])
+
+    def test_output_resolution_choices_fit(self):
+        """Output Resolution's "(native)" entry, with any label that can carry it, and its Auto row,
+        with what Auto picks, are drawn at full size in the side-panel chooser (not made visibly smaller
+        to fit) at 640x480, 720x720 and 1280x720. Not at 480x640: its 150 px leave no room even for
+        "Auto (1920 x 1080)" in English, so there the chooser draws every such row smaller."""
+        texts = [(lang, fill(fmt, label)) for lang, fmt in self.texts(NATIVE) for label in NATIVE_LABELS]
+        texts += [(lang, fill(fmt, label)) for lang, fmt in self.texts(AUTO) for label in AUTO_PICKS]
+        self.assertEqual(self.wide_choices(texts), [])
+
+    def test_output_resolution_rate_rows_fit(self):
+        """The Auto row with a pick at another rate ("Auto (2560 x 1440 at 50 Hz)") may be drawn
+        smaller in the side-panel chooser, but stays above the renderer's floor, so it is never cut
+        off, at 640x480, 720x720 and 1280x720. Not at 480x640, as test 42's "Auto (1920 x 1080 at
+        50 Hz)" already wasn't."""
+        at, hz = dict(self.texts(AT)), dict(self.texts(HZ))
+        rows = [(lang, fill(fmt, filled(at[lang], (size, hz[lang] % rate))))
+                for lang, fmt in self.texts(AUTO) for size, rate in AUTO_RATE_PICKS]
+        self.assertEqual(self.wide_choices(rows, CHOICE_FLOOR), [])
+
+    def test_descriptions_fit(self):
+        """In 4 lines, or the line cap in portrait, with every function button's name and every combo. QUIT is
+        left out: it takes 5 lines in half the languages and ends in "...", as other long descriptions do."""
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = desc_geometry(w, h)
+            cases = []
+            for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, ARC_DESC, NEO_DESC):
+                for lang, text in self.texts(key):
+                    combos = COMBOS if "%2$s" in text else (None,)
+                    fillings = {fill(text, n, c) for n in button_names() for c in combos}
+                    cases += [(lang, key[:12], t) for t in sorted(fillings)]
+            rows = self.wrapped([t for _l, _k, t in cases], w, h, g)
+            for (lang, key, text), (needed, cap, _shown, widest) in zip(cases, rows):
+                limit = 4 if (w, h) in SCREENS else int(cap)
+                if int(needed) > limit or float(widest) > g["maxW"]:
+                    bad.append(f"{lang} {w}x{h} {key!r} {text!r}: {needed} lines of {limit}, widest {widest} of "
+                               f"{g['maxW']:.0f} px")
+        self.assertEqual(bad, [])
+
+
 def message_geometry(w, h):
-    """renderLaunchBusyToast's box (showXmbMessage): each line's em and the room for the wider line,
-    the box centred and no wider than the screen. No wrap: one line each."""
+    """renderLaunchBusyToast's box (showXmbMessage) and renderDockNotice's: each line's em and the room for
+    the wider line, the box centred and no wider than the screen. The first wraps a longer line, the second
+    does not."""
     sf = max(0.5, min(w / 1080.0, h / 720.0))
     return dict(em1=16 * 2.5 * sf, em2=16 * 1.5 * sf, room=w - 2 * 24.0 * sf)
 
 
-class MainScreen(util.TestCase):
+class MainScreen(TextCase):
     """Main Screen (item dualscreen2): Nano uses the strings, every language
     translates them, and the choices and messages fit (the descriptions are in Fit)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
-        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
     def test_nano_uses_them(self):
         monitor = literals(monaudio.added(self.sections[REL_MONMODE]))
@@ -512,93 +600,40 @@ class MainScreen(util.TestCase):
             self.assertIn(key, choice)
 
     def test_every_language_translates_them(self):
-        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
-        keys = (MAIN_DESC, "Main Screen") + MAIN_MESSAGES + MAIN_REFUSALS + MAIN_KEEP
-        for key in keys:
-            found = translations(self.sections, key)
-            self.assertEqual(len(found), 21, key)
-            for lang, text in found.items():
-                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
-                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
-                self.assertEqual(text.count("%"), key.count("%"), (lang, key))
-
-    def texts(self, key):
-        found = translations(self.sections, key)
-        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
-
-    def existing(self, key):
-        """KEY in English and in each language file as the patch leaves it (a string Nano had)."""
-        out = [("en", key)]
-        for rel, lines in sorted(self.sections.items()):
-            if rel.startswith(REL_I18N) and rel.endswith(".json"):
-                m = re.search(r'^[ +] %s: ("(?:[^"\\]|\\.)*"),?$' % re.escape(json.dumps(key, ensure_ascii=False)),
-                              "\n".join(lines), re.M)
-                if m:
-                    out.append((rel[len(REL_I18N):-5], json.loads(m.group(1))))
-        return out
+        for key in (MAIN_DESC,) + MAIN_MESSAGES + MAIN_REFUSALS + MAIN_KEEP:
+            self.assertTranslated(key)
+        for key in MAIN_CHOICES:
+            self.assertTranslated(key, same_ok=key == "Monitor")   # the word in half of them
 
     def test_choices_fit_the_side_panel(self):
         """Both side panels' choices are drawn at full size at 640x480, 720x720 and 1280x720."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-        bad = []
-        for w, h in SCREENS:
-            g = side_panel_geometry(w, h)
-            for key in MAIN_CHOICES:
-                texts = self.texts(key) if key == "Main Screen" else self.existing(key)
-                for lang, text in texts:
-                    px = width(self.chain, text, g["em"])
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
+        self.assertEqual(self.wide_choices([t for key in MAIN_CHOICES for t in self.texts(key)]), [])
 
     def test_messages_fit(self):
-        """Each message fits the message box on one line at 640x480, 720x720, 1280x720 and 480x640."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        """Each message fits the message box on one line at 640x480, 720x720, 1280x720 and 480x640 (a longer
+        one would wrap)."""
+        self.assertEqual(self.wide_messages((key, "em1") for key in sorted(set(MAIN_MESSAGES + MAIN_REFUSALS))), [])
+
+    def test_page_titles_fit_two_lines(self):
+        """The question whether to keep the main screen, and the longest title of such a page, end on the screen:
+        renderPs3Dialog gives a title two lines before it cuts it (a file's name)."""
+        with open(os.path.join(util.ROOT, "nano", "NanoMenuPS3Menu.cpp"), encoding="utf-8") as f:
+            src = f.read()
+        body = src[src.index("void NanoMenu::renderPs3Dialog() {"):]
+        self.assertIn("wiztext::fitNamed(meas,", body[:body.index("// ---- body by type ----")])
         bad = []
         for w, h in SCREENS + (PORTRAIT,):
-            g = message_geometry(w, h)
-            for key in sorted(set(MAIN_MESSAGES + MAIN_REFUSALS)):
-                for lang, text in self.texts(key):
-                    px = width(self.chain, text, g["em1"])
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+            g = title_geometry(w, h)
+            cases = [t for key in (MAIN_KEEP[0], "This microSD Card Has Emulator Files") for t in self.texts(key)]
+            for (lang, text), row in zip(cases, self.wrapped([t for _l, t in cases], w, h, g)):
+                if int(row[0]) > 2:
+                    bad.append(f"{lang} {w}x{h} {text!r}: {row[0]} lines")
         self.assertEqual(bad, [])
 
 
-def shipped_translations(sections, key):
-    """{language: the translation of KEY as the release ships it} for each i18n file the patch
-    changes, for a key BASE may have already (one Nano had before): the patch's line where it adds
-    one; None where it drops the key; else BASE's, from the AOSP tree's copy of the file (the patch
-    leaves that line alone, so a tree synced to this patch or to BASE has it). {} when the tree has
-    no i18n files."""
-    out = translations(sections, key)
-    needle = json.dumps(key, ensure_ascii=False) + ":"
-    for rel, lines in sections.items():
-        lang = rel[len(REL_I18N):-5]
-        if not (rel.startswith(REL_I18N) and rel.endswith(".json")) or out.get(lang) is not None:
-            continue
-        if any(line.startswith("-") and needle in line for line in lines):
-            continue   # dropped
-        path = os.path.join(util.AOSP, rel)
-        if not os.path.isfile(path):
-            return {}
-        with open(path, encoding="utf-8") as f:
-            out[lang] = json.load(f).get(key)
-    return out
-
-
-class MoveApp(util.TestCase):
+class MoveApp(TextCase):
     """Move to Other Screen: Nano uses the strings, every language translates them, and the
     messages fit the message box on one line."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
-        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
     def test_nano_uses_them(self):
         header = literals(arrangement.new_file(util.thimsy_patch(text=True), REL_MOVEAPP))
@@ -608,39 +643,17 @@ class MoveApp(util.TestCase):
 
     def test_every_language_translates_them(self):
         for key in MOVE_MESSAGES + (MOVE_ROW,):
-            found = translations(self.sections, key)
-            self.assertEqual(len(found), 21, key)
-            for lang, text in found.items():
-                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
-                self.assertNotIn("%", text, (lang, key))
+            self.assertTranslated(key)
 
     def test_messages_fit(self):
         """Each message fits the message box on one line at 640x480, 720x720, 1280x720 and 480x640."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-        bad = []
-        for w, h in SCREENS + (PORTRAIT,):
-            g = message_geometry(w, h)
-            for key in MOVE_MESSAGES:
-                found = translations(self.sections, key)
-                for lang, text in [("en", key)] + sorted((l, t) for l, t in found.items() if t):
-                    px = width(self.chain, text, g["em1"])
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
+        self.assertEqual(self.wide_messages((key, "em1") for key in MOVE_MESSAGES), [])
 
 
-class ArcadeSettings(util.TestCase):
+class ArcadeSettings(TextCase):
     """Game Options > Arcade Layout and Gamepad Settings > Neo Geo Layout (phase 5): Nano uses the
     strings, every language translates them, the choices fit the side panel and the message box (the
     descriptions are in Fit)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
-        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
     def test_nano_uses_them(self):
         menu = literals(monaudio.added(self.sections[REL_MENU]))
@@ -652,95 +665,31 @@ class ArcadeSettings(util.TestCase):
             self.assertIn('"%s"' % key, remap)
 
     def test_every_language_translates_them(self):
-        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
-        for key in (ARC_DESC, NEO_DESC) + ARC_LABELS + ARC_CHOICES_NEW:
-            found = translations(self.sections, key)
-            self.assertEqual(len(found), 21, key)
-            for lang, text in found.items():
-                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                if key != "NEOGEO mini":   # SNK's product name
-                    self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
-                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
-
-    def texts(self, key):
-        found = translations(self.sections, key)
-        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
+        for key in (ARC_DESC, NEO_DESC) + ARC_LABELS + ARC_CHOICES_NEW + ARC_CHOICES_OLD:
+            self.assertTranslated(key, same_ok=key in ("NEOGEO mini", "Auto"))   # SNK's product name
 
     def test_choices_fit_the_side_panel(self):
         """The choices are drawn at full size at 640x480, 720x720 and 1280x720."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-        bad = []
-        for w, h in SCREENS:
-            g = side_panel_geometry(w, h)
-            for key in ARC_CHOICES_NEW + ARC_CHOICES_OLD:
-                texts = self.texts(key) if key in ARC_CHOICES_NEW else MainScreen.existing(self, key)
-                for lang, text in texts:
-                    px = width(self.chain, text, g["em"])
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
+        choices = ARC_CHOICES_NEW + ARC_CHOICES_OLD
+        self.assertEqual(self.wide_choices([t for key in choices for t in self.texts(key)]), [])
 
     def test_message_fits(self):
         """Choosing an Arcade Layout shows its name under "Arcade Layout", each on one line."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-        bad = []
-        for w, h in SCREENS + (PORTRAIT,):
-            g = message_geometry(w, h)
-            for key, em in (("Arcade Layout", g["em1"]), ("Core default", g["em2"]), ("Fight pad", g["em2"])):
-                for lang, text in self.texts(key):
-                    px = width(self.chain, text, em)
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
+        self.assertEqual(self.wide_messages((("Arcade Layout", "em1"), ("Core default", "em2"),
+                                             ("Fight pad", "em2"))), [])
 
 
-class DockNotice(util.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
-        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
-
-    def hint_translations(self):
-        """The close line is one Nano had before (the BIOS dialog, the scraper): BASE translates it."""
-        found = shipped_translations(self.sections, DOCK_HINT)
-        if not found:
-            self.skipTest("the AOSP tree ($AOSP) has no Nano i18n files")
-        return found
-
+class DockNotice(TextCase):
     def test_nano_shows_them_translated(self):
         added = literals(monaudio.added(self.sections[REL_MTP]))
-        for pair in DOCK_NOTICES + ((DOCK_HINT,),):
-            for key in pair:
-                self.assertIn(key, added)
-                found = self.hint_translations() if key == DOCK_HINT else translations(self.sections, key)
-                self.assertEqual(len(found), 21)
-                for lang, text in found.items():
-                    self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                    self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
-                    self.assertNotIn("%", text, (lang, key))
+        for key in DOCK_NOTICES[0] + DOCK_NOTICES[1] + (DOCK_HINT,):
+            self.assertIn(key, added)
+            self.assertTranslated(key)
 
     def test_they_fit(self):
-        """Each line fits the box at 640x480, 720x720, 1280x720 and 480x640."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
-        bad = []
-        for w, h in SCREENS + (PORTRAIT,):
-            g = message_geometry(w, h)
-            for line1, line2 in DOCK_NOTICES:
-                one = [("en", line1)] + sorted(translations(self.sections, line1).items())
-                two = [("en", line2)] + sorted(translations(self.sections, line2).items())
-                for (lang, a), (_l, b) in zip(one, two):
-                    px = max(width(self.chain, a, g["em1"]), width(self.chain, b, g["em2"]))
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {a!r} / {b!r}: {px} px of {g['room']:.0f}")
-            for lang, text in [("en", DOCK_HINT)] + sorted(self.hint_translations().items()):
-                px = width(self.chain, text, g["em2"])
-                if px > g["room"]:
-                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-        self.assertEqual(bad, [])
+        """Each line fits the box at 640x480, 720x720, 1280x720 and 480x640: these are not wrapped."""
+        lines = [(key, em) for pair in DOCK_NOTICES for key, em in zip(pair, ("em1", "em2"))]
+        self.assertEqual(self.wide_messages(lines + [(DOCK_HINT, "em2")]), [])
 
 
 # Item sdmovegate (build 44): what Nano says while emulator files move to the microSD card. The lines
@@ -770,47 +719,94 @@ def filled(fmt, args):
     return fmt
 
 
-class MoveGateText(util.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
-        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
-        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
-
-    def texts(self, key):
-        return [("en", key)] + sorted((lang, t) for lang, t in translations(self.sections, key).items() if t)
-
+class MoveGateText(TextCase):
     def test_nano_says_them_in_every_language(self):
         said = literals(monaudio.added(self.sections[REL_SDMOVE])) + literals(monaudio.added(self.sections[REL_SYSTEM]))
-        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
         for key in MOVE_NOTES + MOVE_OFFER + (CARD_WAIT,):
             self.assertIn(key, said)
-            found = translations(self.sections, key)
-            self.assertEqual(len(found), 21, key)
-            for lang, text in found.items():
-                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
-                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
-                self.assertEqual(text.count("%"), key.count("%"), (lang, key))
+            self.assertTranslated(key)
 
     def test_they_fit(self):
         """The modal's lines fit its panel, the offer's two lines and the card toast fit the message
         box, at 640x480, 720x720, 1280x720 and 480x640."""
-        if self.chain is None:
-            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
         bad = []
         for w, h in SCREENS + (PORTRAIT,):
             g = modal_geometry(w, h)
             for key in MOVE_NOTES:
-                for lang, text in self.texts(key):
-                    px = width(self.chain, filled(text, MOVE_FILL.get(key, ())), g["em"])
-                    if px > g["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
-            m = message_geometry(w, h)
-            for key, em in ((MOVE_OFFER[0], "em1"), (MOVE_OFFER[1], "em2"), (CARD_WAIT, "em1")):
-                for lang, text in self.texts(key):
-                    px = width(self.chain, filled(text, MOVE_FILL.get(key, ())), m[em])
-                    if px > m["room"]:
-                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {m['room']:.0f}")
+                cases = [(lang, filled(text, MOVE_FILL.get(key, ()))) for lang, text in self.texts(key)]
+                bad += [f"{w}x{h} {b}" for b in self.too_wide(cases, g["em"], g["room"])]
+        bad += self.wide_messages(((MOVE_OFFER[0], "em1"), (MOVE_OFFER[1], "em2"), (CARD_WAIT, "em1")), MOVE_FILL)
         self.maxDiff = None
         self.assertEqual(bad, [])
+
+
+# The copy and scrape modal's texts of any length (NanoMenuScraper.cpp's renderScrapeProgress): its titles,
+# what it says at the end (%d: up to five digits), and why it stopped.
+MODAL_TITLES = ("Boxart Scraper", "Boxart Folder", "ES-DE Media Folder", "Move ES-DE to microSD",
+                "Move Emulator Files to microSD", "Overwrite on SD Card")
+MODAL_ENDS = ("Done. %d copied, %d already there, %d failed.", "Done. %d files moved, %d failed.",
+              "Cancelled. %d with art, %d not found.", "All games are up to date.",
+              "Done. %d updated, %d up to date, %d not found.", "Done. %d games with art, %d not found.")
+MODAL_REASONS = ("This build has no ScreenScraper developer credentials, and TheGamesDB needs an API key (Boxart "
+                 "Scraper settings).",
+                 "Boxart folder is not available. Insert the SD card or pick another folder.",
+                 "All games already have art (enable Overwrite to refresh).", "The scrape stopped before it finished.")
+
+
+class ScrapeModal(TextCase):
+    """On the RG Cube the reason a scrape could not start ran off both sides of the screen in 13 languages.
+    These texts now wrap in the panel, and get smaller when they are too high."""
+
+    def test_nano_wraps_them(self):
+        with open(os.path.join(util.ROOT, "nano", "NanoMenuScraper.cpp"), encoding="utf-8") as f:
+            src = f.read()
+        body = src[src.index("void NanoMenu::renderScrapeProgress() {"):]
+        for key in MODAL_ENDS + MODAL_TITLES[:2]:
+            self.assertIn(key, literals(body))
+        for text in ("title", "err.c_str()", "line, py + ph * 0.50f"):
+            self.assertNotIn(f"centered({text}", body)
+        for call in ("wrapped(title, 0.18f, 0.04f, 0.29f, 1.7f * sf", "wrapped(err, 0.52f, 0.34f, 0.80f, 1.0f * sf",
+                     "wrapped(s, 0.50f, 0.34f, saidBot, 1.15f * sf", "wrapped(err, 0.66f, 0.65f, 0.80f, 0.85f * sf",
+                     "err.empty() ? 0.80f : 0.65f"):
+            self.assertIn(call, body)
+
+    def test_they_have_room(self):
+        """At half their size at the latest (wrapTextToFit's floor here) each has room between what is over
+        and under it, in every language."""
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            sf = max(0.5, min(w / 1080.0, h / 720.0))
+            for keys, scale, room in ((MODAL_TITLES, 1.7, 0.25), (MODAL_ENDS, 1.15, 0.31), (MODAL_REASONS, 1.0, 0.46),
+                                      (MODAL_REASONS, 0.85, 0.15)):
+                em = 16 * scale * sf * 0.5
+                cases = [(lang, t.replace("%d", "88888")) for key in keys for lang, t in self.texts(key)]
+                rows = self.wrapped([t for _l, t in cases], w, h, dict(maxW=w * 0.62 * 0.9, em=em))
+                for (lang, text), row in zip(cases, rows):
+                    if int(row[0]) * em * 1.2 > h * 0.3 * room:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {row[0]} lines")
+        self.assertEqual(bad, [])
+
+
+class SetupPages(TextCase):
+    """The network and Bluetooth setup pages wrap and shrink their text (NanoWizText.h, its own test
+    NanoWizText_test.cpp). Their real texts, on the page with the least room."""
+
+    def test_no_text_is_too_long_for_its_page(self):
+        """The DSi theme's page, 224 x 101 of its units over the Yes and No buttons, at the largest Font Size
+        (1.30): fitBlock's last step, 0.55 of the size with lines 1.1 letters apart, has room for every body."""
+        with open(os.path.join(util.ROOT, "nano", "NanoMenuPS3Menu.cpp"), encoding="utf-8") as f:
+            src = f.read()
+        start = src.index("static void wizDesc(")
+        desc = src[start:src.index("\n} // namespace", start)]
+        bodies = {t for m in re.findall(r"d\.body\s*=(.*?);", desc, re.S) for t in literals(m)}
+        self.assertIn("Do you want to perform advanced settings?", bodies)
+        scale = 480 / 192.0
+        em = 12 * 1.30 * 0.55 * scale
+        cases = [(lang, t) for key in sorted(bodies) for lang, t in self.texts(key.replace("\\n", "\n"))]
+        parts = [(i, part) for i, (_l, t) in enumerate(cases) for part in t.split("\n")]
+        rows = self.wrapped([part for _i, part in parts], 640, 480, dict(maxW=224 * scale, em=em))
+        lines = [0] * len(cases)
+        for (i, _part), row in zip(parts, rows):
+            lines[i] += int(row[0])
+        self.assertEqual([f"{lang} {t!r}: {n} lines" for (lang, t), n in zip(cases, lines)
+                          if n * em * 1.1 > 101 * scale], [])

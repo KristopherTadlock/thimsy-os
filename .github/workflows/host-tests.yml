@@ -56,8 +56,15 @@ jobs:
       - name: Allow the mod tests' user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      # The image's own Roboto and Noto fonts: the text width tests measure with them, and the button
+      # map's layout test, in the CMake step below, holds for those files.
+      - name: Fetch the image's fonts for the text tests
+        run: bash scripts/ci_fonts.sh work/test-fonts
+
       - name: Quick tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
+          THIMSY_NEED_FONTS: 1    # the text width tests fail, not skip, without the fonts
           THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
           THIMSY_NEED_JAVA: 1     # the Java checks fail, not skip, without the runner image's JDK
         run: tests/run.sh quick
@@ -125,11 +132,6 @@ jobs:
             echo "a test that needs root was skipped as root" >&2
             exit 1
           fi
-
-      # The image's own Roboto and Noto Sans Hebrew: the button map's layout test holds for those files.
-      - name: Fetch the image's fonts for the button map's layout test
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: bash scripts/ci_fonts.sh work/test-fonts
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}

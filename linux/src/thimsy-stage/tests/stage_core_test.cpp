@@ -1720,3 +1720,94 @@ TEST(StageCore, AGameThatStaysOnItsScreenIsNotTimed) {
     m.r.core.overlayExited(1510);
     EXPECT_EQ(count(m.r.core.rescueExited(1520), ActKind::Exit, kExitDone), 1);
 }
+
+// ---- A reset with no overlay to kill ----------------------------------------------------------------
+
+// The 10 s hold is the player's last way to the Quick Menu: it must work above all when the overlay is not
+// there, in the wait after a crash and once it was given up.
+TEST(StageCore, AnOverlayResetStartsAnOverlayThatWaitsAfterACrash) {
+    Running r(false);
+    r.core.overlayExited(1000);   // due at 2000
+    Acts a = r.verb(1200, "overlay-reset");
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+    EXPECT_EQ(r.core.nextDeadline(), 1200);
+    EXPECT_EQ(count(r.core.onTick(1200), ActKind::StartOverlay), 1);
+}
+
+TEST(StageCore, AnOverlayResetStartsAnOverlayThatWasGivenUp) {
+    Running r(false);
+    Ms t = 1000;
+    for (int i = 0; i < 5; ++i) {
+        r.core.overlayExited(t);
+        if (i == 4) break;
+        t = r.core.overlay().restartAt();
+        ASSERT_EQ(count(r.core.onTick(t), ActKind::StartOverlay), 1) << i;
+        r.core.overlayStarted(t, 60 + i);
+        t += 100;
+    }
+    ASSERT_TRUE(r.core.overlay().gaveUp());
+    r.verb(t + 100, "overlay-reset");
+    EXPECT_EQ(count(r.core.onTick(t + 100), ActKind::StartOverlay), 1);
+    r.core.overlayStarted(t + 100, 70);
+    EXPECT_TRUE(r.core.overlay().running());
+    EXPECT_FALSE(r.core.overlay().gaveUp());
+}
+
+TEST(StageCore, AnOverlayResetStartsNoneForALaunchWithoutOne) {
+    StageCore c(StageConfig(), setupFor(false, false));
+    c.start(0);
+    c.gameSpawned(0, 100);
+    c.cgroupPopulated(0);
+    c.verb(100, parseVerb("overlay-reset"), false);
+    EXPECT_EQ(c.nextDeadline(), kNever);
+    EXPECT_EQ(count(c.onTick(100), ActKind::StartOverlay), 0);
+}
+
+// ---- A sleep that meets a park ----------------------------------------------------------------------
+
+// Power pressed just as the player goes home: `freeze sleep` reaches the stage around its park, and the wake
+// finds no launch in front, so its thaw never comes. Started again, the game must run and its menu be watched.
+TEST(StageCore, AKeptGameThatSleptAsItWasParkedComesBackThawed) {
+    for (const bool sleepFirst : {true, false}) {
+        SCOPED_TRACE(sleepFirst);
+        Parkable p;
+        StageCore& c = p.r.core;
+        p.park(10);
+        if (sleepFirst) p.r.channel(20, "freeze sleep");
+        c.cgroupFrozen(30, true);
+        if (!sleepFirst) p.r.channel(40, "freeze sleep");
+        ASSERT_TRUE(c.parked());
+        c.overlayExited(100);
+        c.rescueExited(100);
+        EXPECT_EQ(count(p.unpark(60000), ActKind::CgroupFreeze, 0), 1);
+        EXPECT_FALSE(c.runState().frozen());
+        c.overlayStarted(60000, 51);
+        c.rescueStarted(60000, 71);
+        p.r.verb(61000, "heartbeat");
+        EXPECT_EQ(count(c.onTick(63000), ActKind::SignalOverlay, SIGKILL), 1);
+    }
+}
+
+// ---- The menu's watch after a park that failed ------------------------------------------------------
+
+// A GPU that hangs keeps the game from freezing and stops the overlay's heartbeat: the park is refused and
+// no beat arms the watch again, so the watch from before it must go on.
+TEST(StageCore, AMenuThatHangsInAFailedParkIsStillReset) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.r.verb(0, "heartbeat");
+    p.park(100);
+    EXPECT_EQ(count(c.onTick(600), ActKind::Reply, "error frozen"), 1);
+    EXPECT_EQ(c.nextDeadline(), 2600);   // from zero
+    EXPECT_EQ(count(c.onTick(2600), ActKind::SignalOverlay, SIGKILL), 1);
+}
+
+TEST(StageCore, AMenuThatClosesInAFailedParkIsNotWatched) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.r.verb(0, "heartbeat");
+    p.park(100);
+    p.r.verb(200, "heartbeat off");
+    EXPECT_EQ(count(c.onTick(600), ActKind::Reply, "error frozen"), 1);
+    EXPECT_EQ(c.nextDeadline(), kNever);
+}

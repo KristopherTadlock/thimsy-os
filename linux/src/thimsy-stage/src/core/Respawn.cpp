@@ -68,6 +68,13 @@ bool Respawner::exited(Ms now, bool deliberate) {
     return crashed(now, deliberate ? 0 : -1);
 }
 
+void Respawner::startNow(Ms now) {
+    if (pid_ > 0 || starting_ || parked_ || stopped_) return;
+    if (gaveUp_) crashes_.clear();
+    gaveUp_ = false;
+    restartAt_ = now;
+}
+
 void Respawner::stop() {
     stopped_ = true;
     restartAt_ = kNever;

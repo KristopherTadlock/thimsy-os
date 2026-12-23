@@ -12,6 +12,8 @@
 //   restarted at once, and counts toward the 5 in a minute, so a child that hangs again and again
 //   gives up too.
 //   An exit while stopping (the game has gone) is not restarted.
+//   startNow() (overlay-reset, with no child to kill) ends a wait and takes a give-up back: the child
+//   is due at once, and after a give-up the crashes count from none again.
 //   hold(true) (thimsy-rescue's rescue_active, RESCUE) keeps a due restart waiting until hold(false).
 //   park(true) (Keep Running, parity item 19): the stage stops the child for a parked launch; its
 //   exit is no crash and nothing is restarted until park(false), when the stage starts it again.
@@ -42,6 +44,9 @@ class Respawner {
     // It exited. deliberate: the stage killed it to restart it. Returns true when it will be
     // started again (restartAt()), false when not (stopping, or it gave up just now).
     bool exited(Ms now, bool deliberate);
+    // Somebody asked for a child that is not there: due at once. No effect on one that runs or starts, nor
+    // while parked or stopped.
+    void startNow(Ms now);
     // The game has gone: nothing is restarted from now on.
     void stop();
     void hold(bool on) { held_ = on; }

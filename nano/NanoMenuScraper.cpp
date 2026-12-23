@@ -22,6 +22,8 @@
 
 #include <ctype.h>
 #include "NanoMenu.h"
+#include "NanoMenuPS3.h"   // ps3::gFontScale
+#include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoScraper.h"
 #include "NanoScrapePlan.h"   // which games a scrape leaves out
 #include "NanoJson.h"
@@ -2363,6 +2365,23 @@ void NanoMenu::renderScrapeProgress() {
         float w = measureText(s, scale);
         drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
     };
+    // A text of any length: on one line with its top at y when the panel has room for it, else over more
+    // lines around that one, and smaller when they don't fit from top to bot. All parts of the panel's height.
+    auto wrapped = [&](const std::string& s, float y, float top, float bot, float scale, float r, float g, float b) {
+        const float room = pw * 0.9f;
+        if (measureText(s.c_str(), scale) <= room) {
+            centered(s.c_str(), py + ph * y, scale, r, g, b, 1.0f);
+            return;
+        }
+        float fs = scale, lineH = (float)FONT_CHAR_H * scale * 1.2f * fmaxf(1.0f, ps3::gFontScale);
+        const std::vector<std::string> lines = wrapTextToFit(s, fs, lineH, room, ph * (bot - top), scale * 0.5f);
+        const float h = (float)lines.size() * lineH;
+        float ly = py + fmaxf(ph * top, fminf(ph * y - (h - lineH) * 0.5f, ph * bot - h));
+        for (const std::string& ln : lines) {
+            centered(ln.c_str(), ly, fs, r, g, b, 1.0f);
+            ly += lineH;
+        }
+    };
     // Touch: nothing under the modal; its hint line presses the buttons it names.
     const bool touch = mRenderingPanel == 0;
     if (touch) mTouch.block({0.0f, 0.0f, W, H});
@@ -2373,35 +2392,38 @@ void NanoMenu::renderScrapeProgress() {
     // The same modal fronts a Boxart Folder relocation (files moved instead of games scraped).
     const bool moving = mScrapeMoveMode, copying = mScrapeCopyMode;
     const char* title = copying ? trDyn(mScrapeJobTitle.c_str()) : (moving ? trDyn("Boxart Folder") : trDyn("Boxart Scraper"));
-    centered(title, py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);   // title in the theme accent
+    wrapped(title, 0.18f, 0.04f, 0.29f, 1.7f * sf, accR, accG, accB);   // title in the theme accent
 
     char line[256];
     if (!running && mScrapeDoneFlag) {
+        // What it says: over the reason it stopped, when it has one, else down to the close line.
+        const float saidBot = err.empty() ? 0.80f : 0.65f;
+        auto say = [&](const char* s) { wrapped(s, 0.50f, 0.34f, saidBot, 1.15f * sf, t1R, t1G, t1B); };
         if (!err.empty() && hits == 0) {
-            centered(err.c_str(), py + ph * 0.52f, 1.0f * sf, t1R, t1G, t1B, 1.0f);
+            wrapped(err, 0.52f, 0.34f, 0.80f, 1.0f * sf, t1R, t1G, t1B);
         } else if (copying) {
             snprintf(line, sizeof(line), trDyn("Done. %d copied, %d already there, %d failed."), hits, skip, fail);
-            centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
+            say(line);
         } else if (moving) {
             snprintf(line, sizeof(line), trDyn("Done. %d files moved, %d failed."), hits, fail);
-            centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
+            say(line);
         } else if (mScrapeWasCancelled) {
             snprintf(line, sizeof(line), trDyn("Cancelled. %d with art, %d not found."), hits, fail);
-            centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
+            say(line);
         } else if (skip > 0 && hits == 0 && fail == 0) {
-            centered(trDyn("All games are up to date."), py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
+            say(trDyn("All games are up to date."));
         } else if (skip > 0) {
             snprintf(line, sizeof(line), trDyn("Done. %d updated, %d up to date, %d not found."), hits, skip, fail);
-            centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
+            say(line);
         } else {
             snprintf(line, sizeof(line),
                      hits == 1 ? trDyn("Done. %d game with art, %d not found.")
                                : trDyn("Done. %d games with art, %d not found."),
                      hits, fail);
-            centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
+            say(line);
         }
         if (!err.empty() && hits > 0)   // e.g. the service stopped part-way
-            centered(err.c_str(), py + ph * 0.66f, 0.85f * sf, t2R, t2G, t2B, 1.0f);
+            wrapped(err, 0.66f, 0.65f, 0.80f, 0.85f * sf, t2R, t2G, t2B);
         centered(themeButtonText(trDyn("Press Cross or Circle to close")).c_str(), py + ph * 0.82f, 0.95f * sf, t2R, t2G, t2B, 0.95f);
         hintZones(themeButtonText(trDyn("Press Cross or Circle to close")), py + ph * 0.82f, 0.95f * sf, {BTN_EAST});
     } else {

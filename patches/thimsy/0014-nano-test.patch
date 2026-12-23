@@ -5311,10 +5311,10 @@ index 00000000000..91855087266
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644
-index 00000000000..78d7367c2bf
+index 00000000000..bd0acd52078
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,933 @@
+@@ -0,0 +1,961 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -6247,6 +6247,34 @@ index 00000000000..78d7367c2bf
 +  EXPECT_EQ(0, raRemoveFileIf(f, yes));
 +  EXPECT_NE(0, access(f.c_str(), F_OK));
 +  EXPECT_EQ(ENOENT, raRemoveFileIf(f, yes));
++}
++
++// An emulator saves its file while Nano's new text for it is being written: what it saved stays. A test's
++// `may` stands for that moment, after Nano looked at the file.
++TEST(RaConfig, ReplaceFileKeepsWhatWasSavedMeanwhile) {
++  TempDir t("racfg");
++  const std::string f = t / "Thimsy Nunchuk.ini";
++  writeFile(f, "old\n");
++  EXPECT_EQ(ECANCELED, raReplaceFile(f, "nano's\n", [&](bool exists, const std::string& now) {
++    EXPECT_TRUE(exists);
++    EXPECT_EQ("old\n", now);
++    writeFile(f, "the player's\n");
++    return true;
++  }));
++  EXPECT_EQ("the player's\n", slurp(f));
++  // Deleted meanwhile: not made again.
++  EXPECT_EQ(ECANCELED, raReplaceFile(f, "nano's\n", [&](bool, const std::string&) { return unlink(f.c_str()) == 0; }));
++  EXPECT_NE(0, access(f.c_str(), F_OK));
++  // Not there, and made meanwhile.
++  EXPECT_EQ(EEXIST, raReplaceFile(f, "nano's\n", [&](bool exists, const std::string&) {
++    writeFile(f, "the player's\n");
++    return !exists;
++  }));
++  EXPECT_EQ("the player's\n", slurp(f));
++  EXPECT_NE(0, access((f + ".nanotmp").c_str(), F_OK));
++  // Left alone, it is replaced.
++  EXPECT_EQ(0, raReplaceFile(f, "nano's\n", [](bool, const std::string&) { return true; }));
++  EXPECT_EQ("nano's\n", slurp(f));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
 new file mode 100644
@@ -11127,10 +11155,10 @@ index 00000000000..b2ebbbb4b67
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp
 new file mode 100644
-index 00000000000..e98029139e4
+index 00000000000..533383ad1f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,315 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoScreenChoice.h"
@@ -11423,6 +11451,28 @@ index 00000000000..e98029139e4
 +    // A monitor unplugged mid-swap: touch-only ends once the swap window is over (answer at 10 s).
 +    const long end = 10000 + swapScreensChangeMs(true) + kSwapSecondGraceMs;
 +    EXPECT_FALSE(touchOnlyWaitsForSecond(end, 9000, screensSwapping(false, end, 10000, true)));
++}
++
++// PR 160, 8006356557: a try that was cut off may have changed the screens all the same, so it is reverted;
++// one that was refused changed nothing.
++TEST(ScreenChoice, ACallCutOffIsNotARefusal) {
++    EXPECT_TRUE(displayCallAnswered(true, "trial panel 14\n"));
++    EXPECT_TRUE(displayCallAnswered(true, "main monitor\n"));
++    EXPECT_TRUE(displayCallAnswered(false, "Error: busy\n"));   // refused: a swap is still settling
++    EXPECT_TRUE(displayCallAnswered(false, "Error: the monitor didn't switch to 2560x1440@60\n"));
++    EXPECT_FALSE(displayCallAnswered(false, ""));               // killed at its time limit
++    EXPECT_FALSE(displayCallAnswered(false, "cmd: Failure calling service display: Failed transaction\n"));
++}
++
++// Keep This Resolution?'s seconds are rounded up by who holds the trial (left + 999 ms): the prompt still ends
++// before the trial does, and an answer Nano takes late finds no time left instead of a new countdown.
++TEST(ScreenChoice, TheResolutionPromptNeverOutlastsItsTrial) {
++    for (long leftMs = 2000; leftMs <= 15000; leftMs += 77) {
++        const long end = swapPromptEndMs((int)((leftMs + 999) / 1000), 50000, 15);
++        EXPECT_LE(end, 50000 + leftMs) << leftMs;
++        EXPECT_GT(end, 50000 + leftMs - 1001) << leftMs;
++    }
++    EXPECT_LT(swapPromptEndMs(14, 50000, 15), 65000);   // taken 15 s after the answer: over
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenRoles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenRoles_test.cpp
 new file mode 100644
@@ -16435,10 +16485,10 @@ index 00000000000..c3e287292f2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp
 new file mode 100644
-index 00000000000..17bf5cd51c2
+index 00000000000..9cb6dc51a52
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,137 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoTextWrap.h"
@@ -16541,6 +16591,12 @@ index 00000000000..17bf5cd51c2
 +        joined += l;
 +    }
 +    EXPECT_EQ(joined, thai);
++}
++
++TEST(TextWrap, AThaiVowelCountsWithItsConsonant) {
++    // The vowel after กา's consonant, and the consonant after เก's vowel, went past the line's end.
++    EXPECT_EQ(textwrap::wrap("กกกกากก", 40, kMeas), lines({"กกก", "กากก"}));
++    EXPECT_EQ(textwrap::wrap("กกกเกก", 40, kMeas), lines({"กกก", "เกก"}));
 +}
 +
 +TEST(TextWrap, ALongWordBreaksBetweenCharacters) {
