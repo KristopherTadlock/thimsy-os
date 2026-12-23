@@ -119,6 +119,7 @@ class GraphicBuffer;
 struct NanoBmapUi;   // NanoMenuButtonMap.cpp
 namespace bmap { struct MenuFocus; struct DeviceId; }
 namespace typec { struct View; }   // NanoTypec.h
+namespace orienttoken { struct Inputs; }   // NanoOrientToken.h
 
 // FrameFlag (the "something to draw" flag that wakes the render loop) is in NanoFrameFlag.h.
 
@@ -1186,6 +1187,8 @@ private:
     // reads in mapOrientationRequest. appOrientGet returns the stored override
     // for a package (empty = none). See NanoMenuOrientation.cpp.
     void orientationTick();
+    // What the token is resolved from, as the properties have it now (nanoInFront left false).
+    static orienttoken::Inputs orientInputsNow();
     // SF overlay only: keep the overlay's render surface sized to the display's
     // current logical size, so when nano forces a portrait orientation the XMB
     // reflows to a real portrait layout instead of a rotated/truncated landscape

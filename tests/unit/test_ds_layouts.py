@@ -357,9 +357,14 @@ class ScreenProfiles(util.TestCase):
                      "property_get_bool(nanodsl::kMelonShaderProp, true)",
                      "property_get_bool(nanodsl::kAzaharShaderProp, false)",
                      "property_get_bool(nanodsl::kSeedlessDualProp, false)",
-                     "nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike(",
+                     "p->io = nanodsl::fileIo();",
                      '"/system/bin/restorecon"', "p->io.relabel = nanodsl::relabelWritten;"):
             self.assertIn(want, fw)
+        # The files, one copy for every platform (CU-GROUP-PARITY-B-4).
+        files = shipped("NanoDsLayoutIo.cpp")
+        for want in ("nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike(", "O_NOFOLLOW"):
+            self.assertIn(want, files)
+        self.assertNotIn("mkdirsLike", fw)
         header = shipped("NanoDsLayout.h")
         for want in ('kMelonShaderProp = "persist.gammaos.ds.melon_sharp"',
                      'kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp"',

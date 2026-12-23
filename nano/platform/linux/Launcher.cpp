@@ -193,7 +193,7 @@ bool makeDirs(const std::string& path, std::string* error) {
     return true;
 }
 
-// A small file's text (parked.json: a handful of entries), at most 64 KiB; false when it cannot be read.
+// A small file's text, at most maxBytes (64 KiB); false when it cannot be read.
 bool readSmallFile(const std::string& path, std::string* out, size_t maxBytes = 64u << 10) {
     out->clear();
     FILE* f = fopen(path.c_str(), "re");
@@ -793,20 +793,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
         const std::string path = options_.runDir + "/" + kLaunchJsonFile;
         if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
             return false;
-        // KEEPRUN (parity item 19): a parked launch of this package is resumed or replaced; launch.json
-        // is written first either way, so a replace starts this plan once the parked one has closed.
-        std::string parked;
-        readSmallFile(options_.runDir + "/" + kParkedJsonFile, &parked);
-        const ParkedChoice choice = parkedChoice(parked, q.plan.package, q.plan.rom);
-        const std::string verb = parkedVerb(choice);
+        // KEEPRUN (parity item 19): the same request when this app is parked behind the home. The session
+        // brings it back or closes it first (its Launch module's parkedChoice), on its own list.
         if (options_.sessionRequest) {
-            options_.sessionRequest(verb);
+            options_.sessionRequest(kLaunchVerb);
         } else {
-            controlkeys::sessionRequest(verb);
+            controlkeys::sessionRequest(kLaunchVerb);
         }
-        if (choice.kind != ParkedChoice::Kind::Launch)
-            ALOGI("launch of %s: its parked launch %d is %s", q.plan.package.c_str(), choice.n,
-                  choice.kind == ParkedChoice::Kind::Resume ? "resumed" : "closed by its ladder, then replaced");
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
@@ -1174,6 +1167,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         const std::string url = browserUrl(context.intentFile, &why);
         if (url.empty()) return fail(error, def->id + ": " + why);
         vars["url"] = url;
+        plan->url = url;
     }
     const std::string& rom = request.rom;
     if (!rom.empty()) {
@@ -1440,11 +1434,7 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 
 int launchRotation(const GameFacts& facts) {
     if (onMonitor(facts)) return 0;   // a monitor is never turned
-    const int r = facts.panelRotation;
-    const int panel = r == 90 || r == 180 || r == 270 ? r : 0;
-    // Parity item 20: the token's turn on top of the panel's. A turn of 90 or 270 in the token
-    // shows a landscape screen on the portrait panel; 0 or 180 its own portrait shape.
-    return (panel + android::orienttoken::turnFor(facts.orientToken, facts.accelTurn)) % 360;
+    return android::orienttoken::gameTurn(facts.panelRotation, facts.orientToken, facts.accelTurn);
 }
 
 std::string orientTokenFor(const std::string& package, bool appLaunch) {
@@ -1457,7 +1447,7 @@ std::string orientTokenFor(const std::string& package, bool appLaunch) {
     else in.launchApp = package;
     const char* path = getenv("THIMSY_APP_ORIENT_FILE");
     std::string content;
-    if (FILE* f = fopen(path && *path ? path : "/data/system/nano_app_orient.json", "re")) {
+    if (FILE* f = fopen(path && *path ? path : android::orienttoken::kAppOrientFile, "re")) {
         char buf[4096];
         size_t n;
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);
@@ -1531,31 +1521,6 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
     return true;
 }
 
-ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom) {
-    ParkedChoice out;
-    if (parkedJson.empty() || package.empty()) return out;
-    njson::Value list;
-    if (!njson::parse(parkedJson, &list) || !list.isArray()) return out;
-    for (const njson::Value& e : list.arr) {   // oldest first: the newest match wins
-        if (!e.isObject() || e.getString("package") != package) continue;
-        const njson::Value* n = e.find("n");
-        if (n == nullptr || !n->isNumber() || n->asInt() <= 0) continue;
-        const std::string parkedRom = e.getString("rom");
-        out.n = n->asInt();
-        out.kind = rom.empty() || rom == parkedRom ? ParkedChoice::Kind::Resume : ParkedChoice::Kind::Replace;
-    }
-    return out;
-}
-
-std::string parkedVerb(const ParkedChoice& choice) {
-    switch (choice.kind) {
-        case ParkedChoice::Kind::Resume: return std::string(kLaunchVerb) + ":resume:" + std::to_string(choice.n);
-        case ParkedChoice::Kind::Replace: return std::string(kLaunchVerb) + ":replace:" + std::to_string(choice.n);
-        case ParkedChoice::Kind::Launch: break;
-    }
-    return kLaunchVerb;
-}
-
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables) {
     njson::Value v = njson::Value::makeObject();
     v.set("version") = njson::Value::makeNumber(1);
@@ -1585,6 +1550,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     if (!plan.package.empty()) v.set("package") = njson::Value::makeString(plan.package);
     v.set("entry") = njson::Value::makeString(plan.entry);
     if (plan.browser) v.set("browser") = njson::Value::makeString("1");   // CU-BROWSER
+    if (!plan.url.empty()) v.set("url") = njson::Value::makeString(plan.url);   // a parked browser makes way for it
     // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): the session leases such a game both panels.
     if (!facts.docked && !plan.package.empty() &&
         std::find(facts.dualStack.begin(), facts.dualStack.end(), plan.package) != facts.dualStack.end())
@@ -1639,13 +1605,6 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
         const emudefs::Definition* def = emudefs::byId(definitionsOf(options), definition);
         if (def) {
             out.insert(definitionId(def));
-            // A program's own library (joey64-app) names no package; the emulator that program is
-            // (joey64) runs then too, and its settings are open.
-            if (def->packages.empty() && !def->launch.empty() && !def->launch[0].argv.empty())
-                for (const emudefs::Definition& d : definitionsOf(options))
-                    if (!d.packages.empty() && !d.launch.empty() && !d.launch[0].argv.empty() &&
-                        d.launch[0].argv[0] == def->launch[0].argv[0])
-                        out.insert(d.packages[0]);
             return out;
         }
     }

@@ -12,12 +12,12 @@
 #include <utility>
 
 #include "NanoBackHold.h"
+#include "NanoKeepRule.h"
 #include "NanoTwoFingerTap.h"
 #include "NanoRumbleRoute.h"
 #include "core/PadClass.h"
 #include "core/Xform.h"
 #include "thimsy/padd_protocol.h"
-#include "thimsy/pkg_list.h"
 
 namespace padd {
 
@@ -25,11 +25,13 @@ namespace pp = thimsy::padd;
 namespace pm = android::padmerge;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
-// (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h).
+// (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h, nano/NanoKeepRule.h).
 static_assert(std::string_view(pp::kMergeKey) == pm::kMergeKey, "Merge Controllers");
 static_assert(pm::kMaxPlayers == pp::kMaxPublishedPlayers, "the numbers Nano offers are the ones padd publishes");
 static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute::kVibrationDeviceKey,
               "the Vibration Device");
+static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kBackgroundPkgsKey,
+              "Keep Running in Background");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
@@ -38,6 +40,11 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
+    // gammapad's toast; padd writes none, so the session shows it (its Launch module).
+    if (browser_.takeCursorToggle()) {
+        host_->set(pp::kSessionRequestKey,
+                   std::string(pp::kBrowserCursorVerb) + (browser_.cursorMode() ? ":on" : ":off"));
+    }
 }
 
 void Router::updateMouse() {
@@ -502,7 +509,6 @@ void Router::applySettings(int64_t nowNs) {
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
-    browser_.setConfig(mouseConfigFrom(get));
     browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
@@ -606,9 +612,9 @@ void Router::goHome(bool quitSent) {
     // nothing could, so the quit is what brings Nano back.
     if (s.overlay) {
         const std::string pkg = host_->get(pp::kGamePackageKey);
-        const thimsy::PkgListGet get = [this](const std::string& k) { return host_->get(k); };
-        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !thimsy::neverKept(pkg) &&
-                        thimsy::pkgListHas(get, pp::kKeepRunningPkgsKey, pkg);
+        const auto get = [this](const std::string& k) { return host_->get(k); };
+        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !android::keeprule::neverKept(pkg) &&
+                        android::keeprule::listHas(get, pp::kKeepRunningPkgsKey, pkg);
     }
     const backhold::Plan p = backhold::plan(s);
     if (p.raise) {

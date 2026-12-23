@@ -1,0 +1,31 @@
+# Parity item 19 (KEEPRUN-2, KEEPRUN-8): the failures. The session refuses the launch picked over a kept
+# app: nothing was parked or closed, so it is still held under the menu, and still the app that runs. Then
+# Back held 3 s, and the stage cannot freeze it (sys.thimsy.host.game_pause_park "fail"): it is closed as at
+# any quit, never left running behind a home that cannot come up over it.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.gammaos.gamepad.fg_pkg": "org.ppsspp.ppsspp", "sys.gammaos.nano.launch_app": "org.ppsspp.ppsspp", "sys.gammaos.nano.app_launched": "1", "persist.gammaos.nano.background_pkgs": "org.ppsspp.ppsspp", "sys.thimsy.host.game_pause_park": "fail", "sys.thimsy.host.overlay_launch_start": "fail"}, "files": {"/data/system/packages.list": "com.retroarch.aarch64 10100 0 /data/user/0/com.retroarch.aarch64 default 3003 0 1 1 @system\norg.ppsspp.ppsspp 10101 0 /data/user/0/org.ppsspp.ppsspp default 3003 0 1 1 @null\n", "/storage/1234-ABCD/ROMs/snes/First Game.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/First Game.sfc\tsnes9x_libretro_android.so\t\t\tFirst Game\tSNES\tsnes\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tsnes9x_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"]}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"wait_ms": 2000, "note": "the first raise finds the storage and scans the ROMs"}
+{"feed": [{"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}], "note": "the Game column"}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}, {"press": "A"}], "note": "Recently Played, Applications, then the SNES system"}
+{"wait_ms": 500}
+{"feed": [{"press": "A"}], "note": "First Game"}
+{"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}, {"ev": "sys", "call": "overlayLaunch parkOld com.retroarch.aarch64"}], "within_ms": 15000}
+{"expect_prop": {"key": "sys.gammaos.nano.killing", "equals": "0"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"expect_prop": {"key": "sys.gammaos.nano.app_launched", "equals": "1"}}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_app", "equals": "org.ppsspp.ppsspp"}}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_game", "equals": ""}, "note": "First Game's record was taken back"}
+{"expect_no_event": {"ev": "pause", "op": "resume"}, "note": "still held"}
+{"expect_no_event": {"ev": "pause", "op": "abandon"}}
+{"expect_no_event": {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}}
+{"set_prop": {"sys.gammaos.nano.go_home": "1"}, "note": "Back held 3 s"}
+{"expect_order": [{"ev": "pause", "op": "park"}, {"ev": "pause", "op": "stopping"}, {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}], "within_ms": 10000, "note": "asked to park, then let through to its stop and closed"}
+{"expect": {"event": {"ev": "pause", "op": "abandon", "exit_key": false}, "after": {"ev": "pause", "op": "stopping"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.left_pkg", "equals": ""}, "note": "nothing was left running behind the home"}
+{"expect": {"exited": false}}
+{"quit": true}

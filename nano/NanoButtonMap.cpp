@@ -501,8 +501,8 @@ bool triggerOpens(Trigger t, Where w) {
     return false;
 }
 
-BrowserState browserState(bool gammapadRunning, bool bindingsEnabled) {
-    if (!gammapadRunning) return BrowserState::kNeedsControllerEnable;
+BrowserState browserState(bool gammapadRunning, bool bindingsEnabled, bool always) {
+    if (!gammapadRunning && !always) return BrowserState::kNeedsControllerEnable;
     if (!bindingsEnabled) return BrowserState::kBindingsOff;
     return BrowserState::kActive;
 }
@@ -1231,6 +1231,10 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
                          : ctx.browserPkg == "com.brave.browser"           ? "Brave"
                                                                            : ctx.browserPkg;
         r.source = Source::kConfig;
+        // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
+        // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
+        const bool byPosition = env.paths.browserPadAlways;
+        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap;
         auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
             static const std::pair<const char*, int> kEv[] = {
                 {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
@@ -1239,6 +1243,14 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
             if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
             if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
+            static const std::pair<const char*, Phys> kFace[] = {
+                {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
+            for (const auto& e : kFace) {
+                if (!byPosition || c != e.first) continue;
+                const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
+                if (pad.has(p)) out->push_back(p);
+                return pad.has(p);
+            }
             for (const auto& e : kEv) {
                 if (c != e.first) continue;
                 // BrowserMode reads gammapad's codes, before Nano swaps them back.

@@ -42,14 +42,14 @@ On the RG ARC-D and ARC-S, Nano starts each N64 and 64DD game in Joey64 from the
 | ROM seeding | `NanoRomSeed`'s Joey64 writer, `mergeJoey64`, key `rom_folders` | tree URIs, grants | plain paths (`Writer::mergePlain`, seam `romSeedPlainFolders`) |
 | Hotkey profile | `mods/hotkeys/joey64.json` (quit timeout 10 s on both) | as is | `mods/hotkeys/linux/joey64.json`: only `definitions` and the note |
 | 64DD BIOS slot | `SLOT_JOEY64`, `IPL_JPN.n64`, `SLOTF_LAYOUT_ONLY` | no folder: skipped silently | the definition's `bios` dir |
-| Definitions | `mods/emulators/joey64.json`, `joey64-app.json` | not read yet | installed by `thimsy-emulators` |
+| Definitions | `mods/emulators/joey64.json` | not read yet | installed by `thimsy-emulators` |
 | Vulkan for parallel-RDP | item 11's probe in the fork | the device's own driver | PanVK in the Panfrost pack, the loader, SDL with Vulkan; opt-in by `joey64-run` on RK3566 |
 
 The shared code is the reader, the seed writers, the ROM-seed writer, the profile and the BIOS row; the Linux layer is paths, the package and one launch wrapper. The MIT Linux files (`first-run.sh`, `joey64-run`) copy none of the Apache-2.0 writers (I5): they source `seed.sh`.
 
 ## Scope
 
-- **T1, package and launch:** `linux/package/joey64/` (`Config.in`, `joey64.mk`, `joey64.hash`, `first-run.sh`, `joey64-run`), `features/joey64.fragment`, `mods/emulators/joey64.json` and `joey64-app.json`, `mods/hotkeys/linux/joey64.json`, the shared seed split, ROM seeding through the shared engine, `linux/tools/elf_deps.py`, docs.
+- **T1, package and launch:** `linux/package/joey64/` (`Config.in`, `joey64.mk`, `joey64.hash`, `first-run.sh`, `joey64-run`), `features/joey64.fragment`, `mods/emulators/joey64.json`, `mods/hotkeys/linux/joey64.json`, the shared seed split, ROM seeding through the shared engine, `linux/tools/elf_deps.py`, docs.
 - **T2, Nano's seams:** `ReaderPaths::joey64Files`, the `joey64` BIOS slot with `SLOTF_LAYOUT_ONLY`.
 - **T3, Vulkan for Joey64 on RK3566:** PanVK and the loader in `gpu-panfrost.fragment`, SDL2 and SDL3 with Vulkan surfaces, the opt-in in `joey64-run`, the D11 amendment.
 - Device checks on the ARC-D and ARC-S, and two Android firmware checks (TODO.md "Joey64 on Linux").
@@ -82,12 +82,12 @@ The shared code is the reader, the seed writers, the ROM-seed writer, the profil
 
 ### 3. T1: the emulator definitions
 
-`mods/emulators/joey64.json`: kind `standalone`, `packages` `["com.joeysretro.joey64"]`, systems `n64` and `n64dd`, Android's N64 extensions, `config.home` `/storage/.local/share/joey64`, the `joey64` BIOS slot (`{card}/emulator_config/joey64/bios`, else `{home}/files/bios`), defaults `n64` and `n64dd`, and one launch entry: `argv` `["/usr/share/thimsy/joey64/joey64-run", "{file.path}"]`, `env` `HOME=/storage` and `JOEY64_HOME=/storage/.local/share/joey64`, `hook: linked`, `display: kms`, `sdl`, `rotation: none` (Joey64 turns its own picture by the value `joey64-run` hands it, CU-JOEY64-LINUX-12), `first_frame_timeout_s: 60`, `close: sigterm` with `grace_ms: 15000`, `exit_key: hotkey+start`.
+`mods/emulators/joey64.json`: kind `standalone`, `packages` `["com.joeysretro.joey64"]`, systems `n64` and `n64dd`, Android's N64 extensions, `config.home` `/storage/.local/share/joey64`, the `joey64` BIOS slot (`{card}/emulator_config/joey64/bios`, else `{home}/files/bios`), defaults `n64` and `n64dd`, and two launch entries. A game: `argv` `["/usr/share/thimsy/joey64/joey64-run", "{file.path}"]`, `env` `HOME=/storage` and `JOEY64_HOME=/storage/.local/share/joey64`, `hook: linked`, `display: kms`, `sdl`, `rotation: none` (Joey64 turns its own picture by the value `joey64-run` hands it, CU-JOEY64-LINUX-12), `first_frame_timeout_s: 60`, `close: sigterm` with `grace_ms: 15000`, `exit_key: hotkey+start`.
 
 - `JOEY64_HOME`: item 4 (its open question 1, decided) gives Joey64 one root that mirrors Android's private folder (`files/`, `shared_prefs/`, `databases/`, `no_backup/`); `JOEY64_HOME` puts it, and the cache, in one self-contained tree on the data partition. The path is item 4's own default (`$XDG_DATA_HOME/joey64` under `HOME=/storage`), inside `/storage/.local`, which S00base gives nano; `/storage/.config` is root's (only the folders S00base makes there are nano's), so `/storage/.config/joey64` would need a new tree stamp. Every relative path under the root is Android's.
 - `first_frame_timeout_s: 60`: a cold JVM start; item 1's ARC-S number sets the final value. `grace_ms: 15000`: SIGTERM writes the recovery state and save RAM (item 3, no quit save); a card write can take seconds. Joey64's own supervisor (`bin/joey64`) kills its Java runtime after 12 s (exit 137), inside this grace. The stage waits the grace before its second SIGTERM and kills 3 s after that; a power-off and a switch wait as long (CU-JOEY64-LINUX-13).
 
-`mods/emulators/joey64-app.json`: kind `app`, **no `packages`, `systems` or `defaults`** (as `portmaster-gui.json`), so only `joey64.json` names `com.joeysretro.joey64` for launchPkg, per-game picks and BIOS slots; `argv` `["/usr/share/thimsy/joey64/joey64-run"]` and the same `env`, `hook`, `display`, `sdl`, `rotation`, `close`, `first_frame_timeout_s` and `exit_key`. Nano lists it in Applications.
+The second entry, `"id": "app"`, is Joey64's own library (`argv` `["/usr/share/thimsy/joey64/joey64-run"]`, the rest the same). Nano lists it in Applications under `com.joeysretro.joey64`, as Android's icon, so Keep Running, Screen Orientation and the running-emulator check know one app (CU-GROUP-PARITY-B-3; a separate `joey64-app.json` before that).
 
 ### 4. T1: which profiles get Joey64
 
@@ -95,7 +95,7 @@ Decided by Kristopher (open question 1): (b), Joey64 everywhere, the 1 GB ARC-S 
 
 ### 5. T1: the hotkey profile, and how F keys reach Joey64
 
-`mods/hotkeys/linux/joey64.json` carries only `{"id": "joey64", "definitions": ["joey64", "joey64-app"]}` and a Linux note: the shared F2, F4, F6 (toggle) and F8 serve both definitions. Quit's `timeout_ms` is **10000 on both builds** (`mods/hotkeys/joey64.json`): Android measured a quit save at 8 s on a Thor's card, so Android's 5 s could cut it there too (an Android change, flagged for cherry-pick).
+`mods/hotkeys/linux/joey64.json` carries only `{"id": "joey64", "definitions": ["joey64"]}` and a Linux note: the shared F2, F4, F6 (toggle) and F8 serve a game and the library alike. Quit's `timeout_ms` is **10000 on both builds** (`mods/hotkeys/joey64.json`): Android measured a quit save at 8 s on a Thor's card, so Android's 5 s could cut it there too (an Android change, flagged for cherry-pick).
 
 The path of a key: padd's router presses `KEY_F2` on Thimsy Keys; Joey64 reads that keyboard from the kernel itself and turns the key into Android's 132 (F4 134, F6 136, F8 138), which the seeded `hotkeys.json` matches in `alone`. Device check 5 shows it on a handheld.
 
@@ -197,7 +197,7 @@ Kristopher's answer to plan open question 2 ("Plan for Vulkan"): Joey64 runs par
 - `nano/test/e2e/NanoBiosWorker_e2e_test.cpp`: `Joey64sSlotIsSilentOnTheFirmware` (Joey64 installed, no "no folder" line, nothing in its folder, a manifest reinstall removes its marker) and `Joey64sSlotUsesTheLayoutsFolder` (installed to the layout's folder; skipped silently without one).
 - `nano/test/unit/NanoEmuDefs_test.cpp`: a definition with the `joey64` slot is accepted.
 - `nano/test/unit/NanoRomSeed_test.cpp`: `RomSeedSync.Joey64OnLinuxGetsPlainFolders` (no file made, plain paths in `rom_folders`, no grant; the firmware form unchanged) and `RomSeedJoey64.PlainPathsAreMergedAsTreeUrisAre`.
-- `nano/platform/linux/tests/emulators_test.cpp`: the BIOS slot with and without a card, Joey64 as the n64 and n64dd default at `ram_mb` 1000 and 2000, `joey64-app` in Applications, `RomSeedSettingsFile.Joey64sDataStoreWithPlainFolders`, and `RomSeedWriterOnPlatform`: Joey64 is on the menu's list, and every package with a settings file is.
+- `nano/platform/linux/tests/emulators_test.cpp`: the BIOS slot with and without a card, Joey64 as the n64 and n64dd default at `ram_mb` 1000 and 2000, Joey64 in Applications, `RomSeedSettingsFile.Joey64sDataStoreWithPlainFolders`, and `RomSeedWriterOnPlatform`: Joey64 is on the menu's list, and every package with a settings file is.
 - `nano/platform/linux/tests/gamepause_test.cpp`: `CloseKeepWait.FollowsTheStagesLadder`.
 - `linux/src/thimsy-stage/tests` and `linux/src/thimsy-session/tests/launch_test.cpp`: the close grace of launch.json in the ladder, a power-off, a replace and `next:park`.
 - `nano/platform/linux/tests/launcher_test.cpp`: `LauncherPlan.Joey64GameAndLibrary` (argv, `JOEY64_HOME`, linked hook, 60 s, SIGTERM 15 s, both systems, the app).
@@ -221,7 +221,7 @@ Done in this PR (written, uncompiled; CI's Host tests are the compiler): everyth
 
 - [x] `linux/package/joey64` pins one release tarball by SHA-256, keeps the source through `legal-info`, carries no Joey64 source, and refuses a tarball that needs a newer glibc or a missing library.
 - [x] No marker file or flag turns Joey64's update check off.
-- [x] `joey64.json` and `joey64-app.json` exist; Joey64 is the `n64` and `n64dd` default with no `devices` block; `retroarch.json`'s n64 default line is removed; only `joey64.json` names the package.
+- [x] `joey64.json` exists, with a game's entry and the library's; Joey64 is the `n64` and `n64dd` default with no `devices` block; `retroarch.json`'s n64 default line is removed; only `joey64.json` names the package.
 - [x] `mods/hotkeys/linux/joey64.json` serves both definitions; the quit timeout is 10 s on both builds.
 - [x] The seed's writers and guards are in `mods/joey64/seed.sh`, used by Android's hook and Linux's `first-run.sh`; Android's output is unchanged byte for byte; Linux seeds as the game user, never as root, never over a used profile, a link or a FIFO.
 - [x] ROM seeding adds Joey64's folders on Linux through the shared writer's plain form.

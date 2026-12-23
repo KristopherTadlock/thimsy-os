@@ -159,9 +159,9 @@ void Context::hearNextWrite(const std::string& key) { host_->seen_.erase(key); }
 
 void Context::dozeReasonChanged() { services().dozeReasonsChanged(); }
 
-bool Context::watchFd(int fd, int id) {
+bool Context::watchFd(int fd, int id, bool priorityOnly) {
     if (host_->stopped_ || fd < 0 || host_->fds_.count(fd)) return false;
-    if (!services().watchFd(fd)) return false;
+    if (!services().watchFd(fd, priorityOnly)) return false;
     host_->fds_[fd] = std::make_pair(index_, id);
     return true;
 }

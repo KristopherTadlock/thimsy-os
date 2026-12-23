@@ -10,7 +10,11 @@
 //   release), Select nothing on its own (it shows Cog's tab bar while held, KEY_F13),
 //   Select+L1/R1 close/new tab, Select+d-pad scroll, Select+A cursor mode on/off. On a low-memory
 //   device (NanoLowMem.h's rule, read by the daemon) the tab outputs are silent: one page only.
-//   Mouse Mode is off while this runs (Router).
+//   Mouse Mode is off while this runs (Router). Cursor mode stays as it was left when the menu opens over
+//   the browser or another program comes to the front, as on Android; Router has the banner said.
+//
+// Speeds and dead zones are gammapad's BrowserMode's own, not Mouse Mode's rows: the constants in
+// BrowserMode.cpp.
 //
 // The hotkey combo (hkcombo::resolve; Start + Select by default, or L3 + R3), as gammapad's
 // BrowserMode::onButton has it: the hotkey layer upstream (core/Chords.h) sees the combo's buttons
@@ -19,7 +23,7 @@
 // dropped when the other is pressed meanwhile (a stick-click pair chords only within
 // hkcombo::kWindowMs, as on Android). Both of the combo's buttons down: the chord. What either was
 // waiting to do is dropped, every output held is let go, and nothing pressed until both are up
-// does anything.
+// does anything; a trigger pulled then, or held into it, clicks nothing until it has been let go.
 //
 // Pure, like MouseMode: Thimsy Gamepad's output events in (Router::emitPad), keys on Thimsy Keys
 // and pointer/wheel on Thimsy Virtual Mouse out. A switch either way is clean: turning on lets
@@ -36,17 +40,14 @@
 
 #include "NanoHotkeyCombo.h"
 #include "core/Merger.h"
-#include "core/MouseMode.h"   // MouseConfig: the pointer/scroll speeds are Mouse Mode's rows
 
 namespace padd {
 
 class BrowserMode {
  public:
     static constexpr int64_t kTickNs = 16000000;   // the pointer's step, as Mouse Mode's
-    static constexpr double kDeadZone = 0.2;
 
     void configure(const Layout& layout, bool rightStick, bool lowMemory);
-    void setConfig(const MouseConfig& c) { cfg_ = c; }
     void setLowMemory(bool low) { lowMemory_ = low; }
     // The hotkey combo in effect (Chords' config().combo); a change drops a chord in progress.
     void setCombo(const android::hkcombo::Combo& combo);
@@ -57,6 +58,8 @@ class BrowserMode {
 
     bool active() const { return active_; }
     bool cursorMode() const { return cursor_; }
+    // Select + A since the last call: true once per switch (cursorMode() is the new state).
+    bool takeCursorToggle() { const bool t = cursorToggled_; cursorToggled_ = false; return t; }
     void setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out);
 
     // Thimsy Gamepad's events, about to be written: what Browser Mode takes is consumed and
@@ -69,7 +72,9 @@ class BrowserMode {
  private:
     struct Axis { int32_t min = 0, max = 0, rest = 0, value = 0; bool trigger = false; };
     double stickPart(uint16_t code) const;
-    double triggerPart(uint16_t code) const;
+    // The trigger is at or above the point where it lets go.
+    bool triggerPulled(const Axis& a) const;
+    void setHat(int x, int y, int64_t nowNs);
     bool held(uint16_t code) const { return held_.count(code) && !suppressed_.count(code); }
     // Select as Browser Mode's (tab bar, scroll, its chords): held, and not the chord's.
     bool selectHeld() const { return held(BTN_SELECT) && !chordDown_.count(BTN_SELECT); }
@@ -84,9 +89,9 @@ class BrowserMode {
     void hatChanged(std::vector<OutEvent>* out);
     bool moving() const;
 
-    MouseConfig cfg_;
     bool active_ = false;
     bool cursor_ = false;
+    bool cursorToggled_ = false;
     bool rightStick_ = true;
     bool lowMemory_ = false;
     std::set<uint16_t> keys_;        // pad keys present
@@ -104,6 +109,7 @@ class BrowserMode {
     bool chord_ = false;             // both of the combo's buttons went down together
     std::set<uint16_t> chordDown_;   // pressed during the chord (its two among them): no action
     int hatX_ = 0, hatY_ = 0;        // d-pad state as arrows/scroll/cursor see it
+    int64_t hatSince_ = 0;           // when it last changed: the pointer and scroll speed up from there
     int64_t nextStep_ = -1;
     double fx_ = 0, fy_ = 0, fw_ = 0, fh_ = 0;
 };

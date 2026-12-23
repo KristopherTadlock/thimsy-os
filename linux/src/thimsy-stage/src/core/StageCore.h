@@ -224,6 +224,9 @@ class StageCore {
     Acts parkDone(Ms now);
     Acts parkFailed(Ms now, const std::string& why);
     bool parked_ = false;        // frozen behind the home, the children stopped
+    // The launch keys (stage display, first frame, start) went at a park and are another launch's until
+    // the unpark, through a parked launch's close too: its exit clears none of them.
+    bool keysGivenUp_ = false;
     bool parkPending_ = false;   // `park` asked, waiting for frozen 1
     Ms parkDeadline_ = kNever;   // `error frozen` then
     Ms parkPollAt_ = kNever;     // the next read of cgroup.events while the freeze is awaited

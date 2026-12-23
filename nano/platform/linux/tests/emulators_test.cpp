@@ -39,6 +39,7 @@
 #include <nanocompat/nanocompat.h>
 
 #include "NanoBiosWorker.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 #include "Volumes.h"
@@ -99,16 +100,15 @@ const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "Seedle
   "launch": {"linux": [{"id": "seedlessds", "argv": ["/usr/bin/seedlessds", "{file.path}"],
                         "env": {"HOME": "/storage"}, "hook": "linked", "sdl": true}]}})";
 
-// mods/emulators/joey64.json and joey64-app.json, cut down (CU-JOEY64-LINUX-2).
+// mods/emulators/joey64.json, cut down (CU-JOEY64-LINUX-2).
 const char kJoey64Def[] = R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
   "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
   "config": {"home": "/storage/.local/share/joey64"},
   "bios": [{"slot": "joey64", "dir": "{card}/emulator_config/joey64/bios", "no_card_dir": "{home}/files/bios"}],
   "defaults": [{"system": "n64"}, {"system": "n64dd"}],
   "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"],
-                        "sdl": true, "hook": "linked"}]}})";
-const char kJoey64AppDef[] = R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
-  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true}]}})";
+                        "sdl": true, "hook": "linked"},
+                       {"id": "app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true, "hook": "linked"}]}})";
 
 class EmulatorsTest : public ::testing::Test {
  protected:
@@ -890,7 +890,6 @@ TEST_F(DefinitionsTest, ADeviceSpecificDefaultStillWins) {
 TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
     define(emudefs::kImageDir, "joey64", kJoey64Def);
-    define(emudefs::kImageDir, "joey64-app", kJoey64AppDef);
     define(emudefs::kImageDir, "mupen64plus", kMupenDefaults);
     install("/usr/bin/mupen64plus");
     installCore("fceumm");
@@ -910,7 +909,7 @@ TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
         ASSERT_TRUE(apps.has_value());
         std::vector<std::string> got;
         for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
-        EXPECT_EQ(got, (std::vector<std::string>{"emu:joey64-app=Joey64"})) << ram;
+        EXPECT_EQ(got, (std::vector<std::string>{"com.joeysretro.joey64=Joey64"})) << ram;
         EXPECT_TRUE(make({"rk3566", ram})->appInstalled("com.joeysretro.joey64")) << ram;
     }
 }
@@ -1247,7 +1246,7 @@ TEST(SeedlessPrefsVersion, OneNumber) {
 }
 
 // The DS layout step's places on Linux: SeedlessDS only, its config home, prefs-version, never Dual
-// Screen, and the plain-file Io, with which the shared step writes 1.0.1's files under
+// Screen, and the shared file Io, with which the shared step writes 1.0.1's files under
 // /storage/.config/seedlessds/shared_prefs.
 TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
@@ -1292,7 +1291,7 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     EXPECT_EQ(q.screens.second, (android::nanodsl::Size{}));
     EXPECT_EQ(q.seedlessVersion, 115);
 
-    // The shared step with these places: 1.0.1's files under the config home, through the plain Io.
+    // The shared step with these places: 1.0.1's files under the config home, through the shared file Io.
     p.choicesFile = root + "/choices.json";
     p.sidecar = root + "/owned.json";
     p.romPath = "/storage/1234-ABCD/roms/nds/Game.nds";
@@ -1316,24 +1315,85 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kNotSetUp);
 }
 
-// The plain Io: a link is never read or written through, a rewrite keeps the file's mode.
-TEST_F(DefinitionsTest, PlainFileIoKeepsModesAndFollowsNoLink) {
-    const android::nanodsl::Io io = nanolinux::plainFileIo(root);
+// A launch turned by the app's Screen Orientation lays its screens out on the turned window; the layout
+// step used the landscape panel for it, so a portrait SeedlessDS had its screens side by side off the edge.
+TEST_F(DefinitionsTest, TheDsLayoutIsForTheTurnedScreen) {
+    using android::nanodsl::Size;
+    // A portrait-native panel (mounted turned by 90) and a landscape one.
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 0), (Size{480, 640}));
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 90), (Size{640, 480}));
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 180), (Size{480, 640}));
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 270), (Size{640, 480}));
+    EXPECT_EQ(nanolinux::launchedSize({640, 480}, 0), (Size{640, 480}));
+    EXPECT_EQ(nanolinux::launchedSize({640, 480}, 270), (Size{480, 640}));
+
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    install("/usr/bin/seedlessds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    const emudefs::LoadResult defs = emudefs::load(lo);
+    std::string layout[2];
+    int at = 0;
+    for (const Size main : {Size{640, 480}, Size{480, 640}}) {
+        android::nanodsl::Screens screens;
+        screens.mode = android::nanodsl::Mode::kHandheld;
+        screens.main = main;
+        screens.panel = {640, 480};
+        android::nanodsl::Places p;
+        p.pkg = "com.seedlessds.app";
+        const std::string dir = root + "/turn" + std::to_string(at);
+        mkdir(dir.c_str(), 0755);
+        nanolinux::dsLayoutPlacesFor(p.pkg, defs.defs, {"rk3566", 1024}, root, screens, "111", {}, &p);
+        ASSERT_TRUE(static_cast<bool>(p.io.read));
+        EXPECT_EQ(p.screens.main, main);
+        p.seedlessData = "/turn" + std::to_string(at);
+        p.choicesFile = dir + "/choices.json";
+        p.sidecar = dir + "/owned.json";
+        ASSERT_EQ(p.io.mkdirs(p.seedlessData + "/shared_prefs"), 0);
+        ASSERT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kWritten);
+        ASSERT_TRUE(p.io.read(p.seedlessData + "/shared_prefs/ctrl_layout.xml", &layout[at]));
+        std::string config;
+        ASSERT_TRUE(p.io.read(p.seedlessData + "/shared_prefs/seedless_config.xml", &config));
+        layout[at] += config;
+        at++;
+    }
+    EXPECT_NE(layout[0], layout[1]);
+}
+
+// The step's files, the shared Io: a link is never read or written through, a rewrite keeps the file's
+// mode, a new file and a new folder take their folder's.
+TEST_F(DefinitionsTest, DsLayoutFilesKeepModesAndFollowNoLink) {
+    const android::nanodsl::Io io = android::nanodsl::fileIo(root);
+    EXPECT_FALSE(static_cast<bool>(io.relabel));
+    ASSERT_EQ(io.mkdirs("/storage"), 0);
+    ASSERT_EQ(chmod((root + "/storage").c_str(), 0750), 0);
     ASSERT_EQ(io.mkdirs("/storage/x/y"), 0);
     EXPECT_TRUE(io.isDir("/storage/x/y"));
     EXPECT_EQ(io.write("/storage/x/y/a.xml", "one"), ENOENT);   // write needs the file
     ASSERT_EQ(io.create("/storage/x/y/a.xml", "one"), 0);
+    struct stat st;
+    ASSERT_EQ(stat((root + "/storage/x/y").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0750u);
+    ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0660u);
     ASSERT_EQ(chmod((root + "/storage/x/y/a.xml").c_str(), 0600), 0);
     ASSERT_EQ(io.write("/storage/x/y/a.xml", "two"), 0);
     std::string t;
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
-    struct stat st;
     ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
     EXPECT_EQ(st.st_mode & 07777, 0600u);
     ASSERT_EQ(symlink((root + "/storage/x/y/a.xml").c_str(), (root + "/storage/x/y/l.xml").c_str()), 0);
     EXPECT_FALSE(io.read("/storage/x/y/l.xml", &t));
     EXPECT_NE(io.create("/storage/x/y/l.xml", "three"), 0);
+    ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
+    EXPECT_EQ(t, "two");
+    // Nor a file in a folder that is a link.
+    ASSERT_EQ(symlink((root + "/storage/x/y").c_str(), (root + "/storage/x/d").c_str()), 0);
+    EXPECT_NE(io.write("/storage/x/d/a.xml", "three"), 0);
+    EXPECT_NE(io.create("/storage/x/d/b.xml", "three"), 0);
+    EXPECT_NE(io.mkdirs("/storage/x/d/z"), 0);
+    EXPECT_FALSE(io.isDir("/storage/x/y/z"));
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
 }

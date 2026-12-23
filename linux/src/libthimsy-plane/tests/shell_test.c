@@ -119,6 +119,10 @@
  *                   stops it; `rotation <deg>` is thimsy_plane_rotation's answer; Thimsy's SDL's
  *                   thimsy_plane_turn_copy starts and stops the same copy
  *   turn_live_port  a hook port whose live delta cancels its launch turn keeps the fitted copy
+ *   turn_live_geometry, turn_live_scaled
+ *                   an atomic game whose plane scales its frame, with a custom shader and without: the
+ *                   turned copy is the mode's size with its own rectangle, also when the hook shows it
+ *                   again with the game paused, and `turn 0` puts the game's rectangle back
  *
  * Nano's keyboard (DECISIONS.md CU-KEYBOARD; the bridge itself is tests/osk_test.c's):
  *   osk_overlay_gone  the overlay goes away (overlay.sock closes) with its keyboard up for the game:
@@ -143,6 +147,8 @@
  *   bfi_menu        the Quick Menu over a game with BFI on: no black refresh while it is up, BFI again
  *                   once it is down
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
+ *   bfi_banner      a banner on its own plane over the running game leaves BFI running, its frames
+ *                   carried by BFI's commits, a stalled game's repeats too; the pause gate stops BFI
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
  *
@@ -2343,6 +2349,90 @@ static void scenario_turn_live(void) {
     no_violations();
 }
 
+/* The live turn on an atomic game whose plane scales its frame, under a custom shader, turned from the
+ * Quick Menu: the turned copy is the size of the mode, not of the game's buffer, and it goes on screen
+ * with a rectangle of its own, also when the hook shows it itself with the game paused. */
+static void scenario_turn_live_geometry(void) {
+    static const uint32_t kRect[8] = {0, 0, 640, 480, 80, 60, 480, 360};
+    overlay o;
+    game g;
+    char changed[512];
+    uint32_t w = 0, h = 0;
+    int i = 0, n, ok;
+    write_custom_bundle("surface");
+    write_settings(kCustomOn);
+    dev_h700();
+    ov_listen(&o);
+    atomic_game_start(&g, 640, 480);
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        atomic_flip(&g, i++, kRect);
+        ok = !shows_game(&g) && plane_rect_is(480, 360, 80, 60, 480, 360);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok, "the preset draws the plane's scaling: %s", plane_rect_text());
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+
+    ov_send(&o, "pause on");
+    ov_send(&o, "turn 270");
+    sleep_ms(200);
+    snprintf(changed, sizeof(changed), "%spersist.gammaos.shader.changed=1\n", kCustomOn);
+    write_settings(changed);
+    for (n = 0, ok = 0; n < 75 && !ok; n++) {
+        ok = plane_rect_is(640, 480, 0, 0, 640, 480);
+        if (n % 20 == 0) ov_send(&o, "heartbeat");
+        if (!ok) sleep_ms(20);
+    }
+    shown_size(&w, &h);
+    CHECK(ok && !shows_game(&g) && w == 640 && h == 480, "paused: the turned frame over the whole mode: %ux%u, %s", w, h,
+          plane_rect_text());
+
+    ov_send(&o, "pause off");
+    sleep_ms(200);
+    atomic_flip(&g, i++, NULL);
+    shown_size(&w, &h);
+    CHECK(!shows_game(&g) && w == 640 && h == 480 && plane_rect_is(640, 480, 0, 0, 640, 480),
+          "the game's own flips the same: %ux%u, %s", w, h, plane_rect_text());
+
+    ov_send(&o, "turn 0");
+    sleep_ms(200);
+    for (n = 0, ok = 0; n < 50 && !ok; n++) {
+        atomic_flip(&g, i++, NULL);
+        shown_size(&w, &h);
+        ok = !shows_game(&g) && w == 480 && h == 360 && plane_rect_is(480, 360, 80, 60, 480, 360);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok, "turn 0: the preset's own rectangle again: %ux%u, %s", w, h, plane_rect_text());
+    no_violations();
+}
+
+/* A game whose plane scales a small frame (no shader): turned, it fills the mode as far as its shape
+ * allows, not a corner the size of its buffer. */
+static void scenario_turn_live_scaled(void) {
+    static const uint32_t kRect[8] = {0, 0, 320, 240, 80, 60, 480, 360};
+    overlay o;
+    game g;
+    uint32_t w = 0, h = 0;
+    int i = 0, n;
+    dev_h700();
+    ov_listen(&o);
+    atomic_game_start(&g, 320, 240);
+    for (n = 0; n < 3; n++) atomic_flip(&g, i++, kRect);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+    CHECK(shows_game(&g) && plane_rect_is(320, 240, 80, 60, 480, 360), "unturned: %s", plane_rect_text());
+    ov_send(&o, "turn 90");
+    sleep_ms(200);
+    atomic_flip(&g, i++, NULL);
+    shown_size(&w, &h);
+    CHECK(!shows_game(&g) && w == 640 && h == 480 && plane_rect_is(640, 480, 0, 0, 640, 480),
+          "turned: a buffer of the mode's size over the whole panel: %ux%u, %s", w, h, plane_rect_text());
+    ov_send(&o, "turn 0");
+    sleep_ms(200);
+    atomic_flip(&g, i++, NULL);
+    CHECK(shows_game(&g) && plane_rect_is(320, 240, 80, 60, 480, 360), "turn 0: the game's frame and rectangle: %s",
+          plane_rect_text());
+    no_violations();
+}
+
 /* A hook port (its frames at the swapped landscape mode) whose live delta cancels its launch turn:
  * the copy keeps running, the landscape frame fitted into the portrait panel, never passed through
  * sideways. */
@@ -3526,13 +3616,13 @@ static void scenario_bfi_rescue_link(void) {
     no_violations();
 }
 
-/* The Quick Menu over a game with BFI on: no black refresh behind it, the game goes on under it, and
- * BFI comes back once it is down. */
+/* The Quick Menu over a game with BFI on: it pauses the game, no black refresh behind it, and BFI comes
+ * back once it is down. */
 static void scenario_bfi_menu(void) {
     overlay o;
     bfi_game b;
     char seq[512];
-    int busy = 0, mark, flips;
+    int busy = 0, mark;
     write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
     dev_h700();
     ov_listen(&o);
@@ -3544,17 +3634,17 @@ static void scenario_bfi_menu(void) {
     sleep_ms(600);
     bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
     CHECK(count_char(seq, 'b') >= 5, "BFI runs (%s)", seq);
+    ov_send(&o, "pause on");
     ov_send(&o, "frame 0");
     ov_send(&o, "show");
     CHECK(ov_expect(&o, "shown", 2000) && covers(31, 640, 480), "the menu comes up over it:\n%s", fk_log());
     sleep_ms(100);
     mark = fk_log_lines();
-    flips = bfi_count(&b.flips);
     sleep_ms(300);
     bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
     CHECK(count_char(seq, 'b') == 0, "no black behind the menu (%s)", seq);
-    CHECK(bfi_count(&b.flips) >= flips + 5, "the game goes on under it (%d -> %d flips)", flips, bfi_count(&b.flips));
     ov_send(&o, "hide");
+    ov_send(&o, "pause off");
     CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(31) == 0, "the menu goes down");
     mark = fk_log_lines();
     sleep_ms(800);
@@ -3562,6 +3652,58 @@ static void scenario_bfi_menu(void) {
     CHECK(count_char(seq, 'b') >= 5, "and BFI runs again (%s)", seq);
     bfi_stop(&b);
     bfi_events_ok(&b, "menu");
+    no_violations();
+}
+
+/* A banner, the volume bar or Show Touches: shown over the running game, on a plane of its own. */
+static void scenario_bfi_banner(void) {
+    overlay o;
+    bfi_game b;
+    char seq[512];
+    int busy = 0, mark;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    ov_listen(&o);
+    bfi_game_start(&b, 1, 120000);
+    b.period_ns = 16666667;
+    fk_strict_flips(1);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+    sleep_ms(200);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "the banner is shown");
+    CHECK(fk_plane_fb(31) != 0, "on its own plane");
+    mark = fk_log_lines();
+    sleep_ms(400);
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "release 0", 1000), "its next frame rides BFI's commits");
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 10 && count_char(seq, 'c') >= 10, "BFI goes on under the banner: %s", seq);
+    CHECK(busy == 0, "no commit lands on a vblank still pending (%d refused)", busy);
+    /* The game stalls: the frame BFI shows again takes the banner down. */
+    bfi_stop(&b);
+    sleep_ms(100);
+    mark = fk_log_lines();
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden with the game stalled");
+    CHECK(fk_plane_fb(31) == 0, "the plane is off");
+    CHECK(log_find("atomic", mark, "flags=0x0 ", NULL) < 0, "no commit of the menu's own between BFI's:\n%s", fk_log());
+    CHECK(fk_log_count("busy") == 0, "none refused");
+    /* The Quick Menu: the pause stops BFI. */
+    fk_strict_flips(0);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 2");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "the Quick Menu is shown");
+    sleep_ms(100);
+    mark = fk_log_lines();
+    sleep_ms(300);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') == 0, "no black refresh over the paused game: %s", seq);
+    bfi_events_ok(&b, "banner");
     no_violations();
 }
 
@@ -3800,6 +3942,7 @@ static const scenario kScenarios[] = {
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
     {"turn_landscape", scenario_turn_landscape},
     {"turn_live", scenario_turn_live},         {"turn_live_port", scenario_turn_live_port},
+    {"turn_live_geometry", scenario_turn_live_geometry}, {"turn_live_scaled", scenario_turn_live_scaled},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
     {"rescue_modeset", scenario_rescue_modeset}, {"vulkan_gone", scenario_vulkan_gone},
     {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},
@@ -3809,7 +3952,8 @@ static const scenario kScenarios[] = {
     {"bfi_atomic_120", scenario_bfi_atomic_120}, {"bfi_ctm", scenario_bfi_ctm},
     {"bfi_stops_legacy", scenario_bfi_stops_legacy}, {"bfi_stops_atomic", scenario_bfi_stops_atomic},
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
-    {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_fence", scenario_bfi_fence},
+    {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_banner", scenario_bfi_banner},
+    {"bfi_fence", scenario_bfi_fence},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
     {"fork", scenario_fork},                 {"loader", scenario_loader},
     {"junk", scenario_junk},                 {"reconnect", scenario_reconnect},

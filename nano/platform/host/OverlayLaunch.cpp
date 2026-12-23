@@ -40,9 +40,10 @@ Closed closeForSwitch(std::string* why) {
     return Closed::Gone;
 }
 
-bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool /*parkOld*/) {
-    // Two lines, so a scenario matches the start by its package alone (an event's fields match whole).
+bool start(const std::string& pkg, const std::string& amCmd, std::string* why, bool parkOld) {
+    // Lines of their own, so a scenario matches the start by its package alone (an event's fields match whole).
     nanohost::recordSys("overlayLaunch start " + pkg);
+    if (parkOld) nanohost::recordSys("overlayLaunch parkOld " + pkg);   // the kept app parked for it
     nanohost::recordSys("overlayLaunch command " + amCmd);
     if (android::base::GetProperty("sys.thimsy.host.overlay_launch_start", "ok") == "fail") {
         if (why) *why = "scripted start failure";
