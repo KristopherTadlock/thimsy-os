@@ -226,6 +226,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoSetupRules.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1240,6 +1241,7 @@
     "nano:NanoOskText.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
     "nano:NanoPowerHold.h",
     "nano:NanoRescueShm.h",

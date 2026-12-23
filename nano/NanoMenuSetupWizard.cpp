@@ -775,6 +775,7 @@ void NanoMenu::updateSetupTransition() {
             mMenuState = MENU_SETUP_WIZARD;
             mSetupMovePhase = 0;
             mSetupMoveDoneMs = 0;
+            mSetupMoveCancel = false;
             mSdMoveAutoNote.clear();
         } else if (mSetupStep == SETUP_BIOS) {
             mMenuState = MENU_SETUP_WIZARD;
@@ -872,6 +873,9 @@ void NanoMenu::handleSetupBack() {
     case SETUP_INSTALLING:
         // Can't go back during install; after a failure B tries again (the footer's Try Again).
         if (setuprules::mayRetry(setupInstallPage())) startSetupScript();
+        break;
+    case SETUP_SDMOVE:
+        setupSdMoveCancel();   // the footer's Cancel, while the moves can still be
         break;
     case SETUP_BIOS:
         biosDlgBack();

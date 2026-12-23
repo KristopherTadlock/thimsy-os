@@ -2655,6 +2655,10 @@ static bool emuSyncStopAsked() {
     const long long at = atoll(v);
     return at > 0 && (long long)uptimeMillis() - at < 5000;
 }
+// Asked again once the last ask has expired (a file that takes longer to copy): call it until the sync ends.
+void NanoMenu::emuSyncAskStop() {
+    if (!emuSyncStopAsked()) property_set(kEmuSyncStopProp, std::to_string(uptimeMillis()).c_str());
+}
 static std::mutex sEmuSyncMutex;   // the home and a worker thread: one sync at a time
 
 bool NanoMenu::emuSdMode() {

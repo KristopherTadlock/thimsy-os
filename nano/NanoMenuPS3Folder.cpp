@@ -619,6 +619,16 @@ static std::string folderBrowserName(const std::string& p, const std::string& ca
     return sl == std::string::npos ? p : p.substr(sl + 1);
 }
 
+std::string NanoMenu::folderShownPath(const std::string& path) {
+    std::string root = path;
+    while (!root.empty() && !isStorageRoot(root)) {
+        const size_t sl = root.rfind('/');
+        root.erase(sl == std::string::npos ? 0 : sl);
+    }
+    if (root.empty()) return path.empty() ? std::string(trDyn("Storage")) : path;
+    return folderBrowserName(root, emuSdSlotCard()) + path.substr(root.size());
+}
+
 void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
     mGsFolderPath = path;

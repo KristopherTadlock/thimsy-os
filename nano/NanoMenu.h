@@ -1223,6 +1223,10 @@ private:
     // Background" actions still stop it.
     bool backgroundHas(const std::string& pkg);
     void backgroundSet(const std::string& pkg, bool enable);
+    // Whether an emulator is open behind the home, maybe with a game that is not saved: a BIOS install
+    // leaves it alone (nanobios::Env::keptOpen). A process Android only keeps in memory after its app was
+    // closed does not count. Any thread but the render thread (a process list, on Android dumpsys).
+    static bool appLeftOpen(const std::string& pkg);
     // Pinned apps: a Game-home shortcut list of user-chosen apps. Package-keyed, stored in the
     // same ~91-char-safe indexed sysprop list infra as primary_pkgs (persist.gammaos.nano.pinned_pkgs).
     bool isAppPinned(const std::string& pkg);         // package is in persist.gammaos.nano.pinned_pkgs
@@ -4546,6 +4550,7 @@ private:
     void buildScanFoldersScreen(Ps3Level& out);// the system's scan-source list (+ Add Folder)
     void gsOpenScanFolders();                  // open the scan-folders screen for mGsEditIdx
     void buildFolderBrowser(const std::string& path, Ps3Level& out);  // raw-path browser
+    std::string folderShownPath(const std::string& path);   // a folder as the user knows it: its storage's name, then the rest
     // Names of the live /mnt/shares/<n> mounts. const because it only reads the kernel mount table,
     // which lets the const media-root scanners call it to filter shares out of the /storage listing:
     // shares are bind-mounted there so apps can open them by path, so they would otherwise be
@@ -7579,6 +7584,7 @@ private:
     int   mBiosAltRow = -1;                 // the row the Alternates page shows
     int   mBiosLinkFirst = -1, mBiosLinkLast = -1;   // the lines of the All Supported Files sentence
     Ps3Level mBiosPick;                     // setup's folder list (buildFolderBrowser)
+    std::string mBiosPickWhere;             // the folder it lists, as shown above it (folderShownPath)
     BiosInstallProgress mBiosReport;        // the finished install
     int64_t mBiosProgStartMs = 0;           // the progress page opened (uptime ms)
     bool    mBiosWaitEarlier = false;       // the progress page waits for a re-install to end
@@ -7615,6 +7621,7 @@ private:
     int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files (A and Start continue)
     int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
     int64_t mSetupMoveDoneMs = 0;
+    bool mSetupMoveCancel = false;          // B: what is left of the moves is not done (setupSdMoveCancel)
     void renderSetupSdCard();
     void renderSetupSdMove();
     // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in
@@ -7626,6 +7633,7 @@ private:
                          float alpha);
     void setupSdCardSelect();
     void setupSdMoveTick();
+    void setupSdMoveCancel();
     // The setup page has slid and faded in: the pages with options take no press before it, so a
     // second press meant for the page before cannot skip or change a choice unseen.
     bool setupPageSettled() const { return !mSetupTransitioning && mSetupTransitionAlpha >= 1.0f; }
@@ -7654,6 +7662,7 @@ private:
     int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts and while a move of ES-DE runs (one Nano process does)
     int64_t mEsdeSdCheckMs = 0;
     bool emuMoveAuto();
+    static void emuSyncAskStop();   // a settings sync that runs ends after the file it is at
     // Emulator files kept on the card (NanoSdMove.cpp, NanoEmuSync.cpp).
     bool emuSdMode();
     int emuSettingsSync(const std::string& card, const std::string& onlyPkg, bool launching, bool appWins,

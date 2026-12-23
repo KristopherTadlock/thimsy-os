@@ -15,7 +15,8 @@
  */
 
 // The setup wizard's rules that need no screen (NanoMenuSetupWizard.cpp): what the "Configuring
-// Thimsy..." page shows and which buttons it takes, and the split of the install log into lines.
+// Thimsy..." page shows and which buttons it takes, when the microSD moves can be cancelled, and the
+// split of the install log into lines.
 #pragma once
 
 #include <stddef.h>
@@ -59,6 +60,16 @@ inline bool continuesByItself(Page p) { return p == Page::Done; }
 // The step that went on without an end may still be writing the emulators' files: the microSD step,
 // which moves them, is left out then (the settings have the same moves).
 inline bool mayMoveFiles(Result r) { return r != Result::Running; }
+
+// The steps of the microSD moves' page (NanoMenu::mSetupMovePhase), in this order: ES-DE's move, the
+// emulators' settings brought in step with the card, the emulator files' move.
+enum MoveStep : int { kMoveStart = 0, kMoveEsde = 1, kMoveNext = 2, kMoveEmulators = 3, kMoveDone = 4, kMoveSettings = 5 };
+// B cancels what is left of them, once. A move that copies can be: every original is still in its place
+// and the card gets back what it had. Past its copy (committed) it only finishes, as at the home.
+inline bool mayCancelMove(int step, bool committed, bool asked) {
+    if (asked || step == kMoveStart || step == kMoveDone) return false;
+    return !committed || (step != kMoveEsde && step != kMoveEmulators);
+}
 
 // The install log's bytes as lines: a line is given out once its end is there, so one read while it is
 // being written is not shown in two halves. Empty lines are left out.

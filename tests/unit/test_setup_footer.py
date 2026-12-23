@@ -23,7 +23,7 @@ from tests.unit import test_text_fit as textfit
 
 NANO = "frameworks/base/cmds/gammaos-nano"
 # The labels the setup footers show: strings Nano translates already.
-LABELS = ("Continue", "Back", "Skip", "Try Again")
+LABELS = ("Continue", "Back", "Skip", "Try Again", "Cancel")
 
 
 def shipped_or_section(patch, rel):
