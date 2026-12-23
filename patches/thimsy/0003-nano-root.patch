@@ -12816,10 +12816,10 @@ index 00000000000..72dfc19aea6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..40942ee99a1
+index 00000000000..3243e870569
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1004 @@
+@@ -0,0 +1,1031 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -12983,11 +12983,18 @@ index 00000000000..40942ee99a1
 +    return {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
 +}
 +
++// RetroArch runs, whichever build: they share the config folder on internal storage, and each writes the
++// core options in it back when it closes.
++bool retroarchRuns(const std::set<std::string>& running, const std::vector<Profile>& profiles) {
++    for (const auto& pkg : retroarchPackages(profiles)) {
++        if (running.count(pkg)) return true;
++    }
++    return false;
++}
++
 +// raComboSync with provision's lock held. running: the emulators with a process.
 +void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
-+    for (const auto& pkg : retroarchPackages(profiles)) {
-+        if (running.count(pkg)) return;
-+    }
++    if (retroarchRuns(running, profiles)) return;
 +    char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {}, mark[PROPERTY_VALUE_MAX] = {};
 +    property_get(hkcombo::kProp, combo, "");
 +    property_get(hkcombo::kLegacyProp, legacy, "");
@@ -13095,14 +13102,14 @@ index 00000000000..40942ee99a1
 +// MAME/MAME.opt of the default config's and the launch config's folders. Not while RetroArch runs
 +// (it writes its options back when it closes); recorded in the ownership sidecar, so it never runs
 +// again and a player who turns profiles off afterwards keeps that. The lock is held.
-+void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, const std::string& sidecar) {
++void mameProfilesOnce(bool raRunning, const RaFiles& ra, const std::string& sidecar) {
 +    nanora::MameMigration m;
 +    m.defaultCfg = ra.raw(ra.defaultCfg);   // Android: nanora::kRaDefCfgRaw
 +    m.launchCfg = ra.raw(ra.launchCfg);
 +    m.defaultDir = ra.defaultCfgDir;
 +    m.raw = ra.raw;
 +    m.sidecar = sidecar;
-+    m.retroarchRunning = skip.count("com.retroarch.aarch64") > 0;
++    m.retroarchRunning = raRunning;
 +    std::vector<std::string> changed;
 +    const nanora::MameMigrated r = nanora::migrateMameProfiles(m, &changed);
 +    for (const auto& f : changed) ALOGI("hotkeys: %s: MAME's button profiles turned on (once, D1)", f.c_str());
@@ -13116,9 +13123,8 @@ index 00000000000..40942ee99a1
 +// into the file when the core first closes, so a value set only after that run would never be unset.
 +// Not while RetroArch runs (it writes the file back when it closes); with hotkeys off too, as these
 +// are not hotkeys. The lock is held.
-+void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
-+                        const std::vector<nanora::CoreOptions>& sets) {
-+    if (sets.empty() || skip.count("com.retroarch.aarch64")) return;
++void coreOptionsIfUnset(bool raRunning, const RaFiles& ra, const std::vector<nanora::CoreOptions>& sets) {
++    if (sets.empty() || raRunning) return;
 +    for (const nanora::CoreOptions& set : sets) {
 +        if (set.options.empty()) continue;
 +        njson::Value rule;
@@ -13312,6 +13318,24 @@ index 00000000000..40942ee99a1
 +    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 +}
 +
++// The app of a launch mark (kLaunchMarkProp) while it counts, "" after that or for no mark.
++std::string markedPackage(const std::string& mark, long long nowMs) {
++    const size_t sp = mark.rfind(' ');
++    if (sp == std::string::npos || sp == 0 || sp + 1 >= mark.size()) return std::string();
++    char* end = nullptr;
++    const long long at = strtoll(mark.c_str() + sp + 1, &end, 10);
++    if (!end || *end != '\0' || at <= 0 || nowMs < at || nowMs - at >= kLaunchMarkMs) return std::string();
++    return mark.substr(0, sp);
++}
++
++// The app being launched now, whose process may not be there yet, added to the ones that run.
++void addLaunched(std::set<std::string>* running) {
++    char mark[PROPERTY_VALUE_MAX] = {};
++    property_get(kLaunchMarkProp, mark, "");
++    const std::string pkg = markedPackage(mark, bootMs());
++    if (!pkg.empty()) running->insert(pkg);
++}
++
 +long msSince(const struct timespec& t0) {
 +    struct timespec t1;
 +    clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -13455,13 +13479,17 @@ index 00000000000..40942ee99a1
 +    // Not an emulator that is open (or still closing): it writes its settings when it closes.
 +    std::set<std::string> skip = runningOf(host);
 +    if (!skipPkg.empty()) skip.insert(skipPkg);
++    // Nor one that is starting: it has read its settings, or is about to, and writes them back when it closes.
++    // For a step recorded as done (MAME's profiles, the trigger pins) that would be for good.
++    addLaunched(&skip);
 +    const RaFiles ra = filesOf(host);
 +    const std::string& raConfig = ra.launchCfg;
 +    const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
 +    if (ra.ready) {
 +        raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
-+        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
-+        if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
++        const bool raRunning = retroarchRuns(skip, profiles);
++        mameProfilesOnce(raRunning, ra, host.sidecar);  // not a hotkey: with hotkeys off too
++        if (host.coreOptions) coreOptionsIfUnset(raRunning, ra, host.coreOptions());   // nor these
 +    }
 +    shadersInPlace(host);                          // owner54-6, before the rules that select them
 +    // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
@@ -13476,6 +13504,7 @@ index 00000000000..40942ee99a1
 +    auto runningNow = [&host, &skip]() {
 +        const std::set<std::string> now = host.androidSteps ? runningPackages() : runningOf(host);
 +        skip.insert(now.begin(), now.end());
++        addLaunched(&skip);
 +        return skip;
 +    };
 +    if (host.androidSteps) {
@@ -13506,12 +13535,8 @@ index 00000000000..40942ee99a1
 +}
 +
 +bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs) {
-+    const size_t sp = mark.rfind(' ');
-+    if (sp == std::string::npos || sp == 0 || sp + 1 >= mark.size()) return false;
-+    char* end = nullptr;
-+    const long long at = strtoll(mark.c_str() + sp + 1, &end, 10);
-+    if (!end || *end != '\0' || at <= 0 || nowMs < at || nowMs - at >= kLaunchMarkMs) return false;
-+    return namesPackage(p, mark.substr(0, sp));
++    const std::string pkg = markedPackage(mark, nowMs);
++    return !pkg.empty() && namesPackage(p, pkg);
 +}
 +
 +std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
@@ -13655,6 +13680,8 @@ index 00000000000..40942ee99a1
 +    property_get(nanoarcade::kNeoLayoutProp, neo, "mini");
 +    l.neo = nanoarcade::neoLayoutFrom(neo);
 +    l.choice = nanoarcade::choiceFor(host.choicesFile, bmap::arcade::arcadeKey(romPath));
++    // Only the build Nano launches: another one left open in the background does not write this game's
++    // remap, and would cost every arcade game its layout.
 +    l.retroarchRunning = runningOf(host).count("com.retroarch.aarch64") > 0;
 +    l.sidecar = host.sidecar;
 +    l.raw = ra.raw;
@@ -13826,10 +13853,10 @@ index 00000000000..40942ee99a1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..8065155646e
+index 00000000000..17b62b42a4a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,265 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -13999,7 +14026,8 @@ index 00000000000..8065155646e
 +// The launch mark (property kLaunchMarkProp, "<pkg> <boottime ms>"): set by a launch of an app with
 +// rules, so a background provisioning run (provision) that began before the launch does not edit
 +// that app's files while it starts (the app would undo the edits, or delete a file its first-start
-+// updates can't read). It counts for kLaunchMarkMs.
++// updates can't read). It counts for kLaunchMarkMs. Every step of the run treats the app as running
++// meanwhile, the one-time ones too (MAME's profiles, the trigger pins, Dolphin's).
 +inline constexpr const char* kLaunchMarkProp = "sys.gammaos.nano.hotkeys_launch";
 +inline constexpr long long kLaunchMarkMs = 10000;
 +bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);

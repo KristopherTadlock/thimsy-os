@@ -5274,10 +5274,10 @@ index 00000000000..91855087266
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644
-index 00000000000..9a2235a054d
+index 00000000000..e49e0b6c061
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,835 @@
+@@ -0,0 +1,841 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -6031,6 +6031,7 @@ index 00000000000..9a2235a054d
 +struct LinuxHost {
 +  TempDir t{"rahost"};
 +  bool retroarchRuns = false;
++  std::string build = "com.retroarch.aarch64";   // the RetroArch that runs then
 +  bool ready = true;
 +  std::string ra() const { return t / ".config/retroarch"; }
 +  LinuxHost() {
@@ -6043,7 +6044,7 @@ index 00000000000..9a2235a054d
 +  android::nanohotkeys::Host host() {
 +    android::nanohotkeys::Host h;
 +    h.running = [this] {
-+      return retroarchRuns ? std::set<std::string>{"com.retroarch.aarch64"} : std::set<std::string>();
++      return retroarchRuns ? std::set<std::string>{build} : std::set<std::string>();
 +    };
 +    const std::string home = t.path();
 +    h.files = [this, home] {
@@ -6093,6 +6094,11 @@ index 00000000000..9a2235a054d
 +  const std::string opt = l.ra() + "/config/MAME/MAME.opt";
 +  writeFile(opt, "mame_buttons_profiles = \"disabled\"\n");
 +  l.retroarchRuns = true;
++  android::nanohotkeys::provisionWith(l.host(), "");
++  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
++  // Another build of RetroArch shares the folder and writes MAME.opt back when it closes; the step is
++  // recorded once, so written under it, it would be undone for good.
++  l.build = "com.retroarch.ra32";
 +  android::nanohotkeys::provisionWith(l.host(), "");
 +  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
 +  l.retroarchRuns = false;
