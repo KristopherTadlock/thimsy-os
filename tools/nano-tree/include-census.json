@@ -845,6 +845,7 @@
     "nano:NanoScreenRoles.h",
     "nano:NanoSearchHome.h",
     "nano:NanoSyncthing.h",
+    "nano:NanoSyncthingWorker.h",
     "nano:NanoSystemsHeal.h",
     "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
@@ -1776,10 +1777,10 @@
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoSyncthing.h",
+    "nano:NanoSyncthingRules.h",
     "nano:platform/seams/SyncthingPaths.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h"
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuSystem.cpp": {
@@ -2244,11 +2245,17 @@
   "NanoSyncthing.cpp": {
    "includes": [
     "nano:NanoSyncthing.h",
+    "nano:NanoSyncthingRules.h",
     "nano:platform/seams/SyncthingPaths.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoSyncthing.h": {
+   "includes": [
+    "nano:NanoJson.h"
+   ]
+  },
+  "NanoSyncthingRules.h": {
    "includes": [
     "nano:NanoJson.h"
    ]
@@ -7146,6 +7153,18 @@
     "nano:test/unit/nano_test_svg.h"
    ]
   },
+  "test/unit/NanoSyncthingRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSyncthingRules.h"
+   ]
+  },
+  "test/unit/NanoSyncthingWorker_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSyncthingWorker.h"
+   ]
+  },
   "test/unit/NanoSysInfo_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11399,6 +11418,18 @@
    "needs": {}
   },
   "test/unit/NanoSvg_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSyncthingRules_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSyncthingWorker_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
