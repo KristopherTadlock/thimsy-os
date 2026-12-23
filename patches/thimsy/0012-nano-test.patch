@@ -9394,7 +9394,7 @@ index 00000000000..7e6cbb00a16
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
 new file mode 100644
-index 00000000000..dae7fe89fcb
+index 00000000000..3483d7f8c94
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
 @@ -0,0 +1,702 @@
@@ -9783,8 +9783,8 @@ index 00000000000..dae7fe89fcb
 +    EXPECT_EQ(launchSessionTarget(std::string(65, 'a'), kPlayersText), "");
 +    // Linux's programs with no Android package (the emulator definitions'): by their id, which may hold
 +    // '-', with their own rows; nowhere else is '-' a package's.
-+    const char* linuxRows = "emu:joey64-app 4 standby=4\nemu:cog 1 menu\n";
-+    EXPECT_EQ(launchSessionTarget("emu:joey64-app", linuxRows), "emu:joey64-app");
++    const char* linuxRows = "emu:some-app 4 standby=4\nemu:cog 1 menu\n";
++    EXPECT_EQ(launchSessionTarget("emu:some-app", linuxRows), "emu:some-app");
 +    EXPECT_EQ(launchSessionTarget("emu:portmaster", linuxRows), "emu:portmaster");
 +    EXPECT_EQ(launchSessionTarget("emu:cog", linuxRows), "");
 +    for (const char* bad : {"emu:", "emu:a;b", "emu:a:b", "emu:a b", "com.foo-bar"})

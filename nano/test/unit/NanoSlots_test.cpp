@@ -383,8 +383,8 @@ TEST(NanoSlots, ALaunchWritesTheSessionOfAPlainAppNotOfAMenuApp) {
     EXPECT_EQ(launchSessionTarget(std::string(65, 'a'), kPlayersText), "");
     // Linux's programs with no Android package (the emulator definitions'): by their id, which may hold
     // '-', with their own rows; nowhere else is '-' a package's.
-    const char* linuxRows = "emu:joey64-app 4 standby=4\nemu:cog 1 menu\n";
-    EXPECT_EQ(launchSessionTarget("emu:joey64-app", linuxRows), "emu:joey64-app");
+    const char* linuxRows = "emu:some-app 4 standby=4\nemu:cog 1 menu\n";
+    EXPECT_EQ(launchSessionTarget("emu:some-app", linuxRows), "emu:some-app");
     EXPECT_EQ(launchSessionTarget("emu:portmaster", linuxRows), "emu:portmaster");
     EXPECT_EQ(launchSessionTarget("emu:cog", linuxRows), "");
     for (const char* bad : {"emu:", "emu:a;b", "emu:a:b", "emu:a b", "com.foo-bar"})

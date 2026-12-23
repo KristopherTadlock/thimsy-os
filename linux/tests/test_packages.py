@@ -432,7 +432,7 @@ class CommittedRecipes(unittest.TestCase):
             for r in map(self.uncommented, rows):
                 table[r[0]] = (int(r[1]), r[2:])
         want = {"retroarch": (16, []), "flycast": (4, ["standby=4"]), "mupen64plus": (4, []),
-                "joey64": (4, ["standby=4"]), "joey64-app": (4, ["standby=4"]), "yabasanshiro2": (2, []),
+                "joey64": (4, ["standby=4"]), "yabasanshiro2": (2, []),
                 "ppsspp": (1, []), "scummvm": (1, []), "seedlessds": (1, []), "cog": (1, ["menu"]),
                 "portmaster-gui": (1, ["menu"]),
                 # RetroArch's cores with a definition of their own, and PortMaster's games: no row, 16.
