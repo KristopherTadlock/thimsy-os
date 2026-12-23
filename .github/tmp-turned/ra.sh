@@ -37,7 +37,7 @@ ra() { # name, video_rotation, panel mode, then env; shots: the menu, a message,
   local n=$1 rot=$2 mode=$3; shift 3
   { cat /tmp/ra.cfg; echo "video_rotation = \"$rot\""; } > /tmp/ra-$n.cfg
   { sleep 6; echo "SHOW_MSG thimsy"; sleep 5; [ -z "${LIVE:-}" ] || echo "THIMSY_ROTATION $LIVE"; sleep 3; echo QUIT; sleep 1; echo QUIT; sleep 2; } |
-    env LD_PRELOAD=/opt/s/panel.so PANEL_MODE=$mode THIMSY_PANEL_ROTATION=$((rot*90)) SHOTS=4000:/tmp/s/$n-menu.ppm,7300:/tmp/s/$n-msg.ppm,12500:/tmp/s/$n-live.ppm "$@" \
+    env LD_PRELOAD=/opt/s/panel.so PANEL_MODE=$mode PANEL_CRTC=1 THIMSY_PANEL_ROTATION=$((rot*90)) SHOTS=4000:/tmp/s/$n-menu.ppm,7300:/tmp/s/$n-msg.ppm,12500:/tmp/s/$n-live.ppm "$@" \
     timeout 60 ra/retroarch -v --menu --config /tmp/ra-$n.cfg > /tmp/ra-$n.log 2>&1
   local rc=$?; echo "RetroArch $n: exit $rc; $(grep -E 'display plane|shot|ERROR' /tmp/ra-$n.log | tr '\n' ';' | cut -c1-500)"
   [ $rc = 0 ] || { bad=1; tail -30 /tmp/ra-$n.log; }

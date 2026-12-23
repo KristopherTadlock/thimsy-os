@@ -32,17 +32,19 @@ int ioctl(int fd, unsigned long req, ...)
     va_start(ap, req); arg = va_arg(ap, void *); va_end(ap);
     if (req == DRM_IOCTL_MODE_PAGE_FLIP || (req == DRM_IOCTL_MODE_ATOMIC && (((struct drm_mode_atomic *)arg)->flags & DRM_MODE_PAGE_FLIP_EVENT))) shots(fd);
     if (req == DRM_IOCTL_MODE_ADDFB2 && getenv("FAIL_MODIFIERS") && (((struct drm_mode_fb_cmd2 *)arg)->flags & DRM_MODE_FB_MODIFIERS)) { errno = EINVAL; return -1; }
-    if (req != DRM_IOCTL_MODE_GETCONNECTOR || !e || sscanf(e, "%dx%d", &w, &h) != 2) return (int)syscall(SYS_ioctl, fd, req, arg);
+    if ((req != DRM_IOCTL_MODE_GETCONNECTOR && !(req == DRM_IOCTL_MODE_GETCRTC && getenv("PANEL_CRTC"))) || !e || sscanf(e, "%dx%d", &w, &h) != 2) return (int)syscall(SYS_ioctl, fd, req, arg);
+    m.hdisplay = w; m.hsync_start = w + 16; m.hsync_end = w + 48; m.htotal = w + 120;
+    m.vdisplay = h; m.vsync_start = h + 3; m.vsync_end = h + 7; m.vtotal = h + 60;
+    m.vrefresh = 60; m.clock = m.htotal * m.vtotal * 60 / 1000; m.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
+    snprintf(m.name, sizeof(m.name), "%dx%d", w, h);
+    /* The console lit a handheld's output at the panel's mode; vkms's console has 1024x768. */
+    if (req == DRM_IOCTL_MODE_GETCRTC) { r = (int)syscall(SYS_ioctl, fd, req, arg); if (!r && ((struct drm_mode_crtc *)arg)->mode_valid) ((struct drm_mode_crtc *)arg)->mode = m; return r; }
     c = arg; ptr = c->modes_ptr; count = c->count_modes;
     if (count) { c->modes_ptr = (uintptr_t)own; c->count_modes = 1; }
     r = (int)syscall(SYS_ioctl, fd, req, arg);
     c->modes_ptr = ptr;
     if (r || !c->count_modes) return r;
     c->count_modes = 1;
-    m.hdisplay = w; m.hsync_start = w + 16; m.hsync_end = w + 48; m.htotal = w + 120;
-    m.vdisplay = h; m.vsync_start = h + 3; m.vsync_end = h + 7; m.vtotal = h + 60;
-    m.vrefresh = 60; m.clock = m.htotal * m.vtotal * 60 / 1000; m.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
-    snprintf(m.name, sizeof(m.name), "%dx%d", w, h);
     if (count && ptr) memcpy((void *)(uintptr_t)ptr, &m, sizeof(m));
     return 0;
 }
