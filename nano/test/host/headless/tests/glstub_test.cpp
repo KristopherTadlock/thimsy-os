@@ -224,7 +224,7 @@ TEST(GlStub, GenericStubsAndDrawCount) {
 TEST(GlStub, GeneratedExactlyTheMissingOnes) {
     std::string names;
     for (unsigned i = 0; i < glstub_generic_count; i++) names += std::string(glstub_generic_names[i]) + " ";
-    EXPECT_EQ(names, "eglSwapBuffers eglSwapInterval glClear glEnable glGetError glIsEnabled glUniform4f ");
+    EXPECT_EQ(names, "eglSwapInterval glClear glEnable glGetError glIsEnabled glUniform4f ");
     EXPECT_TRUE(glstub_generic_names[glstub_generic_count] == nullptr);
 }
 
